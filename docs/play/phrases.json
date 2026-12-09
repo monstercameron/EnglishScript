@@ -75,6 +75,26 @@
   "note": "Checked every time a pet's age changes. Also: always."
  },
  {
+  "want": "Keep a map and a set",
+  "sentences": "Let stock be an empty map from text to number.\nSet the entry for \"apples\" in stock to 6.\nLet tags be a set of \"fresh\", \"local\" and \"fresh\".",
+  "note": "Look up safely with: the entry for \"apples\" in stock or else 0."
+ },
+ {
+  "want": "Work with dates",
+  "sentences": "Let launch be the date \"2026-03-01\".\nLet deadline be 14 days after launch.\nSay \"{the days from launch to deadline} days ({the weekday of launch}).\"",
+  "note": "Also: days before, comes before, comes after, today."
+ },
+ {
+  "want": "Model states with a tagged union",
+  "sentences": "A parcel is one of:\n  waiting.\n  sent with a courier (text).\nLet shipment (parcel) be sent whose courier is \"NorthPost\".\nDepending on shipment:\n  For waiting:\n    Say \"Waiting.\"\n  For sent:\n    Say \"Sent via {shipment's courier}.\"",
+  "note": "Each branch narrows shipment so variant fields are checked before running."
+ },
+ {
+  "want": "Choose inline",
+  "sentences": "Let status be \"ready\" if (the entry for \"apples\" in stock or else 0) is more than 0, otherwise \"empty\".\nSay status.",
+  "note": "Also: Try: ... Either way: for cleanup, and the json of ... for JSON."
+ },
+ {
   "want": "Test your program",
   "sentences": "For example, Rex's age is 4.",
   "note": "If it is not true when the program gets here, the program stops and says so."

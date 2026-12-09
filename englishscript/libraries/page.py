@@ -1754,6 +1754,7 @@ _DOC_LINK_ROUTES = {
     "./": "#/",
     "index.html": "#/",
     "playground.html": "#/playground",
+    "demos.html": "#/demos",
     "todo.html": "#/todo",
     "compare.html": "#/compare",
     "systems.html": "#/systems",

@@ -61,6 +61,9 @@ class WhatTheSiteServes(unittest.TestCase):
     def test_studio_standalone_app_is_current(self):
         self.assertEqual(read("studio.html"), build_site.studio_page(), REBUILD)
 
+    def test_async_demo_standalone_app_is_current(self):
+        self.assertEqual(read("async_demo.html"), build_site.async_demo_page(), REBUILD)
+
     def test_what_the_pages_fetch_is_current(self):
         for name in build_site.COPIES:
             with self.subTest(name):
@@ -139,6 +142,7 @@ class EnglishScriptSpaBehavior(unittest.TestCase):
         self.assertGreater(len(page.element(world, "Studio Stage").parts["body"].children), 0)
 
         for route, heading in (
+            ("/demos", "Demos & New Syntax"),
             ("/compare", "Beside JavaScript and Java"),
             ("/systems", "System 0, 1, 2 and 3"),
             ("/proofs", "Proofs"),
@@ -194,7 +198,16 @@ class EnglishScriptSpaBehavior(unittest.TestCase):
             "compare.md": [
                 "## One program, three times", "### EnglishScript", "### JavaScript", "### Java",
                 "## Where they part company", "### Tenths", "## JavaScript and Java beside each other",
-                "## What EnglishScript takes from each", "## What they can do that it cannot",
+                "## What EnglishScript takes from each", "## Modern ergonomics: beside Go and TypeScript",
+                "## What they can do that it cannot",
+            ],
+            "demos.md": [
+                "## 1. Typed Maps and Sets", "## 2. Tagged Unions with Exhaustive Narrowing",
+                "## 3. Dates, Ordering, Projection and Statistics",
+                "## 4. Catchless Cleanup, Inline Conditionals and JSON",
+                "## 5. Qualified Chapter Aliases",
+                "## 6. Encapsulated Components and Declarative Keyed Lists",
+                "## 7. Live Pyodide Async, Debouncing and Browser Fetch",
             ],
             "how.md": [
                 "## The short answer", "## The layers", "## What happens when you press Run",

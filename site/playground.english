@@ -21,6 +21,10 @@ There is a sample called Sample Almanac whose label is "An almanac, from chapter
 There is a sample called Sample Web Counters whose label is "Three counters for the web" and whose file path is "examples/web_counters.english" and whose caption is "Click Mount page to run its live interactive page below.".
 There is a sample called Sample Web Almanac whose label is "An almanac for the web" and whose file path is "examples/web_almanac.english" and whose caption is "A menu, table and link over the almanac chapters. Click Mount page.".
 There is a sample called Sample Web Todo whose label is "A to-do list for the web" and whose file path is "examples/web_todo.english" and whose caption is "Four chapters of the tasks book. Click Mount page.".
+There is a sample called Sample State Machine whose label is "Maps, sets, tagged unions & JSON" and whose file path is "examples/state_machine.english" and whose caption is "Typed maps and sets, tagged unions with flow narrowing, Try/Either way cleanup, and JSON.".
+There is a sample called Sample Release Calendar whose label is "Release calendar (dates & ordering)" and whose file path is "examples/release_calendar.english" and whose caption is "Calendar dates, date arithmetic, sorting by property, projection, and list statistics.".
+There is a sample called Sample Web Components whose label is "Reusable components & keyed lists" and whose file path is "examples/web_components.english" and whose caption is "Encapsulated Inside each components and declarative Keep a ... for each keyed list. Click Mount page.".
+There is a sample called Sample Web Async whose label is "Async, fetch & components in Pyodide" and whose file path is "examples/web_async_demo.english" and whose caption is "Debounced async search, browser fetch, background ticks, and keyed components. Click Mount page.".
 There is a sample called Sample Web Studio whose label is "EnglishScript Studio" and whose file path is "examples/web_studio.english" and whose caption is "Full single-file English web app with palettes, looks, router and proofs. Click Mount page.".
 
 There is a hidden article called Playground View, dressed as Wide Column.
@@ -79,6 +83,11 @@ Inside Playground View:
     There is a row called Phrase Five whose words are a list of "State a rule", "A pet's age is never less than 0.", "Checked on every change and proved at compile time.".
     There is a row called Phrase Six whose words are a list of "Promise a property", "By the end, the account's balance is at least $0.", "Verified statically by the System 3 prover.".
     There is a row called Phrase Seven whose words are a list of "Style a web element", "A look called Card has: Background is panel. Padding is 16 pixels.", "Applies via Dress ... as Card or inline dressed as Card.".
+    There is a row called Phrase Eight whose words are a list of "Maps & sets", "Let stock be an empty map from text to number. Let tags be a set of ""a"", ""b"".", "Lookup safely with: the entry for ""a"" in stock or else 0.".
+    There is a row called Phrase Nine whose words are a list of "Tagged unions", "A loadstate is one of: idle. ready with a count (number).", "Depending on narrows each variant so its fields are statically checked.".
+    There is a row called Phrase Ten whose words are a list of "Dates & ordering", "Let due be 14 days after the date ""2026-03-01"". Let sorted be items in order of due.", "Supports dates, days between, sorting, projection, and JSON.".
+    There is a row called Phrase Eleven whose words are a list of "Encapsulated components", "Inside each card: There is a note called Title... Keep a card for each open task:", "Private DOM parts and state per widget; keyed reconciliation on lists.".
+    There is a row called Phrase Twelve whose words are a list of "Debounced async", "Whenever Query is changed, after 250 milliseconds of stillness, stopping any earlier run:", "Runs on Pyodide's live event loop with automatic cancellation.".
 
 To load playground entry with a target label (text):
   For each sample:

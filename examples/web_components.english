@@ -1,0 +1,110 @@
+Use the page library.
+
+Title the page "Reusable Components & Keyed Lists — EnglishScript".
+
+A palette called Studio has:
+    Surface is "#f5eedc".
+    Panel is "#fbf7eb".
+    Ink is "#2a2118".
+    Muted is "#665848".
+    Accent is "#8f1d14".
+    Rule is "#d5c7ad".
+    In dark mode:
+        Surface is "#1b1611".
+        Panel is "#251e18".
+        Ink is "#ecdfc4".
+        Muted is "#b5a68e".
+        Accent is "#df7d68".
+        Rule is "#4a3e32".
+
+Use the palette Studio.
+
+A look called Shell has:
+    Width is at most 720 pixels, centered.
+    Padding is 20 pixels.
+    Stack.
+    Gap is 14 pixels.
+
+A look called Item Card has:
+    Background is panel.
+    Border is 1 pixel solid in rule.
+    Rounded corners are 8 pixels.
+    Padding is 14 pixels.
+    Stack.
+    Gap is 8 pixels.
+
+A look called Bar has:
+    Row.
+    Gap is 8 pixels.
+    Wrapped.
+    Items aligned to the center.
+
+A look called Action Button has:
+    Background is accent.
+    Text color is white.
+    Padding is 6 pixels vertically and 12 pixels horizontally.
+    Rounded corners are 6 pixels.
+    Border is none.
+    Pointer cursor.
+
+A look called Ghost Button has:
+    Background is surface.
+    Text color is ink.
+    Padding is 6 pixels vertically and 12 pixels horizontally.
+    Rounded corners are 6 pixels.
+    Border is 1 pixel solid in rule.
+    Pointer cursor.
+
+A feature has a title (text) and a votes (number).
+A feature can be archived.
+A feature is open when it is not archived.
+
+A featurecard is a kind of panel.
+A featurecard has a feature (feature), a caption (text), and a tally (number).
+
+Inside each featurecard:
+    There is a note called TitleNote whose wording is "{its caption} — {its tally} votes".
+    There is a panel called Controls, dressed as Bar.
+    Inside Controls:
+        There is a button called Upvote whose label is "+1 Vote", dressed as Action Button.
+        There is a button called Archive whose label is "Archive", dressed as Ghost Button.
+        There is a button called Delete whose label is "Remove", dressed as Ghost Button.
+    Keep TitleNote's wording as "{its caption} — {its tally} votes".
+    Whenever Upvote is pressed:
+        Add 1 to its feature's votes.
+    Whenever Archive is pressed:
+        Now its feature is archived.
+    Whenever Delete is pressed:
+        Remove its feature.
+
+There is a panel called App, dressed as Shell.
+Inside App:
+    There is a heading called Title whose wording is "Feature Roadmap (Components & Keyed List)".
+    There is a note called Summary whose wording is "Items automatically re-sort by vote count without losing component identity.".
+    There is a panel called AddBar, dressed as Bar.
+    Inside AddBar:
+        There is a field called Draft whose hint is "Propose a feature...".
+        There is a button called AddBtn whose label is "Add Feature", dressed as Action Button.
+        There is a button called RestoreBtn whose label is "Restore Archived", dressed as Ghost Button.
+    There is a panel called Board.
+    Inside Board:
+        Keep a featurecard, dressed as Item Card, for each open feature in reverse order of votes:
+            feature is the feature.
+            caption is its title.
+            tally is its votes.
+
+There is a feature called F1 whose title is "Tagged unions with flow narrowing" and whose votes is 8.
+There is a feature called F2 whose title is "Pyodide async & browser fetch" and whose votes is 12.
+There is a feature called F3 whose title is "Encapsulated reusable components" and whose votes is 5.
+
+Keep Summary's wording as "{the number of open features} open features ({the total votes of open features} total votes).".
+
+Whenever AddBtn is pressed:
+    Let label be Draft's wording.
+    If label is not "":
+        There is a new feature whose title is label and whose votes is 1.
+        Set Draft's wording to "".
+
+Whenever RestoreBtn is pressed:
+    For each archived feature:
+        Now the feature is not archived.

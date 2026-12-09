@@ -1,0 +1,29 @@
+A milestone has a label (text), a due (date), and a score (number).
+
+Let kickoff be the date "2026-03-01".
+Let beta be 14 days after kickoff.
+Let launch be 28 days after kickoff.
+Let freeze be 3 days before launch.
+
+There is a milestone called PublicLaunch whose label is "Public Launch" and whose due is launch and whose score is 95.
+There is a milestone called CodeFreeze whose label is "Code Freeze" and whose due is freeze and whose score is 80.
+There is a milestone called PrivateBeta whose label is "Private Beta" and whose due is beta and whose score is 70.
+
+Let schedule be a list of PublicLaunch, CodeFreeze, and PrivateBeta.
+Let ordered be schedule in order of due.
+
+Say "Kickoff: {kickoff} ({the weekday of kickoff})."
+Let labels be the label of each milestone in ordered.
+Let timeline be labels joined with " -> ".
+Say "Timeline: {timeline}."
+Say "Span: {the days from kickoff to launch} days."
+
+If freeze comes before launch:
+    Say "Freeze arrives {the days from freeze to launch} days before launch."
+
+Let scores be the score of each milestone in ordered.
+Say "Readiness: lowest {the smallest of scores or else 0}, highest {the largest of scores or else 0}, average {the average of scores or else 0}."
+
+For example, the days from kickoff to beta is 14.
+For example, (the smallest of scores or else 0) is 70.
+For example, (the largest of scores or else 0) is 95.

@@ -65,6 +65,14 @@ EXAMPLES = [
      "A menu, a table and a link over the chapters of the almanac book. Run it, and its page appears under what it says."),
     ("web_todo", "A to-do list for the web",
      "The program behind “A page”, in four chapters of the tasks book. Run it, and its page appears under what it says."),
+    ("state_machine", "Maps, sets, tagged unions and JSON",
+     "Typed maps and sets, Go/TS-style tagged unions with exhaustive narrowing, catchless Try/Either way cleanup, inline conditionals, and JSON round-tripping."),
+    ("release_calendar", "Release calendar (dates, ordering & stats)",
+     "Exact calendar dates, date arithmetic, sorting things by property, projection, and list statistics."),
+    ("web_components", "Reusable components & keyed lists",
+     "Encapsulated Inside each component widgets with private state and declarative Keep a ... for each keyed list reconciliation."),
+    ("web_async_demo", "Async, fetch & components in Pyodide",
+     "Debounced search with cancellation, live browser fetch, background clock ticks, dates, tagged unions, and keyed components."),
 ]
 
 
@@ -137,6 +145,18 @@ PHRASES = [
     ("State a rule",
      "A pet's age is never less than 0.",
      "Checked every time a pet's age changes. Also: always."),
+    ("Keep a map and a set",
+     'Let stock be an empty map from text to number.\nSet the entry for "apples" in stock to 6.\nLet tags be a set of "fresh", "local" and "fresh".',
+     "Look up safely with: the entry for \"apples\" in stock or else 0."),
+    ("Work with dates",
+     'Let launch be the date "2026-03-01".\nLet deadline be 14 days after launch.\nSay "{the days from launch to deadline} days ({the weekday of launch})."',
+     "Also: days before, comes before, comes after, today."),
+    ("Model states with a tagged union",
+     'A parcel is one of:\n  waiting.\n  sent with a courier (text).\nLet shipment (parcel) be sent whose courier is "NorthPost".\nDepending on shipment:\n  For waiting:\n    Say "Waiting."\n  For sent:\n    Say "Sent via {shipment\'s courier}."',
+     "Each branch narrows shipment so variant fields are checked before running."),
+    ("Choose inline",
+     'Let status be "ready" if (the entry for "apples" in stock or else 0) is more than 0, otherwise "empty".\nSay status.',
+     "Also: Try: ... Either way: for cleanup, and the json of ... for JSON."),
     ("Test your program",
      "For example, Rex's age is 4.",
      "If it is not true when the program gets here, the program stops and says so."),
@@ -246,6 +266,8 @@ SITE_DOCS = (
 SPA_REDIRECTS = (
     ("playground.html", "/playground", "The playground — EnglishScript",
      "Write and run EnglishScript live in the browser."),
+    ("demos.html", "/demos", "Demos & new syntax — EnglishScript",
+     "Runnable demos of maps, sets, dates, tagged unions, components, keyed lists, and live Pyodide async."),
     ("todo.html", "/todo", "A page — EnglishScript",
      "A live to-do list written in EnglishScript."),
     ("compare.html", "/compare", "Beside JavaScript and Java — EnglishScript",
@@ -324,6 +346,20 @@ def studio_page(runtime_zip=None):
         runtime_zip=runtime_zip,
     )
     return site_metadata(rendered, "studio.html")
+
+
+def async_demo_page(runtime_zip=None):
+    sys.path.insert(0, str(ROOT))
+    from englishscript.app_builder import build_app_html
+
+    entry = ROOT / "examples" / "web_async_demo.english"
+    rendered = build_app_html(
+        entry.read_text(encoding="utf-8"),
+        folder=entry.parent,
+        name=entry.name,
+        runtime_zip=runtime_zip,
+    )
+    return site_metadata(rendered, "async_demo.html")
 
 
 def redirect_page(name, route, title, description):
@@ -575,6 +611,7 @@ def main():
     generated = {
         "index.html": spa_page(runtime_zip=app_zip),
         "studio.html": studio_page(runtime_zip=app_zip),
+        "async_demo.html": async_demo_page(runtime_zip=app_zip),
     }
     for name, route, title, desc in SPA_REDIRECTS:
         generated[name] = redirect_page(name, route, title, desc)

@@ -28,8 +28,8 @@ Every example in [the grammar](reference.html) is run by the test suite, and so 
 
 - **You still have to learn which sentences are accepted.** This is the old weakness of English-like languages, and it is not gone. The error messages are the defence against it, and whether they are enough is an open question that only people who did not write the compiler can answer.
 - **Arithmetic reads worse in words.** For this reason sums are written in symbols, as English writing has done for centuries.
-- **It is slow.** Each sentence becomes a Python closure and numbers are exact fractions. That suits bookkeeping and teaching, and it does not suit heavy computation.
-- **It is not finished.** Lists cannot yet be put in order. Dates, units, picking from a group and doing things at the same time have a designed syntax and no implementation.
+- **It is slow.** Each sentence becomes a Python closure and numbers are exact fractions. That suits bookkeeping, interactive pages and teaching, and it does not suit heavy computation.
+- **Units and some higher-order abstractions are still ahead.** Maps, sets, dates, sorting, projection, tagged unions, encapsulated components, keyed lists, and live Pyodide async concurrency are built and runnable ([see the Demos](demos.html)), while dimensional units and native compilation remain future work.
 - **Strictness is sometimes tedious.** In a nested loop the compiler makes you write “the treasure's worth” where a person would have understood “its worth”.
 
 ---
@@ -114,6 +114,7 @@ What has not been tried is the claim that matters most. Nobody has measured whet
 ## Read more
 
 - [The playground](playground.html), to write a program of your own.
+- [Demos & new syntax](demos.html): live runnable examples of maps, sets, dates, tagged unions, cleanup blocks, JSON, encapsulated components, keyed lists, and Pyodide async ([open the standalone async app](async_demo.html)).
 - [A page](todo.html): a to-do list for the web, written in these sentences, with every element of the page a thing in the program.
 - [Play Pokémon Red through Brock](red/index.html), an EnglishScript campaign from Pallet Town to the Boulder Badge.
 - [FizzBuzz, every way](fizzbuzz.html): one small program in EnglishScript, beside the same program in each of its rivals.

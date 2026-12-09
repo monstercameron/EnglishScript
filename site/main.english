@@ -18,7 +18,7 @@ Inside Root Shell:
   There is a footer called Site Footer, dressed as Colophon.
   Inside Site Footer:
     There is a note called Footer Finis whose wording is "Finis.", dressed as Finis Mark.
-    There is a prose called Footer Note whose wording is "This entire site — markup, typography, vellum and candlelight themes, hash router, and live compiler workbench — is written in **EnglishScript** and runs on Pyodide WebAssembly. Also explore [Boulder Field Lab](boulder/index.html), [Research & Thesis](#/research), [FizzBuzz, Every Way](#/fizzbuzz), [Unified Web Language](#/web), [The Page Library](#/page), [Vulkan Library](#/vulkan), [In an Editor](#/editors), and [Risks and Questions](#/concerns).", dressed as Colophon Note.
+    There is a prose called Footer Note whose wording is "This entire site — markup, typography, vellum and candlelight themes, hash router, and live compiler workbench — is written in **EnglishScript** and runs on Pyodide WebAssembly. Also explore [Live Async Demo](async_demo.html), [Boulder Field Lab](boulder/index.html), [Research & Thesis](#/research), [FizzBuzz, Every Way](#/fizzbuzz), [Unified Web Language](#/web), [The Page Library](#/page), [Vulkan Library](#/vulkan), [In an Editor](#/editors), and [Risks and Questions](#/concerns).", dressed as Colophon Note.
 
 To hide every view:
   Now Treatise View is hidden.
@@ -34,6 +34,10 @@ To show route for a path (text):
       Now Playground View is not hidden.
       Initialize playground.
       Title the page "The playground — EnglishScript".
+    For "/demos":
+      Now Doc View is not hidden.
+      Load document with "Demos & New Syntax" under "Maps, sets, dates, tagged unions, cleanup blocks, encapsulated components, keyed lists, and live Pyodide async — runnable right here in English." from "content/demos.md".
+      Title the page "Demos — EnglishScript".
     For "/todo":
       Now Todo View is not hidden.
       Open todo showcase.

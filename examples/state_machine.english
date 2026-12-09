@@ -1,0 +1,62 @@
+A shipment is one of:
+    queued.
+    packing with a boxes (number) and a courier (text).
+    delivered with a receipt (text).
+    cancelled with a reason (text).
+
+Let stock be an empty map from text to number.
+Set the entry for "lantern" in stock to 5.
+Set the entry for "compass" in stock to 2.
+
+Let tags be a set of "fragile", "priority", and "fragile".
+Add "insured" to tags.
+
+Let audit (list of text) be an empty list of text.
+
+To describe a current (shipment):
+    Depending on the current:
+        For queued:
+            Say "Shipment queued.".
+        For packing:
+            Say "Packing {the current's boxes} boxes via {the current's courier}.".
+        For delivered:
+            Say "Delivered (receipt {the current's receipt}).".
+        For cancelled:
+            Say "Cancelled: {the current's reason}.".
+
+To reserve a sku (text) with a quantity (number):
+    Let available be the entry for the sku in stock or else 0.
+    Try:
+        If the quantity is more than available:
+            Fail because "only {available} left in stock for {the sku}".
+        Let remaining be (available - the quantity) clamped between 0 and 100.
+        Set the entry for the sku in stock to remaining.
+        Add "reserved {the quantity} {the sku}" to audit.
+    Either way:
+        Say "Checked {the sku}.".
+
+Let status (shipment) be packing whose boxes is 3 and whose courier is "NorthPost".
+Describe status.
+
+Reserve "lantern" with 2.
+Try:
+    Reserve "compass" with 9.
+If that fails:
+    Set status to cancelled whose reason is the problem.
+
+Describe status.
+Let lanterns be the entry for "lantern" in stock or else 0.
+Let note be "in stock" if lanterns is more than 0, otherwise "sold out".
+Say "Lanterns: {lanterns} ({note})."
+Let tag summary be (tags in order) joined with ", ".
+Say "Tags: {tag summary}."
+
+Let encoded be the json of stock.
+Say "Stock JSON: {encoded}"
+Let restored be encoded from json as (map from text to number).
+If restored is not nothing:
+    For example, (the entry for "lantern" in restored or else 0) is 3.
+    For example, (the entry for "compass" in restored or else 0) is 2.
+
+For example, the number of items in tags is 3.
+For example, the number of items in audit is 1.

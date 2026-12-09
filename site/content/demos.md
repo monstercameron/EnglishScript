@@ -1,0 +1,223 @@
+EnglishScript pairs strict, single-meaning English with the day-to-day ergonomics of Go and JavaScript: typed maps and sets, tagged unions with flow narrowing, calendar dates, sorting and projection, catchless cleanup blocks, JSON serialization, qualified module aliases, encapsulated UI components, declarative keyed lists, and live Pyodide `async`/`await` with debouncing and browser fetch.
+
+Every numbered example below runs live in your browser with the real compiler — press **Run** or **Open in playground** on any card, or launch the standalone single-HTML web apps:
+
+- **[Open Live Async, Fetch & Components App](async_demo.html)** — live debounced search with automatic cancellation, browser `fetch` via Pyodide, background clock ticks, dates, tagged unions, and keyed components in one standalone HTML file.
+- **[Open EnglishScript Studio](studio.html)** — complete expense tracker with palettes, looks, modal dialogs, hash routing, and System 3 proofs.
+- **[Open the Playground](playground.html)** — load `Maps, sets, tagged unions & JSON`, `Release calendar (dates & ordering)`, `Reusable components & keyed lists`, or `Async, fetch & components in Pyodide` from the menu and click **Run** or **Mount page**.
+
+## 1. Typed Maps and Sets
+
+Maps (`map from K to V`) and sets (`set of T`) replace boilerplate lookup tables. Missing keys always yield an optional value, so `or else` makes every lookup safe before the program runs.
+
+```englishscript-run
+Let stock be an empty map from text to number.
+Set the entry for "lantern" in stock to 5.
+Set the entry for "compass" in stock to 2.
+Set the entry for "lantern" in stock to (the entry for "lantern" in stock or else 0) - 2.
+
+Let tags be a set of "fragile", "priority" and "fragile".
+Add "insured" to tags.
+Add "priority" to tags.
+
+Let lanterns be the entry for "lantern" in stock or else 0.
+Let missing be the entry for "rope" in stock or else 0.
+Let tag summary be (tags in order) joined with ", ".
+Let keys summary be (the keys of stock) joined with ", ".
+
+Say "Lanterns: {lanterns}, rope: {missing} (keys: {keys summary})."
+Say "Tags ({the number of items in tags}): {tag summary}."
+For example, lanterns is 3.
+For example, the number of items in tags is 3.
+```
+
+```output
+Lanterns: 3, rope: 0 (keys: lantern, compass).
+Tags (3): fragile, insured, priority.
+```
+
+## 2. Tagged Unions with Exhaustive Narrowing
+
+Like TypeScript discriminated unions or Go sum-type patterns, a multi-line `is one of:` declares variants that carry their own typed payloads. Inside each `For <variant>:` branch of `Depending on`, the compiler narrows the value so payload fields are statically verified.
+
+```englishscript-run
+A loadstate is one of:
+  idle.
+  loading.
+  ready with a count (number) and a summary (text).
+  failed with a reason (text).
+
+To report a current (loadstate):
+  Depending on the current:
+    For idle:
+      Say "Idle."
+    For loading:
+      Say "Loading..."
+    For ready:
+      Say "Ready ({the current's count}): {the current's summary}."
+    For failed:
+      Say "Failed: {the current's reason}."
+
+Let state (loadstate) be idle.
+Report state.
+Set state to ready whose count is 12 and whose summary is "12 issues matched".
+Report state.
+Set state to failed whose reason is "server timed out".
+Report state.
+```
+
+```output
+Idle.
+Ready (12): 12 issues matched.
+Failed: server timed out.
+```
+
+## 3. Dates, Ordering, Projection and Statistics
+
+Calendar dates are a first-class type with arithmetic (`days after`, `days before`, `the days from ... to ...`, `the weekday of`) and comparisons (`comes before`, `comes after`). Collections can be sorted by any property (`in order of`), projected (`the label of each ... in ...`), and summarized (`the smallest of`, `the largest of`, `the average of`).
+
+```englishscript-run
+A milestone has a label (text), a due (date), and a score (number).
+
+Let kickoff be the date "2026-03-01".
+Let beta be 14 days after kickoff.
+Let launch be 28 days after kickoff.
+Let freeze be 3 days before launch.
+
+There is a milestone called PublicLaunch whose label is "Public Launch" and whose due is launch and whose score is 95.
+There is a milestone called CodeFreeze whose label is "Code Freeze" and whose due is freeze and whose score is 80.
+There is a milestone called PrivateBeta whose label is "Private Beta" and whose due is beta and whose score is 70.
+
+Let schedule be a list of PublicLaunch, CodeFreeze, and PrivateBeta.
+Let ordered be schedule in order of due.
+Let labels be the label of each milestone in ordered.
+Let timeline be labels joined with " -> ".
+Let scores be the score of each milestone in ordered.
+
+Say "Kickoff: {kickoff} ({the weekday of kickoff})."
+Say "Timeline: {timeline}."
+Say "Span: {the days from kickoff to launch} days."
+Say "Scores: min {the smallest of scores or else 0}, max {the largest of scores or else 0}, avg {the average of scores or else 0}."
+For example, the days from kickoff to beta is 14.
+```
+
+```output
+Kickoff: 2026-03-01 (Sunday).
+Timeline: Private Beta -> Code Freeze -> Public Launch.
+Span: 28 days.
+Scores: min 70, max 95, avg 81.6667.
+```
+
+## 4. Catchless Cleanup, Inline Conditionals and JSON
+
+`Try: ... Either way:` guarantees cleanup runs on both success and failure (like Go's `defer` or JS `try ... finally`) while preserving transactional rollback on outer `If that fails:` recovery. Inline conditionals, `clamped between`, and typed `the json of` / `from json as` complete everyday data handling.
+
+```englishscript-run
+Let stock be an empty map from text to number.
+Set the entry for "lantern" in stock to 5.
+
+To reserve a sku (text) with a quantity (number):
+  Let available be the entry for the sku in stock or else 0.
+  Try:
+    If the quantity is more than available:
+      Fail because "only {available} left for {the sku}".
+    Let remaining be (available - the quantity) clamped between 0 and 100.
+    Set the entry for the sku in stock to remaining.
+  Either way:
+    Say "Checked {the sku}."
+
+Reserve "lantern" with 2.
+Try:
+  Reserve "lantern" with 9.
+If that fails:
+  Say "Refused: {the problem}"
+
+Let left be the entry for "lantern" in stock or else 0.
+Let status be "in stock" if left is more than 0, otherwise "sold out".
+Let encoded be the json of stock.
+Let restored be encoded from json as (map from text to number).
+
+Say "Lanterns: {left} ({status})."
+Say "JSON: {encoded}"
+If restored is not nothing:
+  For example, (the entry for "lantern" in restored or else 0) is 3.
+```
+
+```output
+Checked lantern.
+Checked lantern.
+Refused: only 3 left for lantern
+Lanterns: 3 (in stock).
+JSON: {"lantern": 3}
+```
+
+## 5. Qualified Chapter Aliases
+
+Large projects can import two chapters that define overlapping names without conflict, using Go-style aliases:
+
+```text
+Use the billing chapter as billing.
+Use the shipping chapter as shipping.
+
+Let subtotal be billing's quote for 3 items.
+Let postage be shipping's quote for 3 items.
+Say "Total: {subtotal + postage}."
+```
+
+See [the grammar](reference.html) (§16) for full namespace qualification rules for kinds, adjectives, verbs, and worked-out properties.
+
+## 6. Encapsulated Components and Declarative Keyed Lists
+
+UI components are declared with `Inside each <kind>:` so every widget owns its private DOM elements, reactive `Keep` rules, and scoped `Whenever` event handlers. Pair them with `Keep a <widget> for each ...:` for automatic keyed reconciliation — sorting, filtering, adding, and removing items without losing local component state.
+
+```englishscript
+A taskrow is a kind of panel.
+A taskrow has a task (task), a caption (text), and a hits (number).
+A taskrow starts with a hits of 0.
+
+Inside each taskrow:
+  There is a note called Display whose wording is its caption.
+  There is a button called Bump whose label is "Bump (0)".
+  There is a button called Drop whose label is "Remove".
+  Keep Display's wording as "{its caption} (bumps: {its hits})".
+  Keep Bump's label as "Bump ({its hits})".
+  Whenever Bump is pressed:
+    Add 1 to its hits.
+  Whenever Drop is pressed:
+    Remove its task.
+
+Inside TaskItems:
+  Keep a taskrow, dressed as Card Box, for each open task in order of priority:
+    task is the task.
+    caption is its title.
+```
+
+Load **Reusable components & keyed lists** in [the playground](playground.html) and press **Mount page**, or try it live in **[the Async & Components Demo](async_demo.html)**.
+
+## 7. Live Pyodide Async, Debouncing and Browser Fetch
+
+Single-HTML apps run on Pyodide's live browser event loop (`run_async`). Handlers support `after <N> milliseconds of stillness` debouncing, `stopping any earlier run` automatic task cancellation, `Wait <N> milliseconds.`, background `Meanwhile:` / `Every <N> milliseconds` loops, and non-blocking `Ask the web for ...` calls backed by `pyodide.http.pyfetch`:
+
+```englishscript
+Whenever Query is changed, after 250 milliseconds of stillness, stopping any earlier run:
+  Set current state to loading.
+  Show the current state.
+  Wait 120 milliseconds.
+  Let term be Query's wording.
+  Set current state to ready whose count is runs and whose summary is "matched {term}".
+  Show the current state.
+
+Whenever PingServer is pressed, stopping any earlier run:
+  Try:
+    Ask the web for "status.json" and let the report (status) be the reply.
+    Set FetchOut's wording to "Server: {the report's server} v{the report's version}".
+  If that fails:
+    Set FetchOut's wording to "Fetch error: {the problem}".
+
+Meanwhile:
+  Every 500 milliseconds until ticks is 10000:
+    Add 1 to ticks.
+    Set ClockNote's wording to "Ticks: {ticks}".
+```
+
+Try all three running together in real WebAssembly right now: **[Open Live Async, Fetch & Components App](async_demo.html)**, or read the full web specification in **[Unified Web Language](WEB.md)**.

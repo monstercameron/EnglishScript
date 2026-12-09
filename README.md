@@ -14,7 +14,8 @@ with a message that says what is unclear and how to mend it.
 
 <p align="center">
   <a href="https://monstercameron.github.io/EnglishScript/"><b>Read the treatise</b></a> &nbsp;·&nbsp;
-  <a href="https://monstercameron.github.io/EnglishScript/todo.html"><b>See a web page written in English</b></a> &nbsp;·&nbsp;
+  <a href="https://monstercameron.github.io/EnglishScript/demos.html"><b>Live demos &amp; new syntax</b></a> &nbsp;·&nbsp;
+  <a href="https://monstercameron.github.io/EnglishScript/async_demo.html"><b>Async &amp; components app</b></a> &nbsp;·&nbsp;
   <a href="https://monstercameron.github.io/EnglishScript/reference.html"><b>The grammar</b></a> &nbsp;·&nbsp;
   <a href="https://monstercameron.github.io/EnglishScript/compare.html"><b>Beside JavaScript and Java</b></a>
 </p>
@@ -69,7 +70,10 @@ The argument at length is **[the treatise](https://monstercameron.github.io/Engl
 | | |
 |---|---|
 | **[The treatise](https://monstercameron.github.io/EnglishScript/)** | The argument for the language, with examples that run where they stand, and a chapter on agents and what a program means. |
-| **[The playground](https://monstercameron.github.io/EnglishScript/playground.html)** | An editor that marks your program as a teacher would, with corrections you can accept, twenty-four examples and a list of how to say things. |
+| **[The playground](https://monstercameron.github.io/EnglishScript/playground.html)** | An editor that marks your program as a teacher would, with corrections you can accept, twenty-eight examples (including maps, sets, tagged unions, dates, reusable components, and Pyodide async), and a list of how to say things. |
+| **[Demos & new syntax](https://monstercameron.github.io/EnglishScript/demos.html)** | Live runnable walkthrough of EnglishScript's Go/JS-style features: typed maps and sets, tagged unions with flow narrowing, calendar dates, sorting and projection, catchless `Try:`/`Either way:` cleanup, JSON, qualified chapter aliases, encapsulated components, keyed lists, and debounced async. |
+| **[Async & components app](https://monstercameron.github.io/EnglishScript/async_demo.html)** | A standalone single-HTML Pyodide WebAssembly app demonstrating debounced search with automatic cancellation, live browser fetch (`pyfetch`), background clock ticks, dates, tagged unions, and encapsulated keyed components. |
+| **[EnglishScript Studio](https://monstercameron.github.io/EnglishScript/studio.html)** | A standalone single-HTML web application written entirely in EnglishScript — markup, palettes, looks, hash routing, dialogs, and System 3 proofs. |
 | **[A page](https://monstercameron.github.io/EnglishScript/todo.html)** | A to-do list for the web written in EnglishScript, as a book of four chapters, with its files and the things behind the page shown beside it. |
 | **[Pokémon Red through Brock](https://monstercameron.github.io/EnglishScript/red/)** | Play the campaign in your browser, from Pallet Town to the Boulder Badge. |
 | **[Four systems](https://monstercameron.github.io/EnglishScript/systems.html)** | Exact sentences (System 0), a model that judges in the manner of TypeSafe's Jev (System 1), a model that writes (System 2), and compile-time promises (System 3): which work belongs to which, how one program abstracts across multiple dimensions for different roles, and ten runnable examples from a single rule to a proved guardrail. |
@@ -132,7 +136,9 @@ Recent refinements make larger programs read more naturally. A kind can give its
 
 Text patterns describe and find structure without a letter-by-letter loop: `A date looks like a day, "/", a month, "/" and a year.`, `the date in the line`, and `the line with each date replaced by "today"`. `Depending on` and `Choose the answer by` can branch on several values, ranges and patterns. A named problem kind lets a program recover from one particular failure with `If that fails because of ...`.
 
-Programs can ask for multi-line text with `these lines:`, wait with `Wait`, or run strands with `At the same time`, `Meanwhile`, `Whichever finishes first` and `Try within` or `Try while`. Values may be checked and read as another type with `can be read as`, `as money` or `as text`; `Stop at this card.` leaves just the loop over cards. Small improvements include `rounded down`, `the letters of`, `between`, `Say a blank line.`, and multi-word verbs such as `To type the rival nickname:`. The canvas library names its shades (`as black`), lets a program place the pen (`Move the pen to`) and draw a picture by row (`Draw the row`). See [docs/REFINEMENTS.md](docs/REFINEMENTS.md) for the design and [the grammar](https://monstercameron.github.io/EnglishScript/reference.html) for the full forms.
+Programs can ask for multi-line text with `these lines:`, wait with `Wait` (including `milliseconds`), or run concurrent strands with `At the same time`, `Meanwhile`, `Whichever finishes first` and `Try within` or `Try while` — on both native Python and Pyodide's live browser event loop. Values may be checked and read as another type with `can be read as`, `as money` or `as text`; `Stop at this card.` leaves just the loop over cards. Small improvements include `rounded down`, `the letters of`, `between`, `clamped between`, `Say a blank line.`, and multi-word verbs such as `To type the rival nickname:`. The canvas library names its shades (`as black`), lets a program place the pen (`Move the pen to`) and draw a picture by row (`Draw the row`).
+
+Go- and JavaScript-style scaling features make full web applications clean to write in one language: typed **maps** (`map from text to number`) and **sets** (`set of text`), **tagged unions** (`A loadstate is one of:` with typed variant payloads and flow narrowing in `Depending on`), **calendar dates** (`the date "2026-03-01"`, `14 days after`, `the days from ... to ...`, `the weekday of`), **sorting, projection & statistics** (`in order of`, `the label of each ... in ...`, `the smallest of`, `the average of`), **catchless cleanup** (`Try:` + `Either way:`), **inline conditionals** (`"in stock" if ... otherwise "sold out"`), **JSON** (`the json of`, `from json as`), **qualified chapter aliases** (`Use the billing chapter as billing.`), **encapsulated UI components** (`Inside each taskrow:`) with **declarative keyed lists** (`Keep a taskrow for each open task:`), and **debounced, cancellable async handlers** (`Whenever Query is changed, after 250 milliseconds of stillness, stopping any earlier run:`) with non-blocking browser `Ask the web for ...` fetch. See [docs/SYNTAX.md](docs/SYNTAX.md) (§16), [docs/WEB.md](docs/WEB.md) (§5), and [live demos](https://monstercameron.github.io/EnglishScript/demos.html).
 
 <details>
 <summary><b>The sentence forms</b></summary>
@@ -162,7 +168,13 @@ Programs can ask for multi-line text with `these lines:`, wait with `Wait`, or r
 | Compare | `is`, `is not`, `is less than`, `is more than`, `is at least`, `is at most`, `is divisible by` |
 | Loop | `For each poor dragon:`, `For each rival in dragons:`, `For each word in the words of the line:`, `Repeat 3 times:`, `While ...:` |
 | Count and add up | `the number of ancient dragons`, `the total worth of Smaug's treasures`, `the number of items in the words` |
-| Lists | `Let the scores be a list of 3, 8 and 5.`, `an empty list of numbers`, `Add 10 to the scores.`, `item 2 of the scores`, `Set item 2 of the scores to 9.`, `the total of the scores`, `the names joined with ", "`, `If 10 is in the scores:`, and as a property, `a shelf (list of treasures)` |
+| Lists | `Let the scores be a list of 3, 8 and 5.`, `an empty list of numbers`, `Add 10 to the scores.`, `item 2 of the scores`, `Set item 2 of the scores to 9.`, `the total of the scores`, `the scores in order`, `schedule in order of due`, `the label of each item in schedule`, `the smallest of scores or else 0`, `the names joined with ", "`, `If 10 is in the scores:`, and as a property, `a shelf (list of treasures)` |
+| Maps & sets | `an empty map from text to number`, `Set the entry for "lantern" in stock to 5.`, `the entry for "lantern" in stock or else 0`, `the keys of stock`, `a set of "a", "b"`, `Add "c" to tags.` |
+| Dates | `the date "2026-03-01"`, `today`, `14 days after kickoff`, `3 days before launch`, `the days from kickoff to launch`, `the weekday of kickoff`, `If freeze comes before launch:` |
+| Tagged unions | `A loadstate is one of:` then `ready with a count (number).`, `ready whose count is 4`, narrowed automatically in `Depending on state:` |
+| Inline conditional & JSON | `"yes" if n is more than 0, otherwise "no"`, `x clamped between 0 and 100`, `the json of stock`, `encoded from json as (map from text to number)` |
+| Components & keyed lists | `Inside each taskrow:` (private DOM children, `Keep`, `Whenever`), `Keep a taskrow, dressed as Card, for each open task in order of priority:` |
+| Async & web fetch | `Wait 120 milliseconds.`, `Whenever Query is changed, after 250 milliseconds of stillness, stopping any earlier run:`, `Meanwhile: Every 500 milliseconds:`, `Ask the web for "status.json" and let the report (status) be the reply.` |
 | Arithmetic | `the remainder of 17 divided by 5`, `17 rounded up to the nearest 5`, `2 raised to the power of 10`, `the square root of 81`, `the larger of $5 and $8`, `the absolute value of -4` |
 | A fixed set of choices | `A mood is one of sleepy, grumpy or content.` then `a mood (mood)` |
 | Recover from a problem | `Try:` then `If that fails:` with `the problem`, and `Either way:` for what must be done in any case; `Fail because "..."`, `Fail again.`; `If the problem is a broken rule:` |
@@ -171,17 +183,17 @@ Programs can ask for multi-line text with `these lines:`, wait with `Wait`, or r
 | React to a change | `Whenever a knight becomes broke:`, `Whenever Adder becomes pressed:`, `Whenever a card becomes not ticked:`, and once when a turn is over, `Whenever everything has settled:` |
 | Keep something true | `Keep Tally's wording as "{the number of open cards} left".`, `Keep each card's order as the standing of the card.`, `Keep each card hidden when the card is ticked.` |
 | Use a library | `Use the vulkan library.`, `Use the page library.` |
-| Use another file | `Use the calendar chapter.`, `Use the calendar chapter of the almanac book.`, and in the chapter, `This chapter shares only leapness and weekday.` |
+| Use another file | `Use the calendar chapter.`, `Use the billing chapter as billing.`, `Use the calendar chapter of the almanac book.`, and in the chapter, `This chapter shares only leapness and weekday.` |
 | Test | `For example, the hoard of Smaug is $12,000.` |
 | Promise | `In every case, ...`, `This verb works only when ...`, `This verb changes only ...` (or `This verb changes nothing.`), `By the end, ...`, `Each time round, ...` |
 
 </details>
 
-Types are `number`, `money`, `text`, `percent`, `yes or no`, any kind you describe, and lists such as `list of text`. Comments start with `#`. Layout carries the nesting: one sentence to a line, a colon and an indent for a block.
+Types are `number`, `money`, `text`, `percent`, `yes or no`, `date`, any kind or tagged union you describe, `list of ...`, `map from ... to ...`, and `set of ...`. Comments start with `#`. Layout carries the nesting: one sentence to a line, a colon and an indent for a block.
 
-**Chapters and books.** A program can be split over files. A chapter is a file, a book is a folder of them, and a chapter says in its first sentence which of its words other files may use.
+**Chapters and books.** A program can be split over files. A chapter is a file, a book is a folder of them, chapters can be imported under Go-style aliases (`Use the billing chapter as billing.`), and a chapter says in its first sentence which of its words other files may use.
 
-**Libraries.** Two come with the compiler. [`page`](docs/PAGE.md) makes things that are elements of a web page, bound both ways. [`vulkan`](docs/VULKAN.md) draws shaded triangles on a real graphics card.
+**Libraries.** Built-in libraries include [`page`](docs/PAGE.md) (declarative markup, palettes, looks, components, keyed lists, hash routing, and single-HTML WebAssembly bundling in [`docs/WEB.md`](docs/WEB.md)), `web` (typed HTTP/browser `fetch` requests), `sandbox` (in-browser compiler/prover workbench), and [`vulkan`](docs/VULKAN.md) (shaded triangles on a real graphics card).
 
 ## Examples
 
@@ -201,6 +213,11 @@ Types are `number`, `money`, `text`, `percent`, `yes or no`, any kind you descri
 | `examples/web_almanac.english` | The same chapters set out as a web page: a menu of years, a table of feasts and a link. |
 | `examples/triage.english` | Sorting the post: a model judges which team each letter belongs to and how upset the customer is, and the program decides in three bands. It replays recorded answers with `--model replay:examples/triage_answers.txt`, and with no model it keeps every letter for a person. |
 | `examples/web_counters.english` | Three counters on one page, built by one verb: how to make several of something, and keep what a program is about apart from how it is shown. |
+| `examples/state_machine.english` | Typed maps, sets, tagged unions with exhaustive flow narrowing, catchless `Try:`/`Either way:` cleanup, inline conditionals, and JSON round-tripping. |
+| `examples/release_calendar.english` | Exact calendar dates, date arithmetic, sorting things by property, projection, and list statistics. |
+| `examples/web_components.english` | Encapsulated `Inside each` UI components with private state and declarative `Keep a ... for each` keyed list reconciliation. |
+| `examples/web_async_demo.english` | Live Pyodide async web app: debounced search with cancellation, browser `fetch`, background clock ticks, dates, tagged unions, and keyed components. |
+| `examples/web_studio.english` | Single-HTML EnglishScript web app with palettes, looks, hash routing, dialogs, and live System 3 proofs. |
 | `examples/triangle.english` | A shaded triangle drawn in characters, following the steps of a Vulkan program without a graphics card. |
 | `examples/gpu_triangle.english` | The same triangle on a real graphics card, through the Vulkan API. |
 | `examples/sha256.english` | SHA-256 from first principles, in a language with no bit operators, remainders or arrays. It agrees with other implementations. |
@@ -230,10 +247,9 @@ Types are `number`, `money`, `text`, `percent`, `yes or no`, any kind you descri
 
 - **It does not accept loose English.** Every sentence must fit one of the forms above.
 - **It is slow.** Each sentence costs about a millionth of a second and numbers are exact fractions, which cost many times what a processor's own numbers do. The SHA-256 example, written before the language had lists or remainders, manages about 300 bytes a second.
-- **Lists cannot yet be put in order.** They can be written out, added to, indexed and changed, but not sorted, said whole or compared.
-- **Several features are designed but not built:** dates and the clock, units, picking and ordering within a group, a kind that is a kind of another, and doing things at the same time. Sections 12 and 13 of [docs/SYNTAX.md](docs/SYNTAX.md) give each a syntax.
+- **Dimensional units and native compilation are still ahead.** Maps, sets, dates, sorting, projection, tagged unions, sub-kinds, encapsulated components, keyed lists, and live Pyodide async concurrency are built and tested; dimensional units and an ahead-of-time native backend remain future work.
 - **Plurals are formed by rule** ("dragons", "ponies", "foxes"). An irregular one is not guessed: it has to be stated where the kind is described, as in `A child (plural children) has ...`.
-- **The libraries are small.** `page` has thirteen kinds of element, among them tables, menus, pictures and links, and stops there. `vulkan` has run on one computer and draws off screen to a file.
+- **No external package registry.** The compiler ships its own `page`, `web`, `sandbox`, and `vulkan` libraries with zero third-party Python dependencies.
 
 Where the design will strain has been looked at properly. Forty-two concerns were measured against the compiler one by one, and an adversarial review of the reference found twenty-four more things to settle. The verdicts, the figures and what matters most are in **[docs/CONCERNS.md](docs/CONCERNS.md)**.
 

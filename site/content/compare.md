@@ -334,9 +334,9 @@ The two are often confused because of the name, which was a piece of marketing i
 | Types | Belong to values, and are looked at while running | Declared or worked out for every variable, and checked before running | Written in brackets where a kind is described, worked out elsewhere, and checked before running |
 | Checked before it runs | That it can be parsed | Types, names, and that declared failures are handled | That every word has a meaning, that every sentence has one reading, the kinds of value, and that a value which may be missing has been looked for |
 | A missing value | `null` and `undefined`, found when used | `null`, found when used | `nothing`, allowed only where `if any` says so, and checked before use |
-| Objects | Prototypes, with classes written over them | Classes, interfaces and inheritance | Kinds with properties and adjectives; no inheritance |
-| Doing two things at once | One thread and a queue of events; promises | Threads | `Wait` suspends a strand; `At the same time`, `Meanwhile` and `Whichever finishes first` order concurrent work. |
-| Splitting a program up | Modules, with `import` and `export` | Packages, and `public` or `private` on each member | Chapters and books; a chapter says which of its words it shares |
+| Objects | Prototypes, with classes written over them | Classes, interfaces and inheritance | Kinds with properties, adjectives, sub-kinds (`is a kind of`), tagged unions (`is one of:`), and encapsulated UI components (`Inside each`) |
+| Doing two things at once | One thread and a queue of events; promises | Threads | Live `async`/`await` (including Pyodide in the browser): `Wait`, `At the same time`, `Meanwhile`, `Whichever finishes first`, debounced `after ... of stillness`, and `stopping any earlier run`. |
+| Splitting a program up | Modules, with `import` and `export` | Packages, and `public` or `private` on each member | Chapters and books with explicit sharing (`This chapter shares only ...`) and Go-style aliases (`Use the billing chapter as billing.`) |
 | Tests and rules | In libraries | In libraries | In the language: `For example`, `never`, `always` |
 | Where it runs | Every browser, and servers | The Java virtual machine | Wherever Python does, and in a browser through WebAssembly |
 | Speed | Fast: compiled as it runs | Fast: compiled as it runs | Slow. Its SHA-256 manages about 300 bytes a second. |
@@ -358,13 +358,25 @@ The plainest difference between the two is when they find a mistake. Java finds 
 
 **From neither, the sentence.** Both of the others are written in a notation and read by people trained in it. EnglishScript is written in the reader's language, and spends its strictness on making sure that what the reader understands is what will happen.
 
+## Modern ergonomics: beside Go and TypeScript
+
+Modern web and backend apps lean on maps, sets, discriminated unions, deterministic cleanup (`defer` / `finally`), dates, JSON, reusable components, and cancellable async. EnglishScript expresses each of those directly in strict English — [see the Demos page](demos.html) and [live Async & Components App](async_demo.html) for full runnable examples:
+
+| Everyday pattern | Go / TypeScript | EnglishScript |
+| --- | --- | --- |
+| Typed map & safe lookup | `stock["lantern"] ?? 0` | `the entry for "lantern" in stock or else 0` |
+| Deduplicated set & membership | `new Set(["a", "b"]); tags.has("a")` | `Let tags be a set of "a", "b".` / `If "a" is in tags:` |
+| Discriminated union | `type State = { kind: "ready"; count: number } \| ...` | `A loadstate is one of:` + `ready with a count (number).` |
+| Cleanup on exit | `defer cleanup()` / `try { ... } finally { ... }` | `Try: ... Either way:` |
+| Sorting & projection | `items.toSorted(...).map(x => x.label)` | `the label of each item in (items in order of due)` |
+| Reusable component & keyed list | React / Svelte component + `key={item.id}` | `Inside each taskrow:` + `Keep a taskrow for each open task:` |
+| Debounced cancellable async | `setTimeout` + `AbortController` | `Whenever Query is changed, after 250 milliseconds of stillness, stopping any earlier run:` |
+
 ## What they can do that it cannot
 
 - **Run fast.** Either of them is many thousands of times quicker. EnglishScript turns each sentence into a Python function and counts in exact fractions.
-- **Hold data in more shapes.** They have arrays, maps and sets. EnglishScript has things with properties, and lists that can be added to, indexed and changed but not yet sorted. It has no maps and no sets.
-- **Call on other people's work.** Each has hundreds of thousands of published libraries. EnglishScript has two, both in its own repository.
-- **Do several things at once.** That part of EnglishScript is designed and not built.
-- **Be debugged.** They have steppers, profilers and editors that know the language. EnglishScript has a linter and a playground.
-- **Grow large.** Programs of a million lines exist in both. The largest EnglishScript program is a few hundred sentences long.
+- **Call on other people's work.** Each has hundreds of thousands of published libraries. EnglishScript ships its built-in libraries (`page`, `web`, `vulkan`, `sandbox`), maps, sets, dates, JSON, and single-HTML WebAssembly bundling, without an external package registry.
+- **Be debugged at industrial scale.** They have steppers, profilers and mature IDE ecosystems. EnglishScript has a linter, a System 3 prover, a language server, and a browser playground.
+- **Grow to millions of lines.** Programs of a million lines exist in both. EnglishScript now supports qualified chapter aliases and encapsulated components for multi-file apps, though its largest programs are thousands of sentences rather than millions.
 
 So this is not a contest, and the table above should not be read as one. JavaScript and Java are tools for building things. EnglishScript is an argument, with a working compiler attached, about one question they both answered early and never reopened: whether a program has to be written in a notation that its eventual readers cannot read. [The treatise](./) makes that argument at length.
