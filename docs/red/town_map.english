@@ -85,29 +85,29 @@ To plot the towns:
     Locate the index.
     Let the left be the square left + Navigator's horizontal * the square spacing.
     Let the top be the square top + Navigator's vertical * the square spacing.
-    Fill Screen from the left by the top with the square size over the square size as 3.
+    Fill Screen from the left by the top with the square size over the square size as black.
     Add 1 to the index.
 
 To draw the town map:
   Set Navigator's current to the town pin for Journey's place.
-  Fill Screen from 0 by 0 with 160 over 144 as 0.
+  Fill Screen from 0 by 0 with 160 over 144 as white.
   Inscribe "TOWN MAP" at 10 by 4.
-  Fill Screen from 23 by 19 with 114 over 100 as 1.
-  Fill Screen from 26 by 22 with 108 over 94 as 2.
-  Fill Screen from 39 by 34 with 4 over 66 as 1.
-  Fill Screen from 39 by 33 with 60 over 4 as 1.
-  Fill Screen from 39 by 51 with 85 over 4 as 1.
-  Fill Screen from 87 by 33 with 4 over 65 as 1.
-  Fill Screen from 39 by 97 with 65 over 4 as 1.
-  Fill Screen from 39 by 109 with 52 over 4 as 1.
+  Fill Screen from 23 by 19 with 114 over 100 as light gray.
+  Fill Screen from 26 by 22 with 108 over 94 as dark gray.
+  Fill Screen from 39 by 34 with 4 over 66 as light gray.
+  Fill Screen from 39 by 33 with 60 over 4 as light gray.
+  Fill Screen from 39 by 51 with 85 over 4 as light gray.
+  Fill Screen from 87 by 33 with 4 over 65 as light gray.
+  Fill Screen from 39 by 97 with 65 over 4 as light gray.
+  Fill Screen from 39 by 109 with 52 over 4 as light gray.
   Plot the towns.
   Locate Navigator's current.
   Let the player x be 28 + Navigator's horizontal * 6.
   Let the player y be 22 + Navigator's vertical * 6.
-  Fill Screen from the player x by the player y with 6 over 6 as 0.
+  Fill Screen from the player x by the player y with 6 over 6 as white.
   Locate Journey's selection.
   Let the cursor x be 27 + Navigator's horizontal * 6.
   Let the cursor y be 21 + Navigator's vertical * 6.
-  Fill Screen from the cursor x by the cursor y with 1 over 8 as 0.
+  Fill Screen from the cursor x by the cursor y with 1 over 8 as white.
   Inscribe Navigator's label at 8 by 121.
   Inscribe "ARROWS B BACK" at 8 by 133.

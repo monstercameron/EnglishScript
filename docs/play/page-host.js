@@ -44,11 +44,18 @@
     const elements = new Map([[0, container]]);
     const ids = new WeakMap([[container, 0]]);
     const written = new WeakMap();
+    const keyboards = new Map();
     let stopped = false;
 
     function send(event, element, value) {
       if (stopped || !ids.has(element)) return;
       const message = value === undefined ? { event, id: ids.get(element) } : { event, id: ids.get(element), value };
+      worker.postMessage(channel ? { type: 'page', channel, event: JSON.stringify(message) } : { type: 'page', event: JSON.stringify(message) });
+    }
+
+    function sendKey(event, id, value) {
+      if (stopped) return;
+      const message = value === undefined ? { event, id } : { event, id, value };
       worker.postMessage(channel ? { type: 'page', channel, event: JSON.stringify(message) } : { type: 'page', event: JSON.stringify(message) });
     }
 
@@ -171,6 +178,12 @@
           keep(String(rest[0]), String(rest[1]));
           continue;
         }
+        if (op === 'keys') {
+          const [serial, keys, typingKeys] = rest;
+          if (!Array.isArray(keys) || !keys.length) keyboards.delete(serial);
+          else keyboards.set(serial, { keys: new Set(keys.map(String)), typing: new Set((typingKeys || []).map(String)) });
+          continue;
+        }
         if (op === 'make') {
           const [id, tag] = rest;
           if (!TAGS.has(tag)) throw new Error(`The page cannot make the element "${tag}".`);
@@ -252,6 +265,39 @@
       written.set(words, words.textContent);
       send('reworded', words, words.textContent);
     }, { ...until, capture: true });
+    function isTypingTarget(target) {
+      if (!target) return false;
+      const tag = String(target.tagName || '').toLowerCase();
+      return tag === 'input' || tag === 'textarea' || tag === 'select' || Boolean(target.isContentEditable);
+    }
+    if (window.addEventListener) {
+      window.addEventListener('keydown', event => {
+        if (!keyboards.size || event.altKey || event.ctrlKey || event.metaKey || event.repeat) return;
+        const key = String(event.key);
+        const typing = isTypingTarget(event.target);
+        for (const [serial, spec] of keyboards) {
+          if (!spec.keys.has(key)) continue;
+          if (typing && !spec.typing.has(key)) continue;
+          event.preventDefault();
+          sendKey('keydown', serial, key);
+        }
+      }, until);
+      window.addEventListener('keyup', event => {
+        if (!keyboards.size) return;
+        const key = String(event.key);
+        for (const [serial, spec] of keyboards) {
+          if (spec.keys.has(key)) sendKey('keyup', serial, key);
+        }
+      }, until);
+      window.addEventListener('blur', () => {
+        if (keyboards.size) sendKey('keyblur', 0);
+      }, until);
+    }
+    if (document.addEventListener) {
+      document.addEventListener('visibilitychange', () => {
+        if (keyboards.size && document.hidden) sendKey('keyblur', 0);
+      }, until);
+    }
     worker.addEventListener('message', receive);
 
     return {

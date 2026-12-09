@@ -11,7 +11,10 @@ For a priority, routine means "cosmetic, or fully usable until a later shift".
 For a priority, prompt means "inconvenient but a workaround exists".
 For a priority, urgent means "the room or essential fixture cannot be used".
 
-A ticket has a location (text), a quote (money), a description (text), a craft (trade, if any), a rank (priority, if any), a handoff (text) and a reason (text).
+A ticket has a location (text), a quote (money), a description (text) and a handoff (text).
+A ticket also has a craft (trade, if any), a rank (priority, if any) and a reason (text).
+A ticket starts with a location of "", a quote of $0, a description of "" and a handoff of "".
+A ticket starts with a reason of "".
 A ticket can be eligible.
 A ticket can be scheduled.
 A ticket's quote is never less than $0.
@@ -30,17 +33,14 @@ To accept a record (text):
   Let the site be (item 1 of the cells) or else "".
   Let the price be (item 2 of the cells) or else "".
   Let the note be (item 3 of the cells) or else "".
-  Let the dollars be the price as a number.
-  If the dollars is nothing:
-    Fail because "the estimate must be a number".
-  If the dollars is less than 0:
+  Let the dollars be the price as money or else fail because "the estimate must be a number".
+  If the dollars is less than $0:
     Fail because "the estimate must be zero or greater".
-  Let the cents be the dollars * 100.
-  If the cents is not (the cents rounded to the nearest 1):
+  If the dollars is not (the dollars rounded to the nearest $0.01):
     Fail because "the estimate must be an amount in whole cents".
   If (the number of items in the words of the site is 0) or (the number of items in the words of the note is 0):
     Fail because "the location and description are required".
-  There is a new ticket called "M-{the intake count}" whose location is the site and whose quote is $1 * the dollars and whose description is the note and whose handoff is the note and whose reason is "Awaiting assessment".
+  There is a new ticket called "M-{the intake count}" whose location is the site and whose quote is the dollars and whose description is the note and whose handoff is the note and whose reason is "Awaiting assessment".
 
 To work out the brief (text) of a report (text), ask the model "Write one factual sentence for the next maintenance shift. Summarize the reported problem without promising a repair.".
 
@@ -52,26 +52,27 @@ To assess a ticket:
     Judge "Which trade owns this repair?" about the ticket's description and let the pick (trade) be the verdict and the certainty (percent) be the likelihood.
     Judge "How urgently does the reported loss of use need attention?" about the ticket's description and let the level (priority) be the grade.
     Set the ticket's rank to the level.
-    If the certainty is less than 50%:
-      Set the ticket's reason to "Trade uncertain; supervisor review".
-      Stop.
-    If the certainty is less than 85%:
-      Try:
-        Ask the model "Which single maintenance trade should own this repair? Use the description independently." about the ticket's description and let the second opinion (trade) be the reply.
-        If the second opinion is not the pick:
-          Set the ticket's reason to "Trade opinions disagree; supervisor review".
-          Stop.
-      If that fails:
-        Set the ticket's reason to "Second opinion unavailable; supervisor review ({the problem})".
+    Depending on the certainty:
+      For less than 50%:
+        Set the ticket's reason to "Trade uncertain; supervisor review".
         Stop.
+      For less than 85%:
+        Try:
+          Ask the model "Which single maintenance trade should own this repair? Use the description independently." about the ticket's description and let the second opinion (trade) be the reply.
+          If the second opinion is not the pick:
+            Set the ticket's reason to "Trade opinions disagree; supervisor review".
+            Stop.
+        If that fails because of no model or a bad reply:
+          Set the ticket's reason to "Second opinion unavailable; supervisor review ({the problem})".
+          Stop.
     Set the ticket's craft to the pick.
     Now the ticket is eligible.
-  If that fails:
+  If that fails because of no model or a bad reply:
     Set the ticket's reason to "Assessment unavailable; supervisor review".
     Stop.
   Try:
     Set the ticket's handoff to the brief of the ticket's description.
-  If that fails:
+  If that fails because of no model or a bad reply:
     Set the ticket's handoff to "{the ticket's description} [Original report. Handoff unavailable: {the problem}]".
 
 To allocate a band (priority):

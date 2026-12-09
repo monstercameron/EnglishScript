@@ -161,13 +161,13 @@ class Reaction:
 
 
 class World:
-    def __init__(self, out=print, ask=None, model=None, judge=None, judges=None):
+    def __init__(self, out=print, ask=None, model=None, judge=None, judges=None, web=None):
         self.out = out
         self.ask = ask if ask is not None else read_line
-        # Who answers "Ask the model" and "Judge" (section 7.8), or None: nothing is listening.
-        self.model = model  # (question, state, shape, complaint) -> text, or None for no reply
-        self.judge = judge  # (question, state, choices, meanings) -> a chance, or {choice: chance}
-        self.judges = judges  # ([request, ...]) -> [what judge would give for each], in order
+        self.model = model
+        self.judge = judge
+        self.judges = judges
+        self.web = web
         # Every answer a model has given in this run, by its question: the same question about
         # the same state is asked once. Outside the world: a failed "Try" does not forget them.
         self.answers = {}
@@ -186,8 +186,9 @@ class World:
         self.keepers = []  # [(Line, keep(world) -> [what changed])]: each "Keep" sentence, once reached
         self.changed = False  # has the turn being carried out changed anything?
         self.settling = False  # is a settled block being carried out?
-        self.rules = {}  # kind -> [Rule] (.fn(world, thing), .text), for world.event
-        self.busy = False  # is a sentence or an event being carried out?
+        self.rules = {}
+        self.superkinds = {}
+        self.busy = False
         self.ended = False  # did the program end ("End the program.", or a problem)?
         self.testing = None  # with --test: [Example], every "For example" reached, held or not
         self.trace = None  # with --trace: fn(depth, file, line, sentence, cause) for each sentence carried out
@@ -235,30 +236,55 @@ class World:
                 index.setdefault(self._key(thing.fields[name]), []).append(thing)
         return index.get(self._key(value), ())
 
+    def ancestors(self, kind):
+        chain = []
+        cur = kind
+        while cur is not None:
+            chain.append(cur)
+            cur = self.superkinds.get(cur)
+        return tuple(chain)
+
+    def is_kind(self, thing, kind):
+        if kind == "\0thing":
+            return not thing.kind.startswith("\0facts:")
+        return kind in self.ancestors(thing.kind)
+
+    def rules_for(self, kind):
+        found = []
+        for k in self.ancestors(kind):
+            found.extend(self.rules.get(k, ()))
+        return found
+
+    def base_kind(self, kind, choices):
+        for k in self.ancestors(kind):
+            if k in choices:
+                return k
+        return None
+
     def changed_field(self, thing, name, old):
-        """Keep the index of `name`, if there is one, right after the property changed from `old`."""
-        index = self.indexes.get((thing.kind, name))
-        if index is None:
-            return
-        bucket = index.get(self._key(old))
-        if bucket is not None and thing in bucket:
-            bucket.remove(thing)
-        bucket = index.setdefault(self._key(thing.fields[name]), [])
-        at = len(bucket)
-        while at > 0 and bucket[at - 1].serial > thing.serial:
-            at -= 1
-        bucket.insert(at, thing)
+        for kind in self.ancestors(thing.kind):
+            index = self.indexes.get((kind, name))
+            if index is None:
+                continue
+            bucket = index.get(self._key(old))
+            if bucket is not None and thing in bucket:
+                bucket.remove(thing)
+            bucket = index.setdefault(self._key(thing.fields[name]), [])
+            at = len(bucket)
+            while at > 0 and bucket[at - 1].serial > thing.serial:
+                at -= 1
+            bucket.insert(at, thing)
 
     def added(self, thing):
-        """A thing was made: it joins the indexes of its kind."""
+        kinds = set(self.ancestors(thing.kind))
         for (kind, name), index in self.indexes.items():
-            if kind == thing.kind:
+            if kind in kinds:
                 index.setdefault(self._key(thing.fields[name]), []).append(thing)
 
     def dropped(self, thing):
-        """A thing was removed: it leaves the indexes of its kind."""
+        kinds = set(self.ancestors(thing.kind))
         for (kind, name), index in self.indexes.items():
-            if kind == thing.kind:
+            if kind in kinds:
                 bucket = index.get(self._key(thing.fields[name]))
                 if bucket is not None and thing in bucket:
                     bucket.remove(thing)
@@ -284,10 +310,13 @@ class World:
         table one level deep is enough. The serial count is not put back.
         """
         things = {kind: list(items) for kind, items in self.things.items()}
-        states = [
-            (thing, dict(thing.fields), set(thing.marks), thing.removed)
-            for items in self.things.values() for thing in items
-        ]
+        seen = set()
+        states = []
+        for items in self.things.values():
+            for thing in items:
+                if id(thing) not in seen:
+                    seen.add(id(thing))
+                    states.append((thing, dict(thing.fields), set(thing.marks), thing.removed))
         tables = []
         while env is not None:
             tables.append((env, dict(env.vars)))
@@ -505,7 +534,7 @@ class World:
         for thing, fields, _, _ in sorted(states, key=lambda state: state[0].serial):
             if thing.removed or thing.fields == fields:
                 continue
-            for rule in self.rules.get(thing.kind, ()):
+            for rule in self.rules_for(thing.kind):
                 if not rule.fn(self, thing):
                     raise EnglishError(f'That would break a rule: "{rule.text}"', stage="run", recoverable=True,
                                        hint=f"(It was {thing.name} that changed.)", teach="rule_broken")

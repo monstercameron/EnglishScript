@@ -608,6 +608,68 @@ async def person_answer(world, prompt, key):
     world.given[key] = reply
 
 
+def web_timeout(world):
+    limit = 30.0
+    if world.strands is not None and world.strands.current is not None:
+        now = world.strands.now()
+        deadlines = [item.deadline for item in world.strands.current.limits if item.deadline is not None]
+        if deadlines:
+            remaining = min(deadlines) - now
+            if remaining <= 0:
+                raise EnglishError("The request took too long.", stage="run", recoverable=True, problem="timeout",
+                                   teach="timeout")
+            limit = min(limit, remaining)
+    return limit
+
+
+def web_handler(world):
+    handler = world.web
+    if handler is None:
+        raise EnglishError("The web is not open to this program.", stage="run", recoverable=True, problem="no web",
+                           teach="no_web")
+    from .libraries import web as web_lib
+    if isinstance(handler, web_lib.WebTranscript):
+        return web_lib.transcript_handler(handler)
+    return handler
+
+
+def web_call(world, method, url, body=None, content_type=None):
+    handler = web_handler(world)
+    if world.awaiting:
+        key = ("web", world.strands.current)
+        if key in world.given:
+            reply = world.given.pop(key)
+            if isinstance(reply, BaseException):
+                raise reply
+            return reply
+        raise _NeedAnswer(lambda: web_answer(world, handler, method, url, body, content_type, key))
+    timeout = web_timeout(world)
+    reply = handler(method, url, body, content_type, timeout)
+    if inspect.isawaitable(reply):
+        if inspect.iscoroutine(reply):
+            reply.close()
+        raise EnglishError("A web request in a reaction or a library's verb can't wait for its answer.",
+                           stage="run", teach="strand_place",
+                           hint='Put it in a "Meanwhile:" block, or in a sentence of the program or of a verb.')
+    if isinstance(reply, BaseException):
+        raise reply
+    return reply
+
+
+async def web_answer(world, handler, method, url, body, content_type, key):
+    timeout = web_timeout(world)
+
+    def invoke(now):
+        if getattr(handler, "timed", False):
+            return handler(method, url, body, content_type, timeout, clock=now)
+        if world.strands.loop is not None and not world.strands.simulated and getattr(handler, "blocking", False):
+            return asyncio.to_thread(handler, method, url, body, content_type, timeout)
+        return handler(method, url, body, content_type, timeout)
+
+    reply = await Pause(("ask", invoke))
+    world.given[key] = reply
+
+
 def judge_request(asked, about, cset, scale=False):
     """One judgement, as the `judges` listener is given it (Program.run): a chance when
     `cset` is None; otherwise a verdict, or a grade when `scale` is true."""
@@ -997,6 +1059,11 @@ class Kind:
     unit: object = None  # the file that described it
     word: str = None  # the word it is written with: `name` is its key, which differs for a private kind
     starts: dict = field(default_factory=dict)
+    plural_fields: set = field(default_factory=set)
+    parent: str = None
+    children: list = field(default_factory=list)
+    extended: object = None
+    has_own: bool = True
     started: object = None
     made: object = None
     made_by: object = None
@@ -1468,7 +1535,11 @@ class Compiler:
         self.library_units = {}  # library name -> its Unit
         self.word_index = {}  # word -> [(a name with that word, its registry or None)], for defined_word
         index = self.index_words
-        self.kinds = {}  # every kind; kind_visible says which a file may name
+        self.kinds = {}
+        root_kind = Kind("\0thing", "things", None, word="thing", has_own=False)
+        root_kind.adjectives = View(lambda word, adj: False)
+        root_kind.props = View(lambda word, prop: False)
+        self.kinds["\0thing"] = root_kind
         self.nouns = View(lambda word, entry: self.kind_visible(entry[0]), index,  # word -> (kind's key, is_plural)
                           lambda word, entry: (self.kinds[entry[0]].unit, self.kinds[entry[0]].word))
         self.names = View(lambda key, entry: self.can_see(entry.unit, key), index)  # -> Named(display, kind)
@@ -1533,8 +1604,12 @@ class Compiler:
         # nothing that looks needless is let through (see loop_body).
         self.lenient = False
         self.lenient_used = False
-        self.in_thing_whose = 0  # inside a "whose" part of a thing being made (see whose_parts)
-        self.group_ended = None  # where the last group with a "whose" ended, inside one
+        self.in_thing_whose = 0
+        self.group_ended = None
+        self.inside_stack = []
+        self.inside_top = False
+        self.web_names = {}
+        self.in_whichever = 0
         self.made_at = {}  # the first word of a name -> (what, the name, its line): see not_an_adjective
         self.level = 0  # how many blocks deep the sentences being compiled are (Line.level, for the trace)
         self.kept_things = {}  # (a named thing's slot, property) -> the "Keep <thing>'s ..." Line
@@ -1792,6 +1867,9 @@ class Compiler:
                     hint = f'Choose another word, such as "{other}".'
                 s.fail(f'The word "{tok.text}" already has a meaning in EnglishScript ({reserved_meaning(tok.low)}), '
                        f"so it can't be part of {what}.", tok, hint=hint, teach="reserved")
+        if self.uses_web() and toks and toks[0].low == "web":
+            s.fail('In a file that uses the web library, a name can\'t start with "web".', toks[0],
+                   hint='Choose another name so "Ask the web" always means the web library.', teach="ambiguous_name")
 
     def kinds_hint(self, near=None):
         kinds = some_of(self.visible_kinds(), near)
@@ -1839,8 +1917,7 @@ class Compiler:
                     s.fail(message, tok, hint=hint, teach="shared")
 
     def visible_kinds(self):
-        """The words of the kinds this file may name."""
-        return [K.word for kind, K in self.kinds.items() if self.kind_visible(kind)]
+        return [K.word for kind, K in self.kinds.items() if kind != "\0thing" and self.kind_visible(kind)]
 
     def word_of(self, kind):
         """The word a kind is written with, from its key (they differ for a private kind)."""
@@ -1862,6 +1939,8 @@ class Compiler:
                 return also[1]
             if tok.low == "time":
                 return "time"
+            if tok.low == "thing":
+                return "\0thing"
         self.hidden_word(s, tok)
         known = list(BASE_TYPES) + self.visible_kinds() + ([also[0]] if also and also[1] not in self.kinds else [])
         if tok.kind == "WORD" and tok.low in self.nouns and self.nouns[tok.low][1]:
@@ -1892,6 +1971,8 @@ class Compiler:
                 type_ = LIST + self.patterns[plural[0]][0].kind
             elif tok.is_word(*LIST_PLURALS):
                 type_ = LIST + LIST_PLURALS[tok.low]
+            elif tok.is_word("things"):
+                type_ = LIST + "\0thing"
             elif tok.kind == "WORD" and self.nouns.get(tok.low, (None, False))[1]:
                 type_ = LIST + self.nouns[tok.low][0]
                 self.kinds[type_[len(LIST):]].plural_used = True
@@ -1927,11 +2008,33 @@ class Compiler:
         s.expect_punct(")")
         return type_
 
-    def fits(self, have, want):
-        """May a value of type `have` go where `want` is expected?"""
+    def ancestors(self, kind):
+        chain = []
+        cur = kind
+        while cur is not None:
+            chain.append(cur)
+            K = self.kinds.get(cur)
+            cur = K.parent if K is not None else None
+        return tuple(chain)
+
+    def is_subkind(self, have, want):
         if have == want:
             return True
-        return is_opt(want) and (have == "nothing" or have == base(want))
+        if want == "\0thing" and have in self.kinds and not have.startswith("\0facts:"):
+            return True
+        if have in self.kinds and want in self.kinds:
+            return want in self.ancestors(have)
+        return False
+
+    def is_momentary(self, kind, adj_word):
+        words = {self.kinds[k].word for k in self.ancestors(kind) if k in self.kinds}
+        return any(adj_word in getattr(module, "MOMENTARY", {}).get(w, ())
+                   for module, _ in self.libraries.values() for w in words)
+
+    def fits(self, have, want):
+        if self.is_subkind(have, want):
+            return True
+        return is_opt(want) and (have == "nothing" or self.is_subkind(have, base(want)))
 
     def need(self, s, expr):
         """Refuse a value that may be nothing where a value is required."""
@@ -1949,16 +2052,14 @@ class Compiler:
 
     @contextmanager
     def fresh(self, verb=None, workout=None, chapter=False):
-        """Compile a definition: it must not lean on where it happens to be written."""
-        saved = (self.verb, self.workout, self.loops, self.present, self.defining)
+        saved = (self.verb, self.workout, self.loops, self.present, self.defining, self.inside_stack, self.inside_top)
         self.verb, self.workout, self.loops, self.present = verb, workout, [], NONE
-        # Neither a verb nor a worked-out value: an adjective, a property, a rule or a kept value,
-        # which are worked out whenever they are needed, and so may not ask a model.
         self.defining = verb is None and workout is None and not chapter
+        self.inside_stack, self.inside_top = [], False
         try:
             yield
         finally:
-            self.verb, self.workout, self.loops, self.present, self.defining = saved
+            self.verb, self.workout, self.loops, self.present, self.defining, self.inside_stack, self.inside_top = saved
 
     def subject_scope(self, kind):
         """The scope of a definition about a thing of `kind` (its key): the thing is
@@ -1992,7 +2093,8 @@ class Compiler:
 
     @staticmethod
     def mentions(key, what):
-        """Does the path `key` pass through the field or variable `what`?"""
+        if key[0] == "is_kind":
+            key = key[1]
         while key is not None:
             if key[0] != "field":
                 return key == what
@@ -2005,10 +2107,11 @@ class Compiler:
         self.present = frozenset(k for k in self.present if not self.mentions(k, what))
 
     def forget_after_verb(self):
-        """A verb may change any thing and any top-level variable."""
         self.present = frozenset(
-            k for k in self.present if k[0] == "var" and k[1] not in self.globals.names
-            or k[-1] == CHANCE and k[1][1] not in self.globals.names
+            k for k in self.present
+            if (k[0] == "var" and k[1] not in self.globals.names)
+            or (k[-1] == CHANCE and k[1][1] not in self.globals.names)
+            or (k[0] == "is_kind" and k[1][0] == "var" and k[1][1] not in self.globals.names)
         )
 
     @staticmethod
@@ -2028,6 +2131,10 @@ class Compiler:
     def settle(self, expr):
         if expr.key is not None and is_opt(expr.type) and expr.key in self.present:
             expr.type = base(expr.type)
+        if expr.key is not None and not is_opt(expr.type) and expr.type in self.kinds:
+            for item in self.present:
+                if item[0] == "is_kind" and item[1] == expr.key and self.is_subkind(item[2], expr.type):
+                    expr.type = item[2]
         return expr
 
     # Properties ---------------------------------------------------------
@@ -3621,7 +3728,7 @@ class Compiler:
             return None
         return Expr(opt(kind), fn)
 
-    def template(self, s, tok):
+    def template(self, s, tok, encode_url=False):
         """A quoted text, with {expressions} filled in when it is said.
 
         Inside the quotes, "" is one quote, {{ and }} are braces, and
@@ -3679,6 +3786,14 @@ class Compiler:
                 parts.append(inner)
             i = k + 1
         parts.append("".join(plain))
+        if encode_url:
+            from .libraries._web_core import build_address
+            items = [p for p in parts if not (isinstance(p, str) and p == "")]
+
+            def url_fn(env):
+                return build_address([(not isinstance(p, str), p if isinstance(p, str) else fmt(p.fn(env), p.type))
+                                      for p in items])
+            return Expr("text", url_fn, literal=len(parts) == 1)
 
         def fn(env):
             return "".join(p if isinstance(p, str) else fmt(p.fn(env), p.type) for p in parts)
@@ -4599,6 +4714,28 @@ class Compiler:
             elif left.key is not None:
                 cond.nt = cond.nt | {left.key}
             return cond
+        if base(left.type) in self.kinds and s.at_word("a", "an"):
+            s.next()
+            ktok = s.next()
+            if ktok.is_word("thing"):
+                target_kind = "\0thing"
+            else:
+                target_kind = self.need_kind(s, ktok).name
+            left_base = base(left.type)
+            if not (self.is_subkind(target_kind, left_base) or self.is_subkind(left_base, target_kind)):
+                s.fail(f"{cap(left.text)} is {self.describe(left.type)}, so it can never be "
+                       f"{self.describe(target_kind)}.", ktok, teach="compare_kinds")
+            lf = left.fn
+            def holds_kind(env):
+                val = lf(env)
+                return val is not None and env.world.is_kind(alive(val), target_kind)
+            cond = Expr("truth", holds_kind)
+            if left.key is not None:
+                extra = {("is_kind", left.key, target_kind)}
+                if is_opt(left.type):
+                    extra.add(left.key)
+                cond.nt = frozenset(extra)
+            return cond
         self.need(s, left)
         if s.at_words("one", "of"):
             s.next()
@@ -4613,7 +4750,7 @@ class Compiler:
             if not is_list(items.type):
                 s.fail_span(f'"Is in" asks whether a value is one of the items of a list, but {items.text} is '
                             f"{self.describe(items.type)}.", items.span, teach="list")
-            if item_type(items.type) != left.type:
+            if not (self.is_subkind(left.type, item_type(items.type)) or self.is_subkind(item_type(items.type), left.type)):
                 s.fail_span(f"{cap(items.text)} holds {self.plural_type(item_type(items.type))}, so "
                             f"{left.text}, {self.describe(left.type)}, can't be one of its items.",
                             (left.span[0], items.span[1]), teach="compare_kinds")
@@ -4689,6 +4826,8 @@ class Compiler:
         It can't go wrong on a value that may be nothing, which is then simply not equal."""
         if s.at_words("one", "of"):
             return True
+        if s.at_word("a", "an") and base(left.type) in self.kinds:
+            return False
         if s.at_word("in", "less", "more", "greater", "at", "divisible", "between"):
             return False
         K = self.kinds.get(base(left.type))
@@ -4748,10 +4887,11 @@ class Compiler:
     def problem_named(self, s, raised=False):
         """A kind of problem where it is used: (what tells it apart, how it is written, its test of a
         problem). A program's own kinds are kinds of failure. With `raised`, only a program's own."""
-        if s.at_words("no", "model") and not raised:
+        if (s.at_words("no", "model") or s.at_words("no", "web")) and not raised:
             s.next()
-            s.next()
-            return ("language", "no model"), "no model", lambda error: error.kind == "no model"
+            second = s.next()
+            name = f"no {second.low}"
+            return ("language", name), name, lambda error, name=name: error.kind == name
         article_tok = s.next()
         toks = []
         while s.peek().kind == "WORD" and not s.at_word("and", "or"):
@@ -4759,9 +4899,9 @@ class Compiler:
         words = " ".join(t.low for t in toks)
         span = (article_tok.col, s.prev_end(article_tok.col))
         written = s.line.text[span[0]:span[1]]
-        if words == "no model" and not raised:
-            s.fail('Write "no model", without "a".', article_tok, teach="article",
-                   fix=swap(s.line, article_tok.col, toks[-1].end, "no model"))
+        if words in ("no model", "no web") and not raised:
+            s.fail(f'Write "{words}", without "a".', article_tok, teach="article",
+                   fix=swap(s.line, article_tok.col, toks[-1].end, words))
         own = self.problem_kinds.get(words)
         if own is not None:
             if article_tok.low != own.article:
@@ -4779,12 +4919,13 @@ class Compiler:
                 message, hint = self.unseen(written, elsewhere.unit, words)
                 s.fail_span(message, span, hint=hint, teach="shared")
             names = list(PROBLEM_NAMES) + list(self.problem_kinds)
-            kinds = [k if k == "no model" else article(k) for k in PROBLEM_NAMES]
+            kinds = [k if k in ("no model", "no web") else article(k) for k in PROBLEM_NAMES]
             kinds += [self.problem_kinds[k].said for k in self.problem_kinds]
             close = close_words(words, names) if words else []
             fix = None
             if len(close) == 1 and toks:
-                said = self.problem_kinds[close[0]].said if close[0] in self.problem_kinds else article(close[0])
+                said = (self.problem_kinds[close[0]].said if close[0] in self.problem_kinds
+                        else close[0] if close[0] in ("no model", "no web") else article(close[0]))
                 fix = swap(s.line, article_tok.col, toks[-1].end, said)
             s.fail_span(f'"{written}" is not a kind of problem.', span,
                         hint="The kinds are: " + join_words(kinds, "and") + ".", teach="problem_kind", fix=fix)
@@ -5017,9 +5158,10 @@ class Compiler:
             s.fail_span("Lists can't be compared yet.", (left.span[0], right.span[1]),
                         hint='Go through a list with "For each ... in ...:".', teach="list")
         ordered = ("number", "money", "percent", "time")
-        if lt != rt or (op != "=" and lt not in ordered):
+        same = lt == rt or (op == "=" and (self.is_subkind(lt, rt) or self.is_subkind(rt, lt)))
+        if not same or (op != "=" and lt not in ordered):
             span = (left.span[0], right.span[1])
-            if lt != rt:
+            if not same:
                 hint = None
                 if right.literal and rt == "number" and lt == "money":
                     hint = f"If you meant money, write ${right.text}."
@@ -5815,7 +5957,8 @@ class Compiler:
             nxt = s.peek(2)
             if self.looks_like_ahead(s):
                 definition = self.define_pattern
-            elif nxt.is_word("has") or (nxt.is_punct("(") and s.peek(3).is_word("plural")):
+            elif nxt.is_word("has") or (nxt.is_punct("(") and s.peek(3).is_word("plural")) \
+                    or (nxt.is_word("is") and s.peek(3).is_word("a", "an") and s.peek(4).is_word("kind") and s.peek(5).is_word("of")):
                 definition = self.define_kind
             elif nxt.is_word("is") and s.peek(3).is_word("one") and s.peek(4).is_word("of"):
                 definition = self.define_choices
@@ -5858,7 +6001,7 @@ class Compiler:
         elif word == "for" and s.peek(1).is_word("a", "an") and s.peek(3).is_punct(","):
             definition = self.define_meaning
         if definition:
-            if not top:
+            if not top and not (definition == self.create_thing and self.inside_top):
                 s.fail("This definition belongs at the top level, not inside a block.",
                        hint="Move it out of the block, and start it at the left edge.", teach="top_level")
             if word == "to" and self.done_by_library(line):
@@ -5872,6 +6015,9 @@ class Compiler:
         if word == "for" and s.peek(1).is_word("example"):
             self.needs_block(s, False)
             return self.example(s)
+        if word == "inside" and s.line.terminator == ":" and not self.verbs_ahead(s):
+            self.needs_block(s, True)
+            return self.inside_block(s, top)
         if not self.verbs_ahead(s):
             form = self.strand_sentence(s, word)
             if form is not None:
@@ -5897,6 +6043,10 @@ class Compiler:
         if word in simple:
             self.needs_block(s, many_lines)
             return simple[word](s)
+        if word == "send" and self.uses_web():
+            if any(t.is_word("to") for t in s.toks[1:-1]) or "send" not in self.procs:
+                self.needs_block(s, False)
+                return self.send_web(s)
         verbs = self.verbs_ahead(s)
         if verbs:
             self.needs_block(s, False)
@@ -6635,19 +6785,36 @@ class Compiler:
         ktok = s.next()
         self.check_new_name(s, [ktok], "the name of a kind")
         name = ktok.low
-        seen = self.nouns.clash(name, self.unit)  # a kind in view, or one another file shares, if this one does
+        seen = self.nouns.clash(name, self.unit)
         if seen is not None and not seen[1]:
-            self.described_again(s, ktok, self.kinds[seen[0]])
+            existing = self.kinds[seen[0]]
+            if not existing.has_own and existing.unit is self.unit and s.at_word("has"):
+                if existing.made is not None:
+                    s.fail(f"{cap(article(existing.word))} is already made on line {existing.made.number}, so it can't be given properties after that.",
+                           ktok, hint=f"Move this sentence above line {existing.made.number}.", teach="more_properties")
+                if existing.started is not None:
+                    s.fail(f"{cap(article(existing.word))} is given starting values on line {existing.started.number}, and its properties are described before that.",
+                           ktok, hint=f"Move this sentence above line {existing.started.number}.", teach="more_properties")
+                if existing.extended is not None:
+                    s.fail(f"{cap(article(existing.word))} is extended on line {existing.extended.number}, and its properties are described before that.",
+                           ktok, hint=f"Move this sentence above line {existing.extended.number}.", teach="more_properties")
+                s.next()
+                added = self.properties(s, existing)
+                existing.has_own = True
+                if self.uses_web():
+                    self.check_web_kind(s, existing, ktok)
+                self.defines_properties(s, existing, added)
+                self.member_names.update(added)
+                return
+            self.described_again(s, ktok, existing)
         self.not_an_adjective(s, [ktok], "the name of a kind")
-        # The kind's key, which is its type: its name, unless the file keeps the kind to
-        # itself, when another file may have a kind of its own with the same name.
         key = name
         if not self.unit.shares_name(name):
             key = f"{name} of {self.unit.title}"
             while key in self.kinds:
                 key += "'"
         plural = pluralize(name)
-        if s.eat_punct("("):  # "A person (plural people) has ...": a plural not formed by rule
+        if s.eat_punct("("):
             s.expect_word("plural", hint='For example: "A person (plural people) has an age (number)."',
                           teach="plural_form")
             ptok = s.next()
@@ -6665,9 +6832,44 @@ class Compiler:
             self.kind_words_free(s, ktok, name, plural)
             self.name_is_new(s, plural, ptok, shared_as=name)
         self.kind_words_free(s, ktok, name, plural)
+        if s.at_words("is", "a", "kind", "of") or s.at_words("is", "an", "kind", "of"):
+            for _ in range(4):
+                s.next()
+            parent_tok = s.next()
+            if parent_tok.is_word("thing"):
+                parent = self.kinds["\0thing"]
+            else:
+                parent = self.need_kind(s, parent_tok)
+            self.end(s)
+            K = Kind(key, plural, s.line, word=name, parent=parent.name, has_own=False)
+            K.unit = self.unit
+            K.fields = dict(parent.fields)
+            K.plural_fields = set(parent.plural_fields)
+            K.starts = dict(parent.starts)
+            if parent.name in self.web_names:
+                self.web_names[key] = dict(self.web_names[parent.name])
+            K.adjectives = View(lambda word, adj: self.can_see(adj.unit, word))
+            K.props = View(lambda word, prop: self.can_see(prop.unit, word))
+            for aword, adj in parent.adjectives.every():
+                K.adjectives[aword] = adj
+            for pname, prop in parent.props.every():
+                K.props[pname] = prop
+            if parent.name != "\0thing":
+                parent.extended = parent.extended or s.line
+                parent.children.append(key)
+            self.defines("kind", name, s.line, ktok.col, len(ktok.text))
+            if plural != pluralize(name):
+                ptok = next(t for t in s.toks if t.is_word(plural))
+                self.defines("plural of a kind", plural, s.line, ptok.col, len(ptok.text), of=name)
+            self.kinds[key] = K
+            self.nouns[name] = (key, False)
+            self.nouns[K.plural] = (key, True)
+            return
         s.expect_word("has", teach="kind_form")
         K = Kind(key, plural, s.line, word=name)
         self.properties(s, K)
+        if self.uses_web():
+            self.check_web_kind(s, K, ktok)
         self.defines("kind", name, s.line, ktok.col, len(ktok.text))
         if plural != pluralize(name):
             ptok = next(t for t in s.toks if t.is_word(plural))
@@ -6687,7 +6889,13 @@ class Compiler:
             s.fail(f"{cap(article(K.word))} is given starting values on line {K.started.number}, and its properties "
                    "are described before that.", ktok, hint=f"Move this sentence above line {K.started.number}.",
                    teach="more_properties")
+        if K.extended is not None:
+            s.fail(f"{cap(article(K.word))} is extended on line {K.extended.number}, and its properties "
+                   "are described before that.", ktok, hint=f"Move this sentence above line {K.extended.number}.",
+                   teach="more_properties")
         added = self.properties(s, K)
+        if self.uses_web():
+            self.check_web_kind(s, K, ktok)
         self.defines_properties(s, K, added)
         self.member_names.update(added)
         self.note(f'"{K.word}" also has {join_words(added)}')
@@ -6696,7 +6904,7 @@ class Compiler:
         s.next()
         ktok = s.next()
         K = self.need_kind(s, ktok)
-        if K.unit is not self.unit or K.line.library:
+        if K.unit is not self.unit:
             s.fail(f"{cap(article(K.word))} is described {where(K.line)}, so it can {doing} only there.", ktok,
                    hint="Write this sentence in that file, after the sentence that describes the kind.",
                    teach="more_properties")
@@ -6836,6 +7044,8 @@ class Compiler:
                 )
             type_at = s.peek().col
             added[fname] = type_ = self.bracket_type(s, also=(name, key, plural))
+            if lead.is_word("some"):
+                K.plural_fields.add(fname)
             if type_ == key and self.linting(s.line):
                 # "A node has a next (node).": the first node would need another before it.
                 close = s.toks[s.i - 1]
@@ -7422,8 +7632,23 @@ class Compiler:
         adj = K.adjectives[atok.low] = Adj(atok.low, test, source, unit=self.unit, line=s.line,
                                            local=local and not roles, mark=self.slot(atok.low, self.unit),
                                            roles=roles or None)
+        self.propagate_adjective(K, atok.low, adj)
         self.declare("adjective", atok.low, s.line, (atok.col, len(atok.text)), lambda: adj.used, of=K.word)
         self.adjective_names.add(atok.low)
+
+    def propagate_adjective(self, K, word, adj):
+        for child_key in K.children:
+            child = self.kinds[child_key]
+            if word not in child.adjectives:
+                child.adjectives[word] = adj
+                self.propagate_adjective(child, word, adj)
+
+    def propagate_property(self, K, name, prop):
+        for child_key in K.children:
+            child = self.kinds[child_key]
+            if name not in child.props and name not in child.fields:
+                child.props[name] = prop
+                self.propagate_property(child, name, prop)
 
     # A word is never both an adjective and a name ---------------------------
     #
@@ -7444,7 +7669,7 @@ class Compiler:
             s.fail_span(f'"the {name}" would read as the pattern "{self.patterns[name][0].name}".', span,
                         hint=f"Choose another name for the {what}.", teach="kind_variable")
         noun = self.nouns.get(name)  # only a kind this file may name can be meant
-        if noun is None or (not noun[1] and base(type_) == noun[0]):
+        if noun is None or (not noun[1] and self.is_subkind(base(type_), noun[0])):
             return
         kind = noun[0]
         s.fail_span(f'"the {name}" would read as '
@@ -7524,6 +7749,7 @@ class Compiler:
         mark = self.slot(name, self.unit)  # what Thing.marks holds: another file may have its own "name"
         adj = K.adjectives[name] = Adj(name, lambda world, thing: mark in thing.marks, source, stored=True,
                                      unit=self.unit, line=s.line, mark=mark)
+        self.propagate_adjective(K, name, adj)
         self.declare("adjective", name, s.line, (atok.col, len(atok.text)), lambda: adj.used, of=K.word)
         self.adjective_names.add(name)
 
@@ -7635,7 +7861,8 @@ class Compiler:
         if value.type == "nothing":
             s.fail_span("A property that is always nothing has no use.", value.span, teach="property_form")
         source = s.line.text[start:].rstrip(".").strip()
-        K.props[name] = Prop(name, value.type, self.subject_fn(K.name, value.fn), source, unit=self.unit)
+        prop = K.props[name] = Prop(name, value.type, self.subject_fn(K.name, value.fn), source, unit=self.unit)
+        self.propagate_property(K, name, prop)
         self.defines("worked-out property", name, s.line, toks[0].col, toks[-1].end - toks[0].col, of=K.word,
                      type_=value.type)
         self.member_names.add(name)
@@ -7784,6 +8011,11 @@ class Compiler:
                        hint="Give each role its own linking word.", teach="verb_form")
             params.append(self.param(s, ptok.low))
         scope = self.role_scope(s, params, vtok)
+        if self.uses_web() and verb == "send" and any(p.prep == "to" for p in params):
+            s.fail('This file uses the web library, whose "Send <value> to <address>" clashes with a verb "send" '
+                   'that has a "to" role.', vtok,
+                   hint='Rename the verb, change its linking word, or move it to a chapter that does not use the web library.',
+                   teach="taken")
         proc = Proc(verb, params, s.line, unit=self.unit)
         if earlier is not None:
             # Another shape of the same verb: told apart by its linking words alone, never by its values.
@@ -8093,7 +8325,7 @@ class Compiler:
             if isinstance(new, Thing):
                 alive(new)
             thing.fields[fname] = new
-            for rule in world.rules.get(rules_of, ()):
+            for rule in world.rules_for(rules_of):
                 if not rule.fn(world, thing):
                     thing.fields[fname] = old
                     raise EnglishError(f'That would break a rule: "{rule.text}"', stage="run", recoverable=True,
@@ -8200,17 +8432,7 @@ class Compiler:
             env.world.settlers.append((line, run))
         return step
 
-    def define_reaction(self, s):
-        """Whenever a | an <kind> becomes [not] <adjective>:
-        Whenever <thing> becomes [not] <adjective>:
-
-        The block is carried out for a thing straight after a sentence that
-        leaves it fitting the adjective (or, with "not", no longer fitting it).
-        """
-        start = s.next()  # whenever
-        if s.at_words("everything", "has", "settled") and s.peek(3).kind == "END":
-            return self.define_settled(s, start)
-        usage = 'For example: "Whenever a knight becomes broke:" or "Whenever Gawain becomes broke:".'
+    def parse_trigger(self, s, usage):
         thing_key = None
         if s.eat_word("a", "an"):
             K = self.need_kind(s, s.next())
@@ -8235,8 +8457,9 @@ class Compiler:
                 s.next()
             entry = self.names[thing_key]
             K, thing_key = self.kinds[entry[1]], entry.slot
-        if not s.at_word("becomes"):
-            if s.at_word("is", "become", "gets", "turns"):
+        momentary_is = s.at_word("is")
+        if not s.at_word("becomes", "is"):
+            if s.at_word("become", "gets", "turns"):
                 s.fail(f'A reaction is written with "becomes", not "{s.peek().text}".', hint=usage,
                        teach="reaction_form", fix=s.replace(s.peek(), "becomes"))
             self.misspelt(s, s.peek(), ["becomes"], "reaction_form")
@@ -8256,39 +8479,69 @@ class Compiler:
                 hint=f'Define it first: "{article(K.word).capitalize()} is {atok.text} when ..." '
                      f'or "{article(K.word).capitalize()} can be {atok.text}."',
             )
+        if momentary_is and (negated or not self.is_momentary(K.name, atok.low)):
+            s.fail('A reaction is written with "becomes", not "is".', atok, hint=usage,
+                   teach="reaction_form")
         if adj.roles:
             role = adj.roles[0]
             s.fail(f'"{atok.text}" takes {article(role.name)}, so nothing can watch for {article(K.word)} becoming '
                    f"{atok.text}: it is worked out only when a sentence asks with its {role.name}.", atok,
                    hint=f'Test it where it matters: "If ... is {atok.text} {role.prep} ...:".', teach="adjective_roles")
-        self.end(s)
         adj.used = True
         self.note(f'"{atok.text}" → {adj.source}')
-        if not self.reactive:  # program() looks ahead for every "Whenever"
+        return K, thing_key, adj, negated, atok
+
+    def shared_trigger_kind(self, triggers):
+        kinds = [K.name for K, _, _, _, _ in triggers]
+        common = list(self.ancestors(kinds[0]))
+        for kind in kinds[1:]:
+            anc = set(self.ancestors(kind))
+            common = [k for k in common if k in anc]
+        for k in common:
+            if k != "\0thing":
+                return k
+        return None
+
+    def define_reaction(self, s):
+        start = s.next()
+        if s.at_words("everything", "has", "settled") and s.peek(3).kind == "END":
+            return self.define_settled(s, start)
+        usage = 'For example: "Whenever a knight becomes broke:" or "Whenever Gawain becomes broke:".'
+        triggers = [self.parse_trigger(s, usage)]
+        while s.eat_word("or"):
+            triggers.append(self.parse_trigger(s, usage))
+        self.end(s)
+        if not self.reactive:
             raise EnglishError("This reaction was not expected by the compiler.", s.line, start.col, len(start.text))
-        kind = K.name
-        scope = self.subject_scope(kind)
+        shared = self.shared_trigger_kind(triggers)
+        scope = self.subject_scope(shared) if shared is not None else Scope(self.globals)
         effects = Effects(scope)
-        self.reaction_effects.append((kind, effects))
+        for K, _, _, _, _ in triggers:
+            self.reaction_effects.append((K.name, effects))
         with self.fresh(verb=Proc("whenever", [], s.line)), self.recording(effects):
-            body = self.block(s.line.children, scope)  # the thing is kept under its kind's key
+            body = self.block(s.line.children, scope)
         text = s.line.text.strip().rstrip(":").strip()
-        test, adjective, becomes, local = adj.fn, adj.mark, not negated, adj.stored or adj.local
-        line, word = s.line, atok.low
-        self.defines("reaction", text, line, start.col, len(text), of=K.word)
+        line = s.line
+        self.defines("reaction", text, line, start.col, len(text), of=self.kinds[shared].word if shared else None)
 
         def run(world, thing):
             frame = Env(world.globals)
-            frame.vars[kind] = thing
+            if shared is not None:
+                frame.vars[shared] = thing
             try:
                 for inner in body:
                     inner(frame)
             except _StopVerb:
                 pass
 
+        built = [
+            Reaction(K.name, adj.mark, adj.fn, not negated, thing_key, run, text, adj.stored or adj.local, line, atok.low)
+            for K, thing_key, adj, negated, atok in triggers
+        ]
+
         def step(env):
-            env.world.reactions.append(Reaction(kind, adjective, test, becomes, thing_key, run, text, local,
-                                                line, word))
+            for reaction in built:
+                env.world.reactions.append(reaction)
         return step
 
     # libraries ----------------------------------------------------------
@@ -8324,6 +8577,25 @@ class Compiler:
                     f'so "{name}" can\'t be one.', (start, start + len(name)),
                     hint=where_ + 'A chapter called "roman numerals" is the file roman_numerals.english.\n' + usage,
                     teach="chapter" if kind == "chapter" else "use_form")
+
+    def split_combined_use(self, s):
+        rest = s.toks[s.i:-1]
+        for k in range(1, len(rest) - 2):
+            if rest[k].is_word("library", "libraries") and rest[k + 1].is_word("and") and rest[k + 2].is_word("the"):
+                tail = rest[k + 3:]
+                if not any(t.is_word("chapter", "chapters") for t in tail):
+                    continue
+                whole_parts = import_parts(rest)
+                if whole_parts is not None and whole_parts[0] == "chapter":
+                    chap_path = self.chapter_file(self.unit.folder, [t.text for t in whole_parts[1][0]],
+                                                  [t.text for t in whole_parts[2]])
+                    if self.read is None and chap_path.is_file():
+                        return None
+                end_tok = s.toks[-1]
+                lib_toks = s.toks[:s.i] + rest[:k + 1] + [end_tok]
+                chap_toks = s.toks[:s.i] + tail + [end_tok]
+                return lib_toks, chap_toks
+        return None
 
     def use_group(self, s, groups, end):
         kind = s.toks[end]
@@ -8364,6 +8636,25 @@ class Compiler:
             s.fail('After "Use" comes "the": "Use the ...".', tok, hint=usage, teach="use_form",
                    fix=swap(s.line, tok.col, tok.col, "the "))
         s.expect_word("the", hint=usage, teach="use_form")
+        combined = self.split_combined_use(s)
+        if combined is not None:
+            lib_toks, chap_toks = combined
+            steps = []
+            for part_toks in (lib_toks, chap_toks):
+                step = self.use_library(Sentence(s.line, part_toks))
+                if step is not None:
+                    steps.append(step)
+            s.i = len(s.toks) - 1
+            if not steps:
+                return None
+            def combined_step(env):
+                for index, inner in enumerate(steps):
+                    if index:
+                        env.world.changed = False
+                    inner(env)
+                    if index < len(steps) - 1 and (env.world.settlers or env.world.keepers):
+                        env.world.settle(s.line)
+            return combined_step
         parts = import_parts(s.toks[s.i:])
         if parts is not None:
             kind, groups, _, end, error = parts
@@ -8405,6 +8696,8 @@ class Compiler:
             here.used[("library", name)] = s.line
             self.use_clashes(s, self.library_units[name], tok)
             here.uses.add(self.library_units[name])
+            if name == "web":
+                self.check_web_unit(s, tok)
             self.note(f'"{name}" → the Python library, loaded already')
             return None
         available = self.library_names()
@@ -8442,6 +8735,8 @@ class Compiler:
             self.unit = here
         self.use_clashes(s, unit, tok)
         here.uses.add(unit)
+        if name == "web":
+            self.check_web_unit(s, tok)
 
         def step(env):
             for inner in steps:
@@ -8584,6 +8879,18 @@ class Compiler:
         if unit in here.uses:
             return
         for word, what, K in self.shared_by(unit):
+            if self.uses_web():
+                if what == "a verb" and word == "send":
+                    proc = self.procs.all.get("send")
+                    if proc is not None and any(p.prep == "to" for shape in proc.shapes if shape.unit is unit for p in shape.params):
+                        s.fail(f'{cap(unit.title)} shares a verb "send" with a "to" role, which clashes with the web '
+                               'library\'s "Send <value> to <address>" in this file.', tok,
+                               hint='Rename the verb, change its linking word, or leave it out of "This chapter shares ...".',
+                               teach="taken")
+                if K is None and word.split(" ")[0] == "web":
+                    s.fail(f'{cap(unit.title)} shares "{word}", which starts with "web" and clashes with the web '
+                           'library in this file.', tok,
+                           hint='Rename it or leave it out of "This chapter shares ...".', teach="ambiguous_name")
             mine = None
             if K is not None:
                 view = K.adjectives if what == "an adjective" else K.props
@@ -8977,9 +9284,73 @@ class Compiler:
             adj.used = True
         return K, marks
 
+    def inside_block(self, s, top):
+        s.next()
+        holder = self.expr(s)
+        self.need(s, holder)
+        if holder.type not in self.kinds or holder.type.startswith("\0facts:"):
+            s.fail_span(f'"Inside" needs a thing, and {holder.text} is {self.describe(holder.type)}.', holder.span,
+                        teach="props_of")
+        self.end(s)
+        slot = f"\0inside:{self.uid()}"
+        hf = holder.fn
+        self.inside_stack.append((lambda env, slot=slot: env.get(slot), holder.type, holder.text, s.line))
+        saved_top = self.inside_top
+        self.inside_top = top or saved_top
+        try:
+            body = self.block(s.line.children, self.globals if self.inside_top else None)
+        finally:
+            self.inside_stack.pop()
+            self.inside_top = saved_top
+        use_globals = top or saved_top
+
+        def step(env):
+            target = alive(hf(env))
+            inner = env if use_globals else Env(env)
+            old_present = slot in inner.vars
+            old_val = inner.vars.get(slot)
+            inner.vars[slot] = target
+            try:
+                for sub in body:
+                    sub(inner)
+            finally:
+                if old_present:
+                    inner.vars[slot] = old_val
+                else:
+                    inner.vars.pop(slot, None)
+        if may_wait(body):
+            async def waiting(env):
+                target = alive(hf(env))
+                inner = env if use_globals else Env(env)
+                old_present = slot in inner.vars
+                old_val = inner.vars.get(slot)
+                inner.vars[slot] = target
+                try:
+                    await carry_out(body, inner)
+                finally:
+                    if old_present:
+                        inner.vars[slot] = old_val
+                    else:
+                        inner.vars.pop(slot, None)
+            step.waits = waiting
+        return step
+
     def whose_parts(self, s, K, at):
-        """'whose <property> is <value>', joined by commas or "and", to the end of the sentence."""
         values = {}
+        inside_field = None
+        if self.inside_stack:
+            holder_fn, holder_kind, holder_text, _ = self.inside_stack[-1]
+            matches = [f for f, t in K.fields.items()
+                       if base(t) in self.kinds and base(t) != "\0thing" and self.is_subkind(holder_kind, base(t))]
+            if not matches:
+                s.fail(f"{cap(article(K.word))} has no property for {self.describe(holder_kind)}, so it can't be "
+                       f'made inside {holder_text}.', at, teach="thing_form")
+            if len(matches) > 1:
+                s.fail(f"{cap(article(K.word))} has more than one property for {self.describe(holder_kind)} "
+                       f"({join_words(matches)}), so \"Inside {holder_text}:\" doesn't know which to set.", at,
+                       teach="thing_form")
+            inside_field = matches[0]
+            values[inside_field] = holder_fn
         first = True
         while not s.at_end():
             if not first:
@@ -8995,9 +9366,18 @@ class Compiler:
             ftok = s.peek()
             for _ in range(count):
                 s.next()
+            if fname == inside_field:
+                s.fail(f'"{fname}" is already given by the "Inside" block around this sentence.', ftok,
+                       hint=f'Leave out "whose {fname} is ...".', teach="thing_form")
             if fname in values:
                 s.fail(f'"{fname}" is given twice.', ftok, hint="Give each property once.", teach="thing_form")
-            s.expect_word("is", teach="thing_form")
+            if fname in K.plural_fields and s.at_word("are"):
+                s.next()
+            elif s.at_word("are"):
+                s.fail('After one thing, write "is", not "are".', s.peek(), teach="is_are",
+                       fix=s.replace(s.peek(), "is"))
+            else:
+                s.expect_word("is", teach="thing_form")
             start = s.peek().col
             self.in_thing_whose += 1
             self.group_ended = None
@@ -9055,11 +9435,12 @@ class Compiler:
                     alive(value)
             fields.update(absent)
             thing = Thing(kind, name, fields, marks, world.new_serial())
-            for rule in world.rules.get(kind, ()):
+            for rule in world.rules_for(kind):
                 if not rule.fn(world, thing):
                     raise EnglishError(f'{name} would break a rule: "{rule.text}"', stage="run", recoverable=True,
                                        teach="rule_broken")
-            world.things.setdefault(kind, []).append(thing)
+            for k in world.ancestors(kind):
+                world.things.setdefault(k, []).append(thing)
             if world.indexes:
                 world.added(thing)
             return thing
@@ -9196,7 +9577,7 @@ class Compiler:
                 alive(value)  # a property may not point at a removed thing
             old = thing.fields[fname]
             thing.fields[fname] = value
-            for rule in env.world.rules.get(K.name, ()):
+            for rule in env.world.rules_for(K.name):
                 if not rule.fn(env.world, thing):
                     thing.fields[fname] = old
                     raise EnglishError(
@@ -9810,7 +10191,11 @@ class Compiler:
         lines = s.line.children
         effects = Effects(Scope(self.scope))
         with self.recording(effects):
-            steps = self.block(lines, effects.boundary)
+            self.in_whichever += 1
+            try:
+                steps = self.block(lines, effects.boundary)
+            finally:
+                self.in_whichever -= 1
         starts = [line for line in lines if any(step.line is line for step in steps)]
         self.conflict_checks.append((s.line, effects.split(starts), "first", starts))
         self.forget_after_verb()
@@ -10049,6 +10434,11 @@ class Compiler:
         thing = self.expr(s)
         if s.at_word("from"):  # "Remove <value> from <list>."
             return self.remove_item(s, thing)
+        everything_inside = False
+        if s.at_words("and", "everything", "inside", "it"):
+            for _ in range(4):
+                s.next()
+            everything_inside = True
         self.no_change_here(s, "remove anything")
         self.end(s)
         self.need(s, thing)
@@ -10062,10 +10452,11 @@ class Compiler:
             s.fail_span(f"{cap(thing.text)} is {article(K.name)}, a kind this file can't name, so it can't remove "
                         "it: only a file that can name a kind may take its things out of the world.", thing.span,
                         hint=f"Leave it to {K.unit.title}: it could share a verb that removes it.", teach="shared")
-        # Properties that pointed at it become nothing, so checks no longer hold.
         self.forget_after_verb()
         self.affects("set", ("things", thing.type))
         tf, kinds = thing.fn, self.kinds
+        if everything_inside:
+            return self.changing(lambda env: self.remove_thing_and_inside(env, alive(tf(env)), kinds))
         return self.changing(lambda env: self.remove_thing(env.world, alive(tf(env)), kinds))
 
     def remove_item(self, s, value):
@@ -10105,13 +10496,15 @@ class Compiler:
         return step
 
     @staticmethod
-    def remove_thing(world, thing, kinds):
-        blockers, cleared, held = [], [], []  # held: list properties it is in, which it leaves
+    def remove_thing(world, thing, kinds, skip_ids=()):
+        blockers, cleared, held = [], [], []
+        seen = set()
         for kind, items in world.things.items():
-            fields = kinds[kind].fields
             for other in items:
-                if other is thing:
+                if other is thing or id(other) in seen or id(other) in skip_ids:
                     continue
+                seen.add(id(other))
+                fields = kinds[other.kind].fields
                 for fname, value in other.fields.items():
                     if value is thing:
                         (cleared if is_opt(fields[fname]) else blockers).append((other, fname))
@@ -10134,17 +10527,65 @@ class Compiler:
             if world.indexes:
                 world.changed_field(other, fname, thing)
         for other, fname in cleared:
-            for rule in world.rules.get(other.kind, ()):
+            for rule in world.rules_for(other.kind):
                 if not rule.fn(world, other):
                     for back, bname in cleared:
                         back.fields[bname] = thing
-                    world.indexes = {}  # built again when next needed
+                    world.indexes = {}
                     raise EnglishError(
                         f'Removing {thing.name} would break a rule: "{rule.text}"', stage="run", recoverable=True,
                         hint=f"({other.name}'s {fname} would become nothing.)", teach="rule_broken",
                     )
-        world.things[thing.kind].remove(thing)
+        for k in world.ancestors(thing.kind):
+            items = world.things.get(k)
+            if items is not None and thing in items:
+                items.remove(thing)
         thing.removed = True
+
+    @classmethod
+    def remove_thing_and_inside(cls, env, root, kinds):
+        world = env.world
+        all_things = []
+        seen_all = set()
+        for items in world.things.values():
+            for t in items:
+                if id(t) not in seen_all:
+                    seen_all.add(id(t))
+                    all_things.append(t)
+
+        def children_of(target):
+            anc = {k for k in world.ancestors(target.kind) if k != "\0thing"}
+            found = []
+            for other in all_things:
+                if other is target or other.removed:
+                    continue
+                fields = kinds[other.kind].fields
+                matches = [f for f, t in fields.items() if base(t) in anc]
+                if len(matches) == 1 and other.fields[matches[0]] is target:
+                    found.append(other)
+            return found
+
+        order = []
+        visiting = set()
+
+        def collect(target):
+            if id(target) in visiting:
+                return
+            visiting.add(id(target))
+            for child in children_of(target):
+                collect(child)
+            order.append(target)
+
+        collect(root)
+        removing_ids = {id(t) for t in order}
+        restore = world.snapshot(env)
+        try:
+            for target in order:
+                if not target.removed:
+                    cls.remove_thing(world, target, kinds, skip_ids=removing_ids)
+        except Exception:
+            restore()
+            raise
 
     def question_text(self, s, usage, teach="fit"):
         """The question of "Ask", "Ask the model" or "Judge": a text."""
@@ -10200,6 +10641,8 @@ class Compiler:
         s.next()
         if s.at_words("the", "model"):
             return self.ask_model(s)
+        if s.at_words("the", "web") and self.uses_web():
+            return self.ask_web(s)
         self.no_change_here(s, "ask anything")
         usage = 'For example: "Ask "How old?" and let the age (number) be the reply."'
         question = self.question_text(s, 'Put the question in quotes: Ask "How old?" ...')
@@ -10449,6 +10892,12 @@ class Compiler:
         stok = s.next()
         usage = 'For example: "For a team, returns means "the customer wants to send something back"."'
         cset = self.choice_names.get(stok.low) if stok.kind == "WORD" else None
+        if cset is None and stok.kind == "WORD" and self.kind_word(stok.low) is not None:
+            if self.uses_web():
+                return self.define_web_name(s, stok)
+            if any(t.is_word("written") for t in s.toks[4:]):
+                s.fail('Writing a property\'s name on the web needs "Use the web library.".', stok,
+                       hint='Add "Use the web library." near the top of this file.', teach="web_form")
         if cset is None:
             self.misspelt(s, stok, list(self.choice_names), "meaning_form")
             s.fail(f'"{stok.text}" is not a set of choices, so its choices can\'t be given meanings.', stok,
@@ -10472,6 +10921,279 @@ class Compiler:
                    hint="Give each choice one meaning, in one sentence.", teach="meaning_form")
         cset.meanings[choice] = text.value
         self.note(f'"{choice}", one of the {pluralize(cset.word)}, is handed to the judge as "{text.value}"')
+
+    def uses_web(self):
+        unit = self.library_units.get("web")
+        return unit is not None and unit in self.unit.uses
+
+    def check_web_kind(self, s, K, tok):
+        from .libraries._web_core import check_kind_keys
+        renames = {K.word: self.web_names.get(K.name, {})}
+        try:
+            check_kind_keys(K.word, K.fields.keys(), renames)
+        except EnglishError as error:
+            s.fail(error.message, tok, hint='Rename one of the properties or give it a name with "For a ..., ... is written "..."".',
+                   teach="web_form")
+
+    def web_in_view(self, s, tok):
+        found = None
+        if self.defined_word("web"):
+            for names, what in ((self.scope.visible(), "a variable"), (self.names, "a thing"),
+                                (self.workouts, "a worked-out value")):
+                name = next((key for key in names if key.split(" ")[0] == "web"), None)
+                if name is not None:
+                    found = (name, what)
+                    break
+        if found is None and "web" in self.nouns:
+            found = ("web", "a kind")
+        if found is not None:
+            name, what = found
+            s.fail(f'"{name}" ({what}) starts with "web", which clashes with the web library in this file.', tok,
+                   hint=f'Rename "{name}" so "Ask the web" always means the web library.', teach="ambiguous_name")
+
+    def check_web_unit(self, s, tok):
+        self.web_in_view(s, tok)
+        if "send" in self.procs:
+            for shape in self.procs["send"].shapes:
+                if any(p.prep == "to" for p in shape.params):
+                    s.fail(f'This file uses the web library, whose "Send <value> to <address>" clashes with '
+                           f'"send" ({where(shape.line)}), which has a "to" role.', tok,
+                           hint='Rename the verb "send", change its linking word, or move it to another chapter.',
+                           teach="taken")
+        for K in self.kinds.values():
+            if K.unit is self.unit and K.name != "\0thing":
+                self.check_web_kind(s, K, tok)
+
+    def define_web_name(self, s, stok):
+        usage = 'For example: "For a forecast, feels like is written "apparent_temperature"."'
+        K = self.kinds[self.kind_word(stok.low)]
+        s.expect_punct(",")
+        toks = []
+        while s.peek().kind == "WORD" and not s.at_words("is", "written"):
+            toks.append(s.next())
+        if not toks:
+            s.fail("This needs a property of the kind here.", hint=usage, teach="web_form")
+        prop = " ".join(t.low for t in toks)
+        if prop not in K.fields:
+            s.fail_span(f'{cap(article(K.word))} has no stored property called "{prop}".',
+                        (toks[0].col, toks[-1].end),
+                        hint="Properties: " + join_words(list(K.fields), "and") + "." if K.fields else None,
+                        teach="unknown_property")
+        s.expect_word("is", hint=usage, teach="web_form")
+        s.expect_word("written", hint=usage, teach="web_form")
+        text = s.next()
+        if text.kind != "STRING" or "{" in text.text or "}" in text.text or not text.value:
+            s.fail("A web property name is plain non-empty text in quotes, without braces.", text,
+                   hint=usage, teach="web_form")
+        self.end(s)
+        mapping = self.web_names.setdefault(K.name, {})
+        if prop in mapping:
+            s.fail(f'"{prop}" of {article(K.word)} already has a web name.', toks[0],
+                   hint="Give each property one web name, in one sentence.", teach="web_form")
+        mapping[prop] = text.value
+        self.check_web_kind(s, K, toks[0])
+        queue = list(K.children)
+        while queue:
+            child = queue.pop(0)
+            child_map = self.web_names.setdefault(child, {})
+            child_map.setdefault(prop, text.value)
+            queue.extend(self.kinds[child].children)
+        self.note(f'"{prop}" of {article(K.word)} is written "{text.value}" on the web')
+
+    def web_type_spec(self, type_):
+        optional = is_opt(type_)
+        plain = base(type_)
+        if is_list(plain):
+            return {"type": "list", "items": self.web_type_spec(item_type(plain)), "optional": optional}
+        if plain in self.choice_sets:
+            return {"type": "choice", "choices": list(self.choice_sets[plain].displays), "optional": optional}
+        if plain in self.match_kinds:
+            pattern = self.match_kinds[plain]
+
+            def match_pattern(text):
+                read, found = read_match(text, False, pattern.program, pattern.parts)
+                return found if read else False
+            return {"type": "text", "pattern": match_pattern, "optional": optional}
+        return {"type": plain, "optional": optional}
+
+    def web_kinds_info(self):
+        return {
+            key: {
+                "fields": {prop: self.web_type_spec(field_type) for prop, field_type in K.fields.items()},
+                "starts": dict(K.starts),
+            }
+            for key, K in self.kinds.items() if key != "\0thing"
+        }
+
+    def web_reply_ok(self, type_):
+        plain = base(type_)
+        if is_list(plain):
+            plain = item_type(plain)
+        return (plain in ASKABLE or plain in self.choice_sets or plain in self.match_kinds
+                or (plain in self.kinds and plain != "\0thing"))
+
+    def web_address(self, s, usage, ambiguous_send=False):
+        if s.peek().kind == "STRING":
+            tok = s.next()
+            expr = self.template(s, tok, encode_url=True)
+            if self.linting(s.line) and re.search(r"(?i)(?:^|[?&])(?:key|token|password)=", tok.text):
+                self.lint.warn(s.line, tok.col, tok.end - tok.col,
+                               "This web address looks like it puts a key or password in the address.",
+                               hint='Pass keys with "--web-key HOST=ENVVAR" instead, so the key is never in the '
+                                    "program, a recording or a problem message.", teach="web_form")
+            return expr
+        expr = self.expr(s)
+        self.need(s, expr)
+        if expr.type != "text":
+            if ambiguous_send:
+                s.fail_span(f'This could be your verb "send" or the web library\'s "Send": {expr.text} is '
+                            f"{self.describe(expr.type)}, not a web address.", expr.span,
+                            hint='A web address is text, or check the roles of your verb "send".', teach="web_form")
+            s.fail_span(f"A web address has to be text, but {expr.text} is {self.describe(expr.type)}.",
+                        expr.span, hint=usage, teach="web_form")
+        return expr
+
+    def web_mark_made(self, type_, line):
+        seen = set()
+
+        def visit(kind_key):
+            if kind_key in seen or kind_key not in self.kinds or kind_key == "\0thing":
+                return
+            seen.add(kind_key)
+            K = self.kinds[kind_key]
+            self.affects("set", ("things", kind_key))
+            if K.made is None:
+                K.made, K.made_by = line, self.verb
+            for field_type in K.fields.values():
+                plain = base(field_type)
+                if is_list(plain):
+                    plain = item_type(plain)
+                visit(plain)
+
+        plain = base(type_)
+        if is_list(plain):
+            plain = item_type(plain)
+        visit(plain)
+
+    def web_step(self, method, addr_fn, body_fn, body_type, slot, reply_type, line):
+        compiler = self
+        optional = reply_type is not None and is_opt(reply_type)
+        reply_spec = self.web_type_spec(reply_type) if reply_type is not None else None
+        body_spec = self.web_type_spec(body_type) if body_type is not None else None
+
+        def step(env):
+            from .libraries._web_core import decode_reply, serialize_value
+            world = env.world
+            url = addr_fn(env)
+            body_bytes = body_ct = None
+            if body_fn is not None:
+                kinds_info = compiler.web_kinds_info()
+                body_bytes, body_ct = serialize_value(body_fn(env), body_spec, kinds_info, compiler.web_names)
+            try:
+                _, reply_ct, raw = web_call(world, method, url, body_bytes, body_ct)
+            except EnglishError as error:
+                if optional and error.kind == "missing page":
+                    env.vars[slot] = None
+                    return
+                raise
+            if slot is None:
+                return
+            if isinstance(raw, str):
+                raw = raw.encode("utf-8")
+            kinds_info = compiler.web_kinds_info()
+            undo = world.snapshot(env)
+            created = []
+
+            def build(kind_key, fields):
+                K = compiler.kinds[kind_key]
+                count = world.made[kind_key] = world.made.get(kind_key, 0) + 1
+                name = f"{article(K.word)} #{count}"
+                thing = Thing(kind_key, name, fields, set(), world.new_serial())
+                for rule in world.rules_for(kind_key):
+                    if not rule.fn(world, thing):
+                        raise EnglishError(f'{name} would break a rule: "{rule.text}"', stage="run", recoverable=True,
+                                           teach="rule_broken")
+                for anc in world.ancestors(kind_key):
+                    world.things.setdefault(anc, []).append(thing)
+                if world.indexes:
+                    world.added(thing)
+                created.append(thing)
+                return thing
+
+            try:
+                value = decode_reply(raw, reply_ct, reply_spec, kinds_info, compiler.web_names, build_thing=build)
+            except EnglishError:
+                undo()
+                raise
+            if created:
+                world.changed = True
+            env.vars[slot] = value
+
+        return step
+
+    def ask_web(self, s):
+        self.web_in_view(s, s.peek(1))
+        s.next()
+        s.next()
+        self.no_change_here(s, "ask the web")
+        usage = ('For example: "Ask the web for "https://weather.example/today" and let the weather (forecast) '
+                 'be the reply."')
+        s.expect_word("for", hint=usage, teach="web_form")
+        address = self.web_address(s, usage)
+        s.expect_word("and", hint=usage, teach="web_form")
+        s.expect_word("let", hint=usage, teach="web_form")
+        name, toks, type_, type_tok = self.reply_name(s, usage, "web_form")
+        if not self.web_reply_ok(type_):
+            s.fail(f"I can't ask the web for {self.describe(base(type_))}.", type_tok,
+                   hint="A reply can be text, a number, money, a percentage, yes or no, a choice, a pattern, a kind, "
+                        "or a list of one of those.", teach="web_form")
+        for word in ("be", "the", "reply"):
+            s.expect_word(word, hint=usage, teach="web_form")
+        self.end(s)
+        self.web_mark_made(type_, s.line)
+        slot = self.bind_reply(s, name, toks, type_, "the web's reply")
+        self.asking = True
+        return self.web_step("GET", address.fn, None, None, slot, type_, s.line)
+
+    def send_web(self, s):
+        send_tok = s.next()
+        self.no_change_here(s, "send to the web")
+        if self.in_whichever > 0 and self.linting(s.line):
+            self.lint.warn(s.line, send_tok.col, send_tok.end - send_tok.col,
+                           '"Send" inside "Whichever finishes first:" may still be received even if another strand wins.',
+                           hint="Nothing is sent again by itself; if the request must not happen twice, check before sending again.",
+                           teach="web_form")
+        usage = 'For example: "Send the order to "https://kitchen.example/orders" and let the receipt (receipt) be the reply."'
+        value = self.expr(s)
+        self.need(s, value)
+        sendable = value.type == "text" or is_list(value.type) or (value.type in self.kinds and value.type != "\0thing")
+        if not sendable:
+            if "send" in self.procs:
+                s.fail_span(f'This could be your verb "send" or the web library\'s "Send": the web library sends a '
+                            f"thing, a list or a text, not {self.describe(value.type)}.", value.span,
+                            hint='Check the roles of your verb "send", or send text or a thing to a web address.',
+                            teach="web_form")
+            s.fail_span(f"Send a thing, a list or a text, not {self.describe(value.type)}.", value.span,
+                        hint='Put the value in a thing, or fill it into text such as "{the count}".', teach="web_form")
+        s.expect_word("to", hint=usage, teach="web_form")
+        address = self.web_address(s, usage, ambiguous_send=("send" in self.procs))
+        slot = type_ = None
+        if s.eat_word("and"):
+            s.expect_word("let", hint=usage, teach="web_form")
+            name, toks, type_, type_tok = self.reply_name(s, usage, "web_form")
+            if not self.web_reply_ok(type_):
+                s.fail(f"I can't read a web reply as {self.describe(base(type_))}.", type_tok,
+                       hint="A reply can be text, a number, money, a percentage, yes or no, a choice, a pattern, "
+                            "a kind, or a list of one of those.", teach="web_form")
+            for word in ("be", "the", "reply"):
+                s.expect_word(word, hint=usage, teach="web_form")
+            self.end(s)
+            self.web_mark_made(type_, s.line)
+            slot = self.bind_reply(s, name, toks, type_, "the web's reply")
+        else:
+            self.end(s)
+        self.asking = True
+        return self.web_step("POST", address.fn, value.fn, value.type, slot, type_, s.line)
 
     def write(self, s):
         """Write <text> to the file <text>."""
@@ -10936,7 +11658,7 @@ class Program:
         self.compiler = compiler
 
     def run(self, out=print, ask=None, trace=None, model=None, judge=None, testing=False, *, judges=None,
-            simulated=False):
+            simulated=False, web=None):
         """Carry out the program. `ask` takes a question and returns the reply,
         or None (or raises EOFError) when input has ended; by default it reads
         a line from standard input.
@@ -10962,13 +11684,14 @@ class Program:
         A program that waits or does things at once (section 12) runs its strands
         on a real clock, or with `simulated` on a clock that moves straight to the
         next time something is due."""
-        world = World(out, ask, model, judge, judges)
+        world = World(out, ask, model, judge, judges, web=web)
         world.trace = trace
         if testing:
             world.testing = []
         for name in self.compiler.libraries:
             world.libraries[name] = {}
-        world.rules = {}  # kind -> the rules stated so far: a rule holds from its sentence on
+        world.rules = {}
+        world.superkinds = {k: K.parent for k, K in self.compiler.kinds.items() if K.parent is not None}
         limit = sys.getrecursionlimit()
         sys.setrecursionlimit(max(limit, RECURSION_LIMIT))  # each English call costs several Python frames
         to_the_end = False  # did the sentences run to their end, with no problem and no "End the program."?
@@ -11013,7 +11736,7 @@ class Program:
         return world
 
     async def run_async(self, out=print, ask=None, trace=None, model=None, judge=None, *, judges=None,
-                        on_world=None, simulated=False):
+                        on_world=None, simulated=False, web=None):
         """Run with listeners that may be awaitable: any question, anywhere, may wait for its
         answer, and the program's strands (section 12) take turns meanwhile.
 
@@ -11021,11 +11744,12 @@ class Program:
         host may bring in events with World.event. Strands still waiting when the sentences
         have run, in a program a library keeps going, go on after this returns.
         """
-        world = World(out, ask, model, judge, judges)
+        world = World(out, ask, model, judge, judges, web=web)
         world.trace = trace
         for name in self.compiler.libraries:
             world.libraries[name] = {}
         world.rules = {}
+        world.superkinds = {k: K.parent for k, K in self.compiler.kinds.items() if K.parent is not None}
         to_the_end = False
         failures = []
         try:

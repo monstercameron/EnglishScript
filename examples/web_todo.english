@@ -16,8 +16,7 @@
 # and one sentence that saves the list once everything has settled.
 # Open docs/todo.html to use it. Run from the command line, it sketches the page.
 
-Use the page library.
-Use the layout, cards, keeping and showing chapters of the tasks book.
+Use the page library and the layout, cards, keeping and showing chapters of the tasks book.
 
 # Nothing on the page is brought up to date by hand. The chapters say, with
 # sentences beginning "Keep", what each count, label and card is always to be.
@@ -39,17 +38,13 @@ To take a line (text):
 # -------------------------------------------------------- as the page opens
 
 Fetch.
-Favour Everything.
 
 # ------------------------------------------------ what happens from here on
 #
 # A tick, a star and a letter typed in the Find box need no sentence here.
 # The page library changes the thing, and what is kept follows.
 
-Whenever Adder becomes pressed:
-  Take Entry's wording.
-
-Whenever Entry becomes entered:
+Whenever Adder is pressed or Entry is entered:
   Take Entry's wording.
 
 # A card's words can be edited where they stand. Rubbing them all out removes it.
@@ -61,23 +56,14 @@ Whenever a card becomes dismissed:
   Set Notice's wording to """{the card's wording}"" was removed."
   Shelve the card.
 
-Whenever Restorer becomes pressed:
+Whenever Restorer is pressed:
   Restore.
   Set Notice's wording to "".
 
-Whenever Everything becomes pressed:
-  Favour Everything.
-
-Whenever Waiting becomes pressed:
-  Favour Waiting.
-
-Whenever Finished becomes pressed:
-  Favour Finished.
-
-Whenever Finisher becomes pressed:
+Whenever Finisher is pressed:
   For each open card:
     Now the card is ticked.
 
-Whenever Sweeper becomes pressed:
+Whenever Sweeper is pressed:
   For each ticked card:
     Shelve the card.

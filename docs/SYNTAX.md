@@ -469,6 +469,35 @@ Say the number of children.
 A sheep (plural sheep) has an age (number).
 ```
 
+A kind can also extend another kind:
+
+```text
+A | An <kind> [(plural <word>)] is a kind of <kind>.
+<thing> is [not] a | an <kind>          condition
+```
+
+- The new kind keeps every property, starting value, adjective, worked-out property and rule of the kind it extends. It may add its own properties in one `A <kind> has ...` sentence (and `also has` / `starts with`), and may not redefine any of its parent's.
+- A thing of the new kind fits wherever its parent kind is expected: as a role, in a property, and in the parent kind's groups.
+- Every kind extends the built-in root kind `thing` (`A ghost is a kind of thing.` makes a kind with no properties of its own). `thing` and `kind` are recognised only in these forms and as a type in brackets, so they remain free as ordinary names.
+- Inside an `If` whose condition is `<thing> is a | an <kind>`, the thing counts as that kind (and `<thing>` may be an optional property or variable).
+
+```englishscript
+A person (plural people) has an age (number).
+A squire is a kind of person.
+A paladin is a kind of person.
+A paladin has a title (text).
+A person is grown when its age is at least 18.
+
+There is a paladin called Roland whose age is 30 and whose title is "Marshal".
+There is a squire called Wat whose age is 14.
+
+Say the number of people.            #> 2
+Say the number of grown people.      #> 1
+For each person:
+  If the person is a paladin:
+    Say "{the person} is {the person's title}."     #> Roland is Marshal.
+```
+
 ### 4.2 Things
 
 ```text
@@ -1481,10 +1510,16 @@ For example, the hoard of Smaug is $1.
 ### 7.5 Making and removing things
 
 ```text
-There is a new [<adjective>]... <kind> [called <text>] [whose <property> is <expression>]... .
+There is a new [<adjective>]... <kind> [called <text>] [whose <property> is | are <expression>]... .
 Let [the] <name> be a new [<adjective>]... <kind> [called <text>] [whose ...]... .
+Inside <thing>:
 Remove <thing>.
+Remove <thing> and everything inside it.
 ```
+
+- `whose <property> are <expression>` is accepted for a plural `some` property (such as `whose words are a list of "A" and "B"`). After a singular property, `is` is required.
+- **`Inside <thing>:`** opens a block in which each thing created (`There is ...` or `Let ... be a new ...`) automatically sets its unique property of `<thing>`'s kind (or an ancestor kind) to `<thing>`. `Inside` blocks may nest, and `Inside` does not leak into called verbs or reactions.
+- **`Remove <thing> and everything inside it.`** removes every thing whose property points at `<thing>` (recursively, innermost first) together with `<thing>`, atomically: if a rule or an outside reference refuses any removal, nothing is removed.
 
 - `There is a new` may be used anywhere except inside `To work out`, including inside verbs and loops.
 - `a new <kind>` may only be the whole value of a `Let`. To use a new thing afterwards, make it that way.
@@ -2377,7 +2412,36 @@ Use the <name> library.
 - When the program ends, for any reason, each library it used is told, so that it can let go of what it holds.
 - A library may go on working after the program's last sentence, as a page does that waits for clicks. It starts only when the sentences ran to their end, not after `End the program.` or a problem. What then happens outside, such as a click, comes in as a change to things, and is treated as one sentence: the rules are checked, and it sets off reactions (section 9.5) as a sentence would. If the change breaks a rule, or a reaction to it meets a problem, all of it is undone, as by a failed `Try`. A reaction that says `End the program.` ends the program, and nothing more comes in.
 - Only the libraries that come with EnglishScript can be used, from the folder `englishscript/libraries`. Naming any other is refused, and the message lists the libraries there are.
-- Two libraries come with EnglishScript today: `vulkan`, which draws shaded triangles on the graphics card (its words are described in [VULKAN.md](VULKAN.md), and `examples/gpu_triangle.english` uses it), and `page`, which shows a program as a web page of panels, fields and buttons that the person can click (its words are described in [PAGE.md](PAGE.md)).
+- Three libraries come with EnglishScript today: `vulkan`, which draws shaded triangles on the graphics card (its words are described in [VULKAN.md](VULKAN.md), and `examples/gpu_triangle.english` uses it), `page`, which shows a program as a web page of panels, fields and buttons that the person can click (its words are described in [PAGE.md](PAGE.md)), and `web`, which reads from and sends to web addresses (below).
+
+#### Asking the web
+
+```text
+Use the web library.
+For a | an <kind>, <property> is written "<key>".
+Ask the web for <address> and let [the] <name> (<type>) be the reply.
+Send <value> to <address> [and let [the] <name> (<type>) be the reply].
+```
+
+- `Ask the web` performs an HTTP `GET` and reads the reply as `<type>` (text, a number, money, a percentage, yes or no, a choice, a pattern, a kind, or a list of one of those). With `, if any`, HTTP 404 or 410 gives `nothing` instead of `a missing page`.
+- `Send` performs an HTTP `POST`, sending text as plain text or a thing or list as JSON. Numbers, money, percentages and yes-or-no values cannot be sent directly.
+- JSON keys match properties ignoring case and punctuation (`feels_like`, `feelsLike`, `feels-like` all match `feels like`), unless renamed with `For a <kind>, <property> is written "<key>".`. Replies that make things are checked whole before any thing is created; any rule violation rolls them all back and raises `a bad reply`.
+- Every `{fill-in}` in a quoted address is percent-encoded as one piece, except a fill-in at the very start of the address (`"{the site}/today?city={the city}"`).
+- Four problem kinds belong to web requests: `no web` (without `a`, like `no model`), `a missing page` (HTTP 404 or 410), `a refused request` (HTTP 401 or 403), and `a failed request` (any other non-2xx answer, disallowed redirect, or connection failure). A request times out after 30 seconds (or sooner inside `Try within`) with `a timeout`.
+- Whoever runs the program decides what hosts are open: `--web host1 host2` opens those exact hosts, `--web` alone opens public addresses, and `--web-key HOST=ENVVAR` sends a bearer token from an environment variable without exposing it to the program. Without `--web`, every request raises `no web`.
+
+```englishscript
+Use the web library.
+
+A forecast has a summary (text) and a feels like (number).
+For a forecast, feels like is written "apparent_temperature".
+
+Try:
+  Ask the web for "https://weather.example/today" and let the report (forecast) be the reply.
+  Say the report's summary.
+If that fails because of no web:
+  Say "Web is closed."   #> Web is closed.
+```
 
 ```text
 Use the paint library.
@@ -2411,9 +2475,12 @@ To splash a colour (text) on a dragon is done by the library.
 ```text
 Whenever a | an <kind> becomes [not] <adjective>:
 Whenever <thing> becomes [not] <adjective>:
+Whenever a | an <kind> is <adjective>:
+Whenever <thing> is <adjective>:
+Whenever <trigger> or <trigger>:
 ```
 
-A reaction is a block that is carried out when a thing comes to fit an adjective, or, with `not`, stops fitting it.
+A reaction is a block that is carried out when a thing comes to fit an adjective, or, with `not`, stops fitting it. For momentary library adjectives (such as `pressed`, `entered` or `released` in the page library), `is` may be written in place of `becomes`. Several triggers may share one block with `or`; `the <kind>` and pronouns are in view when every trigger names the same kind.
 
 - This is a definition, allowed only at the top level. It applies from that sentence on: changes made before it is reached set nothing off.
 - The adjective may be stored (`A knight can be sworn.`) or defined (`A knight is broke when ...`), and must belong to the kind.
@@ -2606,6 +2673,8 @@ Use the <name> chapter.
 Use the <name> chapter of the <book> book.
 Use the <name>, <name> and <name> chapters [of the <book> book].
 Use the <name>, <name> and <name> libraries.
+Use the <name> library and the <name> chapter [of the <book> book].
+Use the <name> library and the <name>, <name> and <name> chapters [of the <book> book].
 This chapter shares only <name>, <name> and <name>.
 This chapter shares nothing.
 ```
@@ -2865,17 +2934,19 @@ keyed-table = "The" NAME ( "give" | "gives" ) part { sep part } "for" part { PRE
                the keys in the heading's order, with its linking words)
 part        = ( article | "some" ) NAME "(" ( "number" | "money" | "percent" | "text" | CHOICE-SET ) ")"
 meaning     = "For" article CHOICE-SET "," CHOICE "means" TEXT "."             (TEXT: without braces)
+            | "For" article KIND "," PROPERTY "is written" TEXT "."            (with web library; TEXT: without braces)
 keep        = "Keep each" KIND "'s" PROPERTY "as" whole "." | "Keep" THING "'s" PROPERTY "as" whole "."
             | "Keep each" KIND ADJECTIVE "when" condition "."
 choices     = article NAME "is one of" CHOICE { "," CHOICE } [ "," ] "or" CHOICE "."
 kind        = article KIND [ "(" "plural" WORD ")" ] "has" field { sep field } "."
+            | article KIND [ "(" "plural" WORD ")" ] "is a kind of" ( KIND | "thing" ) "."
 more        = article KIND "also has" field { sep field } "."
 field       = ( article | "some" ) NAME "(" type ")"
 starts      = article KIND "starts with" start { sep start } "."
 start       = ( article | "some" ) PROPERTY "of" ( [ "-" ] NUMBER | [ "-" ] MONEY | [ "-" ] PERCENT | TEXT
             | CHOICE | "nothing" )                       (TEXT: without braces)
 thing       = "There is" article { ADJECTIVE } KIND "called" NAME [ whose { sep whose } ] "."
-whose       = "whose" PROPERTY "is" whole
+whose       = "whose" PROPERTY ( "is" | "are" ) whole
 adjective   = article KIND "is" ADJECTIVE { PREPOSITION role } "when" condition "."
 stored-adj  = article KIND "can be" ADJECTIVE "."
 property    = "The" NAME "of" article KIND "is" expression "."
@@ -2893,10 +2964,12 @@ CHARACTER   = "letter" | "capital letter" | "small letter" | "digit" | "space" |
             | "character" [ "other than" one-piece ]          (CHARACTERS: the same, with "s")
 work-out    = "To work out the" NAME "(" type ")" { ( PREPOSITION | "of" ) role }
               ( ":" | "," ( "ask the model" | "judge" | "grade" ) expression "." )   (with ",": no block)
-reaction    = "Whenever" ( article KIND | THING ) "becomes" [ "not" ] ADJECTIVE ":"
+reaction    = "Whenever" trigger { "or" trigger } ":"
+trigger     = ( article KIND | THING ) ( "becomes" [ "not" ] ADJECTIVE | "is" ADJECTIVE )
 settled     = "Whenever everything has settled" ":"
 library     = "Use the" NAME "library" "."
             | "Use the" NAME sep NAME { sep NAME } "libraries" "."
+            | "Use the" NAME "library and the" WORDS ( "chapter" | "chapters" ) [ "of the" WORDS "book" ] "."
 chapter     = "Use the" WORDS "chapter" [ "of the" WORDS "book" ] "."
             | "Use the" WORDS sep WORDS { sep WORDS } "chapters" [ "of the" WORDS "book" ] "."    (WORDS: plain words, letters only)
 shares      = "This chapter shares" ( "nothing" | "only" NAME { sep NAME } ) "."
@@ -2912,7 +2985,7 @@ base-type   = "number" | "money" | "text" | "percent" | "time" | "yes or no" | K
 PLURAL-TYPE = "numbers" | "percentages" | "money" | "text" | KINDS
 
 action      = let | change | say | use | example | answer | leave
-            | now | create | remove | ask | ask-model | judge | write | fail | wait
+            | now | create | remove | ask | ask-model | ask-web | send-web | judge | write | fail | wait
 let         = "Let" [ "the" ] NAME [ "(" type ")" ] [ "always" ] "be" ( whole [ must ] | new-thing ) "."
             | "Let" [ "the" ] NAME [ "(" type ")" ] "be" lines
 whole       = expression | list-written | group                     (a group becomes a list and may be bracketed)
@@ -2940,11 +3013,13 @@ target      = a variable made with Let | a stored property of a thing
 now         = "Now" expression "is" [ "not" ] ADJECTIVE "."
 create      = "There is" new-thing "."
 new-thing   = article "new" { ADJECTIVE } KIND [ "called" expression ] [ whose { sep whose } ]
-remove      = "Remove" expression "."
+remove      = "Remove" expression [ "and everything inside it" ] "."
 ask         = "Ask" expression "and let" [ "the" ] NAME "(" type ")" "be the reply" "."
 model-state = expression | "the image in the file" value
 ask-model   = "Ask the model" expression [ "about" model-state ] "and let" [ "the" ] NAME "(" type ")"
               "be the reply" "."
+ask-web     = "Ask the web for" expression "and let" [ "the" ] NAME "(" type ")" "be the reply" "."
+send-web    = "Send" expression "to" expression [ "and let" [ "the" ] NAME "(" type ")" "be the reply" ] "."
 judge       = "Judge" expression "about" model-state "and let" [ "the" ] NAME
               ( "(" "percent" ")" "be the chance"
               | "(" CHOICE-SET ")" ( "be the verdict" | "be the grade" )
@@ -2959,6 +3034,7 @@ block-opener = "Set" target "to" expression "," "except" ":"
             | "If" condition ":"
             | "Otherwise if" condition ":"
             | "Otherwise" ":"
+            | "Inside" expression ":"
             | "For each" { ADJECTIVE } KIND [ "of" value ] [ filter ] ":"
             | "For each" NAME "in" ( group | expression ) ":"
             | "Repeat" expression "times" ":"
@@ -2975,7 +3051,7 @@ block-opener = "Set" target "to" expression "," "except" ":"
             | "Choose the answer by" expression { "and" expression } ":"     (inside To work out)
             | "Depending on" expression { "and" expression } ":"
             | "For" case-list [ ", when" condition ] ":"            (inside Depending on)
-caught      = article PROBLEM-KIND | "no model"
+caught      = article PROBLEM-KIND | "no model" | "no web"
 
 choose-case = "For" case-list [ ", when" condition ] ", use" ( expression "." | lines )
             | "Otherwise, use" expression "."
@@ -2991,7 +3067,7 @@ exception-case = "Use" expression "for" expression [ "when" condition ] "."  (in
 
 condition   = test { "and" test } | test { "or" test }
 test        = "not" test | "(" condition ")" | expression comparison
-            | "the problem is" [ "not" ] ( article PROBLEM-KIND | "no model" )   (inside If that fails)
+            | "the problem is" [ "not" ] ( article PROBLEM-KIND | "no model" | "no web" )   (inside If that fails)
 comparison  = ( "is" | "are" ) [ "not" ] tail
             | "has" article PROPERTY | "has no" PROPERTY
             | ( "=" | "<" | ">" | "<=" | ">=" ) expression
@@ -3005,7 +3081,7 @@ tail        = "less than" expression | "more than" expression
             | "greater than" expression | "at least" expression
             | "at most" expression | "divisible by" expression
             | "between" expression "and" expression
-            | "nothing" | ADJECTIVE { PREPOSITION value } | "in" value | "one of" case-list | expression
+            | "nothing" | article KIND | ADJECTIVE { PREPOSITION value } | "in" value | "one of" case-list | expression
 
 expression  = sum { "or else" sum }
 sum         = term { ( "+" | "plus" | "-" | "minus" ) term }
@@ -3494,7 +3570,7 @@ A | An <kind> (plural <word>) has ...
 
 **Built.** See section 4.1.
 
-**A kind can be a kind of another:**
+**A kind can be a kind of another.** **Built.** See section 4.1.
 
 ```text
 A | An <kind> [(plural <word>)] is a kind of <kind>.

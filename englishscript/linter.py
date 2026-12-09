@@ -378,6 +378,8 @@ class Collector:
             if low[2:4] == ["also", "has"]:
                 names = [run_of_words(k + 1) for k in range(4, len(words)) if low[k] in ("a", "an", "some")]
                 return [name for name in names if name]
+            if low[2:6] == ["is", "a", "kind", "of"] or low[2:6] == ["is", "an", "kind", "of"]:
+                return [(low[1],), (pluralize(low[1]),)]
             if low[2] in ("is", "can"):
                 at = 3 if low[2] == "is" else 4  # "A knight is <adjective>", "A knight can be <adjective>"
                 adjective = low[at] if len(low) > at else None

@@ -249,7 +249,8 @@ RULES = {
                                  'down"; money and percentages say their step with "to the nearest".', "5.3"),
     "problem_kind": ("vocabulary", "A problem is a broken rule, a division by zero, a missing file, a refused "
                                    "removal, a removed thing, a bad count, a missing item, a bad number, a bad "
-                                   "reply, no model, a library problem, a timeout, an interruption or a failure, or a "
+                                   "reply, no model, a library problem, a timeout, an interruption, no web, a "
+                                   "missing page, a refused request, a failed request or a failure, or a "
                                    "kind of problem the program "
                                    'names with "<kind> is a kind of problem."', "8.5"),
     "problem_kind_form": ("grammar", 'A program names a kind of problem at the top level, as "A missing move is a '
@@ -307,6 +308,12 @@ RULES = {
     "interruption": ("running", 'A "Try while" is given up at its wait once its condition no longer holds.', "8.5"),
     "stuck": ("running", "Every strand that waits for a condition needs something left that could make it hold.",
               "12.7"),
+    "web_form": ("grammar", 'A web request is written "Ask the web for <address> and let <name> (<type>) be the '
+                            'reply." or "Send <value> to <address>."', "9.4"),
+    "no_web": ("running", "A program can reach a web address only when the web is open to it.", "9.4"),
+    "missing_page": ("running", "The requested web address had nothing at it.", "9.4"),
+    "refused_request": ("running", "The web site refused the request.", "9.4"),
+    "failed_request": ("running", "The web request failed or did not answer.", "9.4"),
 }
 
 
@@ -317,11 +324,13 @@ PROBLEM_KINDS = {
     "rule_broken": "broken rule", "zero": "division by zero", "file": "missing file", "count": "bad count",
     "missing_item": "missing item", "rounding": "bad number", "fail": "failure", "removed": "removed thing",
     "bad_reply": "bad reply", "no_model": "no model", "timeout": "timeout", "interruption": "interruption",
+    "no_web": "no web", "missing_page": "missing page", "refused_request": "refused request",
+    "failed_request": "failed request",
 }
 PROBLEM_NAMES = ("broken rule", "division by zero", "missing file", "refused removal", "removed thing",
                  "bad count", "missing item", "bad number", "bad reply", "no model", "library problem", "timeout",
-                 "interruption", "failure")
-PROBLEMS_SET_ASIDE = ("no web", "missing page", "refused request", "failed request")
+                 "interruption", "no web", "missing page", "refused request", "failed request", "failure")
+PROBLEMS_SET_ASIDE = ()
 
 
 def classify(message, stage):

@@ -64,39 +64,43 @@ from fractions import Fraction
 from ..lexer import EnglishError
 
 SOURCE = '''
-A panel has a title (text, if any) and a panel (panel, if any).
+A panel has a title (text, if any), a look (text, if any), and a panel (panel, if any).
 A panel can be hidden.
 
-A heading has a wording (text) and a panel (panel, if any).
+A heading has a wording (text), a look (text, if any), and a panel (panel, if any).
+A heading starts with a wording of "".
 A heading can be hidden.
 
-A note has a wording (text) and a panel (panel, if any).
+A note has a wording (text), a look (text, if any), and a panel (panel, if any).
+A note starts with a wording of "".
 A note can be hidden.
 A note can be quiet.
 
-A field has a wording (text), a hint (text, if any), and a panel (panel, if any).
+A field has a wording (text), a hint (text, if any), a look (text, if any), and a panel (panel, if any).
+A field starts with a wording of "".
 A field can be entered.
 A field can be changed.
 A field can be hidden.
 
-A button has a label (text) and a panel (panel, if any).
+A button has a label (text), a look (text, if any), and a panel (panel, if any).
 A button can be pressed.
 A button can be chosen.
 A button can be hidden.
 
-A card has a wording (text), a tag (text, if any), an order (number, if any), and a panel (panel, if any).
+A card has a wording (text), a tag (text, if any), an order (number, if any), a look (text, if any), and a panel (panel, if any).
 A card can be ticked.
 A card can be starred.
 A card can be reworded.
 A card can be dismissed.
 A card can be hidden.
 
-A gauge has a level (number), a limit (number), and a panel (panel, if any).
+A gauge has a level (number), a limit (number), a look (text, if any), and a panel (panel, if any).
+A gauge starts with a level of 0 and a limit of 1.
 A gauge can be hidden.
 
 A shade is one of white, light gray, dark gray or black.
 
-A canvas has a width (number), a height (number), a caption (text, if any), and a panel (panel, if any).
+A canvas has a width (number), a height (number), a caption (text, if any), a look (text, if any), and a panel (panel, if any).
 A canvas can be hidden.
 A canvas's width is always divisible by 1.
 A canvas's height is always divisible by 1.
@@ -105,26 +109,32 @@ A canvas's width is never more than 1024.
 A canvas's height is never less than 1.
 A canvas's height is never more than 1024.
 
-A picture has a source (text), a caption (text, if any), and a panel (panel, if any).
+A picture has a source (text), a caption (text, if any), a look (text, if any), and a panel (panel, if any).
 A picture can be hidden.
 
-A link has a wording (text), a target (text), and a panel (panel, if any).
+A link has a wording (text), a target (text), a look (text, if any), and a panel (panel, if any).
 A link can be hidden.
 
-A table has a title (text, if any) and a panel (panel, if any).
+A table has a title (text, if any), a look (text, if any), and a panel (panel, if any).
 A table can be hidden.
-A row has a table (table).
+A row has a table (table), some words (list of text), and a look (text, if any).
 A row can be leading.
 A row can be hidden.
-A cell has a wording (text) and a row (row).
+A cell has a wording (text), a row (row), and a look (text, if any).
 
-A menu has a hint (text, if any) and a panel (panel, if any).
+A menu has a hint (text, if any), a look (text, if any), and a panel (panel, if any).
 A menu can be hidden.
-An option has a wording (text) and a menu (menu).
+An option has a wording (text), a menu (menu), and a look (text, if any).
 An option can be picked.
 
-A code has a wording (text), some keywords (list of text), a first line (number, if any), a caption (text, if any), and a panel (panel, if any).
+A code has a wording (text), some keywords (list of text), a first line (number, if any), a caption (text, if any), a look (text, if any), and a panel (panel, if any).
+A code starts with a wording of "".
 A code can be hidden.
+
+A keyboard has some keys (list of text), some typing keys (list of text), a key (text) and a held (text).
+A keyboard starts with a key of "" and a held of "".
+A keyboard can be pressed.
+A keyboard can be released.
 
 To fill a canvas (canvas) from a left (number) by a top (number) with a width (number) over a height (number) as a shade (shade) is done by the library.
 To paint a canvas (canvas) at a column (number) by a down (number) with a shade (shade) is done by the library.
@@ -141,13 +151,15 @@ To work out the memory (text, if any) of a key (text) is done by the library.
 NAME = "page"
 NUMERIC_CHOICES = {"shade"}
 KINDS = ("panel", "heading", "note", "field", "button", "card", "gauge",
-         "picture", "link", "table", "row", "cell", "menu", "option", "canvas", "code")
-#: What each kind of element sits inside, by the property that says so. A kind
-#: not listed here sits in its panel, if it has one, and otherwise on the page.
+         "picture", "link", "table", "row", "cell", "menu", "option", "canvas", "code", "keyboard")
 INSIDE = {"row": "table", "cell": "row", "option": "menu"}
-#: The kinds that hold other elements, and the part of their element that holds them.
 HOLDERS = {"panel": "body", "table": "body", "row": None, "menu": None}
-MOMENTARY = {"button": ("pressed",), "field": ("entered", "changed"), "card": ("dismissed", "reworded")}
+MOMENTARY = {
+    "button": ("pressed",),
+    "field": ("entered", "changed"),
+    "card": ("dismissed", "reworded"),
+    "keyboard": ("pressed", "released"),
+}
 MOUNT = "englishscript-page"
 PREFIX = "englishscript:"
 LEAVING = 260  # milliseconds an element is given to leave the page, in a browser
@@ -312,6 +324,9 @@ class Remote:
     def code(self, node, first, lines):
         self.note("code", node.id, first, lines)
 
+    def keys(self, serial, keys, typing_keys):
+        self.note("keys", serial, list(keys), list(typing_keys))
+
     def keep(self, key, line):
         self.memory[key] = line
         self.note("keep", key, line)
@@ -365,11 +380,25 @@ def remote_event(world, text):
     if paper is None:
         raise RuntimeError("The remote page backend has not been selected for this world.")
     event = json.loads(text)
-    if event.get("event") not in EVENTS:
-        raise ValueError(f"A page event cannot be {event.get('event')!r}.")
-    css, name, member = EVENTS[event["event"]]
+    kind = event.get("event")
+    if kind in ("keydown", "keyup", "keyblur"):
+        serial = event.get("id")
+        if kind == "keyblur":
+            blur_keys(world)
+        else:
+            kb = next((t for t in world.things.get("keyboard", ()) if not t.removed and t.serial == serial), None)
+            if kb is not None:
+                if kind == "keydown":
+                    press_key(world, kb, str(event.get("value", "")))
+                else:
+                    release_key(world, kb, str(event.get("value", "")))
+        sync(world)
+        return
+    if kind not in EVENTS:
+        raise ValueError(f"A page event cannot be {kind!r}.")
+    css, name, member = EVENTS[kind]
     node = paper.nodes.get(event.get("id"))
-    if node is not None and node.className == css and paper.holds(node):
+    if node is not None and css in node.className.split() and paper.holds(node):
         if member is not None:
             value = event.get("value", "")
             object.__setattr__(node, member, bool(value) if member == "checked" else str(value))
@@ -548,17 +577,26 @@ def _state(world):
 # ---------------------------------------------------------------------- bindings
 
 
-class Binding:
-    """One thing and the element that shows it."""
+def _kind(world, thing):
+    return world.base_kind(thing.kind, KINDS) or thing.kind
 
-    def __init__(self, thing, node, parts):
+
+def _look_class(value):
+    if not value or not value.strip():
+        return ""
+    return "look-" + "-".join(value.strip().lower().split())
+
+
+class Binding:
+    def __init__(self, thing, node, parts, kind=None):
         self.thing = thing
-        self.node = node  # the outermost element
-        self.parts = parts  # named inner elements
-        self.inside = None  # the node this binding's element is in
-        self.home = None  # which panel that is (its thing's serial), or ROOT
-        self.choice = False  # a button: is it one of a set of choices?
-        self.shown = {}  # what the element was last told, so only changes are written
+        self.kind = kind or thing.kind
+        self.node = node
+        self.parts = parts
+        self.inside = None
+        self.home = None
+        self.choice = False
+        self.shown = {}
 
     def tell(self, key, value, write):
         """Write a value to the page only if it differs from what is there."""
@@ -584,10 +622,9 @@ def _flag(node, name):
 
 
 def _make(world, state, thing):
-    """The element for a thing, with its listeners."""
     backend = state["backend"]
     new = backend.document.createElement
-    kind = thing.kind
+    kind = _kind(world, thing)
     if backend.remote_canvas is not None and kind != "canvas":
         raise EnglishError("The remote canvas backend only supports canvases.", stage="run", recoverable=True)
 
@@ -744,10 +781,11 @@ def _make(world, state, thing):
             _act(world, change)
 
         backend.listen(node, "change", picked)
-    else:  # an option of a menu
+    else:
         node = element("option", "es-option")
         node.setAttribute("value", str(thing.serial))
         binding = Binding(thing, node, {})
+    binding.kind = kind
     binding.node.setAttribute("data-kind", kind)
     binding.node.setAttribute("data-name", thing.name)
     return binding
@@ -767,10 +805,12 @@ def _share(thing):
     return int(max(Fraction(0), min(Fraction(100), level / limit * 100)))
 
 
-def _show(binding, backend):
-    """Tell the element whatever about its thing has changed."""
+def _show(binding, backend, state):
     thing, node, parts = binding.thing, binding.node, binding.parts
-    fields, marks, kind = thing.fields, thing.marks, thing.kind
+    fields, marks, kind = thing.fields, thing.marks, binding.kind
+    look = _look_class(fields.get("look"))
+    css = f"es-{kind} {look}" if look else f"es-{kind}"
+    binding.tell("className", css, lambda value: setattr(node, "className", value))
     binding.tell("hidden", "hidden" in marks, lambda value: setattr(node, "hidden", value))
     if kind == "panel":
         title = fields.get("title")
@@ -831,7 +871,26 @@ def _show(binding, backend):
         binding.tell("title", title or "", _text(parts["title"]))
         binding.tell("titled", title is None, lambda value: setattr(parts["title"], "hidden", value))
     elif kind == "row":
-        binding.tell("leading", "leading" in marks, _flag(node, "data-leading"))
+        leading = "leading" in marks
+        binding.tell("leading", leading, _flag(node, "data-leading"))
+        words = tuple(fields.get("words") or ())
+        if words:
+            def write_words(value):
+                items, is_leading = value
+                for child in list(node.children):
+                    node.removeChild(child)
+                role = "columnheader" if is_leading else "cell"
+                for text in items:
+                    cell = backend.document.createElement("td")
+                    cell.className = "es-cell"
+                    cell.setAttribute("role", role)
+                    cell.textContent = text
+                    node.appendChild(cell)
+            binding.tell("words", (words, leading), write_words)
+        elif binding.shown.get("words"):
+            for child in list(node.children):
+                node.removeChild(child)
+            binding.shown["words"] = None
     elif kind == "cell":
         binding.tell("wording", fields["wording"], _text(node))
         row = fields.get("row")
@@ -912,13 +971,71 @@ def _write_code(backend, body, first, lines):
         body.appendChild(line)
 
 
+def _sync_keyboards(world, state, keyboards):
+    backend = state["backend"]
+    prev = state.setdefault("keyboards", {})
+    live_ids = {kb.serial for kb in keyboards}
+    for serial in list(prev):
+        if serial not in live_ids:
+            prev.pop(serial, None)
+            if backend.remote_page is not None:
+                backend.remote_page.keys(serial, (), ())
+    for kb in keyboards:
+        spec = (tuple(kb.fields["keys"]), tuple(kb.fields["typing keys"]))
+        if prev.get(kb.serial) != spec:
+            prev[kb.serial] = spec
+            if backend.remote_page is not None:
+                backend.remote_page.keys(kb.serial, spec[0], spec[1])
+    if backend.browser and keyboards and not state.get("browser_keys"):
+        import js
+        state["browser_keys"] = True
+
+        def typing_target(target):
+            if target is None:
+                return False
+            tag = str(getattr(target, "tagName", "")).lower()
+            return tag in ("input", "textarea", "select") or bool(getattr(target, "isContentEditable", False))
+
+        def on_down(event):
+            if getattr(event, "altKey", False) or getattr(event, "ctrlKey", False) or getattr(event, "metaKey", False):
+                return
+            if getattr(event, "repeat", False):
+                return
+            key = str(event.key)
+            in_field = typing_target(getattr(event, "target", None))
+            for kb in list(world.things.get("keyboard", ())):
+                if kb.removed or key not in kb.fields["keys"]:
+                    continue
+                if in_field and key not in kb.fields["typing keys"]:
+                    continue
+                event.preventDefault()
+                press_key(world, kb, key)
+
+        def on_up(event):
+            key = str(event.key)
+            for kb in list(world.things.get("keyboard", ())):
+                if not kb.removed and key in kb.fields["keys"]:
+                    release_key(world, kb, key)
+
+        def on_blur(event):
+            blur_keys(world)
+
+        backend.listen(js.window, "keydown", on_down)
+        backend.listen(js.window, "keyup", on_up)
+        backend.listen(js.window, "blur", on_blur)
+        backend.listen(js.document, "visibilitychange", on_blur)
+
+
 def sync(world):
-    """Make the page match the world: new elements for new things, changes for
-    changed ones, and nothing left of a thing that has been removed."""
     state = _state(world)
     backend, bound, order = state["backend"], state["bound"], state["order"]
+    keyboards = sorted(
+        (thing for thing in world.things.get("keyboard", ()) if not thing.removed),
+        key=lambda thing: thing.serial,
+    )
+    _sync_keyboards(world, state, keyboards)
     things = sorted(
-        (thing for kind in KINDS for thing in world.things.get(kind, ()) if not thing.removed),
+        (thing for kind in KINDS if kind != "keyboard" for thing in world.things.get(kind, ()) if not thing.removed),
         key=lambda thing: thing.serial,
     )
     for thing in things:
@@ -932,17 +1049,18 @@ def sync(world):
         order.pop(serial, None)
         state["lists"].pop(serial, None)
         state["choices"].discard(serial)
-    # What belongs inside what. The page itself is 0; a holder is its thing's serial.
     wanted = {ROOT: []}
-    wanted.update((thing.serial, []) for thing in things if thing.kind in HOLDERS)
+    wanted.update((thing.serial, []) for thing in things if bound[thing.serial].kind in HOLDERS)
     for thing in things:
         binding = bound[thing.serial]
-        holder = thing.fields.get(INSIDE.get(thing.kind, "panel"))
+        bkind = binding.kind
+        holder = thing.fields.get(INSIDE.get(bkind, "panel"))
         home = holder.serial if holder is not None and holder.serial in wanted else ROOT
-        if thing.kind in INSIDE and home == ROOT:
-            home = None  # a row with no table, a cell with no row: there is nowhere to put it
-        if thing.kind == "panel" and home != ROOT:
-            # A panel inside itself, or inside a panel that is inside it, goes on the page instead.
+        if bkind in INSIDE and home == ROOT:
+            home = None
+        if bkind == "cell" and holder is not None and holder.fields.get("words"):
+            raise EnglishError("A row can't have both words and cells.", stage="run", recoverable=True)
+        if bkind == "panel" and home != ROOT:
             seen, above = {thing.serial}, holder
             while above is not None and above.serial not in seen:
                 seen.add(above.serial)
@@ -956,20 +1074,19 @@ def sync(world):
                 binding.inside = None
             continue
         wanted[home].append(binding)
-        if thing.kind == "button" and "chosen" in thing.marks:
-            state["choices"].add(home)  # the buttons that stand with a chosen one are choices too
+        if bkind == "button" and "chosen" in thing.marks:
+            state["choices"].add(home)
     for thing in things:
         binding = bound[thing.serial]
-        binding.choice = thing.kind == "button" and binding.home in state["choices"]
-        _show(binding, backend)
+        binding.choice = binding.kind == "button" and binding.home in state["choices"]
+        _show(binding, backend, state)
     active = backend.active()
     for home, bindings in wanted.items():
         if home == ROOT:
             parent = backend.root
         else:
-            part = HOLDERS[bound[home].thing.kind]
+            part = HOLDERS[bound[home].kind]
             parent = bound[home].node if part is None else bound[home].parts[part]
-        # A lower order comes first; with the same order (or none), the order made.
         bindings.sort(key=lambda binding: (Fraction(binding.thing.fields.get("order") or 0), binding.thing.serial))
         now = [binding for binding in order.get(home, ())
                if binding.thing.serial in present and binding.home == home and binding.inside is parent]
@@ -978,17 +1095,14 @@ def sync(world):
                 continue
             if binding in now:
                 now.remove(binding)
-            # Only an element that is out of place is touched: one put in again is
-            # drawn again, and whatever had the reader's attention inside it loses it.
             if index < len(now):
                 parent.insertBefore(binding.node, now[index].node)
             else:
-                parent.appendChild(binding.node)  # after anything the library put there itself
+                parent.appendChild(binding.node)
             now.insert(index, binding)
             binding.inside = parent
         order[home] = bindings
-        # A place that holds nothing but cards is a list, and is told so once.
-        listed = bool(bindings) and all(binding.thing.kind == "card" for binding in bindings)
+        listed = bool(bindings) and all(binding.kind == "card" for binding in bindings)
         if state["lists"].get(home) != listed:
             state["lists"][home] = listed
             if listed:
@@ -1328,7 +1442,7 @@ def sketch(world):
         thing = binding.thing
         if "hidden" in thing.marks:
             return
-        fields, marks, kind = thing.fields, thing.marks, thing.kind
+        fields, marks, kind = thing.fields, thing.marks, binding.kind
         pad = "  " * indent
         if kind == "panel":
             if fields.get("title") is not None:
@@ -1337,15 +1451,15 @@ def sketch(world):
             for child in inner:
                 if "hidden" in child.thing.marks:
                     continue
-                if child.thing.kind == "note" and not child.thing.fields["wording"]:
+                if child.kind == "note" and not child.thing.fields["wording"]:
                     continue
-                if child.thing.kind in ("field", "button", "note", "gauge", "picture", "link", "menu"):
-                    row.append(_inline(child.thing) if child.thing.kind != "menu" else _menu(state, child.thing))
+                if child.kind in ("field", "button", "note", "gauge", "picture", "link", "menu"):
+                    row.append(_inline(child.thing, child.kind) if child.kind != "menu" else _menu(state, child.thing))
                 else:
                     if row:
                         lines.append(pad + "  ".join(row))
                         row = []
-                    draw(child, indent + (1 if child.thing.kind == "panel" else 0))
+                    draw(child, indent + (1 if child.kind == "panel" else 0))
             if row:
                 lines.append(pad + "  ".join(row))
         elif kind == "heading":
@@ -1356,12 +1470,13 @@ def sketch(world):
             for row in state["order"].get(thing.serial, []):
                 if "hidden" in row.thing.marks:
                     continue
-                cells = [cell.thing.fields["wording"] for cell in state["order"].get(row.thing.serial, [])]
+                words = row.thing.fields.get("words")
+                cells = list(words) if words else [cell.thing.fields["wording"] for cell in state["order"].get(row.thing.serial, [])]
                 lines.append(f"{pad}| " + " | ".join(cells) + " |")
                 if "leading" in row.thing.marks:
                     lines.append(f"{pad}|" + "|".join("-" * (len(cell) + 2) for cell in cells) + "|")
         elif kind == "note" and not fields["wording"]:
-            return  # a note with nothing to say takes no room
+            return
         elif kind == "card":
             star = "* " if "starred" in marks else ""
             tag = f"  #{fields['tag']}" if fields.get("tag") else ""
@@ -1371,7 +1486,7 @@ def sketch(world):
         elif kind == "code":
             lines.extend(pad + line for line in fields["wording"].splitlines() or [""])
         else:
-            lines.append(pad + _inline(thing))
+            lines.append(pad + _inline(thing, kind))
 
     for binding in state["order"].get(ROOT, []):
         draw(binding, 0)
@@ -1384,8 +1499,8 @@ def _menu(state, thing):
     return "{" + (picked[0] if picked else f"({thing.fields.get('hint') or 'choose'})") + " v}"
 
 
-def _inline(thing):
-    fields, kind = thing.fields, thing.kind
+def _inline(thing, kind=None):
+    fields, kind = thing.fields, kind or thing.kind
     if kind == "canvas":
         return f"(canvas: {_plain(fields['width'])} by {_plain(fields['height'])})"
     if kind == "picture":
@@ -1456,5 +1571,48 @@ def pick(world, name):
 
 
 def dismiss(world, name):
-    """Press a card's cross."""
     element(world, name).parts["cross"].fire("click")
+
+
+def _keyboard(world, thing_or_name):
+    for kb in world.things.get("keyboard", ()):
+        if not kb.removed and (kb is thing_or_name or kb.name.lower() == str(thing_or_name).lower()):
+            return kb
+    raise LookupError(f"no keyboard is called {thing_or_name}")
+
+
+def press_key(world, name, key, *, typing=False, alt=False, ctrl=False, meta=False, repeat=False):
+    if alt or ctrl or meta or repeat:
+        return
+    kb = _keyboard(world, name)
+    if key not in kb.fields["keys"]:
+        return
+    if typing and key not in kb.fields["typing keys"]:
+        return
+
+    def change():
+        kb.fields["key"] = key
+        kb.fields["held"] = key
+        kb.marks.add("pressed")
+    _act(world, change)
+
+
+def release_key(world, name, key):
+    kb = _keyboard(world, name)
+    if key not in kb.fields["keys"]:
+        return
+
+    def change():
+        kb.fields["key"] = key
+        if kb.fields["held"] == key:
+            kb.fields["held"] = ""
+        kb.marks.add("released")
+    _act(world, change)
+
+
+def blur_keys(world):
+    def change():
+        for kb in world.things.get("keyboard", ()):
+            if not kb.removed:
+                kb.fields["held"] = ""
+    _act(world, change)

@@ -481,6 +481,31 @@ Say the number of children.</pre>
 <figure class="snippet" data-with-world>
 <pre class="program" data-expect="refused">A sheep (plural sheep) has an age (number).</pre>
 </figure>
+<p>A kind can also extend another kind:</p>
+<pre class="form">A | An &lt;kind&gt; [(plural &lt;word&gt;)] is a kind of &lt;kind&gt;.
+&lt;thing&gt; is [not] a | an &lt;kind&gt;          condition</pre>
+<ul>
+<li>The new kind keeps every property, starting value, adjective, worked-out property and rule of the kind it extends. It may add its own properties in one <code>A &lt;kind&gt; has ...</code> sentence (and <code>also has</code> / <code>starts with</code>), and may not redefine any of its parent's.</li>
+<li>A thing of the new kind fits wherever its parent kind is expected: as a role, in a property, and in the parent kind's groups.</li>
+<li>Every kind extends the built-in root kind <code>thing</code> (<code>A ghost is a kind of thing.</code> makes a kind with no properties of its own). <code>thing</code> and <code>kind</code> are recognised only in these forms and as a type in brackets, so they remain free as ordinary names.</li>
+<li>Inside an <code>If</code> whose condition is <code>&lt;thing&gt; is a | an &lt;kind&gt;</code>, the thing counts as that kind (and <code>&lt;thing&gt;</code> may be an optional property or variable).</li>
+</ul>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="ok">A person (plural people) has an age (number).
+A squire is a kind of person.
+A paladin is a kind of person.
+A paladin has a title (text).
+A person is grown when its age is at least 18.
+
+There is a paladin called Roland whose age is 30 and whose title is "Marshal".
+There is a squire called Wat whose age is 14.
+
+Say the number of people.            #&gt; 2
+Say the number of grown people.      #&gt; 1
+For each person:
+  If the person is a paladin:
+    Say "{the person} is {the person's title}."     #&gt; Roland is Marshal.</pre>
+</figure>
 <h3 id="s4-2">4.2 Things</h3>
 <pre class="form">There is a | an [&lt;adjective&gt;]... &lt;kind&gt; called &lt;name&gt; [whose &lt;property&gt; is &lt;expression&gt;]... .</pre>
 <ul>
@@ -1312,9 +1337,16 @@ For example Norbert is not ancient.</pre>
 <pre class="program" data-expect="refused">For example, the hoard of Smaug is $1.</pre>
 </figure>
 <h3 id="s7-5">7.5 Making and removing things</h3>
-<pre class="form">There is a new [&lt;adjective&gt;]... &lt;kind&gt; [called &lt;text&gt;] [whose &lt;property&gt; is &lt;expression&gt;]... .
+<pre class="form">There is a new [&lt;adjective&gt;]... &lt;kind&gt; [called &lt;text&gt;] [whose &lt;property&gt; is | are &lt;expression&gt;]... .
 Let [the] &lt;name&gt; be a new [&lt;adjective&gt;]... &lt;kind&gt; [called &lt;text&gt;] [whose ...]... .
-Remove &lt;thing&gt;.</pre>
+Inside &lt;thing&gt;:
+Remove &lt;thing&gt;.
+Remove &lt;thing&gt; and everything inside it.</pre>
+<ul>
+<li><code>whose &lt;property&gt; are &lt;expression&gt;</code> is accepted for a plural <code>some</code> property (such as <code>whose words are a list of "A" and "B"</code>). After a singular property, <code>is</code> is required.</li>
+<li><strong><code>Inside &lt;thing&gt;:</code></strong> opens a block in which each thing created (<code>There is ...</code> or <code>Let ... be a new ...</code>) automatically sets its unique property of <code>&lt;thing&gt;</code>'s kind (or an ancestor kind) to <code>&lt;thing&gt;</code>. <code>Inside</code> blocks may nest, and <code>Inside</code> does not leak into called verbs or reactions.</li>
+<li><strong><code>Remove &lt;thing&gt; and everything inside it.</code></strong> removes every thing whose property points at <code>&lt;thing&gt;</code> (recursively, innermost first) together with <code>&lt;thing&gt;</code>, atomically: if a rule or an outside reference refuses any removal, nothing is removed.</li>
+</ul>
 <ul>
 <li><code>There is a new</code> may be used anywhere except inside <code>To work out</code>, including inside verbs and loops.</li>
 <li><code>a new &lt;kind&gt;</code> may only be the whole value of a <code>Let</code>. To use a new thing afterwards, make it that way.</li>
@@ -2059,8 +2091,33 @@ A dragon is fed when the team for it is sales.</pre>
 <li>When the program ends, for any reason, each library it used is told, so that it can let go of what it holds.</li>
 <li>A library may go on working after the program's last sentence, as a page does that waits for clicks. It starts only when the sentences ran to their end, not after <code>End the program.</code> or a problem. What then happens outside, such as a click, comes in as a change to things, and is treated as one sentence: the rules are checked, and it sets off reactions (section <a href="#s9-5">9.5</a>) as a sentence would. If the change breaks a rule, or a reaction to it meets a problem, all of it is undone, as by a failed <code>Try</code>. A reaction that says <code>End the program.</code> ends the program, and nothing more comes in.</li>
 <li>Only the libraries that come with EnglishScript can be used, from the folder <code>englishscript/libraries</code>. Naming any other is refused, and the message lists the libraries there are.</li>
-<li>Two libraries come with EnglishScript today: <code>vulkan</code>, which draws shaded triangles on the graphics card (its words are described in <a href="vulkan.html">VULKAN.md</a>, and <code>examples/gpu_triangle.english</code> uses it), and <code>page</code>, which shows a program as a web page of panels, fields and buttons that the person can click (its words are described in <a href="page.html">PAGE.md</a>).</li>
+<li>Three libraries come with EnglishScript today: <code>vulkan</code>, which draws shaded triangles on the graphics card (its words are described in <a href="vulkan.html">VULKAN.md</a>, and <code>examples/gpu_triangle.english</code> uses it), <code>page</code>, which shows a program as a web page of panels, fields and buttons that the person can click (its words are described in <a href="page.html">PAGE.md</a>), and <code>web</code>, which reads from and sends to web addresses (below).</li>
 </ul>
+<h4 id="asking-the-web">Asking the web</h4>
+<pre class="form">Use the web library.
+For a | an &lt;kind&gt;, &lt;property&gt; is written "&lt;key&gt;".
+Ask the web for &lt;address&gt; and let [the] &lt;name&gt; (&lt;type&gt;) be the reply.
+Send &lt;value&gt; to &lt;address&gt; [and let [the] &lt;name&gt; (&lt;type&gt;) be the reply].</pre>
+<ul>
+<li><code>Ask the web</code> performs an HTTP <code>GET</code> and reads the reply as <code>&lt;type&gt;</code> (text, a number, money, a percentage, yes or no, a choice, a pattern, a kind, or a list of one of those). With <code>, if any</code>, HTTP 404 or 410 gives <code>nothing</code> instead of <code>a missing page</code>.</li>
+<li><code>Send</code> performs an HTTP <code>POST</code>, sending text as plain text or a thing or list as JSON. Numbers, money, percentages and yes-or-no values cannot be sent directly.</li>
+<li>JSON keys match properties ignoring case and punctuation (<code>feels_like</code>, <code>feelsLike</code>, <code>feels-like</code> all match <code>feels like</code>), unless renamed with <code>For a &lt;kind&gt;, &lt;property&gt; is written "&lt;key&gt;".</code>. Replies that make things are checked whole before any thing is created; any rule violation rolls them all back and raises <code>a bad reply</code>.</li>
+<li>Every <code>{fill-in}</code> in a quoted address is percent-encoded as one piece, except a fill-in at the very start of the address (<code>"{the site}/today?city={the city}"</code>).</li>
+<li>Four problem kinds belong to web requests: <code>no web</code> (without <code>a</code>, like <code>no model</code>), <code>a missing page</code> (HTTP 404 or 410), <code>a refused request</code> (HTTP 401 or 403), and <code>a failed request</code> (any other non-2xx answer, disallowed redirect, or connection failure). A request times out after 30 seconds (or sooner inside <code>Try within</code>) with <code>a timeout</code>.</li>
+<li>Whoever runs the program decides what hosts are open: <code>--web host1 host2</code> opens those exact hosts, <code>--web</code> alone opens public addresses, and <code>--web-key HOST=ENVVAR</code> sends a bearer token from an environment variable without exposing it to the program. Without <code>--web</code>, every request raises <code>no web</code>.</li>
+</ul>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="ok">Use the web library.
+
+A forecast has a summary (text) and a feels like (number).
+For a forecast, feels like is written "apparent_temperature".
+
+Try:
+  Ask the web for "https://weather.example/today" and let the report (forecast) be the reply.
+  Say the report's summary.
+If that fails because of no web:
+  Say "Web is closed."   #&gt; Web is closed.</pre>
+</figure>
 <pre class="form">Use the paint library.
 Splash "red" on Easel.
 Say the pixel count of Easel.</pre>
@@ -2078,8 +2135,11 @@ To work out the pixel count (number) of a canvas is done by the library.</pre>
 </figure>
 <h3 id="s9-5">9.5 Reactions</h3>
 <pre class="form">Whenever a | an &lt;kind&gt; becomes [not] &lt;adjective&gt;:
-Whenever &lt;thing&gt; becomes [not] &lt;adjective&gt;:</pre>
-<p>A reaction is a block that is carried out when a thing comes to fit an adjective, or, with <code>not</code>, stops fitting it.</p>
+Whenever &lt;thing&gt; becomes [not] &lt;adjective&gt;:
+Whenever a | an &lt;kind&gt; is &lt;adjective&gt;:
+Whenever &lt;thing&gt; is &lt;adjective&gt;:
+Whenever &lt;trigger&gt; or &lt;trigger&gt;:</pre>
+<p>A reaction is a block that is carried out when a thing comes to fit an adjective, or, with <code>not</code>, stops fitting it. For momentary library adjectives (such as <code>pressed</code>, <code>entered</code> or <code>released</code> in the page library), <code>is</code> may be written in place of <code>becomes</code>. Several triggers may share one block with <code>or</code>; <code>the &lt;kind&gt;</code> and pronouns are in view when every trigger names the same kind.</p>
 <ul>
 <li>This is a definition, allowed only at the top level. It applies from that sentence on: changes made before it is reached set nothing off.</li>
 <li>The adjective may be stored (<code>A knight can be sworn.</code>) or defined (<code>A knight is broke when ...</code>), and must belong to the kind.</li>
@@ -2244,6 +2304,8 @@ Set Milk's line to "- eggs"</pre>
 Use the &lt;name&gt; chapter of the &lt;book&gt; book.
 Use the &lt;name&gt;, &lt;name&gt; and &lt;name&gt; chapters [of the &lt;book&gt; book].
 Use the &lt;name&gt;, &lt;name&gt; and &lt;name&gt; libraries.
+Use the &lt;name&gt; library and the &lt;name&gt; chapter [of the &lt;book&gt; book].
+Use the &lt;name&gt; library and the &lt;name&gt;, &lt;name&gt; and &lt;name&gt; chapters [of the &lt;book&gt; book].
 This chapter shares only &lt;name&gt;, &lt;name&gt; and &lt;name&gt;.
 This chapter shares nothing.</pre>
 <p><strong>Finding the file.</strong></p>
@@ -2457,17 +2519,19 @@ keyed-table = "The" NAME ( "give" | "gives" ) part { sep part } "for" part { PRE
                the keys in the heading's order, with its linking words)
 part        = ( article | "some" ) NAME "(" ( "number" | "money" | "percent" | "text" | CHOICE-SET ) ")"
 meaning     = "For" article CHOICE-SET "," CHOICE "means" TEXT "."             (TEXT: without braces)
+            | "For" article KIND "," PROPERTY "is written" TEXT "."            (with web library; TEXT: without braces)
 keep        = "Keep each" KIND "'s" PROPERTY "as" whole "." | "Keep" THING "'s" PROPERTY "as" whole "."
             | "Keep each" KIND ADJECTIVE "when" condition "."
 choices     = article NAME "is one of" CHOICE { "," CHOICE } [ "," ] "or" CHOICE "."
 kind        = article KIND [ "(" "plural" WORD ")" ] "has" field { sep field } "."
+            | article KIND [ "(" "plural" WORD ")" ] "is a kind of" ( KIND | "thing" ) "."
 more        = article KIND "also has" field { sep field } "."
 field       = ( article | "some" ) NAME "(" type ")"
 starts      = article KIND "starts with" start { sep start } "."
 start       = ( article | "some" ) PROPERTY "of" ( [ "-" ] NUMBER | [ "-" ] MONEY | [ "-" ] PERCENT | TEXT
             | CHOICE | "nothing" )                       (TEXT: without braces)
 thing       = "There is" article { ADJECTIVE } KIND "called" NAME [ whose { sep whose } ] "."
-whose       = "whose" PROPERTY "is" whole
+whose       = "whose" PROPERTY ( "is" | "are" ) whole
 adjective   = article KIND "is" ADJECTIVE { PREPOSITION role } "when" condition "."
 stored-adj  = article KIND "can be" ADJECTIVE "."
 property    = "The" NAME "of" article KIND "is" expression "."
@@ -2485,10 +2549,12 @@ CHARACTER   = "letter" | "capital letter" | "small letter" | "digit" | "space" |
             | "character" [ "other than" one-piece ]          (CHARACTERS: the same, with "s")
 work-out    = "To work out the" NAME "(" type ")" { ( PREPOSITION | "of" ) role }
               ( ":" | "," ( "ask the model" | "judge" | "grade" ) expression "." )   (with ",": no block)
-reaction    = "Whenever" ( article KIND | THING ) "becomes" [ "not" ] ADJECTIVE ":"
+reaction    = "Whenever" trigger { "or" trigger } ":"
+trigger     = ( article KIND | THING ) ( "becomes" [ "not" ] ADJECTIVE | "is" ADJECTIVE )
 settled     = "Whenever everything has settled" ":"
 library     = "Use the" NAME "library" "."
             | "Use the" NAME sep NAME { sep NAME } "libraries" "."
+            | "Use the" NAME "library and the" WORDS ( "chapter" | "chapters" ) [ "of the" WORDS "book" ] "."
 chapter     = "Use the" WORDS "chapter" [ "of the" WORDS "book" ] "."
             | "Use the" WORDS sep WORDS { sep WORDS } "chapters" [ "of the" WORDS "book" ] "."    (WORDS: plain words, letters only)
 shares      = "This chapter shares" ( "nothing" | "only" NAME { sep NAME } ) "."
@@ -2504,7 +2570,7 @@ base-type   = "number" | "money" | "text" | "percent" | "time" | "yes or no" | K
 PLURAL-TYPE = "numbers" | "percentages" | "money" | "text" | KINDS
 
 action      = let | change | say | use | example | answer | leave
-            | now | create | remove | ask | ask-model | judge | write | fail | wait
+            | now | create | remove | ask | ask-model | ask-web | send-web | judge | write | fail | wait
 let         = "Let" [ "the" ] NAME [ "(" type ")" ] [ "always" ] "be" ( whole [ must ] | new-thing ) "."
             | "Let" [ "the" ] NAME [ "(" type ")" ] "be" lines
 whole       = expression | list-written | group                     (a group becomes a list and may be bracketed)
@@ -2532,11 +2598,13 @@ target      = a variable made with Let | a stored property of a thing
 now         = "Now" expression "is" [ "not" ] ADJECTIVE "."
 create      = "There is" new-thing "."
 new-thing   = article "new" { ADJECTIVE } KIND [ "called" expression ] [ whose { sep whose } ]
-remove      = "Remove" expression "."
+remove      = "Remove" expression [ "and everything inside it" ] "."
 ask         = "Ask" expression "and let" [ "the" ] NAME "(" type ")" "be the reply" "."
 model-state = expression | "the image in the file" value
 ask-model   = "Ask the model" expression [ "about" model-state ] "and let" [ "the" ] NAME "(" type ")"
               "be the reply" "."
+ask-web     = "Ask the web for" expression "and let" [ "the" ] NAME "(" type ")" "be the reply" "."
+send-web    = "Send" expression "to" expression [ "and let" [ "the" ] NAME "(" type ")" "be the reply" ] "."
 judge       = "Judge" expression "about" model-state "and let" [ "the" ] NAME
               ( "(" "percent" ")" "be the chance"
               | "(" CHOICE-SET ")" ( "be the verdict" | "be the grade" )
@@ -2551,6 +2619,7 @@ block-opener = "Set" target "to" expression "," "except" ":"
             | "If" condition ":"
             | "Otherwise if" condition ":"
             | "Otherwise" ":"
+            | "Inside" expression ":"
             | "For each" { ADJECTIVE } KIND [ "of" value ] [ filter ] ":"
             | "For each" NAME "in" ( group | expression ) ":"
             | "Repeat" expression "times" ":"
@@ -2567,7 +2636,7 @@ block-opener = "Set" target "to" expression "," "except" ":"
             | "Choose the answer by" expression { "and" expression } ":"     (inside To work out)
             | "Depending on" expression { "and" expression } ":"
             | "For" case-list [ ", when" condition ] ":"            (inside Depending on)
-caught      = article PROBLEM-KIND | "no model"
+caught      = article PROBLEM-KIND | "no model" | "no web"
 
 choose-case = "For" case-list [ ", when" condition ] ", use" ( expression "." | lines )
             | "Otherwise, use" expression "."
@@ -2583,7 +2652,7 @@ exception-case = "Use" expression "for" expression [ "when" condition ] "."  (in
 
 condition   = test { "and" test } | test { "or" test }
 test        = "not" test | "(" condition ")" | expression comparison
-            | "the problem is" [ "not" ] ( article PROBLEM-KIND | "no model" )   (inside If that fails)
+            | "the problem is" [ "not" ] ( article PROBLEM-KIND | "no model" | "no web" )   (inside If that fails)
 comparison  = ( "is" | "are" ) [ "not" ] tail
             | "has" article PROPERTY | "has no" PROPERTY
             | ( "=" | "&lt;" | "&gt;" | "&lt;=" | "&gt;=" ) expression
@@ -2597,7 +2666,7 @@ tail        = "less than" expression | "more than" expression
             | "greater than" expression | "at least" expression
             | "at most" expression | "divisible by" expression
             | "between" expression "and" expression
-            | "nothing" | ADJECTIVE { PREPOSITION value } | "in" value | "one of" case-list | expression
+            | "nothing" | article KIND | ADJECTIVE { PREPOSITION value } | "in" value | "one of" case-list | expression
 
 expression  = sum { "or else" sum }
 sum         = term { ( "+" | "plus" | "-" | "minus" ) term }
@@ -2932,7 +3001,7 @@ If now comes before the deadline:
 <p><strong>Irregular plurals</strong> go in brackets after the kind:</p>
 <pre class="form">A | An &lt;kind&gt; (plural &lt;word&gt;) has ...</pre>
 <p><strong>Built.</strong> See section <a href="#s4-1">4.1</a>.</p>
-<p><strong>A kind can be a kind of another:</strong></p>
+<p><strong>A kind can be a kind of another.</strong> <strong>Built.</strong> See section <a href="#s4-1">4.1</a>.</p>
 <pre class="form">A | An &lt;kind&gt; [(plural &lt;word&gt;)] is a kind of &lt;kind&gt;.
 &lt;thing&gt; is [not] a | an &lt;kind&gt;          condition</pre>
 <ul>

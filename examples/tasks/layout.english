@@ -4,7 +4,7 @@
 # The other chapters change these things by name, so the names they need are
 # shared. The panels that only hold things in place are not.
 
-This chapter shares only Entry, Adder, Notice, Everything, Waiting, Finished, Finder, Roll, Tally, Progress, Finisher, Sweeper and Restorer.
+This chapter shares only Entry, Adder, Notice, Everything, Waiting, Finished, Finder, Roll, Tally, Progress, Finisher, Sweeper, Restorer, shown view, view and filter.
 
 Use the page library.
 
@@ -12,28 +12,36 @@ There is a heading called Banner whose wording is "Things to do".
 
 # Where a new task is written.
 There is a panel called Desk.
-There is a field called Entry whose wording is "" and whose hint is "What needs doing? Add a #tag if you like." and whose panel is Desk.
-There is a button called Adder whose label is "Add" and whose panel is Desk.
+Inside Desk:
+  There is a field called Entry whose hint is "What needs doing? Add a #tag if you like.".
+  There is a button called Adder whose label is "Add".
 
 # A line for telling the reader something: why a task was not added, or that one can be put back.
-There is a note called Notice whose wording is "".
+There is a note called Notice.
 
 # Which tasks are in sight.
+A view is one of whole, pending or settled.
+A filter is a kind of button.
+A filter has a view (view).
+Let the shown view be whole.
 There is a panel called Sieve.
-There is a button called Everything whose label is "All" and whose panel is Sieve.
-There is a button called Waiting whose label is "Still to do" and whose panel is Sieve.
-There is a button called Finished whose label is "Done" and whose panel is Sieve.
-There is a field called Finder whose wording is "" and whose hint is "Find" and whose panel is Sieve.
+Inside Sieve:
+  There is a filter called Everything whose label is "All" and whose view is whole.
+  There is a filter called Waiting whose label is "Still to do" and whose view is pending.
+  There is a filter called Finished whose label is "Done" and whose view is settled.
+  There is a field called Finder whose hint is "Find".
 
 # The cards go here, as they are made.
 There is a panel called Roll.
 
 There is a panel called Foot.
-There is a note called Tally whose wording is "" and whose panel is Foot.
-There is a gauge called Progress whose level is 0 and whose limit is 1 and whose panel is Foot.
+Inside Foot:
+  There is a note called Tally.
+  There is a gauge called Progress whose limit is 1.
 
 # Things to do to the whole list.
 There is a panel called Shelf.
-There is a button called Finisher whose label is "Tick them all" and whose panel is Shelf.
-There is a button called Sweeper whose label is "Clear what is done" and whose panel is Shelf.
-There is a button called Restorer whose label is "Put the last one back" and whose panel is Shelf.
+Inside Shelf:
+  There is a button called Finisher whose label is "Tick them all".
+  There is a button called Sweeper whose label is "Clear what is done".
+  There is a button called Restorer whose label is "Put the last one back".

@@ -32,6 +32,10 @@ def main(argv=None):
     parser.add_argument("--model", metavar="SPEC",
                         help="who answers 'Ask the model' and 'Judge' (see englishscript/models.py); "
                              "without it, nothing is listening. --test never connects one")
+    parser.add_argument("--web", nargs="*", metavar="HOST",
+                        help="open the web to the program: named hosts, or every public address with no host given")
+    parser.add_argument("--web-key", action="append", default=[], metavar="HOST=ENVVAR",
+                        help="send the bearer key from ENVVAR with requests to HOST")
     args = parser.parse_args(argv)
     if args.json and not args.lint:
         parser.error("--json goes with --lint")
@@ -77,8 +81,32 @@ def main(argv=None):
                 where = f"{file}, line {line}" if file else f"line {line}"
                 because = f"   (because {cause})" if cause else ""
                 print(f"{'  ' * depth}[{where}] {sentence}{because}", file=sys.stderr, flush=True)
+        web_handler = None
+        if args.web is not None or args.web_key:
+            from .libraries import web as web_lib
+            keys = {}
+            for spec in args.web_key:
+                if "=" not in spec:
+                    print(f'I couldn\'t read --web-key "{spec}": write HOST=ENVVAR.', file=sys.stderr)
+                    return 1
+                host, var = spec.split("=", 1)
+                if not host or not var:
+                    print(f'I couldn\'t read --web-key "{spec}": write HOST=ENVVAR.', file=sys.stderr)
+                    return 1
+                secret = os.environ.get(var)
+                if secret is None:
+                    print(f'The environment variable "{var}" for --web-key {host} is not set.', file=sys.stderr)
+                    return 1
+                keys[host] = secret
+            if args.web is not None:
+                policy = web_lib.WebPolicy(
+                    allow_public=(len(args.web) == 0),
+                    allowed_hosts=tuple(args.web),
+                    keys=keys,
+                )
+                web_handler = web_lib.make_handler(policy)
         replaying = bool(args.model) and "replay:" in args.model
-        world = program.run(trace=trace, model=model, judge=judge, judges=judges, simulated=replaying)
+        world = program.run(trace=trace, model=model, judge=judge, judges=judges, simulated=replaying, web=web_handler)
         sys.stdout.flush()
         if world.examples:
             noun = "example" if world.examples == 1 else "examples"

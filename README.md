@@ -124,6 +124,12 @@ From Python, `englishscript.compile_file(path).run()` runs a program and `englis
 
 The full reference is [docs/SYNTAX.md](docs/SYNTAX.md). In brief:
 
+Recent refinements make larger programs read more naturally. A kind can give its properties defaults with `A fighter starts with a level of 1 and a status of ready.`, then add properties with `also has`; plural properties take `some`, as in `A fighter also has some moves (list of text).` A fact table can name several keys (`The matchups give a multiplier (number) for an attacking type (type) against a defending type (type):`), and a lookup that must exist can say `or else fail because ...`. Choice words can be shared by several choice sets, and adjectives can take roles: `A fighter is protected from an effect (effect) when ...`.
+
+Text patterns describe and find structure without a letter-by-letter loop: `A date looks like a day, "/", a month, "/" and a year.`, `the date in the line`, and `the line with each date replaced by "today"`. `Depending on` and `Choose the answer by` can branch on several values, ranges and patterns. A named problem kind lets a program recover from one particular failure with `If that fails because of ...`.
+
+Programs can ask for multi-line text with `these lines:`, wait with `Wait`, or run strands with `At the same time`, `Meanwhile`, `Whichever finishes first` and `Try within` or `Try while`. Values may be checked and read as another type with `can be read as`, `as money` or `as text`; `Stop at this card.` leaves just the loop over cards. Small improvements include `rounded down`, `the letters of`, `between`, `Say a blank line.`, and multi-word verbs such as `To type the rival nickname:`. The canvas library names its shades (`as black`), lets a program place the pen (`Move the pen to`) and draw a picture by row (`Draw the row`). See [docs/REFINEMENTS.md](docs/REFINEMENTS.md) for the design and [the grammar](https://monstercameron.github.io/EnglishScript/reference.html) for the full forms.
+
 <details>
 <summary><b>The sentence forms</b></summary>
 

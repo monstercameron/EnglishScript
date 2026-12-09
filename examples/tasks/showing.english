@@ -4,28 +4,14 @@
 # beginning "Keep" says what something on the page is always to be, and the
 # language keeps it so after every change, however the change came about.
 #
-# The chapter keeps one thing to itself: which of the three views is in force.
-# No other file can read that or change it, except by asking this chapter to
-# "favour" the button that stands for a view.
 
-This chapter shares only favour.
 
 Use the page library.
 Use the layout, cards and keeping chapters.
 
-A view is one of whole, open or done.
-Let the showing (view) be whole.
+Whenever a filter is pressed:
+  Set the shown view to the filter's view.
 
-To favour a pick (button):
-  For each button:
-    Now the button is not chosen.
-  Now the pick is chosen.
-  If the pick is Waiting:
-    Set the showing to open.
-  Otherwise if the pick is Finished:
-    Set the showing to done.
-  Otherwise:
-    Set the showing to whole.
 
 # What the Find box is matched against: a card's words and its tag, without
 # regard to capitals.
@@ -39,7 +25,8 @@ To work out the sought (text):
 
 # A card is out of sight when the view leaves it out, or the Find box does not
 # match it.
-Keep each card hidden when (the showing is open and the card is ticked) or (the showing is done and the card is open) or the matter of the card does not contain the sought.
+Keep each card hidden when (the shown view is pending and the card is ticked) or (the shown view is settled and the card is open) or the matter of the card does not contain the sought.
+Keep each filter chosen when its view is the shown view.
 
 # The counts, wherever the page shows one.
 Keep Everything's label as "All ({the number of cards})".

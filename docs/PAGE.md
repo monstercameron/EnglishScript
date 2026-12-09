@@ -1,6 +1,6 @@
 # The page library
 
-`Use the page library.` lets an EnglishScript program be a web page. It adds sixteen kinds of thing, and each thing of one of those kinds **is** an element of the page. The program never touches the page. It makes things and changes them, and the page follows; a person presses and types, and the things change.
+`Use the page library.` lets an EnglishScript program be a web page. It adds seventeen kinds of thing, and each thing of one of those kinds **is** an element of the page. The program never touches the page. It makes things and changes them, and the page follows; a person presses and types, and the things change.
 
 `examples/web_almanac.english` is a small one: a menu of years and a table of feasts, set out over three chapters that know nothing about pages. `examples/web_todo.english` is a to-do list written this way, and [the page called "A page"](todo.html) runs it. Its work is divided among four chapters of the book in `examples/tasks`: what is on the page, what a task is, which cards are in sight, and what is remembered.
 
@@ -22,28 +22,40 @@ Whenever Clicker becomes pressed:
 
 | Kind | What it is | Properties | Adjectives |
 |---|---|---|---|
-| `panel` | A box that holds other elements, side by side where they fit | `title (text, if any)`, `panel (panel, if any)` | `hidden` |
-| `heading` | A title | `wording (text)`, `panel (panel, if any)` | `hidden` |
-| `note` | A line of text, read aloud to a reader who cannot see it whenever it changes, unless it is quiet | `wording (text)`, `panel (panel, if any)` | `hidden`, `quiet` |
-| `field` | A box to type in | `wording (text)`, `hint (text, if any)`, `panel (panel, if any)` | `changed`, `entered`, `hidden` |
-| `button` | Something to press | `label (text)`, `panel (panel, if any)` | `pressed`, `chosen`, `hidden` |
-| `card` | A line with a tick box, words that can be edited where they stand, a tag, a star, and a cross to dismiss it | `wording (text)`, `tag (text, if any)`, `order (number, if any)`, `panel (panel, if any)` | `ticked`, `starred`, `reworded`, `dismissed`, `hidden` |
-| `gauge` | A bar that shows how far along something is | `level (number)`, `limit (number)`, `panel (panel, if any)` | `hidden` |
-| `canvas` | A four-shade pixel drawing | `width (number)`, `height (number)`, `caption (text, if any)`, `panel (panel, if any)` | `hidden` |
-| `picture` | An image | `source (text)`, `caption (text, if any)`, `panel (panel, if any)` | `hidden` |
-| `link` | Words that lead somewhere else | `wording (text)`, `target (text)`, `panel (panel, if any)` | `hidden` |
-| `table` | Rows of cells | `title (text, if any)`, `panel (panel, if any)` | `hidden` |
-| `row` | One row of a table | `table (table)` | `leading`, `hidden` |
-| `cell` | One cell of a row | `wording (text)`, `row (row)` | |
-| `menu` | A list to choose one of | `hint (text, if any)`, `panel (panel, if any)` | `hidden` |
-| `option` | One of a menu's choices | `wording (text)`, `menu (menu)` | `picked` |
-| `code` | Lines of program text, numbered, with quoted texts, numbers and keywords picked out | `wording (text)`, `keywords (list of text)`, `first line (number, if any)`, `caption (text, if any)`, `panel (panel, if any)` | `hidden` |
+| `panel` | A box that holds other elements, side by side where they fit | `title (text, if any)`, `look (text, if any)`, `panel (panel, if any)` | `hidden` |
+| `heading` | A title | `wording (text, starts as "")`, `look (text, if any)`, `panel (panel, if any)` | `hidden` |
+| `note` | A line of text, read aloud to a reader who cannot see it whenever it changes, unless it is quiet | `wording (text, starts as "")`, `look (text, if any)`, `panel (panel, if any)` | `hidden`, `quiet` |
+| `field` | A box to type in | `wording (text, starts as "")`, `hint (text, if any)`, `look (text, if any)`, `panel (panel, if any)` | `changed`, `entered`, `hidden` |
+| `button` | Something to press | `label (text)`, `look (text, if any)`, `panel (panel, if any)` | `pressed`, `chosen`, `hidden` |
+| `card` | A line with a tick box, words that can be edited where they stand, a tag, a star, and a cross to dismiss it | `wording (text)`, `tag (text, if any)`, `order (number, if any)`, `look (text, if any)`, `panel (panel, if any)` | `ticked`, `starred`, `reworded`, `dismissed`, `hidden` |
+| `gauge` | A bar that shows how far along something is | `level (number, starts at 0)`, `limit (number, starts at 1)`, `look (text, if any)`, `panel (panel, if any)` | `hidden` |
+| `canvas` | A four-shade pixel drawing | `width (number)`, `height (number)`, `caption (text, if any)`, `look (text, if any)`, `panel (panel, if any)` | `hidden` |
+| `picture` | An image | `source (text)`, `caption (text, if any)`, `look (text, if any)`, `panel (panel, if any)` | `hidden` |
+| `link` | Words that lead somewhere else | `wording (text)`, `target (text)`, `look (text, if any)`, `panel (panel, if any)` | `hidden` |
+| `table` | Rows of cells | `title (text, if any)`, `look (text, if any)`, `panel (panel, if any)` | `hidden` |
+| `row` | One row of a table | `table (table)`, `some words (list of text, empty at first)`, `look (text, if any)` | `leading`, `hidden` |
+| `cell` | One cell of a row | `wording (text)`, `row (row)`, `look (text, if any)` | |
+| `menu` | A list to choose one of | `hint (text, if any)`, `look (text, if any)`, `panel (panel, if any)` | `hidden` |
+| `option` | One of a menu's choices | `wording (text)`, `menu (menu)`, `look (text, if any)` | `picked` |
+| `code` | Lines of program text, numbered, with quoted texts, numbers and keywords picked out | `wording (text, starts as "")`, `keywords (list of text)`, `first line (number, if any)`, `caption (text, if any)`, `look (text, if any)`, `panel (panel, if any)` | `hidden` |
+| `keyboard` | Keys a program can hear | `some keys (list of text)`, `some typing keys (list of text)`, `key (text)`, `held (text)` | `pressed`, `released` (momentary) |
 
 These are ordinary kinds. Everything the language does with a kind works on them: `For each ticked card:`, `the number of cards`, `A card is open when it is not ticked.`, `Remove the card.`
 
 **Where an element goes.** Elements appear in the order their things were made. An element whose `panel` is given sits inside that panel, again in the order made. A panel lays its elements out in a row and wraps them; a card always takes a whole line.
 
-**Things inside things.** A panel may be put inside a panel by giving it a `panel` of its own. A row sits in its `table`, a cell in its `row`, and an option in its `menu`, each in the order made. A row or a cell that belongs to nothing is not shown. Two panels put inside each other are both set on the page instead.
+**Things inside things.** A panel may be put inside a panel by giving it a `panel` of its own. A row sits in its `table`, a cell in its `row`, and an option in its `menu`, each in the order made. A row or a cell that belongs to nothing is not shown. Two panels put inside each other are both set on the page instead. `Inside <holder>:` puts every thing made in its block inside that holder, setting the matching property (`panel`, `table`, `row` or `menu`). Blocks can nest:
+
+```text
+There is a panel called Desk.
+Inside Desk:
+  There is a field called Entry.
+  There is a button called Adder whose label is "Add".
+```
+
+This applies to things made directly in the block, including inside conditions and loops. A value or verb that makes things, or a reaction those things cause, is not part of the block. A thing cannot both be put inside this way and have its matching property given in a `whose` clause.
+
+`Remove <thing> and everything inside it.` removes its contents first, working from the innermost things out. It removes things whose holder property points to the thing, and recursively their contents; the whole removal is undone if any part is refused.
 
 **Tables.** A table is built from things, like everything else:
 
@@ -56,6 +68,8 @@ There is a new cell whose wording is "Balance" and whose row is Head.
 ```
 
 A `leading` row is the table's heading. Changing a cell's wording changes that cell and nothing else.
+
+A row may instead have `some words`, a list of text, which the page shows as its cells. These cells are not things: they have no `cell` kind and cannot be counted or addressed individually as cells. A row may have words or cell things, but not both. Use words for a whole row that changes together, and cell things when a cell needs to be changed or named on its own.
 
 **Menus.** The option a person chooses becomes `picked`, and the one that was picked before becomes not picked. Until something is picked, the menu shows its hint.
 
@@ -88,6 +102,8 @@ A fill specifies its left column, top row, width, height, and shade; the whole r
 **Pictures and links.** A picture's `caption` is read out to a reader who cannot see it, so it should say what the picture shows. An address may lead to the web (`https://...`), to the post (`mailto:...`, for a link), or to somewhere on the same site. Any other kind of address is not used: the picture is left empty, and the link is struck through and leads nowhere. A program cannot make a page run a script by putting one in a text.
 
 **Code.** A code shows its wording as it is, one numbered line per line, starting at its `first line` (1 if it has none). Quoted texts, numbers, and the words and phrases in its `keywords` are each shown in their own style. A keyword is matched whole, in any case, and a phrase of several words matches with any spaces between them. The program chooses the words; the page does the picking out, because a program would take too long to do it for thousands of lines.
+
+**Keyboard.** A `keyboard` hears the browser key names listed in `some keys`; it momentarily becomes `pressed` when one goes down and `released` when it comes up. `key` is the most recent key event, and `held` is the latest key still down, or `""` when none is held. `some typing keys` lists keys also heard while someone types in a field. Other keys are left to the browser. Modifier combinations with Alt, Ctrl or Meta and the browser's automatic repeats are ignored. When the browser window loses focus or the page becomes hidden, `held` is cleared. A program can make its own repeats with waits while `held` remains the key it wants.
 
 ```text
 There is a code called Listing whose wording is "Say ""hello"" 3 times.".
@@ -142,6 +158,7 @@ The page to the program:
 | edits a card's words where they stand, and leaves them | the card's `wording` is the new words, and the card becomes `reworded` |
 | presses a card's cross | the card becomes `dismissed` |
 | chooses an option of a menu | that option becomes `picked`, and the others of its menu become not `picked` |
+| presses or releases a key the keyboard takes | the keyboard momentarily becomes `pressed` or `released`, with its `key` and `held` updated |
 
 The program answers with `Whenever` (see [the reference](SYNTAX.md)):
 
@@ -150,7 +167,13 @@ Whenever a card becomes dismissed:
   Remove the card.
 ```
 
-Five of these adjectives are **momentary**: `pressed`, `changed`, `entered`, `reworded` and `dismissed` last only while the program's answer is being carried out. They do not "become not" afterwards, so a `Whenever ... becomes not pressed:` is never set off by them. If a program says `Now Adder is pressed.` itself, the reaction is set off as if a person had pressed it, and the button stays `pressed` until the next time the page is brought up to date, which is when the program's own sentences end or the next thing a person does has been answered.
+Six of these adjectives are **momentary**: `pressed`, `changed`, `entered`, `reworded`, `dismissed` and `released` last only while the program's answer is being carried out. They do not "become not" afterwards, so a `Whenever ... becomes not pressed:` is never set off by them. If a program says `Now Adder is pressed.` itself, the reaction is set off as if a person had pressed it, and the button stays `pressed` until the next time the page is brought up to date, which is when the program's own sentences end or the next thing a person does has been answered.
+
+For a library adjective that lasts only a moment, a reaction may say `is` instead of `becomes`: `Whenever Keys is pressed:`. The two read the same. You can also answer more than one trigger in one reaction: `Whenever Adder is pressed or Entry is entered:`. A trigger shared by all its alternatives supplies the thing in the reaction, as `Whenever a filter is pressed:` does for every filter.
+
+Your kinds can be kinds of page kinds. `A filter is a kind of button.` makes filters that are buttons on the page and also have their own properties. `A counter is a kind of panel.` makes counters that hold page elements and carry program data of their own.
+
+One `Use` sentence can name libraries and chapters together, with libraries first: `Use the page library and the layout, cards and keeping chapters of the tasks book.` The page library is loaded before those chapters.
 
 A card's words are edited by clicking on them. Enter or leaving the words finishes the edit, and Escape gives it up. The words are kept as one line: spaces at the ends are dropped and runs of spaces become one. Leaving the words as they were is not a rewording.
 
@@ -243,7 +266,7 @@ from englishscript import compile_source
 compile_source(source).run(out=show_a_line, ask=ask_a_question)
 ```
 
-The library gives each element a class named after its kind (`es-heading`, `es-field`, `es-button`, `es-card`, `es-note`, `es-gauge`, `es-panel`) and the attributes `data-kind` and `data-name`. The parts of a card have classes of their own (`es-card-box`, `es-card-words`, `es-card-tag`, `es-card-star`, `es-card-cross`), and a card carries `data-ticked` and `data-starred`. It sets no styles of its own: how the page looks is the business of the page's style sheet. `docs/todo.html` is a complete example.
+The library gives each element a class named after its kind (`es-heading`, `es-field`, `es-button`, `es-card`, `es-note`, `es-gauge`, `es-panel`) and the attributes `data-kind` and `data-name`. A `look` property adds a class made from `look-` and its value in lowercase, with runs of spaces changed to hyphens; `"Tool bar"` gives `look-tool-bar`. The parts of a card have classes of their own (`es-card-box`, `es-card-words`, `es-card-tag`, `es-card-star`, `es-card-cross`), and a card carries `data-ticked` and `data-starred`. It sets no styles of its own: how the page looks is the business of the page's style sheet. `docs/todo.html` is a complete example.
 
 When a thing is removed, its element is given the attribute `data-leaving` and stays for a quarter of a second before it goes, so that a style sheet can show it leave. A reader who has asked for reduced motion gets no such pause.
 
@@ -277,9 +300,9 @@ An element on the page itself goes at the end of the container, unless the conta
 
 ## What it does not do
 
-- There are sixteen kinds of element, and the list stops there: no sound or moving pictures, and no page made of several pages.
+- There are seventeen kinds of element, and the list stops there: no sound or moving pictures, and no page made of several pages.
 - A picture cannot be pressed, and a link cannot be answered with `Whenever`: it only leads away.
-- Using the library takes sixteen everyday words for its kinds (`row`, `cell`, `table`, `menu`, `link` and the rest). A program that uses it cannot give those words another meaning.
+- Using the library takes seventeen everyday words for its kinds (`row`, `cell`, `table`, `menu`, `link`, `keyboard` and the rest). A program that uses it cannot give those words another meaning.
 - Only cards can be put in an order of the program's choosing. Everything else stands in the order made.
-- A program cannot ask where the pointer is, or what key was pressed, beyond Enter in a field.
+- A program cannot ask where the pointer is. A keyboard hears only the keys listed for it, subject to the rules above.
 - The program's own sentences are carried out before the page is first shown, so a long calculation at the top delays it.
