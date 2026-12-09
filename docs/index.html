@@ -97,7 +97,8 @@
     <a class="page" href="todo.html">A page</a>
     <a class="page" href="compare.html">Compared</a>
     <a class="page" href="opposition.html">The opposition</a>
-    <a class="page" href="systems.html">Three systems</a>
+    <a class="page" href="systems.html">Four systems</a>
+    <a class="page" href="proofs.html">Proofs</a>
     <a class="page" href="reference.html">The grammar</a>
     <a class="page" href="how.html">The machinery</a>
     <a class="page" href="https://github.com/monstercameron/EnglishScript">The source</a>
@@ -531,7 +532,7 @@ Ada still has $40.</pre>
 
 <p>A model that only decides is asked with <code>Judge "Which team should handle this letter?" about the letter and let the pick (team) be the verdict and the sureness (percent) be the likelihood.</code> This is the manner of TypeSafe's Jev, a model that writes nothing and answers closed questions with how likely each answer is. The answer is a choice from a set the program defined and a percentage, and what to do with them is decided in ordinary sentences: act when the judge is sure, ask a person to check when it is not, and hand the letter to a person when it is unlikely to be right. The judgement is the model's; the decision is the program's, and anyone can read it.</p>
 
-<p>The same question about the same thing gets one answer in a run, so a sentence still means one thing. Answers can be recorded and played back, so a program that asks a model can be tested without one. And when nothing is listening, that too is a problem the program can catch: <code>examples/triage.english</code> keeps every letter for a person, and goes on. <a href="systems.html">Three systems</a> shows the whole arrangement, from a single rule to a cascade.</p>
+<p>The same question about the same thing gets one answer in a run, so a sentence still means one thing. Answers can be recorded and played back, so a program that asks a model can be tested without one. When nothing is listening, that too is a problem the program can catch: <code>examples/triage.english</code> keeps every letter for a person, and goes on. Above all three layers sit compile-time promises (<code>In every case, ...</code>) that prove a guardrail holds whatever a judge or a model answers — letting a single executable source be abstracted in multiple dimensions for different roles, from domain analysts and engineers to AI agents and verifiers. <a href="systems.html">Four systems</a> shows the whole arrangement, from a single rule to a proved guardrail.</p>
 
 <h3>What has been tried, and what has not</h3>
 
@@ -546,7 +547,8 @@ Ada still has $40.</pre>
   <li><a href="todo.html">A page</a>: a to-do list for the web, written in these sentences, with every element of the page a thing in the program.</li>
   <li><a href="red/index.html">Play Pokémon Red through Brock</a>, an EnglishScript campaign from Pallet Town to the Boulder Badge.</li>
   <li><a href="fizzbuzz.html">FizzBuzz, every way</a>: one small program in EnglishScript, beside the same program in each of its rivals.</li>
-  <li><a href="systems.html">Three systems</a>: how a program divides its work between its own exact sentences, a model that judges and a model that writes, from a single rule to a cascade through all three.</li>
+  <li><a href="systems.html">Four systems</a>: how a program divides its work between exact sentences (System 0), a model that judges (System 1), a model that writes (System 2) and compile-time promises (System 3), abstracting one source in multiple dimensions for different roles.</li>
+  <li><a href="proofs.html">Proofs</a>: passing and failing proof demos from simple value guards to Judge guardrails, aliasing, hidden reactions and loop invariants, checked live by the compiler.</li>
   <li><a href="opposition.html">The opposition</a>: the English-like languages since 1955, and the new languages that ask a model, set beside this one.</li>
   <li><a href="compare.html">Compared</a>: the same programs in JavaScript and in Java, and where the three part company.</li>
   <li><a href="reference.html">The grammar</a>: every sentence the compiler accepts, and the parts that are designed but not built.</li>

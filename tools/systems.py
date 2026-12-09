@@ -1,4 +1,4 @@
-"""docs/systems.html: System 0, System 1 and System 2, and how a program uses each.
+"""docs/systems.html: System 0, System 1, System 2 and System 3, and how a program uses each.
 
 Every example on the page is compiled and run when the site is built, with
 answers written by hand standing in for a model, and what it said is printed
@@ -192,8 +192,8 @@ If that fails:
         "This one was run with nothing connected, as the page was built. A judge that answered with something unusable, such as a team not in the set or a chance above 100%, would be the second kind of problem, “a bad reply”.",
     ),
     (
-        "promise", "10. A promise over what the judge says", "System 0 and 1",
-        "A test checks one answer. A promise checks every answer a judge could ever give, before the program runs. Here three narrow judgements are combined into a risk score, with a hard stop when asking for a password is at least 80%. The final sentence asks the compiler to prove that no combination of chances can let such a message be delivered.",
+        "promise", "10. A promise over what the judge says", "System 0, 1 and 3",
+        "A test checks one answer. A promise — System 3 — checks every answer a judge could ever give, before the program runs. Here three narrow judgements are combined into a risk score, with a hard stop when asking for a password is at least 80%. The final sentence asks the compiler to prove that no combination of chances can let such a message be delivered.",
         '''An outcome is one of kept out, held or delivered.
 A message has a wording (text).
 There is a message called Prize whose wording is "You have won a prize! Send your password to claim it.".
@@ -216,7 +216,7 @@ If the asking is at least 80%:
 
 Say "Outcome: {the result}."''',
         [], [0.97, 0.91, 0.62],
-        "Without the first branch, the compiler refuses the program before it runs and gives a concrete counterexample: when the judge gives the asking 85%, the luring 0% and the hurrying 0%, the risk is 38.25% and the result is delivered. Run with <code>--prove</code> to list every promise and proved rule, or <code>--write-case</code> to save a failing transcript for <code>--model replay:</code>.",
+        "Without the first branch, the compiler refuses the program before it runs and gives a concrete counterexample: when the judge gives the asking 80%, the luring 0% and the hurrying 0%, the risk is 36% and the result is delivered. See <a href=\"proofs.html\">Proofs</a> for passing and failing demos, or run with <code>--prove</code> and <code>--write-case</code>.",
     ),
 ]
 
@@ -258,32 +258,58 @@ def answers(replies, verdicts):
 
 SYSTEMS_TABLE = '''<div class="scroll">
 <table class="systems">
-  <thead><tr><th></th><th>System 0</th><th>System 1</th><th>System 2</th></tr></thead>
+  <thead><tr><th></th><th>System 0</th><th>System 1</th><th>System 2</th><th>System 3</th></tr></thead>
   <tbody>
-    <tr><td>What it is</td><td>The program's own sentences</td><td>A model that only decides</td><td>A model that writes and reasons</td></tr>
-    <tr><td>In EnglishScript</td><td>Every sentence that is not a question to a model</td><td><code>Judge ... be the chance</code>, <code>... be the verdict</code></td><td><code>Ask the model ... be the reply</code></td></tr>
-    <tr><td>What comes back</td><td>Exact values</td><td>A chance, or a choice from a set, with how likely it is</td><td>Text, read as the type asked for</td></tr>
-    <tr><td>Good for</td><td>Rules, arithmetic, anything that can be stated</td><td>Small judgements about words or pictures: is it, which one, how much</td><td>Writing, reading figures out of prose, reasoning about a hard case</td></tr>
-    <tr><td>The same every time</td><td>Yes</td><td>Within a run; across runs, as the model is</td><td>Within a run; across runs, as the model is</td></tr>
-    <tr><td>Can be wrong without saying so</td><td>No: what it cannot read, it refuses</td><td>Yes, but it says how sure it is</td><td>Yes, and it does not say</td></tr>
-    <tr><td>Examples</td><td>This compiler</td><td>TypeSafe's Jev</td><td>Claude, and other language models</td></tr>
+    <tr><td>What it is</td><td>The program's own sentences</td><td>A model that only decides</td><td>A model that writes and reasons</td><td>The prover, checking every case before running</td></tr>
+    <tr><td>In EnglishScript</td><td>Every sentence that is not a question to a model</td><td><code>Judge ... be the chance</code>, <code>... be the verdict</code></td><td><code>Ask the model ... be the reply</code></td><td><code>In every case</code>, <code>works only when</code>, <code>changes only</code>, <code>By the end</code>, <code>Each time round</code></td></tr>
+    <tr><td>What comes back</td><td>Exact values</td><td>A chance, or a choice from a set, with how likely it is</td><td>Text, read as the type asked for</td><td>A proof for all inputs and answers, a counterexample, or what stopped it</td></tr>
+    <tr><td>Good for</td><td>Rules, arithmetic, control flow, anything that can be stated</td><td>Small judgements about words or pictures: is it, which one, how much</td><td>Writing, reading figures out of prose, reasoning about a hard case</td><td>Guardrails, invariants, verb contracts and rules that must never break</td></tr>
+    <tr><td>The same every time</td><td>Yes</td><td>Within a run; across runs, as the model is</td><td>Within a run; across runs, as the model is</td><td>Yes: checked before the program runs</td></tr>
+    <tr><td>Can be wrong without saying so</td><td>No: what it cannot read, it refuses</td><td>Yes, but it says how sure it is</td><td>Yes, and it does not say</td><td>No: what it cannot prove, it refuses with a case or a reason</td></tr>
+    <tr><td>Examples</td><td>This compiler</td><td>TypeSafe's Jev</td><td>Claude, GPT, and other language models</td><td>The built-in exact rational prover (<code>--prove</code>)</td></tr>
+  </tbody>
+</table>
+</div>'''
+
+
+ROLES_TABLE = '''<div class="scroll">
+<table class="roles">
+  <thead><tr><th>Role</th><th>Dimension of the same source</th><th>What they write or inspect</th></tr></thead>
+  <tbody>
+    <tr><td>Domain expert or analyst</td><td>Intent, policy and guarantees</td><td>Domain vocabulary, <code>never</code> / <code>always</code> rules, and System 3 promises (<code>In every case, ...</code>) without having to read low-level mechanics</td></tr>
+    <tr><td>Software engineer</td><td>Exact execution and boundaries</td><td>Kinds, chapters, verbs, reactions, and System 0 control flow bounded by <code>This verb changes only ...</code></td></tr>
+    <tr><td>AI engineer</td><td>Uncertain judgement and reasoning</td><td>System 1 <code>Judge</code> bands and System 2 <code>Ask the model</code> boundaries written beside the rules that act on them</td></tr>
+    <tr><td>QA and verification</td><td>Examples, replays and universal proofs</td><td><code>For example</code> checks, <code>--model replay:</code> transcripts, and <code>--prove</code> / <code>--write-case</code> counterexamples</td></tr>
+    <tr><td>AI coding agent</td><td>Implementation under machine-checked guardrails</td><td>Edits verbs and workflows while the compiler and System 3 prover reject any change that breaks a domain promise</td></tr>
   </tbody>
 </table>
 </div>'''
 
 
 def body():
-    parts = [f'''<p class="opening">A program that uses a language model has to decide which of its work is the model's. This page sorts that work into three systems, and shows, from the simplest case to a cascade through all three, how an EnglishScript program uses each.</p>
+    parts = [f'''<p class="opening">A program that uses a language model has to decide which of its work is the model's, and how to know its guardrails hold whatever the model answers. This page sorts that work into four systems — exact rules, fast judgement, deliberate writing, and compile-time proof — and shows how one EnglishScript source abstracts across multiple dimensions for different roles.</p>
 
-<h2 id="names">Three systems</h2>
+<h2 id="names">Four systems</h2>
 
 <p>Daniel Kahneman's <em>Thinking, Fast and Slow</em> describes two ways of thinking: System 1, fast and intuitive, and System 2, slow and deliberate. In September 2026 TypeSafe AI named a class of model after the first: a <a href="https://docs.typesafe.ai/concepts/system-one">System One model</a>, such as their Jev, which writes no text and answers closed questions with how likely each answer is. Language models that write, and that can reason at length, stand where System 2 does.</p>
 
-<p>Below both there is a third layer, which this page calls <strong>System 0</strong>. The name is this project's, not TypeSafe's or Kahneman's. System 0 is the program itself: sentences that are read one way, carried out exactly, and the same on every computer. It does not judge and it does not guess. Everything that can be stated as a rule belongs there.</p>
+<p>Below both sits <strong>System 0</strong>: the program itself, sentences that are read one way, carried out exactly, and the same on every computer. It does not judge and it does not guess. Everything that can be stated as a rule belongs there.</p>
+
+<p>Above all three sits <strong>System 3</strong>: compile-time <strong>promises</strong>. Where <code>For example</code> checks one run, System 3 proves before the program runs that a guarantee holds for every input and every answer a judge, a model or a person could give — or refuses the program with a concrete counterexample. Models advise, the program decides, and promises show the decision is right in every case. <a href="proofs.html">Proofs</a> walks through passing and failing examples from simple value guards to loop invariants.</p>
 
 {SYSTEMS_TABLE}
 
-<p>The design follows from one rule: <strong>the decision is always System 0's.</strong> A model may judge, and may write, but what happens next is decided by sentences that anyone can read. TypeSafe's own guide to building with a System One model says the same in other words: keep the control flow, the rules and every action in ordinary code, and use the model only for the judgements code cannot make.</p>
+<p>The design follows from two rules: <strong>the decision is always System 0's</strong>, and <strong>the guardrail is always System 3's.</strong> A model may judge, and may write, but what happens next is decided by sentences anyone can read, and proved by the compiler before a single line runs.</p>
+
+<h2 id="roles">Multiple dimensions for different roles</h2>
+
+<p>Conventional software splits one system across six drifting artifacts: a requirements document for the analyst, acceptance criteria for the product owner, code for the engineer, a test suite for QA, prompts and evals for the AI engineer, and a separate formal specification for verification.</p>
+
+<p>Because EnglishScript expresses requirements, implementation, intelligence and proof in the same vocabulary, a single executable source can be <strong>abstracted in multiple dimensions for different roles</strong>. Each person — and each AI agent — works at the layer that matches their responsibility while reading and checking the exact same source of truth:</p>
+
+{ROLES_TABLE}
+
+<p>A business analyst can add one sentence — <code>In every case, an employee's new salary is at least the employee's previous salary.</code> — and hand the workflow to an engineer or an AI coding agent. The analyst does not have to audit every loop or helper; the agent does not have to be trusted voluntarily. The compiler checks every path against the promise and refuses any implementation that can violate it.</p>
 
 <h2 id="examples">From simple to complex</h2>
 
@@ -300,11 +326,12 @@ def body():
 {answers(replies, verdicts)}
 <p>{after}</p>
 ''')
-    parts.append('''<h2 id="testing">Testing a program that asks a model</h2>
+    parts.append('''<h2 id="testing">Testing and proving a program that asks a model</h2>
 
-<p>A program whose answers come from a model is only as repeatable as the model. Three things make it testable all the same.</p>
+<p>A program whose answers come from a model is only as repeatable as the model. Four things make it testable and provable all the same.</p>
 
 <ul>
+  <li><strong>Compile-time promises (System 3).</strong> Write <code>In every case, ...</code>, <code>works only when</code>, <code>changes only</code>, <code>By the end</code> and <code>Each time round</code>, and run <code>--prove</code> to verify every path before running, or <code>--write-case</code> to save a failing counterexample.</li>
   <li><strong>Record and replay.</strong> Run it once with a model and keep what was said: <code>--model record:answers.txt:anthropic</code>. Replay it as often as you like with no model at all: <code>--model replay:answers.txt</code>. <code>examples/triage.english</code> comes with answers to replay.</li>
   <li><strong>One answer per question.</strong> In a run, the same question about the same thing is asked once, so two sentences cannot be given two different answers to one question.</li>
   <li><strong>The examples run alone.</strong> <code>--test</code> runs a program's <code>For example</code> sentences with nothing connected, so a test never depends on a model being there, and a program with a fallback goes on.</li>
@@ -326,7 +353,7 @@ python -m englishscript program.english --model replay:answers.txt</pre>
 <h2 id="cautions">What to be careful of</h2>
 
 <ul>
-  <li><strong>A probability is not a promise.</strong> TypeSafe's documentation says that its confidence describes how concentrated an answer is, not the chance that it is right, and that calibration holds over many answers, not one. Choose thresholds by trying them on real cases.</li>
+  <li><strong>A probability is not a promise.</strong> TypeSafe's documentation says that its confidence describes how concentrated an answer is, not the chance that it is right, and that calibration holds over many answers, not one. Choose thresholds by trying them on real cases, and use System 3 promises to prove that your rules handle every answer a judge could give.</li>
   <li><strong>Speed and price are the vendor's figures.</strong> Jev's claims of answers in a tenth of a second, at a fraction of a language model's cost, come from TypeSafe's own measurements.</li>
   <li><strong>A model can be misled.</strong> A judgement about a customer's message is a judgement about text the customer wrote. Keep what a judgement can make happen small, and keep a person in the loop where the cost of being wrong is high.</li>
 </ul>
@@ -338,17 +365,19 @@ python -m englishscript program.english --model replay:answers.txt</pre>
 
 def page():
     contents = ('<nav class="contents" aria-label="Contents">\n<h2>Contents</h2>\n<ol>\n'
-                '<li><a href="#names">Three systems</a></li>\n<li><a href="#examples">From simple to complex</a><ol>\n'
+                '<li><a href="#names">Four systems</a></li>\n'
+                '<li><a href="#roles">Multiple dimensions for different roles</a></li>\n'
+                '<li><a href="#examples">From simple to complex</a><ol>\n'
                 + "".join(f'<li><a href="#{ident}">{html.escape(heading.split(". ", 1)[1], quote=False)}</a></li>\n'
                           for ident, heading, *_ in EXAMPLES)
-                + '</ol></li>\n<li><a href="#testing">Testing</a></li>\n<li><a href="#connecting">Connecting a model</a></li>\n'
+                + '</ol></li>\n<li><a href="#testing">Testing and proving</a></li>\n<li><a href="#connecting">Connecting a model</a></li>\n'
                   '<li><a href="#cautions">What to be careful of</a></li>\n</ol>\n</nav>')
     text = pages.document(
-        title="System 0, 1 and 2 in EnglishScript",
-        description="How an EnglishScript program divides its work between its own exact sentences, a model that judges, and a model that writes, with examples from the simplest to a full cascade.",
+        title="System 0, 1, 2 and 3 in EnglishScript",
+        description="How an EnglishScript program divides its work between exact sentences, a model that judges, a model that writes, and compile-time proofs — abstracting one source across multiple dimensions for different roles.",
         current="systems.html",
-        heading="System 0, 1 and 2",
-        standfirst="The program's own sentences, a model that judges, and a model that writes: which work belongs to which, from a single rule to a cascade through all three.",
+        heading="System 0, 1, 2 and 3",
+        standfirst="Exact sentences, a model that judges, a model that writes, and compile-time proofs: four systems in one vocabulary, abstracted across multiple dimensions for different roles.",
         body=body(),
         contents=contents,
         runnable=True,
@@ -359,8 +388,9 @@ def page():
   .given { margin: -0.9rem 0 1rem; padding: 0.55rem 0.9rem; border-left: 3px solid var(--gilt); background: var(--panel); font: italic 1rem/1.45 var(--fell); color: var(--muted); }
   .given p { margin: 0; }
   .given ul { margin: 0.2rem 0 0; padding-left: 1.2rem; }
-  table.systems td:first-child { font: 0.95rem var(--caps); letter-spacing: 0.06em; text-transform: lowercase; color: var(--muted); white-space: nowrap; }
-  table.systems th:nth-child(n+2) { width: 28%; }
+  table.systems td:first-child, table.roles td:first-child { font: 0.95rem var(--caps); letter-spacing: 0.06em; text-transform: lowercase; color: var(--muted); white-space: nowrap; }
+  table.systems th:nth-child(n+2) { width: 21%; }
+  table.roles th:nth-child(2) { width: 28%; }
   .contents ol ol { margin: 0.3rem 0 0.4rem 0.8rem; font-size: 0.95em; }
 </style>
 </head>'''

@@ -27,12 +27,12 @@ FONTS = (
 PAGES = [
     ("red/index.html", "Play Pokémon Red"), ("./", "The treatise"), ("playground.html", "The playground"),
     ("todo.html", "A page"), ("compare.html", "Compared"), ("opposition.html", "The opposition"),
-    ("systems.html", "Three systems"), ("reference.html", "The grammar"), ("how.html", "The machinery"),
+    ("systems.html", "Four systems"), ("proofs.html", "Proofs"), ("reference.html", "The grammar"), ("how.html", "The machinery"),
     (SOURCE, "The source"),
 ]
 # Where a link to another document of the repository goes on the site.
-LINKS = {"SYNTAX.md": "reference.html", "VULKAN.md": "vulkan.html", "PAGE.md": "page.html", "CONCERNS.md": "concerns.html", "EDITORS.md": "editors.html", "OPPOSITION.md": "opposition.html",
-         "docs/SYNTAX.md": "reference.html", "docs/VULKAN.md": "vulkan.html", "docs/PAGE.md": "page.html", "docs/CONCERNS.md": "concerns.html", "docs/EDITORS.md": "editors.html", "docs/OPPOSITION.md": "opposition.html"}
+LINKS = {"SYNTAX.md": "reference.html", "VULKAN.md": "vulkan.html", "PAGE.md": "page.html", "CONCERNS.md": "concerns.html", "EDITORS.md": "editors.html", "OPPOSITION.md": "opposition.html", "PROOFS.md": "proofs.html",
+         "docs/SYNTAX.md": "reference.html", "docs/VULKAN.md": "vulkan.html", "docs/PAGE.md": "page.html", "docs/CONCERNS.md": "concerns.html", "docs/EDITORS.md": "editors.html", "docs/OPPOSITION.md": "opposition.html", "docs/PROOFS.md": "proofs.html"}
 
 
 def nav(current):
