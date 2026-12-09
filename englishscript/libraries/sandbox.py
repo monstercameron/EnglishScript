@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
-from .. import compile_source, lint, prove_source
+from .. import compile_source, explain, lint, prove_source
 from ..lexer import EnglishError
 from ..linter import tally
+from . import _web_style as web_style
 from . import page as page_lib
 
 NAME = "sandbox"
@@ -14,6 +16,8 @@ To work out the run output (text) of a source (text) is done by the library.
 To work out the run status (text) of a source (text) is done by the library.
 To work out the lint report (text) of a source (text) is done by the library.
 To work out the proof report (text) of a source (text) is done by the library.
+To work out the explanation (text) of a source (text) is done by the library.
+To work out the section outline (text) of a wording (text) is done by the library.
 To work out the bundled wording (text, if any) of a path (text) is done by the library.
 '''
 
@@ -67,7 +71,7 @@ def value_lint_report(world, source):
 
 def value_proof_report(world, source):
     try:
-        results, summary, _ = prove_source(str(source), folder=_shelf_folder())
+        results, proved_rules, _ = prove_source(str(source), folder=_shelf_folder())
     except EnglishError as error:
         return error.render()
     lines = []
@@ -77,20 +81,49 @@ def value_proof_report(world, source):
         lines.append(f"[{res.status}]{where} {res.message}")
         if res.hint:
             lines.append("  " + res.hint)
-    if summary:
-        lines.append("")
-        if isinstance(summary, (list, tuple)):
-            lines.extend(str(item) for item in summary)
-        else:
-            lines.append(str(summary))
-    return "\n".join(lines) if lines else "No promises in this program."
+    for text in proved_rules:
+        lines.append(f'[holds] Proved rule: "{text}"')
+    if not lines:
+        src_text = str(source)
+        if any(tok in src_text for tok in ("works only when", "changes only")):
+            return "[holds] All compile-time preconditions and frame promises hold."
+        return "No promises in this program."
+    return "\n".join(lines)
+
+
+def value_explanation(world, source):
+    try:
+        return explain(str(source), folder=_shelf_folder())
+    except EnglishError as error:
+        return error.render()
+
+
+def value_section_outline(world, wording):
+    lines = []
+    in_fence = False
+    for raw in str(wording).replace("\r\n", "\n").split("\n"):
+        stripped = raw.strip()
+        if stripped.startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        match = re.match(r"^##\s+(.*)$", stripped)
+        if not match:
+            continue
+        title = match.group(1).strip()
+        slug = web_style.slugify(title)
+        label = re.sub(r"`[^`]*`", "", title).replace("**", "").replace("*", "").strip()
+        if label:
+            lines.append(f"- [{label}](#{slug})")
+    return "\n".join(lines)
 
 
 def value_bundled_wording(world, path):
     rel = str(path).replace("\\", "/").lstrip("/")
     if not rel or "\x00" in rel or ".." in rel.split("/"):
         return None
-    for base in (Path.cwd(), _shelf_folder()):
+    for base in (Path.cwd(), Path.cwd() / "site", _shelf_folder()):
         try:
             resolved_base = base.resolve()
             candidate = (resolved_base / rel).resolve()

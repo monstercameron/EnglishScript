@@ -33,6 +33,8 @@ Inside Todo View:
         There is a button called Todo Tab Showing whose label is "showing", dressed as Small Button.
       There is a code called Todo Source Code whose wording is "" and whose caption is "To-do chapter source", dressed as Snippet Program.
 
+  There is a prose called Todo Notes Prose whose wording is "".
+
 To select todo tab with a file path (text):
   Let the txt be the bundled wording of the file path or else "Chapter source not bundled.".
   Set Todo Source Code's wording to the txt.
@@ -40,6 +42,8 @@ To select todo tab with a file path (text):
 To open todo showcase:
   If the todo mounted flag is no:
     Set the todo mounted flag to yes.
+    Let the notes md be the bundled wording of "content/todo_notes.md" or else "".
+    Set Todo Notes Prose's wording to the notes md.
     Select todo tab with "examples/web_todo.english".
     Let the main src be the bundled wording of "examples/web_todo.english" or else "".
     If the main src is not "":

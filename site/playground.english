@@ -36,6 +36,7 @@ Inside Playground View:
       For each sample:
         There is a new option whose wording is the sample's label.
     There is a button called Play Run Button whose label is "Run", dressed as Primary Button.
+    There is a button called Play Explain Button whose label is "Explain", dressed as Book Button.
     There is a button called Play Check Button whose label is "Check", dressed as Book Button.
     There is a button called Play Prove Button whose label is "Prove", dressed as Book Button.
     There is a button called Play Mount Button whose label is "Mount page", dressed as Book Button.
@@ -89,15 +90,7 @@ To load playground entry with a target label (text):
       Now Play Preview Pane is hidden.
       Clear the mount on Play Preview Stage.
 
-To initialize playground:
-  If Play Editor's wording is "":
-    Load playground entry with "Dragons, treasure and tax".
-
-Whenever an option becomes picked:
-  If the option's menu is Play Menu:
-    Load playground entry with the option's wording.
-
-Whenever Play Run Button is pressed:
+To run current playground program:
   Let the out be the run output of Play Editor's wording.
   Let the st be the run status of Play Editor's wording.
   Set Play Output's wording to the out.
@@ -108,6 +101,32 @@ Whenever Play Run Button is pressed:
   Otherwise:
     Dress Play Output as Output Box.
     Dress Play Status as Status Good.
+
+To initialize playground:
+  Let the pending be the memory of "playground-snippet" or else "".
+  If the pending is not "":
+    Remember "" under "playground-snippet".
+    Set Play Editor's wording to the pending.
+    Set Play Caption's wording to "Opened from an example on this site.".
+    Now Play Preview Pane is hidden.
+    Clear the mount on Play Preview Stage.
+    Run current playground program.
+    Stop.
+  If Play Editor's wording is "":
+    Load playground entry with "Dragons, treasure and tax".
+
+Whenever an option becomes picked:
+  If the option's menu is Play Menu:
+    Load playground entry with the option's wording.
+
+Whenever Play Run Button is pressed:
+  Run current playground program.
+
+Whenever Play Explain Button is pressed:
+  Set Play Output's wording to the explanation of Play Editor's wording.
+  Set Play Status's wording to "explained".
+  Dress Play Output as Output Box.
+  Dress Play Status as Status Muted.
 
 Whenever Play Check Button is pressed:
   Set Play Output's wording to the lint report of Play Editor's wording.

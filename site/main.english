@@ -1,5 +1,5 @@
 Use the page and sandbox libraries.
-Use the theme, chrome, treatise, playground, todo page, compare, showcase and reader chapters.
+Use the theme, chrome, treatise, playground, todo page, showcase and reader chapters.
 
 Title the page "EnglishScript: English, strict enough to compile".
 Describe the page as "A programming language made of English sentences that each have exactly one meaning — with its entire website written in EnglishScript.".
@@ -11,11 +11,6 @@ There is a router called Site Router.
 Set Treatise View's panel to Root Shell.
 Set Playground View's panel to Root Shell.
 Set Todo View's panel to Root Shell.
-Set Compare View's panel to Root Shell.
-Set Systems View's panel to Root Shell.
-Set Proofs View's panel to Root Shell.
-Set How View's panel to Root Shell.
-Set Fizz View's panel to Root Shell.
 Set Studio View's panel to Root Shell.
 Set Doc View's panel to Root Shell.
 
@@ -23,17 +18,12 @@ Inside Root Shell:
   There is a footer called Site Footer, dressed as Colophon.
   Inside Site Footer:
     There is a note called Footer Finis whose wording is "Finis.", dressed as Finis Mark.
-    There is a prose called Footer Note whose wording is "This entire site — markup, typography, vellum and candlelight themes, hash router, and live compiler workbench — is written in **EnglishScript** and runs on Pyodide WebAssembly. Also explore [Boulder Field Lab](boulder/index.html), [FizzBuzz, Every Way](#/fizzbuzz), [Unified Web Language](#/web), [The Page Library](#/page), [Vulkan Library](#/vulkan), [In an Editor](#/editors), and [Risks and Questions](#/concerns).", dressed as Colophon Note.
+    There is a prose called Footer Note whose wording is "This entire site — markup, typography, vellum and candlelight themes, hash router, and live compiler workbench — is written in **EnglishScript** and runs on Pyodide WebAssembly. Also explore [Boulder Field Lab](boulder/index.html), [Research & Thesis](#/research), [FizzBuzz, Every Way](#/fizzbuzz), [Unified Web Language](#/web), [The Page Library](#/page), [Vulkan Library](#/vulkan), [In an Editor](#/editors), and [Risks and Questions](#/concerns).", dressed as Colophon Note.
 
 To hide every view:
   Now Treatise View is hidden.
   Now Playground View is hidden.
   Now Todo View is hidden.
-  Now Compare View is hidden.
-  Now Systems View is hidden.
-  Now Proofs View is hidden.
-  Now How View is hidden.
-  Now Fizz View is hidden.
   Now Studio View is hidden.
   Now Doc View is hidden.
 
@@ -49,19 +39,32 @@ To show route for a path (text):
       Open todo showcase.
       Title the page "A page — EnglishScript".
     For "/compare":
-      Now Compare View is not hidden.
+      Now Doc View is not hidden.
+      Load document with "Beside JavaScript and Java" under "One program written three ways, six places where the languages part company, and what strict English buys and costs." from "content/compare.md".
       Title the page "Beside JavaScript and Java — EnglishScript".
     For "/systems":
-      Now Systems View is not hidden.
+      Now Doc View is not hidden.
+      Load document with "System 0, 1, 2 and 3" under "Exact rules, statistical judgement, language models, compile-time proof, multi-role abstraction, and the central research thesis." from "content/systems.md".
       Title the page "Four systems — EnglishScript".
     For "/proofs":
-      Now Proofs View is not hidden.
+      Now Doc View is not hidden.
+      Load document with "Proofs" under "Passing and failing proofs, from simple value guards to Judge guardrails, aliasing, hidden side effects, and loop invariants — each checked live by the compiler." from "content/proofs.md".
       Title the page "Live proofs — EnglishScript".
+    For "/research":
+      Now Doc View is not hidden.
+      Load document with "Research & Thesis" under "One vocabulary for intent, implementation, intelligence, and proof — precedents, historical progression, and design lessons from Lean 4 and Inform 7." from "docs/RESEARCH.md".
+      Title the page "Research and thesis — EnglishScript".
+    For "/proofs-spec":
+      Now Doc View is not hidden.
+      Load document with "Proofs Specification" under "The formal design and rules of EnglishScript's System 3 compile-time prover." from "docs/PROOFS.md".
+      Title the page "Proofs specification — EnglishScript".
     For "/how":
-      Now How View is not hidden.
+      Now Doc View is not hidden.
+      Load document with "The Machinery" under "How Python, WebAssembly, Pyodide, and the single-HTML EnglishScript engine run your sentences in a browser tab." from "content/how.md".
       Title the page "The machinery — EnglishScript".
     For "/fizzbuzz":
-      Now Fizz View is not hidden.
+      Now Doc View is not hidden.
+      Load document with "FizzBuzz, Every Way" under "EnglishScript FizzBuzz set beside thirty-one English-like and AI-oriented languages from FLOW-MATIC (1955) to 2026." from "content/fizzbuzz.md".
       Title the page "FizzBuzz, every way — EnglishScript".
     For "/studio":
       Now Studio View is not hidden.
@@ -97,6 +100,7 @@ To show route for a path (text):
       Title the page "Risks and open questions — EnglishScript".
     Otherwise:
       Now Treatise View is not hidden.
+      Open treatise.
       Title the page "EnglishScript: English, strict enough to compile".
   Scroll to the top.
 

@@ -348,10 +348,34 @@ BASE_CSS = """
   }
   .es-prose pre.es-code { margin: 0.4rem 0; border-radius: 0; border: 1px solid var(--es-token-ink, #2a2118); box-shadow: 4px 4px 0 var(--es-token-rule, #cbbd9c); }
   .es-prose pre.es-code code { background: transparent; border: 0; padding: 0; font-size: 0.84rem; }
+  .es-prose .es-snippet { margin: 0.65rem 0 0.35rem; border: 1px solid var(--es-token-ink, #2a2118); box-shadow: 4px 4px 0 var(--es-token-rule, #cbbd9c); background: var(--es-token-surface, #f5eedc); }
+  .es-prose .es-snippet pre.es-code { margin: 0; border: 0; box-shadow: none; background: var(--es-token-surface, #f5eedc); }
+  .es-snippet-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.55rem; padding: 0.45rem 0.75rem; background: var(--es-token-panel, #ece2c8); border-top: 1px solid var(--es-token-rule, #cbbd9c); }
+  .es-snippet-btn { font-family: var(--es-font-caps, inherit); font-size: 0.92rem; letter-spacing: 0.06em; text-transform: lowercase; padding: 0.28rem 0.72rem; border-radius: 2px; border: 1px solid var(--es-token-ink, #2a2118); background: transparent; color: var(--es-token-ink, #2a2118); cursor: pointer; }
+  .es-snippet-btn:hover { background: var(--es-token-surface, #f5eedc); }
+  .es-snippet-btn-primary { background: var(--es-token-accent, #8f1d14); border-color: var(--es-token-accent, #8f1d14); color: var(--es-token-accent-ink, #f5eedc); }
+  .es-snippet-btn-primary:hover { filter: brightness(1.08); background: var(--es-token-accent, #8f1d14); }
+  .es-snippet-status { margin-left: auto; font-family: var(--es-font-caps, inherit); font-size: 0.88rem; letter-spacing: 0.08em; text-transform: lowercase; color: var(--es-token-muted, #6a5b48); }
+  .es-snippet-status[data-state="good"] { color: var(--es-token-good, #1f5c35); }
+  .es-snippet-status[data-state="bad"] { color: var(--es-token-bad, #8f1d14); }
+  .es-prose-output, .es-prose-refusal { margin: 0.25rem 0 0.75rem; padding: 0.75rem 1rem; overflow-x: auto; font-family: var(--es-font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace); font-size: 0.82rem; line-height: 1.5; white-space: pre-wrap; word-break: break-word; border: 1px solid var(--es-token-rule, #cbbd9c); background: var(--es-token-surface, #f5eedc); color: var(--es-token-ink, #2a2118); }
+  .es-prose-refusal { border-left: 3px solid var(--es-token-bad, #8f1d14); background: var(--es-token-bad-bg, #f7e4df); }
+  .es-snippet .es-snippet-live { margin: 0; border-left: 0; border-right: 0; border-bottom: 0; }
+  .es-snippet .es-snippet-live.es-prose-refusal { border-left: 3px solid var(--es-token-bad, #8f1d14); }
+  .es-prose-ledger { margin: 0.25rem 0 0.75rem; padding: 0.65rem 0.95rem; border-left: 3px solid var(--es-token-good, #1f5c35); background: var(--es-token-panel, #ece2c8); }
+  .es-prose-ledger-head { margin: 0 0 0.35rem; font-family: var(--es-font-fell, inherit); font-style: italic; font-size: 0.96rem; color: var(--es-token-muted, #6a5b48); }
+  .es-prose-ledger pre { margin: 0; overflow-x: auto; font-family: var(--es-font-mono, monospace); font-size: 0.82rem; line-height: 1.5; white-space: pre; }
+  .es-prose-given { margin: 0.25rem 0 0.85rem; padding: 0.55rem 0.9rem; border-left: 3px solid var(--es-token-gilt, #8a6423); background: var(--es-token-panel, #ece2c8); font-family: var(--es-font-fell, inherit); font-style: italic; font-size: 0.98rem; line-height: 1.45; color: var(--es-token-muted, #6a5b48); }
+  .es-prose-given p { margin: 0.15rem 0; }
+  .es-table-scroll { width: 100%; overflow-x: auto; max-width: 100%; }
   .es-prose a { color: var(--es-token-accent, #8f1d14); text-underline-offset: 0.15em; }
   .es-prose table.es-table { margin: 0.6rem 0; border-top: 3px double var(--es-token-ink, #2a2118); border-bottom: 3px double var(--es-token-ink, #2a2118); }
   .es-prose table.es-table th { font-family: var(--es-font-caps, inherit); letter-spacing: 0.08em; text-transform: lowercase; color: var(--es-token-accent, #8f1d14); border-bottom: 3px double var(--es-token-ink, #2a2118); }
   .es-fleuron { text-align: center; color: var(--es-token-accent, #8f1d14); font-size: 1.9rem; line-height: 1; margin: 1.2rem 0 0.2rem; user-select: none; }
+  .look-toc-sidebar .es-prose ul { list-style: none; padding-left: 0; gap: 0.3rem; }
+  .look-toc-sidebar .es-prose li { font-size: 0.95rem; line-height: 1.32; }
+  .look-toc-sidebar .es-prose a { color: var(--es-token-ink, #2a2118); text-decoration: none; }
+  .look-toc-sidebar .es-prose a:hover { color: var(--es-token-accent, #8f1d14); text-decoration: underline; }
   .es-badge {
     display: inline-flex; align-items: center; padding: 0.15rem 0.55rem;
     border-radius: 999px; font-size: 0.82rem; font-weight: 600;

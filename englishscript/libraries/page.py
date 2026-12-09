@@ -1701,22 +1701,43 @@ _INLINE_PROSE_RE = re.compile(
 
 
 _DOC_LINK_ROUTES = {
+    "./": "#/",
+    "index.html": "#/",
+    "playground.html": "#/playground",
+    "todo.html": "#/todo",
+    "compare.html": "#/compare",
+    "systems.html": "#/systems",
+    "proofs.html": "#/proofs",
+    "how.html": "#/how",
+    "fizzbuzz.html": "#/fizzbuzz",
+    "studio.html": "#/studio",
+    "reference.html": "#/reference",
     "SYNTAX.md": "#/reference",
     "docs/SYNTAX.md": "#/reference",
+    "vulkan.html": "#/vulkan",
     "VULKAN.md": "#/vulkan",
     "docs/VULKAN.md": "#/vulkan",
+    "page.html": "#/page",
     "PAGE.md": "#/page",
     "docs/PAGE.md": "#/page",
     "WEB.md": "#/web",
     "docs/WEB.md": "#/web",
+    "concerns.html": "#/concerns",
     "CONCERNS.md": "#/concerns",
     "docs/CONCERNS.md": "#/concerns",
+    "editors.html": "#/editors",
     "EDITORS.md": "#/editors",
     "docs/EDITORS.md": "#/editors",
+    "opposition.html": "#/opposition",
     "OPPOSITION.md": "#/opposition",
     "docs/OPPOSITION.md": "#/opposition",
-    "PROOFS.md": "#/proofs",
-    "docs/PROOFS.md": "#/proofs",
+    "PROOFS.md": "#/proofs-spec",
+    "docs/PROOFS.md": "#/proofs-spec",
+    "RESEARCH.md": "#/research",
+    "docs/RESEARCH.md": "#/research",
+    "research.html": "#/research",
+    "REFINEMENTS.md": "https://github.com/monstercameron/EnglishScript/blob/main/docs/REFINEMENTS.md",
+    "docs/REFINEMENTS.md": "https://github.com/monstercameron/EnglishScript/blob/main/docs/REFINEMENTS.md",
 }
 
 
@@ -1724,6 +1745,10 @@ def _rewrite_prose_href(raw):
     clean = str(raw).strip()
     if clean in _DOC_LINK_ROUTES:
         return _DOC_LINK_ROUTES[clean]
+    if "#" in clean and not clean.startswith(("#", "http://", "https://")):
+        base, _ = clean.split("#", 1)
+        if base in _DOC_LINK_ROUTES:
+            return _DOC_LINK_ROUTES[base]
     return _safe(clean)
 
 
@@ -1783,6 +1808,16 @@ def _append_inline_prose(backend, parent, text):
                 if safe_href.lower().startswith(("http://", "https://")):
                     el.setAttribute("target", "_blank")
                     el.setAttribute("rel", "noopener noreferrer")
+                elif safe_href.startswith("#") and not safe_href.startswith("#/"):
+                    target_id = safe_href[1:]
+                    def _jump(event=None, tid=target_id):
+                        if event is not None and hasattr(event, "preventDefault"):
+                            event.preventDefault()
+                        if backend.browser:
+                            dest = backend.document.getElementById(tid)
+                            if dest is not None:
+                                dest.scrollIntoView()
+                    backend.listen(el, "click", _jump)
             parent.appendChild(el)
         pos = m.end()
     if pos < len(text):
@@ -1792,6 +1827,88 @@ def _append_inline_prose(backend, parent, text):
             span = new("span")
             span.textContent = text[pos:]
             parent.appendChild(span)
+
+
+def _render_prose_snippet(backend, container, tag, code_text):
+    new = backend.document.createElement
+    fig = new("figure")
+    fig.className = "es-snippet"
+    pre = new("pre")
+    pre.className = "es-code"
+    code = new("code")
+    code.className = "es-code-body"
+    code.textContent = code_text
+    pre.appendChild(code)
+    fig.appendChild(pre)
+
+    bar = new("div")
+    bar.className = "es-snippet-bar"
+    has_proof = (
+        tag == "englishscript-prove"
+        or any(tok in code_text for tok in (
+            "In every case,", "By the end,", "works only when", "changes only", "Each time round,"
+        ))
+    )
+    status = new("span")
+    status.className = "es-snippet-status"
+    status.textContent = "ready"
+    live = new("pre")
+    live.className = "es-snippet-live"
+    live.setAttribute("hidden", "hidden")
+
+    def _run_snippet(event=None, src=code_text):
+        from . import sandbox as sandbox_lib
+        st, out = sandbox_lib._run_text(src)
+        live.removeAttribute("hidden")
+        live.className = "es-snippet-live es-prose-refusal" if st == "refused" else "es-snippet-live es-prose-output"
+        live.textContent = out or "(no output)"
+        status.textContent = st
+        status.setAttribute("data-state", "bad" if st == "refused" else "good")
+
+    def _prove_snippet(event=None, src=code_text):
+        from . import sandbox as sandbox_lib
+        report = sandbox_lib.value_proof_report(None, src)
+        failed = "[fails]" in report or "[unknown]" in report or "Promises (" in report or "line " in report and "holds" not in report
+        live.removeAttribute("hidden")
+        live.className = "es-snippet-live es-prose-refusal" if failed else "es-snippet-live es-prose-output"
+        live.textContent = report
+        status.textContent = "refused" if failed else "proved"
+        status.setAttribute("data-state", "bad" if failed else "good")
+
+    def _open_playground(event=None, src=code_text):
+        try:
+            backend.keep("playground-snippet", src)
+        except Exception:
+            pass
+        if backend.browser and getattr(backend, "js", None) is not None:
+            backend.js.window.location.hash = "#/playground"
+
+    if has_proof:
+        prove_btn = new("button")
+        prove_btn.setAttribute("type", "button")
+        prove_btn.className = "es-snippet-btn es-snippet-btn-primary"
+        prove_btn.textContent = "Prove it"
+        backend.listen(prove_btn, "click", _prove_snippet)
+        bar.appendChild(prove_btn)
+
+    run_btn = new("button")
+    run_btn.setAttribute("type", "button")
+    run_btn.className = "es-snippet-btn" if has_proof else "es-snippet-btn es-snippet-btn-primary"
+    run_btn.textContent = "Run it"
+    backend.listen(run_btn, "click", _run_snippet)
+    bar.appendChild(run_btn)
+
+    play_btn = new("button")
+    play_btn.setAttribute("type", "button")
+    play_btn.className = "es-snippet-btn"
+    play_btn.textContent = "Open in playground"
+    backend.listen(play_btn, "click", _open_playground)
+    bar.appendChild(play_btn)
+
+    bar.appendChild(status)
+    fig.appendChild(bar)
+    fig.appendChild(live)
+    container.appendChild(fig)
 
 
 def _render_prose(backend, container, text):
@@ -1810,19 +1927,56 @@ def _render_prose(backend, container, text):
             i += 1
             continue
         if stripped.startswith("```"):
+            tag = stripped[3:].strip().lower()
             body = []
             i += 1
             while i < n and not lines[i].strip().startswith("```"):
                 body.append(lines[i])
                 i += 1
             i += 1
-            pre = new("pre")
-            pre.className = "es-code"
-            code = new("code")
-            code.className = "es-code-body"
-            code.textContent = "\n".join(body)
-            pre.appendChild(code)
-            container.appendChild(pre)
+            block_text = "\n".join(body)
+            if tag in ("englishscript-run", "englishscript-refused", "englishscript-prove"):
+                _render_prose_snippet(backend, container, tag, block_text)
+            elif tag == "output":
+                pre = new("pre")
+                pre.className = "es-prose-output"
+                pre.textContent = block_text
+                container.appendChild(pre)
+            elif tag == "refusal":
+                pre = new("pre")
+                pre.className = "es-prose-refusal"
+                pre.textContent = block_text
+                container.appendChild(pre)
+            elif tag == "ledger":
+                box = new("div")
+                box.className = "es-prose-ledger"
+                if body:
+                    head = new("p")
+                    head.className = "es-prose-ledger-head"
+                    _append_inline_prose(backend, head, body[0])
+                    box.appendChild(head)
+                if len(body) > 1:
+                    pre = new("pre")
+                    pre.textContent = "\n".join(body[1:])
+                    box.appendChild(pre)
+                container.appendChild(box)
+            elif tag == "given":
+                box = new("div")
+                box.className = "es-prose-given"
+                for gl in body:
+                    if gl.strip():
+                        p = new("p")
+                        _append_inline_prose(backend, p, gl.strip())
+                        box.appendChild(p)
+                container.appendChild(box)
+            else:
+                pre = new("pre")
+                pre.className = "es-code"
+                code = new("code")
+                code.className = "es-code-body"
+                code.textContent = block_text
+                pre.appendChild(code)
+                container.appendChild(pre)
             continue
         if stripped == "---":
             fl = new("p")
@@ -1873,7 +2027,10 @@ def _render_prose(backend, container, text):
                         tr.appendChild(td)
                     tbody.appendChild(tr)
                 tbl.appendChild(tbody)
-            container.appendChild(tbl)
+            wrap = new("div")
+            wrap.className = "es-table-scroll"
+            wrap.appendChild(tbl)
+            container.appendChild(wrap)
             continue
         if stripped.startswith(">"):
             q_lines = []

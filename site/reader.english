@@ -8,15 +8,24 @@ There is a hidden panel called Doc View, dressed as Doc Grid.
 Inside Doc View:
   There is a sidebar called Doc Sidebar, dressed as Toc Sidebar.
   Inside Doc Sidebar:
+    There is a note called Doc Contents Title whose wording is "Contents", dressed as Toc Title.
+    There is a prose called Doc Contents Prose whose wording is "".
+    There is a divider called Doc Sidebar Rule.
     There is a note called Doc Sidebar Title whose wording is "Library & Documents", dressed as Toc Title.
-    There is a link called Doc Link Grammar whose wording is "The Grammar" and whose target is "#/reference", dressed as Toc Link.
+    There is a link called Doc Link Systems whose wording is "Four Systems" and whose target is "#/systems", dressed as Toc Link.
+    There is a link called Doc Link Proofs whose wording is "Proofs (Live Demos)" and whose target is "#/proofs", dressed as Toc Link.
+    There is a link called Doc Link Research whose wording is "Research & Thesis" and whose target is "#/research", dressed as Toc Link.
+    There is a link called Doc Link Proofs Spec whose wording is "Proofs Specification" and whose target is "#/proofs-spec", dressed as Toc Link.
+    There is a link called Doc Link Compare whose wording is "Beside JS & Java" and whose target is "#/compare", dressed as Toc Link.
     There is a link called Doc Link Opposition whose wording is "The Opposition" and whose target is "#/opposition", dressed as Toc Link.
+    There is a link called Doc Link Fizz whose wording is "FizzBuzz, Every Way" and whose target is "#/fizzbuzz", dressed as Toc Link.
+    There is a link called Doc Link Grammar whose wording is "The Grammar" and whose target is "#/reference", dressed as Toc Link.
+    There is a link called Doc Link How whose wording is "The Machinery" and whose target is "#/how", dressed as Toc Link.
     There is a link called Doc Link Page whose wording is "The Page Library" and whose target is "#/page", dressed as Toc Link.
     There is a link called Doc Link Web whose wording is "Unified Web Language" and whose target is "#/web", dressed as Toc Link.
     There is a link called Doc Link Vulkan whose wording is "The Vulkan Library" and whose target is "#/vulkan", dressed as Toc Link.
     There is a link called Doc Link Editors whose wording is "In an Editor" and whose target is "#/editors", dressed as Toc Link.
     There is a link called Doc Link Concerns whose wording is "Risks & Questions" and whose target is "#/concerns", dressed as Toc Link.
-    There is a link called Doc Link Fizz whose wording is "FizzBuzz, Every Way" and whose target is "#/fizzbuzz", dressed as Toc Link.
 
   There is an article called Doc Main, dressed as Doc Article.
   Inside Doc Main:
@@ -31,3 +40,4 @@ To load document with a heading wording (text) under a lead wording (text) from 
     Set the loaded doc path to the file path.
     Let the md be the bundled wording of the file path or else "Document not found.".
     Set Doc Prose's wording to the md.
+    Set Doc Contents Prose's wording to the section outline of the md.

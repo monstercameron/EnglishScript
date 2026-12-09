@@ -239,6 +239,8 @@ SITE_DOCS = (
     "docs/WEB.md",
     "docs/EDITORS.md",
     "docs/CONCERNS.md",
+    "docs/RESEARCH.md",
+    "docs/PROOFS.md",
 )
 
 SPA_REDIRECTS = (
@@ -288,6 +290,10 @@ def site_extra_files():
         path = ROOT / rel
         if path.is_file():
             files[rel] = path.read_text(encoding="utf-8").replace("\r\n", "\n")
+    content_dir = ROOT / "site" / "content"
+    if content_dir.is_dir():
+        for path in sorted(content_dir.glob("*.md")):
+            files[f"content/{path.name}"] = path.read_text(encoding="utf-8").replace("\r\n", "\n")
     return files
 
 

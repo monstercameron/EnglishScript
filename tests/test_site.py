@@ -44,10 +44,12 @@ class WhatTheSiteServes(unittest.TestCase):
         payload_match = re.search(r'<script id="es-payload" type="application/octet-stream">([^<]+)</script>', page_html)
         self.assertIsNotNone(payload_match)
         payload = json.loads(base64.b64decode(payload_match.group(1)).decode("utf-8"))
-        for chapter in ("theme.english", "chrome.english", "treatise.english", "playground.english", "todo_page.english", "compare.english", "showcase.english", "reader.english"):
+        for chapter in ("theme.english", "chrome.english", "treatise.english", "playground.english", "todo_page.english", "showcase.english", "reader.english"):
             self.assertIn(chapter, payload["chapters"])
         for doc in build_site.SITE_DOCS:
             self.assertIn(doc, payload["chapters"])
+        for md in sorted((SITE / "content").glob("*.md")):
+            self.assertIn(f"content/{md.name}", payload["chapters"])
 
     def test_legacy_pages_redirect_to_hash_routes(self):
         for name, route, title, desc in build_site.SPA_REDIRECTS:
@@ -102,10 +104,12 @@ class EnglishScriptSpaBehavior(unittest.TestCase):
         self.assertEqual(shell_children[-1].tag, "footer")
         self.assertFalse(page.element(world, "Treatise View").node.hidden)
 
-        page.press(world, "Run Dragon Button")
-        self.assertIn("Smaug is 771 and sits on $3,500.", page.element(world, "Dragon Out").node.textContent)
-        page.press(world, "Run Ambig Button")
-        self.assertEqual(page.element(world, "Ambig Status").node.textContent, "refused")
+        page.press(world, "Sandbox Run Button")
+        self.assertIn("Smaug is 771 and sits on $3,500.", page.element(world, "Sandbox Output").node.textContent)
+        page.press(world, "Sandbox Explain Button")
+        self.assertIn("Smaug", page.element(world, "Sandbox Output").node.textContent)
+        self.assertGreater(len(page.element(world, "Treatise Top Prose").node.children), 15)
+        self.assertGreater(len(page.element(world, "Treatise Bottom Prose").node.children), 15)
 
         page.press(world, "Theme Toggle")
         self.assertEqual(doc.theme, "dark")
@@ -117,43 +121,31 @@ class EnglishScriptSpaBehavior(unittest.TestCase):
         self.assertIn("dragon", page.element(world, "Play Editor").node.value.lower())
         page.press(world, "Play Run Button")
         self.assertEqual(page.element(world, "Play Status").node.textContent, "ok")
+        page.press(world, "Play Explain Button")
+        self.assertEqual(page.element(world, "Play Status").node.textContent, "explained")
+
+        page.STORE["playground-snippet"] = 'Say "From snippet".'
+        page.navigate(world, "/playground")
+        self.assertEqual(page.element(world, "Play Editor").node.value, 'Say "From snippet".')
+        self.assertEqual(page.element(world, "Play Output").node.textContent, "From snippet")
 
         page.navigate(world, "/todo")
         self.assertFalse(page.element(world, "Todo View").node.hidden)
         self.assertGreater(len(page.element(world, "Todo Stage").parts["body"].children), 0)
-
-        page.navigate(world, "/compare")
-        self.assertFalse(page.element(world, "Compare View").node.hidden)
-        page.press(world, "Cmp Run One")
-        self.assertEqual(page.element(world, "Cmp Out One").node.textContent, "0.1 + 0.2 is 0.3.")
-        page.press(world, "Cmp Run Two")
-        self.assertEqual(page.element(world, "Cmp Status Two").node.textContent, "refused")
-        page.press(world, "Cmp Run Three")
-        self.assertEqual(page.element(world, "Cmp Out Three").node.textContent, "Ada has $900 and Bo has $340.")
-
-        page.navigate(world, "/systems")
-        self.assertFalse(page.element(world, "Systems View").node.hidden)
-        page.press(world, "Sys Run Button")
-        self.assertIn("Order One now totals $95.", page.element(world, "Sys Out").node.textContent)
-
-        page.navigate(world, "/proofs")
-        self.assertFalse(page.element(world, "Proofs View").node.hidden)
-        page.press(world, "Proof Run One")
-        self.assertIn("[holds]", page.element(world, "Proof Out One").node.textContent)
-        page.press(world, "Proof Run Two")
-        self.assertIn("[fails]", page.element(world, "Proof Out Two").node.textContent)
-        self.assertIn("-$1", page.element(world, "Proof Out Two").node.textContent)
-
-        page.navigate(world, "/fizzbuzz")
-        self.assertFalse(page.element(world, "Fizz View").node.hidden)
-        page.press(world, "Fizz Run Button")
-        self.assertIn("FizzBuzz", page.element(world, "Fizz Out").node.textContent)
+        self.assertGreater(len(page.element(world, "Todo Notes Prose").node.children), 4)
 
         page.navigate(world, "/studio")
         self.assertFalse(page.element(world, "Studio View").node.hidden)
         self.assertGreater(len(page.element(world, "Studio Stage").parts["body"].children), 0)
 
         for route, heading in (
+            ("/compare", "Beside JavaScript and Java"),
+            ("/systems", "System 0, 1, 2 and 3"),
+            ("/proofs", "Proofs"),
+            ("/research", "Research & Thesis"),
+            ("/proofs-spec", "Proofs Specification"),
+            ("/how", "The Machinery"),
+            ("/fizzbuzz", "FizzBuzz, Every Way"),
             ("/reference", "The Grammar"),
             ("/opposition", "The Opposition"),
             ("/vulkan", "The Vulkan Library"),
@@ -166,7 +158,93 @@ class EnglishScriptSpaBehavior(unittest.TestCase):
                 page.navigate(world, route)
                 self.assertFalse(page.element(world, "Doc View").node.hidden)
                 self.assertEqual(page.element(world, "Doc Heading").node.textContent, heading)
-                self.assertGreater(len(page.element(world, "Doc Prose").node.children), 2)
+                self.assertGreater(len(page.element(world, "Doc Prose").node.children), 5)
+                self.assertGreater(len(page.element(world, "Doc Contents Prose").node.children), 0)
+
+    def test_no_content_loss_across_every_page(self):
+        from englishscript.libraries import _web_style as web_style
+
+        required = {
+            "treatise_top.md": [
+                "## The thesis", "### English with room to grow", "## Two ways this has failed before",
+                "## Implicit is not the same as ambiguous", "## The rules that make English strict",
+                "### A glossary comes first", "### Prepositions name a verb's roles", "## Try it",
+            ],
+            "treatise_bottom.md": [
+                "## The evidence", "### SHA-256, from first principles", "### A triangle on a graphics card",
+                "## What it costs", "## Where a language model belongs", "## Agents, and what a program means",
+                "### What has been tried, and what has not", "## Read more",
+            ],
+            "systems.md": [
+                "## Four systems", "## Multiple dimensions for different roles", "## From simple to complex",
+                "### 1. Only System 0", "### 5. Small questions, combined in System 0",
+                "### 7. A cascade: System 0, then 1, then 2, then a person",
+                "### 10. A promise over what the judge says", "## Testing and proving a program that asks a model",
+                "## Connecting a model", "## What to be careful of",
+                "## Central Research Thesis", "## Closest Precedents", "Logical English", "Catala", "NASA FRETish",
+                "### Historical Progression", "## Design Lessons from Lean 4 and Inform 7", "## Open Research Questions",
+            ],
+            "proofs.md": [
+                "## How to read a proof refusal", "## 1. A promise on a worked-out value",
+                "## 2. A guardrail over a Judge", "## 3. Verb contracts and the aliasing trap",
+                "## 4. Hidden side effects and reactions", "## 5. Callers must prove preconditions",
+                "## 6. Impossible preconditions and proved domain rules",
+                "## 7. Loops and invariants", "## 8. All four systems together", "## Running the prover yourself",
+            ],
+            "compare.md": [
+                "## One program, three times", "### EnglishScript", "### JavaScript", "### Java",
+                "## Where they part company", "### Tenths", "## JavaScript and Java beside each other",
+                "## What EnglishScript takes from each", "## What they can do that it cannot",
+            ],
+            "how.md": [
+                "## The short answer", "## The layers", "## What happens when you press Run",
+                "## What “compile” means here", "## What it costs", "## This site runs in EnglishScript itself",
+            ],
+            "fizzbuzz.md": [
+                "## EnglishScript", "## FLOW-MATIC", "## COBOL", "## Inform 7",
+                "## Attempto Controlled English", "## Gherkin", "## BAML", "## Jev", "## Pegasus",
+            ],
+            "todo_notes.md": [
+                "## How the page is bound to the program", "## Why it is a book",
+            ],
+        }
+        for filename, needles in required.items():
+            text = (SITE / "content" / filename).read_text(encoding="utf-8")
+            for needle in needles:
+                self.assertIn(needle, text, f"{filename} missing: {needle}")
+            ids = set()
+            in_fence = False
+            for line in text.splitlines():
+                if line.strip().startswith("```"):
+                    in_fence = not in_fence
+                    continue
+                if not in_fence:
+                    m = re.match(r"^(#{1,4})\s+(.*)$", line.strip())
+                    if m:
+                        ids.add(web_style.slugify(m.group(2).strip()))
+            for label, anchor in re.findall(r"\[([^\]]+)\]\(#([^)/][^)]*)\)", text):
+                self.assertIn(anchor, ids, f"{filename} broken anchor #{anchor} ({label})")
+
+    def test_every_live_proof_snippet_matches_its_verdict(self):
+        from englishscript.libraries import sandbox
+
+        text = (SITE / "content" / "proofs.md").read_text(encoding="utf-8")
+        blocks = re.findall(
+            r"### \*\*(Refused|Proved)\*\*[^\n]*\n.*?\n```englishscript-prove\n(.*?)\n```",
+            text, re.S,
+        )
+        self.assertEqual(len(blocks), 17)
+        for verdict, source in blocks:
+            report = sandbox.value_proof_report(None, source)
+            if verdict == "Refused":
+                self.assertTrue(
+                    "[fails]" in report or "[unknown]" in report or "Promises (" in report or "line " in report,
+                    f"Expected refusal, got: {report}",
+                )
+            else:
+                self.assertIn("[holds]", report, f"Expected proof to hold, got: {report}")
+                self.assertNotIn("[fails]", report, f"Unexpected failure in passing demo: {report}")
+                self.assertNotIn("[unknown]", report, f"Unexpected unknown in passing demo: {report}")
 
 
 class FizzBuzzEveryWay(unittest.TestCase):

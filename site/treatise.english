@@ -1,16 +1,9 @@
 Use the page and sandbox libraries.
 Use the theme chapter.
 
-Let the thesis prose copy be these lines:
-  "So the compiler's job is not to guess what a sentence means. Its job is to check that there is only one thing it could mean, and to refuse the sentence, with an explanation, when there is more than one."
-  ""
-  "1. **Readable and strict are not opposites.** A program can read as plain English and still mean exactly one thing."
-  "2. **The refusal is the interface.** A writer learns the language from what the compiler declines and why."
-  "3. **One language across four systems.** Exact rules, deterministic logic, language models, and compile-time proofs share one English vocabulary."
-  ""
-  "Press **Run it** under any program below to compile and run it live in your browser."
+Let the treatise loaded flag be no.
 
-Let the dragon source be these lines:
+Let the starter source be these lines:
   "A dragon has an age (number)."
   "A treasure has a worth (money) and an owner (dragon)."
   ""
@@ -25,33 +18,6 @@ Let the dragon source be these lines:
   "If Smaug is not poor:"
   "  Say ""Smaug is doing well."""
 
-Let the history prose copy be these lines:
-  "**Formal languages dressed as English.** COBOL, HyperTalk and AppleScript read like English, yet their parsers accept a narrow set of phrasings and leave writers guessing."
-  ""
-  "**Prompts to a language model.** Any English is accepted, which is the opposite failure: the same prompt can yield different programs on different days, and nothing tells you when the model guessed."
-
-Let the ambiguity source be these lines:
-  "A dragon has an age (number)."
-  "There is a dragon called Smaug whose age is 771."
-  "There is a dragon called Norbert whose age is 1."
-  "For each dragon:"
-  "  For each dragon:"
-  "    Say its age."
-
-Let the treatise systems copy be these lines:
-  "EnglishScript unifies four layers of software in a single vocabulary: **System 0** (exact deterministic rules and arithmetic), **System 1** (statistical judgment in confidence bands), **System 2** (language models with typed replies), and **System 3** (compile-time mathematical proofs of invariants and promises)."
-  ""
-  "A business analyst, software engineer, AI agent, and formal verifier all read and check the same executable source of truth. Explore [Four Systems](#/systems), [Live Proofs](#/proofs), [The Playground](#/playground), [A Page](#/todo), or [EnglishScript Studio](#/studio)."
-
-Let the proof preview source be these lines:
-  "An account has a balance (money)."
-  "An account's balance is never less than $0."
-  ""
-  "To withdraw an amount (money) from an account:"
-  "  By the end, the account's balance is at least $0."
-  "  If the amount is more than $0 and the amount is at most the account's balance:"
-  "    Subtract the amount from the account's balance."
-
 There is an article called Treatise View, dressed as Book Column.
 
 Inside Treatise View:
@@ -65,69 +31,61 @@ Inside Treatise View:
     Inside Title Actions:
       There is a link called Hero Red Link whose wording is "Play Pokémon Red" and whose target is "red/index.html", dressed as Primary Button.
       There is a link called Hero Play Link whose wording is "Open the playground" and whose target is "#/playground", dressed as Book Button.
-      There is a link called Hero Proofs Link whose wording is "Live proofs" and whose target is "#/proofs", dressed as Book Button.
+      There is a link called Hero Systems Link whose wording is "Four systems" and whose target is "#/systems", dressed as Book Button.
+      There is a link called Hero Proofs Link whose wording is "Proofs" and whose target is "#/proofs", dressed as Book Button.
       There is a link called Hero Grammar Link whose wording is "The grammar" and whose target is "#/reference", dressed as Book Button.
-      There is a link called Hero Machinery Link whose wording is "The machinery" and whose target is "#/how", dressed as Book Button.
 
-  There is a note called Treatise Fleuron One whose wording is "❦", dressed as Fleuron.
-  There is a heading called Treatise Chapter One whose wording is "I. The Thesis" and whose level is 2 and whose anchor is "thesis", dressed as Chapter Heading.
-  There is a quote called Thesis Box whose wording is "Programming in English works when ambiguity is a compile error.", dressed as Thesis Quote.
-  There is a paragraph called Thesis Open whose wording is "English is easy to read because it leaves things unsaid. We say its and the dragon and the treasures of the dragon without spelling out which thing, which dragon or which link between them. That is safe exactly when the unsaid part can be recovered in one way only.", dressed as Opening Para.
-  There is a prose called Thesis Body whose wording is the thesis prose copy.
+  There is a prose called Treatise Top Prose whose wording is "".
 
-  There is a panel called Dragon Card, dressed as Snippet Card.
-  Inside Dragon Card:
-    There is a code called Dragon Code whose wording is the dragon source, dressed as Snippet Program.
-    There is a panel called Dragon Bar, dressed as Snippet Bar.
-    Inside Dragon Bar:
-      There is a button called Run Dragon Button whose label is "Run it", dressed as Small Button.
-      There is a note called Dragon Status whose wording is "accepted", dressed as Status Good.
-    There is a note called Dragon Out whose wording is "Smaug is 771 and sits on $3,500. — Press Run it to run live.", dressed as Output Box.
+  There is a panel called Sandbox Card, dressed as Snippet Card.
+  Inside Sandbox Card:
+    There is an editor called Sandbox Editor whose wording is the starter source and whose hint is "Edit these sentences and press Run..." and whose line count is 12, dressed as Code Editor.
+    There is a panel called Sandbox Bar, dressed as Snippet Bar.
+    Inside Sandbox Bar:
+      There is a button called Sandbox Run Button whose label is "Run", dressed as Primary Button.
+      There is a button called Sandbox Explain Button whose label is "Explain", dressed as Small Button.
+      There is a button called Sandbox Prove Button whose label is "Prove", dressed as Small Button.
+      There is a button called Sandbox Reset Button whose label is "Reset", dressed as Small Button.
+      There is a note called Sandbox Status whose wording is "ready", dressed as Status Good.
+    There is a note called Sandbox Output whose wording is "Press Run, Explain, or Prove to run the real compiler in WebAssembly.", dressed as Output Box.
 
-  There is a note called Treatise Fleuron Two whose wording is "❦", dressed as Fleuron.
-  There is a heading called Treatise Chapter Two whose wording is "II. Two Ways This Has Failed Before" and whose level is 2 and whose anchor is "history", dressed as Chapter Heading.
-  There is a prose called History Prose whose wording is the history prose copy.
+  There is a prose called Treatise Bottom Prose whose wording is "".
 
-  There is a table called History Table, dressed as Ledger Table.
-  Inside History Table:
-    There is a leading row called Hist Head whose words are a list of "Approach", "Loose English", "Same every time" and "Says when unsure".
-    There is a row called Hist Row One whose words are a list of "English-like formal languages", "No", "Yes" and "Only as a syntax error".
-    There is a row called Hist Row Two whose words are a list of "A language model as translator", "Yes", "No" and "No".
-    There is a row called Hist Row Three whose words are a list of "EnglishScript", "No", "Yes" and "Yes, by design".
+To open treatise:
+  If the treatise loaded flag is no:
+    Set the treatise loaded flag to yes.
+    Let the top md be the bundled wording of "content/treatise_top.md" or else "".
+    Let the bottom md be the bundled wording of "content/treatise_bottom.md" or else "".
+    Set Treatise Top Prose's wording to the top md.
+    Set Treatise Bottom Prose's wording to the bottom md.
 
-  There is a note called Treatise Fleuron Three whose wording is "❦", dressed as Fleuron.
-  There is a heading called Treatise Chapter Three whose wording is "III. Implicit Is Not Ambiguous" and whose level is 2 and whose anchor is "implicit", dressed as Chapter Heading.
-  There is a paragraph called Implicit Open whose wording is "When two dragons are in view at once, saying its age has two readings. The compiler refuses the sentence, names both readings, and tells you how to say which one you meant.", dressed as Opening Para.
+Whenever Sandbox Run Button is pressed:
+  Let the out be the run output of Sandbox Editor's wording.
+  Let the st be the run status of Sandbox Editor's wording.
+  Set Sandbox Output's wording to the out.
+  Set Sandbox Status's wording to the st.
+  If the st is "refused":
+    Dress Sandbox Output as Refusal Box.
+    Dress Sandbox Status as Status Bad.
+  Otherwise:
+    Dress Sandbox Output as Output Box.
+    Dress Sandbox Status as Status Good.
 
-  There is a panel called Ambig Card, dressed as Snippet Card.
-  Inside Ambig Card:
-    There is a code called Ambig Code whose wording is the ambiguity source, dressed as Snippet Program.
-    There is a panel called Ambig Bar, dressed as Snippet Bar.
-    Inside Ambig Bar:
-      There is a button called Run Ambig Button whose label is "Run it", dressed as Small Button.
-      There is a note called Ambig Status whose wording is "refused", dressed as Status Bad.
-    There is a note called Ambig Out whose wording is "Press Run it to see the exact refusal.", dressed as Refusal Box.
+Whenever Sandbox Explain Button is pressed:
+  Set Sandbox Output's wording to the explanation of Sandbox Editor's wording.
+  Set Sandbox Status's wording to "explained".
+  Dress Sandbox Output as Output Box.
+  Dress Sandbox Status as Status Muted.
 
-  There is a note called Treatise Fleuron Four whose wording is "❦", dressed as Fleuron.
-  There is a heading called Treatise Chapter Four whose wording is "IV. Four Systems, One Language" and whose level is 2 and whose anchor is "four-systems", dressed as Chapter Heading.
-  There is a prose called Treatise Systems Prose whose wording is the treatise systems copy.
+Whenever Sandbox Prove Button is pressed:
+  Set Sandbox Output's wording to the proof report of Sandbox Editor's wording.
+  Set Sandbox Status's wording to "proved".
+  Dress Sandbox Output as Output Box.
+  Dress Sandbox Status as Status Muted.
 
-  There is a panel called Proof Preview Card, dressed as Snippet Card.
-  Inside Proof Preview Card:
-    There is a code called Proof Preview Code whose wording is the proof preview source, dressed as Snippet Program.
-    There is a panel called Proof Preview Bar, dressed as Snippet Bar.
-    Inside Proof Preview Bar:
-      There is a button called Prove Preview Button whose label is "Prove it", dressed as Small Button.
-      There is a note called Proof Preview Status whose wording is "verified", dressed as Status Good.
-    There is a note called Proof Preview Out whose wording is "Press Prove it to verify the promise mathematically.", dressed as Output Box.
-
-Whenever Run Dragon Button is pressed:
-  Set Dragon Out's wording to the run output of Dragon Code's wording.
-  Set Dragon Status's wording to the run status of Dragon Code's wording.
-
-Whenever Run Ambig Button is pressed:
-  Set Ambig Out's wording to the run output of Ambig Code's wording.
-  Set Ambig Status's wording to the run status of Ambig Code's wording.
-
-Whenever Prove Preview Button is pressed:
-  Set Proof Preview Out's wording to the proof report of Proof Preview Code's wording.
+Whenever Sandbox Reset Button is pressed:
+  Set Sandbox Editor's wording to the starter source.
+  Set Sandbox Output's wording to "Reset. Press Run, Explain, or Prove.".
+  Set Sandbox Status's wording to "ready".
+  Dress Sandbox Output as Output Box.
+  Dress Sandbox Status as Status Good.
