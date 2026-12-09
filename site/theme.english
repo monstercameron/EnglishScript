@@ -64,14 +64,14 @@ A look called Nav Bar has:
   Padding is 10 pixels vertically and 16 pixels horizontally.
 
 A look called Nav Inner has:
-  Row with a gap of 20 pixels.
+  Row with a gap of 11 pixels.
   Wrapped.
   Items aligned to the center.
-  Width is at most 1344 pixels, centered.
+  Width is at most 1360 pixels, centered.
 
 A look called Nav Home has:
   Font is Blackletter.
-  Text size is 28 pixels.
+  Text size is 24 pixels.
   Line height is 1.1.
   Text color is ink.
   No underline.
@@ -82,8 +82,8 @@ A look called Nav Home has:
 
 A look called Nav Link has:
   Font is Caps.
-  Text size is 17 pixels.
-  Letter spacing is 1.5 pixels.
+  Text size is 14 pixels.
+  Letter spacing is 0.6 pixels.
   Lowercase text.
   No underline.
   Text color is ink.
@@ -393,7 +393,9 @@ A look called Refusal Box has:
 
 A look called Pane Card has:
   Stack with a gap of 0 pixels.
+  Items aligned to the stretched.
   Full width.
+  Clipped.
   Border is 1 pixel in ink.
   Background is surface.
   Shadow is crisp in rule.
@@ -434,12 +436,14 @@ A look called Code Editor has:
 
 A look called Two Pane Grid has:
   Grid of 2 columns with a gap of 20 pixels.
+  Items aligned to the start.
   Full width.
   On a screen under 880 pixels:
     Stack with a gap of 16 pixels.
 
 A look called Doc Grid has:
   Columns of 240 pixels and the rest with a gap of 40 pixels.
+  Items aligned to the start.
   Width is at most 1240 pixels, centered.
   Padding is 28 pixels vertically and 18 pixels horizontally.
   On a screen under 980 pixels:

@@ -315,6 +315,8 @@ BASE_CSS = """
     -webkit-font-smoothing: antialiased;
   }
   [hidden] { display: none !important; }
+  dialog.es-dialog:not([open]) { display: none !important; }
+  .es-panel { min-width: 0; }
   .es-panel-title { margin: 0 0 0.5rem; font-size: 1.05rem; font-weight: 600; }
   .es-panel-body { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
   .es-header, .es-navigation, .es-sidebar, .es-article, .es-footer { display: flex; flex-direction: column; gap: 0.6rem; }

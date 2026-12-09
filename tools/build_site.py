@@ -281,7 +281,9 @@ def site_extra_files():
         files["examples/web_studio.english"] = studio.read_text(encoding="utf-8").replace("\r\n", "\n")
     for book in SHELF:
         for path in sorted((ROOT / "examples" / book).glob("*.english")):
-            files[f"{book}/{path.name}"] = path.read_text(encoding="utf-8").replace("\r\n", "\n")
+            text = path.read_text(encoding="utf-8").replace("\r\n", "\n")
+            files[f"{book}/{path.name}"] = text
+            files[f"examples/{book}/{path.name}"] = text
     for rel in SITE_DOCS:
         path = ROOT / rel
         if path.is_file():

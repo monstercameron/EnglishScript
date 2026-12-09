@@ -603,6 +603,28 @@ Meanwhile:
         self.assertIn("<title>Timed App</title>", timed_html)
         self.assertIn("await _es_program.run_async", timed_html)
 
+    def test_runtime_zip_imports_cleanly_in_isolation(self):
+        import io
+        import subprocess
+        import sys
+        import tempfile
+        import zipfile
+        from englishscript.app_builder import build_runtime_zip
+
+        raw = build_runtime_zip()
+        with tempfile.TemporaryDirectory() as tmp:
+            with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+                zf.extractall(tmp)
+            ran = subprocess.run(
+                [sys.executable, "-I", "-c",
+                 "import sys; sys.path.insert(0, sys.argv[1]); import englishscript; "
+                 "englishscript.compile_source('Use the page and sandbox libraries.\\nSay \"ok\".').run()",
+                 tmp],
+                capture_output=True, text=True,
+            )
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertIn("ok", ran.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

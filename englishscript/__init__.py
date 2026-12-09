@@ -1,6 +1,5 @@
 """EnglishScript: a strict, compilable subset of English."""
 from .compiler import KEYWORDS, Program, compile_file, compile_source, prove_source
-from .app_builder import build_app_file, build_app_html
 from .lexer import CATEGORIES, RULES, EnglishError
 from .linter import Problem, lint, names
 
@@ -38,3 +37,10 @@ def explain(source, folder=None, name=None):
         for text in notes.get(number, []):
             out.append(" " * (5 + indent) + "  ↳ " + text)
     return "\n".join(out)
+
+
+def __getattr__(name):
+    if name in ("build_app_html", "build_app_file"):
+        from . import app_builder
+        return getattr(app_builder, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
