@@ -57,8 +57,9 @@ English is easy to read because it leaves things unsaid. The compiler allows tha
 | "send X against Y" | Prepositions name the verb's roles; each role is typed and required. |
 | "A and B or C" | Refused until brackets say which reading is meant. |
 | "$5", "10%" | Money, numbers and percentages are different kinds of value and do not mix. |
-| "never", "always" | A rule checked every time the property changes. |
+| "never", "always" | A rule checked every time the property changes (and proved where the compiler can). |
 | "For example, ..." | A test that runs with the program. |
+| "In every case, ..." | A promise proved for every input and every answer a judge or model could give, before the program runs. |
 | "if any" | A value that may be missing cannot be used until the program has checked it is there. |
 
 The argument at length is **[the treatise](https://monstercameron.github.io/EnglishScript/)**.
@@ -114,6 +115,8 @@ python -m englishscript examples/invoices.english
 | `--lint` | Lists every problem at once, with advice and warnings, and runs nothing. The exit status is 1 if there is an error. |
 | `--lint --json` | The same, as data, for an editor or an agent. |
 | `--test` | Carries the program out with nothing said, asked or written, and reports every `For example`, going on past one that does not hold. |
+| `--prove` | Checks every promise (`In every case`, `works only when`, `By the end`, `Each time round`) and every `never`/`always` rule before running, and prints a ledger of what held, failed or could not be told. |
+| `--prove --write-case FILE` | Also writes the first failing case to `FILE` (a replayable JSON transcript for `Judge` failures, or plain-English case notes for verb and value failures). |
 | `--trace` | Says each sentence as it is carried out, indented by depth, and what set off each reaction. |
 
 From Python, `englishscript.compile_file(path).run()` runs a program and `englishscript.lint(source)` gives its problems as a list.
@@ -169,6 +172,7 @@ Programs can ask for multi-line text with `these lines:`, wait with `Wait`, or r
 | Use a library | `Use the vulkan library.`, `Use the page library.` |
 | Use another file | `Use the calendar chapter.`, `Use the calendar chapter of the almanac book.`, and in the chapter, `This chapter shares only leapness and weekday.` |
 | Test | `For example, the hoard of Smaug is $12,000.` |
+| Promise | `In every case, ...`, `This verb works only when ...`, `This verb changes only ...` (or `This verb changes nothing.`), `By the end, ...`, `Each time round, ...` |
 
 </details>
 
@@ -236,7 +240,7 @@ Where the design will strain has been looked at properly. Forty-two concerns wer
 
 | Path | What is there |
 |---|---|
-| `englishscript/` | The compiler: `lexer.py` splits the source into sentences, `compiler.py` reads, checks and compiles each one into a Python function in a single pass, `runtime.py` holds what exists while a program runs, `linter.py` reports every problem at once, and `tour.py` is the guided tour. `server.py` and `rename.py` are the editor tools. |
+| `englishscript/` | The compiler: `lexer.py` splits the source into sentences, `compiler.py` reads, checks and compiles each one into a Python function in a single pass, `prover.py` checks promises and rules with exact rational linear arithmetic, `runtime.py` holds what exists while a program runs, `linter.py` reports every problem at once, and `tour.py` is the guided tour. `server.py` and `rename.py` are the editor tools. |
 | `englishscript/libraries/` | The libraries a program can `Use`. Its `__init__.py` explains how to write one. |
 | `examples/` | The example programs. `examples/almanac/` and `examples/tasks/` are books of chapters. |
 | `tests/` | The test suite. |

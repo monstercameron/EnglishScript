@@ -78,9 +78,16 @@ def tally(problems):
     """What a teacher writes at the foot of the page:
     "3 things to mend: 2 of spelling, 1 of punctuation. 1 suggestion." """
     errors = [p for p in problems if p.kind == "error"]
-    suggestions = len(problems) - len(errors)
+    cant_tell = [p for p in problems if p.kind == "warning" and p.category == "promises" and p.message.startswith("I can't tell")]
+    suggestions = len(problems) - len(errors) - len(cant_tell)
     if not errors:
-        out = "Nothing to mend: every sentence reads one way."
+        if cant_tell:
+            noun = "promise" if len(cant_tell) == 1 else "promises"
+            it_they = "it" if len(cant_tell) == 1 else "they"
+            out = (f"No errors, but {len(cant_tell)} {noun} I can't tell about "
+                   f"(the program won't run until {it_they} can be proved).")
+        else:
+            out = "Nothing to mend: every sentence reads one way."
     else:
         counts = {}
         for problem in errors:
@@ -91,6 +98,9 @@ def tally(problems):
                                                                         if item[0] in order else len(order)))]
         things = "1 thing" if len(errors) == 1 else f"{len(errors)} things"
         out = f"{things} to mend: " + ", ".join(parts) + "."
+        if cant_tell:
+            noun = "promise" if len(cant_tell) == 1 else "promises"
+            out += f" {len(cant_tell)} {noun} I can't tell about."
     if suggestions:
         out += f" {suggestions} suggestion{'' if suggestions == 1 else 's'}."
     return out
@@ -177,7 +187,9 @@ def _lint(source, folder=None, name=None, read=None, compiler=None):
     for error in layout:
         collector.add(error, "error")
     compiler.lint = collector
-    compiler.program(lines)
+    steps = compiler.program(lines)
+    if not any(p.kind == "error" for p in collector.problems):
+        compiler.check_promises(steps, linting=True)
     collector.never_used(compiler)
     return collector.result(), compiler
 

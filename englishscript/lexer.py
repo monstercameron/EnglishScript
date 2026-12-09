@@ -31,6 +31,7 @@ CATEGORIES = {
     "layout": ("Layout", "of layout"),
     "borrowed": ("From another language", "from another language"),
     "style": ("Style", "of style"),
+    "promises": ("Promises", "of promises"),
     "running": ("While running", "while running"),
 }
 
@@ -314,6 +315,17 @@ RULES = {
     "missing_page": ("running", "The requested web address had nothing at it.", "9.4"),
     "refused_request": ("running", "The web site refused the request.", "9.4"),
     "failed_request": ("running", "The web request failed or did not answer.", "9.4"),
+    "promise_form": ("grammar", 'A promise is written "In every case, <condition>.", "This verb works only when '
+                                '<condition>.", "This verb changes only <targets>.", "By the end, <condition>." '
+                                'or "Each time round, <condition>."', "15"),
+    "promise_broken": ("promises", "A promise holds for every answer a judge, a model or a person could give, and "
+                                   "for every value a verb is given.", "15.1"),
+    "promise_unknown": ("promises", "A promise must be provable from what the program says.", "15.1"),
+    "promise_changes": ("promises", 'A verb with "This verb changes only" may change only the targets it lists, '
+                                    "including through verbs it uses and reactions it sets off.", "15.2"),
+    "promise_precondition": ("promises", 'Every use of a verb or worked-out value that has "works only when" must '
+                                         "show that its condition holds.", "15.2"),
+    "promise_rule": ("promises", "A never or always rule should hold for every change to that property.", "15.3"),
 }
 
 

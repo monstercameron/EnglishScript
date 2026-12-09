@@ -1,6 +1,6 @@
 # Promises: proofs in EnglishScript
 
-> **Status: a plan.** Nothing here is built. This file is not part of the site (`tools/build_site.py` lists the pages it prints).
+> **Status: built** (Phases 0 to 5, with extensions). See [section 15 of docs/SYNTAX.md](SYNTAX.md#15-promises) for the full reference, [docs/RESEARCH.md](RESEARCH.md) for the central thesis and Lean 4 / Inform 7 design lessons, and "Left for later" below for what remains open. This document keeps the original design rationale alongside what was built.
 
 ## The idea
 

@@ -5,7 +5,7 @@ import json
 import os
 import sys
 
-from . import EnglishError, compile_source, explain, lint
+from . import EnglishError, compile_source, explain, lint, prove_source
 from .linter import tally
 from .tour import tour
 
@@ -23,6 +23,8 @@ def main(argv=None):
     parser.add_argument("file", nargs="?", help="a .english file")
     parser.add_argument("--explain", action="store_true", help="show how each sentence was read; don't run it")
     parser.add_argument("--check", action="store_true", help="compile only; don't run it")
+    parser.add_argument("--prove", action="store_true", help="check every promise and never/always rule; don't run it")
+    parser.add_argument("--write-case", metavar="FILE", help="with --prove: write the first failing counterexample transcript")
     parser.add_argument("--lint", action="store_true",
                         help="list every problem, with advice and warnings; don't run it")
     parser.add_argument("--json", action="store_true", help="with --lint: the problems as JSON")
@@ -39,6 +41,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.json and not args.lint:
         parser.error("--json goes with --lint")
+    if args.write_case and not args.prove:
+        parser.error("--write-case goes with --prove")
 
     if not args.file:
         tour()
@@ -52,6 +56,8 @@ def main(argv=None):
     folder = os.path.dirname(args.file) or "."  # its chapters are beside it
     if args.lint:
         return lint_file(args.file, source, args.json, folder)
+    if args.prove:
+        return prove_file(args.file, source, folder, args.write_case)
     try:
         if args.explain:
             print(explain(source, folder, args.file))
@@ -142,6 +148,88 @@ def test_program(program, filename):
     noun = "example" if count == 1 else "examples"
     print(f"\n{count} {noun}: {count - failed} held, {failed} did not.")
     return 1 if failed else 0
+
+
+def prove_file(filename, source, folder, write_case=None):
+    try:
+        results, proved_rules, _ = prove_source(source, folder, filename)
+    except EnglishError as error:
+        print("\n" + error.render(filename), file=sys.stderr)
+        return 1
+    promises = [r for r in results if r.rule_text is None]
+    held = [r for r in promises if r.status == "holds"]
+    failed = [r for r in promises if r.status == "fails"]
+    unknown = [r for r in promises if r.status == "unknown"]
+    rule_warns = [r for r in results if r.rule_text is not None]
+    printed = False
+    for r in promises:
+        where = f"line {r.line.number}" if r.line is not None else filename
+        sentence = r.line.text.strip() if r.line is not None else ""
+        tail = f": {sentence}" if sentence else ""
+        printed = True
+        if r.status == "holds":
+            if "never reached" in r.message:
+                print(f"{where}: holds (never reached){tail}")
+                if r.hint:
+                    print(f"    {r.hint}")
+            else:
+                print(f"{where}: holds{tail}")
+        elif r.status == "fails":
+            print(f"{where}: DOES NOT HOLD{tail}")
+            print(f"    {r.message}")
+            if r.hint:
+                print(f"    {r.hint}")
+        else:
+            print(f"{where}: CAN'T TELL{tail}")
+            print(f"    {r.message}")
+            if r.hint:
+                print(f"    {r.hint}")
+    for r in rule_warns:
+        where = f"line {r.line.number}" if r.line is not None else filename
+        printed = True
+        print(f"{where}: RULE MAY BREAK: {r.message}")
+        if r.hint:
+            print(f"    {r.hint}")
+    for text in proved_rules:
+        printed = True
+        print(f'Proved rule: "{text}"')
+    if write_case:
+        target = next((r for r in failed if getattr(r, "replay_transcript", None) or r.transcript), None)
+        if target is not None:
+            entries = getattr(target, "replay_transcript", None) or target.transcript
+            with open(write_case, "w", encoding="utf-8") as handle:
+                for entry in entries:
+                    handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            printed = True
+            print(f"(Case written to {write_case}; run with --model replay:{write_case} to see it happen.)")
+        elif failed and failed[0].counterexample:
+            target = failed[0]
+            where = f"line {target.line.number}" if target.line is not None else filename
+            lines_out = [f"# Counterexample for {filename}, {where}: {target.message}"]
+            for label, val in target.counterexample.items():
+                lines_out.append(f"# {label}: {val}")
+            with open(write_case, "w", encoding="utf-8") as handle:
+                handle.write("\n".join(lines_out) + "\n")
+            printed = True
+            print(f"(Case notes written to {write_case}.)")
+        else:
+            printed = True
+            print("(No failing case to write.)")
+    if not promises and not proved_rules and not rule_warns:
+        print(("\n" if printed else "") + "No promises or rules to check.")
+        return 0
+    summary = f"{len(held)} held, {len(failed)} did not hold, {len(unknown)} couldn't tell."
+    if proved_rules or rule_warns:
+        rule_parts = []
+        if proved_rules:
+            noun = "rule" if len(proved_rules) == 1 else "rules"
+            rule_parts.append(f"{len(proved_rules)} {noun} proved")
+        if rule_warns:
+            noun = "rule" if len(rule_warns) == 1 else "rules"
+            rule_parts.append(f"{len(rule_warns)} {noun} may break")
+        summary += " " + ", ".join(rule_parts) + "."
+    print(("\n" if printed else "") + summary)
+    return 1 if (failed or unknown) else 0
 
 
 def lint_file(filename, source, as_json, folder=None):

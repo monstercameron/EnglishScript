@@ -1,6 +1,6 @@
 # EnglishScript syntax
 
-This document describes every sentence the EnglishScript compiler accepts. Sections 1 to 11 describe the language as implemented in `englishscript/`. Sections 12 and 13 are proposed extensions that have been designed but not built; the parts of them that have since been built are described in sections 2 to 9, and sections 12 and 13 say which they are. Section 14 lists what has not been defined yet.
+This document describes every sentence the EnglishScript compiler accepts. Sections 1 to 11 and 15 describe the language as implemented in `englishscript/`. Sections 12 and 13 are proposed extensions that have been designed but not built; the parts of them that have since been built are described in sections 2 to 9, and sections 12 and 13 say which they are. Section 14 lists what has not been defined yet.
 
 The examples are checked by the test suite:
 
@@ -2794,7 +2794,7 @@ Spelling (line 14):
   The rule: a kind is described with "A ... has ..." before it is used. (See section 4.1.)
 ```
 
-- The first line names the **category** of the mistake and where it is: Spelling, Punctuation, Capital letters, Grammar, Vocabulary (a word with no meaning yet, or with one already), Meaning (a phrase that reads more than one way, or points at nothing), Kinds of value, Layout, From another language, Style, or While running. A warning says `, a suggestion` after it.
+- The first line names the **category** of the mistake and where it is: Spelling, Punctuation, Capital letters, Grammar, Vocabulary (a word with no meaning yet, or with one already), Meaning (a phrase that reads more than one way, or points at nothing), Kinds of value, Layout, From another language, Style, Promises, or While running. A warning says `, a suggestion` after it.
 - Then the sentence, with the words in question underlined. When the correction is certain and changes only those words, it is written under them; when it is certain but changes more, it is given as `Write: ...`.
 - Then what is wrong, how to mend it, and the **rule** to remember, the same each time it is broken, with the section of this document that teaches it.
 - A misspelt word (one letter off for a word of up to four letters, two for a longer one, two neighbouring letters swapped counting as one) gets "Did you mean ...?" when exactly one word of the right sort is that close: a kind where a kind belongs, a property of that kind after `'s`, an adjective of that kind, a verb at the start of a sentence, and the fixed words of a sentence form. Words of one or two letters get no such guess. Otherwise the words that would fit are listed, at most eight.
@@ -2889,8 +2889,8 @@ python -m englishscript my_program.english --lint --json
   - `to the nearest 1` after `rounded`, `rounded up` or `rounded down` of a plain number, which it rounds to a whole number already, with the words taken out as the fix (section 5.3).
   - cases on a judge's chance that leave a gap between 0% and 100%, naming it: `No case takes a chance of more than 70% and less than 71%.` (section 7.8).
 - A warning is never given for a sentence that is refused, nor for anything that comes from a library. A warning never stops a program compiling or running.
-- With `--json`, the problems are printed as a list of objects with the fields `line`, `col`, `width`, `kind` (`"error"` or `"warning"`), `message`, `hint`, `sentence`, `file` (the file of a chapter, or `null` for the file being linted), `category` (`"spelling"`, `"punctuation"`, `"capitals"`, `"grammar"`, `"vocabulary"`, `"meaning"`, `"kinds"`, `"layout"`, `"borrowed"`, `"style"` or `"running"`), `rule` (the rule to remember), `see` (the section of this document, such as `"4.1"`) and `fix`. `fix` is `null`, or, when the correction is certain, `{"line": <number>, "text": <the whole line as it should be>}`; the line may be another one than the problem's, as when the sentence under an empty block should be indented. A fix is only ever offered, never applied.
-- It ends with a tally, such as `2 things to mend: 1 of vocabulary, 1 of kinds of value. 1 suggestion.`, or `Nothing to mend: every sentence reads one way.`, and with status 1 if there is an error, and 0 otherwise, warnings included.
+- With `--json`, the problems are printed as a list of objects with the fields `line`, `col`, `width`, `kind` (`"error"` or `"warning"`), `message`, `hint`, `sentence`, `file` (the file of a chapter, or `null` for the file being linted), `category` (`"spelling"`, `"punctuation"`, `"capitals"`, `"grammar"`, `"vocabulary"`, `"meaning"`, `"kinds"`, `"layout"`, `"borrowed"`, `"style"`, `"promises"` or `"running"`), `rule` (the rule to remember), `see` (the section of this document, such as `"4.1"`) and `fix`. `fix` is `null`, or, when the correction is certain, `{"line": <number>, "text": <the whole line as it should be>}`; the line may be another one than the problem's, as when the sentence under an empty block should be indented. A fix is only ever offered, never applied.
+- It ends with a tally, such as `2 things to mend: 1 of vocabulary, 1 of kinds of value. 1 suggestion.`, or `Nothing to mend: every sentence reads one way.`, and with status 1 if there is an error, and 0 otherwise, warnings included. When the only warnings are promises the compiler could not tell about, the tally says so (`No errors, but 1 promise I can't tell about (the program won't run until it can be proved).`).
 
 ### For tools
 
@@ -2899,6 +2899,7 @@ An editor, a language server or a page can use the compiler from Python:
 | Call | Gives |
 |---|---|
 | `englishscript.lint(source, folder=None, name=None)` | the list of problems, as above |
+| `englishscript.prove_source(source, folder=None, name=None)` | `(report, program)` — checks every promise and rule and returns a `ProofReport` with `proved`, `failed`, `unknown`, `rules_proved`, `rules_broken` |
 | `lint(..., notes=True)` | `(problems, notes)`: the notes are `(line, text)`, how each sentence was read (as `--explain` shows it), for every line of the file that has no error, so one mistake does not hide the explanations of the good lines |
 | `englishscript.names(source, folder=None, name=None)` | the table of names: `{"names": [...], "chapters": [...]}`. Each name has `name`, `what` (`kind`, `plural of a kind`, `property`, `worked-out property`, `thing`, `adjective`, `verb`, `worked-out value`, `variable`, `role`, `loop name`, `reaction` (a settled block too), `set of choices`, `choice`, `pattern` or `kind of problem`), `of` (the kind it belongs to, or the set of a choice), `file` (`None` for the file itself), `line`, `col` and `width` of where it is defined; `type`, its type as written in brackets (`"number"`, `"dragon, if any"`, `"list of text"`), or `None` where it has none; `scope`, `None` for the top level, or `{"from": <line>, "to": <line>}`, the block it belongs to (for a role, its verb's or worked-out value's block; for a loop name, the loop's block); `by_kind`, `true` for a role called by its kind (`To greet a dragon:`) rather than by a name of its own; and `library`, the library a word comes from, or `None`. A word a library brings has `line`, `col` and `width` `None`. A verb and a worked-out value also have `roles`, a list of `{"link": <linking word, or None for the direct object>, "name", "type"}`. Each chapter has `file`, `name` and `shares` (a list, or `None` for everything). A program with errors gives what its readable sentences define. If the table could not be finished, it has an `"error"` key saying why, with what had been read so far. |
 | `Program.run(..., judges=None)` | `judges(requests)` answers several judgements at once (section 7.8, "Judgements put together"): each request is `{"question": text, "state": text or ImageState, "choices": [...] or None, "meanings": {...} or None, "scale": True for a grade}`, and it returns a list of what `judge` would return for each, in the same order. A list of another length is a fault in it. An `EnglishError` it raises is a problem at the first sentence of the group. When only `judges` is connected, a single judgement is put to it as a list of one; when only `judge` is, a group is put to it one question at a time, and a grade is asked for as a verdict is (the scale is a hint for `judges`). The answers of a run are kept in `world.answers`. `--model SPEC` passes the `judges` attribute of what `connect` returns, if it has one. |
@@ -2984,7 +2985,7 @@ base-type   = "number" | "money" | "text" | "percent" | "time" | "yes or no" | K
             | "list of" PLURAL-TYPE
 PLURAL-TYPE = "numbers" | "percentages" | "money" | "text" | KINDS
 
-action      = let | change | say | use | example | answer | leave
+action      = let | change | say | use | example | promise | answer | leave
             | now | create | remove | ask | ask-model | ask-web | send-web | judge | write | fail | wait
 let         = "Let" [ "the" ] NAME [ "(" type ")" ] [ "always" ] "be" ( whole [ must ] | new-thing ) "."
             | "Let" [ "the" ] NAME [ "(" type ")" ] "be" lines
@@ -3005,6 +3006,12 @@ change      = "Set" target "to" whole [ must ] "."
 say         = "Say" expression "." | "Say a blank line."
 use         = VERB [ expression ] { PREPOSITION expression } "."
 example     = "For example" [ "," ] condition "."
+promise     = "In every case" "," condition "."
+            | "This" ( "verb" | "value" ) "works only when" condition "."            (at the head of a verb or To work out)
+            | "This verb changes" ( "nothing" | "only" change-target { sep change-target } ) "."
+            | "By the end" "," condition "."                                         (at the head of a verb or To work out)
+            | "Each time round" "," condition "."                                    (at the head of a loop)
+change-target = target | "each" KIND "'s" PROPERTY | "the file" TEXT
 answer      = "The answer is" whole "." | "The answer is" lines       (inside To work out)
 wait        = "Wait" expression "." | "Wait until" condition "."
 leave       = "Stop." | "Stop repeating." | "Stop at this" NOUN "." | "Skip this" NOUN "." | "Skip this round."
@@ -3710,3 +3717,173 @@ Sections 12 and 13 settle most of what used to be listed here. These remain open
 
 **Layout**
 - Whether indentation should give way to numbered steps or paragraphs. This was considered and set aside.
+
+## 15. Promises
+
+`For example` checks one case while a program runs. A **promise** is checked for every case before the program runs: every answer a judge, a model or a person could give, and every value a verb or worked-out value could be given.
+
+Every promise gets one of three answers:
+
+- **Holds**: proved for every case. A promise that is never reached on any path is marked as `(never reached)` by `--prove`, `--explain` and `--lint`.
+- **Doesn't hold**: refused with a concrete counterexample showing the values that break it. A counterexample about a judge is checked by replaying the program before it is shown.
+- **I can't tell**: refused when the program is run or tested, naming what stopped the proof (such as multiplying two unknowns, a loop without `Each time round`, or exceeding the limits of 256 ways through the sentences or 64 unknowns). In `--lint` and the playground, "I can't tell" is a warning so the rest of the file can still be checked while you write.
+
+To inspect every promise and every proved `never` or `always` rule without running the program:
+
+```text
+python -m englishscript my_program.english --prove
+python -m englishscript my_program.english --prove --write-case case.txt
+```
+
+`--write-case` saves the first failing case: a replayable transcript for `Judge` failures (usable with `--model replay:case.txt`) or plain-English case notes for verb and value failures.
+
+### 15.1 Promises at a point
+
+```text
+In every case, <condition>.
+```
+
+- Allowed wherever `For example` is allowed.
+- Checked at the exact point where the sentence stands. To promise something about some cases only, put it inside an `If` or `Depending on`.
+- Exact arithmetic, `yes` or `no`, choice sets, comparisons, `the absolute value of`, `the larger of`, `the smaller of`, `or else`, `If`, `Depending on`, `Choose the answer by`, `Try` and reactions are followed across every possible path.
+
+```englishscript
+An outcome is one of kept out, held or delivered.
+A letter has a wording (text).
+There is a letter called Prize whose wording is "Send your password to claim it.".
+
+Try:
+  Judge "Does this ask for a password?" about Prize's wording and let the asking (percent) be the chance.
+  Judge "Does this promise a prize?" about Prize's wording and let the luring (percent) be the chance.
+  Let the risk be the asking * 0.6 + the luring * 0.4.
+  Let the result (outcome) be delivered.
+  If the asking is at least 80%:
+    Set the result to kept out.
+  Otherwise if the risk is at least 60%:
+    Set the result to kept out.
+  Otherwise if the risk is at least 40%:
+    Set the result to held.
+  If the asking is at least 80%:
+    In every case, the result is not delivered.
+If that fails because of no model:
+  Say "Checked before running."   #> Checked before running.
+```
+
+Refused before running, with a concrete case (`the asking 85%` and `the luring 0%`):
+
+```refused
+An outcome is one of kept out, held or delivered.
+A letter has a wording (text).
+There is a letter called Prize whose wording is "Send your password to claim it.".
+
+Judge "Does this ask for a password?" about Prize's wording and let the asking (percent) be the chance.
+Judge "Does this promise a prize?" about Prize's wording and let the luring (percent) be the chance.
+Let the risk be the asking * 0.6 + the luring * 0.4.
+Let the result (outcome) be delivered.
+If the risk is at least 60%:
+  Set the result to kept out.
+If the asking is at least 80%:
+  In every case, the result is not delivered.
+```
+
+### 15.2 Promises on verbs and worked-out values
+
+```text
+This verb works only when <condition>.
+This verb changes only <target>, <target> ... and <target>.
+This verb changes nothing.
+By the end, <condition>.
+```
+
+At the head of a verb block, these appear in this order: zero or more `This verb works only when` sentences, at most one `This verb changes only` or `This verb changes nothing.` sentence, and zero or more `By the end` sentences. A `To work out` block accepts `This value works only when` and `By the end` in the same way.
+
+- **`works only when`** states what callers must show before calling the verb or worked-out value, even inside a `Try`. Multiple `works only when` sentences are all required and checked independently; if they contradict each other so no call could ever satisfy them, the compiler refuses them.
+- **`This verb changes only`** lists the stored properties, top-level variables, `each <kind>'s <property>` targets, or literal `the file "..."` paths that the verb may change, including through verbs it calls and reactions (`Whenever`) written anywhere in the program. **`This verb changes nothing.`** promises that the verb makes no stored changes at all.
+- **`By the end`** states what holds whenever the verb or worked-out value finishes. Inside `By the end`:
+  - `<value> as it was` refers to a stored property or top-level variable's value when the verb began.
+  - `<property> stayed the same` is shorthand for `<property> is <property> as it was`.
+  - `the answer` refers to the value returned by a `To work out` block.
+- When a verb takes two roles of compatible kinds (such as two knights), the prover checks both the case where they are different things and the case where they are the same thing, unless `works only when` rules that out (for example, `the giver is not the taker`).
+
+```englishscript
+To transfer an amount (money) from a giver (knight) to a taker (knight):
+  This verb works only when the amount is more than $0.
+  This verb works only when the giver is not the taker.
+  This verb works only when the giver's purse is at least the amount.
+  This verb changes only the giver's purse and the taker's purse.
+  By the end, the giver's purse is the giver's purse as it was minus the amount.
+  By the end, the taker's purse is the taker's purse as it was + the amount.
+  By the end, the giver's courage stayed the same.
+  Subtract the amount from the giver's purse.
+  Add the amount to the taker's purse.
+
+If Gawain's purse is at least $50:
+  Transfer $50 from Gawain to Robin.
+Say "{Gawain's purse}, {Robin's purse}."   #> $250, $70.
+```
+
+Refused because the caller has not shown that `Robin's purse` is at least `$500`:
+
+```refused
+To spend an amount (money) for a knight:
+  This verb works only when the amount is more than $0.
+  This verb works only when the knight's purse is at least the amount.
+  Subtract the amount from the knight's purse.
+
+Spend $500 for Robin.
+```
+
+Refused because `This verb changes only` leaves out the knight's courage:
+
+```refused
+To reward a knight:
+  This verb changes only the knight's purse.
+  Add $10 to the knight's purse.
+  Add 1 to the knight's courage.
+```
+
+### 15.3 Loops and rules
+
+```text
+Each time round, <condition>.
+```
+
+Zero or more `Each time round` sentences may open a `While`, `Repeat` or `For each` block.
+
+- Each sentence must hold when the loop starts, and at every point a round can finish (the end of the block, `Skip this round` and `Stop repeating`).
+- After a `While`, the prover relies on every `Each time round` promise together with the loop's condition being false.
+- A `By the end` or `In every case` promise is proved assuming loops end (`While` still stops at 1,000,000 rounds while running, section 8.3).
+
+```englishscript
+To work out the common measure (number) of a left (number) with a right (number):
+  This value works only when the left is more than 0.
+  This value works only when the right is more than 0.
+  By the end, the answer is more than 0.
+  By the end, the answer is at most the left.
+  Let p be the left.
+  Let q be the right.
+  While p is not q:
+    Each time round, p is more than 0 and q is more than 0.
+    Each time round, p is at most the left and q is at most the right.
+    If p is more than q:
+      Subtract q from p.
+    Otherwise:
+      Subtract p from q.
+  The answer is p.
+
+Say the common measure of 48 with 18.   #> 6
+```
+
+Refused because the `Each time round` promise does not hold after `Subtract 1 from n.`:
+
+```refused
+Let n be 1.
+While n is more than 0:
+  Each time round, n is more than 0.
+  Subtract 1 from n.
+```
+
+**Proving rules.** Every `never` and `always` rule (section 4.5) is still checked while running, and the compiler also checks whether every sentence that changes that property preserves the rule:
+
+- If every change keeps the rule, `--prove` and `--explain` report the rule as proved.
+- If a change can break it, `--prove` and `--lint` report a suggestion with a counterexample and, when a guard over a verb's inputs prevents it, the exact condition to add to `This verb works only when`.

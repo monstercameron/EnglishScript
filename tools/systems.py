@@ -191,6 +191,33 @@ If that fails:
         None, None,
         "This one was run with nothing connected, as the page was built. A judge that answered with something unusable, such as a team not in the set or a chance above 100%, would be the second kind of problem, “a bad reply”.",
     ),
+    (
+        "promise", "10. A promise over what the judge says", "System 0 and 1",
+        "A test checks one answer. A promise checks every answer a judge could ever give, before the program runs. Here three narrow judgements are combined into a risk score, with a hard stop when asking for a password is at least 80%. The final sentence asks the compiler to prove that no combination of chances can let such a message be delivered.",
+        '''An outcome is one of kept out, held or delivered.
+A message has a wording (text).
+There is a message called Prize whose wording is "You have won a prize! Send your password to claim it.".
+
+Judge "Does the message ask for a password or a code?" about Prize's wording and let the asking (percent) be the chance.
+Judge "Does the message promise something the reader did not ask for?" about Prize's wording and let the luring (percent) be the chance.
+Judge "Does the message press the reader to act at once?" about Prize's wording and let the hurrying (percent) be the chance.
+
+Let the risk be the asking * 0.45 + the luring * 0.3 + the hurrying * 0.25.
+Let the result (outcome) be delivered.
+If the asking is at least 80%:
+  Set the result to kept out.
+Otherwise if the risk is at least 60%:
+  Set the result to kept out.
+Otherwise if the risk is at least 40%:
+  Set the result to held.
+
+If the asking is at least 80%:
+  In every case, the result is not delivered.
+
+Say "Outcome: {the result}."''',
+        [], [0.97, 0.91, 0.62],
+        "Without the first branch, the compiler refuses the program before it runs and gives a concrete counterexample: when the judge gives the asking 85%, the luring 0% and the hurrying 0%, the risk is 38.25% and the result is delivered. Run with <code>--prove</code> to list every promise and proved rule, or <code>--write-case</code> to save a failing transcript for <code>--model replay:</code>.",
+    ),
 ]
 
 
@@ -304,7 +331,7 @@ python -m englishscript program.english --model replay:answers.txt</pre>
   <li><strong>A model can be misled.</strong> A judgement about a customer's message is a judgement about text the customer wrote. Keep what a judgement can make happen small, and keep a person in the loop where the cost of being wrong is high.</li>
 </ul>
 
-<p><a href="reference.html#s7-8">Section 7.8 of the grammar</a> gives every form exactly. <a href="opposition.html">The opposition</a> sets this beside Jac, DSPy, BAML, TypeChat and the rest.</p>
+<p><a href="reference.html#s7-8">Section 7.8 of the grammar</a> gives every model form, and <a href="reference.html#s15">section 15</a> gives every promise form. <a href="opposition.html">The opposition</a> sets this beside Jac, DSPy, BAML, TypeChat and the rest.</p>
 ''')
     return "\n".join(parts)
 

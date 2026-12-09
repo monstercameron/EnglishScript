@@ -66,12 +66,13 @@
 <li><a href="#s12" class="later">12. Time, and doing things at once</a></li>
 <li><a href="#s13" class="later">13. Proposed: the rest of the language</a></li>
 <li><a href="#s14" class="later">14. Not defined yet</a></li>
+<li><a href="#s15">15. Promises</a></li>
 </ol>
 </nav>
 <article>
 <h1>The Grammar</h1>
 <p class="standfirst">Every sentence the compiler accepts. The examples run where they stand, and each one builds on the small world described at the start. Chapters 12 to 14 are designs that have not been built.</p>
-<p>This document describes every sentence the EnglishScript compiler accepts. Sections 1 to 11 describe the language as implemented in <code>englishscript/</code>. Sections 12 and 13 are proposed extensions that have been designed but not built; the parts of them that have since been built are described in sections <a href="#s2">2</a> to <a href="#s9">9</a>, and sections <a href="#s12">12</a> and <a href="#s13">13</a> say which they are. Section 14 lists what has not been defined yet.</p>
+<p>This document describes every sentence the EnglishScript compiler accepts. Sections 1 to 11 and 15 describe the language as implemented in <code>englishscript/</code>. Sections 12 and 13 are proposed extensions that have been designed but not built; the parts of them that have since been built are described in sections <a href="#s2">2</a> to <a href="#s9">9</a>, and sections <a href="#s12">12</a> and <a href="#s13">13</a> say which they are. Section 14 lists what has not been defined yet.</p>
 <p>The examples are checked by the test suite:</p>
 <ul>
 <li>A block marked <code>englishscript</code> is compiled and run. A comment starting <code>#&gt;</code> states a line the program says, and the test compares them.</li>
@@ -2397,7 +2398,7 @@ Say the number of numerals.</pre>
   I don't know the word "dragns". Did you mean "dragons"?
   The rule: a kind is described with "A ... has ..." before it is used. (See section 4.1.)</pre>
 <ul>
-<li>The first line names the <strong>category</strong> of the mistake and where it is: Spelling, Punctuation, Capital letters, Grammar, Vocabulary (a word with no meaning yet, or with one already), Meaning (a phrase that reads more than one way, or points at nothing), Kinds of value, Layout, From another language, Style, or While running. A warning says <code>, a suggestion</code> after it.</li>
+<li>The first line names the <strong>category</strong> of the mistake and where it is: Spelling, Punctuation, Capital letters, Grammar, Vocabulary (a word with no meaning yet, or with one already), Meaning (a phrase that reads more than one way, or points at nothing), Kinds of value, Layout, From another language, Style, Promises, or While running. A warning says <code>, a suggestion</code> after it.</li>
 <li>Then the sentence, with the words in question underlined. When the correction is certain and changes only those words, it is written under them; when it is certain but changes more, it is given as <code>Write: ...</code>.</li>
 <li>Then what is wrong, how to mend it, and the <strong>rule</strong> to remember, the same each time it is broken, with the section of this document that teaches it.</li>
 <li>A misspelt word (one letter off for a word of up to four letters, two for a longer one, two neighbouring letters swapped counting as one) gets "Did you mean ...?" when exactly one word of the right sort is that close: a kind where a kind belongs, a property of that kind after <code>'s</code>, an adjective of that kind, a verb at the start of a sentence, and the fixed words of a sentence form. Words of one or two letters get no such guess. Otherwise the words that would fit are listed, at most eight.</li>
@@ -2479,8 +2480,8 @@ python -m englishscript my_program.english --lint --json</pre>
 <li>cases on a judge's chance that leave a gap between 0% and 100%, naming it: <code>No case takes a chance of more than 70% and less than 71%.</code> (section <a href="#s7-8">7.8</a>).</li>
 </ul></li>
 <li>A warning is never given for a sentence that is refused, nor for anything that comes from a library. A warning never stops a program compiling or running.</li>
-<li>With <code>--json</code>, the problems are printed as a list of objects with the fields <code>line</code>, <code>col</code>, <code>width</code>, <code>kind</code> (<code>"error"</code> or <code>"warning"</code>), <code>message</code>, <code>hint</code>, <code>sentence</code>, <code>file</code> (the file of a chapter, or <code>null</code> for the file being linted), <code>category</code> (<code>"spelling"</code>, <code>"punctuation"</code>, <code>"capitals"</code>, <code>"grammar"</code>, <code>"vocabulary"</code>, <code>"meaning"</code>, <code>"kinds"</code>, <code>"layout"</code>, <code>"borrowed"</code>, <code>"style"</code> or <code>"running"</code>), <code>rule</code> (the rule to remember), <code>see</code> (the section of this document, such as <code>"4.1"</code>) and <code>fix</code>. <code>fix</code> is <code>null</code>, or, when the correction is certain, <code>{"line": &lt;number&gt;, "text": &lt;the whole line as it should be&gt;}</code>; the line may be another one than the problem's, as when the sentence under an empty block should be indented. A fix is only ever offered, never applied.</li>
-<li>It ends with a tally, such as <code>2 things to mend: 1 of vocabulary, 1 of kinds of value. 1 suggestion.</code>, or <code>Nothing to mend: every sentence reads one way.</code>, and with status 1 if there is an error, and 0 otherwise, warnings included.</li>
+<li>With <code>--json</code>, the problems are printed as a list of objects with the fields <code>line</code>, <code>col</code>, <code>width</code>, <code>kind</code> (<code>"error"</code> or <code>"warning"</code>), <code>message</code>, <code>hint</code>, <code>sentence</code>, <code>file</code> (the file of a chapter, or <code>null</code> for the file being linted), <code>category</code> (<code>"spelling"</code>, <code>"punctuation"</code>, <code>"capitals"</code>, <code>"grammar"</code>, <code>"vocabulary"</code>, <code>"meaning"</code>, <code>"kinds"</code>, <code>"layout"</code>, <code>"borrowed"</code>, <code>"style"</code>, <code>"promises"</code> or <code>"running"</code>), <code>rule</code> (the rule to remember), <code>see</code> (the section of this document, such as <code>"4.1"</code>) and <code>fix</code>. <code>fix</code> is <code>null</code>, or, when the correction is certain, <code>{"line": &lt;number&gt;, "text": &lt;the whole line as it should be&gt;}</code>; the line may be another one than the problem's, as when the sentence under an empty block should be indented. A fix is only ever offered, never applied.</li>
+<li>It ends with a tally, such as <code>2 things to mend: 1 of vocabulary, 1 of kinds of value. 1 suggestion.</code>, or <code>Nothing to mend: every sentence reads one way.</code>, and with status 1 if there is an error, and 0 otherwise, warnings included. When the only warnings are promises the compiler could not tell about, the tally says so (<code>No errors, but 1 promise I can't tell about (the program won't run until it can be proved).</code>).</li>
 </ul>
 <h3 id="for-tools">For tools</h3>
 <p>An editor, a language server or a page can use the compiler from Python:</p>
@@ -2488,6 +2489,7 @@ python -m englishscript my_program.english --lint --json</pre>
 <thead><tr><th>Call</th><th>Gives</th></tr></thead>
 <tbody>
 <tr><td><code>englishscript.lint(source, folder=None, name=None)</code></td><td>the list of problems, as above</td></tr>
+<tr><td><code>englishscript.prove_source(source, folder=None, name=None)</code></td><td><code>(report, program)</code> — checks every promise and rule and returns a <code>ProofReport</code> with <code>proved</code>, <code>failed</code>, <code>unknown</code>, <code>rules_proved</code>, <code>rules_broken</code></td></tr>
 <tr><td><code>lint(..., notes=True)</code></td><td><code>(problems, notes)</code>: the notes are <code>(line, text)</code>, how each sentence was read (as <code>--explain</code> shows it), for every line of the file that has no error, so one mistake does not hide the explanations of the good lines</td></tr>
 <tr><td><code>englishscript.names(source, folder=None, name=None)</code></td><td>the table of names: <code>{"names": [...], "chapters": [...]}</code>. Each name has <code>name</code>, <code>what</code> (<code>kind</code>, <code>plural of a kind</code>, <code>property</code>, <code>worked-out property</code>, <code>thing</code>, <code>adjective</code>, <code>verb</code>, <code>worked-out value</code>, <code>variable</code>, <code>role</code>, <code>loop name</code>, <code>reaction</code> (a settled block too), <code>set of choices</code>, <code>choice</code>, <code>pattern</code> or <code>kind of problem</code>), <code>of</code> (the kind it belongs to, or the set of a choice), <code>file</code> (<code>None</code> for the file itself), <code>line</code>, <code>col</code> and <code>width</code> of where it is defined; <code>type</code>, its type as written in brackets (<code>"number"</code>, <code>"dragon, if any"</code>, <code>"list of text"</code>), or <code>None</code> where it has none; <code>scope</code>, <code>None</code> for the top level, or <code>{"from": &lt;line&gt;, "to": &lt;line&gt;}</code>, the block it belongs to (for a role, its verb's or worked-out value's block; for a loop name, the loop's block); <code>by_kind</code>, <code>true</code> for a role called by its kind (<code>To greet a dragon:</code>) rather than by a name of its own; and <code>library</code>, the library a word comes from, or <code>None</code>. A word a library brings has <code>line</code>, <code>col</code> and <code>width</code> <code>None</code>. A verb and a worked-out value also have <code>roles</code>, a list of <code>{"link": &lt;linking word, or None for the direct object&gt;, "name", "type"}</code>. Each chapter has <code>file</code>, <code>name</code> and <code>shares</code> (a list, or <code>None</code> for everything). A program with errors gives what its readable sentences define. If the table could not be finished, it has an <code>"error"</code> key saying why, with what had been read so far.</td></tr>
 <tr><td><code>Program.run(..., judges=None)</code></td><td><code>judges(requests)</code> answers several judgements at once (section <a href="#s7-8">7.8</a>, "Judgements put together"): each request is <code>{"question": text, "state": text or ImageState, "choices": [...] or None, "meanings": {...} or None, "scale": True for a grade}</code>, and it returns a list of what <code>judge</code> would return for each, in the same order. A list of another length is a fault in it. An <code>EnglishError</code> it raises is a problem at the first sentence of the group. When only <code>judges</code> is connected, a single judgement is put to it as a list of one; when only <code>judge</code> is, a group is put to it one question at a time, and a grade is asked for as a verdict is (the scale is a hint for <code>judges</code>). The answers of a run are kept in <code>world.answers</code>. <code>--model SPEC</code> passes the <code>judges</code> attribute of what <code>connect</code> returns, if it has one.</td></tr>
@@ -2569,7 +2571,7 @@ base-type   = "number" | "money" | "text" | "percent" | "time" | "yes or no" | K
             | "list of" PLURAL-TYPE
 PLURAL-TYPE = "numbers" | "percentages" | "money" | "text" | KINDS
 
-action      = let | change | say | use | example | answer | leave
+action      = let | change | say | use | example | promise | answer | leave
             | now | create | remove | ask | ask-model | ask-web | send-web | judge | write | fail | wait
 let         = "Let" [ "the" ] NAME [ "(" type ")" ] [ "always" ] "be" ( whole [ must ] | new-thing ) "."
             | "Let" [ "the" ] NAME [ "(" type ")" ] "be" lines
@@ -2590,6 +2592,12 @@ change      = "Set" target "to" whole [ must ] "."
 say         = "Say" expression "." | "Say a blank line."
 use         = VERB [ expression ] { PREPOSITION expression } "."
 example     = "For example" [ "," ] condition "."
+promise     = "In every case" "," condition "."
+            | "This" ( "verb" | "value" ) "works only when" condition "."            (at the head of a verb or To work out)
+            | "This verb changes" ( "nothing" | "only" change-target { sep change-target } ) "."
+            | "By the end" "," condition "."                                         (at the head of a verb or To work out)
+            | "Each time round" "," condition "."                                    (at the head of a loop)
+change-target = target | "each" KIND "'s" PROPERTY | "the file" TEXT
 answer      = "The answer is" whole "." | "The answer is" lines       (inside To work out)
 wait        = "Wait" expression "." | "Wait until" condition "."
 leave       = "Stop." | "Stop repeating." | "Stop at this" NOUN "." | "Skip this" NOUN "." | "Skip this round."
@@ -3109,6 +3117,148 @@ To restore a member (teammate):
 <p><strong>Layout</strong></p>
 <ul>
 <li>Whether indentation should give way to numbered steps or paragraphs. This was considered and set aside.</li>
+</ul>
+<h2 id="s15">15. Promises</h2>
+<p><code>For example</code> checks one case while a program runs. A <strong>promise</strong> is checked for every case before the program runs: every answer a judge, a model or a person could give, and every value a verb or worked-out value could be given.</p>
+<p>Every promise gets one of three answers:</p>
+<ul>
+<li><strong>Holds</strong>: proved for every case. A promise that is never reached on any path is marked as <code>(never reached)</code> by <code>--prove</code>, <code>--explain</code> and <code>--lint</code>.</li>
+<li><strong>Doesn't hold</strong>: refused with a concrete counterexample showing the values that break it. A counterexample about a judge is checked by replaying the program before it is shown.</li>
+<li><strong>I can't tell</strong>: refused when the program is run or tested, naming what stopped the proof (such as multiplying two unknowns, a loop without <code>Each time round</code>, or exceeding the limits of 256 ways through the sentences or 64 unknowns). In <code>--lint</code> and the playground, "I can't tell" is a warning so the rest of the file can still be checked while you write.</li>
+</ul>
+<p>To inspect every promise and every proved <code>never</code> or <code>always</code> rule without running the program:</p>
+<pre class="form">python -m englishscript my_program.english --prove
+python -m englishscript my_program.english --prove --write-case case.txt</pre>
+<p><code>--write-case</code> saves the first failing case: a replayable transcript for <code>Judge</code> failures (usable with <code>--model replay:case.txt</code>) or plain-English case notes for verb and value failures.</p>
+<h3 id="s15-1">15.1 Promises at a point</h3>
+<pre class="form">In every case, &lt;condition&gt;.</pre>
+<ul>
+<li>Allowed wherever <code>For example</code> is allowed.</li>
+<li>Checked at the exact point where the sentence stands. To promise something about some cases only, put it inside an <code>If</code> or <code>Depending on</code>.</li>
+<li>Exact arithmetic, <code>yes</code> or <code>no</code>, choice sets, comparisons, <code>the absolute value of</code>, <code>the larger of</code>, <code>the smaller of</code>, <code>or else</code>, <code>If</code>, <code>Depending on</code>, <code>Choose the answer by</code>, <code>Try</code> and reactions are followed across every possible path.</li>
+</ul>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="ok">An outcome is one of kept out, held or delivered.
+A letter has a wording (text).
+There is a letter called Prize whose wording is "Send your password to claim it.".
+
+Try:
+  Judge "Does this ask for a password?" about Prize's wording and let the asking (percent) be the chance.
+  Judge "Does this promise a prize?" about Prize's wording and let the luring (percent) be the chance.
+  Let the risk be the asking * 0.6 + the luring * 0.4.
+  Let the result (outcome) be delivered.
+  If the asking is at least 80%:
+    Set the result to kept out.
+  Otherwise if the risk is at least 60%:
+    Set the result to kept out.
+  Otherwise if the risk is at least 40%:
+    Set the result to held.
+  If the asking is at least 80%:
+    In every case, the result is not delivered.
+If that fails because of no model:
+  Say "Checked before running."   #&gt; Checked before running.</pre>
+</figure>
+<p>Refused before running, with a concrete case (<code>the asking 85%</code> and <code>the luring 0%</code>):</p>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="refused">An outcome is one of kept out, held or delivered.
+A letter has a wording (text).
+There is a letter called Prize whose wording is "Send your password to claim it.".
+
+Judge "Does this ask for a password?" about Prize's wording and let the asking (percent) be the chance.
+Judge "Does this promise a prize?" about Prize's wording and let the luring (percent) be the chance.
+Let the risk be the asking * 0.6 + the luring * 0.4.
+Let the result (outcome) be delivered.
+If the risk is at least 60%:
+  Set the result to kept out.
+If the asking is at least 80%:
+  In every case, the result is not delivered.</pre>
+</figure>
+<h3 id="s15-2">15.2 Promises on verbs and worked-out values</h3>
+<pre class="form">This verb works only when &lt;condition&gt;.
+This verb changes only &lt;target&gt;, &lt;target&gt; ... and &lt;target&gt;.
+This verb changes nothing.
+By the end, &lt;condition&gt;.</pre>
+<p>At the head of a verb block, these appear in this order: zero or more <code>This verb works only when</code> sentences, at most one <code>This verb changes only</code> or <code>This verb changes nothing.</code> sentence, and zero or more <code>By the end</code> sentences. A <code>To work out</code> block accepts <code>This value works only when</code> and <code>By the end</code> in the same way.</p>
+<ul>
+<li><strong><code>works only when</code></strong> states what callers must show before calling the verb or worked-out value, even inside a <code>Try</code>. Multiple <code>works only when</code> sentences are all required and checked independently; if they contradict each other so no call could ever satisfy them, the compiler refuses them.</li>
+<li><strong><code>This verb changes only</code></strong> lists the stored properties, top-level variables, <code>each &lt;kind&gt;'s &lt;property&gt;</code> targets, or literal <code>the file "..."</code> paths that the verb may change, including through verbs it calls and reactions (<code>Whenever</code>) written anywhere in the program. <strong><code>This verb changes nothing.</code></strong> promises that the verb makes no stored changes at all.</li>
+<li><strong><code>By the end</code></strong> states what holds whenever the verb or worked-out value finishes. Inside <code>By the end</code>:<ul>
+<li><code>&lt;value&gt; as it was</code> refers to a stored property or top-level variable's value when the verb began.</li>
+<li><code>&lt;property&gt; stayed the same</code> is shorthand for <code>&lt;property&gt; is &lt;property&gt; as it was</code>.</li>
+<li><code>the answer</code> refers to the value returned by a <code>To work out</code> block.</li>
+</ul></li>
+<li>When a verb takes two roles of compatible kinds (such as two knights), the prover checks both the case where they are different things and the case where they are the same thing, unless <code>works only when</code> rules that out (for example, <code>the giver is not the taker</code>).</li>
+</ul>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="ok">To transfer an amount (money) from a giver (knight) to a taker (knight):
+  This verb works only when the amount is more than $0.
+  This verb works only when the giver is not the taker.
+  This verb works only when the giver's purse is at least the amount.
+  This verb changes only the giver's purse and the taker's purse.
+  By the end, the giver's purse is the giver's purse as it was minus the amount.
+  By the end, the taker's purse is the taker's purse as it was + the amount.
+  By the end, the giver's courage stayed the same.
+  Subtract the amount from the giver's purse.
+  Add the amount to the taker's purse.
+
+If Gawain's purse is at least $50:
+  Transfer $50 from Gawain to Robin.
+Say "{Gawain's purse}, {Robin's purse}."   #&gt; $250, $70.</pre>
+</figure>
+<p>Refused because the caller has not shown that <code>Robin's purse</code> is at least <code>$500</code>:</p>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="refused">To spend an amount (money) for a knight:
+  This verb works only when the amount is more than $0.
+  This verb works only when the knight's purse is at least the amount.
+  Subtract the amount from the knight's purse.
+
+Spend $500 for Robin.</pre>
+</figure>
+<p>Refused because <code>This verb changes only</code> leaves out the knight's courage:</p>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="refused">To reward a knight:
+  This verb changes only the knight's purse.
+  Add $10 to the knight's purse.
+  Add 1 to the knight's courage.</pre>
+</figure>
+<h3 id="s15-3">15.3 Loops and rules</h3>
+<pre class="form">Each time round, &lt;condition&gt;.</pre>
+<p>Zero or more <code>Each time round</code> sentences may open a <code>While</code>, <code>Repeat</code> or <code>For each</code> block.</p>
+<ul>
+<li>Each sentence must hold when the loop starts, and at every point a round can finish (the end of the block, <code>Skip this round</code> and <code>Stop repeating</code>).</li>
+<li>After a <code>While</code>, the prover relies on every <code>Each time round</code> promise together with the loop's condition being false.</li>
+<li>A <code>By the end</code> or <code>In every case</code> promise is proved assuming loops end (<code>While</code> still stops at 1,000,000 rounds while running, section <a href="#s8-3">8.3</a>).</li>
+</ul>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="ok">To work out the common measure (number) of a left (number) with a right (number):
+  This value works only when the left is more than 0.
+  This value works only when the right is more than 0.
+  By the end, the answer is more than 0.
+  By the end, the answer is at most the left.
+  Let p be the left.
+  Let q be the right.
+  While p is not q:
+    Each time round, p is more than 0 and q is more than 0.
+    Each time round, p is at most the left and q is at most the right.
+    If p is more than q:
+      Subtract q from p.
+    Otherwise:
+      Subtract p from q.
+  The answer is p.
+
+Say the common measure of 48 with 18.   #&gt; 6</pre>
+</figure>
+<p>Refused because the <code>Each time round</code> promise does not hold after <code>Subtract 1 from n.</code>:</p>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="refused">Let n be 1.
+While n is more than 0:
+  Each time round, n is more than 0.
+  Subtract 1 from n.</pre>
+</figure>
+<p><strong>Proving rules.</strong> Every <code>never</code> and <code>always</code> rule (section <a href="#s4-5">4.5</a>) is still checked while running, and the compiler also checks whether every sentence that changes that property preserves the rule:</p>
+<ul>
+<li>If every change keeps the rule, <code>--prove</code> and <code>--explain</code> report the rule as proved.</li>
+<li>If a change can break it, <code>--prove</code> and <code>--lint</code> report a suggestion with a counterexample and, when a guard over a verb's inputs prevents it, the exact condition to add to <code>This verb works only when</code>.</li>
 </ul>
 </article>
 <footer class="colophon">
