@@ -241,6 +241,26 @@ pre.form { margin: 1.1rem 0 1.4rem; padding: 0.8rem 1rem; background: var(--pane
 .es-code-string { color: var(--string); }
 .es-code-number { color: var(--focus); }
 .es-code-keyword { color: var(--accent); font-weight: 700; }
+.es-header, .es-navigation, .es-sidebar, .es-article, .es-footer { display: flex; flex-direction: column; gap: 0.6rem; }
+.es-dialog { padding: 1.25rem; border: 1px solid var(--ink); background: var(--bg); color: var(--ink); max-width: min(92vw, 34rem); width: 100%; }
+.es-expander { width: 100%; border: 1px solid var(--rule); padding: 0.5rem 0.8rem; background: var(--panel); }
+.es-expander-summary { cursor: pointer; font-weight: 600; }
+.es-expander-body { margin-top: 0.55rem; display: flex; flex-direction: column; gap: 0.5rem; }
+.es-paragraph { margin: 0.3rem 0; }
+.es-quote { margin: 0.6rem 0; padding: 0.3rem 0 0.3rem 1.1rem; border-left: 3px solid var(--accent); font-style: italic; }
+.es-prose { display: flex; flex-direction: column; gap: 0.7rem; }
+.es-badge { display: inline-flex; align-items: center; padding: 0.1rem 0.55rem; border: 1px solid var(--rule); border-radius: 999px; font-size: 0.85rem; background: var(--panel); }
+.es-divider { border: 0; border-top: 1px solid var(--rule); width: 100%; margin: 0.5rem 0; }
+.es-editor { flex: 1 1 100%; width: 100%; font: 1.1rem/1.45 var(--serif); color: var(--ink); background: var(--bg); border: 1px solid var(--ink); padding: 0.45rem 0.65rem; resize: vertical; }
+.es-toggle, .es-checkbox { display: inline-flex; align-items: center; gap: 0.45rem; cursor: pointer; }
+.es-toggle-input, .es-checkbox-input { accent-color: var(--accent); cursor: pointer; }
+.es-toggle-label, .es-checkbox-label { font: 1.05rem/1.3 var(--serif); }
+.es-slider { display: inline-flex; flex-direction: column; gap: 0.25rem; }
+.es-slider-head { display: flex; justify-content: space-between; gap: 0.6rem; font-size: 0.92rem; }
+.es-slider-label { font-weight: 500; }
+.es-slider-value { color: var(--muted); }
+.es-slider-input { accent-color: var(--accent); cursor: pointer; }
+.es-clickable { cursor: pointer; }
 
 /* ==== finish: scroll bars, grain, and motion ====
 

@@ -1,0 +1,519 @@
+Use the page library.
+
+Load fonts from "https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;0,600;1,400;1,500&family=IM+Fell+English:ital@0;1&family=IM+Fell+English+SC&family=UnifrakturMaguntia&display=swap".
+
+A palette called Vellum has:
+  Surface is "#f5eedc".
+  Panel is "#ece2c8".
+  Ink is "#2a2118".
+  Muted is "#6b5d4a".
+  Rule is "#cbbd9c".
+  Border is "#cbbd9c".
+  Accent is "#8f1d14".
+  Accent ink is "#fbf5e6".
+  Gilt is "#a8842c".
+  Good is "#3d5f2c".
+  Bad is "#9a1f14".
+  Bad bg is "#f3dccf".
+  Warn is "#7a5200".
+  Warn bg is "#f1e3bd".
+  String is "#3d5f2c".
+  Focus is "#1c4f8f".
+  In dark mode:
+    Surface is "#1b1611".
+    Panel is "#261f17".
+    Ink is "#ecdfc4".
+    Muted is "#a8987c".
+    Rule is "#4a3e2e".
+    Border is "#4a3e2e".
+    Accent is "#df7d68".
+    Accent ink is "#1b1611".
+    Gilt is "#c9a659".
+    Good is "#a3c990".
+    Bad is "#eda392".
+    Bad bg is "#37211b".
+    Warn is "#e2c070".
+    Warn bg is "#302814".
+    String is "#a9cf97".
+    Focus is "#8ab4f8".
+
+A font called Blackletter uses "UnifrakturMaguntia", "IM Fell English", "Georgia", serif.
+A font called Fell uses "IM Fell English", "EB Garamond", "Georgia", serif.
+A font called Caps uses "IM Fell English SC", "IM Fell English", "EB Garamond", "Georgia", serif.
+A font called Serif uses "EB Garamond", "Palatino Linotype", "Georgia", serif.
+A font called Mono uses monospace.
+
+Use the palette Vellum.
+Use the font Serif.
+
+A look called Site Shell has:
+  Stack with a gap of 0 pixels.
+  Full screen height.
+  Background is surface.
+  Vellum grain.
+  Text color is ink.
+  Text size is 20 pixels.
+  Line height is 1.5.
+  Oldstyle numbers.
+
+A look called Nav Bar has:
+  Full width.
+  Bottom border is double in ink.
+  Background is surface.
+  Vellum grain.
+  Padding is 10 pixels vertically and 16 pixels horizontally.
+
+A look called Nav Inner has:
+  Row with a gap of 20 pixels.
+  Wrapped.
+  Items aligned to the center.
+  Width is at most 1344 pixels, centered.
+
+A look called Nav Home has:
+  Font is Blackletter.
+  Text size is 28 pixels.
+  Line height is 1.1.
+  Text color is ink.
+  No underline.
+  Pushed to the left.
+  Smooth transition over 0.2 seconds.
+  When hovered:
+    Text color is accent.
+
+A look called Nav Link has:
+  Font is Caps.
+  Text size is 17 pixels.
+  Letter spacing is 1.5 pixels.
+  Lowercase text.
+  No underline.
+  Text color is ink.
+  Bottom border is 1 pixel in transparent.
+  Padding is 2 pixels vertically.
+  Smooth transition over 0.2 seconds.
+  When hovered:
+    Text color is accent.
+    Bottom border is 1 pixel in accent.
+  When chosen:
+    Text color is accent.
+    Bottom border is 1 pixel in accent.
+
+A look called Theme Button has:
+  Font is Caps.
+  Text size is 14 pixels.
+  Letter spacing is 1.2 pixels.
+  Lowercase text.
+  Background is transparent.
+  Text color is muted.
+  Border is 1 pixel in rule.
+  Rounded corners are 2 pixels.
+  Padding is 4 pixels vertically and 10 pixels horizontally.
+  Pointer cursor.
+  Smooth transition over 0.2 seconds.
+  When hovered:
+    Background is panel.
+    Text color is ink.
+    Border is 1 pixel in ink.
+
+A look called Book Column has:
+  Stack with a gap of 18 pixels.
+  Width is at most 680 pixels, centered.
+  Padding is 28 pixels vertically and 18 pixels horizontally.
+
+A look called Wide Column has:
+  Stack with a gap of 22 pixels.
+  Width is at most 1160 pixels, centered.
+  Padding is 28 pixels vertically and 18 pixels horizontally.
+
+A look called Title Frame has:
+  Stack with a gap of 14 pixels.
+  Items aligned to the center.
+  Text aligned to the center.
+  Margin is 12 pixels vertically.
+  Padding is 40 pixels vertically and 24 pixels horizontally.
+  Border is double in ink.
+  Outline is 1 pixel in ink, offset by 6 pixels.
+  Background is surface.
+
+A look called Imprint Label has:
+  Font is Caps.
+  Text size is 17 pixels.
+  Letter spacing is 3 pixels.
+  Lowercase text.
+  Text color is accent.
+
+A look called Blackletter Title has:
+  Font is Blackletter.
+  Fluid text size from 46 to 88 pixels.
+  Line height is 1.
+  Normal text.
+  Text color is ink.
+  Balanced text.
+
+A look called Subtitle Line has:
+  Font is Fell.
+  Italic text.
+  Text size is 26 pixels.
+  Line height is 1.25.
+  Text color is ink.
+  Balanced text.
+
+A look called Lede Text has:
+  Font is Serif.
+  Text size is 20 pixels.
+  Line height is 1.48.
+  Text color is muted.
+  Width is at most 520 pixels, centered.
+
+A look called Button Row has:
+  Row with a gap of 10 pixels.
+  Wrapped.
+  Items aligned to the center.
+  Items spaced centered.
+
+A look called Left Row has:
+  Row with a gap of 10 pixels.
+  Wrapped.
+  Items aligned to the center.
+
+A look called Primary Button has:
+  Font is Caps.
+  Text size is 17 pixels.
+  Letter spacing is 1 pixel.
+  Lowercase text.
+  Padding is 9 pixels vertically and 16 pixels horizontally.
+  Rounded corners are 2 pixels.
+  Border is 1 pixel in accent.
+  Background is accent.
+  Text color is accent ink.
+  No underline.
+  Pointer cursor.
+  Smooth transition over 0.16 seconds.
+  When hovered:
+    Background is accent lightened by 8%.
+    Shadow is crisp of 3 pixels in rule.
+    Lifted by 1 pixel.
+
+A look called Book Button has:
+  Font is Caps.
+  Text size is 17 pixels.
+  Letter spacing is 1 pixel.
+  Lowercase text.
+  Padding is 9 pixels vertically and 16 pixels horizontally.
+  Rounded corners are 2 pixels.
+  Border is 1 pixel in ink.
+  Background is transparent.
+  Text color is ink.
+  No underline.
+  Pointer cursor.
+  Smooth transition over 0.16 seconds.
+  When hovered:
+    Background is panel.
+    Shadow is crisp of 3 pixels in rule.
+    Lifted by 1 pixel.
+  When chosen:
+    Background is ink.
+    Text color is surface.
+
+A look called Small Button has:
+  Font is Caps.
+  Text size is 15 pixels.
+  Letter spacing is 1 pixel.
+  Lowercase text.
+  Padding is 5 pixels vertically and 11 pixels horizontally.
+  Rounded corners are 2 pixels.
+  Border is 1 pixel in ink.
+  Background is transparent.
+  Text color is ink.
+  Pointer cursor.
+  Smooth transition over 0.14 seconds.
+  When hovered:
+    Background is panel.
+  When chosen:
+    Background is ink.
+    Text color is surface.
+
+A look called Fleuron has:
+  Text aligned to the center.
+  Text color is accent.
+  Text size is 32 pixels.
+  Line height is 1.
+  Top margin is 26 pixels.
+  Not selectable.
+
+A look called Chapter Heading has:
+  Font is Fell.
+  Text size is 36 pixels.
+  Line height is 1.15.
+  Normal text.
+  Text aligned to the center.
+  Balanced text.
+  Text color is ink.
+
+A look called Page Heading has:
+  Font is Fell.
+  Fluid text size from 34 to 56 pixels.
+  Line height is 1.08.
+  Normal text.
+  Balanced text.
+  Text color is ink.
+
+A look called Section Heading has:
+  Font is Fell.
+  Text size is 30 pixels.
+  Line height is 1.18.
+  Normal text.
+  Top margin is 18 pixels.
+  Top padding is 16 pixels.
+  Top border is double in ink.
+  Text color is ink.
+
+A look called Sub Heading has:
+  Font is Fell.
+  Italic text.
+  Text size is 24 pixels.
+  Line height is 1.25.
+  Top margin is 10 pixels.
+  Text color is ink.
+
+A look called Standfirst has:
+  Font is Fell.
+  Italic text.
+  Text size is 22 pixels.
+  Line height is 1.4.
+  Text color is muted.
+
+A look called Opening Para has:
+  Font is Serif.
+  Text size is 20 pixels.
+  Line height is 1.55.
+  Drop cap in accent.
+
+A look called Book Para has:
+  Font is Serif.
+  Text size is 20 pixels.
+  Line height is 1.55.
+
+A look called Muted Note has:
+  Font is Fell.
+  Italic text.
+  Text size is 17 pixels.
+  Line height is 1.45.
+  Text color is muted.
+
+A look called Thesis Quote has:
+  Font is Fell.
+  Italic text.
+  Text size is 30 pixels.
+  Line height is 1.28.
+  Text aligned to the center.
+  Balanced text.
+  Border is none.
+  Top border is double in ink.
+  Bottom border is double in ink.
+  Padding is 22 pixels vertically and 10 pixels horizontally.
+  Margin is 12 pixels vertically.
+
+A look called Snippet Card has:
+  Stack with a gap of 0 pixels.
+  Full width.
+  Border is 1 pixel in ink.
+  Background is surface.
+  Shadow is crisp in rule.
+  Margin is 8 pixels vertically.
+
+A look called Snippet Program has:
+  Full width.
+  Border is none.
+  Rounded corners are 0 pixels.
+  Background is surface.
+  Text color is ink.
+  Font is Serif.
+  Text size is 18 pixels.
+  Line height is 1.5.
+  Tabular numbers.
+  Padding is 14 pixels vertically and 18 pixels horizontally.
+
+A look called Snippet Bar has:
+  Row with a gap of 10 pixels.
+  Wrapped.
+  Items aligned to the center.
+  Full width.
+  Background is panel.
+  Top border is 1 pixel in rule.
+  Padding is 8 pixels vertically and 12 pixels horizontally.
+
+A look called Status Good has:
+  Font is Caps.
+  Text size is 15 pixels.
+  Letter spacing is 1.2 pixels.
+  Lowercase text.
+  Text color is good.
+  Pushed to the right.
+
+A look called Status Bad has:
+  Font is Caps.
+  Text size is 15 pixels.
+  Letter spacing is 1.2 pixels.
+  Lowercase text.
+  Text color is bad.
+  Pushed to the right.
+
+A look called Status Muted has:
+  Font is Caps.
+  Text size is 15 pixels.
+  Letter spacing is 1.2 pixels.
+  Lowercase text.
+  Text color is muted.
+  Pushed to the right.
+
+A look called Output Box has:
+  Full width.
+  Font is Mono.
+  Text size is 13 pixels.
+  Line height is 1.55.
+  Preformatted.
+  Top border is 1 pixel in rule.
+  Background is surface.
+  Text color is ink.
+  Padding is 14 pixels vertically and 18 pixels horizontally.
+  Scroll horizontally.
+
+A look called Refusal Box has:
+  Full width.
+  Font is Mono.
+  Text size is 13 pixels.
+  Line height is 1.55.
+  Preformatted.
+  Top border is 1 pixel in rule.
+  Left border is 3 pixels in bad.
+  Background is bad bg.
+  Text color is ink.
+  Padding is 14 pixels vertically and 18 pixels horizontally.
+  Scroll horizontally.
+
+A look called Pane Card has:
+  Stack with a gap of 0 pixels.
+  Full width.
+  Border is 1 pixel in ink.
+  Background is surface.
+  Shadow is crisp in rule.
+
+A look called Pane Header has:
+  Row with a gap of 10 pixels.
+  Wrapped.
+  Items aligned to the center.
+  Full width.
+  Background is panel.
+  Bottom border is double in ink.
+  Padding is 8 pixels vertically and 14 pixels horizontally.
+
+A look called Pane Title has:
+  Font is Caps.
+  Text size is 16 pixels.
+  Letter spacing is 1.6 pixels.
+  Lowercase text.
+  Text color is accent.
+  Pushed to the left.
+
+A look called Pane Body has:
+  Stack with a gap of 14 pixels.
+  Full width.
+  Padding is 18 pixels.
+
+A look called Code Editor has:
+  Full width.
+  Border is none.
+  Rounded corners are 0 pixels.
+  Background is surface.
+  Text color is ink.
+  Font is Serif.
+  Text size is 18 pixels.
+  Line height is 1.5.
+  Tabular numbers.
+  Padding is 14 pixels vertically and 16 pixels horizontally.
+
+A look called Two Pane Grid has:
+  Grid of 2 columns with a gap of 20 pixels.
+  Full width.
+  On a screen under 880 pixels:
+    Stack with a gap of 16 pixels.
+
+A look called Doc Grid has:
+  Columns of 240 pixels and the rest with a gap of 40 pixels.
+  Width is at most 1240 pixels, centered.
+  Padding is 28 pixels vertically and 18 pixels horizontally.
+  On a screen under 980 pixels:
+    Stack with a gap of 20 pixels.
+
+A look called Toc Sidebar has:
+  Stack with a gap of 8 pixels.
+  Sticky 20 pixels from the top.
+  Right border is 1 pixel in rule.
+  Right padding is 16 pixels.
+  Scrollable up to 720 pixels.
+  On a screen under 980 pixels:
+    Right border is none.
+    Border is 1 pixel in rule.
+    Padding is 14 pixels.
+    Scrollable up to 240 pixels.
+
+A look called Toc Title has:
+  Font is Caps.
+  Text size is 16 pixels.
+  Letter spacing is 2 pixels.
+  Lowercase text.
+  Text color is accent.
+
+A look called Toc Link has:
+  Font is Serif.
+  Text size is 17 pixels.
+  Line height is 1.35.
+  No underline.
+  Text color is ink.
+  When hovered:
+    Text color is accent.
+    Underlined text.
+  When chosen:
+    Text color is accent.
+    Bold text.
+
+A look called Doc Article has:
+  Stack with a gap of 16 pixels.
+  Width is at most 740 pixels.
+
+A look called Ledger Table has:
+  Full width.
+  Top border is double in ink.
+  Bottom border is double in ink.
+  Margin is 12 pixels vertically.
+
+A look called Book Select has:
+  Font is Serif.
+  Text size is 17 pixels.
+  Background is surface.
+  Text color is ink.
+  Border is 1 pixel in ink.
+  Rounded corners are 2 pixels.
+  Padding is 6 pixels vertically and 10 pixels horizontally.
+
+A look called Colophon has:
+  Stack with a gap of 8 pixels.
+  Items aligned to the center.
+  Text aligned to the center.
+  Full width.
+  Top margin is 48 pixels.
+  Top border is double in ink.
+  Padding is 36 pixels vertically and 18 pixels horizontally.
+
+A look called Finis Mark has:
+  Font is Blackletter.
+  Text size is 26 pixels.
+  Text color is accent.
+
+A look called Colophon Note has:
+  Font is Fell.
+  Italic text.
+  Text size is 17 pixels.
+  Line height is 1.5.
+  Text color is muted.
+  Width is at most 640 pixels, centered.

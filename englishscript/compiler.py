@@ -42,6 +42,7 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 
 from . import libraries
+from .libraries import _web_syntax as web_syntax
 from .imports import import_parts
 from .prover import (
     SAbs, SAdj, SAnswer, SAsk, SAssign, SAugAssign, SBetween, SBin, SBool, SCall, SCmp, SConst, SCreate, SFail,
@@ -1658,6 +1659,7 @@ class Compiler:
         self.settled_sym = []
         self.call_edges = []
         self.last_state_sym = None
+        web_syntax.init_compiler_state(self)
         self.last_thing_adj_names = ()
         self.last_new_thing_sym = None
         self.made_at = {}  # the first word of a name -> (what, the name, its line): see not_an_adjective
@@ -6255,11 +6257,20 @@ class Compiler:
             return self.answer(s)
 
         definition = None
+        web_block_def = False
         if self.kind_of_problem_ahead(s):
             definition = self.define_problem_kind
         elif word in ("a", "an"):
             nxt = s.peek(2)
-            if self.looks_like_ahead(s):
+            if web_syntax.uses_page(self) and nxt.is_word("called") and s.peek(1).is_word("palette"):
+                definition = lambda stream: web_syntax.define_palette(self, stream)
+                web_block_def = True
+            elif web_syntax.uses_page(self) and nxt.is_word("called") and s.peek(1).is_word("font"):
+                definition = lambda stream: web_syntax.define_font(self, stream)
+            elif web_syntax.uses_page(self) and nxt.is_word("called") and s.peek(1).is_word("look"):
+                definition = lambda stream: web_syntax.define_look(self, stream)
+                web_block_def = True
+            elif self.looks_like_ahead(s):
                 definition = self.define_pattern
             elif nxt.is_word("has") or (nxt.is_punct("(") and s.peek(3).is_word("plural")) \
                     or (nxt.is_word("is") and s.peek(3).is_word("a", "an") and s.peek(4).is_word("kind") and s.peek(5).is_word("of")):
@@ -6294,7 +6305,7 @@ class Compiler:
             definition = self.define_procedure
         elif word == "there" and not s.peek(3).is_word("new"):
             definition = self.create_thing
-        elif word == "use":
+        elif word == "use" and not web_syntax.use_web_setting_ahead(self, s):
             definition = self.use_library
         elif word == "whenever":
             definition = self.define_reaction
@@ -6310,8 +6321,46 @@ class Compiler:
                        hint="Move it out of the block, and start it at the left edge.", teach="top_level")
             if word == "to" and self.done_by_library(line):
                 return self.define_outside(s)
-            self.needs_block(s, word in ("to", "whenever") and not self.one_question(line))
+            self.needs_block(s, web_block_def or (word in ("to", "whenever") and not self.one_question(line)))
             return definition(s)
+
+        if word == "use" and web_syntax.use_web_setting_ahead(self, s):
+            self.needs_block(s, False)
+            return web_syntax.compile_use_web_setting(self, s)
+        if web_syntax.uses_page(self) and not self.verbs_ahead(s):
+            if word == "dress":
+                self.needs_block(s, False)
+                return web_syntax.compile_dress(self, s)
+            if word == "layer":
+                self.needs_block(s, False)
+                return web_syntax.compile_layer(self, s)
+            if word == "strip":
+                self.needs_block(s, False)
+                return web_syntax.compile_strip(self, s)
+            if word == "clear" and s.at_words("clear", "the", "look", "of"):
+                self.needs_block(s, False)
+                return web_syntax.compile_clear_look(self, s)
+            if word == "style" and s.line.terminator == ":":
+                self.needs_block(s, True)
+                return web_syntax.compile_style_block(self, s)
+            if word == "arrange":
+                self.needs_block(s, False)
+                return web_syntax.compile_arrange(self, s)
+            if word == "focus":
+                self.needs_block(s, False)
+                return web_syntax.compile_focus(self, s)
+            if word == "scroll" and s.at_words("scroll", "to"):
+                self.needs_block(s, False)
+                return web_syntax.compile_scroll_to(self, s)
+            if word == "copy" and any(t.is_word("clipboard") for t in s.toks):
+                self.needs_block(s, False)
+                return web_syntax.compile_copy_clipboard(self, s)
+            if word == "open":
+                self.needs_block(s, False)
+                return web_syntax.compile_open_dialog(self, s)
+            if word == "close":
+                self.needs_block(s, False)
+                return web_syntax.compile_close_dialog(self, s)
 
         if word == "otherwise":
             s.fail('"Otherwise" has to come straight after an "If" block.',
@@ -8621,13 +8670,17 @@ class Compiler:
     # reactions ----------------------------------------------------------
 
     def keep_ahead(self, s):
-        """Is this "Keep each ..." or "Keep <thing>'s ... as ...", rather than a verb "keep"?
-        When the program has its own verb "keep" and the sentence could be either, refuse it."""
         if s.peek(1).is_word("each"):
             form = True
         else:
             match = self.match_words(s, self.names, 1)
-            form = bool(match) and s.peek(1 + match[1]).kind == "POS" and any(t.is_word("as") for t in s.toks)
+            if match:
+                after = s.peek(1 + match[1])
+                form = (after.kind == "POS" and any(t.is_word("as") for t in s.toks)) or (
+                    after.kind == "WORD" and any(t.is_word("when") for t in s.toks)
+                )
+            else:
+                form = False
         if form and "keep" in self.procs:
             s.fail('This could be the verb "keep" of this program, or a sentence that keeps a value in step with '
                    "\"Keep ... as ...\".", s.toks[0], hint='Rename the verb "keep", so that each sentence reads '
@@ -8635,15 +8688,9 @@ class Compiler:
         return form
 
     def define_keep(self, s):
-        """Keep each <kind>'s <property> as <expression>.
-        Keep <thing>'s <property> as <expression>.
-        Keep each <kind> <stored adjective> when <condition>.
-
-        At the end of every turn that changed something, before the settled blocks,
-        each kept value is worked out and set if it differs (World.keep)."""
-        start = s.next()  # keep
+        start = s.next()
         usage = "For example: \"Keep each card's line as its wording.\" or \"Keep each card open when ...\"."
-        if not self.reactive:  # program() looks ahead for every "Keep"
+        if not self.reactive:
             raise EnglishError("This sentence was not expected by the compiler.", s.line, start.col, len(start.text))
         line, thing_slot, each = s.line, None, bool(s.eat_word("each"))
         if each:
@@ -8654,11 +8701,8 @@ class Compiler:
                 s.next()
             entry = self.names[key]
             K, thing_slot, shown = self.kinds[entry[1]], entry.slot, entry[0]
-        if each and s.peek().kind != "POS":
-            return self.keep_adjective(s, K, line)
         if s.peek().kind != "POS":
-            s.fail("After the thing comes the property it keeps, as in \"Keep Smaug's age as ...\".", hint=usage,
-                   teach="keep_form")
+            return self.keep_adjective(s, K, line, thing_slot=thing_slot)
         s.next()
         match = self.match_member(s, K.name)
         if not match:
@@ -8733,8 +8777,7 @@ class Compiler:
                     set_one(world, thing, env)
         return self.keeper_step(line, apply, changes)
 
-    def keep_adjective(self, s, K, line):
-        """Keep each <kind> <stored adjective> when <condition>."""
+    def keep_adjective(self, s, K, line, thing_slot=None):
         atok = s.next()
         adj = K.adjectives.get(atok.low) if atok.kind == "WORD" else None
         if adj is None:
@@ -8743,35 +8786,48 @@ class Compiler:
             s.fail(f'"{atok.text}" is worked out from "{adj.source}" already, so it can\'t be kept as well.', atok,
                    hint=f'Keep an adjective made with "can be": "{cap(article(K.word))} can be {atok.text}."',
                    teach="keep_form")
-        earlier = K.kept.get(("adjective", adj.name))
+        earlier = K.kept.get(("adjective", adj.name)) or (
+            self.kept_things.get((thing_slot, ("adjective", adj.name))) if thing_slot is not None else None
+        )
         if earlier is not None:
             s.fail(f'"{atok.text}" is already kept ({where(earlier)}).', atok, teach="kept")
         s.expect_word("when", hint=f'For example: "Keep each {K.word} {atok.text} when ...".', teach="keep_form")
         saved = self.scope
-        self.scope = self.subject_scope(K.name)
+        self.scope = self.subject_scope(K.name) if thing_slot is None else self.globals
         try:
             with self.fresh():
                 cond = self.condition(s)
                 self.end(s)
         finally:
             self.scope = saved
-        K.kept[("adjective", adj.name)] = line
+        if thing_slot is None:
+            K.kept[("adjective", adj.name)] = line
+        else:
+            self.kept_things[(thing_slot, ("adjective", adj.name))] = line
         self.has_keeps_or_settled = True
-        self.keep_and_settled_changes.append(("mark", K.name, adj.name, None))
+        self.keep_and_settled_changes.append(("mark", K.name, adj.name, thing_slot))
         adj.used = True
         cf, kind, mark, name = cond.fn, K.name, adj.mark, adj.name
         changes = []
 
         def apply(env):
-            for thing in list(env.world.things.get(kind, ())):
-                if thing.removed:
-                    continue
-                inner = Env(env)
-                inner.vars[kind] = thing
-                fits = bool(cf(inner))
-                if fits != (mark in thing.marks):
-                    (thing.marks.add if fits else thing.marks.discard)(mark)
-                    changes.append(f"{thing.name} being {name}")
+            if thing_slot is None:
+                for thing in list(env.world.things.get(kind, ())):
+                    if thing.removed:
+                        continue
+                    inner = Env(env)
+                    inner.vars[kind] = thing
+                    fits = bool(cf(inner))
+                    if fits != (mark in thing.marks):
+                        (thing.marks.add if fits else thing.marks.discard)(mark)
+                        changes.append(f"{thing.name} being {name}")
+            else:
+                thing = env.world.named.get(thing_slot)
+                if thing is not None and not thing.removed:
+                    fits = bool(cf(env))
+                    if fits != (mark in thing.marks):
+                        (thing.marks.add if fits else thing.marks.discard)(mark)
+                        changes.append(f"{thing.name} being {name}")
         return self.keeper_step(line, apply, changes)
 
     def keeper_step(self, line, apply, changes):
@@ -9589,7 +9645,9 @@ class Compiler:
                                 f"...\".", hint='For a thing with no name, write "There is a new ...".',
                       teach="thing_form")
         ntoks = []
-        while s.peek().kind == "WORD" and not s.at_word("whose"):
+        while s.peek().kind == "WORD" and not s.at_word("whose") and not (
+            web_syntax.uses_page(self) and s.at_words("dressed", "as")
+        ):
             ntoks.append(s.next())
         if not ntoks:
             s.fail('After "called" comes the thing\'s name.', teach="thing_form")
@@ -9787,7 +9845,11 @@ class Compiler:
                 comma, conj = s.eat_punct(","), s.eat_word("and")
                 if not (comma or conj):
                     s.fail('After a value comes "and whose ..." or the end of the sentence.', teach="thing_form")
+            elif s.eat_punct(","):
+                pass
             first = False
+            if web_syntax.parse_inline_dressed_as(self, s, K, values, syms):
+                continue
             s.expect_word("whose", teach="thing_form")
             match = self.match_words(s, K.fields)
             if not match:

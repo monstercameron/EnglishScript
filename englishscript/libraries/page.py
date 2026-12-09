@@ -62,30 +62,99 @@ import weakref
 from fractions import Fraction
 
 from ..lexer import EnglishError
+from . import _web_style as web_style
 
 SOURCE = '''
-A panel has a title (text, if any), a look (text, if any), and a panel (panel, if any).
+A panel has a title (text, if any), a look (text, if any), an anchor (text, if any), and a panel (panel, if any).
 A panel can be hidden.
+A panel can be pressed.
 
-A heading has a wording (text), a look (text, if any), and a panel (panel, if any).
-A heading starts with a wording of "".
+A header is a kind of panel.
+A navigation is a kind of panel.
+A sidebar is a kind of panel.
+An article is a kind of panel.
+A footer is a kind of panel.
+
+A dialog is a kind of panel.
+A dialog can be opened.
+A dialog can be dismissed.
+
+An expander is a kind of panel.
+An expander also has a summary (text).
+An expander starts with a summary of "".
+An expander can be opened.
+
+A heading has a wording (text), a level (number), a look (text, if any), an anchor (text, if any), and a panel (panel, if any).
+A heading starts with a wording of "" and a level of 1.
 A heading can be hidden.
+A heading's level is always divisible by 1.
+A heading's level is never less than 1.
+A heading's level is never more than 6.
+
+A paragraph has a wording (text), a look (text, if any), and a panel (panel, if any).
+A paragraph starts with a wording of "".
+A paragraph can be hidden.
+
+A quote has a wording (text), a look (text, if any), and a panel (panel, if any).
+A quote starts with a wording of "".
+A quote can be hidden.
+
+A prose has a wording (text), a look (text, if any), and a panel (panel, if any).
+A prose starts with a wording of "".
+A prose can be hidden.
+
+A badge has a wording (text), a look (text, if any), and a panel (panel, if any).
+A badge starts with a wording of "".
+A badge can be hidden.
+
+A divider has a look (text, if any) and a panel (panel, if any).
+A divider can be hidden.
 
 A note has a wording (text), a look (text, if any), and a panel (panel, if any).
 A note starts with a wording of "".
 A note can be hidden.
 A note can be quiet.
 
-A field has a wording (text), a hint (text, if any), a look (text, if any), and a panel (panel, if any).
-A field starts with a wording of "".
+A format is one of plain, password, email, search, numeric, date or url.
+
+A field has a wording (text), a hint (text, if any), a format (format), a look (text, if any), and a panel (panel, if any).
+A field starts with a wording of "" and a format of plain.
 A field can be entered.
 A field can be changed.
+A field can be disabled.
+A field can be invalid.
 A field can be hidden.
+
+An editor has a wording (text), a hint (text, if any), a line count (number), a look (text, if any), and a panel (panel, if any).
+An editor starts with a wording of "" and a line count of 4.
+An editor can be changed.
+An editor can be disabled.
+An editor can be invalid.
+An editor can be hidden.
 
 A button has a label (text), a look (text, if any), and a panel (panel, if any).
 A button can be pressed.
 A button can be chosen.
+A button can be disabled.
 A button can be hidden.
+
+A toggle has a label (text), a look (text, if any), and a panel (panel, if any).
+A toggle can be checked.
+A toggle can be disabled.
+A toggle can be changed.
+A toggle can be hidden.
+
+A checkbox has a label (text), a look (text, if any), and a panel (panel, if any).
+A checkbox can be checked.
+A checkbox can be disabled.
+A checkbox can be changed.
+A checkbox can be hidden.
+
+A slider has a label (text, if any), a level (number), a minimum (number), a maximum (number), a step (number), a look (text, if any), and a panel (panel, if any).
+A slider starts with a level of 0, a minimum of 0, a maximum of 100, and a step of 1.
+A slider can be disabled.
+A slider can be changed.
+A slider can be hidden.
 
 A card has a wording (text), a tag (text, if any), an order (number, if any), a look (text, if any), and a panel (panel, if any).
 A card can be ticked.
@@ -113,16 +182,20 @@ A picture has a source (text), a caption (text, if any), a look (text, if any), 
 A picture can be hidden.
 
 A link has a wording (text), a target (text), a look (text, if any), and a panel (panel, if any).
+A link can be outbound.
+A link can be chosen.
 A link can be hidden.
 
 A table has a title (text, if any), a look (text, if any), and a panel (panel, if any).
 A table can be hidden.
 A row has a table (table), some words (list of text), and a look (text, if any).
 A row can be leading.
+A row can be pressed.
 A row can be hidden.
 A cell has a wording (text), a row (row), and a look (text, if any).
 
 A menu has a hint (text, if any), a look (text, if any), and a panel (panel, if any).
+A menu can be disabled.
 A menu can be hidden.
 An option has a wording (text), a menu (menu), and a look (text, if any).
 An option can be picked.
@@ -136,6 +209,12 @@ A keyboard starts with a key of "" and a held of "".
 A keyboard can be pressed.
 A keyboard can be released.
 
+A router has a path (text).
+A router starts with a path of "/".
+A router can be changed.
+
+A theme is one of system, light or dark.
+
 To fill a canvas (canvas) from a left (number) by a top (number) with a width (number) over a height (number) as a shade (shade) is done by the library.
 To paint a canvas (canvas) at a column (number) by a down (number) with a shade (shade) is done by the library.
 To trace a canvas (canvas) from a start column (number) by a start row (number) to a finish column (number) at a finish row (number) with a shade (shade) is done by the library.
@@ -145,25 +224,78 @@ To draw the row a pixels (text) on a canvas (canvas) at a left (number) by a top
 To work out the pixel (number) of a canvas (canvas) at a column (number) by a down (number) is done by the library.
 
 To remember a line (text) under a key (text) is done by the library.
+To forget a key (text) is done by the library.
 To work out the memory (text, if any) of a key (text) is done by the library.
+
+To title the page a wording (text) is done by the library.
+To describe the page as a wording (text) is done by the library.
+To load fonts from a source (text) is done by the library.
+To go to a path (text) is done by the library.
+To go back is done by the library.
+To download a content (text) as a filename (text) is done by the library.
+To mount a source (text) into a target (panel) is done by the library.
+To clear the mount on a target (panel) is done by the library.
+To work out the current route (text) is done by the library.
+To work out the current theme (theme) is done by the library.
 '''
 
 NAME = "page"
 NUMERIC_CHOICES = {"shade"}
-KINDS = ("panel", "heading", "note", "field", "button", "card", "gauge",
-         "picture", "link", "table", "row", "cell", "menu", "option", "canvas", "code", "keyboard")
+LANDMARK_TAGS = {
+    "header": "header",
+    "navigation": "nav",
+    "sidebar": "aside",
+    "article": "article",
+    "footer": "footer",
+}
+KINDS = (
+    "panel", "header", "navigation", "sidebar", "article", "footer", "dialog", "expander",
+    "heading", "paragraph", "quote", "prose", "badge", "divider", "note", "field", "editor", "button",
+    "toggle", "checkbox", "slider", "card", "gauge", "picture", "link",
+    "table", "row", "cell", "menu", "option", "canvas", "code", "keyboard", "router",
+)
+VISUAL_KINDS = tuple(k for k in KINDS if k not in ("keyboard", "router"))
 INSIDE = {"row": "table", "cell": "row", "option": "menu"}
-HOLDERS = {"panel": "body", "table": "body", "row": None, "menu": None}
+HOLDERS = {
+    "panel": "body",
+    "header": None,
+    "navigation": None,
+    "sidebar": None,
+    "article": None,
+    "footer": None,
+    "dialog": None,
+    "expander": "body",
+    "table": "body",
+    "row": None,
+    "menu": None,
+}
 MOMENTARY = {
+    "panel": ("pressed",),
+    "header": ("pressed",),
+    "navigation": ("pressed",),
+    "sidebar": ("pressed",),
+    "article": ("pressed",),
+    "footer": ("pressed",),
+    "dialog": ("pressed", "dismissed"),
+    "expander": ("pressed",),
+    "row": ("pressed",),
     "button": ("pressed",),
     "field": ("entered", "changed"),
+    "editor": ("changed",),
+    "toggle": ("changed",),
+    "checkbox": ("changed",),
+    "slider": ("changed",),
     "card": ("dismissed", "reworded"),
     "keyboard": ("pressed", "released"),
+    "router": ("changed",),
 }
 MOUNT = "englishscript-page"
+_MOUNT_STACK = []
+_HEADLESS_DEPTH = 0
 PREFIX = "englishscript:"
-LEAVING = 260  # milliseconds an element is given to leave the page, in a browser
-ROOT = 0  # things are numbered from 1, so 0 can stand for the page itself
+LEAVING = 260
+ROOT = 0
+STYLE_ELEMENT_ID = "es-app-style"
 
 
 # --------------------------------------------------------------- a stand-in page
@@ -189,12 +321,36 @@ class Node:
         self.checked = False
         self.selected = False
         self.hidden = False
+        self.disabled = False
+        self.open = False
         self.className = ""
+        self.styles = {}
+        self.paper_doc = None
 
     def __setattr__(self, name, value):
-        if Node.LOG is not None and name in ("textContent", "value", "checked", "selected", "hidden"):
+        if Node.LOG is not None and name in ("textContent", "value", "checked", "selected", "hidden", "disabled", "open"):
             Node.LOG.append((self, name, value))
         object.__setattr__(self, name, value)
+
+    def set_style(self, prop, value):
+        if value is None or value == "":
+            self.styles.pop(prop, None)
+        else:
+            self.styles[prop] = str(value)
+
+    def focus(self):
+        if self.paper_doc is not None:
+            self.paper_doc.activeElement = self
+
+    def scrollIntoView(self, *args, **kwargs):
+        if self.paper_doc is not None:
+            self.paper_doc.scrolled_to = self
+
+    def showModal(self):
+        self.open = True
+
+    def close(self):
+        self.open = False
 
     def setAttribute(self, name, value):
         if Node.LOG is not None:
@@ -230,7 +386,6 @@ class Node:
         self.listeners.setdefault(name, []).append(handler)
 
     def fire(self, name, **details):
-        """What a person does to this element: every listener hears of it."""
         event = Happening(self, **details)
         for handler in list(self.listeners.get(name, ())):
             handler(event)
@@ -243,30 +398,53 @@ class Happening:
     def __init__(self, target, **details):
         self.target = target
         self.key = details.get("key", "")
+        self.ctrlKey = bool(details.get("ctrlKey", False))
+        self.metaKey = bool(details.get("metaKey", False))
+        self.altKey = bool(details.get("altKey", False))
+        self.shiftKey = bool(details.get("shiftKey", False))
 
     def preventDefault(self):
         pass
 
 
 class Paper:
-    """The stand-in for a browser's document, with a dict for its storage."""
-
     def __init__(self):
         self.root = Node("main")
+        self.root.paper_doc = self
         self.kept = {}
+        self.title = ""
+        self.description = ""
+        self.theme = "system"
+        self.css = ""
+        self.route = "/"
+        self.history = ["/"]
+        self.clipboard = ""
+        self.downloads = []
+        self.font_urls = []
+        self.activeElement = None
+        self.scrolled_to = None
+        self.scrolled_top = False
+        self.scrolled_anchor = None
 
     def createElement(self, tag):
-        return Node(tag)
+        node = Node(tag)
+        node.paper_doc = self
+        return node
 
 
 class Far(Node):
     paper = None
-    MEMBERS = ("className", "textContent", "value", "checked", "selected", "hidden")
+    MEMBERS = ("className", "textContent", "value", "checked", "selected", "hidden", "disabled", "open")
 
     def __setattr__(self, name, value):
         Node.__setattr__(self, name, value)
         if self.paper is not None and name in Far.MEMBERS:
             self.paper.note("set", self.id, name, value)
+
+    def set_style(self, prop, value):
+        Node.set_style(self, prop, value)
+        if self.paper is not None:
+            self.paper.note("style", self.id, prop, "" if value is None else str(value))
 
     def setAttribute(self, name, value):
         Node.setAttribute(self, name, value)
@@ -302,6 +480,14 @@ class Remote:
         self.root = Far("main")
         self.root.id = ROOT
         self.root.paper = self
+        self.title = ""
+        self.description = ""
+        self.theme = "system"
+        self.css = ""
+        self.route = "/"
+        self.history = ["/"]
+        self.clipboard = ""
+        self.downloads = []
 
     def createElement(self, tag):
         node = Far(tag)
@@ -331,6 +517,10 @@ class Remote:
         self.memory[key] = line
         self.note("keep", key, line)
 
+    def forget(self, key):
+        self.memory.pop(key, None)
+        self.note("forget", key)
+
     def holds(self, node):
         while node is not None and node is not self.root:
             node = node.parent
@@ -342,8 +532,6 @@ class Remote:
             self.send(json.dumps(patches, separators=(",", ":")))
 
 
-#: What the stand-in pages remember, by key, for as long as Python runs. A
-#: test (or a host) may put a dict of its own in ``STORE`` to see or seed it.
 STORE = {}
 def use_remote_canvas(world, callback):
     if not callable(callback):
@@ -365,8 +553,15 @@ def use_remote_page(world, send, memory=None):
 
 EVENTS = {
     "pressed": ("es-button", "click", None),
+    "panel_pressed": ("es-clickable", "click", None),
     "typed": ("es-field", "input", "value"),
     "entered": ("es-field", "keydown", "value"),
+    "edited": ("es-editor", "input", "value"),
+    "checked": ("es-toggle-input", "change", "checked"),
+    "box_checked": ("es-checkbox-input", "change", "checked"),
+    "slid": ("es-slider-input", "input", "value"),
+    "dialog_dismissed": ("es-dialog", "close", None),
+    "expander_toggled": ("es-expander", "toggle", "open"),
     "ticked": ("es-card-box", "change", "checked"),
     "starred": ("es-card-star", "click", None),
     "reworded": ("es-card-words", "blur", "textContent"),
@@ -381,6 +576,10 @@ def remote_event(world, text):
         raise RuntimeError("The remote page backend has not been selected for this world.")
     event = json.loads(text)
     kind = event.get("event")
+    if kind == "route":
+        navigate(world, str(event.get("value", "/")))
+        sync(world)
+        return
     if kind in ("keydown", "keyup", "keyblur"):
         serial = event.get("id")
         if kind == "keyblur":
@@ -401,7 +600,7 @@ def remote_event(world, text):
     if node is not None and css in node.className.split() and paper.holds(node):
         if member is not None:
             value = event.get("value", "")
-            object.__setattr__(node, member, bool(value) if member == "checked" else str(value))
+            object.__setattr__(node, member, bool(value) if member in ("checked", "open") else str(value))
         node.fire(name, key="Enter")
     sync(world)
 
@@ -412,18 +611,25 @@ def remote_event(world, text):
 class Backend:
     """Where the page is: a browser's document, or the stand-in."""
 
-    def __init__(self, remote_canvas=None, remote_page=None):
+    def __init__(self, remote_canvas=None, remote_page=None, mount_node=None, headless=False):
         self.browser = False
         self.remote_canvas = remote_canvas
         self.remote_page = remote_page
+        self.scoped = mount_node is not None
         self.proxies = []
+        self.listeners = []
         if self.remote_page is not None:
             self.document = remote_page
             self.root = self.document.root
             return
-        if self.remote_canvas is not None:
+        if self.remote_canvas is not None or headless:
             self.document = Paper()
-            self.root = self.document.root
+            if mount_node is not None and isinstance(mount_node, Node):
+                for child in list(mount_node.children):
+                    mount_node.removeChild(child)
+                self.root = mount_node
+            else:
+                self.root = self.document.root
             return
         try:
             import js  # noqa: PLC0415 - only there under Pyodide
@@ -432,12 +638,21 @@ class Backend:
             document.createElement  # a worker has "js" but no document
         except Exception:  # noqa: BLE001 - no browser: use the stand-in
             self.document = Paper()
-            self.root = self.document.root
+            if mount_node is not None and isinstance(mount_node, Node):
+                for child in list(mount_node.children):
+                    mount_node.removeChild(child)
+                self.root = mount_node
+            else:
+                self.root = self.document.root
             return
         self.browser = True
         self.js = js
         self.create_proxy = create_proxy
         self.document = document
+        if mount_node is not None:
+            mount_node.textContent = ""
+            self.root = mount_node
+            return
         root = document.getElementById(MOUNT)
         if root is None:
             root = document.createElement("main")
@@ -445,6 +660,25 @@ class Backend:
             document.body.appendChild(root)
         root.textContent = ""  # a page run again starts from nothing
         self.root = root
+
+    def teardown(self):
+        for target, name, handler in self.listeners:
+            try:
+                if self.browser:
+                    target.removeEventListener(name, handler)
+                elif hasattr(target, "listeners"):
+                    bucket = target.listeners.get(name)
+                    if bucket and handler in bucket:
+                        bucket.remove(handler)
+            except Exception:
+                pass
+        self.listeners.clear()
+        for proxy in self.proxies:
+            try:
+                proxy.destroy()
+            except Exception:
+                pass
+        self.proxies.clear()
 
     def discard(self, parent, node):
         """Take an element off the page. In a browser it is marked as leaving
@@ -514,8 +748,10 @@ class Backend:
         if self.browser:
             proxy = self.create_proxy(handler)
             self.proxies.append(proxy)
+            self.listeners.append((node, name, proxy))
             node.addEventListener(name, proxy)
         else:
+            self.listeners.append((node, name, handler))
             node.addEventListener(name, handler)
 
     def keep(self, key, line):
@@ -538,24 +774,270 @@ class Backend:
             return STORE.get(key)
         try:
             line = self.js.localStorage.getItem(PREFIX + key)
-        except Exception:  # noqa: BLE001 - storage switched off: nothing is remembered
+        except Exception:
             return None
         return None if line is None else str(line)
 
+    def forget(self, key):
+        if self.remote_page is not None:
+            self.remote_page.forget(key)
+            return
+        if not self.browser:
+            STORE.pop(key, None)
+            return
+        try:
+            self.js.localStorage.removeItem(PREFIX + key)
+        except Exception:
+            pass
+
+    def set_title(self, title):
+        if self.scoped:
+            return
+        if self.remote_page is not None:
+            self.remote_page.title = title
+            self.remote_page.note("title", title)
+            return
+        if self.browser:
+            self.document.title = title
+        else:
+            self.document.title = title
+
+    def set_description(self, desc):
+        if self.scoped:
+            return
+        if self.remote_page is not None:
+            self.remote_page.description = desc
+            self.remote_page.note("desc", desc)
+            return
+        if self.browser:
+            meta = self.document.querySelector('meta[name="description"]')
+            if meta is None:
+                meta = self.document.createElement("meta")
+                meta.setAttribute("name", "description")
+                self.document.head.appendChild(meta)
+            meta.setAttribute("content", desc)
+        else:
+            self.document.description = desc
+
+    def set_theme(self, mode):
+        if self.scoped:
+            return
+        if self.remote_page is not None:
+            self.remote_page.theme = mode
+            self.remote_page.note("theme", mode)
+            return
+        if self.browser:
+            root_el = self.document.documentElement
+            if mode == "system":
+                root_el.removeAttribute("data-theme")
+            else:
+                root_el.setAttribute("data-theme", mode)
+        else:
+            self.document.theme = mode
+
+    def set_css(self, css):
+        if self.scoped:
+            return
+        if self.remote_page is not None:
+            self.remote_page.css = css
+            self.remote_page.note("css", css)
+            return
+        if self.browser:
+            tag = self.document.getElementById(STYLE_ELEMENT_ID)
+            if tag is None:
+                tag = self.document.createElement("style")
+                tag.setAttribute("id", STYLE_ELEMENT_ID)
+                self.document.head.appendChild(tag)
+            tag.textContent = css
+        else:
+            self.document.css = css
+
+    def set_route(self, path):
+        if self.scoped:
+            return
+        if self.remote_page is not None:
+            self.remote_page.route = path
+            self.remote_page.history.append(path)
+            self.remote_page.note("route", path)
+            return
+        if self.browser:
+            wanted = "#" + path
+            if str(self.js.window.location.hash) != wanted:
+                self.js.window.location.hash = wanted
+        else:
+            self.document.route = path
+            if not self.document.history or self.document.history[-1] != path:
+                self.document.history.append(path)
+
+    def read_browser_route(self):
+        if self.browser:
+            raw = str(self.js.window.location.hash or "")
+            if raw.startswith("#"):
+                raw = raw[1:]
+            return _normalize_route(raw) if raw else "/"
+        return getattr(self.document, "route", "/")
+
+    def set_node_style(self, node, prop, value):
+        if prop not in web_style.ALLOWED_INLINE_PROPS:
+            return
+        if self.browser:
+            if value is None or value == "":
+                node.style.removeProperty(prop)
+            else:
+                node.style.setProperty(prop, str(value))
+        else:
+            node.set_style(prop, value)
+
+    def focus_node(self, node):
+        if self.remote_page is not None:
+            self.remote_page.note("focus", node.id)
+            return
+        try:
+            node.focus()
+        except Exception:
+            pass
+
+    def add_font_url(self, url):
+        if self.scoped:
+            return
+        safe = web_style.validate_font_url(url)
+        if not safe:
+            return
+        if self.remote_page is not None:
+            return
+        if self.browser:
+            existing = self.document.querySelectorAll('link[rel="stylesheet"]')
+            for i in range(int(getattr(existing, "length", 0))):
+                if str(existing.item(i).getAttribute("href") or "") == safe:
+                    return
+            link = self.document.createElement("link")
+            link.setAttribute("rel", "stylesheet")
+            link.setAttribute("href", safe)
+            self.document.head.appendChild(link)
+        else:
+            if safe not in self.document.font_urls:
+                self.document.font_urls.append(safe)
+
+    def scroll_top(self):
+        if self.remote_page is not None:
+            return
+        if self.browser:
+            try:
+                self.js.window.scrollTo(0, 0)
+            except Exception:
+                pass
+        else:
+            self.document.scrolled_top = True
+
+    def scroll_anchor(self, anchor_id):
+        slug = web_style.slugify(anchor_id)
+        if self.remote_page is not None:
+            return
+        if self.browser:
+            try:
+                target = self.document.getElementById(slug)
+                if target is not None:
+                    target.scrollIntoView({"behavior": "smooth", "block": "start"})
+            except Exception:
+                pass
+        else:
+            self.document.scrolled_anchor = slug
+
+    def scroll_node(self, node):
+        if self.remote_page is not None:
+            self.remote_page.note("scroll", node.id)
+            return
+        try:
+            if self.browser:
+                node.scrollIntoView({"behavior": "smooth", "block": "nearest"})
+            else:
+                node.scrollIntoView()
+        except Exception:
+            pass
+
+    def copy_text(self, text):
+        if self.remote_page is not None:
+            self.remote_page.clipboard = text
+            self.remote_page.note("copy", text)
+            return
+        if self.browser:
+            try:
+                self.js.navigator.clipboard.writeText(text)
+            except Exception:
+                pass
+        else:
+            self.document.clipboard = text
+
+    def download_file(self, content, filename):
+        if self.remote_page is not None:
+            self.remote_page.downloads.append((filename, content))
+            self.remote_page.note("download", filename, content)
+            return
+        if self.browser:
+            try:
+                blob = self.js.Blob.new([content], {"type": "text/plain;charset=utf-8"})
+                url = self.js.URL.createObjectURL(blob)
+                anchor = self.document.createElement("a")
+                anchor.setAttribute("href", url)
+                anchor.setAttribute("download", filename)
+                self.document.body.appendChild(anchor)
+                anchor.click()
+                anchor.remove()
+                self.js.URL.revokeObjectURL(url)
+            except Exception:
+                pass
+        else:
+            self.document.downloads.append((filename, content))
+
+    def sync_dialog(self, node, opened):
+        if self.remote_page is not None:
+            node.open = opened
+            self.remote_page.note("dialog", node.id, bool(opened))
+            return
+        if self.browser:
+            is_open = bool(getattr(node, "open", False))
+            if opened and not is_open:
+                try:
+                    node.showModal()
+                except Exception:
+                    node.setAttribute("open", "")
+            elif not opened and is_open:
+                try:
+                    node.close()
+                except Exception:
+                    node.removeAttribute("open")
+        else:
+            if opened:
+                node.showModal()
+            else:
+                node.close()
+
+
+def _normalize_route(path):
+    text = str(path).strip()
+    if text.startswith("#"):
+        text = text[1:]
+    if not text:
+        return "/"
+    if not text.startswith("/"):
+        text = "/" + text
+    return text
+
+
+_CTRL_RE = re.compile(r"[\x00-\x20]+")
+_SAFE_DATA_IMG_RE = re.compile(r"^data:image/(?:png|jpeg|jpg|gif|webp|avif);", re.IGNORECASE)
+
 
 def _safe(address, pictures=False):
-    """An address a page may use, or "" for one it may not. A page written by a
-    program must not be able to run a script because a text said so: only the
-    web, the post, and places on this site are allowed (and, for a picture,
-    an image carried in the address itself)."""
     address = str(address).strip()
-    head = address.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+    cleaned = _CTRL_RE.sub("", address)
+    head = cleaned.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
     if ":" not in head:
-        return address  # no scheme: somewhere on this site, or on this page
+        return address
     scheme = head.split(":", 1)[0].lower()
     if scheme in ("http", "https") or (scheme == "mailto" and not pictures):
         return address
-    if pictures and address.lower().startswith("data:image/") and not address.lower().startswith("data:image/svg"):
+    if pictures and _SAFE_DATA_IMG_RE.match(cleaned):
         return address
     return ""
 
@@ -563,18 +1045,22 @@ def _safe(address, pictures=False):
 def _state(world):
     state = world.libraries[NAME]
     if "backend" not in state:
-        state["backend"] = Backend(state.get("remote_canvas"), state.get("remote_page"))
-        state["bound"] = {}  # a thing's serial -> its Binding
-        state["order"] = {}  # ROOT or a panel's serial -> the bindings inside it, in order
-        state["choices"] = set()  # ROOT or a panel's serial: where some button has been chosen
-        state["lists"] = {}  # ROOT or a panel's serial -> is it marked as a list?
+        mount = state.get("mount_node") if state.get("mount_node") is not None else (_MOUNT_STACK[-1] if _MOUNT_STACK else None)
+        headless = bool(state.get("headless") or _HEADLESS_DEPTH > 0)
+        state["backend"] = Backend(state.get("remote_canvas"), state.get("remote_page"), mount, headless=headless)
+        state["bound"] = {}
+        state["order"] = {}
+        state["choices"] = set()
+        state["lists"] = {}
         state["live"] = False
         state["problems"] = []
         state["canvases"] = {}
+        state["shown_meta"] = {}
+        state.setdefault("palettes", {})
+        state.setdefault("fonts", {})
+        state.setdefault("looks", {})
+        state.setdefault("watched_press", set())
     return state
-
-
-# ---------------------------------------------------------------------- bindings
 
 
 def _kind(world, thing):
@@ -582,9 +1068,7 @@ def _kind(world, thing):
 
 
 def _look_class(value):
-    if not value or not value.strip():
-        return ""
-    return "look-" + "-".join(value.strip().lower().split())
+    return web_style.look_class(value)
 
 
 class Binding:
@@ -621,6 +1105,20 @@ def _flag(node, name):
     return write
 
 
+def _watches_pressed(world, thing, kind):
+    if kind == "button":
+        return True
+    anc = set(world.ancestors(thing.kind))
+    for reaction in getattr(world, "reactions", ()):
+        for target_kind, target_thing, adj, negated in getattr(reaction, "triggers", ()):
+            if adj == "pressed" and not negated:
+                if target_thing is thing:
+                    return True
+                if target_thing is None and target_kind in anc:
+                    return True
+    return False
+
+
 def _make(world, state, thing):
     backend = state["backend"]
     new = backend.document.createElement
@@ -641,8 +1139,68 @@ def _make(world, state, thing):
             "title": element("h2", "es-panel-title", node),
             "body": element("div", "es-panel-body", node),
         })
+        if _watches_pressed(world, thing, kind):
+            backend.listen(node, "click", lambda event: _act(world, lambda: thing.marks.add("pressed")))
+    elif kind in LANDMARK_TAGS:
+        node = element(LANDMARK_TAGS[kind], f"es-{kind}")
+        binding = Binding(thing, node, {})
+        if _watches_pressed(world, thing, kind):
+            backend.listen(node, "click", lambda event: _act(world, lambda: thing.marks.add("pressed")))
+    elif kind == "dialog":
+        node = element("dialog", "es-dialog")
+        binding = Binding(thing, node, {})
+
+        def on_close(event):
+            if "opened" in thing.marks:
+                def change():
+                    thing.marks.discard("opened")
+                    thing.marks.add("dismissed")
+                _act(world, change)
+
+        backend.listen(node, "close", on_close)
+        if backend.browser:
+            def on_backdrop(event):
+                if event.target == node:
+                    rect = node.getBoundingClientRect()
+                    cx, cy = float(event.clientX), float(event.clientY)
+                    if cx < float(rect.left) or cx > float(rect.right) or cy < float(rect.top) or cy > float(rect.bottom):
+                        try:
+                            node.close()
+                        except Exception:
+                            pass
+            backend.listen(node, "click", on_backdrop)
+    elif kind == "expander":
+        node = element("details", "es-expander")
+        summary = element("summary", "es-expander-summary", node)
+        body = element("div", "es-expander-body", node)
+        binding = Binding(thing, node, {"summary": summary, "body": body})
+
+        def on_toggle(event):
+            opened = bool(getattr(node, "open", False))
+            if opened != ("opened" in thing.marks):
+                def change():
+                    if opened:
+                        thing.marks.add("opened")
+                    else:
+                        thing.marks.discard("opened")
+                _act(world, change)
+
+        backend.listen(node, "toggle", on_toggle)
     elif kind == "heading":
-        binding = Binding(thing, element("h1", "es-heading"), {})
+        lvl = _as_whole(thing.fields.get("level") or 1) or 1
+        lvl = max(1, min(6, lvl))
+        binding = Binding(thing, element(f"h{lvl}", "es-heading"), {})
+        binding.shown["level"] = lvl
+    elif kind == "paragraph":
+        binding = Binding(thing, element("p", "es-paragraph"), {})
+    elif kind == "quote":
+        binding = Binding(thing, element("blockquote", "es-quote"), {})
+    elif kind == "prose":
+        binding = Binding(thing, element("div", "es-prose"), {})
+    elif kind == "badge":
+        binding = Binding(thing, element("span", "es-badge"), {})
+    elif kind == "divider":
+        binding = Binding(thing, element("hr", "es-divider"), {})
     elif kind == "note":
         binding = Binding(thing, element("p", "es-note"), {})
     elif kind == "field":
@@ -670,11 +1228,84 @@ def _make(world, state, thing):
 
         backend.listen(node, "input", typed)
         backend.listen(node, "keydown", keyed)
+    elif kind == "editor":
+        node = element("textarea", "es-editor")
+        binding = Binding(thing, node, {})
+
+        def edited(event):
+            words = str(node.value)
+
+            def change():
+                thing.fields["wording"] = words
+                thing.marks.add("changed")
+            _act(world, change)
+
+        backend.listen(node, "input", edited)
     elif kind == "button":
         node = element("button", "es-button")
         node.setAttribute("type", "button")
         binding = Binding(thing, node, {})
         backend.listen(node, "click", lambda event: _act(world, lambda: thing.marks.add("pressed")))
+    elif kind == "toggle":
+        node = element("label", "es-toggle")
+        box = element("input", "es-toggle-input", node)
+        box.setAttribute("type", "checkbox")
+        box.setAttribute("role", "switch")
+        text = element("span", "es-toggle-label", node)
+        binding = Binding(thing, node, {"box": box, "label": text})
+
+        def toggled(event):
+            val = bool(box.checked)
+
+            def change():
+                if val:
+                    thing.marks.add("checked")
+                else:
+                    thing.marks.discard("checked")
+                thing.marks.add("changed")
+            _act(world, change)
+
+        backend.listen(box, "change", toggled)
+    elif kind == "checkbox":
+        node = element("label", "es-checkbox")
+        box = element("input", "es-checkbox-input", node)
+        box.setAttribute("type", "checkbox")
+        text = element("span", "es-checkbox-label", node)
+        binding = Binding(thing, node, {"box": box, "label": text})
+
+        def checked(event):
+            val = bool(box.checked)
+
+            def change():
+                if val:
+                    thing.marks.add("checked")
+                else:
+                    thing.marks.discard("checked")
+                thing.marks.add("changed")
+            _act(world, change)
+
+        backend.listen(box, "change", checked)
+    elif kind == "slider":
+        node = element("label", "es-slider")
+        head = element("span", "es-slider-head", node)
+        label_span = element("span", "es-slider-label", head)
+        val_span = element("span", "es-slider-value", head)
+        inp = element("input", "es-slider-input", node)
+        inp.setAttribute("type", "range")
+        binding = Binding(thing, node, {"head": head, "label": label_span, "value": val_span, "input": inp})
+
+        def slid(event):
+            try:
+                num = Fraction(str(inp.value))
+            except Exception:
+                return
+
+            def change():
+                thing.fields["level"] = num
+                thing.marks.add("changed")
+            _act(world, change)
+
+        backend.listen(inp, "input", slid)
     elif kind == "card":
         node = element("div", "es-card")
         node.setAttribute("role", "listitem")
@@ -706,7 +1337,7 @@ def _make(world, state, thing):
                 _act(world, lambda: thing.marks.add("starred"))
 
         def edited(event):
-            text = " ".join(str(words.textContent).split())  # one line, with no loose spaces
+            text = " ".join(str(words.textContent).split())
             if text == thing.fields["wording"]:
                 if str(words.textContent) != text:
                     words.textContent = text
@@ -719,10 +1350,10 @@ def _make(world, state, thing):
 
         def keyed(event):
             key = str(event.key)
-            if key == "Enter":  # the words are one line: Enter finishes the edit
+            if key == "Enter":
                 event.preventDefault()
                 words.blur()
-            elif key == "Escape":  # and Escape gives it up
+            elif key == "Escape":
                 words.textContent = thing.fields["wording"]
                 words.blur()
 
@@ -752,7 +1383,10 @@ def _make(world, state, thing):
             "body": element("tbody", "es-table-body", node),
         })
     elif kind == "row":
-        binding = Binding(thing, element("tr", "es-row"), {})
+        node = element("tr", "es-row")
+        binding = Binding(thing, node, {})
+        if _watches_pressed(world, thing, kind):
+            backend.listen(node, "click", lambda event: _act(world, lambda: thing.marks.add("pressed")))
     elif kind == "cell":
         binding = Binding(thing, element("td", "es-cell"), {})
     elif kind == "code":
@@ -761,7 +1395,6 @@ def _make(world, state, thing):
         binding = Binding(thing, node, {"body": element("code", "es-code-body", node)})
     elif kind == "menu":
         node = element("select", "es-menu")
-        # Until something is picked, the menu shows its hint, which cannot itself be picked.
         blank = element("option", "es-menu-hint", node)
         blank.setAttribute("value", "")
         blank.setAttribute("disabled", "")
@@ -792,52 +1425,174 @@ def _make(world, state, thing):
 
 
 def _plain(number):
-    """A number as a person says it: 3, not 3/1."""
     number = Fraction(number)
     return str(number.numerator) if number.denominator == 1 else f"{float(number):g}"
 
 
 def _share(thing):
-    """How full a gauge is, from 0 to 100."""
     level, limit = Fraction(thing.fields["level"]), Fraction(thing.fields["limit"])
     if limit <= 0:
         return 0
     return int(max(Fraction(0), min(Fraction(100), level / limit * 100)))
 
 
-def _show(binding, backend, state):
+def _sync_inline_styles(binding, backend):
+    thing, node, parts = binding.thing, binding.node, binding.parts
+    style_items = thing.fields.get("\0style") or ()
+    arrange_items = thing.fields.get("\0arrange") or ()
+    outer_map = {}
+    inner_map = {}
+    body = parts.get("body")
+    for prop, val in tuple(style_items) + tuple(arrange_items):
+        if body is not None and prop in web_style.LAYOUT_PROPS:
+            inner_map[prop] = val
+        else:
+            outer_map[prop] = val
+    prev_outer = binding.shown.get("\0outer_style", {})
+    if outer_map != prev_outer:
+        for prop in set(prev_outer) - set(outer_map):
+            backend.set_node_style(node, prop, "")
+        for prop, val in outer_map.items():
+            if prev_outer.get(prop) != val:
+                backend.set_node_style(node, prop, val)
+        binding.shown["\0outer_style"] = outer_map
+    if body is not None:
+        prev_inner = binding.shown.get("\0inner_style", {})
+        if inner_map != prev_inner:
+            for prop in set(prev_inner) - set(inner_map):
+                backend.set_node_style(body, prop, "")
+            for prop, val in inner_map.items():
+                if prev_inner.get(prop) != val:
+                    backend.set_node_style(body, prop, val)
+            binding.shown["\0inner_style"] = inner_map
+
+
+def _show(world, binding, backend, state):
     thing, node, parts = binding.thing, binding.node, binding.parts
     fields, marks, kind = thing.fields, thing.marks, binding.kind
     look = _look_class(fields.get("look"))
-    css = f"es-{kind} {look}" if look else f"es-{kind}"
+    layers = [web_style.layer_class(name) for name in (fields.get("\0layers") or ()) if name]
+    clickable = kind in ("panel", "header", "navigation", "sidebar", "article", "footer", "row") and _watches_pressed(world, thing, kind)
+    classes = [f"es-{kind}"]
+    if look:
+        classes.append(look)
+    classes.extend(layers)
+    if clickable:
+        classes.append("es-clickable")
+    css = " ".join(classes)
     binding.tell("className", css, lambda value: setattr(node, "className", value))
+    if clickable:
+        binding.tell("clickable_role", True, lambda _: (
+            node.setAttribute("role", "button"),
+            node.setAttribute("tabindex", "0"),
+        ))
+    kind_looks = world.globals.vars.get("\0page:kind_looks") or ()
+    if kind_looks:
+        chain = " ".join(web_style.slugify(k) for k in world.ancestors(thing.kind))
+        binding.tell("kind_chain", chain, lambda value: node.setAttribute("data-kind-chain", value))
     binding.tell("hidden", "hidden" in marks, lambda value: setattr(node, "hidden", value))
+    if "anchor" in fields:
+        anchor = fields.get("anchor")
+        slug = web_style.slugify(anchor) if anchor else ""
+        if slug or binding.shown.get("anchor"):
+            binding.tell("anchor", slug, lambda value: (
+                node.setAttribute("id", value) if value else node.removeAttribute("id")))
+    _sync_inline_styles(binding, backend)
     if kind == "panel":
         title = fields.get("title")
         binding.tell("title", title or "", _text(parts["title"]))
         binding.tell("titled", title is None, lambda value: setattr(parts["title"], "hidden", value))
-    elif kind in ("heading", "note"):
+    elif kind in LANDMARK_TAGS:
+        title = fields.get("title")
+        if title is not None:
+            binding.tell("aria_label", title, lambda value: node.setAttribute("aria-label", value))
+    elif kind == "dialog":
+        title = fields.get("title")
+        if title is not None:
+            binding.tell("aria_label", title, lambda value: node.setAttribute("aria-label", value))
+        opened = "opened" in marks
+        binding.tell("opened", opened, lambda value: backend.sync_dialog(node, value))
+    elif kind == "expander":
+        binding.tell("summary", fields.get("summary") or "", _text(parts["summary"]))
+        opened = "opened" in marks
+        binding.tell("opened", opened, lambda value: setattr(node, "open", value))
+    elif kind in ("heading", "paragraph", "quote", "badge", "note"):
         binding.tell("wording", fields["wording"], _text(node))
         if kind == "note":
             binding.tell("quiet", "quiet" in marks, lambda value: (
                 node.removeAttribute("role") if value else node.setAttribute("role", "status")))
+    elif kind == "prose":
+        binding.tell("wording", fields["wording"], lambda value: _render_prose(backend, node, value))
+    elif kind == "divider":
+        pass
     elif kind == "field":
         wording = fields["wording"]
-        if str(node.value) != wording:  # never write back what was just typed: it moves the caret
+        if str(node.value) != wording:
+            node.value = wording
+        fmt_choice = fields.get("format") or "plain"
+        html_type = "text" if fmt_choice == "plain" else ("number" if fmt_choice == "numeric" else str(fmt_choice))
+        if html_type != "text" or binding.shown.get("type") not in (None, "text"):
+            binding.tell("type", html_type, lambda value: node.setAttribute("type", value))
+        binding.tell("hint", fields.get("hint") or "", lambda value: (
+            node.setAttribute("placeholder", value),
+            node.setAttribute("aria-label", value) if value else node.removeAttribute("aria-label")))
+        disabled = "disabled" in marks
+        if disabled or binding.shown.get("disabled"):
+            binding.tell("disabled", disabled, lambda value: setattr(node, "disabled", value))
+        invalid = "invalid" in marks
+        if invalid or binding.shown.get("invalid"):
+            binding.tell("invalid", invalid, lambda value: (
+                node.setAttribute("aria-invalid", "true") if value else node.removeAttribute("aria-invalid")))
+    elif kind == "editor":
+        wording = fields["wording"]
+        if str(node.value) != wording:
             node.value = wording
         binding.tell("hint", fields.get("hint") or "", lambda value: (
             node.setAttribute("placeholder", value),
-            # A hint disappears when something is typed. The name stays.
             node.setAttribute("aria-label", value) if value else node.removeAttribute("aria-label")))
+        rows = max(1, _as_whole(fields.get("line count") or 4) or 4)
+        binding.tell("rows", rows, lambda value: node.setAttribute("rows", value))
+        disabled = "disabled" in marks
+        if disabled or binding.shown.get("disabled"):
+            binding.tell("disabled", disabled, lambda value: setattr(node, "disabled", value))
+        invalid = "invalid" in marks
+        if invalid or binding.shown.get("invalid"):
+            binding.tell("invalid", invalid, lambda value: (
+                node.setAttribute("aria-invalid", "true") if value else node.removeAttribute("aria-invalid")))
     elif kind == "button":
         binding.tell("label", fields["label"], _text(node))
-        # Only a button that is one of a set of choices is a switch. An ordinary
-        # button says nothing about being pressed, or it would be read out as one.
         if binding.choice:
             binding.tell("chosen", "chosen" in marks, _flag(node, "aria-pressed"))
+        disabled = "disabled" in marks
+        if disabled or binding.shown.get("disabled"):
+            binding.tell("disabled", disabled, lambda value: setattr(node, "disabled", value))
+    elif kind in ("toggle", "checkbox"):
+        binding.tell("label", fields["label"], _text(parts["label"]))
+        checked = "checked" in marks
+        if bool(parts["box"].checked) != checked:
+            parts["box"].checked = checked
+        binding.tell("checked", checked, _flag(node, "data-checked"))
+        disabled = "disabled" in marks
+        if disabled or binding.shown.get("disabled"):
+            binding.tell("disabled", disabled, lambda value: (
+                setattr(parts["box"], "disabled", value),
+                node.setAttribute("aria-disabled", "true") if value else node.removeAttribute("aria-disabled")))
+    elif kind == "slider":
+        label = fields.get("label") or ""
+        binding.tell("label", label, _text(parts["label"]))
+        binding.tell("min", _plain(fields["minimum"]), lambda value: parts["input"].setAttribute("min", value))
+        binding.tell("max", _plain(fields["maximum"]), lambda value: parts["input"].setAttribute("max", value))
+        binding.tell("step", _plain(fields["step"]), lambda value: parts["input"].setAttribute("step", value))
+        level_str = _plain(fields["level"])
+        if str(parts["input"].value) != level_str:
+            parts["input"].value = level_str
+        binding.tell("level_text", level_str, _text(parts["value"]))
+        disabled = "disabled" in marks
+        if disabled or binding.shown.get("disabled"):
+            binding.tell("disabled", disabled, lambda value: setattr(parts["input"], "disabled", value))
     elif kind == "card":
         wording = fields["wording"]
-        if str(parts["words"].textContent) != wording:  # as with a field: leave what was just typed
+        if str(parts["words"].textContent) != wording:
             parts["words"].textContent = wording
         binding.tell("named", wording, lambda value: (
             parts["box"].setAttribute("aria-label", f"Done: {value}"),
@@ -864,8 +1619,24 @@ def _show(binding, backend, state):
         binding.tell("caption", fields.get("caption") or "", lambda value: node.setAttribute("alt", value))
     elif kind == "link":
         binding.tell("wording", fields["wording"], _text(node))
-        binding.tell("target", _safe(fields["target"]), lambda value: (
+        raw_target = fields["target"]
+        safe_target = _safe(raw_target)
+        binding.tell("target", safe_target, lambda value: (
             node.setAttribute("href", value) if value else node.removeAttribute("href")))
+        outbound = "outbound" in marks
+        if outbound or binding.shown.get("outbound"):
+            binding.tell("outbound", outbound, lambda value: (
+                (node.setAttribute("target", "_blank"), node.setAttribute("rel", "noopener noreferrer"))
+                if value else (node.removeAttribute("target"), node.removeAttribute("rel"))))
+        current_route = world.globals.vars.get("\0page:route")
+        is_current = "chosen" in marks or (
+            current_route is not None
+            and safe_target.startswith("#/")
+            and _normalize_route(safe_target) == current_route
+        )
+        if is_current or binding.shown.get("current"):
+            binding.tell("current", is_current, lambda value: (
+                node.setAttribute("aria-current", "page") if value else node.removeAttribute("aria-current")))
     elif kind == "table":
         title = fields.get("title")
         binding.tell("title", title or "", _text(parts["title"]))
@@ -901,6 +1672,9 @@ def _show(binding, backend, state):
         binding.tell("hint", hint, lambda value: (
             setattr(parts["blank"], "textContent", value),
             node.setAttribute("aria-label", value) if value else node.removeAttribute("aria-label")))
+        disabled = "disabled" in marks
+        if disabled or binding.shown.get("disabled"):
+            binding.tell("disabled", disabled, lambda value: setattr(node, "disabled", value))
     elif kind == "code":
         binding.tell("caption", fields.get("caption") or "", lambda value: (
             node.setAttribute("aria-label", value) if value else node.removeAttribute("aria-label")))
@@ -919,6 +1693,221 @@ def _show(binding, backend, state):
             node.setAttribute("aria-valuenow", value)))
         binding.tell("spoken", (fields["level"], fields["limit"]), lambda value: node.setAttribute(
             "aria-valuetext", f"{_plain(value[0])} of {_plain(value[1])}"))
+
+
+_INLINE_PROSE_RE = re.compile(
+    r"`([^`]+)`|\*\*([^*]+)\*\*|\*([^*]+)\*|\[([^\]]+)\]\(([^)]+)\)"
+)
+
+
+_DOC_LINK_ROUTES = {
+    "SYNTAX.md": "#/reference",
+    "docs/SYNTAX.md": "#/reference",
+    "VULKAN.md": "#/vulkan",
+    "docs/VULKAN.md": "#/vulkan",
+    "PAGE.md": "#/page",
+    "docs/PAGE.md": "#/page",
+    "WEB.md": "#/web",
+    "docs/WEB.md": "#/web",
+    "CONCERNS.md": "#/concerns",
+    "docs/CONCERNS.md": "#/concerns",
+    "EDITORS.md": "#/editors",
+    "docs/EDITORS.md": "#/editors",
+    "OPPOSITION.md": "#/opposition",
+    "docs/OPPOSITION.md": "#/opposition",
+    "PROOFS.md": "#/proofs",
+    "docs/PROOFS.md": "#/proofs",
+}
+
+
+def _rewrite_prose_href(raw):
+    clean = str(raw).strip()
+    if clean in _DOC_LINK_ROUTES:
+        return _DOC_LINK_ROUTES[clean]
+    return _safe(clean)
+
+
+def _split_md_table_row(line):
+    row = line.strip()
+    if row.startswith("|"):
+        row = row[1:]
+    if row.endswith("|") and not row.endswith("\\|"):
+        row = row[:-1]
+    cells, cell, coded, i = [], "", False, 0
+    while i < len(row):
+        ch = row[i]
+        if ch == "\\" and row[i + 1:i + 2] == "|":
+            cell += "|"
+            i += 2
+            continue
+        if ch == "`":
+            coded = not coded
+        if ch == "|" and not coded:
+            cells.append(cell.strip())
+            cell = ""
+        else:
+            cell += ch
+        i += 1
+    cells.append(cell.strip())
+    return cells
+
+
+def _append_inline_prose(backend, parent, text):
+    new = backend.document.createElement
+    pos = 0
+    for m in _INLINE_PROSE_RE.finditer(text):
+        if m.start() > pos:
+            span = new("span")
+            span.textContent = text[pos:m.start()]
+            parent.appendChild(span)
+        code_t, bold_t, italic_t, link_label, link_url = m.groups()
+        if code_t is not None:
+            el = new("code")
+            el.textContent = code_t
+            parent.appendChild(el)
+        elif bold_t is not None:
+            el = new("strong")
+            el.textContent = bold_t
+            parent.appendChild(el)
+        elif italic_t is not None:
+            el = new("em")
+            el.textContent = italic_t
+            parent.appendChild(el)
+        elif link_label is not None:
+            el = new("a")
+            el.className = "es-link"
+            el.textContent = link_label
+            safe_href = _rewrite_prose_href(link_url)
+            if safe_href:
+                el.setAttribute("href", safe_href)
+                if safe_href.lower().startswith(("http://", "https://")):
+                    el.setAttribute("target", "_blank")
+                    el.setAttribute("rel", "noopener noreferrer")
+            parent.appendChild(el)
+        pos = m.end()
+    if pos < len(text):
+        if pos == 0:
+            parent.textContent = text
+        else:
+            span = new("span")
+            span.textContent = text[pos:]
+            parent.appendChild(span)
+
+
+def _render_prose(backend, container, text):
+    if backend.browser:
+        container.textContent = ""
+    else:
+        for child in list(container.children):
+            container.removeChild(child)
+    new = backend.document.createElement
+    lines = str(text).replace("\r\n", "\n").split("\n")
+    i, n = 0, len(lines)
+    while i < n:
+        line = lines[i]
+        stripped = line.strip()
+        if not stripped:
+            i += 1
+            continue
+        if stripped.startswith("```"):
+            body = []
+            i += 1
+            while i < n and not lines[i].strip().startswith("```"):
+                body.append(lines[i])
+                i += 1
+            i += 1
+            pre = new("pre")
+            pre.className = "es-code"
+            code = new("code")
+            code.className = "es-code-body"
+            code.textContent = "\n".join(body)
+            pre.appendChild(code)
+            container.appendChild(pre)
+            continue
+        if stripped == "---":
+            fl = new("p")
+            fl.className = "es-fleuron"
+            fl.setAttribute("aria-hidden", "true")
+            fl.textContent = "\u2766"
+            container.appendChild(fl)
+            i += 1
+            continue
+        hm = re.match(r"^(#{1,4})\s+(.*)$", stripped)
+        if hm:
+            lvl = len(hm.group(1))
+            title = hm.group(2).strip()
+            h = new(f"h{lvl}")
+            h.setAttribute("id", web_style.slugify(title))
+            _append_inline_prose(backend, h, title)
+            container.appendChild(h)
+            i += 1
+            continue
+        if stripped.startswith("|") and i + 1 < n and lines[i + 1].strip().startswith("|"):
+            rows = []
+            while i < n and lines[i].strip().startswith("|"):
+                rows.append(_split_md_table_row(lines[i]))
+                i += 1
+            tbl = new("table")
+            tbl.className = "es-table"
+            if rows:
+                thead = new("thead")
+                tr = new("tr")
+                tr.className = "es-row"
+                tr.setAttribute("data-leading", "true")
+                for cell in rows[0]:
+                    th = new("th")
+                    th.className = "es-cell"
+                    _append_inline_prose(backend, th, cell)
+                    tr.appendChild(th)
+                thead.appendChild(tr)
+                tbl.appendChild(thead)
+                body_rows = rows[2:] if len(rows) > 1 and all(set(c.replace(":", "").replace("-", "").strip()) == set() for c in rows[1]) else rows[1:]
+                tbody = new("tbody")
+                for r in body_rows:
+                    tr = new("tr")
+                    tr.className = "es-row"
+                    for cell in r:
+                        td = new("td")
+                        td.className = "es-cell"
+                        _append_inline_prose(backend, td, cell)
+                        tr.appendChild(td)
+                    tbody.appendChild(tr)
+                tbl.appendChild(tbody)
+            container.appendChild(tbl)
+            continue
+        if stripped.startswith(">"):
+            q_lines = []
+            while i < n and lines[i].strip().startswith(">"):
+                q_lines.append(lines[i].strip()[1:].strip())
+                i += 1
+            bq = new("blockquote")
+            _append_inline_prose(backend, bq, " ".join(q_lines))
+            container.appendChild(bq)
+            continue
+        if re.match(r"^([-*]|\d+\.)\s+", stripped):
+            ordered = stripped[0].isdigit()
+            lst = new("ol" if ordered else "ul")
+            while i < n and re.match(r"^\s*([-*]|\d+\.)\s+", lines[i]):
+                item_text = re.sub(r"^\s*([-*]|\d+\.)\s+", "", lines[i]).strip()
+                i += 1
+                while i < n and lines[i].startswith("  ") and lines[i].strip() and not re.match(r"^\s*([-*]|\d+\.)\s+", lines[i]):
+                    item_text += " " + lines[i].strip()
+                    i += 1
+                li = new("li")
+                _append_inline_prose(backend, li, item_text)
+                lst.appendChild(li)
+            container.appendChild(lst)
+            continue
+        para = []
+        while i < n and lines[i].strip():
+            cur = lines[i].strip()
+            if cur.startswith(("```", ">", "|")) or cur == "---" or re.match(r"^(#{1,4}\s+|[-*]\s+|\d+\.\s+)", cur):
+                break
+            para.append(cur)
+            i += 1
+        p = new("p")
+        _append_inline_prose(backend, p, " ".join(para))
+        container.appendChild(p)
 
 
 @functools.lru_cache(maxsize=16)
@@ -971,6 +1960,42 @@ def _write_code(backend, body, first, lines):
         body.appendChild(line)
 
 
+def _format_key_chord(key, ctrl=False, meta=False, alt=False, shift=False):
+    parts = []
+    if ctrl or meta:
+        parts.append("Mod")
+    if alt:
+        parts.append("Alt")
+    if shift and len(key) > 1:
+        parts.append("Shift")
+    if parts:
+        return "+".join(parts) + "+" + (key.lower() if len(key) == 1 else key)
+    return key
+
+
+def _match_key_chord(keys, key, ctrl=False, meta=False, alt=False, shift=False):
+    if not (ctrl or meta or alt):
+        return key if key in keys else None
+    candidates = []
+    k = key.lower() if len(key) == 1 else key
+    if ctrl or meta:
+        prefix = "Mod+Shift+" if shift else "Mod+"
+        candidates.append(prefix + k)
+    if ctrl:
+        prefix = "Ctrl+Shift+" if shift else "Ctrl+"
+        candidates.append(prefix + k)
+    if meta:
+        prefix = "Meta+Shift+" if shift else "Meta+"
+        candidates.append(prefix + k)
+    if alt:
+        prefix = "Alt+Shift+" if shift else "Alt+"
+        candidates.append(prefix + k)
+    for cand in candidates:
+        if cand in keys:
+            return cand
+    return None
+
+
 def _sync_keyboards(world, state, keyboards):
     backend = state["backend"]
     prev = state.setdefault("keyboards", {})
@@ -997,25 +2022,39 @@ def _sync_keyboards(world, state, keyboards):
             return tag in ("input", "textarea", "select") or bool(getattr(target, "isContentEditable", False))
 
         def on_down(event):
-            if getattr(event, "altKey", False) or getattr(event, "ctrlKey", False) or getattr(event, "metaKey", False):
-                return
             if getattr(event, "repeat", False):
                 return
             key = str(event.key)
+            ctrl = bool(getattr(event, "ctrlKey", False))
+            meta = bool(getattr(event, "metaKey", False))
+            alt = bool(getattr(event, "altKey", False))
+            shift = bool(getattr(event, "shiftKey", False))
             in_field = typing_target(getattr(event, "target", None))
             for kb in list(world.things.get("keyboard", ())):
-                if kb.removed or key not in kb.fields["keys"]:
+                if kb.removed:
                     continue
-                if in_field and key not in kb.fields["typing keys"]:
+                matched = _match_key_chord(kb.fields["keys"], key, ctrl=ctrl, meta=meta, alt=alt, shift=shift)
+                if matched is None:
+                    continue
+                if in_field and matched not in kb.fields["typing keys"] and not (ctrl or meta or alt):
                     continue
                 event.preventDefault()
-                press_key(world, kb, key)
+                _fire_key_down(world, kb, matched)
 
         def on_up(event):
             key = str(event.key)
+            ctrl = bool(getattr(event, "ctrlKey", False))
+            meta = bool(getattr(event, "metaKey", False))
+            alt = bool(getattr(event, "altKey", False))
+            shift = bool(getattr(event, "shiftKey", False))
             for kb in list(world.things.get("keyboard", ())):
-                if not kb.removed and key in kb.fields["keys"]:
-                    release_key(world, kb, key)
+                if kb.removed:
+                    continue
+                matched = _match_key_chord(kb.fields["keys"], key, ctrl=ctrl, meta=meta, alt=alt, shift=shift) or (
+                    key if key in kb.fields["keys"] else None
+                )
+                if matched is not None:
+                    release_key(world, kb, matched)
 
         def on_blur(event):
             blur_keys(world)
@@ -1026,6 +2065,91 @@ def _sync_keyboards(world, state, keyboards):
         backend.listen(js.document, "visibilitychange", on_blur)
 
 
+def _sync_routers(world, state):
+    backend = state["backend"]
+    if backend.scoped:
+        return
+    routers = [t for t in world.things.get("router", ()) if not t.removed]
+    if backend.browser and routers and not state.get("browser_router"):
+        import js
+        state["browser_router"] = True
+        initial = backend.read_browser_route()
+        if initial != "/":
+            world.globals.vars["\0page:route"] = initial
+            for r in routers:
+                r.fields["path"] = initial
+
+        def on_hash(event):
+            path = backend.read_browser_route()
+            if path != world.globals.vars.get("\0page:route", "/"):
+                navigate(world, path)
+
+        backend.listen(js.window, "hashchange", on_hash)
+
+
+def _sync_page_meta(world, state, backend):
+    shown = state["shown_meta"]
+    gvars = world.globals.vars
+    title = gvars.get("\0page:title")
+    if title is not None and shown.get("title") != title:
+        shown["title"] = title
+        backend.set_title(title)
+    desc = gvars.get("\0page:description")
+    if desc is not None and shown.get("description") != desc:
+        shown["description"] = desc
+        backend.set_description(desc)
+    theme = gvars.get("\0page:theme")
+    if theme is not None and shown.get("theme") != theme:
+        shown["theme"] = theme
+        backend.set_theme(theme)
+    route = gvars.get("\0page:route")
+    if route is not None and shown.get("route") != route:
+        shown["route"] = route
+        backend.set_route(route)
+    font_urls = gvars.get("\0page:font_urls") or ()
+    if font_urls and shown.get("font_urls") != font_urls:
+        shown["font_urls"] = font_urls
+        for url in font_urls:
+            backend.add_font_url(url)
+    palettes = state.get("palettes") or {}
+    fonts = state.get("fonts") or {}
+    looks = state.get("looks") or {}
+    kind_looks = dict(gvars.get("\0page:kind_looks") or ())
+    active_palette = gvars.get("\0page:palette")
+    active_font = gvars.get("\0page:font")
+    if palettes or fonts or looks or kind_looks:
+        css = web_style.generate_css(palettes, active_palette, fonts, active_font, looks, kind_looks)
+        if shown.get("css") != css:
+            shown["css"] = css
+            backend.set_css(css)
+
+
+def _flush_actions(world, state, backend):
+    actions = world.globals.vars.get("\0page:actions")
+    if not actions:
+        return
+    world.globals.vars["\0page:actions"] = ()
+    bound = state["bound"]
+    for op, payload in actions:
+        if op == "focus":
+            binding = bound.get(payload)
+            if binding is not None:
+                target = binding.parts.get("box") or binding.parts.get("input") or binding.node
+                backend.focus_node(target)
+        elif op == "scroll":
+            binding = bound.get(payload)
+            if binding is not None:
+                backend.scroll_node(binding.node)
+        elif op == "scroll_top":
+            backend.scroll_top()
+        elif op == "scroll_anchor":
+            backend.scroll_anchor(payload)
+        elif op == "copy":
+            backend.copy_text(payload)
+        elif op == "download":
+            backend.download_file(payload[0], payload[1])
+
+
 def sync(world):
     state = _state(world)
     backend, bound, order = state["backend"], state["bound"], state["order"]
@@ -1034,13 +2158,26 @@ def sync(world):
         key=lambda thing: thing.serial,
     )
     _sync_keyboards(world, state, keyboards)
-    things = sorted(
-        (thing for kind in KINDS if kind != "keyboard" for thing in world.things.get(kind, ()) if not thing.removed),
-        key=lambda thing: thing.serial,
-    )
+    _sync_routers(world, state)
+    _sync_page_meta(world, state, backend)
+    by_serial = {}
+    for kind in VISUAL_KINDS:
+        for thing in world.things.get(kind, ()):
+            if not thing.removed and thing.serial not in by_serial:
+                by_serial[thing.serial] = thing
+    things = sorted(by_serial.values(), key=lambda thing: thing.serial)
     for thing in things:
         if thing.serial not in bound:
             bound[thing.serial] = _make(world, state, thing)
+        else:
+            existing = bound[thing.serial]
+            if existing.kind == "heading":
+                lvl = max(1, min(6, _as_whole(thing.fields.get("level") or 1) or 1))
+                if existing.shown.get("level") != lvl:
+                    if existing.inside is not None:
+                        existing.inside.removeChild(existing.node)
+                        existing.inside = None
+                    bound[thing.serial] = _make(world, state, thing)
     present = {thing.serial for thing in things}
     for serial in [serial for serial in bound if serial not in present]:
         binding = bound.pop(serial)
@@ -1060,7 +2197,7 @@ def sync(world):
             home = None
         if bkind == "cell" and holder is not None and holder.fields.get("words"):
             raise EnglishError("A row can't have both words and cells.", stage="run", recoverable=True)
-        if bkind == "panel" and home != ROOT:
+        if world.is_kind(thing, "panel") and home != ROOT:
             seen, above = {thing.serial}, holder
             while above is not None and above.serial not in seen:
                 seen.add(above.serial)
@@ -1079,7 +2216,7 @@ def sync(world):
     for thing in things:
         binding = bound[thing.serial]
         binding.choice = binding.kind == "button" and binding.home in state["choices"]
-        _show(binding, backend, state)
+        _show(world, binding, backend, state)
     active = backend.active()
     for home, bindings in wanted.items():
         if home == ROOT:
@@ -1110,17 +2247,18 @@ def sync(world):
             else:
                 parent.removeAttribute("role")
     for thing in things:
-        if thing.kind == "menu":
+        if bound[thing.serial].kind == "menu":
             binding = bound[thing.serial]
             blank = binding.parts["blank"]
             none = not any("picked" in each.thing.marks for each in order.get(thing.serial, ()))
             if bool(blank.selected) != none:
                 blank.selected = none
     for thing in things:
-        if thing.kind == "canvas":
+        if bound[thing.serial].kind == "canvas":
             _show_canvas(state, bound[thing.serial])
     for serial in set(state["canvases"]) - present:
         del state["canvases"][serial]
+    _flush_actions(world, state, backend)
     backend.attend(active)
     if backend.remote_page is not None:
         backend.remote_page.flush()
@@ -1408,14 +2546,296 @@ def verb_remember(world, line, key):
     _state(world)["backend"].keep(key, line)
 
 
+def verb_forget(world, key):
+    _state(world)["backend"].forget(str(key))
+
+
 def value_memory(world, key):
     return _state(world)["backend"].kept(key)
 
 
+def verb_title_the_page(world, wording):
+    world.globals.vars["\0page:title"] = str(wording)
+
+
+def verb_describe_the_page(world, wording):
+    world.globals.vars["\0page:description"] = str(wording)
+
+
+def verb_load_fonts(world, source):
+    safe = web_style.validate_font_url(source)
+    if not safe:
+        raise EnglishError(
+            "Only Google Fonts stylesheets (https://fonts.googleapis.com/css2?...) can be loaded.",
+            stage="run",
+            recoverable=True,
+        )
+    existing = world.globals.vars.get("\0page:font_urls") or ()
+    if safe not in existing:
+        world.globals.vars["\0page:font_urls"] = existing + (safe,)
+
+
+def verb_open(world, dialog):
+    from ..runtime import alive
+    d = alive(dialog)
+    d.marks.add("opened")
+
+
+def verb_close(world, dialog):
+    from ..runtime import alive
+    d = alive(dialog)
+    d.marks.discard("opened")
+
+
+def verb_go(world, path):
+    clean = _normalize_route(path)
+    prev = world.globals.vars.get("\0page:route", "/")
+    world.globals.vars["\0page:route"] = clean
+    hist = world.globals.vars.get("\0page:history") or ("/",)
+    if not hist or hist[-1] != clean:
+        world.globals.vars["\0page:history"] = hist + (clean,)
+    if clean != prev:
+        for r in world.things.get("router", ()):
+            if not r.removed:
+                old = r.fields.get("path")
+                r.fields["path"] = clean
+                if world.indexes:
+                    world.changed_field(r, "path", old)
+                r.marks.add("changed")
+
+
+def verb_go_back(world):
+    hist = list(world.globals.vars.get("\0page:history") or ("/",))
+    if len(hist) > 1:
+        hist.pop()
+        target = hist[-1]
+        world.globals.vars["\0page:history"] = tuple(hist)
+        world.globals.vars["\0page:route"] = target
+        for r in world.things.get("router", ()):
+            if not r.removed:
+                old = r.fields.get("path")
+                r.fields["path"] = target
+                if world.indexes:
+                    world.changed_field(r, "path", old)
+                r.marks.add("changed")
+
+
+def verb_download(world, content, filename):
+    actions = world.globals.vars.get("\0page:actions") or ()
+    world.globals.vars["\0page:actions"] = actions + (("download", (str(content), str(filename))),)
+
+
+def _shelf_folder():
+    from pathlib import Path
+    cwd = Path.cwd()
+    for candidate in (cwd / "shelf", cwd / "examples", cwd):
+        if candidate.is_dir():
+            return candidate
+    return cwd
+
+
+def _teardown_mount(state, serial):
+    sub_world = state.setdefault("mounts", {}).pop(serial, None)
+    if sub_world is None:
+        return
+    sub_world.ended = True
+    if sub_world.strands is not None:
+        sub_world.strands.close()
+    sub_state = sub_world.libraries.get(NAME) or {}
+    sub_backend = sub_state.get("backend")
+    if sub_backend is not None:
+        sub_backend.teardown()
+
+
+def _mount_node_for(world, state, target):
+    binding = state["bound"].get(target.serial)
+    if binding is None:
+        binding = _make(world, state, target)
+        state["bound"][target.serial] = binding
+    return binding.parts.get("body") or binding.node
+
+
+def verb_clear_the_mount(world, target):
+    from ..runtime import alive
+    t = alive(target)
+    state = _state(world)
+    _teardown_mount(state, t.serial)
+    binding = state["bound"].get(t.serial)
+    if binding is None:
+        return
+    mount = binding.parts.get("body") or binding.node
+    backend = state["backend"]
+    if backend.browser:
+        mount.textContent = ""
+    else:
+        for child in list(mount.children):
+            mount.removeChild(child)
+
+
+def verb_mount(world, source, target):
+    from .. import compile_source
+    from ..runtime import alive
+    t = alive(target)
+    try:
+        program = compile_source(str(source), folder=_shelf_folder())
+    except EnglishError as error:
+        raise EnglishError(error.render(), stage="run", recoverable=True) from None
+    state = _state(world)
+    _teardown_mount(state, t.serial)
+    mount = _mount_node_for(world, state, t)
+    _MOUNT_STACK.append(mount)
+    try:
+        sub_world = program.run(out=lambda *_: None, ask=lambda *_: None)
+    except EnglishError as error:
+        raise EnglishError(error.render(), stage="run", recoverable=True) from None
+    finally:
+        _MOUNT_STACK.pop()
+    state.setdefault("mounts", {})[t.serial] = sub_world
+
+
+def value_current_route(world):
+    if "\0page:route" in world.globals.vars:
+        return world.globals.vars["\0page:route"]
+    return _state(world)["backend"].read_browser_route()
+
+
+def value_current_theme(world):
+    return world.globals.vars.get("\0page:theme", "system")
+
+
+def register_palette(world, name, light_tokens, dark_tokens):
+    state = _state(world)
+    state["palettes"][name] = {"light": dict(light_tokens), "dark": dict(dark_tokens)}
+
+
+def register_font(world, name, stack):
+    state = _state(world)
+    state["fonts"][name] = stack
+
+
+def register_look(world, name, look_def):
+    state = _state(world)
+    state["looks"][name] = look_def
+
+
+def use_palette(world, name):
+    world.globals.vars["\0page:palette"] = name
+
+
+def use_font(world, name):
+    world.globals.vars["\0page:font"] = name
+
+
+def use_theme(world, mode):
+    world.globals.vars["\0page:theme"] = mode
+
+
+def dress_kind(world, kind_name, look_name):
+    prev = dict(world.globals.vars.get("\0page:kind_looks") or ())
+    prev[kind_name] = look_name
+    world.globals.vars["\0page:kind_looks"] = tuple(prev.items())
+
+
+def dress_thing(world, thing, look_name):
+    from ..runtime import alive
+    t = alive(thing)
+    old = t.fields.get("look")
+    t.fields["look"] = look_name
+    if world.indexes:
+        world.changed_field(t, "look", old)
+    t.fields["\0layers"] = ()
+
+
+def layer_thing(world, thing, look_name):
+    from ..runtime import alive
+    t = alive(thing)
+    existing = t.fields.get("\0layers") or ()
+    if look_name not in existing:
+        t.fields["\0layers"] = existing + (look_name,)
+
+
+def strip_thing(world, thing, look_name):
+    from ..runtime import alive
+    t = alive(thing)
+    existing = t.fields.get("\0layers") or ()
+    if look_name in existing:
+        t.fields["\0layers"] = tuple(item for item in existing if item != look_name)
+
+
+def clear_look(world, thing):
+    from ..runtime import alive
+    t = alive(thing)
+    old = t.fields.get("look")
+    t.fields["look"] = None
+    if world.indexes:
+        world.changed_field(t, "look", old)
+    t.fields["\0layers"] = ()
+
+
+def apply_style(world, thing, pairs):
+    from ..runtime import alive
+    t = alive(thing)
+    merged = dict(t.fields.get("\0style") or ())
+    for prop, val in pairs:
+        if prop in web_style.ALLOWED_INLINE_PROPS:
+            merged[prop] = val
+    t.fields["\0style"] = tuple(merged.items())
+
+
+def apply_arrange(world, thing, pairs):
+    from ..runtime import alive
+    t = alive(thing)
+    merged = dict(t.fields.get("\0arrange") or ())
+    for prop, val in pairs:
+        if prop in web_style.ALLOWED_INLINE_PROPS:
+            merged[prop] = val
+    t.fields["\0arrange"] = tuple(merged.items())
+
+
+def queue_focus(world, thing):
+    from ..runtime import alive
+    t = alive(thing)
+    actions = world.globals.vars.get("\0page:actions") or ()
+    world.globals.vars["\0page:actions"] = actions + (("focus", t.serial),)
+
+
+def queue_scroll(world, thing):
+    from ..runtime import alive
+    t = alive(thing)
+    actions = world.globals.vars.get("\0page:actions") or ()
+    world.globals.vars["\0page:actions"] = actions + (("scroll", t.serial),)
+
+
+def queue_scroll_top(world):
+    actions = world.globals.vars.get("\0page:actions") or ()
+    world.globals.vars["\0page:actions"] = actions + (("scroll_top", None),)
+
+
+def queue_scroll_anchor(world, anchor):
+    actions = world.globals.vars.get("\0page:actions") or ()
+    world.globals.vars["\0page:actions"] = actions + (("scroll_anchor", str(anchor)),)
+
+
+def queue_copy(world, text):
+    actions = world.globals.vars.get("\0page:actions") or ()
+    world.globals.vars["\0page:actions"] = actions + (("copy", str(text)),)
+
+
+def active_palette_tokens(world):
+    state = _state(world)
+    active = world.globals.vars.get("\0page:palette")
+    pal = (state.get("palettes") or {}).get(active)
+    if not pal:
+        return set()
+    return set(pal["light"].keys()) | set(pal["dark"].keys())
+
+
 def live(world):
-    """The program's own sentences are done: show the page and start listening."""
     state = _state(world)
     state["live"] = True
+    if not state.get("step_hooked"):
+        state["step_hooked"] = True
+        world.on_step.append(_settle)
     _settle(world)
 
 
@@ -1430,11 +2850,7 @@ def finish(world):
             world.out("  " + line)
 
 
-# ------------------------------------------------- the stand-in page, for people
-
-
 def sketch(world):
-    """The page in plain text, one element to a line, as it would be laid out."""
     state = _state(world)
     lines = []
 
@@ -1444,8 +2860,15 @@ def sketch(world):
             return
         fields, marks, kind = thing.fields, thing.marks, binding.kind
         pad = "  " * indent
-        if kind == "panel":
-            if fields.get("title") is not None:
+        if kind == "dialog" and "opened" not in marks:
+            return
+        if kind in ("panel", "header", "navigation", "sidebar", "article", "footer", "dialog", "expander"):
+            if kind == "expander":
+                mark = "v" if "opened" in marks else ">"
+                lines.append(f"{pad}{mark} {fields.get('summary') or ''}")
+                if "opened" not in marks:
+                    return
+            elif fields.get("title") is not None:
                 lines.append(f"{pad}-- {fields['title']} --")
             row, inner = [], state["order"].get(thing.serial, [])
             for child in inner:
@@ -1453,17 +2876,20 @@ def sketch(world):
                     continue
                 if child.kind == "note" and not child.thing.fields["wording"]:
                     continue
-                if child.kind in ("field", "button", "note", "gauge", "picture", "link", "menu"):
+                if child.kind in ("field", "button", "note", "badge", "gauge", "picture", "link", "menu", "toggle", "checkbox", "slider"):
                     row.append(_inline(child.thing, child.kind) if child.kind != "menu" else _menu(state, child.thing))
                 else:
                     if row:
                         lines.append(pad + "  ".join(row))
                         row = []
-                    draw(child, indent + (1 if child.kind == "panel" else 0))
+                    draw(child, indent + (1 if child.kind in ("panel", "header", "navigation", "sidebar", "article", "footer", "dialog", "expander") else 0))
             if row:
                 lines.append(pad + "  ".join(row))
         elif kind == "heading":
-            lines.append(f"{pad}# {fields['wording']}")
+            lvl = max(1, min(6, _as_whole(fields.get("level") or 1) or 1))
+            lines.append(f"{pad}{'#' * lvl} {fields['wording']}")
+        elif kind == "divider":
+            lines.append(f"{pad}---")
         elif kind == "table":
             if fields.get("title") is not None:
                 lines.append(f"{pad}-- {fields['title']} --")
@@ -1507,11 +2933,19 @@ def _inline(thing, kind=None):
         return f"(picture: {fields.get('caption') or fields['source']})"
     if kind == "link":
         return f"{fields['wording']} -> {_safe(fields['target']) or '(nowhere)'}"
-    if kind == "field":
+    if kind in ("field", "editor"):
         words = fields["wording"] or (f"({fields['hint']})" if fields.get("hint") else "")
         return f"[_{words}_]"
     if kind == "button":
         return f"<{fields['label']}>" if "chosen" in thing.marks else f"[{fields['label']}]"
+    if kind == "badge":
+        return f"({fields['wording']})"
+    if kind in ("toggle", "checkbox"):
+        mark = "x" if "checked" in thing.marks else " "
+        return f"[{mark}] {fields['label']}"
+    if kind == "slider":
+        label = fields.get("label") or ""
+        return f"{label}: {_plain(fields['level'])} ({_plain(fields['minimum'])}..{_plain(fields['maximum'])})"
     if kind == "gauge":
         filled = _share(thing) // 10
         return "|" + "=" * filled + "." * (10 - filled) + "|"
@@ -1519,7 +2953,6 @@ def _inline(thing, kind=None):
 
 
 def element(world, thing_or_name):
-    """The stand-in element of a thing, given the thing or its name."""
     state = _state(world)
     for binding in state["bound"].values():
         thing = binding.thing
@@ -1529,12 +2962,10 @@ def element(world, thing_or_name):
 
 
 def press(world, name):
-    """Press a button, as a person would."""
     element(world, name).node.fire("click")
 
 
 def type_in(world, name, words, enter=False):
-    """Type into a field, and press Enter if asked."""
     node = element(world, name).node
     node.value = words
     node.fire("input")
@@ -1542,27 +2973,65 @@ def type_in(world, name, words, enter=False):
         node.fire("keydown", key="Enter")
 
 
+def toggle(world, name, checked=True):
+    box = element(world, name).parts["box"]
+    box.checked = checked
+    box.fire("change")
+
+
+def slide(world, name, value):
+    inp = element(world, name).parts["input"]
+    inp.value = str(value)
+    inp.fire("input")
+
+
+def close_dialog(world, name):
+    node = element(world, name).node
+    node.open = False
+    node.fire("close")
+
+
+def toggle_expander(world, name, opened=True):
+    node = element(world, name).node
+    node.open = opened
+    node.fire("toggle")
+
+
+def navigate(world, path):
+    clean = _normalize_route(path)
+    def change():
+        world.globals.vars["\0page:route"] = clean
+        hist = world.globals.vars.get("\0page:history") or ("/",)
+        if not hist or hist[-1] != clean:
+            world.globals.vars["\0page:history"] = hist + (clean,)
+        for r in world.things.get("router", ()):
+            if not r.removed:
+                r.fields["path"] = clean
+                r.marks.add("changed")
+    _act(world, change)
+
+
+def generated_css(world):
+    return getattr(_state(world)["backend"].document, "css", "")
+
+
 def tick(world, name, ticked=True):
-    """Tick or untick a card's box."""
     box = element(world, name).parts["box"]
     box.checked = ticked
     box.fire("change")
 
 
 def star(world, name):
-    """Press a card's star: on if it was off, off if it was on."""
     element(world, name).parts["star"].fire("click")
 
 
 def reword(world, name, words):
-    """Edit a card's words where they stand, and leave them."""
     node = element(world, name).parts["words"]
     node.textContent = words
     node.fire("blur")
 
 
 def pick(world, name):
-    """Choose an option from its menu, as a person would."""
     option = element(world, name)
     menu = option.thing.fields["menu"]
     node = element(world, menu).node
@@ -1581,20 +3050,24 @@ def _keyboard(world, thing_or_name):
     raise LookupError(f"no keyboard is called {thing_or_name}")
 
 
-def press_key(world, name, key, *, typing=False, alt=False, ctrl=False, meta=False, repeat=False):
-    if alt or ctrl or meta or repeat:
-        return
-    kb = _keyboard(world, name)
-    if key not in kb.fields["keys"]:
-        return
-    if typing and key not in kb.fields["typing keys"]:
-        return
-
+def _fire_key_down(world, kb, key):
     def change():
         kb.fields["key"] = key
         kb.fields["held"] = key
         kb.marks.add("pressed")
     _act(world, change)
+
+
+def press_key(world, name, key, *, typing=False, alt=False, ctrl=False, meta=False, shift=False, repeat=False):
+    if repeat:
+        return
+    kb = _keyboard(world, name)
+    matched = _match_key_chord(kb.fields["keys"], key, ctrl=ctrl, meta=meta, alt=alt, shift=shift)
+    if matched is None:
+        return
+    if typing and matched not in kb.fields["typing keys"] and not (ctrl or meta or alt):
+        return
+    _fire_key_down(world, kb, matched)
 
 
 def release_key(world, name, key):

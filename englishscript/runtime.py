@@ -184,6 +184,7 @@ class World:
         self.chain = []  # (the reaction's sentence, the thing's name) of each reaction being carried out
         self.settlers = []  # [(Line, run(world))]: each "Whenever everything has settled", once reached
         self.keepers = []  # [(Line, keep(world) -> [what changed])]: each "Keep" sentence, once reached
+        self.on_step = []
         self.changed = False  # has the turn being carried out changed anything?
         self.settling = False  # is a settled block being carried out?
         self.rules = {}
@@ -921,6 +922,8 @@ class Strands:
                 world.settle()
             finally:
                 world.busy = False
+        for hook in list(world.on_step):
+            hook(world)
 
     def give_up(self, wait):
         """Abandon what a strand waits for: a question's answer is dropped if it comes, and the

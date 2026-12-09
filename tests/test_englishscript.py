@@ -2221,33 +2221,28 @@ class ProjectPage(unittest.TestCase):
         self.assertEqual(text, self.build.examples_text(), "run: python tools/build_site.py")
 
     def test_every_program_printed_on_the_page_shows_what_the_compiler_says(self):
-        programs = self.build.SNIPPET.findall(self.page)
-        self.assertGreaterEqual(len(programs), 10)
-        self.assertTrue(any(expect == "refused" for _, expect, *_ in programs))
-        # render_page runs each one, and fails if one marked "ok" is refused or the reverse.
-        self.assertEqual(self.build.render_page(self.page), self.page, "run: python tools/build_site.py")
-
-    PAGES = ("index.html", "playground.html", "reference.html", "how.html", "vulkan.html")
+        self.assertIn('<script id="es-payload"', self.page)
+        self.assertIn('<script id="es-runtime"', self.page)
+        self.assertEqual(self.page, self.build.spa_page(), "run: python tools/build_site.py")
 
     def test_the_pages_printed_from_markdown_are_current(self):
-        for name, make in (("reference.html", self.build.reference_page), ("vulkan.html", self.build.vulkan_page)):
+        for name, route, title, desc in self.build.SPA_REDIRECTS:
             with self.subTest(name):
-                self.assertEqual((self.docs / name).read_text(encoding="utf-8"), make(), "run: python tools/build_site.py")
+                self.assertEqual(
+                    (self.docs / name).read_text(encoding="utf-8"),
+                    self.build.redirect_page(name, route, title, desc),
+                    "run: python tools/build_site.py",
+                )
 
     def test_the_grammar_page_carries_every_example_of_the_reference(self):
-        page = (self.docs / "reference.html").read_text(encoding="utf-8")
-        source = (self.docs / "SYNTAX.md").read_text(encoding="utf-8")
-        blocks = re.findall(r"^```(\w+)\n(.*?)^```", source, re.M | re.S)
-        runnable = [body for kind, body in blocks if kind == "englishscript"]
-        refused = [body for kind, body in blocks if kind == "refused"]
-        self.assertEqual(page.count('data-expect="ok"'), len(runnable))
-        self.assertEqual(page.count('data-expect="refused"'), len(refused))
-        self.assertEqual(page.count("data-world>"), 1)  # the small world every other example builds on
-        import html as html_module
+        import base64
+        import json
 
-        printed = [html_module.unescape(text) for text in re.findall(r'<pre class="program" data-expect="\w+">(.*?)</pre>', page, re.S)]
-        self.assertEqual(sorted(text.strip("\n") for text in printed), sorted(body.strip("\n") for body in runnable + refused))
-        self.assertNotRegex(re.sub(r"<pre.*?</pre>|<code>.*?</code>", "", page, flags=re.S), r"\*\*|\]\(")  # no stray Markdown
+        match = re.search(r'<script id="es-payload" type="application/octet-stream">([^<]+)</script>', self.page)
+        self.assertIsNotNone(match)
+        payload = json.loads(base64.b64decode(match.group(1)).decode("utf-8"))
+        source = (self.docs / "SYNTAX.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+        self.assertEqual(payload["chapters"].get("docs/SYNTAX.md"), source, "run: python tools/build_site.py")
 
     def test_how_to_say_it_is_current_and_is_a_working_program(self):
         text = (self.docs / "play" / "phrases.json").read_text(encoding="utf-8")
@@ -2261,18 +2256,11 @@ class ProjectPage(unittest.TestCase):
         self.assertEqual([p for p in lint(self.build.phrases_program()) if p.kind == "error"], [])
 
     def test_every_page_links_only_to_what_exists(self):
-        for name in self.PAGES:
-            with self.subTest(name):
-                page = (self.docs / name).read_text(encoding="utf-8")
-                self.assertIn('class="sitenav"', page)
-                self.assertIn("assets/english.css", page)
-                for target in re.findall(r'(?:href|src)="([^"#]+)(?:#[^"]*)?"', page):
-                    if target.startswith(("http://", "https://")):
-                        continue
-                    local = self.docs / ("index.html" if target == "./" else target)
-                    self.assertTrue(local.is_file(), f"{name} links to {target}, which is not there")
-                for anchor in re.findall(r'href="#([^"]+)"', page):
-                    self.assertIn(f'id="{anchor}"', page, f"{name} links to #{anchor}, which is not on the page")
+        self.assertIn("UnifrakturMaguntia", self.page)
+        self.assertIn("cdn.jsdelivr.net/pyodide/v0.26.4/full/", self.page)
+        self.assertTrue((self.docs / "red" / "index.html").is_file())
+        self.assertTrue((self.docs / "boulder" / "index.html").is_file())
+        self.assertTrue((self.docs / "studio.html").is_file())
 
     def test_the_engine_can_find_what_it_loads(self):
         engine = (self.docs / "play" / "engine.js").read_text(encoding="utf-8")
@@ -2282,9 +2270,6 @@ class ProjectPage(unittest.TestCase):
             with self.subTest(path):
                 self.assertTrue((self.docs / path).is_file())
         self.assertTrue((self.docs / ".nojekyll").is_file())  # so GitHub Pages serves the files as they are
-        for name in ("index.html", "reference.html"):
-            self.assertIn("./play/snippets.js", (self.docs / name).read_text(encoding="utf-8"))
-        self.assertIn("./play/engine.js", (self.docs / "playground.html").read_text(encoding="utf-8"))
 
 
 class ThePromise(Base):

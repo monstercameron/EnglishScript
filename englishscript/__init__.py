@@ -1,5 +1,6 @@
 """EnglishScript: a strict, compilable subset of English."""
 from .compiler import KEYWORDS, Program, compile_file, compile_source, prove_source
+from .app_builder import build_app_file, build_app_html
 from .lexer import CATEGORIES, RULES, EnglishError
 from .linter import Problem, lint, names
 
@@ -8,7 +9,8 @@ __version__ = "0.9.0"
 # The heading word of each category of mistake, as a mark shows it: {"spelling": "Spelling", ...}
 CATEGORY_HEADINGS = {category: heading for category, (heading, _) in CATEGORIES.items()}
 
-__all__ = ["compile_source", "compile_file", "prove_source", "Program", "EnglishError", "run_source", "explain", "lint",
+__all__ = ["compile_source", "compile_file", "prove_source", "build_app_html", "build_app_file",
+           "Program", "EnglishError", "run_source", "explain", "lint",
            "Problem", "names", "KEYWORDS", "CATEGORIES", "CATEGORY_HEADINGS", "RULES", "__version__"]
 
 

@@ -231,9 +231,120 @@ def snippet_output(source, expect):
     return "\n".join(said)
 
 
-#: The pages written by hand that print programs. The build writes what the
-#: compiler says under each program, and a test fails if a page is out of date.
-WRITTEN = ["index.html", "compare.html"]
+SITE_DOCS = (
+    "docs/SYNTAX.md",
+    "docs/OPPOSITION.md",
+    "docs/VULKAN.md",
+    "docs/PAGE.md",
+    "docs/WEB.md",
+    "docs/EDITORS.md",
+    "docs/CONCERNS.md",
+)
+
+SPA_REDIRECTS = (
+    ("playground.html", "/playground", "The playground — EnglishScript",
+     "Write and run EnglishScript live in the browser."),
+    ("todo.html", "/todo", "A page — EnglishScript",
+     "A live to-do list written in EnglishScript."),
+    ("compare.html", "/compare", "Beside JavaScript and Java — EnglishScript",
+     "Compare EnglishScript with JavaScript and Java."),
+    ("opposition.html", "/opposition", "The opposition — EnglishScript",
+     "Seventy years of English-like programming languages."),
+    ("systems.html", "/systems", "Four systems — EnglishScript",
+     "Exact rules, statistical judges, language models, and compile-time proofs."),
+    ("proofs.html", "/proofs", "Live proofs — EnglishScript",
+     "Compile-time verification of EnglishScript promises and invariants."),
+    ("reference.html", "/reference", "The grammar — EnglishScript",
+     "Every sentence the EnglishScript compiler accepts."),
+    ("how.html", "/how", "The machinery — EnglishScript",
+     "How the EnglishScript compiler, prover, and single-HTML runtime work."),
+    ("fizzbuzz.html", "/fizzbuzz", "FizzBuzz, every way — EnglishScript",
+     "EnglishScript FizzBuzz beside seventy years of English-like languages."),
+    ("vulkan.html", "/vulkan", "The Vulkan library — EnglishScript",
+     "Draw shaded triangles on a graphics card from EnglishScript."),
+    ("page.html", "/page", "The page library — EnglishScript",
+     "Web pages written in EnglishScript."),
+    ("editors.html", "/editors", "In an editor — EnglishScript",
+     "Language server diagnostics, hover, completion, and safe renaming."),
+    ("concerns.html", "/concerns", "Risks and open questions — EnglishScript",
+     "Forty-two concerns measured against the EnglishScript compiler."),
+)
+
+
+def site_extra_files():
+    files = {}
+    for name, _, _ in EXAMPLES:
+        path = ROOT / "examples" / f"{name}.english"
+        files[f"examples/{name}.english"] = path.read_text(encoding="utf-8").replace("\r\n", "\n")
+    studio = ROOT / "examples" / "web_studio.english"
+    if studio.is_file():
+        files["examples/web_studio.english"] = studio.read_text(encoding="utf-8").replace("\r\n", "\n")
+    for book in SHELF:
+        for path in sorted((ROOT / "examples" / book).glob("*.english")):
+            files[f"{book}/{path.name}"] = path.read_text(encoding="utf-8").replace("\r\n", "\n")
+    for rel in SITE_DOCS:
+        path = ROOT / rel
+        if path.is_file():
+            files[rel] = path.read_text(encoding="utf-8").replace("\r\n", "\n")
+    return files
+
+
+def spa_page(runtime_zip=None):
+    sys.path.insert(0, str(ROOT))
+    from englishscript.app_builder import build_app_html
+
+    entry = ROOT / "site" / "main.english"
+    rendered = build_app_html(
+        entry.read_text(encoding="utf-8"),
+        folder=entry.parent,
+        name=entry.name,
+        runtime_zip=runtime_zip,
+        extra_files=site_extra_files(),
+    )
+    return site_metadata(rendered, "index.html")
+
+
+def studio_page(runtime_zip=None):
+    sys.path.insert(0, str(ROOT))
+    from englishscript.app_builder import build_app_html
+
+    entry = ROOT / "examples" / "web_studio.english"
+    rendered = build_app_html(
+        entry.read_text(encoding="utf-8"),
+        folder=entry.parent,
+        name=entry.name,
+        runtime_zip=runtime_zip,
+    )
+    return site_metadata(rendered, "studio.html")
+
+
+def redirect_page(name, route, title, description):
+    target = f"./#{route}"
+    page = f'''<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{html.escape(title, quote=False)}</title>
+<meta name="description" content="{html.escape(description, quote=True)}">
+<meta http-equiv="refresh" content="0;url={html.escape(target, quote=True)}">
+<style>
+  body {{ margin: 0; min-height: 100dvh; display: flex; align-items: center; justify-content: center;
+         background: #f5eedc; color: #2a2118; font: 1.25rem/1.5 Georgia, serif; text-align: center; padding: 24px; }}
+  a {{ color: #8f1d14; }}
+</style>
+<script>location.replace({json.dumps(target)} + (location.hash || ""));</script>
+</head>
+<body>
+<p>Opening <a href="{html.escape(target, quote=True)}">{html.escape(title, quote=False)}</a>…</p>
+</body>
+</html>
+'''
+    return site_metadata(page, name)
+
+
+WRITTEN = []
+PRINTED = []
 
 
 def render_page(page):
@@ -376,13 +487,6 @@ def proofs_page():
     return proofs.page()
 
 
-#: The pages printed from Markdown: (file in docs/, the function that makes it).
-PRINTED = [("reference.html", reference_page), ("vulkan.html", vulkan_page), ("page.html", page_library_page),
-           ("concerns.html", concerns_page), ("editors.html", editors_page),
-           ("opposition.html", opposition_page), ("systems.html", systems_page), ("proofs.html", proofs_page),
-           ("fizzbuzz.html", fizzbuzz_page)]
-
-
 def site_metadata(page, name):
     import pages
 
@@ -455,20 +559,31 @@ def main():
     print(f"docs/play/englishscript.zip: {len(sources)} modules with their bytecode, {len(bundle):,} bytes")
     print(f"docs/play/examples.json: {len(EXAMPLES)} programs")
     print(f"docs/play/phrases.json: {len(PHRASES)} ways to say things")
-    printed = dict(PRINTED)
+    sys.path.insert(0, str(ROOT))
+    from englishscript.app_builder import build_runtime_zip
+
+    app_zip = build_runtime_zip()
     docs = ROOT / "docs"
-    names = {path.relative_to(docs).as_posix() for path in docs.rglob("*.html")}
-    for name in sorted(names.union(printed, WRITTEN)):
+    generated = {
+        "index.html": spa_page(runtime_zip=app_zip),
+        "studio.html": studio_page(runtime_zip=app_zip),
+    }
+    for name, route, title, desc in SPA_REDIRECTS:
+        generated[name] = redirect_page(name, route, title, desc)
+    for name, content in sorted(generated.items()):
         path = docs / name
-        original = path.read_text(encoding="utf-8") if path.exists() or name not in printed else ""
-        if name in printed:
-            page = printed[name]()
-        else:
-            page = render_page(original) if name in WRITTEN else original
-            page = site_metadata(page, name)
-        if page != original:
-            path.write_text(page, encoding="utf-8", newline="\n")
+        original = path.read_text(encoding="utf-8") if path.exists() else ""
+        if content != original:
+            path.write_text(content, encoding="utf-8", newline="\n")
             print(f"docs/{name}: updated")
+    for name in ("red/index.html", "boulder/index.html"):
+        path = docs / name
+        if path.exists():
+            original = path.read_text(encoding="utf-8")
+            updated = site_metadata(original, name)
+            if updated != original:
+                path.write_text(updated, encoding="utf-8", newline="\n")
+                print(f"docs/{name}: updated")
 
 
 

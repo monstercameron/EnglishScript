@@ -5,7 +5,8 @@ import json
 import os
 import sys
 
-from . import EnglishError, compile_source, explain, lint, prove_source
+from . import EnglishError, build_app_file, compile_source, explain, lint, prove_source
+from .app_builder import DEFAULT_PYODIDE_URL
 from .linter import tally
 from .tour import tour
 
@@ -38,6 +39,10 @@ def main(argv=None):
                         help="open the web to the program: named hosts, or every public address with no host given")
     parser.add_argument("--web-key", action="append", default=[], metavar="HOST=ENVVAR",
                         help="send the bearer key from ENVVAR with requests to HOST")
+    parser.add_argument("--build-app", metavar="HTML",
+                        help="compile, prove and package the program into a single HTML file backed by Pyodide WASM")
+    parser.add_argument("--pyodide", default=DEFAULT_PYODIDE_URL, metavar="URL_OR_PATH",
+                        help="with --build-app: Pyodide WASM base URL or local directory path")
     args = parser.parse_args(argv)
     if args.json and not args.lint:
         parser.error("--json goes with --lint")
@@ -58,6 +63,14 @@ def main(argv=None):
         return lint_file(args.file, source, args.json, folder)
     if args.prove:
         return prove_file(args.file, source, folder, args.write_case)
+    if args.build_app:
+        try:
+            out_path = build_app_file(args.file, args.build_app, pyodide_url=args.pyodide)
+        except EnglishError as error:
+            print("\n" + error.render(args.file), file=sys.stderr)
+            return 1
+        print(f"Built {out_path} ({out_path.stat().st_size:,} bytes).")
+        return 0
     try:
         if args.explain:
             print(explain(source, folder, args.file))

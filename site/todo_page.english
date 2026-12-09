@@ -1,0 +1,97 @@
+Use the page and sandbox libraries.
+Use the theme chapter.
+
+Let the todo mounted flag be no.
+
+There is a hidden article called Todo View, dressed as Wide Column.
+
+Inside Todo View:
+  There is a heading called Todo Heading whose wording is "A Page" and whose level is 1, dressed as Page Heading.
+  There is a paragraph called Todo Standfirst whose wording is "A live interactive to-do list written entirely in EnglishScript across four chapters of the tasks book, mounted right inside this page.", dressed as Standfirst.
+
+  There is a panel called Todo Grid, dressed as Two Pane Grid.
+  Inside Todo Grid:
+    There is a panel called Todo Live Pane, dressed as Pane Card.
+    Inside Todo Live Pane:
+      There is a panel called Todo Live Head, dressed as Pane Header.
+      Inside Todo Live Head:
+        There is a note called Todo Live Title whose wording is "Live EnglishScript page", dressed as Pane Title.
+        There is a button called Todo Reload Button whose label is "Reload", dressed as Small Button.
+      There is a panel called Todo Stage, dressed as Pane Body.
+
+    There is a panel called Todo Source Pane, dressed as Pane Card.
+    Inside Todo Source Pane:
+      There is a panel called Todo Source Head, dressed as Pane Header.
+      Inside Todo Source Head:
+        There is a note called Todo Source Title whose wording is "The chapters", dressed as Pane Title.
+      There is a panel called Todo Tabs Bar, dressed as Snippet Bar.
+      Inside Todo Tabs Bar:
+        There is a chosen button called Todo Tab Main whose label is "web_todo.english", dressed as Small Button.
+        There is a button called Todo Tab Layout whose label is "layout", dressed as Small Button.
+        There is a button called Todo Tab Cards whose label is "cards", dressed as Small Button.
+        There is a button called Todo Tab Keeping whose label is "keeping", dressed as Small Button.
+        There is a button called Todo Tab Showing whose label is "showing", dressed as Small Button.
+      There is a code called Todo Source Code whose wording is "" and whose caption is "To-do chapter source", dressed as Snippet Program.
+
+To select todo tab with a file path (text):
+  Let the txt be the bundled wording of the file path or else "Chapter source not bundled.".
+  Set Todo Source Code's wording to the txt.
+
+To open todo showcase:
+  If the todo mounted flag is no:
+    Set the todo mounted flag to yes.
+    Select todo tab with "examples/web_todo.english".
+    Let the main src be the bundled wording of "examples/web_todo.english" or else "".
+    If the main src is not "":
+      Try:
+        Mount the main src into Todo Stage.
+      If that fails:
+        Set Todo Source Code's wording to the problem.
+
+Whenever Todo Reload Button is pressed:
+  Let the main src be the bundled wording of "examples/web_todo.english" or else "".
+  If the main src is not "":
+    Try:
+      Mount the main src into Todo Stage.
+    If that fails:
+      Set Todo Source Code's wording to the problem.
+
+Whenever Todo Tab Main is pressed:
+  Now Todo Tab Main is chosen.
+  Now Todo Tab Layout is not chosen.
+  Now Todo Tab Cards is not chosen.
+  Now Todo Tab Keeping is not chosen.
+  Now Todo Tab Showing is not chosen.
+  Select todo tab with "examples/web_todo.english".
+
+Whenever Todo Tab Layout is pressed:
+  Now Todo Tab Main is not chosen.
+  Now Todo Tab Layout is chosen.
+  Now Todo Tab Cards is not chosen.
+  Now Todo Tab Keeping is not chosen.
+  Now Todo Tab Showing is not chosen.
+  Select todo tab with "tasks/layout.english".
+
+Whenever Todo Tab Cards is pressed:
+  Now Todo Tab Main is not chosen.
+  Now Todo Tab Layout is not chosen.
+  Now Todo Tab Cards is chosen.
+  Now Todo Tab Keeping is not chosen.
+  Now Todo Tab Showing is not chosen.
+  Select todo tab with "tasks/cards.english".
+
+Whenever Todo Tab Keeping is pressed:
+  Now Todo Tab Main is not chosen.
+  Now Todo Tab Layout is not chosen.
+  Now Todo Tab Cards is not chosen.
+  Now Todo Tab Keeping is chosen.
+  Now Todo Tab Showing is not chosen.
+  Select todo tab with "tasks/keeping.english".
+
+Whenever Todo Tab Showing is pressed:
+  Now Todo Tab Main is not chosen.
+  Now Todo Tab Layout is not chosen.
+  Now Todo Tab Cards is not chosen.
+  Now Todo Tab Keeping is not chosen.
+  Now Todo Tab Showing is chosen.
+  Select todo tab with "tasks/showing.english".

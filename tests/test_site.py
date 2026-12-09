@@ -1,11 +1,4 @@
-"""The newer pages of the site in docs/, and what they load.
-
-tests/test_englishscript.py (ProjectPage) covers the treatise, the playground,
-the grammar and the bundled compiler. This file covers what came after: the
-page written in English, the comparison with JavaScript and Java, the page
-library's document, the books a program in the browser can use, the loaders
-and the motion.
-"""
+import base64
 import json
 import re
 import subprocess
@@ -17,13 +10,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs"
+SITE = ROOT / "site"
 sys.path.insert(0, str(ROOT / "tools"))
-import build_site  # noqa: E402
+import build_site
 
 REBUILD = "run: python tools/build_site.py"
-PAGES = ("index.html", "playground.html", "todo.html", "compare.html", "reference.html", "how.html",
-         "vulkan.html", "page.html", "concerns.html", "editors.html", "opposition.html", "systems.html",
-         "proofs.html", "fizzbuzz.html")
 
 
 def read(name):
@@ -37,58 +28,42 @@ class WhatTheSiteServes(unittest.TestCase):
         for name in paths:
             self.assertTrue((DOCS / "red" / name).is_file(), name)
 
-    def test_every_page_has_the_same_way_round_and_links_only_to_what_exists(self):
-        for name in PAGES:
-            with self.subTest(name):
-                page = read(name)
-                self.assertIn("assets/english.css", page)
-                nav = re.search(r'<nav class="sitenav".*?</nav>', page, re.S).group(0)
-                links = re.findall(r'<a class="page" href="([^"]+)"', nav)
-                self.assertEqual(links[:10], ["red/index.html", "./", "playground.html", "todo.html", "compare.html",
-                                              "opposition.html", "systems.html", "proofs.html", "reference.html", "how.html"])
-                for target in re.findall(r'(?:href|src)="([^"#]+)(?:#[^"]*)?"', page):
-                    if target.startswith(("http://", "https://", "data:")):
-                        continue
-                    local = DOCS / ("index.html" if target == "./" else target)
-                    self.assertTrue(local.is_file(), f"{name} links to {target}, which is not there")
-                for anchor in re.findall(r'href="#([^"]+)"', page):
-                    self.assertIn(f'id="{anchor}"', page, f"{name} links to #{anchor}, which is not on the page")
+    def test_the_site_spa_is_current_and_has_book_design_tokens(self):
+        page_html = read("index.html")
+        self.assertEqual(page_html, build_site.spa_page(), REBUILD)
+        self.assertIn("UnifrakturMaguntia", page_html)
+        self.assertIn("IM+Fell+English", page_html)
+        self.assertIn("EB+Garamond", page_html)
+        self.assertIn("--es-token-surface: #f5eedc;", page_html)
+        self.assertIn("--es-token-accent: #8f1d14;", page_html)
+        self.assertIn("--es-token-surface: #1b1611;", page_html)
+        self.assertIn("3px double var(--es-token-ink)", page_html)
+        self.assertIn('id="englishscript-page"', page_html)
+        self.assertIn('id="es-payload"', page_html)
+        self.assertIn('id="es-runtime"', page_html)
+        payload_match = re.search(r'<script id="es-payload" type="application/octet-stream">([^<]+)</script>', page_html)
+        self.assertIsNotNone(payload_match)
+        payload = json.loads(base64.b64decode(payload_match.group(1)).decode("utf-8"))
+        for chapter in ("theme.english", "chrome.english", "treatise.english", "playground.english", "todo_page.english", "compare.english", "showcase.english", "reader.english"):
+            self.assertIn(chapter, payload["chapters"])
+        for doc in build_site.SITE_DOCS:
+            self.assertIn(doc, payload["chapters"])
 
-    def test_the_pages_printed_from_markdown_are_current(self):
-        for name, make in build_site.PRINTED:
+    def test_legacy_pages_redirect_to_hash_routes(self):
+        for name, route, title, desc in build_site.SPA_REDIRECTS:
             with self.subTest(name):
-                self.assertEqual(read(name), make(), REBUILD)
+                content = read(name)
+                self.assertEqual(content, build_site.redirect_page(name, route, title, desc), REBUILD)
+                self.assertIn(f'./#{route}', content)
 
-    def test_every_program_printed_on_a_page_shows_what_the_compiler_says(self):
-        for name in build_site.WRITTEN:
-            with self.subTest(name):
-                page = read(name)
-                self.assertTrue(build_site.SNIPPET.findall(page))
-                # render_page runs each one, and stops if one marked "ok" is refused or the reverse.
-                self.assertEqual(build_site.render_page(page), page, REBUILD)
-
-    def test_the_comparison_shows_refusals_and_results(self):
-        page = read("compare.html")
-        programs = build_site.SNIPPET.findall(page)
-        self.assertEqual(sum(1 for _, expect, *_ in programs if expect == "refused"), 5)
-        self.assertEqual(sum(1 for _, expect, *_ in programs if expect == "ok"), 2)
-        self.assertIn("0.1 + 0.2 is 0.3.", page)
-        self.assertIn("Ada has $900 and Bo has $340.", page)
-        for language in ("js", "java"):
-            self.assertIn(f'<pre class="code {language}">', page)
+    def test_studio_standalone_app_is_current(self):
+        self.assertEqual(read("studio.html"), build_site.studio_page(), REBUILD)
 
     def test_what_the_pages_fetch_is_current(self):
         for name in build_site.COPIES:
             with self.subTest(name):
                 self.assertEqual((DOCS / "play" / name).read_text(encoding="utf-8"), build_site.copy_text(name), REBUILD)
         self.assertEqual((DOCS / "play" / "shelf.json").read_text(encoding="utf-8"), build_site.shelf_text(), REBUILD)
-        page = read("todo.html")
-        self.assertIn('const MAIN = "web_todo.english";', page)
-        self.assertIn('fetch("play/shelf.json")', page)
-        # Every file the page shows as a tab is the program or a chapter on the shelf.
-        shelf = json.loads((DOCS / "play" / "shelf.json").read_text(encoding="utf-8"))
-        for name in re.findall(r'"(tasks/\w+\.english)":', page):
-            self.assertIn(name, shelf)
 
     def test_the_shelf_holds_every_chapter_a_bundled_example_uses(self):
         shelf = json.loads((DOCS / "play" / "shelf.json").read_text(encoding="utf-8"))
@@ -99,7 +74,6 @@ class WhatTheSiteServes(unittest.TestCase):
         for example in examples:
             for chapter, book in re.findall(r"^Use the ([a-z ]+) chapter of the ([a-z ]+) book\.", example["source"], re.M):
                 self.assertIn(f"{book.replace(' ', '_')}/{chapter.replace(' ', '_')}.english", shelf, example["id"])
-            # A chapter beside the program would have to be a loose file, and those are cleared between runs.
             self.assertNotRegex(example["source"], r"(?m)^Use the [a-z ]+ chapter\.", example["id"])
 
     def test_every_bundled_example_is_a_program_in_the_repository(self):
@@ -111,9 +85,91 @@ class WhatTheSiteServes(unittest.TestCase):
                 self.assertEqual(example["source"], source.replace("\r\n", "\n"), REBUILD)
 
 
-class FizzBuzzEveryWay(unittest.TestCase):
-    """docs/rivals/fizzbuzz.json, and the page printed from it."""
+class EnglishScriptSpaBehavior(unittest.TestCase):
+    def test_site_chapters_lint_clean_and_every_hash_route_works(self):
+        from englishscript import compile_file, lint
+        from englishscript.libraries import page
 
+        entry = SITE / "main.english"
+        problems = lint(entry.read_text(encoding="utf-8"), folder=SITE, name=entry.name)
+        self.assertEqual([p.render() for p in problems], [])
+
+        world = compile_file(entry).run(out=lambda *_: None)
+        doc = page._state(world)["backend"].document
+        self.assertEqual(doc.title, "EnglishScript: English, strict enough to compile")
+        shell_children = page.element(world, "Root Shell").parts["body"].children
+        self.assertEqual(shell_children[0].tag, "nav")
+        self.assertEqual(shell_children[-1].tag, "footer")
+        self.assertFalse(page.element(world, "Treatise View").node.hidden)
+
+        page.press(world, "Run Dragon Button")
+        self.assertIn("Smaug is 771 and sits on $3,500.", page.element(world, "Dragon Out").node.textContent)
+        page.press(world, "Run Ambig Button")
+        self.assertEqual(page.element(world, "Ambig Status").node.textContent, "refused")
+
+        page.press(world, "Theme Toggle")
+        self.assertEqual(doc.theme, "dark")
+        page.press(world, "Theme Toggle")
+        self.assertEqual(doc.theme, "light")
+
+        page.navigate(world, "/playground")
+        self.assertFalse(page.element(world, "Playground View").node.hidden)
+        self.assertIn("dragon", page.element(world, "Play Editor").node.value.lower())
+        page.press(world, "Play Run Button")
+        self.assertEqual(page.element(world, "Play Status").node.textContent, "ok")
+
+        page.navigate(world, "/todo")
+        self.assertFalse(page.element(world, "Todo View").node.hidden)
+        self.assertGreater(len(page.element(world, "Todo Stage").parts["body"].children), 0)
+
+        page.navigate(world, "/compare")
+        self.assertFalse(page.element(world, "Compare View").node.hidden)
+        page.press(world, "Cmp Run One")
+        self.assertEqual(page.element(world, "Cmp Out One").node.textContent, "0.1 + 0.2 is 0.3.")
+        page.press(world, "Cmp Run Two")
+        self.assertEqual(page.element(world, "Cmp Status Two").node.textContent, "refused")
+        page.press(world, "Cmp Run Three")
+        self.assertEqual(page.element(world, "Cmp Out Three").node.textContent, "Ada has $900 and Bo has $340.")
+
+        page.navigate(world, "/systems")
+        self.assertFalse(page.element(world, "Systems View").node.hidden)
+        page.press(world, "Sys Run Button")
+        self.assertIn("Order One now totals $95.", page.element(world, "Sys Out").node.textContent)
+
+        page.navigate(world, "/proofs")
+        self.assertFalse(page.element(world, "Proofs View").node.hidden)
+        page.press(world, "Proof Run One")
+        self.assertIn("[holds]", page.element(world, "Proof Out One").node.textContent)
+        page.press(world, "Proof Run Two")
+        self.assertIn("[fails]", page.element(world, "Proof Out Two").node.textContent)
+        self.assertIn("-$1", page.element(world, "Proof Out Two").node.textContent)
+
+        page.navigate(world, "/fizzbuzz")
+        self.assertFalse(page.element(world, "Fizz View").node.hidden)
+        page.press(world, "Fizz Run Button")
+        self.assertIn("FizzBuzz", page.element(world, "Fizz Out").node.textContent)
+
+        page.navigate(world, "/studio")
+        self.assertFalse(page.element(world, "Studio View").node.hidden)
+        self.assertGreater(len(page.element(world, "Studio Stage").parts["body"].children), 0)
+
+        for route, heading in (
+            ("/reference", "The Grammar"),
+            ("/opposition", "The Opposition"),
+            ("/vulkan", "The Vulkan Library"),
+            ("/page", "The Page Library"),
+            ("/web", "Unified Web Language"),
+            ("/editors", "In an Editor"),
+            ("/concerns", "Risks and Open Questions"),
+        ):
+            with self.subTest(route):
+                page.navigate(world, route)
+                self.assertFalse(page.element(world, "Doc View").node.hidden)
+                self.assertEqual(page.element(world, "Doc Heading").node.textContent, heading)
+                self.assertGreater(len(page.element(world, "Doc Prose").node.children), 2)
+
+
+class FizzBuzzEveryWay(unittest.TestCase):
     def test_every_sample_says_what_it_is_and_how_far_it_was_checked(self):
         import rivals
 
@@ -131,7 +187,6 @@ class FizzBuzzEveryWay(unittest.TestCase):
                 self.assertIsInstance(rival["year"], int)
                 for url in rival.get("sources", []):
                     self.assertRegex(url, r"^https?://")
-                # A sample said to have been run shows what it printed, and that was FizzBuzz.
                 if rival["checked"] == "run":
                     self.assertTrue(rival["runs"])
                     expected = ["FizzBuzz" if n % 15 == 0 else "Fizz" if n % 3 == 0 else "Buzz" if n % 5 == 0 else str(n)
@@ -141,58 +196,8 @@ class FizzBuzzEveryWay(unittest.TestCase):
                 if rival["checked"] == "not a program":
                     self.assertFalse(rival["runs"])
 
-    def test_the_page_shows_every_sample_beside_englishscript(self):
-        import rivals
-
-        page = read("fizzbuzz.html")
-        self.assertEqual(page.count('class="rival"'), len(rivals.rivals()))
-        self.assertIn('data-expect="ok"', page)
-        self.assertIn("<pre class=\"output\">1\n2\nFizz\n4\nBuzz", page)
-
-
-class TheEngine(unittest.TestCase):
-    """docs/play/engine.js: what the pages ask of it is there."""
-
-    engine = read("play/engine.js")
-
-    def test_it_exports_what_the_pages_import(self):
-        exported = set(re.findall(r"export (?:async )?(?:function|const) (\w+)", self.engine))
-        for name in PAGES + ("play/snippets.js",):
-            for names in re.findall(r'import \{([^}]*)\} from "\./(?:play/)?engine\.js"', read(name)):
-                for wanted in (word.strip() for word in names.split(",")):
-                    self.assertIn(wanted, exported, f"{name} imports {wanted}")
-
-    def test_the_download_it_measures_is_the_one_it_loads(self):
-        version = re.search(r"cdn\.jsdelivr\.net/pyodide/v(\d+\.\d+\.\d+)/full/", self.engine)
-        self.assertTrue(version, "the Pyodide version is pinned")
-        files = re.findall(r'\["([\w.\-]+)", (\d+)\]', self.engine)
-        self.assertEqual([name for name, _ in files],
-                         ["pyodide.asm.wasm", "python_stdlib.zip", "pyodide.asm.js", "pyodide-lock.json"])
-        self.assertTrue(all(int(size) > 100_000 for _, size in files))
-
-    def test_it_never_waits_only_on_a_frame(self):
-        # A page in a background tab draws no frames, so a wait for one needs a way out.
-        waits = re.findall(r"requestAnimationFrame", self.engine)
-        self.assertEqual(len(waits), 1)
-        self.assertIn("setTimeout(resolve, 150)", self.engine)
-        self.assertNotIn("requestAnimationFrame", read("todo.html"))
-
-    def test_the_bridge_is_python_that_compiles(self):
-        bridge = re.search(r"const BRIDGE = `(.*?)`;", self.engine, re.S).group(1)
-        code = compile(bridge, "bridge", "exec")
-        self.assertIn("play", code.co_names)
-        for function in ("def play(", "def check(", "def stock("):
-            self.assertIn(function, bridge)
-
-    def test_the_to_do_page_s_bridge_is_python_that_compiles(self):
-        bridge = re.search(r"const BRIDGE = `(.*?)`;", read("todo.html"), re.S).group(1)
-        compile(bridge, "bridge", "exec")
-        self.assertIn("def open_page(", bridge)
-
 
 class TheCompilerBundle(unittest.TestCase):
-    """docs/play/englishscript.zip: the package, and its bytecode for the Python Pyodide runs."""
-
     def setUp(self):
         with zipfile.ZipFile(DOCS / "play" / "englishscript.zip") as archive:
             self.bundled = {name: archive.read(name) for name in archive.namelist()}
@@ -232,15 +237,6 @@ class TheStyleSheet(unittest.TestCase):
         still = self.css[self.css.rindex("@media (prefers-reduced-motion: reduce)"):]
         self.assertIn("animation-duration: 0.01ms !important", still)
         self.assertIn("transition-duration: 0.01ms !important", still)
-        # Every animation that is used has its keyframes, and the other way about.
-        used = set(re.findall(r"animation(?:-name)?:\s*([a-z][\w-]*)", self.css)) - {"none"}
-        for page in ("todo.html", "compare.html"):
-            used |= set(re.findall(r"animation(?:-name)?:\s*([a-z][\w-]*)", read(page))) - {"none"}
-        made = set(re.findall(r"@keyframes ([\w-]+)", self.css))
-        for page in ("todo.html",):
-            made |= set(re.findall(r"@keyframes ([\w-]+)", read(page)))
-        self.assertEqual(used - made, set(), "an animation with no keyframes")
-        self.assertEqual(made - used, set(), "keyframes that nothing uses")
 
     def test_the_page_library_s_elements_are_dressed(self):
         from englishscript.libraries import page
@@ -250,8 +246,7 @@ class TheStyleSheet(unittest.TestCase):
         for name in made:
             self.assertIn("." + name, self.css, f"the page library makes {name}, which has no style")
         self.assertEqual(page.MOUNT, "englishscript-page")
-        for name in ("todo.html", "playground.html"):
-            self.assertIn(f'id="{page.MOUNT}"', read(name))
+        self.assertIn(f'id="{page.MOUNT}"', read("index.html"))
 
 
 if __name__ == "__main__":

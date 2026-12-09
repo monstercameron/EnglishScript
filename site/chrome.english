@@ -1,0 +1,24 @@
+Use the page library.
+Use the theme chapter.
+
+There is a panel called Root Shell, dressed as Site Shell.
+
+Inside Root Shell:
+  There is a navigation called Top Nav, dressed as Nav Bar.
+  Inside Top Nav:
+    There is a panel called Top Nav Inner, dressed as Nav Inner.
+    Inside Top Nav Inner:
+      There is a link called Nav Brand whose wording is "EnglishScript" and whose target is "#/", dressed as Nav Home.
+      There is a link called Nav Red whose wording is "Play Pokémon Red" and whose target is "red/index.html", dressed as Nav Link.
+      There is a link called Nav Treatise whose wording is "The treatise" and whose target is "#/", dressed as Nav Link.
+      There is a link called Nav Playground whose wording is "The playground" and whose target is "#/playground", dressed as Nav Link.
+      There is a link called Nav Todo whose wording is "A page" and whose target is "#/todo", dressed as Nav Link.
+      There is a link called Nav Compare whose wording is "Compared" and whose target is "#/compare", dressed as Nav Link.
+      There is a link called Nav Opposition whose wording is "The opposition" and whose target is "#/opposition", dressed as Nav Link.
+      There is a link called Nav Systems whose wording is "Four systems" and whose target is "#/systems", dressed as Nav Link.
+      There is a link called Nav Proofs whose wording is "Proofs" and whose target is "#/proofs", dressed as Nav Link.
+      There is a link called Nav Grammar whose wording is "The grammar" and whose target is "#/reference", dressed as Nav Link.
+      There is a link called Nav How whose wording is "The machinery" and whose target is "#/how", dressed as Nav Link.
+      There is a link called Nav Studio whose wording is "Studio" and whose target is "#/studio", dressed as Nav Link.
+      There is an outbound link called Nav Source whose wording is "The source" and whose target is "https://github.com/monstercameron/EnglishScript", dressed as Nav Link.
+      There is a button called Theme Toggle whose label is "Candlelight", dressed as Theme Button.

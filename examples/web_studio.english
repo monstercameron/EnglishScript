@@ -1,0 +1,455 @@
+Use the page library.
+
+Title the page "EnglishScript Studio — One Language Web App".
+Describe the page as "A complete web app written in one English language for markup, styling, layout, scripting and proofs.".
+
+A palette called Studio has:
+  Surface is "#f6f4ef".
+  Panel is "#ffffff".
+  Ink is "#1c1917".
+  Muted is "#6b655e".
+  Accent is "#b45309".
+  Accent ink is "#ffffff".
+  Border is "#e2ddd5".
+  Good is "#15803d".
+  Bad is "#b91c1c".
+  In dark mode:
+    Surface is "#141210".
+    Panel is "#1f1c19".
+    Ink is "#f5f1ea".
+    Muted is "#a8a29e".
+    Accent is "#f59e0b".
+    Accent ink is "#141210".
+    Border is "#342f2a".
+    Good is "#4ade80".
+    Bad is "#f87171".
+
+A font called Display uses "Georgia", serif.
+A font called Sans uses "Inter", system.
+A font called Mono uses "JetBrains Mono", monospace.
+
+Use the palette Studio.
+Use the font Sans.
+
+A look called Top Bar has:
+  Row with a gap of 12 pixels.
+  Items aligned to the center.
+  Padding is 14 pixels vertically and 24 pixels horizontally.
+  Background is panel.
+  Bottom border is 1 pixel in border.
+  Sticky at the top.
+  Layer is 20.
+  On a narrow screen:
+    Wrapped.
+    Padding is 12 pixels vertically and 16 pixels horizontally.
+
+A look called Brand Title has:
+  Font is Display.
+  Text size is 22 pixels.
+  Bold text.
+  Letter spacing is -0.5 pixels.
+
+A look called App Shell has:
+  Columns of 240 pixels and the rest with a gap of 24 pixels.
+  Width is at most 1,120 pixels, centered.
+  Padding is 24 pixels.
+  On a narrow screen:
+    Stack with a gap of 16 pixels.
+    Padding is 16 pixels.
+
+A look called Sidebar Box has:
+  Stack with a gap of 8 pixels.
+  Padding is 16 pixels.
+  Background is panel.
+  Border is 1 pixel in border.
+  Rounded corners are 12 pixels.
+  Shadow is soft.
+
+A look called Nav Button has:
+  Full width.
+  Padding is 10 pixels vertically and 14 pixels horizontally.
+  Rounded corners are 8 pixels.
+  Background is transparent.
+  Border is none.
+  Text color is ink.
+  Text aligned to the left.
+  Medium text.
+  Pointer cursor.
+  Smooth transition over 0.15 seconds.
+  When hovered:
+    Background is surface.
+  When chosen:
+    Background is accent.
+    Text color is accent ink.
+  When focused:
+    Outline is 2 pixels in accent, offset by 2 pixels.
+
+A look called Primary Button has:
+  Background is accent.
+  Text color is accent ink.
+  Border is none.
+  Padding is 10 pixels vertically and 16 pixels horizontally.
+  Rounded corners are 8 pixels.
+  Bold text.
+  Pointer cursor.
+  Smooth transition over 0.15 seconds.
+  When hovered:
+    Background is accent darkened by 10%.
+    Lifted by 1 pixel.
+  When pressed:
+    Lifted by 0 pixels.
+  When disabled:
+    Opacity is 45%.
+    Default cursor.
+
+A look called Ghost Button has:
+  Background is panel.
+  Text color is ink.
+  Border is 1 pixel in border.
+  Padding is 8 pixels vertically and 14 pixels horizontally.
+  Rounded corners are 8 pixels.
+  Pointer cursor.
+  Smooth transition over 0.15 seconds.
+  When hovered:
+    Background is surface.
+
+A look called Surface Card has:
+  Stack with a gap of 14 pixels.
+  Padding is 20 pixels.
+  Background is panel.
+  Border is 1 pixel in border.
+  Rounded corners are 12 pixels.
+  Shadow is soft.
+  Fade in over 0.25 seconds.
+
+A look called Metric Grid has:
+  Grid of 3 columns with a gap of 14 pixels.
+  On a narrow screen:
+    Stack with a gap of 12 pixels.
+
+A look called Metric Tile has:
+  Stack with a gap of 4 pixels.
+  Padding is 16 pixels.
+  Background is surface.
+  Border is 1 pixel in border.
+  Rounded corners are 10 pixels.
+
+A look called Alert Highlight has:
+  Border is 2 pixels in bad.
+  Background is bad at 12% opacity.
+
+A look called Pill Badge has:
+  Pill shaped.
+  Padding is 3 pixels vertically and 10 pixels horizontally.
+  Background is accent at 15% opacity.
+  Text color is accent.
+  Border is none.
+  Text size is 12 pixels.
+  Bold text.
+
+A look called Muted Text has:
+  Text color is muted.
+  Text size is 14 pixels.
+
+A look called Push Right has:
+  Pushed to the right.
+
+A look called Input Grow has:
+  Growing.
+
+A look called Modal Sheet has:
+  Stack with a gap of 14 pixels.
+  Padding is 24 pixels.
+  Rounded corners are 14 pixels.
+  Shadow is deep.
+
+A tab is a kind of button.
+Dress each tab as Nav Button.
+
+An expense has a title (text) and an amount (money).
+An expense's amount is never less than $0.
+
+Let the grid columns be 3.
+
+To record a label (text) for an amount (money):
+  This verb works only when the amount is more than $0.
+  This verb works only when the amount is at most $500.
+  In every case, the amount is at least $0.
+  There is a new expense whose title is the label and whose amount is the amount.
+
+There is a router called Routes.
+There is a keyboard called Shortcuts whose keys are a list of "Mod+k" and "Escape" and whose typing keys are a list of "Escape".
+
+There is a header called Top Bar.
+Dress Top Bar as Top Bar.
+Inside Top Bar:
+  There is a heading called Brand whose wording is "EnglishScript Studio" and whose level is 1.
+  Dress Brand as Brand Title.
+  There is a badge called Mode Badge whose wording is "100% English".
+  Dress Mode Badge as Pill Badge.
+  There is a field called Quick Search whose hint is "Search tasks (Ctrl/Cmd+K)..." and whose format is search.
+  Dress Quick Search as Input Grow.
+  There is a toggle called Dark Switch whose label is "Dark mode".
+  Dress Dark Switch as Push Right.
+
+There is a panel called Shell.
+Dress Shell as App Shell.
+Inside Shell:
+  There is a sidebar called Side Rail.
+  Dress Side Rail as Sidebar Box.
+  Inside Side Rail:
+    There is a heading called Nav Title whose wording is "Workspace" and whose level is 3.
+    There is a navigation called Nav Menu.
+    Inside Nav Menu:
+      There is a tab called Tasks Tab whose label is "Tasks".
+      There is a tab called Budget Tab whose label is "Budget".
+      There is a tab called Settings Tab whose label is "Settings".
+    There is a divider called Rail Rule.
+    There is a note called Route Readout whose wording is "Route: /tasks".
+    Dress Route Readout as Muted Text.
+    There is a button called Export Button whose label is "Export report".
+    Dress Export Button as Ghost Button.
+    There is a button called Copy Button whose label is "Copy summary".
+    Dress Copy Button as Ghost Button.
+
+  There is an article called Stage.
+  Inside Stage:
+    There is a panel called Metrics.
+    Dress Metrics as Metric Grid.
+    Inside Metrics:
+      There is a panel called Open Tile.
+      Dress Open Tile as Metric Tile.
+      Inside Open Tile:
+        There is a paragraph called Open Label whose wording is "Open tasks".
+        Dress Open Label as Muted Text.
+        There is a heading called Open Stat whose wording is "0" and whose level is 2.
+
+      There is a panel called Spend Tile.
+      Dress Spend Tile as Metric Tile.
+      Inside Spend Tile:
+        There is a paragraph called Spend Label whose wording is "Total spend".
+        Dress Spend Label as Muted Text.
+        There is a heading called Spend Stat whose wording is "$0" and whose level is 2.
+
+      There is a panel called Ceiling Tile.
+      Dress Ceiling Tile as Metric Tile.
+      Inside Ceiling Tile:
+        There is a paragraph called Ceiling Label whose wording is "Budget used".
+        Dress Ceiling Label as Muted Text.
+        There is a gauge called Budget Gauge whose level is 0 and whose limit is 1000.
+
+    There is a panel called Tasks View.
+    Dress Tasks View as Surface Card.
+    Inside Tasks View:
+      There is a heading called Tasks Heading whose wording is "Tasks" and whose level is 2.
+      There is a panel called Task Entry Bar.
+      Arrange Task Entry Bar as a row with a gap of 10 pixels.
+      Inside Task Entry Bar:
+        There is a field called Task Input whose hint is "Add a new task...".
+        Dress Task Input as Input Grow.
+        There is a button called Create Task Button whose label is "Add task".
+        Dress Create Task Button as Primary Button.
+      There is a panel called Task Stack.
+      Arrange Task Stack as a stack with a gap of 8 pixels.
+      There is an expander called Notes Drawer whose summary is "Scratchpad notes".
+      Inside Notes Drawer:
+        There is an editor called Scratchpad whose hint is "Write session notes..." and whose line count is 4.
+
+    There is a panel called Budget View.
+    Dress Budget View as Surface Card.
+    Inside Budget View:
+      There is a heading called Budget Heading whose wording is "Approved expenses" and whose level is 2.
+      There is a paragraph called Budget Hint whose wording is "System 3 proves every approved expense is at most $500.".
+      Dress Budget Hint as Muted Text.
+      There is a panel called Cost Bar.
+      Arrange Cost Bar as a row with a gap of 10 pixels.
+      Inside Cost Bar:
+        There is a field called Cost Title whose hint is "Description (e.g. Cloud hosting)".
+        Dress Cost Title as Input Grow.
+        There is a slider called Cost Dial whose label is "Amount ($)" and whose minimum is 10 and whose maximum is 600 and whose step is 10 and whose level is 120.
+        There is a button called Approve Button whose label is "Approve".
+        Dress Approve Button as Primary Button.
+      There is a note called Budget Notice.
+      There is a table called Cost Table whose title is "Ledger".
+      Inside Cost Table:
+        There is a row called Cost Header whose words are a list of "Item" and "Amount".
+        Now Cost Header is leading.
+      There is a button called Reset Budget Button whose label is "Clear expenses...".
+      Dress Reset Budget Button as Ghost Button.
+
+    There is a panel called Settings View.
+    Dress Settings View as Surface Card.
+    Inside Settings View:
+      There is a heading called Settings Heading whose wording is "Appearance & layout" and whose level is 2.
+      There is a slider called Column Dial whose label is "Metric grid columns" and whose minimum is 1 and whose maximum is 3 and whose level is 3.
+      There is a checkbox called Compact Box whose label is "Compact spacing".
+      There is a button called Reset Memory Button whose label is "Forget saved notes".
+      Dress Reset Memory Button as Ghost Button.
+      There is a note called Settings Status.
+
+There is a dialog called Confirm Reset whose title is "Clear all expenses?".
+Dress Confirm Reset as Modal Sheet.
+Inside Confirm Reset:
+  There is a heading called Confirm Heading whose wording is "Clear all expenses?" and whose level is 3.
+  There is a paragraph called Confirm Copy whose wording is "This removes every recorded expense from the ledger.".
+  There is a panel called Confirm Actions.
+  Arrange Confirm Actions as a row with a gap of 10 pixels.
+  Inside Confirm Actions:
+    There is a button called Cancel Clear whose label is "Cancel".
+    Dress Cancel Clear as Ghost Button.
+    There is a button called Do Clear whose label is "Yes, clear".
+    Dress Do Clear as Primary Button.
+
+To seed starter data:
+  Inside Task Stack:
+    There is a new card whose wording is "Try toggling Dark mode in the top bar" and whose tag is "theme".
+    There is a new card whose wording is "Switch between Tasks, Budget and Settings" and whose tag is "router".
+    There is a new card whose wording is "Press Ctrl/Cmd+K to jump to search" and whose tag is "keys".
+  Record "Design kit" for $180.
+  Record "WASM hosting" for $240.
+
+To rebuild ledger:
+  For each row whose table is Cost Table:
+    If the row is not leading:
+      Remove the row.
+  For each expense:
+    Inside Cost Table:
+      There is a new row whose words are a list of the expense's title and "{the expense's amount}".
+  Let the spent be the total amount of all expenses.
+  Set Spend Stat's wording to "{the spent}".
+  Set Budget Gauge's level to the spent / $1.
+  If the spent is more than $750:
+    Layer Alert Highlight onto Spend Tile.
+  Otherwise:
+    Strip Alert Highlight from Spend Tile.
+
+To show active view:
+  Let the route be the current route.
+  Set Route Readout's wording to "Route: {the route}".
+  If the route is "/budget":
+    Now Tasks View is hidden.
+    Now Budget View is not hidden.
+    Now Settings View is hidden.
+    Now Tasks Tab is not chosen.
+    Now Budget Tab is chosen.
+    Now Settings Tab is not chosen.
+  Otherwise if the route is "/settings":
+    Now Tasks View is hidden.
+    Now Budget View is hidden.
+    Now Settings View is not hidden.
+    Now Tasks Tab is not chosen.
+    Now Budget Tab is not chosen.
+    Now Settings Tab is chosen.
+  Otherwise:
+    Now Tasks View is not hidden.
+    Now Budget View is hidden.
+    Now Settings View is hidden.
+    Now Tasks Tab is chosen.
+    Now Budget Tab is not chosen.
+    Now Settings Tab is not chosen.
+
+Keep Create Task Button disabled when Task Input's wording is "".
+Keep Cost Title invalid when Cost Title's wording is "".
+Keep Open Stat's wording as "{the number of cards whose wording contains Quick Search's wording}".
+Keep each card hidden when Quick Search's wording is not "" and the card's wording does not contain Quick Search's wording.
+
+Seed starter data.
+Rebuild ledger.
+Let the saved note be the memory of "studio-note".
+If the saved note is not nothing:
+  Set Scratchpad's wording to the saved note.
+Go to "/tasks".
+Show active view.
+
+Whenever Routes is changed:
+  Show active view.
+
+Whenever Tasks Tab is pressed:
+  Go to "/tasks".
+
+Whenever Budget Tab is pressed:
+  Go to "/budget".
+
+Whenever Settings Tab is pressed:
+  Go to "/settings".
+
+Whenever Dark Switch is changed:
+  If Dark Switch is checked:
+    Use dark mode.
+    Set Mode Badge's wording to "Dark theme".
+  Otherwise:
+    Use light mode.
+    Set Mode Badge's wording to "Light theme".
+
+Whenever Create Task Button is pressed or Task Input is entered:
+  If Task Input's wording is not "":
+    Inside Task Stack:
+      There is a new card whose wording is Task Input's wording.
+    Set Task Input's wording to "".
+    Focus Task Input.
+
+Whenever a card becomes dismissed:
+  Remove the card.
+
+Whenever Scratchpad is changed:
+  Remember Scratchpad's wording under "studio-note".
+
+Whenever Approve Button is pressed:
+  If Cost Title's wording is "":
+    Set Budget Notice's wording to "Enter a description first.".
+  Otherwise:
+    Let the value be Cost Dial's level * $1.
+    If the value is more than $0 and the value is at most $500:
+      Record Cost Title's wording for the value.
+      Set Cost Title's wording to "".
+      Set Budget Notice's wording to "Approved {the value}.".
+      Rebuild ledger.
+    Otherwise:
+      Set Budget Notice's wording to "Each expense must be more than $0 and at most $500.".
+
+Whenever Reset Budget Button is pressed:
+  Open Confirm Reset.
+
+Whenever Cancel Clear is pressed:
+  Close Confirm Reset.
+
+Whenever Do Clear is pressed:
+  For each expense:
+    Remove the expense.
+  Rebuild ledger.
+  Close Confirm Reset.
+  Set Budget Notice's wording to "Ledger cleared.".
+
+Whenever Column Dial is changed:
+  Set the grid columns to Column Dial's level.
+  Arrange Metrics as a grid of the grid columns columns with a gap of 14 pixels.
+  Set Settings Status's wording to "Showing {the grid columns} metric columns.".
+
+Whenever Compact Box is changed:
+  If Compact Box is checked:
+    Style Stage:
+      Gap is 8 pixels.
+    Set Settings Status's wording to "Compact spacing on.".
+  Otherwise:
+    Style Stage:
+      Gap is 18 pixels.
+    Set Settings Status's wording to "Standard spacing on.".
+
+Whenever Reset Memory Button is pressed:
+  Forget "studio-note".
+  Set Scratchpad's wording to "".
+  Set Settings Status's wording to "Saved notes cleared.".
+
+Whenever Copy Button is pressed:
+  Copy "Open tasks: {Open Stat's wording}, Spend: {Spend Stat's wording}" to the clipboard.
+  Set Route Readout's wording to "Copied summary!".
+
+Whenever Export Button is pressed:
+  Download "EnglishScript Studio Report{new line}Open tasks: {Open Stat's wording}{new line}Total spend: {Spend Stat's wording}{new line}" as "studio-report.txt".
+  Set Route Readout's wording to "Exported studio-report.txt".
+
+Whenever Shortcuts is pressed:
+  If Shortcuts's key is "Mod+k":
+    Focus Quick Search.
+  Otherwise if Shortcuts's key is "Escape":
+    Close Confirm Reset.

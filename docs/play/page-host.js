@@ -2,12 +2,27 @@
   const PREFIX = 'englishscript:';
   const LEAVING = 260;
   const SHADES = [[255, 255, 255], [170, 170, 170], [85, 85, 85], [0, 0, 0]];
-  const TAGS = new Set(['section', 'h1', 'h2', 'div', 'p', 'input', 'button', 'span', 'canvas', 'img', 'a',
-    'table', 'caption', 'tbody', 'tr', 'td', 'select', 'option', 'pre', 'code']);
-  const MEMBERS = new Set(['className', 'textContent', 'value', 'checked', 'selected', 'hidden']);
-  const ATTRIBUTES = /^(?:role|type|autocomplete|contenteditable|spellcheck|title|placeholder|value|disabled|style|src|alt|href|tabindex|aria-[a-z]+|data-[a-z]+)$/;
+  const TAGS = new Set([
+    'section', 'header', 'nav', 'aside', 'article', 'footer', 'dialog', 'details', 'summary',
+    'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'div', 'p', 'hr', 'label', 'input', 'textarea', 'button',
+    'span', 'canvas', 'img', 'a', 'table', 'caption', 'tbody', 'tr', 'td', 'select', 'option', 'pre', 'code',
+  ]);
+  const MEMBERS = new Set(['className', 'textContent', 'value', 'checked', 'selected', 'hidden', 'disabled', 'open']);
+  const ATTRIBUTES = /^(?:role|type|autocomplete|contenteditable|spellcheck|title|placeholder|value|disabled|style|src|alt|href|tabindex|min|max|step|rows|target|rel|open|aria-[a-z-]+|data-[a-z-]+)$/;
+  const ALLOWED_STYLE_PROPS = new Set([
+    'display', 'flex-direction', 'flex-wrap', 'flex', 'gap', 'align-items', 'justify-content',
+    'grid-template-columns', 'grid-column', 'margin', 'margin-top', 'margin-right', 'margin-bottom',
+    'margin-left', 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
+    'width', 'min-width', 'max-width', 'height', 'min-height', 'max-height', 'overflow', 'overflow-y',
+    'position', 'top', 'right', 'bottom', 'left', 'inset', 'z-index', 'background', 'background-color',
+    'color', 'border', 'border-top', 'border-right', 'border-bottom', 'border-left', 'border-radius',
+    'outline', 'outline-offset', 'box-shadow', 'opacity', 'font-family', 'font-size', 'font-weight',
+    'font-style', 'line-height', 'letter-spacing', 'text-align', 'text-transform', 'text-decoration',
+    'white-space', 'text-overflow', 'cursor', 'transform', 'transition', 'animation', 'object-fit',
+    'aspect-ratio',
+  ]);
   const STYLES = { text: 'es-code-text', keyword: 'es-code-keyword', string: 'es-code-string', number: 'es-code-number' };
-  const CLICKS = { 'es-button': 'pressed', 'es-card-star': 'starred', 'es-card-cross': 'dismissed' };
+  const CLICKS = { 'es-button': 'pressed', 'es-card-star': 'starred', 'es-card-cross': 'dismissed', 'es-clickable': 'panel_pressed' };
 
   function safe(address, pictures = false) {
     address = String(address).trim();
@@ -178,6 +193,71 @@
           keep(String(rest[0]), String(rest[1]));
           continue;
         }
+        if (op === 'forget') {
+          try { storage.removeItem(PREFIX + String(rest[0])); } catch (_) {}
+          continue;
+        }
+        if (op === 'title') {
+          document.title = String(rest[0]);
+          continue;
+        }
+        if (op === 'desc') {
+          if (document.querySelector && document.head) {
+            let meta = document.querySelector('meta[name="description"]');
+            if (!meta) {
+              meta = document.createElement('meta');
+              meta.setAttribute('name', 'description');
+              document.head.appendChild(meta);
+            }
+            meta.setAttribute('content', String(rest[0]));
+          }
+          continue;
+        }
+        if (op === 'theme') {
+          const mode = String(rest[0]);
+          if (document.documentElement) {
+            if (mode === 'system') document.documentElement.removeAttribute('data-theme');
+            else document.documentElement.setAttribute('data-theme', mode);
+          }
+          continue;
+        }
+        if (op === 'css') {
+          if (document.getElementById && document.head) {
+            let tag = document.getElementById('es-app-style');
+            if (!tag) {
+              tag = document.createElement('style');
+              tag.setAttribute('id', 'es-app-style');
+              document.head.appendChild(tag);
+            }
+            tag.textContent = String(rest[0]);
+          }
+          continue;
+        }
+        if (op === 'route') {
+          if (window.location) {
+            const wanted = '#' + String(rest[0]);
+            if (window.location.hash !== wanted) window.location.hash = wanted;
+          }
+          continue;
+        }
+        if (op === 'copy') {
+          try { window.navigator.clipboard.writeText(String(rest[0])); } catch (_) {}
+          continue;
+        }
+        if (op === 'download') {
+          try {
+            const blob = new Blob([String(rest[1])], { type: 'text/plain;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.setAttribute('href', url);
+            a.setAttribute('download', String(rest[0]));
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            URL.revokeObjectURL(url);
+          } catch (_) {}
+          continue;
+        }
         if (op === 'keys') {
           const [serial, keys, typingKeys] = rest;
           if (!Array.isArray(keys) || !keys.length) keyboards.delete(serial);
@@ -197,6 +277,26 @@
         if (op === 'set' && MEMBERS.has(rest[1])) {
           element[rest[1]] = rest[2];
           if (rest[1] === 'textContent') written.set(element, rest[2]);
+        } else if (op === 'style' && ALLOWED_STYLE_PROPS.has(rest[1])) {
+          const prop = String(rest[1]);
+          const val = String(rest[2]);
+          if (element.style && element.style.setProperty) {
+            if (!val) element.style.removeProperty(prop);
+            else element.style.setProperty(prop, val);
+          }
+        } else if (op === 'focus') {
+          if (element.focus) element.focus();
+        } else if (op === 'scroll') {
+          if (element.scrollIntoView) element.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        } else if (op === 'dialog') {
+          const want = Boolean(rest[1]);
+          if (want && element.showModal && !element.open) {
+            try { element.showModal(); } catch (_) { element.setAttribute('open', ''); }
+          } else if (!want && element.close && element.open) {
+            try { element.close(); } catch (_) { element.removeAttribute('open'); }
+          } else {
+            element.open = want;
+          }
         } else if (op === 'attr' && ATTRIBUTES.test(rest[1])) {
           element.setAttribute(rest[1], attribute(rest[1], String(rest[2])));
         } else if (op === 'unattr') {
@@ -239,16 +339,37 @@
     container.addEventListener('input', event => {
       const field = find(event.target, '.es-field');
       if (field) send('typed', field, field.value);
+      const editor = find(event.target, '.es-editor');
+      if (editor) send('edited', editor, editor.value);
+      const slider = find(event.target, '.es-slider-input');
+      if (slider) send('slid', slider, slider.value);
     }, until);
     container.addEventListener('change', event => {
       const box = find(event.target, '.es-card-box');
       if (box) send('ticked', box, box.checked);
+      const tog = find(event.target, '.es-toggle-input');
+      if (tog) send('checked', tog, tog.checked);
+      const cb = find(event.target, '.es-checkbox-input');
+      if (cb) send('box_checked', cb, cb.checked);
       const menu = find(event.target, '.es-menu');
       if (menu) send('picked', menu, menu.value);
     }, until);
+    container.addEventListener('close', event => {
+      const dlg = find(event.target, '.es-dialog');
+      if (dlg) send('dialog_dismissed', dlg);
+    }, { ...until, capture: true });
+    container.addEventListener('toggle', event => {
+      const exp = find(event.target, '.es-expander');
+      if (exp) send('expander_toggled', exp, Boolean(exp.open));
+    }, { ...until, capture: true });
     container.addEventListener('keydown', event => {
       const field = find(event.target, '.es-field');
       if (field && event.key === 'Enter') send('entered', field, field.value);
+      const clickable = find(event.target, '.es-clickable');
+      if (clickable && event.target === clickable && (event.key === 'Enter' || event.key === ' ')) {
+        event.preventDefault();
+        send('panel_pressed', clickable);
+      }
       const words = find(event.target, '.es-card-words');
       if (!words) return;
       if (event.key === 'Enter') {
@@ -270,23 +391,43 @@
       const tag = String(target.tagName || '').toLowerCase();
       return tag === 'input' || tag === 'textarea' || tag === 'select' || Boolean(target.isContentEditable);
     }
+    function matchKeyChord(keys, event) {
+      const key = String(event.key);
+      if (!event.altKey && !event.ctrlKey && !event.metaKey) return keys.has(key) ? key : null;
+      const k = key.length === 1 ? key.toLowerCase() : key;
+      const shift = Boolean(event.shiftKey);
+      const candidates = [];
+      if (event.ctrlKey || event.metaKey) candidates.push((shift ? 'Mod+Shift+' : 'Mod+') + k);
+      if (event.ctrlKey) candidates.push((shift ? 'Ctrl+Shift+' : 'Ctrl+') + k);
+      if (event.metaKey) candidates.push((shift ? 'Meta+Shift+' : 'Meta+') + k);
+      if (event.altKey) candidates.push((shift ? 'Alt+Shift+' : 'Alt+') + k);
+      for (const cand of candidates) if (keys.has(cand)) return cand;
+      return null;
+    }
     if (window.addEventListener) {
+      window.addEventListener('hashchange', () => {
+        if (!window.location) return;
+        const raw = String(window.location.hash || '').replace(/^#/, '') || '/';
+        sendKey('route', 0, raw.startsWith('/') ? raw : '/' + raw);
+      }, until);
       window.addEventListener('keydown', event => {
-        if (!keyboards.size || event.altKey || event.ctrlKey || event.metaKey || event.repeat) return;
-        const key = String(event.key);
+        if (!keyboards.size || event.repeat) return;
         const typing = isTypingTarget(event.target);
+        const hasMod = Boolean(event.altKey || event.ctrlKey || event.metaKey);
         for (const [serial, spec] of keyboards) {
-          if (!spec.keys.has(key)) continue;
-          if (typing && !spec.typing.has(key)) continue;
+          const matched = matchKeyChord(spec.keys, event);
+          if (!matched) continue;
+          if (typing && !spec.typing.has(matched) && !hasMod) continue;
           event.preventDefault();
-          sendKey('keydown', serial, key);
+          sendKey('keydown', serial, matched);
         }
       }, until);
       window.addEventListener('keyup', event => {
         if (!keyboards.size) return;
         const key = String(event.key);
         for (const [serial, spec] of keyboards) {
-          if (spec.keys.has(key)) sendKey('keyup', serial, key);
+          const matched = matchKeyChord(spec.keys, event) || (spec.keys.has(key) ? key : null);
+          if (matched) sendKey('keyup', serial, matched);
         }
       }, until);
       window.addEventListener('blur', () => {

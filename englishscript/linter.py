@@ -377,6 +377,10 @@ class Collector:
             return []
         first = low[0]
         if first in ("a", "an") and len(low) > 2:
+            if low[1] in ("palette", "font", "look") and low[2] == "called":
+                stop = ("uses",) if low[1] == "font" else ("has",)
+                found = run_of_words(3, stop)
+                return [found] if found else []
             if low[2] == "(" and len(low) > 6 and low[3] == "plural" and low[6] == "has":
                 # "A person (plural people) has ...": the stated plural instead of the one by rule.
                 names = [(low[1],), (low[4],)]
@@ -402,7 +406,7 @@ class Collector:
         if first == "the" and "of" in low:
             return [run_of_words(1, ("of",))]
         if first == "there" and "called" in low:
-            return [run_of_words(low.index("called") + 1, ("whose",))]
+            return [run_of_words(low.index("called") + 1, ("whose", "dressed"))]
         if first == "to" and len(low) > 1:
             if low[1:4] == ["work", "out", "the"]:
                 return [run_of_words(4, ROLE_WORDS)]

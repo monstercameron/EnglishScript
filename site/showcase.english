@@ -1,0 +1,247 @@
+Use the page and sandbox libraries.
+Use the theme chapter.
+
+Let the studio mounted flag be no.
+
+Let the sys roles copy be these lines:
+  "Conventional software splits requirements, implementation, tests, prompts, and formal specs into separate artifacts that drift apart. In EnglishScript, every role reads the same executable source at its own level of abstraction:"
+  ""
+  "- **Business analyst**: reads kinds, rules (`never less than $0`), and promises (`By the end, ...`)."
+  "- **Software engineer**: writes verbs, chapters, UI looks, and state transitions."
+  "- **AI agent**: generates implementations and handles uncertain text via typed System 1/2 calls."
+  "- **Formal verifier**: proves every rule and promise holds across all paths before execution."
+
+Let the sys demo src be these lines:
+  "An order has a total (money) and a status (text)."
+  "An order's total is never less than $0."
+  "There is an order called Order One whose total is $120 and whose status is ""new""."
+  ""
+  "To discount an order by a saving (money):"
+  "  By the end, the order's total is at least $0."
+  "  If the saving is more than $0 and the saving is at most the order's total:"
+  "    Subtract the saving from the order's total."
+  ""
+  "Discount Order One by $25."
+  "Say ""{{Order One}} now totals {{Order One's total}}."""
+
+Let the proof pass one be these lines:
+  "A knight has a purse (money)."
+  "A knight's purse is never less than $0."
+  ""
+  "To pay an amount (money) from a giver (knight) to a taker (knight):"
+  "  By the end, the giver's purse is at least $0."
+  "  If the amount is more than $0 and the amount is at most the giver's purse:"
+  "    Subtract the amount from the giver's purse."
+  "    Add the amount to the taker's purse."
+
+Let the proof broken one be these lines:
+  "A knight has a purse (money)."
+  "A knight's purse is never less than $0."
+  ""
+  "To overdraw an amount (money) from a giver (knight):"
+  "  By the end, the giver's purse is at least $0."
+  "  Subtract the amount from the giver's purse."
+
+Let the proof pass two be these lines:
+  "To work out the clamped (number) of a value (number):"
+  "  By the end, the answer is at least 0 and the answer is at most 100."
+  "  If the value is less than 0:"
+  "    The answer is 0."
+  "  Otherwise if the value is more than 100:"
+  "    The answer is 100."
+  "  Otherwise:"
+  "    The answer is the value."
+
+Let the proof broken two be these lines:
+  "To work out the bad clamp (number) of a value (number):"
+  "  By the end, the answer is at most 100."
+  "  If the value is less than 0:"
+  "    The answer is 0."
+  "  Otherwise:"
+  "    The answer is the value."
+
+Let the how prose copy be these lines:
+  "## The compilation pipeline"
+  ""
+  "1. **Lexer (`englishscript/lexer.py`)** splits lines by indentation and ending punctuation (period or colon), keeping exact spans for teacher-style diagnostics."
+  "2. **Compiler (`englishscript/compiler.py`)** resolves kinds, pronouns, adjectives, prepositional verbs, and `Inside` blocks in one strict pass — refusing any sentence with two readings."
+  "3. **System 3 Prover (`englishscript/prover.py`)** lowers verbs and rules into symbolic IR and verifies linear arithmetic, state machines, and invariants via an exact rational Simplex solver."
+  "4. **Runtime (`englishscript/runtime.py`)** executes exact `Fraction` arithmetic, atomic `Try` snapshots, reactive `Keep` / `Whenever` turns, and cooperative async strands."
+  "5. **Unified Web Engine (`page.py`, `_web_style.py`, `_web_syntax.py`)** turns English palettes, fonts, looks, semantic landmarks, and hash routers into deterministic `@layer` CSS and reactive DOM updates."
+  "6. **Single-HTML Packager (`app_builder.py`)** bundles the runtime and your EnglishScript chapters into one self-contained `.html` file that boots on Pyodide WebAssembly — which is how this very site is built."
+  ""
+  "Read the full specifications: [The Grammar](#/reference), [The Page Library](#/page), [Unified Web Language](#/web), [In an Editor](#/editors), [Vulkan Library](#/vulkan), [Risks and Open Questions](#/concerns)."
+
+Let the fizz src be these lines:
+  "Let the count be 1."
+  "Repeat 20 times:"
+  "  If the count is divisible by 15:"
+  "    Say ""FizzBuzz"""
+  "  Otherwise if the count is divisible by 3:"
+  "    Say ""Fizz"""
+  "  Otherwise if the count is divisible by 5:"
+  "    Say ""Buzz"""
+  "  Otherwise:"
+  "    Say the count."
+  "  Add 1 to the count."
+
+There is a hidden article called Systems View, dressed as Book Column.
+
+Inside Systems View:
+  There is a heading called Sys Heading whose wording is "Four Systems" and whose level is 1, dressed as Page Heading.
+  There is a paragraph called Sys Standfirst whose wording is "One English vocabulary across exact rules, statistical judgment, language models, and compile-time mathematical proof — readable at different levels of abstraction by every role on a team.", dressed as Standfirst.
+
+  There is a table called Sys Overview Table, dressed as Ledger Table.
+  Inside Sys Overview Table:
+    There is a leading row called Sys Head whose words are a list of "System", "What it does", "When it runs" and "Guarantee".
+    There is a row called Sys Row Zero whose words are a list of "System 0", "Deterministic rules, exact fractions, money, tables", "Runtime", "Exact and repeatable".
+    There is a row called Sys Row One whose words are a list of "System 1", "Statistical judges across confidence bands", "Runtime", "Explicit thresholds and fallbacks".
+    There is a row called Sys Row Two whose words are a list of "System 2", "Language models returning typed replies", "Runtime", "Typed schema and Try recovery".
+    There is a row called Sys Row Three whose words are a list of "System 3", "Compile-time proofs of invariants and promises", "Compile time", "Refuses programs that can violate a promise".
+
+  There is a heading called Sys Roles Heading whose wording is "One source, four roles" and whose level is 2, dressed as Section Heading.
+  There is a prose called Sys Roles Prose whose wording is the sys roles copy.
+
+  There is a panel called Sys Card, dressed as Snippet Card.
+  Inside Sys Card:
+    There is a code called Sys Code whose wording is the sys demo src, dressed as Snippet Program.
+    There is a panel called Sys Bar, dressed as Snippet Bar.
+    Inside Sys Bar:
+      There is a button called Sys Run Button whose label is "Run it", dressed as Small Button.
+      There is a button called Sys Prove Button whose label is "Prove it", dressed as Small Button.
+      There is a note called Sys Status whose wording is "ready", dressed as Status Good.
+    There is a note called Sys Out whose wording is "Press Run it or Prove it.", dressed as Output Box.
+
+There is a hidden article called Proofs View, dressed as Book Column.
+
+Inside Proofs View:
+  There is a heading called Proof Heading whose wording is "Live Proofs" and whose level is 1, dressed as Page Heading.
+  There is a paragraph called Proof Standfirst whose wording is "System 3 proves promises and invariants before a program runs. Press Prove it on each demo below to watch the real Simplex and symbolic prover verify passing code and refuse broken code with a counterexample.", dressed as Standfirst.
+
+  There is a heading called Proof Heading One whose wording is "1. Passing proof: exact transfer conservation" and whose level is 2, dressed as Section Heading.
+  There is a panel called Proof Card One, dressed as Snippet Card.
+  Inside Proof Card One:
+    There is a code called Proof Code One whose wording is the proof pass one, dressed as Snippet Program.
+    There is a panel called Proof Bar One, dressed as Snippet Bar.
+    Inside Proof Bar One:
+      There is a button called Proof Run One whose label is "Prove it", dressed as Small Button.
+      There is a note called Proof Status One whose wording is "holds", dressed as Status Good.
+    There is a note called Proof Out One whose wording is "Press Prove it to see the proof ledger.", dressed as Output Box.
+
+  There is a heading called Proof Heading Two whose wording is "2. Failing proof: unchecked overdraft refused at compile time" and whose level is 2, dressed as Section Heading.
+  There is a panel called Proof Card Two, dressed as Snippet Card.
+  Inside Proof Card Two:
+    There is a code called Proof Code Two whose wording is the proof broken one, dressed as Snippet Program.
+    There is a panel called Proof Bar Two, dressed as Snippet Bar.
+    Inside Proof Bar Two:
+      There is a button called Proof Run Two whose label is "Prove it", dressed as Small Button.
+      There is a note called Proof Status Two whose wording is "refused", dressed as Status Bad.
+    There is a note called Proof Out Two whose wording is "Press Prove it to see the exact counterexample refusal.", dressed as Refusal Box.
+
+  There is a heading called Proof Heading Three whose wording is "3. Passing proof: branch-sensitive clamping" and whose level is 2, dressed as Section Heading.
+  There is a panel called Proof Card Three, dressed as Snippet Card.
+  Inside Proof Card Three:
+    There is a code called Proof Code Three whose wording is the proof pass two, dressed as Snippet Program.
+    There is a panel called Proof Bar Three, dressed as Snippet Bar.
+    Inside Proof Bar Three:
+      There is a button called Proof Run Three whose label is "Prove it", dressed as Small Button.
+      There is a note called Proof Status Three whose wording is "holds", dressed as Status Good.
+    There is a note called Proof Out Three whose wording is "Press Prove it to verify all three branches.", dressed as Output Box.
+
+  There is a heading called Proof Heading Four whose wording is "4. Failing proof: wrong upper bound caught statically" and whose level is 2, dressed as Section Heading.
+  There is a panel called Proof Card Four, dressed as Snippet Card.
+  Inside Proof Card Four:
+    There is a code called Proof Code Four whose wording is the proof broken two, dressed as Snippet Program.
+    There is a panel called Proof Bar Four, dressed as Snippet Bar.
+    Inside Proof Bar Four:
+      There is a button called Proof Run Four whose label is "Prove it", dressed as Small Button.
+      There is a note called Proof Status Four whose wording is "refused", dressed as Status Bad.
+    There is a note called Proof Out Four whose wording is "Press Prove it to see why the upper bound fails.", dressed as Refusal Box.
+
+There is a hidden article called How View, dressed as Book Column.
+
+Inside How View:
+  There is a heading called How Heading whose wording is "The Machinery" and whose level is 1, dressed as Page Heading.
+  There is a paragraph called How Standfirst whose wording is "How EnglishScript reads sentences, refuses ambiguity, proves promises, renders web apps, and runs inside a single HTML file with Pyodide WebAssembly.", dressed as Standfirst.
+  There is a prose called How Body whose wording is the how prose copy.
+
+There is a hidden article called Fizz View, dressed as Book Column.
+
+Inside Fizz View:
+  There is a heading called Fizz Heading whose wording is "FizzBuzz, Every Way" and whose level is 1, dressed as Page Heading.
+  There is a paragraph called Fizz Standfirst whose wording is "EnglishScript FizzBuzz running live beside seventy years of English-like languages.", dressed as Standfirst.
+
+  There is a panel called Fizz Card, dressed as Snippet Card.
+  Inside Fizz Card:
+    There is a code called Fizz Code whose wording is the fizz src, dressed as Snippet Program.
+    There is a panel called Fizz Bar, dressed as Snippet Bar.
+    Inside Fizz Bar:
+      There is a button called Fizz Run Button whose label is "Run it", dressed as Small Button.
+      There is a note called Fizz Status whose wording is "accepted", dressed as Status Good.
+    There is a note called Fizz Out whose wording is "Press Run it to print 1 to 20.", dressed as Output Box.
+
+  There is a table called Fizz Rivals Table, dressed as Ledger Table.
+  Inside Fizz Rivals Table:
+    There is a leading row called Fizz Head whose words are a list of "Language", "Year", "Family" and "Character".
+    There is a row called Fizz Row One whose words are a list of "COBOL", "1959", "Business English", "Divisions, paragraphs, and PERFORM VARYING.".
+    There is a row called Fizz Row Two whose words are a list of "HyperTalk", "1987", "Scripting English", "Natural event handlers for HyperCard stacks.".
+    There is a row called Fizz Row Three whose words are a list of "AppleScript", "1993", "Desktop automation", "Application dictionaries with English phrasing.".
+    There is a row called Fizz Row Four whose words are a list of "Inform 7", "2006", "Interactive fiction", "Rulebooks and natural-language world modeling.".
+    There is a row called Fizz Row Five whose words are a list of "Logical English", "2020", "Controlled logic", "Executable contracts translated to logic programming.".
+    There is a row called Fizz Row Six whose words are a list of "Catala", "2021", "Statutory law", "Literate legislation verified alongside code.".
+    There is a row called Fizz Row Seven whose words are a list of "EnglishScript", "2026", "Strict general-purpose", "Exact arithmetic, four systems, unified web UI, compile-time proofs.".
+
+There is a hidden article called Studio View, dressed as Wide Column.
+
+Inside Studio View:
+  There is a heading called Studio Heading whose wording is "EnglishScript Studio" and whose level is 1, dressed as Page Heading.
+  There is a paragraph called Studio Standfirst whose wording is "A complete reactive web app written in one EnglishScript file — palettes, fonts, looks, dark mode, modal dialog, live sliders, proofs, and layout — mounted live below.", dressed as Standfirst.
+  There is a panel called Studio Frame, dressed as Pane Card.
+  Inside Studio Frame:
+    There is a panel called Studio Head, dressed as Pane Header.
+    Inside Studio Head:
+      There is a note called Studio Head Title whose wording is "examples/web_studio.english", dressed as Pane Title.
+      There is a button called Studio Reload Button whose label is "Reload", dressed as Small Button.
+    There is a panel called Studio Stage, dressed as Pane Body.
+
+To open studio showcase:
+  If the studio mounted flag is no:
+    Set the studio mounted flag to yes.
+    Let the src be the bundled wording of "examples/web_studio.english" or else "".
+    If the src is not "":
+      Try:
+        Mount the src into Studio Stage.
+      If that fails:
+        Set Studio Head Title's wording to "Could not mount studio".
+
+Whenever Studio Reload Button is pressed:
+  Let the src be the bundled wording of "examples/web_studio.english" or else "".
+  If the src is not "":
+    Try:
+      Mount the src into Studio Stage.
+    If that fails:
+      Set Studio Head Title's wording to "Could not mount studio".
+
+Whenever Sys Run Button is pressed:
+  Set Sys Out's wording to the run output of Sys Code's wording.
+  Set Sys Status's wording to the run status of Sys Code's wording.
+
+Whenever Sys Prove Button is pressed:
+  Set Sys Out's wording to the proof report of Sys Code's wording.
+  Set Sys Status's wording to "proved".
+
+Whenever Proof Run One is pressed:
+  Set Proof Out One's wording to the proof report of Proof Code One's wording.
+
+Whenever Proof Run Two is pressed:
+  Set Proof Out Two's wording to the proof report of Proof Code Two's wording.
+
+Whenever Proof Run Three is pressed:
+  Set Proof Out Three's wording to the proof report of Proof Code Three's wording.
+
+Whenever Proof Run Four is pressed:
+  Set Proof Out Four's wording to the proof report of Proof Code Four's wording.
+
+Whenever Fizz Run Button is pressed:
+  Set Fizz Out's wording to the run output of Fizz Code's wording.
+  Set Fizz Status's wording to the run status of Fizz Code's wording.

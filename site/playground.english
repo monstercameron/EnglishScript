@@ -1,0 +1,141 @@
+Use the page and sandbox libraries.
+Use the theme chapter.
+
+A sample has a label (text), a file path (text) and a caption (text).
+
+There is a sample called Sample Dragons whose label is "Dragons, treasure and tax" and whose file path is "examples/dragons.english" and whose caption is "Kinds, adjectives, worked-out properties, verbs and rules.".
+There is a sample called Sample Hello whose label is "Hello, world" and whose file path is "examples/helloworld.english" and whose caption is "One sentence.".
+There is a sample called Sample Fizz whose label is "FizzBuzz" and whose file path is "examples/fizzbuzz.english" and whose caption is "Loops, branches and is divisible by.".
+There is a sample called Sample Bank whose label is "A small bank" and whose file path is "examples/bank.english" and whose caption is "Money, percentages, a rule that is never broken, and Try.".
+There is a sample called Sample Invoices whose label is "Late fees" and whose file path is "examples/invoices.english" and whose caption is "The same structures in a business setting.".
+There is a sample called Sample Tournament whose label is "A tournament" and whose file path is "examples/tournament.english" and whose caption is "Values that may be missing, worked-out values, and leaving early.".
+There is a sample called Sample Primes whose label is "Primes and perfect numbers" and whose file path is "examples/primes.english" and whose caption is "Testing, listing and factoring, all built on is divisible by.".
+There is a sample called Sample Euclid whose label is "Euclid's greatest common measure" and whose file path is "examples/euclid.english" and whose caption is "Exact fractions in lowest terms.".
+There is a sample called Sample Roots whose label is "Square roots and pi" and whose file path is "examples/roots.english" and whose caption is "Heron's method, bisection, and Machin's formula in exact fractions.".
+There is a sample called Sample Sorting whose label is "Sorting and searching" and whose file path is "examples/sorting.english" and whose caption is "A list of things sorted by swapping and searched by halving.".
+There is a sample called Sample Hanoi whose label is "The Tower of Hanoi" and whose file path is "examples/hanoi.english" and whose caption is "A recursive verb moving four discs in fifteen moves.".
+There is a sample called Sample Caesar whose label is "A cipher and a palindrome" and whose file path is "examples/caesar.english" and whose caption is "Taking text apart a letter at a time.".
+There is a sample called Sample Roman whose label is "Roman numerals" and whose file path is "examples/roman.english" and whose caption is "Into numerals and back, with a lookup table.".
+There is a sample called Sample Life whose label is "The Game of Life" and whose file path is "examples/life.english" and whose caption is "Forty-nine cells and a glider that walks.".
+There is a sample called Sample Almanac whose label is "An almanac, from chapters" and whose file path is "examples/almanac.english" and whose caption is "Uses three chapters of the almanac book.".
+There is a sample called Sample Web Counters whose label is "Three counters for the web" and whose file path is "examples/web_counters.english" and whose caption is "Click Mount page to run its live interactive page below.".
+There is a sample called Sample Web Almanac whose label is "An almanac for the web" and whose file path is "examples/web_almanac.english" and whose caption is "A menu, table and link over the almanac chapters. Click Mount page.".
+There is a sample called Sample Web Todo whose label is "A to-do list for the web" and whose file path is "examples/web_todo.english" and whose caption is "Four chapters of the tasks book. Click Mount page.".
+There is a sample called Sample Web Studio whose label is "EnglishScript Studio" and whose file path is "examples/web_studio.english" and whose caption is "Full single-file English web app with palettes, looks, router and proofs. Click Mount page.".
+
+There is a hidden article called Playground View, dressed as Wide Column.
+
+Inside Playground View:
+  There is a heading called Play Heading whose wording is "The Playground" and whose level is 1, dressed as Page Heading.
+  There is a paragraph called Play Standfirst whose wording is "Write EnglishScript, run it through the real compiler in WebAssembly, check its lint marks, verify its System 3 promises, or mount a live page right here.", dressed as Standfirst.
+
+  There is a panel called Play Controls, dressed as Left Row.
+  Inside Play Controls:
+    There is a menu called Play Menu whose hint is "Choose an example", dressed as Book Select.
+    Inside Play Menu:
+      For each sample:
+        There is a new option whose wording is the sample's label.
+    There is a button called Play Run Button whose label is "Run", dressed as Primary Button.
+    There is a button called Play Check Button whose label is "Check", dressed as Book Button.
+    There is a button called Play Prove Button whose label is "Prove", dressed as Book Button.
+    There is a button called Play Mount Button whose label is "Mount page", dressed as Book Button.
+
+  There is a note called Play Caption whose wording is "Kinds, adjectives, worked-out properties, verbs and rules.", dressed as Muted Note.
+
+  There is a panel called Play Bench, dressed as Two Pane Grid.
+  Inside Play Bench:
+    There is a panel called Play Editor Pane, dressed as Pane Card.
+    Inside Play Editor Pane:
+      There is a panel called Play Editor Head, dressed as Pane Header.
+      Inside Play Editor Head:
+        There is a note called Play Editor Title whose wording is "Program", dressed as Pane Title.
+      There is an editor called Play Editor whose hint is "Write EnglishScript sentences here..." and whose line count is 20, dressed as Code Editor.
+
+    There is a panel called Play Output Pane, dressed as Pane Card.
+    Inside Play Output Pane:
+      There is a panel called Play Output Head, dressed as Pane Header.
+      Inside Play Output Head:
+        There is a note called Play Output Title whose wording is "What the compiler says", dressed as Pane Title.
+        There is a note called Play Status whose wording is "ready", dressed as Status Muted.
+      There is a note called Play Output whose wording is "Press Run, Check, Prove, or Mount page.", dressed as Output Box.
+
+  There is a hidden panel called Play Preview Pane, dressed as Pane Card.
+  Inside Play Preview Pane:
+    There is a panel called Play Preview Head, dressed as Pane Header.
+    Inside Play Preview Head:
+      There is a note called Play Preview Title whose wording is "Mounted page preview", dressed as Pane Title.
+      There is a button called Play Clear Preview Button whose label is "Clear", dressed as Small Button.
+    There is a panel called Play Preview Stage, dressed as Pane Body.
+
+  There is a heading called Play Phrases Heading whose wording is "How to say it" and whose level is 2, dressed as Section Heading.
+  There is a table called Play Phrases Table, dressed as Ledger Table.
+  Inside Play Phrases Table:
+    There is a leading row called Phrase Head whose words are a list of "What you want", "How to write it" and "Notes".
+    There is a row called Phrase One whose words are a list of "Describe a kind", "A pet has an age (number) and a home (text).", "Types: number, money, text, percent, or another kind.".
+    There is a row called Phrase Two whose words are a list of "Make a thing", "There is a pet called Rex whose age is 3 and whose home is ""the kitchen"".", "Properties without defaults must be given.".
+    There is a row called Phrase Three whose words are a list of "Describe with an adjective", "A pet is old when its age is at least 10.", "Then write: For each old pet: or If Rex is old:".
+    There is a row called Phrase Four whose words are a list of "Teach a verb", "To feed a pet with a treat (text):", "Prepositions name roles: with, to, from, for, on, at, by.".
+    There is a row called Phrase Five whose words are a list of "State a rule", "A pet's age is never less than 0.", "Checked on every change and proved at compile time.".
+    There is a row called Phrase Six whose words are a list of "Promise a property", "By the end, the account's balance is at least $0.", "Verified statically by the System 3 prover.".
+    There is a row called Phrase Seven whose words are a list of "Style a web element", "A look called Card has: Background is panel. Padding is 16 pixels.", "Applies via Dress ... as Card or inline dressed as Card.".
+
+To load playground entry with a target label (text):
+  For each sample:
+    If the sample's label is the target label:
+      Let the source be the bundled wording of the sample's file path or else "Say ""Hello, world."".".
+      Set Play Editor's wording to the source.
+      Set Play Caption's wording to the sample's caption.
+      Set Play Status's wording to "loaded".
+      Now Play Preview Pane is hidden.
+      Clear the mount on Play Preview Stage.
+
+To initialize playground:
+  If Play Editor's wording is "":
+    Load playground entry with "Dragons, treasure and tax".
+
+Whenever an option becomes picked:
+  If the option's menu is Play Menu:
+    Load playground entry with the option's wording.
+
+Whenever Play Run Button is pressed:
+  Let the out be the run output of Play Editor's wording.
+  Let the st be the run status of Play Editor's wording.
+  Set Play Output's wording to the out.
+  Set Play Status's wording to the st.
+  If the st is "refused":
+    Dress Play Output as Refusal Box.
+    Dress Play Status as Status Bad.
+  Otherwise:
+    Dress Play Output as Output Box.
+    Dress Play Status as Status Good.
+
+Whenever Play Check Button is pressed:
+  Set Play Output's wording to the lint report of Play Editor's wording.
+  Set Play Status's wording to "checked".
+  Dress Play Output as Output Box.
+  Dress Play Status as Status Muted.
+
+Whenever Play Prove Button is pressed:
+  Set Play Output's wording to the proof report of Play Editor's wording.
+  Set Play Status's wording to "proved".
+  Dress Play Output as Output Box.
+  Dress Play Status as Status Muted.
+
+Whenever Play Mount Button is pressed:
+  Try:
+    Mount Play Editor's wording into Play Preview Stage.
+    Now Play Preview Pane is not hidden.
+    Set Play Output's wording to "Page mounted interactively below.".
+    Set Play Status's wording to "mounted".
+    Dress Play Output as Output Box.
+    Dress Play Status as Status Good.
+  If that fails:
+    Now Play Preview Pane is hidden.
+    Set Play Output's wording to the problem.
+    Set Play Status's wording to "refused".
+    Dress Play Output as Refusal Box.
+    Dress Play Status as Status Bad.
+
+Whenever Play Clear Preview Button is pressed:
+  Clear the mount on Play Preview Stage.
+  Now Play Preview Pane is hidden.

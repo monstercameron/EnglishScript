@@ -1,0 +1,33 @@
+Use the page and sandbox libraries.
+Use the theme chapter.
+
+Let the loaded doc path be "".
+
+There is a hidden panel called Doc View, dressed as Doc Grid.
+
+Inside Doc View:
+  There is a sidebar called Doc Sidebar, dressed as Toc Sidebar.
+  Inside Doc Sidebar:
+    There is a note called Doc Sidebar Title whose wording is "Library & Documents", dressed as Toc Title.
+    There is a link called Doc Link Grammar whose wording is "The Grammar" and whose target is "#/reference", dressed as Toc Link.
+    There is a link called Doc Link Opposition whose wording is "The Opposition" and whose target is "#/opposition", dressed as Toc Link.
+    There is a link called Doc Link Page whose wording is "The Page Library" and whose target is "#/page", dressed as Toc Link.
+    There is a link called Doc Link Web whose wording is "Unified Web Language" and whose target is "#/web", dressed as Toc Link.
+    There is a link called Doc Link Vulkan whose wording is "The Vulkan Library" and whose target is "#/vulkan", dressed as Toc Link.
+    There is a link called Doc Link Editors whose wording is "In an Editor" and whose target is "#/editors", dressed as Toc Link.
+    There is a link called Doc Link Concerns whose wording is "Risks & Questions" and whose target is "#/concerns", dressed as Toc Link.
+    There is a link called Doc Link Fizz whose wording is "FizzBuzz, Every Way" and whose target is "#/fizzbuzz", dressed as Toc Link.
+
+  There is an article called Doc Main, dressed as Doc Article.
+  Inside Doc Main:
+    There is a heading called Doc Heading whose wording is "Documentation" and whose level is 1, dressed as Page Heading.
+    There is a paragraph called Doc Standfirst whose wording is "", dressed as Standfirst.
+    There is a prose called Doc Prose whose wording is "".
+
+To load document with a heading wording (text) under a lead wording (text) from a file path (text):
+  Set Doc Heading's wording to the heading wording.
+  Set Doc Standfirst's wording to the lead wording.
+  If the loaded doc path is not the file path:
+    Set the loaded doc path to the file path.
+    Let the md be the bundled wording of the file path or else "Document not found.".
+    Set Doc Prose's wording to the md.
