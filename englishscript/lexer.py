@@ -249,7 +249,7 @@ RULES = {
     "rounded_whole": ("grammar", 'A number is rounded to a whole number with "rounded", "rounded up" or "rounded '
                                  'down"; money and percentages say their step with "to the nearest".', "5.3"),
     "problem_kind": ("vocabulary", "A problem is a broken rule, a division by zero, a missing file, a refused "
-                                   "removal, a removed thing, a bad count, a missing item, a bad number, a bad "
+                                   "removal, a removed thing, a bad count, a missing item, a missing entry, a bad number, a bad "
                                    "reply, no model, a library problem, a timeout, an interruption, no web, a "
                                    "missing page, a refused request, a failed request or a failure, or a "
                                    "kind of problem the program "
@@ -285,6 +285,8 @@ RULES = {
     "file": ("running", "A file that is read has to be there, and a file that is written has to be writable.", "7.7"),
     "missing_item": ("running", "An item can be changed only where there is one: the items of a list are numbered "
                                 "from 1 to the number of items.", "2"),
+    "missing_entry": ("running", "An entry in a map can be updated in place only when that key is already present; "
+                                 'insert a new entry with "Set the entry for ... in ... to ...".', "16"),
     "removed": ("running", "A removed thing cannot be used, and a thing cannot be removed while a property that "
                            'is not "if any" points at it.', "7.5"),
     "fail": ("running", '"Fail because" stops the program, unless a "Try" around it catches the problem.', "8.5"),
@@ -334,14 +336,15 @@ RULES = {
 # "removed thing" for using one, "refused removal" for removing one that is still needed.
 PROBLEM_KINDS = {
     "rule_broken": "broken rule", "zero": "division by zero", "file": "missing file", "count": "bad count",
-    "missing_item": "missing item", "rounding": "bad number", "fail": "failure", "removed": "removed thing",
-    "bad_reply": "bad reply", "no_model": "no model", "timeout": "timeout", "interruption": "interruption",
-    "no_web": "no web", "missing_page": "missing page", "refused_request": "refused request",
-    "failed_request": "failed request",
+    "missing_item": "missing item", "missing_entry": "missing entry", "rounding": "bad number", "fail": "failure",
+    "removed": "removed thing", "bad_reply": "bad reply", "no_model": "no model", "timeout": "timeout",
+    "interruption": "interruption", "no_web": "no web", "missing_page": "missing page",
+    "refused_request": "refused request", "failed_request": "failed request",
 }
 PROBLEM_NAMES = ("broken rule", "division by zero", "missing file", "refused removal", "removed thing",
-                 "bad count", "missing item", "bad number", "bad reply", "no model", "library problem", "timeout",
-                 "interruption", "no web", "missing page", "refused request", "failed request", "failure")
+                 "bad count", "missing item", "missing entry", "bad number", "bad reply", "no model",
+                 "library problem", "timeout", "interruption", "no web", "missing page", "refused request",
+                 "failed request", "failure")
 PROBLEMS_SET_ASIDE = ()
 
 

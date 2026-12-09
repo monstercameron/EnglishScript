@@ -586,6 +586,79 @@ Sample run answers (the proof itself covers every answer):
 
 Every role sees its own dimension of the same file: policy guarantees, exact accounting, probabilistic review bands, and compile-time verification.
 
+## 9. Value records & returning verbs across all four systems `0.1.0 · System 0–3`
+
+In EnglishScript 0.1.0, System 3 proofs work directly over immutable **value records**, **`a copy of ... whose ...`** updates, structural equality, and **returning verbs** (`, giving (<type>):`) calling both System 1 (`Judge`) and System 2 (`Ask the model`).
+
+### **Refused** · Failing: returning a model's unclamped payout breaks the cap
+
+A returning verb asks a model for a payout about an immutable `claim` record and returns the reply directly, violating its `By the end, the answer is at most $500.` promise.
+
+```englishscript-prove
+EnglishScript 0.1.
+
+A claim is a record with a customer (text) and a requested (money).
+
+To decide the payout for a request (claim), giving (money):
+  By the end, the answer is at least $0 and the answer is at most $500.
+  Ask the model "Suggest a payout." about the request and let the suggested (money) be the reply.
+  The answer is the suggested.
+```
+
+```refusal
+Promises (line 6):
+
+    By the end, the answer is at least $0 and the answer is at most $500.
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+  This doesn't hold by the end in every case. When the model gives the suggested -$1, the answer is -$1.
+  The rule: a promise holds for every answer a judge, a model or a person could give, and for every value a verb is given. (See section 15.1.)
+```
+
+### **Proved** · Passing: clamping the reply and preserving immutable copies
+
+Clamping the model's reply inside System 0 and handling failures proves the returning verb's contract for every possible `Judge` probability, `Ask the model` reply, and immutable record copy.
+
+```englishscript-prove
+EnglishScript 0.1.
+
+A claim is a record with a customer (text) and a requested (money).
+
+To decide the payout for a request (claim), giving (money):
+  This verb changes nothing.
+  By the end, the answer is at least $0 and the answer is at most $500.
+  Try:
+    Judge "Is this claim legitimate?" about the request and let the sureness (percent) be the chance.
+    Ask the model "Suggest a payout." about the request and let the suggested (money) be the reply.
+    If the sureness is at least 80%:
+      If the suggested is less than $0:
+        The answer is $0.
+      If the suggested is more than $500:
+        The answer is $500.
+      The answer is the suggested.
+    The answer is $0.
+  If that fails:
+    The answer is $0.
+
+Let intake be a claim whose customer is "Ada" and whose requested is $320.
+Let revised be a copy of intake whose requested is $450.
+In every case, intake's requested is $320.
+In every case, revised's requested is $450.
+Decide the payout for revised and let payout be the result.
+In every case, payout is at least $0 and payout is at most $500.
+```
+
+```output
+```
+
+```ledger
+What `--prove` verified before running:
+line 23: holds: In every case, intake's requested is $320.
+line 24: holds: In every case, revised's requested is $450.
+line 26: holds: In every case, payout is at least $0 and payout is at most $500.
+line 7: holds: By the end, the answer is at least $0 and the answer is at most $500.
+```
+
 ## Running the prover yourself
 
 ```text

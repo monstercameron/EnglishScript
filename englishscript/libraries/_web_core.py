@@ -112,7 +112,11 @@ def serialize_value(value, type_spec, kinds_info, renames=None):
                     return "[" + ",".join(write(part, element) for part in item) + "]"
                 fields, _ = _kind_info(kinds_info, name)
                 names = _renames(renames, name)
-                return "{" + ",".join(json.dumps(names.get(key, "_".join(key.split())), ensure_ascii=False) + ":" + write(item.fields[key], field) for key, field in fields.items()) + "}"
+                return "{" + ",".join(
+                    json.dumps(names.get(key, "_".join(key.split())), ensure_ascii=False)
+                    + ":" + write(item.field(key) if hasattr(item, "field") else item.fields[key], field)
+                    for key, field in fields.items()
+                ) + "}"
             finally:
                 active.remove(identity)
         if name in ("number", "money"):

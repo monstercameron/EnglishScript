@@ -3,14 +3,16 @@ from .compiler import KEYWORDS, Program, compile_file, compile_source, prove_sou
 from .lexer import CATEGORIES, RULES, EnglishError
 from .linter import Problem, lint, names
 
-__version__ = "0.9.0"
+__version__ = "0.1.0"
+SYNTAX_VERSION = "0.1.0"
 
 # The heading word of each category of mistake, as a mark shows it: {"spelling": "Spelling", ...}
 CATEGORY_HEADINGS = {category: heading for category, (heading, _) in CATEGORIES.items()}
 
 __all__ = ["compile_source", "compile_file", "prove_source", "build_app_html", "build_app_file",
            "Program", "EnglishError", "run_source", "explain", "lint",
-           "Problem", "names", "KEYWORDS", "CATEGORIES", "CATEGORY_HEADINGS", "RULES", "__version__"]
+           "Problem", "names", "KEYWORDS", "CATEGORIES", "CATEGORY_HEADINGS", "RULES",
+           "__version__", "SYNTAX_VERSION"]
 
 
 def run_source(source, out=print, ask=None, folder=None, name=None, model=None, judge=None, judges=None):

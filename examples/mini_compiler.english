@@ -1,0 +1,126 @@
+EnglishScript 0.1.
+
+A token is a record with:
+  a kind (text).
+  a lexeme (text).
+  a position (number).
+
+An expression is one of:
+  literal with a value (number).
+  negation with an inner (expression).
+  addition with a left (expression) and a right (expression).
+  multiplication with a left (expression) and a right (expression).
+
+An outcome is a record with a node (expression) and a next index (number).
+
+To scan a source (text), giving (list of tokens):
+  Let stream be an empty list of tokens.
+  Let size be the length of the source.
+  Let pos be 1.
+  While pos is at most size:
+    Let ch be letters pos to pos of the source.
+    If ch is whitespace:
+      Add 1 to pos.
+    Otherwise if ch is a digit:
+      Let start be pos.
+      While pos is at most size and (letters pos to pos of the source) is a digit:
+        Add 1 to pos.
+      Let digits be letters start to (pos - 1) of the source.
+      Let tok be a token whose kind is "number" and whose lexeme is digits and whose position is start.
+      Add tok to stream.
+    Otherwise if (the position of ch in "+*()-") is not nothing:
+      Let tok be a token whose kind is ch and whose lexeme is ch and whose position is pos.
+      Add tok to stream.
+      Add 1 to pos.
+    Otherwise:
+      Fail because "Unexpected character '{ch}' at position {pos}."
+  Let eof be a token whose kind is "eof" and whose lexeme is "" and whose position is pos.
+  Add eof to stream.
+  The answer is stream.
+
+To parse sum from a stream (list of tokens) at an index (number), giving (outcome):
+  Parse product from the stream at the index and let current be the result.
+  While (item (current's next index) of the stream) is not nothing:
+    Let next tok be item (current's next index) of the stream.
+    If next tok is nothing or next tok's kind is not "+":
+      Stop repeating.
+    Let after op be current's next index + 1.
+    Parse product from the stream at after op and let rhs be the result.
+    Let combined (expression) be addition whose left is (current's node) and whose right is (rhs's node).
+    Set current to a copy of rhs whose node is combined.
+  The answer is current.
+
+To parse product from a stream (list of tokens) at an index (number), giving (outcome):
+  Parse atom from the stream at the index and let current be the result.
+  While (item (current's next index) of the stream) is not nothing:
+    Let next tok be item (current's next index) of the stream.
+    If next tok is nothing or next tok's kind is not "*":
+      Stop repeating.
+    Let after op be current's next index + 1.
+    Parse atom from the stream at after op and let rhs be the result.
+    Let combined (expression) be multiplication whose left is (current's node) and whose right is (rhs's node).
+    Set current to a copy of rhs whose node is combined.
+  The answer is current.
+
+To parse atom from a stream (list of tokens) at an index (number), giving (outcome):
+  Let tok be item the index of the stream.
+  If tok is nothing:
+    Fail because "Unexpected end of input."
+  If tok's kind is "-":
+    Parse atom from the stream at (the index + 1) and let sub be the result.
+    Let neg (expression) be negation whose inner is (sub's node).
+    The answer is an outcome whose node is neg and whose next index is (sub's next index).
+  If tok's kind is "(":
+    Parse sum from the stream at (the index + 1) and let inner be the result.
+    Let close be item (inner's next index) of the stream.
+    If close is nothing:
+      Fail because "Expected ')' before end of input."
+    If close's kind is not ")":
+      Fail because "Expected ')' at position {close's position}."
+    The answer is an outcome whose node is (inner's node) and whose next index is (inner's next index + 1).
+  If tok's kind is "number":
+    Let parsed be tok's lexeme as a number.
+    If parsed is nothing:
+      Fail because "Bad number '{tok's lexeme}'."
+    Let lit (expression) be literal whose value is parsed.
+    The answer is an outcome whose node is lit and whose next index is (the index + 1).
+  Fail because "Unexpected '{tok's lexeme}' at position {tok's position}."
+
+To work out the evaluation (number) of an expr (expression):
+  Depending on the expr:
+    For literal:
+      The answer is the expr's value.
+    For negation:
+      The answer is 0 - (the evaluation of (the expr's inner)).
+    For addition:
+      The answer is (the evaluation of (the expr's left)) + (the evaluation of (the expr's right)).
+    For multiplication:
+      The answer is (the evaluation of (the expr's left)) * (the evaluation of (the expr's right)).
+
+To work out the python source (text) of an expr (expression):
+  Depending on the expr:
+    For literal:
+      The answer is "{the expr's value}".
+    For negation:
+      The answer is "(-{the python source of (the expr's inner)})".
+    For addition:
+      The answer is "({the python source of (the expr's left)} + {the python source of (the expr's right)})".
+    For multiplication:
+      The answer is "({the python source of (the expr's left)} * {the python source of (the expr's right)})".
+
+To compile a source (text), giving (number):
+  Scan the source and let stream be the result.
+  Parse sum from stream at 1 and let parsed be the result.
+  Let tree be parsed's node.
+  Let value be the evaluation of tree.
+  Say "{the source}  =>  {the python source of tree}  =  {value}"
+  The answer is value.
+
+Compile "12 + 3 * (4 + 5)" and let first total be the result.
+For example, first total is 39.
+
+Compile "-(2 + 3) * 4" and let second total be the result.
+For example, second total is -20.
+
+Compile "(10 + 2) * (3 + 1)" and let third total be the result.
+For example, third total is 48.

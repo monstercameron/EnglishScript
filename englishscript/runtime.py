@@ -47,7 +47,9 @@ class _Signal(Exception):
 
 
 class _EndProgram(_Signal):
-    pass
+    def __init__(self, status=0):
+        super().__init__()
+        self.status = int(status)
 
 
 class Example:
@@ -97,6 +99,8 @@ def join(items):
 
 def alive(thing):
     """The thing itself, or a problem if it has been removed."""
+    if isinstance(thing, RecordValue):
+        return thing
     if thing.removed:
         raise EnglishError(f"{thing.name} has been removed, so it can't be used any more.",
                            stage="run", recoverable=True, teach="removed",
@@ -165,8 +169,15 @@ class Reaction:
 
 
 class World:
-    def __init__(self, out=print, ask=None, model=None, judge=None, judges=None, web=None):
+    def __init__(self, out=print, ask=None, model=None, judge=None, judges=None, web=None, *,
+                 err=None, cli_args=(), blocked_env=()):
         self.out = out
+        self.err = err if err is not None else (lambda text: print(text, file=sys.stderr))
+        self.cli_args = tuple(str(a) for a in cli_args)
+        self.blocked_env = frozenset(
+            str(k).casefold() if sys.platform == "win32" else str(k) for k in blocked_env
+        )
+        self.exit_status = 0
         self.ask = ask if ask is not None else read_line
         self.model = model
         self.judge = judge
@@ -1433,6 +1444,8 @@ def expected(shape):
         said_as = "one of " + ", ".join(words[:-1]) + " or " + words[-1]
     elif kind == "list":
         said_as = f"a list of {ITEM_PLURALS[shape['items']]}, one item to a line"
+    elif kind == "json":
+        said_as = f"JSON matching {shape.get('describe', 'the expected structure')}"
     else:
         said_as = {
             "text": "text", "number": "a number, such as 7 or 2.5",
@@ -1457,6 +1470,14 @@ def read_model_reply(text, shape):
     if shape["optional"] and text.strip().lower() == "nothing":
         return True, None
     kind = shape["type"]
+    if kind == "json":
+        raw = text.strip()
+        if raw.startswith("```"):
+            lines = raw.splitlines()
+            if len(lines) >= 2 and lines[-1].strip().startswith("```"):
+                raw = "\n".join(lines[1:-1]).strip()
+        value = from_json_text(raw, shape["spec"], shape.get("defs"))
+        return (False, text) if value is None else (True, value)
     if kind == "choice":
         wanted = " ".join(text.split()).lower()
         for choice in shape["choices"]:
@@ -1536,6 +1557,38 @@ def thing_state(thing, word, fields):
     return "\n".join(lines)
 
 
+def value_state(value, type_="", label=None):
+    """Render any value (record, tagged union, map, set, list, date, scalar) for a model."""
+    if value is None:
+        return "nothing"
+    if isinstance(value, RecordValue):
+        heading = label or value.kind
+        lines = [heading]
+        lines += [f"{k}: {fmt(v, '')}" for k, v in value.fields]
+        return "\n".join(lines)
+    if isinstance(value, TaggedValue):
+        if not value.fields:
+            return f"{label}: {value.tag}" if label else value.tag
+        heading = f"{label}: {value.tag}" if label else value.tag
+        lines = [heading]
+        lines += [f"{k}: {fmt(v, '')}" for k, v in value.fields]
+        return "\n".join(lines)
+    if isinstance(value, ESMap):
+        if not value.pairs:
+            return "an empty map"
+        return "\n".join(f"{fmt(k, '')}: {fmt(v, '')}" for k, v in value.pairs)
+    if isinstance(value, ESSet):
+        if not value.items:
+            return "an empty set"
+        return ", ".join(fmt(item, "") for item in value.items)
+    if isinstance(value, tuple):
+        if not value:
+            return "an empty list"
+        inner = type_[len("list of "):] if type_.startswith("list of ") else ""
+        return ", ".join(said(item, inner) for item in value)
+    return said(value, type_)
+
+
 # -------------------------------------------------------------- formatting
 
 
@@ -1561,6 +1614,9 @@ def fmt(value, type_):
         return said_time(value)
     if type_ == "date" or isinstance(value, _Date):
         return value.isoformat()
+    if isinstance(value, RecordValue):
+        parts = [f"{k} is {fmt(v, '')}" for k, v in value.fields]
+        return f"{value.kind} ({', '.join(parts)})"
     if isinstance(value, TaggedValue):
         if not value.fields:
             return value.tag
@@ -1688,6 +1744,18 @@ def power(base, exponent):
 def _hash_key(value):
     if isinstance(value, Thing):
         return ("thing", id(value))
+    if isinstance(value, tuple):
+        return ("tuple", tuple(_hash_key(item) for item in value))
+    if isinstance(value, RecordValue):
+        return ("record", value.kind, tuple((k, _hash_key(v)) for k, v in value.fields))
+    if isinstance(value, TaggedValue):
+        if not value.fields:
+            return value.tag
+        return ("tagged", value.tag, tuple((k, _hash_key(v)) for k, v in value.fields))
+    if isinstance(value, ESSet):
+        return ("set", frozenset(_hash_key(item) for item in value.items))
+    if isinstance(value, ESMap):
+        return ("map", tuple((_hash_key(k), _hash_key(v)) for k, v in value.pairs))
     return value
 
 
@@ -1831,6 +1899,33 @@ class TaggedValue:
         return f"TaggedValue({self.tag!r}, {list(self.fields)!r})"
 
 
+class RecordValue:
+    __slots__ = ("kind", "fields", "_map")
+
+    def __init__(self, kind, fields=()):
+        self.kind = str(kind)
+        self.fields = tuple(fields)
+        self._map = dict(self.fields)
+
+    def field(self, name):
+        return self._map[name]
+
+    def copy_with(self, updates):
+        return RecordValue(self.kind, tuple((k, updates[k] if k in updates else v) for k, v in self.fields))
+
+    def __eq__(self, other):
+        return isinstance(other, RecordValue) and self.kind == other.kind and self._map == other._map
+
+    def __hash__(self):
+        return hash((self.kind, tuple((k, _hash_key(v)) for k, v in self.fields)))
+
+    def __str__(self):
+        return fmt(self, "")
+
+    def __repr__(self):
+        return f"RecordValue({self.kind!r}, {list(self.fields)!r})"
+
+
 EMPTY_MAP = ESMap()
 EMPTY_SET = ESSet()
 
@@ -1889,10 +1984,16 @@ def unique_items(items):
     return tuple(out)
 
 
-def _to_json_obj(value, type_="", seen=None):
+def _to_json_obj(value, type_="", seen=None, spec=None, defs=None):
     if value is None:
         return None
-    base = type_.rstrip("?")
+    if isinstance(spec, tuple) and spec[0] == "ref" and defs is not None:
+        spec = defs.get(spec[1])
+    if isinstance(spec, tuple) and spec[0] == "opt":
+        spec = spec[1]
+        if isinstance(spec, tuple) and spec[0] == "ref" and defs is not None:
+            spec = defs.get(spec[1])
+    base = spec[0] if (isinstance(spec, tuple) and len(spec) == 1 and isinstance(spec[0], str)) else type_.rstrip("?")
     if base in ("yes or no", "truth") or isinstance(value, bool):
         return bool(value)
     if base in ("number", "money", "percent") or isinstance(value, (int, Fraction)):
@@ -1902,11 +2003,18 @@ def _to_json_obj(value, type_="", seen=None):
         return int(frac.numerator) if frac.denominator == 1 else float(frac)
     if base == "date" or isinstance(value, _Date):
         return value.isoformat()
+    if isinstance(value, RecordValue):
+        fspecs = dict(spec[2]) if (isinstance(spec, tuple) and spec[0] == "record") else {}
+        return {k: _to_json_obj(v, seen=seen, spec=fspecs.get(k), defs=defs) for k, v in value.fields}
     if isinstance(value, TaggedValue):
         if not value.fields:
             return value.tag
-        return {"variant": value.tag, **{k: _to_json_obj(v, seen=seen) for k, v in value.fields}}
+        vspecs = {}
+        if isinstance(spec, tuple) and spec[0] == "union":
+            vspecs = dict(spec[2].get(value.tag, ()))
+        return {"variant": value.tag, **{k: _to_json_obj(v, seen=seen, spec=vspecs.get(k), defs=defs) for k, v in value.fields}}
     if isinstance(value, ESMap):
+        val_spec = spec[2] if (isinstance(spec, tuple) and spec[0] == "map") else None
         def json_key(k):
             if isinstance(k, Thing):
                 return k.name
@@ -1916,11 +2024,13 @@ def _to_json_obj(value, type_="", seen=None):
                 frac = Fraction(k)
                 return str(frac.numerator) if frac.denominator == 1 else str(float(frac))
             return str(k)
-        return {json_key(k): _to_json_obj(v, seen=seen) for k, v in value.pairs}
+        return {json_key(k): _to_json_obj(v, seen=seen, spec=val_spec, defs=defs) for k, v in value.pairs}
     if isinstance(value, ESSet):
-        return [_to_json_obj(item, seen=seen) for item in value.items]
+        elem_spec = spec[1] if (isinstance(spec, tuple) and spec[0] == "set") else None
+        return [_to_json_obj(item, seen=seen, spec=elem_spec, defs=defs) for item in value.items]
     if isinstance(value, tuple):
-        return [_to_json_obj(item, seen=seen) for item in value]
+        elem_spec = spec[1] if (isinstance(spec, tuple) and spec[0] == "list") else None
+        return [_to_json_obj(item, seen=seen, spec=elem_spec, defs=defs) for item in value]
     if isinstance(value, Thing):
         active = set() if seen is None else seen
         tid = id(value)
@@ -1934,23 +2044,73 @@ def _to_json_obj(value, type_="", seen=None):
     return str(value)
 
 
-def to_json_text(value, type_=""):
-    return _json.dumps(_to_json_obj(value, type_), ensure_ascii=False)
+def to_json_text(value, type_="", spec=None, defs=None):
+    return _json.dumps(_to_json_obj(value, type_, spec=spec, defs=defs), ensure_ascii=False)
 
 
-def _from_json_typed(obj, spec):
+def _norm_field_key(name):
+    return "".join(ch for ch in str(name).lower() if ch.isalnum())
+
+
+def _lookup_json_field(obj, field_name):
+    if field_name in obj:
+        return obj[field_name]
+    target = _norm_field_key(field_name)
+    for key, val in obj.items():
+        if _norm_field_key(key) == target:
+            return val
+    return _MISSING_JSON
+
+
+def _from_json_typed(obj, spec, defs=None, depth=0):
+    if depth > 64:
+        return _MISSING_JSON
     kind = spec[0]
+    if kind == "ref":
+        if defs is None or spec[1] not in defs:
+            return _MISSING_JSON
+        return _from_json_typed(obj, defs[spec[1]], defs, depth + 1)
     if kind == "opt":
         if obj is None:
             return None
-        return _from_json_typed(obj, spec[1])
+        return _from_json_typed(obj, spec[1], defs, depth)
     if obj is None:
         return _MISSING_JSON
     if kind == "text":
         return obj if isinstance(obj, str) else _MISSING_JSON
     if kind == "yes or no":
         return obj if isinstance(obj, bool) else _MISSING_JSON
-    if kind in ("number", "money", "percent"):
+    if kind == "percent":
+        if isinstance(obj, str):
+            raw = obj.strip()
+            if raw.endswith("%"):
+                try:
+                    return Fraction(raw[:-1].replace(",", "").strip()) / 100
+                except ValueError:
+                    return _MISSING_JSON
+            return _MISSING_JSON
+        if isinstance(obj, bool) or not isinstance(obj, (int, float)):
+            return _MISSING_JSON
+        if isinstance(obj, float) and not math.isfinite(obj):
+            return _MISSING_JSON
+        return Fraction(str(obj))
+    if kind == "money":
+        if isinstance(obj, str):
+            raw = obj.strip()
+            if raw.startswith("$") or raw.startswith("-$"):
+                sign = -1 if raw.startswith("-") else 1
+                num = raw.lstrip("-").lstrip("$").replace(",", "").strip()
+                try:
+                    return sign * Fraction(num)
+                except ValueError:
+                    return _MISSING_JSON
+            return _MISSING_JSON
+        if isinstance(obj, bool) or not isinstance(obj, (int, float)):
+            return _MISSING_JSON
+        if isinstance(obj, float) and not math.isfinite(obj):
+            return _MISSING_JSON
+        return Fraction(str(obj))
+    if kind == "number":
         if isinstance(obj, bool) or not isinstance(obj, (int, float)):
             return _MISSING_JSON
         if isinstance(obj, float) and not math.isfinite(obj):
@@ -1966,12 +2126,56 @@ def _from_json_typed(obj, spec):
         if isinstance(obj, str) and obj in allowed:
             return obj
         return _MISSING_JSON
+    if kind == "record":
+        if not isinstance(obj, dict):
+            return _MISSING_JSON
+        rec_name, fields = spec[1], spec[2]
+        out = []
+        for fname, fspec in fields:
+            raw = _lookup_json_field(obj, fname)
+            if raw is _MISSING_JSON:
+                if fspec[0] == "opt":
+                    out.append((fname, None))
+                    continue
+                return _MISSING_JSON
+            val = _from_json_typed(raw, fspec, defs, depth + 1)
+            if val is _MISSING_JSON:
+                return _MISSING_JSON
+            out.append((fname, val))
+        return RecordValue(rec_name, out)
+    if kind == "union":
+        variants = spec[2]
+        if isinstance(obj, str):
+            if obj in variants and not variants[obj]:
+                return TaggedValue(obj, ())
+            return _MISSING_JSON
+        if not isinstance(obj, dict):
+            return _MISSING_JSON
+        tag = obj.get("variant")
+        if not isinstance(tag, str) or tag not in variants:
+            return _MISSING_JSON
+        vfields = variants[tag]
+        if not vfields:
+            return TaggedValue(tag, ())
+        out = []
+        for fname, fspec in vfields:
+            raw = _lookup_json_field(obj, fname)
+            if raw is _MISSING_JSON:
+                if fspec[0] == "opt":
+                    out.append((fname, None))
+                    continue
+                return _MISSING_JSON
+            val = _from_json_typed(raw, fspec, defs, depth + 1)
+            if val is _MISSING_JSON:
+                return _MISSING_JSON
+            out.append((fname, val))
+        return TaggedValue(tag, out)
     if kind == "list":
         if not isinstance(obj, list):
             return _MISSING_JSON
         out = []
         for item in obj:
-            val = _from_json_typed(item, spec[1])
+            val = _from_json_typed(item, spec[1], defs, depth + 1)
             if val is _MISSING_JSON:
                 return _MISSING_JSON
             out.append(val)
@@ -1981,7 +2185,7 @@ def _from_json_typed(obj, spec):
             return _MISSING_JSON
         out = []
         for item in obj:
-            val = _from_json_typed(item, spec[1])
+            val = _from_json_typed(item, spec[1], defs, depth + 1)
             if val is _MISSING_JSON:
                 return _MISSING_JSON
             out.append(val)
@@ -2009,7 +2213,7 @@ def _from_json_typed(obj, spec):
                 k = rk
             else:
                 return _MISSING_JSON
-            v = _from_json_typed(rv, val_spec)
+            v = _from_json_typed(rv, val_spec, defs, depth + 1)
             if v is _MISSING_JSON:
                 return _MISSING_JSON
             pairs.append((k, v))
@@ -2020,10 +2224,10 @@ def _from_json_typed(obj, spec):
 _MISSING_JSON = object()
 
 
-def from_json_text(text, spec):
+def from_json_text(text, spec, defs=None):
     try:
         parsed = _json.loads(str(text))
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         return None
-    result = _from_json_typed(parsed, spec)
+    result = _from_json_typed(parsed, spec, defs, 0)
     return None if result is _MISSING_JSON else result

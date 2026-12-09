@@ -1,15 +1,17 @@
-A milestone has a label (text), a due (date), and a score (number).
+EnglishScript 0.1.
+
+A milestone is a record with a label (text), a due (date), and a score (number).
 
 Let kickoff be the date "2026-03-01".
 Let beta be 14 days after kickoff.
 Let launch be 28 days after kickoff.
 Let freeze be 3 days before launch.
 
-There is a milestone called PublicLaunch whose label is "Public Launch" and whose due is launch and whose score is 95.
-There is a milestone called CodeFreeze whose label is "Code Freeze" and whose due is freeze and whose score is 80.
-There is a milestone called PrivateBeta whose label is "Private Beta" and whose due is beta and whose score is 70.
+Let public launch be a milestone whose label is "Public Launch" and whose due is launch and whose score is 95.
+Let code freeze be a milestone whose label is "Code Freeze" and whose due is freeze and whose score is 80.
+Let private beta be a milestone whose label is "Private Beta" and whose due is beta and whose score is 70.
 
-Let schedule be a list of PublicLaunch, CodeFreeze, and PrivateBeta.
+Let schedule be a list of public launch, code freeze, and private beta.
 Let ordered be schedule in order of due.
 
 Say "Kickoff: {kickoff} ({the weekday of kickoff})."

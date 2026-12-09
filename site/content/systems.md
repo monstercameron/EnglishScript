@@ -18,7 +18,7 @@ Above all three sits **System 3**: compile-time **promises**. Where `For example
 | Can be wrong without saying so | No: what it cannot read, it refuses | Yes, but it says how sure it is | Yes, and it does not say | No: what it cannot prove, it refuses with a case or a reason |
 | Examples | This compiler | TypeSafe's Jev | Claude, GPT, and other language models | The built-in exact rational prover (`--prove`) |
 
-The design follows from two rules: **the decision is always System 0's**, and **the guardrail is always System 3's.** A model may judge, and may write, but what happens next is decided by sentences anyone can read, and proved by the compiler before a single line runs.
+The design follows from two rules: **the decision is always System 0's**, and **the guardrail is always System 3's.** A model may judge, and may write, but what happens next is decided by sentences anyone can read, and proved by the compiler before a single line runs. In **EnglishScript 0.1.0**, all four systems interoperate seamlessly over immutable value records, recursive tagged unions, collections, and returning verbs (`, giving (<type>):`): `Judge` and `Ask the model` accept records and unions directly in `about <value>` and typed JSON replies, while System 3 proves `By the end, the answer ...` contracts, structural record equality, and rule preservation on `and set ... to the result.`.
 
 ## Multiple dimensions for different roles
 

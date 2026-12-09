@@ -891,6 +891,10 @@ class SCall:
     proc: object
     args: tuple
     line: object
+    ret_slot: object = None
+    ret_name: object = None
+    ret_type: object = None
+    ret_target: object = None
 
 
 @dataclass(frozen=True)
@@ -904,6 +908,19 @@ class SReturn:
 class SFail:
     kind: object
     line: object
+
+
+@dataclass(frozen=True)
+class SRecord:
+    kind: str
+    fields: tuple
+
+
+@dataclass(frozen=True)
+class SRecordCopy:
+    kind: str
+    source: object
+    updates: tuple
 
 
 @dataclass(frozen=True)
@@ -1169,6 +1186,59 @@ class Verifier:
             if expr.type_ in self.compiler.kinds and isinstance(expr.value, str):
                 return [(state, ("thing", expr.value))]
             return [(state, sym_value(expr.value, expr.type_))]
+        if isinstance(expr, SRecord):
+            self._rec_seq = getattr(self, "_rec_seq", 0) + 1
+            tid = f"rec#{self._rec_seq}"
+            state.thing_kinds[tid] = expr.kind
+            state.thing_labels[tid] = f"a {self.compiler.kinds[expr.kind].word}" if expr.kind in self.compiler.kinds else expr.kind
+            state.exact_things.add(tid)
+            for fname, fsym, ftype in expr.fields:
+                if fsym is None:
+                    fval = ("unknown", f'a value of "{fname}" can\'t be followed here')
+                else:
+                    try:
+                        fval = self._eval_one_val(fsym, state, answer_val)
+                    except _CantTell as cant:
+                        fval = ("unknown", cant.reason)
+                state.fields[(tid, fname)] = fval
+            return [(state, ("thing", tid))]
+        if isinstance(expr, SRecordCopy):
+            out = []
+            for st, base_val in self._eval_expr_branches(expr.source, state, answer_val):
+                nst = st.copy()
+                self._rec_seq = getattr(self, "_rec_seq", 0) + 1
+                tid = f"rec#{self._rec_seq}"
+                nst.thing_kinds[tid] = expr.kind
+                nst.thing_labels[tid] = f"a copy of {self.compiler.kinds[expr.kind].word}" if expr.kind in self.compiler.kinds else f"a copy of {expr.kind}"
+                nst.exact_things.add(tid)
+                K = self.compiler.kinds.get(expr.kind)
+                src_tid = base_val[1] if (isinstance(base_val, tuple) and base_val[0] == "thing") else None
+                updated_names = {fname for fname, _, _ in expr.updates}
+                if K is not None and src_tid is not None:
+                    for fname, ftype in K.fields.items():
+                        if fname in updated_names:
+                            continue
+                        if (src_tid, fname) not in nst.fields:
+                            try:
+                                fv = self._make_unknown_for_type(
+                                    nst, ftype, f"{self._thing_label(nst, src_tid)}'s {fname}", source="field"
+                                )
+                                nst.fields[(src_tid, fname)] = fv
+                                nst.old_fields.setdefault((src_tid, fname), fv)
+                            except _CantTell as cant:
+                                nst.fields[(src_tid, fname)] = ("unknown", cant.reason)
+                        nst.fields[(tid, fname)] = nst.fields[(src_tid, fname)]
+                for fname, fsym, ftype in expr.updates:
+                    if fsym is None:
+                        fval = ("unknown", f'a value of "{fname}" can\'t be followed here')
+                    else:
+                        try:
+                            fval = self._eval_one_val(fsym, nst, answer_val)
+                        except _CantTell as cant:
+                            fval = ("unknown", cant.reason)
+                    nst.fields[(tid, fname)] = fval
+                out.append((nst, ("thing", tid)))
+            return out
         if isinstance(expr, SAnswer):
             if answer_val is None:
                 raise _CantTell('"the answer" has no value here')
@@ -1585,7 +1655,39 @@ class Verifier:
                 if op not in ("==", "!="):
                     raise _CantTell("comparing values that aren't numbers")
                 if lv[0] == "thing" and rv[0] == "thing":
-                    if lv[1].startswith("thing#") or rv[1].startswith("thing#"):
+                    lk = st2.thing_kinds.get(lv[1])
+                    rk = st2.thing_kinds.get(rv[1])
+                    K_l = self.compiler.kinds.get(lk) if lk else None
+                    K_r = self.compiler.kinds.get(rk) if rk else None
+                    is_rec = ((K_l is not None and K_l.is_record) or (K_r is not None and K_r.is_record)
+                              or lv[1].startswith("rec#") or rv[1].startswith("rec#"))
+                    if is_rec:
+                        if lv[1] == rv[1]:
+                            if op == "==":
+                                out.append(st2)
+                        elif K_l is not None and K_l is K_r and K_l.fields:
+                            for fname, ftype in K_l.fields.items():
+                                fk = self.compiler.kinds.get(ftype[:-1] if ftype.endswith("?") else ftype)
+                                if fk is not None and fk.is_record:
+                                    raise _CantTell("comparing records that hold other records")
+                            if op == "==":
+                                cur = [st2]
+                                for fname, ftype in K_l.fields.items():
+                                    nxt = []
+                                    for cs in cur:
+                                        lf = SField(SConst(lv[1], lk), fname, ftype)
+                                        rf = SField(SConst(rv[1], rk), fname, ftype)
+                                        nxt.extend(self._split_cmp(SCmp("==", lf, rf), True, cs, answer_val))
+                                    cur = nxt
+                                out.extend(cur)
+                            else:
+                                for fname, ftype in K_l.fields.items():
+                                    lf = SField(SConst(lv[1], lk), fname, ftype)
+                                    rf = SField(SConst(rv[1], rk), fname, ftype)
+                                    out.extend(self._split_cmp(SCmp("!=", lf, rf), True, st2.copy(), answer_val))
+                        else:
+                            raise _CantTell("comparing two records")
+                    elif lv[1].startswith("thing#") or rv[1].startswith("thing#"):
                         if lv[1] == rv[1]:
                             if op == "==":
                                 out.append(st2)
@@ -2643,6 +2745,23 @@ class Verifier:
                             elif key[0] in ("things", "library"):
                                 has_opaque = True
                                 touches_global = True
+                    if st.ret_slot is not None:
+                        vars_mod.add(st.ret_slot)
+                        if st.ret_slot in self.compiler.globals.names:
+                            touches_global = True
+                    if st.ret_target is not None:
+                        rt_kind = st.ret_target[0]
+                        if rt_kind == "var":
+                            vars_mod.add(st.ret_target[1])
+                            if st.ret_target[1] in self.compiler.globals.names:
+                                touches_global = True
+                        elif rt_kind == "field":
+                            fields_mod.add(st.ret_target[2])
+                            if st.ret_target[3] is not None:
+                                kinds_mod.add(st.ret_target[3])
+                        elif rt_kind in ("entry", "item"):
+                            has_opaque = True
+                            touches_global = True
                 elif isinstance(st, (SCreate, SRemove)):
                     has_opaque = True
                     touches_global = True
@@ -3132,6 +3251,16 @@ class Verifier:
                         self._after_mutation_reactions(nst, is_global=True)
                 elif self.in_top_level and self.has_settled_or_keeps and proc.changes_only is None:
                     self._after_mutation_reactions(nst, is_global=False)
+                ret_val = None
+                if getattr(proc, "return_type", None) is not None:
+                    try:
+                        ret_val = self._make_unknown_for_type(
+                            nst, proc.return_type,
+                            nice_label(step.ret_name) if step.ret_name else f'the result of "{proc.verb}"',
+                            source="call",
+                        )
+                    except _CantTell as cant:
+                        ret_val = ("unknown", cant.reason)
                 if proc.post_line is not None and proc.post_sym is not None and not isinstance(proc.post_sym, SUnknown):
                     sub = nst.copy()
                     saved_env = dict(sub.env)
@@ -3139,7 +3268,7 @@ class Verifier:
                     sub.old_fields = dict(cst.fields)
                     for param, aval in zip(proc.params, arg_vals):
                         sub.env[param.name] = aval
-                    post_states = self._split_cond(proc.post_sym, True, sub)
+                    post_states = self._split_cond(proc.post_sym, True, sub, answer_val=ret_val)
                     for ps in post_states:
                         for param in proc.params:
                             if param.name in saved_env:
@@ -3152,10 +3281,124 @@ class Verifier:
                         merged_old_fields.update(cst.old_fields)
                         ps.old_env = merged_old_env
                         ps.old_fields = merged_old_fields
-                        out.append(ps)
+                        out.extend(self._bind_call_result(ps, step, ret_val))
                 else:
-                    out.append(nst)
+                    out.extend(self._bind_call_result(nst, step, ret_val))
         return out
+
+    def _bind_call_result(self, st, step, ret_val):
+        if ret_val is None:
+            return [st]
+        if step.ret_slot is not None:
+            st.env[step.ret_slot] = ret_val
+            if step.ret_name and step.ret_type:
+                st.note_var(step.ret_slot, nice_label(step.ret_name), step.ret_type)
+            if step.ret_slot in self.compiler.globals.names:
+                self._after_mutation_reactions(st, is_global=True)
+            return [st]
+        if step.ret_target is None:
+            return [st]
+        rt_kind = step.ret_target[0]
+        if rt_kind == "var":
+            slot = step.ret_target[1]
+            if slot not in st.old_env and slot not in st.written_env:
+                if slot in st.env:
+                    st.old_env[slot] = st.env[slot]
+                elif step.ret_type:
+                    try:
+                        st.old_env[slot] = self._make_unknown_for_type(st, step.ret_type, nice_label(step.ret_name or slot), source="var")
+                    except _CantTell:
+                        pass
+            st.written_env.add(slot)
+            st.env[slot] = ret_val
+            if step.ret_name and step.ret_type:
+                st.note_var(slot, nice_label(step.ret_name), step.ret_type)
+            if slot in self.compiler.globals.names:
+                self._after_mutation_reactions(st, is_global=True)
+            return [st]
+        if rt_kind == "field":
+            _, owner_sym, fname, kind_name, val_type = step.ret_target
+            try:
+                tpairs = self._eval_expr_branches(owner_sym, st)
+            except _CantTell as cant:
+                if self.check_rules:
+                    self._mark_rules_unknown_for_prop(kind_name, fname)
+                for otid, ok in list(st.thing_kinds.items()):
+                    if kind_name is None or self._is_subkind(ok, kind_name) or self._is_subkind(kind_name, ok):
+                        fkey = (otid, fname)
+                        if fkey in st.fields and fkey not in st.old_fields and fkey not in st.written_fields:
+                            st.old_fields[fkey] = st.fields[fkey]
+                        st.written_fields.add(fkey)
+                        st.fields[fkey] = ("unknown", cant.reason)
+                        self._evict_thing_judges(st, otid)
+                self._after_mutation_reactions(st, kind_key=kind_name, is_global=True)
+                return [st]
+            res = []
+            expr_text = f'the result of "{step.proc.verb}"'
+            for tst, tval in tpairs:
+                if isinstance(tval, tuple) and tval[0] == "thing":
+                    tid = tval[1]
+                    kind_key = tst.thing_kinds.get(tid) or kind_name
+                    if self.check_rules and kind_key is not None:
+                        K = self.compiler.kinds.get(kind_key)
+                        for rule in self._kind_rules(kind_key):
+                            rprops = getattr(rule, "props", ()) or ((rule.prop,) if getattr(rule, "prop", None) else ())
+                            if fname in rprops and len(rprops) > 1 and K is not None:
+                                for rp in rprops:
+                                    if (tid, rp) not in tst.fields and rp in K.fields:
+                                        try:
+                                            tst.fields[(tid, rp)] = self._make_unknown_for_type(
+                                                tst, K.fields[rp], f"{self._thing_label(tst, tid)}'s {rp}", source="field"
+                                            )
+                                            tst.old_fields.setdefault((tid, rp), tst.fields[(tid, rp)])
+                                        except _CantTell:
+                                            pass
+                                self._assume_rules_for_thing(tst, tid, only_prop=fname)
+                    fkey = (tid, fname)
+                    if fkey not in tst.old_fields and fkey not in tst.written_fields:
+                        if fkey in tst.fields:
+                            tst.old_fields[fkey] = tst.fields[fkey]
+                        elif val_type:
+                            try:
+                                tst.old_fields[fkey] = self._make_unknown_for_type(
+                                    tst, val_type, f"{self._thing_label(tst, tid)}'s {fname}", source="field"
+                                )
+                            except _CantTell:
+                                pass
+                    tst.written_fields.add(fkey)
+                    tst.fields[fkey] = ret_val
+                    self._invalidate_unaliased_field(tst, tid, kind_key, fname)
+                    self._evict_thing_judges(tst, tid)
+                    if self.check_rules:
+                        if isinstance(ret_val, tuple) and ret_val[0] == "unknown":
+                            self._mark_rules_unknown_for_prop(kind_key, fname)
+                        else:
+                            self._check_mutation_rules(tst, tid, fname, step.line, expr_text)
+                    self._after_mutation_reactions(tst, kind_key=kind_key)
+                res.append(tst)
+            return res
+        if rt_kind in ("entry", "item"):
+            root = step.ret_target[1]
+            reason = f'updating a collection with the result of "{step.proc.verb}"'
+            if root is not None and root[0] == "var":
+                slot = root[1]
+                st.written_env.add(slot)
+                st.env[slot] = ("unknown", reason)
+                if slot in self.compiler.globals.names:
+                    self._after_mutation_reactions(st, is_global=True)
+            elif root is not None and root[0] == "field":
+                _, owner_sym, fname, kind_name = root
+                if self.check_rules:
+                    self._mark_rules_unknown_for_prop(kind_name, fname)
+                for otid, ok in list(st.thing_kinds.items()):
+                    if kind_name is None or self._is_subkind(ok, kind_name) or self._is_subkind(kind_name, ok):
+                        fkey = (otid, fname)
+                        st.written_fields.add(fkey)
+                        st.fields[fkey] = ("unknown", reason)
+                        self._evict_thing_judges(st, otid)
+                self._after_mutation_reactions(st, kind_key=kind_name, is_global=True)
+            return [st]
+        return [st]
 
     def _mark_rules_unknown_for_prop(self, kind_key, prop):
         for k, K in self.compiler.kinds.items():
@@ -3273,13 +3516,30 @@ class Verifier:
             all_exits = end_states + [st for st, _ in returns]
             if proc.post_line is not None:
                 clauses = getattr(proc, "post_clauses", ()) or ((proc.post_sym, proc.post_line),)
-                for c_sym, c_line in clauses:
-                    res = self._check_cond_holds(
-                        c_sym, all_exits, c_line,
-                        lambda st, m, ce, ans, ec, ev, cs=c_sym: self._describe_failure(st, m, cs, "This doesn't hold by the end in every case.", by_end=True),
-                        teach="promise_broken",
-                    )
-                    self.results.append(res)
+                if getattr(proc, "return_type", None) is not None:
+                    for c_sym, c_line in clauses:
+                        failed_res = None
+                        for st, ans in returns:
+                            res = self._check_cond_holds(
+                                c_sym, [st], c_line,
+                                lambda s, m, ce, a, ec, ev, cs=c_sym: self._describe_failure(
+                                    s, m, cs, "This doesn't hold by the end in every case.", answer_val=a, by_end=True
+                                ),
+                                answer_fn=lambda _s, a=ans: a,
+                                teach="promise_broken",
+                            )
+                            if res.status != "holds":
+                                failed_res = res
+                                break
+                        self.results.append(failed_res if failed_res is not None else ProofResult("holds", c_line, "holds"))
+                else:
+                    for c_sym, c_line in clauses:
+                        res = self._check_cond_holds(
+                            c_sym, all_exits, c_line,
+                            lambda st, m, ce, ans, ec, ev, cs=c_sym: self._describe_failure(st, m, cs, "This doesn't hold by the end in every case.", by_end=True),
+                            teach="promise_broken",
+                        )
+                        self.results.append(res)
         finally:
             self.active_proc = None
 

@@ -95,6 +95,21 @@
   "note": "Also: Try: ... Either way: for cleanup, and the json of ... for JSON."
  },
  {
+  "want": "Define an immutable value record",
+  "sentences": "A point is a record with an x (number) and a y (number).\nLet origin be a point whose x is 0 and whose y is 0.\nLet shifted be a copy of origin whose x is 3.\nSay \"{shifted's x}, {shifted's y}.\"",
+  "note": "Value records compare by field values, copy cleanly, and work with JSON, models, and proofs."
+ },
+ {
+  "want": "Teach a verb that gives a value",
+  "sentences": "To bump a count (number), giving (number):\n  The answer is the count + 1.\nBump 4 and let next count be the result.\nSay next count.",
+  "note": "Handle the result with \"and let ... be the result\", \"and set ... to the result\", or \"and ignore the result\"."
+ },
+ {
+  "want": "Slice text and inspect characters",
+  "sentences": "Let greeting be letters 1 to 5 of \"Hello, world\".\nLet code be the character code of \"A\".\nIf \"9\" is a digit and \" \" is a space:\n  Say \"{greeting} ({code}).\"",
+  "note": "Also: split by, trimmed, the position of ... in ..., the character for, numerator, denominator, and greatest common divisor."
+ },
+ {
   "want": "Test your program",
   "sentences": "For example, Rex's age is 4.",
   "note": "If it is not true when the program gets here, the program stops and says so."

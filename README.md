@@ -70,8 +70,8 @@ The argument at length is **[the treatise](https://monstercameron.github.io/Engl
 | | |
 |---|---|
 | **[The treatise](https://monstercameron.github.io/EnglishScript/)** | The argument for the language, with examples that run where they stand, and a chapter on agents and what a program means. |
-| **[The playground](https://monstercameron.github.io/EnglishScript/playground.html)** | An editor that marks your program as a teacher would, with corrections you can accept, twenty-eight examples (including maps, sets, tagged unions, dates, reusable components, and Pyodide async), and a list of how to say things. |
-| **[Demos & new syntax](https://monstercameron.github.io/EnglishScript/demos.html)** | Live runnable walkthrough of EnglishScript's Go/JS-style features: typed maps and sets, tagged unions with flow narrowing, calendar dates, sorting and projection, catchless `Try:`/`Either way:` cleanup, JSON, qualified chapter aliases, encapsulated components, keyed lists, and debounced async. |
+| **[The playground](https://monstercameron.github.io/EnglishScript/playground.html)** | An editor that marks your program as a teacher would, with corrections you can accept, thirty examples (including a self-hosted mini expression compiler, 4-system provable guardrails, value records, maps, sets, tagged unions, dates, reusable components, and Pyodide async), and a list of how to say things. |
+| **[Demos & new syntax](https://monstercameron.github.io/EnglishScript/demos.html)** | Live runnable walkthrough of EnglishScript 0.1.0: value records, recursive ADTs, returning verbs, text/lexing/rational math, typed maps and sets, calendar dates, catchless `Try:`/`Either way:` cleanup, JSON, qualified chapter aliases, encapsulated components, keyed lists, and debounced async. |
 | **[Async & components app](https://monstercameron.github.io/EnglishScript/async_demo.html)** | A standalone single-HTML Pyodide WebAssembly app demonstrating debounced search with automatic cancellation, live browser fetch (`pyfetch`), background clock ticks, dates, tagged unions, and encapsulated keyed components. |
 | **[EnglishScript Studio](https://monstercameron.github.io/EnglishScript/studio.html)** | A standalone single-HTML web application written entirely in EnglishScript — markup, palettes, looks, hash routing, dialogs, and System 3 proofs. |
 | **[A page](https://monstercameron.github.io/EnglishScript/todo.html)** | A to-do list for the web written in EnglishScript, as a book of four chapters, with its files and the things behind the page shown beside it. |
@@ -115,6 +115,8 @@ python -m englishscript examples/invoices.english
 
 | Option | What it does |
 |---|---|
+| `--version` | Prints `EnglishScript 0.1.0`. Programs may also pin `EnglishScript 0.1.` on line 1. |
+| `--` | Passes the remaining command-line arguments to `the command line arguments` in `Use the system library.`. |
 | `--explain` | Shows how each sentence was read, and runs nothing. |
 | `--check` | Compiles only. |
 | `--lint` | Lists every problem at once, with advice and warnings, and runs nothing. The exit status is 1 if there is an error. |

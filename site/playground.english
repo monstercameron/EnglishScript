@@ -25,6 +25,8 @@ There is a sample called Sample State Machine whose label is "Maps, sets, tagged
 There is a sample called Sample Release Calendar whose label is "Release calendar (dates & ordering)" and whose file path is "examples/release_calendar.english" and whose caption is "Calendar dates, date arithmetic, sorting by property, projection, and list statistics.".
 There is a sample called Sample Web Components whose label is "Reusable components & keyed lists" and whose file path is "examples/web_components.english" and whose caption is "Encapsulated Inside each components and declarative Keep a ... for each keyed list. Click Mount page.".
 There is a sample called Sample Web Async whose label is "Async, fetch & components in Pyodide" and whose file path is "examples/web_async_demo.english" and whose caption is "Debounced async search, browser fetch, background ticks, and keyed components. Click Mount page.".
+There is a sample called Sample Mini Compiler whose label is "Mini expression compiler (0.1.0)" and whose file path is "examples/mini_compiler.english" and whose caption is "A complete lexer, mutually recursive descent parser, recursive AST evaluator, and Python emitter in EnglishScript 0.1.0.".
+There is a sample called Sample Four Systems whose label is "Four systems together (0.1.0)" and whose file path is "examples/four_systems.english" and whose caption is "Immutable value records, returning verbs, Judge, Ask the model, and System 3 proofs in one file. Click Prove.".
 There is a sample called Sample Web Studio whose label is "EnglishScript Studio" and whose file path is "examples/web_studio.english" and whose caption is "Full single-file English web app with palettes, looks, router and proofs. Click Mount page.".
 
 There is a hidden article called Playground View, dressed as Wide Column.
@@ -88,6 +90,9 @@ Inside Playground View:
     There is a row called Phrase Ten whose words are a list of "Dates & ordering", "Let due be 14 days after the date ""2026-03-01"". Let sorted be items in order of due.", "Supports dates, days between, sorting, projection, and JSON.".
     There is a row called Phrase Eleven whose words are a list of "Encapsulated components", "Inside each card: There is a note called Title... Keep a card for each open task:", "Private DOM parts and state per widget; keyed reconciliation on lists.".
     There is a row called Phrase Twelve whose words are a list of "Debounced async", "Whenever Query is changed, after 250 milliseconds of stillness, stopping any earlier run:", "Runs on Pyodide's live event loop with automatic cancellation.".
+    There is a row called Phrase Thirteen whose words are a list of "Value records (0.1.0)", "A point is a record with an x (number) and a y (number). Let q be a copy of p whose x is 3.", "Immutable values with structural equality, JSON, models, and System 3 proofs.".
+    There is a row called Phrase Fourteen whose words are a list of "Returning verbs (0.1.0)", "To scan a source (text), giving (list of tokens): ... Scan raw and let stream be the result.", "Effectful verbs with explicit result handling and By the end, the answer contracts.".
+    There is a row called Phrase Fifteen whose words are a list of "Lexing & rational math (0.1.0)", "letters 1 to 5 of s; s split by "",""; ch is a digit; the numerator of x; the greatest common divisor of a and b.", "1-based inclusive slicing, character predicates, indexed loops, and exact rational ops.".
 
 To load playground entry with a target label (text):
   For each sample:

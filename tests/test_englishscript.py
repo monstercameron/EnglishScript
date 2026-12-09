@@ -3237,7 +3237,7 @@ class AskingAModel(Base):
         self.refuses(WORLD + 'Ask the model "Q" and let the d (dragon) be the reply.\n', "I can't ask a model for a dragon")
         self.refuses('Ask the model 5 and let the d (text) be the reply.\n', "The question is text")
         self.refuses(WORLD + 'Ask the model "Q" about 5 and let the d (text) be the reply.\n',
-                     "A question is about text or a thing")
+                     "A question is about text, a thing, a record, a choice, a date or a collection")
         self.refuses('To work out the x (text):\n  Ask the model "Q" and let the d (text) be the reply.\n'
                      "  The answer is the d.\n", "can't ask anything")
         for clash in ('Let the model be "Q?"\n', 'Let the model words be "Q?"\n', "A model has an age (number).\n",

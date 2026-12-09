@@ -24,10 +24,20 @@ def said(name):
 class Algorithms(unittest.TestCase):
     def test_every_one_is_free_of_lint(self):
         for name in ("primes", "euclid", "fibonacci", "roots", "sorting", "hanoi",
-                     "collatz", "caesar", "roman", "bank", "life"):
+                     "collatz", "caesar", "roman", "bank", "life", "mini_compiler",
+                     "four_systems", "state_machine", "release_calendar"):
             with self.subTest(name):
                 source = (EXAMPLES / f"{name}.english").read_text(encoding="utf-8")
                 self.assertEqual([p.render() for p in lint(source)], [])
+
+    def test_mini_compiler(self):
+        lines, checked = said("mini_compiler")
+        self.assertEqual(lines, [
+            "12 + 3 * (4 + 5)  =>  (12 + (3 * (4 + 5)))  =  39",
+            "-(2 + 3) * 4  =>  ((-(2 + 3)) * 4)  =  -20",
+            "(10 + 2) * (3 + 1)  =>  ((10 + 2) * (3 + 1))  =  48",
+        ])
+        self.assertEqual(checked, 3)
 
     def test_primes(self):
         lines, checked = said("primes")

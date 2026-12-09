@@ -221,3 +221,58 @@ Meanwhile:
 ```
 
 Try all three running together in real WebAssembly right now: **[Open Live Async, Fetch & Components App](async_demo.html)**, or read the full web specification in **[Unified Web Language](WEB.md)**.
+
+## 7. EnglishScript 0.1.0 — Value Records, Returning Verbs & Self-Hosting
+
+EnglishScript **0.1.0** adds the language primitives needed to write compilers, tools, and verified 4-system applications cleanly in plain English:
+
+- **Version header & CLI:** optional line-1 `EnglishScript 0.1.`, `--version`, `--` CLI arguments, `Say ... to the error stream.`, `End the program with status <n>.`, and `Use the system library.` for native filesystem, base64, and SHA-256 access.
+- **Immutable value records (`is a record with`):** structural value equality, `a copy of ... whose ...` updates, zero global-world overhead, and full support across JSON, System 1, System 2, and System 3 proofs.
+- **Recursive types & mutual recursion:** self-referential kinds, recursive records, mutually recursive tagged unions, and mutually recursive verbs / worked-out values.
+- **Effectful returning verbs (`, giving (<type>):`):** explicit result handling (`and let ... be the result`, `and set ... to the result`, or `and ignore the result`) with `By the end, the answer ...` contracts checked by System 3.
+- **Lexing, nested containers & rational math:** 1-based inclusive `letters ... to ... of` / `items ... to ... of`, `split by`, `trimmed`, `the position of ... in ...`, `the character code of` / `the character for`, character predicates (`is a digit`, `is whitespace`, ...), indexed `For each ... at pos in ...`, and `numerator` / `denominator` / `greatest common divisor`.
+
+```englishscript-run
+EnglishScript 0.1.
+
+A token is a record with:
+  a kind (text).
+  a lexeme (text).
+  a position (number).
+
+An expr is one of:
+  lit with a value (number).
+  sum with a left (expr) and a right (expr).
+
+To work out the eval (number) of an e (expr):
+  Depending on the e:
+    For lit:
+      The answer is the e's value.
+    For sum:
+      The answer is (the eval of (the e's left)) + (the eval of (the e's right)).
+
+To tag a source (text), giving (list of tokens):
+  Let parts be (the source trimmed) split by " ".
+  Let out be an empty list of tokens.
+  For each word at pos in parts:
+    Let k be "number" if (letters 1 to 1 of word) is a digit, otherwise "word".
+    Add (a token whose kind is k and whose lexeme is word and whose position is pos) to out.
+  The answer is out.
+
+Tag "  42 plus 8  " and let stream be the result.
+For each tok in stream:
+  Say "{tok's position}: {tok's kind}({tok's lexeme})"
+
+Let tree (expr) be sum whose left is (lit whose value is 42) and whose right is (lit whose value is 8).
+Say "Eval: {the eval of tree}, gcd(24, 36) = {the greatest common divisor of 24 and 36}."
+```
+
+```output
+1: number(42)
+2: word(plus)
+3: number(8)
+Eval: 50, gcd(24, 36) = 12.
+```
+
+Try the full 120-line recursive-descent **[Mini Expression Compiler](playground.html#mini_compiler)** or the **[Four Systems 0.1.0 Guardrail](playground.html#four_systems)** directly in the playground, or read **[Section 17 of the grammar](reference.html#s17)**.
+

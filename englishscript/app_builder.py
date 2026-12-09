@@ -11,7 +11,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from . import compile_source
+from . import EnglishError, compile_source
 from .libraries import _web_style as web_style
 from .libraries import page as page_lib
 
@@ -19,7 +19,7 @@ DEFAULT_PYODIDE_URL = "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/"
 PYODIDE_CACHE_TAG = "cpython-312"
 EXCLUDED_MODULES = frozenset({
     "server.py", "rename.py", "tour.py", "app_builder.py",
-    "vulkan.py", "_spirv.py", "_vk.py",
+    "vulkan.py", "_spirv.py", "_vk.py", "system.py",
 })
 
 
@@ -136,6 +136,13 @@ def build_app_html(
     allow_hosts=None,
 ):
     program = compile_source(source, folder=folder, name=name)
+    if "system" in program.compiler.libraries:
+        raise EnglishError(
+            'The "system" library accesses local files and arguments and cannot be packaged into a browser app.',
+            stage="compile",
+            hint='Remove "Use the system library." or run this program with python -m englishscript.',
+            teach="library",
+        )
     chapters = _collect_chapters(program, folder)
     if extra_files:
         for rel, text in extra_files.items():

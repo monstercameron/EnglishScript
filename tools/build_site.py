@@ -73,6 +73,10 @@ EXAMPLES = [
      "Encapsulated Inside each component widgets with private state and declarative Keep a ... for each keyed list reconciliation."),
     ("web_async_demo", "Async, fetch & components in Pyodide",
      "Debounced search with cancellation, live browser fetch, background clock ticks, dates, tagged unions, and keyed components."),
+    ("mini_compiler", "Mini expression compiler (0.1.0)",
+     "A complete lexer, mutually recursive descent parser, recursive AST evaluator, and Python emitter written in EnglishScript 0.1.0."),
+    ("four_systems", "Four systems together (0.1.0)",
+     "Immutable value records, System 1 Judge, System 2 Ask the model, returning verbs, and System 3 compile-time proofs in one file."),
 ]
 
 
@@ -157,6 +161,15 @@ PHRASES = [
     ("Choose inline",
      'Let status be "ready" if (the entry for "apples" in stock or else 0) is more than 0, otherwise "empty".\nSay status.',
      "Also: Try: ... Either way: for cleanup, and the json of ... for JSON."),
+    ("Define an immutable value record",
+     'A point is a record with an x (number) and a y (number).\nLet origin be a point whose x is 0 and whose y is 0.\nLet shifted be a copy of origin whose x is 3.\nSay "{shifted\'s x}, {shifted\'s y}."',
+     "Value records compare by field values, copy cleanly, and work with JSON, models, and proofs."),
+    ("Teach a verb that gives a value",
+     'To bump a count (number), giving (number):\n  The answer is the count + 1.\nBump 4 and let next count be the result.\nSay next count.',
+     "Handle the result with \"and let ... be the result\", \"and set ... to the result\", or \"and ignore the result\"."),
+    ("Slice text and inspect characters",
+     'Let greeting be letters 1 to 5 of "Hello, world".\nLet code be the character code of "A".\nIf "9" is a digit and " " is a space:\n  Say "{greeting} ({code})."',
+     "Also: split by, trimmed, the position of ... in ..., the character for, numerator, denominator, and greatest common divisor."),
     ("Test your program",
      "For example, Rex's age is 4.",
      "If it is not true when the program gets here, the program stops and says so."),

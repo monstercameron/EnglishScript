@@ -5,7 +5,7 @@ import json
 import os
 import sys
 
-from . import EnglishError, build_app_file, compile_source, explain, lint, prove_source
+from . import EnglishError, __version__, build_app_file, compile_source, explain, lint, prove_source
 from .app_builder import DEFAULT_PYODIDE_URL
 from .linter import tally
 from .tour import tour
@@ -21,6 +21,7 @@ def main(argv=None):
         prog="python -m englishscript",
         description="Run a program written in EnglishScript. With no file, takes you on a tour.",
     )
+    parser.add_argument("--version", action="version", version=f"EnglishScript {__version__}")
     parser.add_argument("file", nargs="?", help="a .english file")
     parser.add_argument("--explain", action="store_true", help="show how each sentence was read; don't run it")
     parser.add_argument("--check", action="store_true", help="compile only; don't run it")
@@ -43,7 +44,13 @@ def main(argv=None):
                         help="compile, prove and package the program into a single HTML file backed by Pyodide WASM")
     parser.add_argument("--pyodide", default=DEFAULT_PYODIDE_URL, metavar="URL_OR_PATH",
                         help="with --build-app: Pyodide WASM base URL or local directory path")
-    args = parser.parse_args(argv)
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    program_args = []
+    if "--" in raw_argv:
+        sep = raw_argv.index("--")
+        program_args = raw_argv[sep + 1:]
+        raw_argv = raw_argv[:sep]
+    args = parser.parse_args(raw_argv)
     if args.json and not args.lint:
         parser.error("--json goes with --lint")
     if args.write_case and not args.prove:
@@ -100,6 +107,7 @@ def main(argv=None):
                 where = f"{file}, line {line}" if file else f"line {line}"
                 because = f"   (because {cause})" if cause else ""
                 print(f"{'  ' * depth}[{where}] {sentence}{because}", file=sys.stderr, flush=True)
+        blocked_env = []
         web_handler = None
         if args.web is not None or args.web_key:
             from .libraries import web as web_lib
@@ -117,6 +125,7 @@ def main(argv=None):
                     print(f'The environment variable "{var}" for --web-key {host} is not set.', file=sys.stderr)
                     return 1
                 keys[host] = secret
+                blocked_env.append(var)
             if args.web is not None:
                 policy = web_lib.WebPolicy(
                     allow_public=(len(args.web) == 0),
@@ -125,12 +134,16 @@ def main(argv=None):
                 )
                 web_handler = web_lib.make_handler(policy)
         replaying = bool(args.model) and "replay:" in args.model
-        world = program.run(trace=trace, model=model, judge=judge, judges=judges, simulated=replaying, web=web_handler)
+        world = program.run(
+            trace=trace, model=model, judge=judge, judges=judges,
+            simulated=replaying, web=web_handler,
+            cli_args=program_args, blocked_env=blocked_env,
+        )
         sys.stdout.flush()
         if world.examples:
             noun = "example" if world.examples == 1 else "examples"
             print(f"\n({world.examples} {noun} checked.)", file=sys.stderr)
-        return 0
+        return world.exit_status
     except EnglishError as error:
         sys.stdout.flush()
         print("\n" + error.render(args.file), file=sys.stderr)

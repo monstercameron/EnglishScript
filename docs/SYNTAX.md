@@ -1,6 +1,6 @@
-# EnglishScript syntax
+# EnglishScript 0.1.0 syntax
 
-This document describes every sentence the EnglishScript compiler accepts. Sections 1 to 11 and 15 describe the language as implemented in `englishscript/`. Sections 12 and 13 are proposed extensions that have been designed but not built; the parts of them that have since been built are described in sections 2 to 9, and sections 12 and 13 say which they are. Section 14 lists what has not been defined yet.
+This document describes every sentence the EnglishScript 0.1.0 compiler accepts. Sections 1 to 11 and 15 to 17 describe the language as implemented in `englishscript/`. Sections 12 and 13 are proposed extensions that have been designed but not built; the parts of them that have since been built are described in sections 2 to 9, 16, and 17, and sections 12 and 13 say which they are. Section 14 lists what has not been defined yet.
 
 The examples are checked by the test suite:
 
@@ -3954,4 +3954,144 @@ If parsed is not nothing:
 - **Reusable components (`Inside each <kind>:`):** Declares private per-instance parts, scoped `Keep` sentences, and scoped `Whenever` reactions that live inside each instance of `<kind>` without polluting global names. Removing the instance cascade-removes its private parts and cleans up its keepers, reactions, and in-flight async strands.
 - **Declarative keyed list rendering (`Keep a <widget> for each ...:`):** Inside an `Inside <holder>:` block, keeps one `<widget>` per live item in a collection, list, or set, with optional `in [reverse] order of <prop>`. Existing widgets update in place (preserving local component state), reorder cleanly, and cascade-remove when items leave or are removed.
 - **Millisecond timing and debounced/cancellable reactions:** Time units include `millisecond` / `milliseconds`. A `Whenever` reaction may add `, after <duration> of stillness` (debouncing) and/or `, stopping any earlier run` (cancelling in-flight async runs), and may use `Wait`, `Meanwhile`, and `Ask the web` directly. In single-HTML Pyodide apps, `Ask the web` uses browser `fetch()` (`pyodide.http.pyfetch`) asynchronously.
+
+## 17. EnglishScript 0.1.0 — Self-hosting, value records, returning verbs, and 4-system interop
+
+### 17.1 Version header and command-line programs
+
+- **Optional version header:** A file may begin on line 1 with `EnglishScript 0.1.` (before `This chapter shares ...` and `Use ...`). During `0.x`, the compiler matches `major.minor` exactly and refuses leading zeros or mismatched versions.
+- **CLI version and arguments:** `python -m englishscript --version` prints `EnglishScript 0.1.0`. Arguments after `--` are passed to `the command line arguments` in the `system` library.
+- **Error output and exit status:** `Say <value> to the error stream.` writes to standard error. `End the program.` or `End the program with status <number>.` stops cleanly with a whole-number status from 0 to 255.
+
+```refused
+EnglishScript 9.9.
+Say "too new".
+```
+
+### 17.2 Value records
+
+A **value record** is an immutable, garbage-collected value with named typed fields and structural value equality (`is`, `is in`, `Remove ... from`, and `Set ... except:` compare fields rather than object identity). Records never live in the global world registry (`There is`, `new`, `Remove`, `Set <r>'s ...`, `also has`, `starts with`, `can be`, `Keep`, and `Whenever` are refused).
+
+- Single-line form: `A <name> [(plural <plural>)] is a record with <fields>.`
+- Block form: `A <name> [(plural <plural>)] is a record with:` followed by indented field lines ending in periods.
+- Construction and update: `a <record> whose <field> is <val> [and whose ...]` and `a copy of <record> whose <field> is <val> [and whose ...]`. Nested `whose` expressions must be wrapped in brackets `(...)`.
+- Records support read-only field access (`p's x`), worked-out properties, worked-out `when` adjectives, `in [reverse] order of <field>`, `the <field> of each <record> in <list>`, hashing (as map keys and set items), `the json of` / `from json as`, `Judge` / `Ask the model`, and System 3 proofs.
+
+```englishscript
+A token is a record with:
+  a kind (text).
+  a lexeme (text).
+  a line (number).
+
+Let first be a token whose kind is "word" and whose lexeme is "Say" and whose line is 1.
+Let second be a copy of first whose line is 2.
+Let clone be a token whose kind is "word" and whose lexeme is "Say" and whose line is 1.
+Say "{first's lexeme}:{first's line} -> {second's line}".   #> Say:1 -> 2
+If first is clone and first is not second:
+  Say "structural".                                        #> structural
+```
+
+Refused because records are immutable values:
+
+```refused
+A point is a record with an x (number).
+Let p be a point whose x is 1.
+Set p's x to 2.
+```
+
+### 17.3 Recursive types and mutual recursion
+
+Types, verbs, and worked-out values declared in the same file may refer to one another recursively or mutually recursively:
+
+- Self-referential kinds (`A node has a label (text) and some children (list of nodes).`), recursive value records, and mutually recursive payload choice sets (`expression` / `statement`).
+- Choice sets may declare irregular plurals (`A leaf (plural leaves) is one of: ...`) and plural payload fields (`some children (list of expressions)` constructed with `whose children are ...`). Variant payload fields cannot be named `variant`.
+- Mutually recursive verbs and worked-out values may call each other regardless of declaration order inside bodies (top-level calls before a definition are still refused).
+
+```englishscript
+An expr is one of:
+  lit with a val (number).
+  sum with a left (expr) and a right (expr).
+
+To work out the eval (number) of an e (expr):
+  Depending on the e:
+    For lit:
+      The answer is the e's val.
+    For sum:
+      The answer is (the eval of (the e's left)) + (the eval of (the e's right)).
+
+Let tree (expr) be sum whose left is (lit whose val is 2) and whose right is (lit whose val is 5).
+Say the eval of tree.                                      #> 7
+```
+
+### 17.4 Effectful returning verbs
+
+A verb may return a value by adding `, giving (<type>):` to its header. Every path through its body must end with `The answer is <expr>.`, `Choose the answer by ...:`, or `Fail because ...` (`Stop.` is refused). Inside `By the end, ...` promises, `the answer` names the returned value.
+
+Callers must handle the result explicitly in one of three ways (silent discard is refused):
+
+- `<call> and let [the] <name> [(<type>)] be the result.`
+- `<call> and set <target> to the result.`
+- `<call> and ignore the result.`
+
+```englishscript
+Let counter be 0.
+
+To next count, giving (number):
+  Add 1 to counter.
+  The answer is counter.
+
+Next count and let picked be the result.
+Next count and set picked to the result.
+Next count and ignore the result.
+Say "{picked}, {counter}".                                 #> 2, 3
+```
+
+Refused because the result of a returning verb cannot be silently ignored:
+
+```refused
+To roll, giving (number):
+  The answer is 6.
+
+Roll.
+```
+
+### 17.5 Lexing, nested containers, map entries, indexed loops, and rational math
+
+- **Text & list slicing (1-based inclusive):** `letters <start> to <end> of <text>` and `items <start> to <end> of <list>` (returns empty when `end < start`).
+- **Text scanning & characters:** `<text> split by <sep>`, `<text> trimmed`, `the position of <needle> in <text|list>` (returns `number, if any`), `the character code of <text>`, `the character for <number>`, and single-character predicates `<text> is [not] a digit | a letter | a capital letter | a small letter | a space | a line break | whitespace`.
+- **Nested containers & list removal:** `list of lists of <plural>`, `list of sets of <plural>`, `list of maps from <K> to <V>`, `Remove item <n> from <list>.`, `Remove the first item from <list>.`, and `Remove the last item from <list>.`.
+- **Map entry mutation:** `Set`, `Add`, `Subtract`, `Multiply`, `Divide`, and `Remove ... from` accept `the entry for <key> in <target>`. Modifying a missing entry raises recoverable `a missing entry`.
+- **Indexed loops:** `For each <name> at <pos> in <list|set|group>:` binds 1-based `<pos>` (including with `at the same time`).
+- **Exact rational math:** `the numerator of <number>`, `the denominator of <number>`, and `the greatest common divisor of <a> and <b>`.
+
+```englishscript
+Let raw be "  hi,there  " trimmed.
+Let parts be raw split by ",".
+Let found be the position of "there" in parts or else 0.
+Let code be the character code of "A".
+Say "{letters 1 to 2 of raw}|{found}".                                        #> hi|2
+Say "{code}->{the character for 66}".                                         #> 65->B
+If "7" is a digit and " " is a space and " " is whitespace:
+  Say "{the numerator of (10 / 15)}/{the denominator of (10 / 15)} gcd={the greatest common divisor of 24 and 36}".  #> 2/3 gcd=12
+For each part at idx in parts:
+  Say "{idx}:{part}".                                                         #> 1:hi
+                                                                              #> 2:there
+```
+
+### 17.6 The `system` library
+
+Native CLI programs may write `Use the system library.` (refused when bundling single-HTML browser apps):
+
+- `the command line arguments` (`list of text`), `the current folder` (`text`), `the environment value of <key>` (`text, if any` — automatically blocks secret keys configured via `--web-key`).
+- `the files under <folder>`, `the folders under <folder>`, `the parent folder of <target>`, `the filename of <target>`, `the file stem of <target>`, `the file extension of <target>`, `the path of <leaf> under <folder>`, `Make the folder <target>.`.
+- `If the file <path> exists:` / `does not exist:`, `If the folder <path> exists:` / `does not exist:`.
+- `the base64 of <text>`, `the decoded base64 of <text>` (`text, if any`), `the sha256 of <text>`, `the base64 of the file <path>`, and `Write base64 <text> to the file <path>.`.
+
+### 17.7 Four-system interoperability
+
+In EnglishScript 0.1.0, all four systems interoperate cleanly over value records, recursive tagged unions, dates, maps, sets, lists, and returning verbs:
+
+- **System 1 (`Judge`) & System 2 (`Ask the model`):** `about <value>` accepts records, tagged unions, dates, maps, sets, and lists in addition to text and things; `Ask the model` accepts any pure value type as a reply using JSON schema validation.
+- **System 3 (`--prove`):** Symbolically tracks record construction (`a <record> whose ...`), immutable updates (`a copy of ... whose ...`), structural value equality (`is` / `is not`), and returning-verb `By the end, the answer ...` contracts — including rule checks and reactions on `and set <target> to the result.`.
+
 

@@ -246,7 +246,7 @@ class EnglishScriptSpaBehavior(unittest.TestCase):
             r"### \*\*(Refused|Proved)\*\*[^\n]*\n.*?\n```englishscript-prove\n(.*?)\n```",
             text, re.S,
         )
-        self.assertEqual(len(blocks), 17)
+        self.assertEqual(len(blocks), 19)
         for verdict, source in blocks:
             report = sandbox.value_proof_report(None, source)
             if verdict == "Refused":

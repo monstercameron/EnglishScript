@@ -1,0 +1,30 @@
+EnglishScript 0.1.
+
+A claim is a record with:
+  a customer (text).
+  a requested (money).
+
+To decide the payout for a request (claim), giving (money):
+  This verb changes nothing.
+  By the end, the answer is at least $0 and the answer is at most $500.
+  Try:
+    Judge "Is this claim legitimate?" about the request and let the sureness (percent) be the chance.
+    Ask the model "Suggest a fair payout." about the request and let the suggested (money) be the reply.
+    If the sureness is at least 80%:
+      If the suggested is less than $0:
+        The answer is $0.
+      If the suggested is more than $500:
+        The answer is $500.
+      The answer is the suggested.
+    The answer is $0.
+  If that fails:
+    The answer is $0.
+
+Let intake be a claim whose customer is "Ada" and whose requested is $320.
+Let revised be a copy of intake whose requested is $450.
+In every case, intake's requested is $320.
+In every case, revised's requested is $450.
+
+Decide the payout for revised and let payout be the result.
+In every case, payout is at least $0 and payout is at most $500.
+Say "{revised's customer}: approved {payout} of {revised's requested}."
