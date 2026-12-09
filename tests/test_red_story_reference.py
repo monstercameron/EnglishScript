@@ -17,19 +17,19 @@ class RedStoryReference(unittest.TestCase):
                 shutil.copy(chapter, root / chapter.name)
             story = root / "story.english"
             story.write_text(story.read_text(encoding="utf-8").replace(
-                "This chapter shares only advance and resolve.",
-                "This chapter shares only advance, resolve, storybook, Story, finish and meet."), encoding="utf-8")
+                "This chapter shares only follow the story and resolve.",
+                "This chapter shares only follow the story, resolve, storybook, Story, finish the dialogue and meet."), encoding="utf-8")
             (root / "test.english").write_text("Use the foundation chapter.\nUse the story chapter.\n" + source, encoding="utf-8")
             return compile_file(root / "test.english").run(out=lambda text="": None)
 
     def test_mart_entry_gives_parcel_after_scripted_movement(self):
-        world = self.run_story('''Set Journey's stage to "parcel".
+        world = self.run_story('''Set Journey's stage to parcel.
 Set Journey's place to "Viridian City".
 Set Journey's column to 29.
 Set Journey's row to 20.
 Set Journey's mode to walk.
-Advance "up".
-Finish.
+Follow the story with "up".
+Finish the dialogue.
 ''')
         journey = world.named["journey"].fields
         self.assertEqual((journey["place"], journey["column"], journey["row"], journey["facing"]),
@@ -39,7 +39,7 @@ Finish.
         self.assertIn("PARCEL", journey["message"])
 
     def test_clerk_sells_only_after_oak_receives_parcel(self):
-        carrying = self.run_story('''Set Journey's stage to "parcel".
+        carrying = self.run_story('''Set Journey's stage to parcel.
 Set Journey's parcel to 1.
 Meet "Clerk".
 ''')
@@ -50,12 +50,12 @@ Meet "Clerk".
         self.assertEqual(delivered.named["journey"].fields["mode"], "shop")
 
     def test_oak_wont_let_player_leave_without_a_starter(self):
-        world = self.run_story('''Set Journey's stage to "choose starter".
+        world = self.run_story('''Set Journey's stage to choose starter.
 Set Journey's place to "Oak's Lab".
 Set Journey's column to 4.
 Set Journey's row to 10.
 Set Journey's mode to walk.
-Advance "down".
+Follow the story with "down".
 ''')
         journey = world.named["journey"].fields
         self.assertEqual(journey["place"], "Oak's Lab")
@@ -78,14 +78,14 @@ Set Journey's row to 6.
 Set Journey's mode to walk.
 Set Journey's town map to 1.
 Set Journey's blue house entered to 1.
-Advance "down".
+Follow the story with "down".
 ''')
         self.assertEqual(world.named["journey"].fields["daisy walking"], 1)
 
     def test_optional_rival_win_updates_shared_map_flag(self):
         world = self.run_story('''Use the battle chapter.
-Set Story's challenger to "route rival".
-Set Combat's outcome to "win".
+Set Story's challenger to route rival.
+Set Combat's outcome to win.
 Resolve.
 ''')
         self.assertEqual(world.named["journey"].fields["route rival beaten"], 1)
@@ -115,7 +115,7 @@ Resolve.
         world = self.run_story('''Set Journey's badge to 1.
 Meet "Gym Trainer".
 ''')
-        self.assertEqual(world.named["story"].fields["scene"], "")
+        self.assertIsNone(world.named["story"].fields["scene"])
         self.assertEqual(world.named["journey"].fields["mode"], "dialogue")
 
 

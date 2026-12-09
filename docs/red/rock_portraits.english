@@ -1,9 +1,9 @@
-This chapter shares only illustrategeodude and illustrateonix.
+This chapter shares only draw the geodude and draw the onix.
 
 Use the page library.
 Use the foundation chapter.
 
-To illustrategeodude at an x (number) by a y (number):
+To draw the geodude at an x (number) by a y (number):
   Let the top be the y + 16.
   Let the raised forearm be a list of 1, 10, 2, 7, 5, 5, 9, 4, 12, 5, 15, 3, 17, 3, 18, 5, 16, 7, 13, 8, 11, 10, 10, 12, 7, 13, 8, 16, 10, 18, 13, 18, 14, 22, 10, 22, 7, 20, 5, 18, 3, 15.
   Shade Screen at the x by the top with the raised forearm as 3.
@@ -50,9 +50,9 @@ To illustrategeodude at an x (number) by a y (number):
   Let the mouth be a list of 16, 28, 18, 27, 20, 28, 24, 26, 23, 28, 20, 29.
   Shade Screen at the x by the top with the mouth as 3.
 
-To outcrop at a left (number) by a top (number) with a breadth (number) over a height (number):
-  Let the middle be (the breadth / 2) rounded down to the nearest 1.
-  Let the ledge be (the height / 2) rounded down to the nearest 1.
+To draw the outcrop at a left (number) by a top (number) with a breadth (number) over a height (number):
+  Let the middle be (the breadth / 2) rounded down.
+  Let the ledge be (the height / 2) rounded down.
   Let the edge be a list of 0, the ledge, 2, 2, the middle, 0, (the breadth - 2), 1, the breadth, the ledge, (the breadth - 2), (the height - 1), the middle, the height, 1, (the height - 2).
   Shade Screen at the left by the top with the edge as 3.
   Let the dark face be a list of 1, the ledge, 3, 2, the middle, 1, (the middle + 1), the ledge, the middle, (the height - 2), 2, (the height - 3).
@@ -61,17 +61,17 @@ To outcrop at a left (number) by a top (number) with a breadth (number) over a h
   Shade Screen at the left by the top with the light face as 1.
   Trace Screen from (the left + the middle + 1) by (the top + the ledge) to (the left + the breadth - 3) at (the top + the ledge - 1) with 0.
 
-To illustrateonix at an x (number) by a y (number):
-  Outcrop at (the x + 5) by (the y + 20) with 5 over 8.
-  Outcrop at (the x + 3) by (the y + 25) with 7 over 9.
-  Outcrop at (the x + 3) by (the y + 31) with 9 over 10.
-  Outcrop at (the x + 5) by (the y + 38) with 10 over 11.
-  Outcrop at (the x + 12) by (the y + 43) with 11 over 11.
-  Outcrop at (the x + 21) by (the y + 43) with 14 over 12.
-  Outcrop at (the x + 30) by (the y + 37) with 15 over 12.
-  Outcrop at (the x + 36) by (the y + 27) with 15 over 14.
-  Outcrop at (the x + 37) by (the y + 15) with 15 over 16.
-  Outcrop at (the x + 28) by (the y + 6) with 17 over 20.
+To draw the onix at an x (number) by a y (number):
+  Draw the outcrop at (the x + 5) by (the y + 20) with 5 over 8.
+  Draw the outcrop at (the x + 3) by (the y + 25) with 7 over 9.
+  Draw the outcrop at (the x + 3) by (the y + 31) with 9 over 10.
+  Draw the outcrop at (the x + 5) by (the y + 38) with 10 over 11.
+  Draw the outcrop at (the x + 12) by (the y + 43) with 11 over 11.
+  Draw the outcrop at (the x + 21) by (the y + 43) with 14 over 12.
+  Draw the outcrop at (the x + 30) by (the y + 37) with 15 over 12.
+  Draw the outcrop at (the x + 36) by (the y + 27) with 15 over 14.
+  Draw the outcrop at (the x + 37) by (the y + 15) with 15 over 16.
+  Draw the outcrop at (the x + 28) by (the y + 6) with 17 over 20.
   Let the skull be a list of 11, 11, 14, 8, 14, 2, 15, 0, 17, 3, 18, 8, 21, 7, 25, 8, 28, 9, 30, 11, 32, 15, 31, 20, 30, 22, 28, 25, 26, 27, 25, 30, 22, 32, 18, 31, 15, 29, 13, 28, 13, 23, 14, 22, 12, 21, 11, 18, 12, 16.
   Shade Screen at the x by the y with the skull as 3.
   Let the crown be a list of 12, 12, 16, 9, 19, 10, 20, 8, 24, 9, 27, 10, 29, 12, 30, 15, 29, 18, 26, 20, 23, 19, 22, 16, 18, 18, 15, 17, 12, 15.

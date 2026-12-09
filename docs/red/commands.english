@@ -1,4 +1,4 @@
-This chapter shares only command, Orders, commandboard, reset and move menu.
+This chapter shares only navigate the battle menu, Orders, commandboard and reset.
 
 Use the foundation, battle and pack chapters.
 
@@ -10,9 +10,6 @@ There is a commandboard called Orders whose phase is commands and whose cursor i
 To reset a commandboard (commandboard):
   Set the commandboard's phase to commands.
   Set the commandboard's cursor to 1.
-
-To work out the move menu (yes or no):
-  The answer is whether Orders's phase is moves.
 
 An intent is one of back, horizontal, vertical, confirm or ignore.
 
@@ -33,7 +30,7 @@ To work out the next position (number) from a position (number) for an action (i
     The answer is the position + 2.
   The answer is the position - 2.
 
-To command a key (text):
+To navigate the battle menu with a key (text):
   Let the action be the intent for the key.
   If Combat is reporting:
     If the action is confirm or the action is back:
@@ -74,9 +71,9 @@ To command a key (text):
     Set Stock's notice to "".
     Set Journey's mode to battle bag.
     Stop.
-  If Combat's challenger is not "wild":
+  If Combat's challenger is not wild:
     Report "No running from a trainer battle!".
     Stop.
   Set Combat's active to 0.
-  Set Combat's outcome to "escaped".
+  Set Combat's outcome to escaped.
   Report "Got away safely!".

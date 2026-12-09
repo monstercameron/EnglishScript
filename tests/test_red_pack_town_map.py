@@ -23,7 +23,7 @@ def run_story(sentences):
 
 class RedTownMapMarker(unittest.TestCase):
     def marked_town(self, place):
-        world = run_story('Set Journey\'s mode to town map.\nSet Journey\'s place to "%s".\nChart.\n' % place)
+        world = run_story('Set Journey\'s mode to town map.\nSet Journey\'s place to "%s".\nDraw the town map.\n' % place)
         navigator = next(thing for name, thing in world.named.items() if name.startswith("navigator"))
         return navigator.fields["current"]
 
@@ -40,9 +40,9 @@ class RedTownMapMarker(unittest.TestCase):
         self.assertEqual(self.marked_town("Pewter Center"), 6)
 
     def test_cursor_wraps_over_every_location(self):
-        world = run_story('Set Journey\'s mode to town map.\nNavigate "up".\n')
+        world = run_story('Set Journey\'s mode to town map.\nMove the map cursor with "up".\n')
         self.assertEqual(world.named["journey"].fields["selection"], 14)
-        world = run_story('Set Journey\'s mode to town map.\nSet Journey\'s selection to 14.\nNavigate "down".\n')
+        world = run_story('Set Journey\'s mode to town map.\nSet Journey\'s selection to 14.\nMove the map cursor with "down".\n')
         self.assertEqual(world.named["journey"].fields["selection"], 0)
 
 
@@ -72,30 +72,30 @@ class RedEveryPlaceHasASelection(unittest.TestCase):
 
 class RedShopAndCard(unittest.TestCase):
     def test_shop_up_moves_up_and_wraps(self):
-        world = run_story('Set Journey\'s mode to shop.\nInventory "up".\n')
+        world = run_story('Set Journey\'s mode to shop.\nNavigate the menus with "up".\n')
         self.assertEqual(world.named["stock"].fields["shop item"], 2)
-        world = run_story('Set Journey\'s mode to shop.\nInventory "down".\nInventory "down".\nInventory "up".\n')
+        world = run_story('Set Journey\'s mode to shop.\nNavigate the menus with "down".\nNavigate the menus with "down".\nNavigate the menus with "up".\n')
         self.assertEqual(world.named["stock"].fields["shop item"], 1)
 
     def test_shop_down_wraps_to_the_top(self):
-        world = run_story('Set Journey\'s mode to shop.\nInventory "down".\nInventory "down".\nInventory "down".\n')
+        world = run_story('Set Journey\'s mode to shop.\nNavigate the menus with "down".\nNavigate the menus with "down".\nNavigate the menus with "down".\n')
         self.assertEqual(world.named["stock"].fields["shop item"], 0)
 
     def test_each_item_costs_its_listed_price(self):
         world = run_story('Set Journey\'s mode to shop.\nSet Journey\'s wallet to 1000.\n'
-                          'Inventory "a".\nInventory "down".\nInventory "a".\nInventory "down".\nInventory "a".\n')
+                          'Navigate the menus with "a".\nNavigate the menus with "down".\nNavigate the menus with "a".\nNavigate the menus with "down".\nNavigate the menus with "a".\n')
         self.assertEqual(world.named["journey"].fields["wallet"], 400)
         stock = world.named["stock"].fields
         self.assertEqual((stock["potions"], stock["balls"], stock["antidotes"]), (1, 1, 1))
 
     def test_closing_the_trainer_card_returns_to_trainer(self):
-        world = run_story('Set Journey\'s mode to trainer card.\nInventory "b".\n')
+        world = run_story('Set Journey\'s mode to trainer card.\nNavigate the menus with "b".\n')
         self.assertEqual(world.named["journey"].fields["mode"], "field menu")
         self.assertEqual(world.named["stock"].fields["cursor"], 2)
 
     def test_drawing_the_party_does_not_change_the_roster(self):
         world = run_story('Enlist "Bulbasaur".\nSet Combat\'s ally\'s health to 1.\n'
-                          'Set Journey\'s mode to party.\nCatalogue.\n')
+                          'Set Journey\'s mode to party.\nDraw the menu.\n')
         team = next(thing for name, thing in world.named.items() if name.startswith("team"))
         self.assertEqual(len(team.fields["members"]), 1)
         self.assertEqual(team.fields["members"][0].fields["health"], 1)

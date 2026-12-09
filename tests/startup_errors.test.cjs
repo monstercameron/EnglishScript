@@ -74,7 +74,7 @@ function workerHarness(name) {
   context.self = context;
   context.loadPyodide = async () => {
     if (state.fail === 'runtime') throw Error('runtime exploded');
-    return fakePython(state, () => context[name === 'red' ? 'redReady' : 'boulderReady']());
+    return fakePython(state, () => { if (name === 'red') context.redReady(); });
   };
   vm.createContext(context);
   vm.runInContext(source(`${name}/worker.js`), context);
@@ -130,7 +130,7 @@ for (const name of ['boulder', 'red']) {
       ['englishscript.zip', /compiler/i], ['bridge.py', /chapter|script|bridge/i],
       ['main.english', /chapter/i], ['unpack', /unpack/i], ['init', /initializ|compiler|bridge/i],
     ];
-    if (name === 'red') failures.push(['chapters.json', /chapter/i]);
+    if (name === 'red') failures.push(['chapters.json', /chapter/i], ['panel.english', /chapter/i]);
     for (const [failure, expected] of failures) await t.test(failure, async () => {
       const worker = workerHarness(name);
       worker.state.fail = failure;
@@ -157,7 +157,8 @@ for (const name of ['boulder', 'red']) {
     assert.ok(worker.messages.some(message => message.type === 'ready'));
     worker.messages.length = 0;
     worker.state.fail = 'action';
-    worker.context.onmessage({ data: { type: 'action', action: 'up' } });
+    const action = name === 'red' ? { type: 'action', action: 'up' } : { type: 'page', event: '{"event": "pressed", "id": 1}' };
+    worker.context.onmessage({ data: action });
     assert.match(errorText(worker.messages), /program exploded/);
     assert.doesNotMatch(errorText(worker.messages), /startup|initialize|download/i);
   });

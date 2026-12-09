@@ -17,20 +17,23 @@ To work out the twin (card, if any) of a phrase (text):
     The answer is the card.
   The answer is nothing.
 
+A hashtag looks like "#", and some characters called the label.
+
 # Write a new card from what was typed. A word that begins with # is the
 # card's tag and is left out of its wording, so "Buy milk #home" becomes the
 # card "Buy milk", tagged "home". Nothing is written twice, and nothing blank.
 To jot a line (text):
-  Let the phrase be "".
+  Let the plain words be an empty list of text.
   Let the mark (text, if any) be nothing.
   For each word in the words of the line:
-    If the word starts with "#":
-      If the length of the word is more than 1:
-        Set the mark to the last (the length of the word - 1) letters of the word.
-    Otherwise if the phrase is "":
-      Set the phrase to the word.
-    Otherwise:
-      Set the phrase to "{the phrase} {the word}".
+    Depending on the word:
+      For a hashtag:
+        Set the mark to the hashtag's label.
+      For "#":
+        Skip this word.
+      Otherwise:
+        Add the word to the plain words.
+  Let the phrase be the plain words joined with " ".
   If the phrase is "":
     Fail because "there is nothing to write down".
   If the twin of the phrase is not nothing:

@@ -120,6 +120,11 @@ button: focus-visible,a:focus-visible {
   margin-bottom: 9px;
 }
 
+.screen-heading p,
+.notes-heading p {
+  margin: 0;
+}
+
 .screen {
   background: var(--screen);
   aspect-ratio: 160/144;
@@ -167,37 +172,67 @@ button: focus-visible,a:focus-visible {
   place-items: center;
 }
 
+.direction-pad [data-slot],
+.direction-pad .es-panel,
+.direction-pad .es-panel-body {
+  display: contents;
+}
+
 .direction-pad button {
-  font-size: 13px;
+  font-size: 0;
   touch-action: manipulation;
+}
+
+.direction-pad button::before {
+  font-size: 13px;
 }
 
 .direction-pad button:active {
   background: #68796b;
 }
 
-.up {
+.direction-pad [data-name="Up"] {
   grid-area: 1/2;
   border-radius: 6px 6px 0 0;
 }
 
-.left {
+.direction-pad [data-name="Up"]::before {
+  content: "\25B2";
+  content: "\25B2" / "";
+}
+
+.direction-pad [data-name="Left"] {
   grid-area: 2/1;
   border-radius: 6px 0 0 6px;
+}
+
+.direction-pad [data-name="Left"]::before {
+  content: "\25C0";
+  content: "\25C0" / "";
 }
 
 .pad-center {
   grid-area: 2/2;
 }
 
-.right {
+.direction-pad [data-name="Right"] {
   grid-area: 2/3;
   border-radius: 0 6px 6px 0;
 }
 
-.down {
+.direction-pad [data-name="Right"]::before {
+  content: "\25B6";
+  content: "\25B6" / "";
+}
+
+.direction-pad [data-name="Down"] {
   grid-area: 3/2;
   border-radius: 0 0 6px 6px;
+}
+
+.direction-pad [data-name="Down"]::before {
+  content: "\25BC";
+  content: "\25BC" / "";
 }
 
 .control-copy {
@@ -249,7 +284,7 @@ button: focus-visible,a:focus-visible {
   margin: 0;
 }
 
-.notes-heading span {
+.notes-heading [data-slot] {
   font-size: 11px;
   color: #657465;
 }

@@ -1,4 +1,4 @@
-This chapter shares only navigate, chart and town pin.
+This chapter shares only move the map cursor, draw the town map and town pin.
 
 Use the page library.
 Use the foundation and lettering chapters.
@@ -56,23 +56,17 @@ The town map selections are selection, in that order:
   "Nidoran House" has 6.
 
 To work out the town pin (number) for a place (text):
-  Let the visit be the town map selections for the place.
-  If the visit is nothing:
-    Fail because "No town map selection for {the place}.".
+  Let the visit be the town map selections for the place or else fail because "No town map selection for {the place}.".
   The answer is the visit's selection.
 
 To locate an index (number):
-  Let the town be item (the index + 1) of the map towns.
-  If the town is nothing:
-    Fail because "No town for map selection {the index}.".
-  Let the location be the map locations for the town.
-  If the location is nothing:
-    Fail because "No map location for {the town}.".
+  Let the town be item (the index + 1) of the map towns or else fail because "No town for map selection {the index}.".
+  Let the location be the map locations for the town or else fail because "No map location for {the town}.".
   Set Navigator's horizontal to the location's horizontal.
   Set Navigator's vertical to the location's vertical.
   Set Navigator's label to the town.
 
-To navigate a key (text):
+To move the map cursor with a key (text):
   If the key is "b":
     Set Journey's mode to bag.
     Stop.
@@ -85,7 +79,7 @@ To navigate a key (text):
     If Journey's selection is more than the last selection:
       Set Journey's selection to 0.
 
-To plot:
+To plot the towns:
   Let the index be 0.
   While the index is at most the last selection:
     Locate the index.
@@ -94,7 +88,7 @@ To plot:
     Fill Screen from the left by the top with the square size over the square size as 3.
     Add 1 to the index.
 
-To chart:
+To draw the town map:
   Set Navigator's current to the town pin for Journey's place.
   Fill Screen from 0 by 0 with 160 over 144 as 0.
   Inscribe "TOWN MAP" at 10 by 4.
@@ -106,7 +100,7 @@ To chart:
   Fill Screen from 87 by 33 with 4 over 65 as 1.
   Fill Screen from 39 by 97 with 65 over 4 as 1.
   Fill Screen from 39 by 109 with 52 over 4 as 1.
-  Plot.
+  Plot the towns.
   Locate Navigator's current.
   Let the player x be 28 + Navigator's horizontal * 6.
   Let the player y be 22 + Navigator's vertical * 6.

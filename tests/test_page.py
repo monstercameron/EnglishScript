@@ -373,6 +373,25 @@ Whenever an option becomes picked:
         self.assertEqual([name for name in ("Spring", "Autumn") if "picked" in page.element(world, name).thing.marks], ["Spring"])
         self.assertEqual(page.sketch(world), "{Spring v}\nSpring it is.")
 
+    def test_a_code_picks_out_quoted_texts_numbers_and_keywords(self):
+        world, _ = open_page('''
+Use the page library.
+There is a code called Listing whose wording is "Say ""if <b>"" 3 times.{new line}If  ELSE: stop" and whose first line is 9.
+Set Listing's keywords to a list of "say", "if", "if else" and "stop".
+Set Listing's caption to "A listing".
+''')
+        listing = page.element(world, "Listing")
+        self.assertEqual((listing.node.tag, listing.node.className), ("pre", "es-code"))
+        self.assertEqual(listing.node.attributes["aria-label"], "A listing")
+        lines = listing.parts["body"].children
+        self.assertEqual([line.attributes["data-line"] for line in lines], ["9", "10"])
+        self.assertEqual([[run.className[8:], run.textContent] for run in lines[0].children],
+                         [["keyword", "Say"], ["text", " "], ["string", '"if <b>"'], ["text", " "],
+                          ["number", "3"], ["text", " times.\n"]])
+        self.assertEqual([[run.className[8:], run.textContent] for run in lines[1].children],
+                         [["keyword", "If  ELSE"], ["text", ": "], ["keyword", "stop"]])
+        self.assertEqual(page.sketch(world), 'Say "if <b>" 3 times.\nIf  ELSE: stop')
+
     def test_a_panel_inside_a_panel(self):
         world, _ = open_page('''
 Use the page library.
@@ -514,6 +533,25 @@ Whenever Adder becomes pressed:
 
     def test_a_note_is_spoken_when_it_changes(self):
         self.assertEqual(self.attributes("Tally")["role"], "status")
+
+    def test_a_quiet_note_is_shown_but_not_spoken(self):
+        world, _ = open_page('''
+Use the page library.
+There is a quiet note called Goal whose wording is "Reach the gym".
+There is a button called Hush whose label is "Hush".
+There is a button called Speak whose label is "Speak".
+Whenever Hush becomes pressed:
+  Now Goal is quiet.
+Whenever Speak becomes pressed:
+  Now Goal is not quiet.
+''')
+        goal = page.element(world, "Goal").node
+        self.assertNotIn("role", goal.attributes)
+        self.assertEqual(page.sketch(world), "Reach the gym\n[Hush]\n[Speak]")
+        page.press(world, "Speak")
+        self.assertEqual(goal.attributes["role"], "status")
+        page.press(world, "Hush")
+        self.assertNotIn("role", goal.attributes)
 
     def test_a_gauge_says_its_range_and_its_level_in_words(self):
         gauge = self.attributes("Progress")

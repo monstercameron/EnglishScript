@@ -52,7 +52,7 @@ Capture.
     def test_status_stays_with_the_member(self):
         _, ally, _, members = run('''Enlist "Charmander".
 Enlist "Pidgey".
-Set Combat's ally's status to "poisoned".
+Set Combat's ally's status to poisoned.
 Switch to 1.
 ''')
         self.assertEqual(ally["species"], "Charmander")
@@ -60,7 +60,7 @@ Switch to 1.
 
     def test_trainer_and_full_party_do_not_capture(self):
         combat, _, team, _ = run('''Enlist "Bulbasaur".
-Challenge "brock".
+Challenge brock.
 Capture.
 ''')
         self.assertEqual((team["result"], combat["active"]), ("trainer", 1))
@@ -78,7 +78,7 @@ Confront "Caterpie" at 3.
 Set Combat's foe's health to 1.
 Capture.
 Set Combat's ally's health to 0.
-Set Combat's outcome to "fainted".
+Set Combat's outcome to fainted.
 Replace.
 ''')
         self.assertEqual((team["result"], ally["species"], combat["active"]), ("replacement", "Caterpie", 1))
@@ -86,7 +86,7 @@ Replace.
         self.assertEqual(combat["later lines"], ("Go! Caterpie!",))
         combat, ally, team, _ = run('''Enlist "Bulbasaur".
 Set Combat's ally's health to 0.
-Set Combat's outcome to "fainted".
+Set Combat's outcome to fainted.
 Replace.
 ''')
         self.assertEqual((team["result"], combat["outcome"]), ("loss", "loss"))
@@ -147,13 +147,13 @@ Confront "Caterpie" at 3.
 Set Combat's foe's health to 1.
 Capture.
 Set Combat's ally's health to 1.
-Set Combat's ally's status to "burned".
+Set Combat's ally's status to burned.
 Switch to 2.
 Set Combat's ally's health to 1.
 Revive.
 ''')
         for member in members:
-            self.assertEqual((member["health"], member["status"]), (member["maximum health"], ""))
+            self.assertEqual((member["health"], member["status"]), (member["maximum health"], "healthy"))
         self.assertEqual(ally["species"], "Caterpie")
 
 

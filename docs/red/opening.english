@@ -1,9 +1,9 @@
-This chapter shares only Opening.
+This chapter shares only draw the opening.
 
 Use the page library.
 Use the foundation, lettering and portraits chapters.
 
-To letterpress at a left (number) by a top (number) with an ink (number):
+To draw the wordmark at a left (number) by a top (number) with an ink (number):
   Let the capital p be a list of 8, 16, 16, 12, 22, 11, 28, 12, 33, 15, 36, 20, 36, 24, 33, 28, 30, 31, 31, 34, 33, 43, 24, 46, 15, 25, 12, 25.
   Shade Screen at the left by the top with the capital p as the ink.
   Let the first round letter be a list of 31, 28, 35, 23, 40, 21, 45, 22, 48, 25, 50, 30, 48, 35, 44, 39, 39, 40, 34, 38, 31, 34.
@@ -21,9 +21,9 @@ To letterpress at a left (number) by a top (number) with an ink (number):
   Let the slanting n be a list of 109, 13, 120, 16, 121, 24, 123, 16, 131, 18, 122, 45, 115, 44, 116, 30, 113, 39, 108, 38, 111, 28.
   Shade Screen at the left by the top with the slanting n as the ink.
 
-To logo:
-  Letterpress at 10 by 10 with 2.
-  Letterpress at 11 by 8 with 3.
+To draw the logo:
+  Draw the wordmark at 10 by 10 with 2.
+  Draw the wordmark at 11 by 8 with 3.
   Let the bowl outline be a list of 9, 17, 16, 14, 22, 12, 28, 13, 32, 16, 34, 20, 34, 24, 32, 27, 27, 31, 31, 42, 25, 44, 16, 24, 12, 24.
   Shade Screen at 11 by 8 with the bowl outline as 1.
   Let the first ring be a list of 32, 29, 35, 25, 39, 23, 44, 23, 47, 26, 48, 30, 47, 34, 43, 37, 39, 38, 35, 36, 33, 33.
@@ -59,7 +59,7 @@ To stipple at a left (number) by a top (number) for a breadth (number) over a he
       Add 2 to the fleck.
     Add 1 to the scanline.
 
-To gengar at a left (number) by a top (number):
+To draw the gengar at a left (number) by a top (number):
   Let the spiked outline be a list of 6, 3, 15, 5, 22, 8, 31, 7, 39, 5, 51, 1, 47, 13, 45, 17, 44, 21, 49, 23, 51, 27, 52, 30, 56, 33, 59, 35, 60, 38, 58, 44, 54, 43, 50, 44, 46, 42, 45, 45, 6, 45, 6, 39, 4, 37, 4, 33, 6, 27, 9, 23, 12, 21, 13, 16, 10, 13.
   Shade Screen at the left by the top with the spiked outline as 3.
   Let the backlit ear be a list of 7, 4, 14, 6, 17, 7, 15, 9, 12, 12, 11, 9.
@@ -83,7 +83,7 @@ To gengar at a left (number) by a top (number):
   Stipple at (the left + 16) by (the top + 34) for 10 over 4 with 3.
   Stipple at (the left + 47) by (the top + 30) for 5 over 4 with 3.
 
-To nidorino at a left (number) by a top (number):
+To draw the nidorino at a left (number) by a top (number):
   Let the hind ear be a list of 12, 21, 15, 13, 18, 9, 20, 8, 22, 10, 24, 16, 24, 22, 20, 29, 16, 28, 14, 24, 11, 24.
   Shade Screen at the left by the top with the hind ear as 3.
   Let the ear light be a list of 13, 22, 16, 16, 18, 11, 20, 9, 22, 12, 23, 19, 21, 23, 17, 26.
@@ -125,21 +125,22 @@ To nidorino at a left (number) by a top (number):
   Stipple at (the left + 17) by (the top + 19) for 5 over 3 with 1.
   Stipple at (the left + 37) by (the top + 30) for 3 over 3 with 1.
 
-To clash:
+To draw the fight:
   Let the beat be the remainder of Journey's animation divided by 16.
-  If the beat is less than 8:
-    Gengar at 20 by 69.
-    Nidorino at 91 by 72.
-  Otherwise if the beat is less than 12:
-    Gengar at 17 by 66.
-    Nidorino at 84 by 65.
-  Otherwise:
-    Gengar at 22 by 68.
-    Nidorino at 95 by 72.
+  Depending on the beat:
+    For less than 8:
+      Draw the gengar at 20 by 69.
+      Draw the nidorino at 91 by 72.
+    For 8 to 11:
+      Draw the gengar at 17 by 66.
+      Draw the nidorino at 84 by 65.
+    Otherwise:
+      Draw the gengar at 22 by 68.
+      Draw the nidorino at 95 by 72.
   Fill Screen from 0 by 0 with 160 over 32 as 3.
   Fill Screen from 0 by 112 with 160 over 32 as 3.
 
-To studio:
+To draw the studio credit:
   Fill Screen from 0 by 0 with 160 over 32 as 3.
   Fill Screen from 0 by 112 with 160 over 32 as 3.
   Let the flame be a list of 78, 56, 81, 58, 83, 62, 84, 66, 83, 71, 81, 74, 83, 77, 80, 77, 79, 75, 77, 77, 74, 77, 76, 73, 74, 69, 74, 64, 76, 60.
@@ -149,14 +150,14 @@ To studio:
   Let the inner flame be a list of 79, 63, 82, 65, 82, 69, 80, 72, 79, 69, 80, 68.
   Shade Screen at 0 by 0 with the inner flame as 1.
   Inscribe "GAME FREAK" at 50 by 82.
-  If Journey's animation is more than 12 and Journey's animation is less than 48:
+  If Journey's animation is between 13 and 47:
     Let the flight be Journey's animation - 12.
     Let the left be 140 - (3 * the flight).
     Let the top be 7 + (2 * the flight).
     Let the star be a list of 4, 0, 5, 3, 8, 3, 6, 5, 7, 8, 4, 6, 1, 8, 2, 5, 0, 3, 3, 3.
     Shade Screen at the left by the top with the star as 1.
 
-To professor:
+To draw the professor:
   Let the trousers be a list of 17, 32, 35, 32, 36, 51, 37, 54, 35, 55, 29, 55, 27, 52, 27, 47, 26, 42, 25, 46, 24, 52, 22, 55, 16, 55, 16, 51.
   Shade Screen at 48 by 32 with the trousers as 3.
   Let the left trouser crease be a list of 18, 35, 26, 35, 25, 41, 23, 46, 23, 51, 18, 51.
@@ -225,7 +226,7 @@ To professor:
   Trace Screen from 70 by 65 to 76 at 64 with 3.
   Paint Screen at 68 by 85 with 0.
 
-To trainer:
+To draw the trainer:
   Let the legs be a list of 18, 32, 29, 32, 30, 37, 31, 41, 32, 47, 31, 49, 33, 52, 35, 53, 34, 55, 30, 55, 27, 53, 27, 50, 26, 47, 25, 40, 23, 41, 22, 47, 21, 49, 21, 53, 19, 55, 15, 55, 15, 52, 17, 49, 17, 45.
   Shade Screen at 82 by 80 with the legs as 3.
   Let the left denim be a list of 19, 35, 25, 35, 24, 39, 22, 43, 20, 48, 17, 48, 18, 42.
@@ -298,7 +299,7 @@ To trainer:
   Trace Screen from 115 by 112 to 116 at 111 with 0.
   Paint Screen at 86 by 97 with 0.
 
-To keyboard:
+To draw the keyboard:
   Inscribe "A  B  C  D  E  F" at 16 by 43.
   Inscribe "G  H  I  J  K  L" at 16 by 59.
   Inscribe "M  N  O  P  Q  R" at 16 by 75.
@@ -311,29 +312,29 @@ To keyboard:
   Let the line height be 16.
   Let the place be the remainder of Journey's selection divided by the keys per line.
   Let the left be 9 + (the key width * the place).
-  Let the line be (Journey's selection / the keys per line) rounded down to the nearest 1.
+  Let the line be (Journey's selection / the keys per line) rounded down.
   Let the top be 43 + (the line height * the line).
   Fill Screen from the left by the top with 2 over 7 as 3.
   Fill Screen from (the left + 2) by (the top + 2) with 3 over 3 as 3.
   Inscribe "A: SELECT  B: DELETE" at 8 by 130.
 
-To Opening:
+To work out the title starter (text) at a moment (number):
+  Choose the answer by the remainder of the moment divided by 96:
+    For less than 32, use "Charmander".
+    For 32 to 63, use "Bulbasaur".
+    Otherwise, use "Squirtle".
+
+To draw the opening:
   Depending on Journey's mode:
+    For opening, when Journey's animation is less than 64:
+      Draw the studio credit.
     For opening:
-      If Journey's animation is less than 64:
-        Studio.
-      Otherwise:
-        Clash.
+      Draw the fight.
     For title:
-      Logo.
-      Trainer.
-      Let the choice be the remainder of Journey's animation divided by 96.
-      Let the starter be "Charmander".
-      If the choice is at least 64:
-        Set the starter to "Squirtle".
-      Otherwise if the choice is at least 32:
-        Set the starter to "Bulbasaur".
-      Portrait the starter at 44 by 93.
+      Draw the logo.
+      Draw the trainer.
+      Let the starter be the title starter at Journey's animation.
+      Draw the front view for the starter at 44 by 93.
       Inscribe "95 96 98 GAME FREAK" at 20 by 136.
     For main menu:
       Fill Screen from 12 by 16 with 136 over 64 as 3.
@@ -342,7 +343,7 @@ To Opening:
       Fill Screen from 33 by 34 with 3 over 3 as 3.
       Inscribe "NEW GAME" at 42 by 31.
     For intro:
-      Professor.
+      Draw the professor.
       Caption Journey's message.
     For naming:
       Inscribe "YOUR NAME?" at 8 by 8.
@@ -359,22 +360,23 @@ To Opening:
     For custom naming:
       Inscribe "YOUR NAME?" at 8 by 8.
       Inscribe Journey's trainer at 16 by 25.
-      Keyboard.
+      Draw the keyboard.
     For custom rival naming:
       Inscribe "RIVAL NAME?" at 8 by 8.
       Inscribe Journey's rival at 16 by 25.
-      Keyboard.
+      Draw the keyboard.
     For starter:
       Inscribe "CHOOSE A POKEMON" at 32 by 6.
-      If Journey's selection is 0:
-        Portrait "Bulbasaur" at 56 by 26.
-        Inscribe "BULBASAUR" at 53 by 79.
-      If Journey's selection is 1:
-        Portrait "Charmander" at 56 by 26.
-        Inscribe "CHARMANDER" at 50 by 79.
-      If Journey's selection is 2:
-        Portrait "Squirtle" at 56 by 26.
-        Inscribe "SQUIRTLE" at 56 by 79.
+      Depending on Journey's selection:
+        For 0:
+          Draw the front view for "Bulbasaur" at 56 by 26.
+          Inscribe "BULBASAUR" at 53 by 79.
+        For 1:
+          Draw the front view for "Charmander" at 56 by 26.
+          Inscribe "CHARMANDER" at 50 by 79.
+        For 2:
+          Draw the front view for "Squirtle" at 56 by 26.
+          Inscribe "SQUIRTLE" at 56 by 79.
       Caption Journey's message.
 
   If Journey's mode is one of naming or rival naming:

@@ -7,23 +7,23 @@ Use the sound and town map chapters.
 An adventure is equipping when its mode is one of battle bag or battle party.
 An adventure is browsing when it is equipping or its mode is one of field menu, party, bag, trainer card or shop.
 
-To illustrate:
+To draw the screen:
   If Talk is open:
-    Landscape.
-    Portray.
+    Draw the landscape.
+    Draw the talk box.
   Otherwise if Journey's mode is town map:
-    Chart.
+    Draw the town map.
   Otherwise if Journey is browsing:
-    Catalogue.
+    Draw the menu.
   Otherwise if Journey's mode is battle:
-    Arena.
+    Draw the battle screen.
   Otherwise if Journey's mode is one of walk or dialogue:
-    Landscape.
+    Draw the landscape.
     If Journey's mode is dialogue:
       Caption Journey's message.
   Otherwise:
     Fill Screen from 0 by 0 with 160 over 144 as 0.
-    Opening.
+    Draw the opening.
 
 To work out the travel music (text) for a place (text):
   Choose the answer by the place:
@@ -40,8 +40,8 @@ To work out the travel music (text) for a place (text):
 To work out the scene music (text) for an adventure with a duel:
   If the duel's active is 1:
     Choose the answer by the duel's challenger:
-      For "brock", use "leader".
-      For "wild", use "wild".
+      For brock, use "leader".
+      For wild, use "wild".
       Otherwise, use "trainer".
   Choose the answer by the adventure's mode:
     For opening, use "intro duel".
@@ -57,42 +57,42 @@ To work out the menu position (text):
     The answer is "{Journey's mode} {Journey's selection}".
   The answer is "".
 
-To steer with a key (text):
+To forward a key (text):
   If the key is "tick":
     Add 1 to Journey's animation.
   If Journey's mode is town map:
-    Navigate the key.
+    Move the map cursor with the key.
   Otherwise if Journey is equipping:
-    Inventory the key.
+    Navigate the menus with the key.
     Resolve.
   Otherwise if Journey is browsing:
-    Inventory the key.
+    Navigate the menus with the key.
   Otherwise if Journey's mode is walk and the key is "start":
-    Inventory the key.
+    Navigate the menus with the key.
   Otherwise:
-    Advance the key.
+    Follow the story with the key.
 
-To take a key (text):
+To press a key (text):
   Let the previous position be the menu position.
   Now Score is not cued.
-  Steer with the key.
+  Forward the key.
   Play the scene music for Journey with Combat.
   If Score is not cued and the menu position is not the previous position:
     Sound "select".
   If Controls's rendering is 1:
-    Illustrate.
+    Draw the screen.
 
 Whenever Controls becomes ready:
   Let the key be Controls's action.
   Set Controls's action to "".
   If Talk is not open:
-    Take the key.
+    Press the key.
 
 Whenever Talk becomes commanded:
   Heed Talk.
-  Illustrate.
+  Draw the screen.
 
 Play the scene music for Journey with Combat.
-Illustrate.
+Draw the screen.
 
 

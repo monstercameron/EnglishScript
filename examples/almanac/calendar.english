@@ -34,13 +34,11 @@ To work out the leapness (yes or no) of a year (number):
   The answer is whether the year is divisible by 4.
 
 To work out the month length (number) of a month (number) for a year (number):
-  If the month is 2:
-    If the leapness of the year is yes:
-      The answer is 29.
-    The answer is 28.
-  If the month is 4 or the month is 6 or the month is 9 or the month is 11:
-    The answer is 30.
-  The answer is 31.
+  Choose the answer by the month:
+    For 2, when the leapness of the year is yes, use 29.
+    For 2, use 28.
+    For 4, 6, 9 or 11, use 30.
+    Otherwise, use 31.
 
 To work out the month title (text) of a month (number):
   The answer is the pick at the month of the month row.

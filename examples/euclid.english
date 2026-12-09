@@ -1,7 +1,7 @@
 # Euclid: the greatest number that divides two others, found two ways.
 #
-# The language has no remainder, and neither had Euclid. His own method only
-# takes the smaller from the larger until the two are equal. The second method
+# Euclid had no remainders. His own method only takes the smaller from the
+# larger until the two are equal. The second method
 # is a modern one that only halves.
 
 To work out the common measure (number) of a left (number) with a right (number):

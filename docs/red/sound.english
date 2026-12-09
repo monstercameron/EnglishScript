@@ -1,8 +1,16 @@
-This chapter shares only Score, soundtrack, cued, play and sound.
+This chapter shares only Score, soundtrack, cued, starting, ringing, crying, play and sound.
 
-A soundtrack has a music (text), a melody (text), a harmony (text), a bass (text), a percussion (text), an intro melody (text), an intro harmony (text), an intro bass (text), an intro percussion (text), an effect priority (number), a cry (text), a cry count (number), a tempo (number), an effect (text) and an effect count (number).
-There is a soundtrack called Score whose music is "" and whose melody is "" and whose harmony is "" and whose bass is "" and whose percussion is "" and whose intro melody is "" and whose intro harmony is "" and whose intro bass is "" and whose intro percussion is "" and whose effect priority is 0 and whose cry is "" and whose cry count is 0 and whose tempo is 144 and whose effect is "" and whose effect count is 0.
+A soundtrack has a music (text), a melody (text), a harmony (text), a bass (text) and a percussion (text).
+A soundtrack also has an intro melody (text), an intro harmony (text), an intro bass (text) and an intro percussion (text).
+A soundtrack also has an effect priority (number), a cry (text), a cry count (number), a tempo (number), an effect (text) and an effect count (number).
+A soundtrack starts with a music of "", a melody of "", a harmony of "", a bass of "" and a percussion of "".
+A soundtrack starts with an intro melody of "", an intro harmony of "", an intro bass of "" and an intro percussion of "".
+A soundtrack starts with an effect priority of 0, a cry of "", a cry count of 0, a tempo of 144, an effect of "" and an effect count of 0.
+There is a soundtrack called Score.
 A soundtrack can be cued.
+A soundtrack can be starting.
+A soundtrack can be ringing.
+A soundtrack can be crying.
 
 The scores are tempo, melody, intro melody, harmony, intro harmony, bass, intro bass, intro percussion and percussion, in that order:
   "opening" has:
@@ -173,6 +181,7 @@ To play a title (text):
     Set Score's intro bass to the score sheet's intro bass or else "".
     Set Score's intro percussion to the score sheet's intro percussion or else "".
     Set Score's percussion to the score sheet's percussion or else "".
+    Now Score is starting.
 
 To sound a title (text):
   Let the effect sheet be the sound effects for the title.
@@ -180,3 +189,4 @@ To sound a title (text):
   Set Score's effect priority to the effect sheet's priority or else 1.
   Add 1 to Score's effect count.
   Now Score is cued.
+  Now Score is ringing.

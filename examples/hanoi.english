@@ -5,10 +5,11 @@
 # puzzle with one disc fewer, so the verb calls itself.
 
 A peg has a height (number).
+A peg starts with a height of 0.
 
 There is a peg called Oak whose height is 4.
-There is a peg called Ash whose height is 0.
-There is a peg called Elm whose height is 0.
+There is a peg called Ash.
+There is a peg called Elm.
 
 Let the moves be 0.
 

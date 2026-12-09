@@ -386,7 +386,6 @@ class Nothing(Base):
     def test_using_what_may_be_nothing_is_refused(self):
         for sentence in (
             "Say Tom's mount's speed + 1.",
-            "If Tom's mount is Bill:\n  Say 1.",
             "If Tom's mount's speed is more than 3:\n  Say 1.",
             "Set Tom's mount's speed to 3.",
             "Say the number of squires of Tom's mount.",
@@ -395,6 +394,7 @@ class Nothing(Base):
             with self.subTest(sentence):
                 error = self.refuses(STABLE + sentence, "may be nothing")
                 self.assertIn("If Tom has a mount:", error.hint)
+        self.assertEqual(run(STABLE + "If Tom's mount is Bill:\n  Say 1.\nOtherwise:\n  Say 2."), ["2"])
 
     def test_a_check_makes_the_value_usable(self):
         cases = {
@@ -2733,7 +2733,8 @@ class Choices(Base):
         self.refuses("A mood is one of sleepy or grumpy.\nLet the m (mood) be grumy.\n", 'Did you mean "grumpy"')
         self.refuses("A mood is one of sleepy.\n", "at least two")
         self.refuses("A mood is one of sleepy, grumpy.\n", '"or"')
-        self.refuses("A mood is one of sleepy or grumpy.\nA temper is one of grumpy or calm.\n", "already means")
+        self.refuses("A mood is one of sleepy or grumpy.\nA temper is one of grumpy or calm.\nLet the m be grumpy.\n",
+                     "nothing here says which")
         self.refuses("A dragon has an age (number).\nA mood is one of dragon or calm.\n", "already means")
         self.refuses("A mood is one of sleepy or grumpy.\nLet the m be sleepy.\nIf the m is happy:\n  Say 1.\n",
                      "not one of the moods")

@@ -36,7 +36,7 @@ There is a knight called Robin whose purse is $20 and whose courage is 2.
 - **A closing quote may end a sentence**, so `Say "Hello."` needs no second period. That is the one exception to the period, and it stays: a sentence whose last word is a text ends at its closing quotation mark, and the examples in this document write no period after it.
 - **`#` starts a comment** that runs to the end of the line. Blank lines are ignored.
 - **Capitals don't matter.** `Say`, `say` and `SAY` are the same word, and so are `Smaug` and `smaug`. A name is shown the way it was first written. Text values, including fact-table keys, keep their case.
-- Curly quotes (“ ” ’) are read as straight ones.
+- Curly quotes (“ ” ’) are read as straight ones. Inside a quoted text, outside its fill-ins, a curly apostrophe ’ stays as it was written, so `"Oak’s lab"` says `Oak’s lab`.
 
 ```englishscript
 # A comment on its own line.
@@ -45,6 +45,7 @@ If Smaug is ancient:
   say "Capitals don't matter."   #> Capitals don't matter.
   SAY smaug's AGE.               #> 771
 Say “Curly quotes work.”         #> Curly quotes work.
+Say “Smaug’s age is {Smaug’s age}.”    #> Smaug’s age is 771.
 ```
 
 ## 2. Values and types
@@ -148,7 +149,7 @@ an empty list of <plural type>             a list with no items
 - A list may be kept in a variable, a role, a worked-out value or a property (`A knight has a trophy shelf (list of treasures).`). A list property that is not given when a thing is made starts empty.
 - **A list written out may appear only as the whole value** of `Let`, `Set`, a `whose` part or `The answer is`, so that its commas and its `and` can't be taken for anything else. Its items must have one of the list item types above. `a list of 5` has one item.
 - **A group given where a list is expected becomes a list** of the things in it at that moment: as the whole value of `Let`, `Set`, a `whose` part or `The answer is`, and as a role of a verb or a worked-out value whose type is a list. `Let the suspects be all poor dragons.` makes a list of dragons; making another poor dragon afterwards does not change it.
-- Lists also come from `the words of` and `the lines of` (section 5.6) and from reading a file (section 7.7).
+- Lists also come from `the words of`, `the lines of` and `the letters of` (section 5.6) and from reading a file (section 7.7).
 
 Reading a list:
 
@@ -243,12 +244,15 @@ nothing                                the missing value
 <thing> has no <property>              condition: the property is missing
 <value> is [not] nothing               condition
 <value> or else <value>                the first value, or the second if the first is nothing
+<value> or else fail because <text>    the value, or a problem with that text if it is nothing
 ```
 
 - `, if any` may be added to the type of a property, a role, a variable, or a worked-out value.
+- `is in` a list is not a comparison of two values, and still needs the check.
 - A property marked `if any` may be left out when a thing is created. It is then nothing.
 - A property of something that may be nothing may itself be nothing: `Tom's mount's speed` is a number, if any.
-- **A value that may be nothing is refused wherever a value is needed**: in arithmetic, in a comparison other than `is nothing`, as a role, or as the owner of a group. It may be said, and is said as `nothing`.
+- **A value that may be nothing is refused wherever a value is needed**: in arithmetic, in a comparison other than `is` and `is not`, as a role, or as the owner of a group. It may be said, and is said as `nothing`.
+- **`is` and `is not` compare a value that may be nothing without a check**, because the comparison can't go wrong: `If Combat's outcome is win:` does not hold while there is no outcome, and `If Combat's outcome is not win:` does. The same goes for `is one of`. Two values that are both nothing are equal, as `is nothing` says. Inside an `If` whose `is` holds, the value is known to be there. `is more than`, `is at least` and the rest still need the check.
 - `the total` leaves out things whose property is nothing.
 - Because a property can be left out, a kind may have a property of its own kind.
 
@@ -310,14 +314,48 @@ There is a squire called Tom whose wage is $2.
 Say Tom's mount's speed + 1.
 ```
 
+**A value that must be there.** `or else fail because <text>` after a value that may be nothing gives the value, and stops with a problem if it is nothing, as `If ... is nothing:` followed by `Fail because <text>.` would. The problem is of the kind `a failure`, and a `Try` can recover from it (section 8.5). The value is then certain to be there.
+
+- It may stand only at the end of the whole value of `Let` or `Set`. Anywhere else it is refused.
+- The value before it must be one that may be nothing.
+- `or else fail because of <kind>, saying <text>` raises a kind of problem the program names instead (section 8.5). The `, saying` belongs to the failure.
+
+```englishscript
+A horse has a speed (number).
+A squire has a wage (money) and a mount (horse, if any).
+A missing horse is a kind of problem.
+There is a horse called Shadowfax whose speed is 40.
+There is a squire called Wat whose wage is $3 and whose mount is Shadowfax.
+There is a squire called Tom whose wage is $2.
+Let the steed be Wat's mount or else fail because "Wat has no horse.".
+Say the steed's speed + 1.                       #> 41
+Try:
+  Let the pony be Tom's mount or else fail because "{Tom} has no horse.".
+If that fails:
+  Say the problem.                               #> Tom has no horse.
+Try:
+  Let the pony be Tom's mount or else fail because of a missing horse, saying "{Tom} walks.".
+If that fails because of a missing horse:
+  Say the problem.                               #> Tom walks.
+```
+
+Refused, because it is not the whole value of `Let`:
+
+```refused
+A horse has a speed (number).
+A squire has a wage (money) and a mount (horse, if any).
+There is a squire called Tom whose wage is $2.
+Let the speed be (Tom's mount or else fail because "No horse.")'s speed.
+```
+
 ## 3. Names
 
 A word is letters, digits and underscores, starting with a letter. A **letter** is a letter of any alphabet, accented or not (`Fáfnir`, `Größe`); a **digit** in a word is any digit, but a number is written only with the digits 0 to 9. Capitals are folded as Python folds them (`str.lower`). The plural rule, and `a` or `an` (section 4.1), look only at the unaccented English letters, so a kind spelt otherwise may need its plural stated, and `comes before` (section 6) orders letters by their character codes.
 
 | What is named | Length |
 |---|---|
-| Kind, adjective, verb | one word |
-| Property, variable, thing | one or more words |
+| Kind, adjective | one word |
+| Verb, pattern, property, variable, thing | one or more words |
 
 Three rules apply to every name:
 
@@ -346,7 +384,7 @@ If the word starts with "a":
 | Arithmetic | `plus` `minus` `times` `divided` |
 | Prepositions | `with` `to` `from` `against` `for` `by` `on` `at` `into` `onto` `about` `over` `under` `as` `through` `toward` `towards` `upon` |
 
-**This list is frozen.** A new word in it would break every program that already uses that word in a name, so a new sentence form is recognised by where its words stand instead, wherever that can be done. Many words of the built forms are already free in this way, and may be part of names: `that`, `this`, `round`, `program`, `file`, `total`, `first`, `last`, `item`, `letter`, `letters`, `length`, `words`, `lines`, `upper`, `lower`, `case`, `chapter`, `book`, `library`, `shares`, `only`, `everything`, `settled`, `keep`, `either`, `way`, `again`, `because`, `joined`, `empty`, `remainder`, `rounded`, `nearest`, `raised`, `power`, `square`, `root`, `larger`, `smaller`, `absolute`, `value`, `does`, `contain`, `contains`, `starts`, `ends`, `comes`, `before`, `after`, `one`, `plural`, `done`, `fails`, `model`, `judge`, `chance`, `verdict`, `grade`, `likelihood` and `means`. Each is read as part of its form only where the form's other words stand around it (`the total of` a list, `Skip this round`, `the text of the file`), and as a name everywhere else.
+**This list is frozen.** A new word in it would break every program that already uses that word in a name, so a new sentence form is recognised by where its words stand instead, wherever that can be done. Many words of the built forms are already free in this way, and may be part of names: `that`, `this`, `round`, `program`, `file`, `total`, `first`, `last`, `item`, `letter`, `letters`, `length`, `words`, `lines`, `upper`, `lower`, `case`, `chapter`, `book`, `library`, `shares`, `only`, `everything`, `settled`, `keep`, `either`, `way`, `again`, `because`, `joined`, `empty`, `remainder`, `rounded`, `nearest`, `raised`, `power`, `square`, `root`, `larger`, `smaller`, `absolute`, `value`, `does`, `contain`, `contains`, `starts`, `ends`, `comes`, `before`, `after`, `one`, `plural`, `done`, `fails`, `model`, `judge`, `chance`, `verdict`, `grade`, `likelihood`, `means`, `also`, `some`, `give`, `gives`, `next`, `choice`, `between`, `blank`, `line`, `looks`, `like`, `perhaps`, `start`, `matches`, `match`, `replaced`, `other`, `character`, `characters`, `digit`, `digits`, `space`, `spaces`, `capital`, `small`, `quote`, `mark`, `marks`, `break`, `breaks` and `anything`. Each is read as part of its form only where the form's other words stand around it (`the total of` a list, `Skip this round`, `the text of the file`), and as a name everywhere else.
 
 **Plurals** are formed by rule: add `s`; add `es` after `s`, `x`, `z`, `ch` or `sh`; change a consonant plus `y` to `ies`. So `dragon` gives `dragons`, `fox` gives `foxes` and `pony` gives `ponies`. Another plural can be stated where the kind is described: `A child (plural children) has ...` (section 4.1). Every kind has its own name and its own plural: a kind whose name or plural is already another kind's name or plural is refused (`bus` and `buse` would both be `buses`; `ax` and `axe` both `axes`; a kind `dragons` beside `dragon`).
 
@@ -362,6 +400,7 @@ If the word starts with "a":
 - **A word is never both a name and an adjective**, whichever comes first, because `If Smaug is ancient` must read one way. An adjective's word may not be the name of a kind, a thing, a variable, a role or a loop's thing, nor begin one; and no such name may be made with, or begin with, a word that is an adjective. So `For each ancient rival in dragons:` is refused: a reader would take `ancient` as a filter, and `For each ancient dragon:` says that.
 - A property belongs to its kind, and may be the same word as anything else, since it is only reached through a possessive, `of` or `whose`.
 - A verb is told apart by standing first in its sentence, and may share its word with a name or a worked-out value.
+- A choice is a name, but the same choice may belong to several sets of choices: the sentence says which set it is (section 4.6).
 
 ## 4. Describing the world
 
@@ -370,16 +409,37 @@ These sentence forms are definitions. They are allowed only at the top level, ne
 ### 4.1 Kinds
 
 ```text
-A | An <kind> has a | an <property> (<type>) [, a | an <property> (<type>)]... .
+A | An <kind> has a | an | some <property> (<type>) [, a | an | some <property> (<type>)]... .
+A | An <kind> also has a | an | some <property> (<type>) [, a | an | some <property> (<type>)]... .
 ```
 
 - The type in brackets is required. It is `number`, `money`, `text`, `percent`, or a kind that has already been described. Adding `, if any` lets the property be missing (section 2).
 - Properties are separated by a comma, by `and`, or by both.
+- **`some` is the article of a plural property**: `some moves (list of text)`, `some potions (number)`. It is accepted for a list, or for a name that looks plural (its last word ends in `s`, but not in `ss`, `us` or `is`); `some level (number)` is refused. `a` and `an` stay as they are, and the linter suggests `some` for a list (section 10). A property called `some`, or whose name starts with it, is written `a some ...`.
+- **`also has`** adds properties to a kind described earlier in the same file, so that a kind with many properties need not sit on one line. It comes before any thing of the kind is made (by `There is`, or by a verb that makes one), and before the kind's starting values (section 4.2). The properties are in the order written, across the sentences. A kind is still described with `has` only once.
+- `also` and `some` are not reserved. Before these forms, a kind's name could be followed only by `has`, `is`, `can be` or `'s`, so `A <kind> also has` can mean nothing else; and `some` is read as an article only where `a` or `an` would stand.
 - Every thing also has a `name`, which is text and cannot be changed.
 
 ```englishscript
 A wizard has a hat size (number) and a motto (text).
 A tower has a height (number), a keeper (knight), and a prisoner (dragon).
+```
+
+```englishscript
+A fighter has a species (text), a level (number) and an experience (number).
+A fighter also has a health (number) and an attack (number).
+A fighter also has some moves (list of text) and some pp (list of numbers).
+There is a fighter called Pidgey whose species is "bird", whose level is 3, whose experience is 0, whose health is 15 and whose attack is 9.
+Add "Gust" to Pidgey's moves.
+Say "{Pidgey} is level {Pidgey's level}, with {the number of items in Pidgey's moves} move."   #> Pidgey is level 3, with 1 move.
+```
+
+Refused, because a wizard has already been made by then:
+
+```refused
+A wizard has a hat size (number).
+There is a wizard called Merlin whose hat size is 7.
+A wizard also has a motto (text).
 ```
 
 A kind's plural is formed by rule (section 3). Another plural is stated in brackets after the kind's name, where the kind is described:
@@ -415,7 +475,7 @@ A sheep (plural sheep) has an age (number).
 There is a | an [<adjective>]... <kind> called <name> [whose <property> is <expression>]... .
 ```
 
-- Every property listed for the kind must be given, with a value of the right type. A property marked `if any` may be left out.
+- Every property listed for the kind must be given, with a value of the right type. A property marked `if any`, and one with a starting value (below), may be left out.
 - Further `whose` parts are joined by a comma, by `and`, or by both.
 - The name must be new.
 - An adjective written before the kind must be a stored one (section 4.3); the thing starts with it.
@@ -426,6 +486,37 @@ A wizard has a hat size (number) and a motto (text).
 There is a wizard called Merlin Ambrosius whose hat size is 7 and whose motto is "Never late"
 Say Merlin Ambrosius's motto.         #> Never late
 Say the name of merlin ambrosius.     #> Merlin Ambrosius
+```
+
+**Starting values.** A kind may give its properties values that every new thing of it starts with:
+
+```text
+A | An <kind> starts with a | an | some <property> of <value> [, a | an | some <property> of <value>]... .
+```
+
+- Each value is written out: a number, money, a percentage, a text without fill-ins, a choice (section 4.6), or `nothing` for a property marked `if any`. It must be of the property's type.
+- `of` ends the property's name, because `of` is reserved and no name contains it.
+- A property may be given a starting value once. A list property already starts empty, and a worked-out property has no value to start with.
+- A `whose` part gives the property another value for one thing. The kind's rules (section 4.5) are checked on the values the thing ends up with, when it is made.
+- Both named things and things made while the program runs (section 7.5) start with these values; each can then change on its own.
+- It is written in the file that describes the kind, after all its properties are described (section 4.1), and before the first thing of the kind is made.
+
+```englishscript
+A temper is one of calm, wary or fierce.
+A sentry has a post (text), a watch (number) and a temper (temper).
+A sentry starts with a post of "the gate", a watch of 0 and a temper of calm.
+There is a sentry called Hob.
+There is a sentry called Nell whose temper is wary.
+Say "{Hob} keeps {Hob's post}, {Hob's temper}."     #> Hob keeps the gate, calm.
+Say "{Nell} is {Nell's temper}."                    #> Nell is wary.
+```
+
+Refused, because Hob is made before the sentry's starting values:
+
+```refused
+A sentry has a watch (number).
+There is a sentry called Hob whose watch is 1.
+A sentry starts with a watch of 0.
 ```
 
 ### 4.3 Adjectives
@@ -467,6 +558,35 @@ For each sworn knight:
 
 ```refused
 Now Smaug is ancient.
+```
+
+**An adjective may take roles**, written as a verb's are (section 9.1), each after a linking word of section 3:
+
+```text
+A | An <kind> is <adjective> <linking word> a | an <role> [<linking word> a | an <role>]... when <condition>.
+<thing> is [not] <adjective> <linking word> <value> [<linking word> <value>]...
+```
+
+- Inside the condition, `it`, `its` and `the <kind>` mean the thing being described, and `the <role>` means a role. A role is never `it`.
+- Where it is used, the roles follow the adjective, in the order of its definition, each with its linking word. Each is one value or a bracketed expression. `is not` turns it round.
+- It is worked out each time, and changes nothing. So it can't be stored (`can be`), can't stand in front of a kind (`For each senior dragon` would not say whom it is senior to), can't be kept, and can't be watched by `Whenever`.
+- In a `whose` filter that is a role of a verb, a linking word after such an adjective could start the verb's next role. Where the verb has a role with one of the adjective's linking words, the sentence is refused with both readings: name the group first with `Let`.
+
+```englishscript
+A dragon is senior to a rival (dragon) by a margin (number) when its age is more than the rival's age + the margin.
+A knight is ready for a treasure when its purse is at least the treasure's worth.
+If Smaug is senior to Norbert by (700 + 50):
+  Say "Much older."                            #> Much older.
+If Gawain is not ready for Goblet:
+  Say "Not yet."                               #> Not yet.
+```
+
+Refused, because nothing says whom the dragons are senior to:
+
+```refused
+A dragon is senior to a rival (dragon) when its age is more than the rival's age.
+For each senior dragon:
+  Say it.
 ```
 
 ### 4.4 Worked-out properties
@@ -537,11 +657,38 @@ A | An <name> is one of <choice>, <choice> ... or <choice>.
 ```
 
 - This defines a type, written in brackets like any other: `(mood)`. Each choice is one or more words, and there are at least two. The choices are separated by commas, with `or` before the last.
-- A choice is a name: it may not be the name of a kind, a thing, a variable or a worked-out value, nor a choice of another set. It may be the same word as an adjective, because the left side of `is` always says which is meant: a thing on the left takes an adjective, and a value of the set takes a choice.
+- A choice is a name: it may not be the name of a kind, a thing, a variable or a worked-out value. It may be the same word as an adjective, because the left side of `is` always says which is meant: a thing on the left takes an adjective, and a value of the set takes a choice.
 - Choices are compared with `is` and `is not` only. A choice is said as its words, as they were written in the definition.
 - A word that is not one of the choices, where one of them is expected, is refused before the program runs.
 - A set keeps its choices in the order they were written. That order means nothing to `is`, but it makes a set usable as a scale (`low, middling or high`): a model may be asked for a choice, and a judge for the likeliest one, where a tie goes to the choice written first (section 7.8).
+- **`<choice> as a number`** is its place in its set, counting from 1. It may be nothing exactly when the choice may be. `as a number` applies to the single value before it, as it does to text (section 5.6).
+- **"Not yet" is `nothing`.** A property, variable or role of a set may be marked `if any`, and is then nothing until it is given a choice (section 2, "Nothing").
+- **`the next choice after <value>`** and **`the choice before <value>`** give the next or the previous choice of the value's set, in its order, or nothing at either end or when the value is nothing, so going round is `or else`: `Set the cursor to the next choice after the cursor or else fight.` The value is one value or a bracketed expression, and the set is never named. Where a name `next choice` or `choice before` is in view, it keeps its meaning.
 - Still proposed: lists of choices (section 13.7). A person can't yet be asked for a choice with `Ask` (section 13.15); a model can.
+
+**A choice word may belong to several sets.** Which set is meant is known from the other side of the sentence: the value on the left of `is` or `is one of`, the target of `Set`, the subject of `Depending on` or `Choose the answer by`, the type of a `whose` property, of a variable made with a type, of a role, of a worked-out value's answer, of a fact table's column, or the value before `or else`. A choice on the left of `is` is read from the value on the right (`If caught is Dawn's outcome:`). Where nothing says which set (`Say caught.`, `Let the last be caught.`), the sentence is refused, and the mend is to name the set: `Let the last (outcome) be caught.`
+
+```englishscript
+An outcome is one of won, fled or caught.
+A result is one of caught, fled or full.
+A hunt has an outcome (outcome, if any) and a result (result).
+There is a hunt called Dawn whose result is full.
+Say Dawn's outcome.                          #> nothing
+Set Dawn's outcome to caught.
+If caught is Dawn's outcome and Dawn's result is one of caught or full:
+  Say "A good hunt."                         #> A good hunt.
+Let the last (result) be fled.
+Say the last as a number.                    #> 2
+Say Dawn's outcome as a number.              #> 3
+```
+
+Refused: `caught` is an outcome and a result, and nothing says which.
+
+```refused
+An outcome is one of won, fled or caught.
+A result is one of caught, fled or full.
+Let the last be caught.
+```
 
 ```englishscript
 A mood is one of sleepy, grumpy or very cross.
@@ -561,18 +708,30 @@ If the feeling is happy:
   Say "Strange."
 ```
 
+```englishscript
+A command is one of fight, bag, run or swap.
+Let the cursor be run.
+Set the cursor to the next choice after the cursor or else fight.
+Say the cursor.                                          #> swap
+Set the cursor to the next choice after the cursor or else fight.
+Say the cursor.                                          #> fight
+Say the choice before the cursor or else swap.           #> swap
+```
+
 ### 4.7 Fact tables
 
 A fact table names a set of columns and gives one row for each text key:
 
 ```text
-The <table> are <column>, <column> ... and <column>, in that order:
+The <table> are <column> [(<set of choices>)], <column> ... and <column>, in that order:
   "<key>" has <value>, <value> ... and <value>.
 ```
 
 Each key is literal text and must be unique in an ordinary table. The rows give values in the declared column order. The first row establishes each column's type; table values are number, money, percent or text literals. A table is a definition, and its columns are read-only. A chapter can share a table by name (section 9.6).
 
-Look up a row with `the <table> for <expression>`, where the expression gives text. Keys match exactly, including capitalisation. The result is a record that may be nothing when the key is absent; its columns may be read as properties. Check the record first, or use `or else` for a missing column value (section 2, "Nothing").
+A column may hold choices of a set (section 4.6). It names its set in brackets in the heading, as a property does: `effect (effect)`. Its rows write the choices without quotes. A column without brackets holds what it holds today, and quoted text is never taken for a choice.
+
+Look up a row with `the <table> for <expression>`, where the expression gives text. A table may also be looked up by several keys of other types; see "Keys of more than one part" below. Keys match exactly, including capitalisation. The result is a record that may be nothing when the key is absent; its columns may be read as properties. Check the record first, or use `or else` for a missing column value (section 2, "Nothing").
 
 ```englishscript
 The base stats are health, attack and defense, in that order:
@@ -583,6 +742,24 @@ If the profile is not nothing:
   Say the profile's attack.                  #> 72
 Let the missing be the base stats for "nidorino".
 Say the missing's health or else 0.          #> 0
+```
+
+```englishscript
+An effect is one of burn, sleep or flinch.
+The battle moves are power and effect (effect), in that order:
+  "Ember" has 40 and burn.
+  "Hypnosis" has 0 and sleep.
+Let the move be the battle moves for "Ember".
+If the move is not nothing and the move's effect is burn:
+  Say "It burns."                            #> It burns.
+```
+
+Refused, because a choice is written without quotes:
+
+```refused
+An effect is one of burn, sleep or flinch.
+The battle moves are power and effect (effect), in that order:
+  "Ember" has 40 and "burn".
 ```
 
 A row can name its columns instead of giving their values in order. Each declared column must appear exactly once; the fields may be in any order. Their values are the same kinds of literals as in a compact row, and text literals cannot contain fill-ins. Compact and named rows may be mixed in one table.
@@ -607,6 +784,48 @@ Let the evolution be the evolutions for "Nidoran M" at 20.
 Say the evolution's result or else "none"      #> Nidorino
 Let the early be the evolutions for "Nidoran M" at 10.
 Say the early's result or else "none"          #> none
+```
+
+**Keys of more than one part.** A table may instead be headed by what it gives and what it is looked up by, with its keys written as a verb's roles are (section 9.1):
+
+```text
+The <table> give | gives a <column> (<type>), ... and a <column> (<type>) for a <key> (<type>) [<linking word> a <key> (<type>)]...:
+  <key> [<linking word> <key>]... gives <value>, <value> ... and <value>.
+  <key> [<linking word> <key>]... gives:
+    <Column> is <value>.
+the <table> for <value> [<linking word> <value>]...
+```
+
+- The heading names the columns after `give`, each with its type in brackets, and then the keys after `for`, each with its type and, after the first, a linking word of section 3. A type is number, money, percent, text or a set of choices. `give` and `gives` are both accepted, as a table's name may be plural or not.
+- A row writes its keys with the same linking words, in the same order as the heading, then `gives` and the values, or `gives:` and a named field for each column, as in a table of today's form. Each key and value is written out, and fits its type; choices are written without quotes. The same keys may not be given twice.
+- A lookup writes the keys the same way, each one value or a bracketed expression. It gives the row, or nothing when no row has those keys. Text keys match exactly.
+- A row is said as its keys, with the heading's linking words: `"a" with 1`.
+- Such a table has no thresholds, so `at` in it is always a key's linking word. A table in today's form keeps `has` in its rows.
+
+```englishscript
+A type is one of fire, water or grass.
+The type matchups give a multiplier (number) for an attacking type (type) against a defending type (type):
+  fire against water gives 0.5.
+  water against fire gives 2.
+The people give an occupant (text) for a place (text) at a column (number) by a row (number):
+  "Oak's Lab" at 5 by 2 gives "Oak".
+  "Pallet Town" at 3 by 8 gives:
+    Occupant is "Girl".
+Let the matchup be the type matchups for fire against water.
+Say the matchup's multiplier or else 1.        #> 0.5
+Let the other be the type matchups for grass against fire.
+Say the other's multiplier or else 1.          #> 1
+Let the column be 2.
+Let the spot be the people for "Pallet Town" at (the column + 1) by 8.
+If the spot is not nothing:
+  Say the spot's occupant.                     #> Girl
+```
+
+Refused, because the keys are written in the heading's order:
+
+```refused
+The people give an occupant (text) for a place (text) at a column (number) by a row (number):
+  "Oak's Lab" by 2 at 5 gives "Oak".
 ```
 
 ## 5. Expressions
@@ -744,6 +963,7 @@ Say "12" as a number or else 0 + 1.
 | `<value> rounded to the nearest <value>` | `$3.14159 rounded to the nearest $0.01` | `$3.14` |
 | `<value> rounded up to the nearest <value>` | `17 rounded up to the nearest 5` | `20` |
 | `<value> rounded down to the nearest <value>` | `17 rounded down to the nearest 5` | `15` |
+| `<number> rounded`, `<number> rounded up`, `<number> rounded down` | `(7 / 2) rounded down` | `3` |
 | `<value> raised to the power of <value>` | `2 raised to the power of 10` | `1,024` |
 | `the square root of <value>` | `the square root of 81` | `9` |
 | `the larger of <value> and <value>` | `the larger of $5 and $8` | `$8` |
@@ -752,7 +972,7 @@ Say "12" as a number or else 0 + 1.
 
 - Each `<value>` is a single value or a bracketed expression: `2 + 17 rounded to the nearest 5` is `2 + 15`. A leading minus works after them, as the order of working says: `-17 rounded up to the nearest 5` is `-(17 rounded up to the nearest 5)`, which is `-20`; write `(-17) rounded up to the nearest 5` for `-15`.
 - Remainders, powers and square roots work on plain numbers. **The remainder has the sign of the divisor** (it is what is left after taking away the divisor a whole number of times, rounding down): the remainder of `-7` divided by `2` is `1`, and of `7` divided by `-2` is `-1`. So the remainder of a number divided by a positive number is never negative. A remainder of a division by zero is a problem.
-- Rounding works on a number, money or a percentage, with a step of the same type that is more than nothing. Rounding "to the nearest" takes a value exactly halfway away from zero; `up` goes towards more, and `down` towards less.
+- Rounding works on a number, money or a percentage, with a step of the same type that is more than nothing. Rounding "to the nearest" takes a value exactly halfway away from zero; `up` goes towards more, and `down` towards less. Without `to the nearest`, a plain number is rounded to a whole number; money and percentages always say their step, and are refused without one. The linter suggests leaving out `to the nearest 1` after a plain number.
 - A power with a whole exponent is exact. Any other power, and a square root that does not come out exactly, is worked out to twelve decimal places from the exact fraction (a half away from zero), never through an approximation. A negative number has no square root, and is raised only to a whole power; zero raised to a negative power would divide by zero. Each of these is a problem a `Try` can recover from (section 8.5).
 - `the larger of` and `the smaller of` take two numbers, two amounts of money or two percentages; `the absolute value of` takes one.
 - The words `remainder`, `rounded`, `nearest`, `raised`, `power`, `square`, `root`, `larger`, `smaller` and `absolute` are recognised only in these phrases, and stay free for names. If a worked-out value of the program is called `the remainder`, `the square root`, `the larger`, `the smaller` or `the absolute value`, the phrase could be read two ways, and is refused.
@@ -762,6 +982,8 @@ Say the remainder of 17 divided by 5.      #> 2
 Say the remainder of -7 divided by 2.      #> 1
 Say $3.14159 rounded to the nearest $0.01. #> $3.14
 Say 17 rounded up to the nearest 5.        #> 20
+Say (7 / 2) rounded down.                  #> 3
+Say (7 / 2) rounded.                       #> 4
 Say 2 raised to the power of 10.           #> 1,024
 Say the square root of 2.                  #> 1.4142
 Say the larger of $5 and $8.               #> $8
@@ -860,12 +1082,13 @@ Joining text is done with fill-ins: `"{the first name} {the last name}"`.
 | `the words of <text>` | a list of text, split at any run of spaces, tabs or line breaks, with none empty |
 | `letter <number> of <text>` | text, if any: that letter, numbered from 1; nothing when there is no such letter |
 | `the lines of <text>` | a list of text, split at line breaks, with no empty last line |
-| `<text> as a number` | a number, if any: nothing when the text is not a number written the usual way (below) |
+| `the letters of <text>` | a list of text, one letter for each character, in order |
+| `<text> as a number` | a number, if any: nothing when the text is not a number written the usual way (below). For a choice, its place in its set (section 4.6) |
 
 - Each `<text>` and `<number>` after `of` is a single value or a bracketed expression.
 - `in upper case`, `in lower case` and `as a number` apply to the whole value before them, so `the length of the title in upper case` is refused: it asks to upper-case a number. Write `the length of (the title in upper case)`.
 - Asking for more letters than there are gives the whole text. A negative count, or a fraction, is a problem (section 8.5).
-- `the length of` means this only when what follows is text. A thing may still have a property called `length`; the words `length`, `words`, `lines`, `letters`, `first`, `last`, `upper`, `lower` and `case` stay free for names.
+- `the length of` means this only when what follows is text. A thing may still have a property called `length`. Where a property called `letters` is in view, `the letters of` a text could be read two ways, and is refused; the words `length`, `words`, `lines`, `letters`, `first`, `last`, `upper`, `lower` and `case` stay free for names.
 
 Text conditions are in section 6.
 
@@ -876,12 +1099,46 @@ Say the title in upper case.                         #> THE "LONELY" MOUNTAIN
 Say the first 3 letters of the title.                #> The
 Say the last 100 letters of "Smaug"                  #> Smaug
 Say the number of items in the words of the title.   #> 3
+For each letter in the letters of "Ice":
+  Say letter.
+#> I
+#> c
+#> e
 Say ("12" as a number or else 0) + 1.                #> 13
 Say "twelve" as a number.                            #> nothing
 ```
 
 ```refused
 Say "12" as a number + 1.
+```
+
+**Text on several lines.** A text too long for one line, such as a question for a model, is written with `these lines:`, its lines indented under it:
+
+```text
+Let | Set ... be | to these lines:
+The answer is these lines:
+For <case>, use these lines:
+  "<text>"
+  "<text>"
+```
+
+- `these lines:` is only the whole value of `Let`, `Set`, `The answer is` or a `use` row of `Choose`, at the end of the sentence. Each line of its block is one quoted text, with fill-ins, and may end with a period; `""` is an empty line. The texts are joined with line breaks.
+- `these` is not reserved. Where a name `these lines` is in view, `these lines` means it, as before.
+
+```englishscript
+Let the speaker be "Smaug".
+Let the instructions be these lines:
+  "Write one short sentence as {the speaker}."
+  ""
+  "Speak plainly.".
+Say the number of items in the lines of the instructions.   #> 3
+Say item 1 of the lines of the instructions.
+#> Write one short sentence as Smaug.
+```
+
+```refused
+Say these lines:
+  "Too far."
 ```
 
 `as a number` accepts, after taking away spaces, tabs and line breaks at either end: an optional minus sign (`"-5"`); then the digits 0 to 9, either all together (`"007"` is 7) or in groups of three after commas, the first group not starting with 0 (`"1,000"`, but not `"0,123"` or `"1,00"`); then, if there is one, a point and digits (`"2.5"`). Nothing else is a number: not `"+5"`, `"5."`, `".5"`, `"1e3"`, `"$5"`, `"5%"`, nor digits of another script such as `"٥"`.
@@ -911,6 +1168,124 @@ If the found is not nothing:
 Say the dragon called "Puff"                #> nothing
 ```
 
+### 5.8 Patterns in text
+
+A pattern says what a piece of text looks like, once, and is then used by its name.
+
+```text
+A | An <name> looks like <piece>, <piece> ... and <piece>.
+```
+
+The pieces are matched one after another, in the order written, and are listed as a list is.
+
+| Piece | Matches |
+|---|---|
+| a quoted text | exactly that text, capitals included |
+| `a letter`, `a capital letter`, `a small letter` | one letter of any alphabet, or one of each case |
+| `a digit` | one of 0 to 9 |
+| `a space`, `a line break`, `a quote mark` | one space or tab; one line break; one `"`, `“` or `”` |
+| `a character`, `any character` | any one character |
+| `one of the characters of <text>` | any one of the characters of a quoted text |
+| `a character other than <piece>` | any one character that a piece of one character does not match |
+| `a letter or a digit`, `some letters or spaces` | either kind of character, in one place |
+| `one of <piece>, <piece> or <piece>` | the first of the pieces that lets the rest match |
+| another pattern, with `a` or `an` | that pattern |
+| `the start`, `the end` | the start or the end of the text, matching no characters |
+| `some letters`, `any number of spaces` | one or more, or none or more, as many as there are short of what the rest needs |
+| `perhaps <piece>` | the piece if the rest still matches, or nothing |
+| `3 digits`, `2 to 4 digits`, `at least 2 letters`, `at most 3 spaces` | that many, up to 10,000 |
+| `any text` | any characters, as few as let the rest match |
+
+- Only a piece of one character is counted, and its plural is its words with `s`: `letters`, `capital letters`, `digits`, `spaces`, `characters`, `quote marks`, `line breaks`.
+- A pattern may use only the patterns described before it, named with `a` or `an`, never `the`, so `the start` and `the end` are always the pieces.
+- **Naming a part.** `called the <name>` after a piece names the text it matched; `(number)` after the name reads it as a whole number, and is allowed only after digits. A part inside `perhaps` may match nothing, and is then nothing, so it is checked as any value that may be nothing. The parts of a pattern used inside another are not named in it. `called` after `one of ...` names what the whole `one of` matched.
+- A pattern's name is new, and may not be a kind's, a variable's or a role's while it is in view, so `the <pattern>` always means the pattern, or, in a replacement or a case, the match.
+
+| Use | Gives |
+|---|---|
+| `<text> matches a <pattern>` | yes if the whole text is one |
+| `<text> contains a <pattern>`, `starts with a <pattern>`, `ends with a <pattern>` | yes if a part of it is one |
+| `does not match`, `does not contain`, `does not start with`, `does not end with` | the opposites |
+| `the <pattern> in <text>` | the first match from the left (the one that starts first), or nothing |
+| `the <patterns> in <text>` | a list of every match, left to right, none overlapping |
+| `<text> with each <pattern> replaced by <text>` | a new text, every match replaced; in the replacement, `the <pattern>` is the match being replaced |
+
+- A quoted text may stand where a pattern is used, matching exactly itself: `the name with each "é" replaced by "e"`.
+- A match is used where text is wanted as the text it matched, and its parts are reached with `'s`. It stays a match as the whole value of `Let`, or as the list of `For each`.
+- `with each ... replaced by` applies to the whole value before it, as `in upper case` does. The replacement is one value or a bracketed expression.
+- **A search never takes long.** Looking for a pattern reads the text once, from the left, and never goes back over it, whatever the text holds. So a program that looks through a long letter, a file or a model's reply for a pattern can't be made to hang by what the text happens to say. A pattern that would make each character too costly to read is refused when the program is read, as too large to search with: most often a large count, such as `at most 100 letters`, where `some letters` would do. Nothing in a program is ever read as the syntax of a regular expression, so a quoted text in a pattern always means just those characters.
+- `a letter` is a letter of any alphabet, not a digit, a fraction or a numeral such as `½`, `²` or `Ⅷ`. After a count of 1 the piece may be written in the singular: `1 digit`, `at least 1 space`, `1 space or line break`. `0 digits` and `at most 0 digits` are refused, since they match nothing.
+- A part may not be named after a kind (`called the knight`), as a role may not, since `the knight` would read as the kind.
+- `the words of`, `the lines of`, `the letters of` and `the length of` keep their meaning (section 5.6) beside a pattern called `word` or `line`, whose matches are `the words in <text>`.
+
+**A pattern as a type.** A pattern's name in brackets is a type wherever a type may be written: a property, a role, a variable, a worked-out value, and a reply asked for (`Ask`, `Ask the model`, section 7.8). Its values are matches.
+
+```text
+<text> as a | an <pattern>        the match, if the whole text is one, or nothing
+```
+
+- A text becomes a match only by matching. Where a match is wanted, a quoted text is checked when the program is read, and refused there if it does not match; any other text is refused, and is written `<text> as a <pattern>`, which may be nothing.
+- A match is compared with a text, or with another match, by the whole text it matched.
+
+```englishscript
+An order code looks like "#" and 6 digits called the figures (number).
+A ticket has an order (order code).
+There is a ticket called Parcel whose order is "#123456".
+Say Parcel's order's figures + 1.            #> 123,457
+Let the code be "#654321".
+Set Parcel's order to the code as an order code or else fail because "That is not an order code.".
+Say Parcel's order.                          #> #654321
+If Parcel's order is "#654321":
+  Say "found"                                #> found
+Say whether ("#12" as an order code is nothing).    #> yes
+```
+
+```refused
+An order code looks like "#" and 6 digits.
+A ticket has an order (order code).
+There is a ticket called Parcel whose order is "#12".
+```
+
+```englishscript
+A placeholder looks like "[", some letters or spaces called the label, and "]".
+A location looks like some letters or spaces called the place, ":", some digits called the column (number), ",", and some digits called the row (number).
+A greeting looks like the start, one of "hi", "hello" or "hey", and the end.
+
+Let the spot be the location in "Pallet Town:5,2".
+If the spot is not nothing:
+  Say the spot's column + 1.                 #> 6
+  Say the spot.                              #> Pallet Town:5,2
+Let the line be "Hello [trainer], meet [rival starter]."
+For each found in the placeholders in the line:
+  Say the found's label.
+#> trainer
+#> rival starter
+Say the line with each placeholder replaced by (the placeholder's label in upper case).
+#> Hello TRAINER, meet RIVAL STARTER.
+If "hey" matches a greeting and "hey you" does not match a greeting:
+  Say "greeted"                              #> greeted
+```
+
+### 5.9 Reading a value as another type
+
+Write `<value> as <type>` to read a value as another type. The conversion applies to the value immediately before `as`.
+
+- Text can be read as a number, money, a percent, yes or no, a choice, or a pattern. Money may have a `$`; percentages have `%`. Yes or no accepts `yes`, `no`, `y` and `n`, without regard to capitals; choices also ignore capitals. A pattern must match the whole text. An unsuccessful reading gives nothing, so check it or use `or else` (section 2).
+- A number and money can be read as each other, keeping the value. A choice can be read as its place in its set as a number; a number can be read as a choice at that place, or nothing if there is none.
+- `as text` gives what `Say` would say, including a thing's name. Lists cannot be read as text. A number and a percent cannot be read as each other: use arithmetic to make the intended scale clear.
+
+`<text> can be read as <type>` is a condition that holds when the reading would give a value. `cannot be read as` is its opposite.
+
+```englishscript
+Say "$5" as money or else $0.    #> $5
+Say $5 as a number.              #> 5
+Say "5%" as a percent or else 0%. #> 5%
+If "hello" cannot be read as a number:
+  Say "That is not a number."    #> That is not a number.
+If "12" can be read as a number:
+  Say "It is a number."          #> It is a number.
+```
+
 ## 6. Conditions
 
 A comparison starts with an expression and continues in one of these ways. `are` may be used in place of `is`, and `not` may follow either.
@@ -923,7 +1298,8 @@ A comparison starts with an expression and continues in one of these ways. `are`
 | `is at least <expression>` | |
 | `is at most <expression>` | |
 | `is divisible by <expression>` | Dividing leaves no remainder. Plain numbers only. |
-| `is <adjective>` | The adjective's definition holds. The left side must be a thing. |
+| `is between <expression> and <expression>` | The value is at least the first and at most the second: both ends count. |
+| `is <adjective>` | The adjective's definition holds. The left side must be a thing. An adjective that takes roles is followed by them (section 4.3). |
 | `is nothing` | The value is missing (section 2). |
 | `is [not] one of <value>, <value> or <value>` | A text or choice value matches one of the listed values, or does not. |
 | `has a <property>`, `has no <property>` | The property is there, or is missing. Written without `is`. |
@@ -936,6 +1312,9 @@ A comparison starts with an expression and continues in one of these ways. `are`
 - `is` between two texts is exact, capitals included, and so are `contains`, `starts with` and `ends with`. All five text tests need text on both sides.
 - `does not contain`, `does not start with` and `does not end with` are the opposites of the first three, as `not ... contains` is.
 - A `yes or no` value is tested with `is yes` or `is no` (section 2).
+- `between` is read this way only where it can't begin a name after `is`, and the `and` after its first value belongs to it: `If the row is between 26 and 29 and the column is 3:`. Where `between` is an adjective of the thing on the left, it is the adjective, as before; `If Gawain is between 2 and 5:` is then refused, with both readings.
+- Ends written the wrong way round are not swapped: `is between 29 and 26` is simply never so.
+- The linter suggests `between` for `is at least 26 and ... is less than 30` on one value, where both ends are whole numbers. It never mends it by itself, because for a fraction `less than 30` and `at most 29` differ.
 - `is one of` compares text exactly, including capitals, or compares values of the same named set of choices. The listed values have the same type as the value being tested.
 - Lists cannot be compared yet.
 - Comparisons are joined with `and` or with `or`. `and` and `or` stop as soon as the answer is known: after a false part of `and`, or a true part of `or`, the rest is not worked out (so it may rely on what the earlier parts checked, section 2).
@@ -949,6 +1328,8 @@ If Goblet's owner is Smaug and Gawain's purse is at least $300:
   Say "comparisons"      #> comparisons
 If 12 is divisible by 4 and 12 is not divisible by 5:
   Say "divisible"        #> divisible
+If Robin's courage is between 2 and 5 and Gawain's courage is not between 2 and 5:
+  Say "between"          #> between
 If (Smaug is ancient and Robin is brave) or Gawain is brave:
   Say "brackets"         #> brackets
 If not Robin is brave:
@@ -1058,9 +1439,16 @@ Let the total be 2.
 
 ```text
 Say <expression>.
+Say a blank line.
 ```
 
-Says one line. A thing is said as its name.
+Says one line. A thing is said as its name. `Say a blank line.` says an empty line, as `Say ""` does. It is read this way only as the whole sentence; where a name `blank line` is in view, it is refused with both readings.
+
+```englishscript
+Say "Before."             #> Before.
+Say a blank line.         #>
+Say "After."              #> After.
+```
 
 ### 7.4 Examples
 
@@ -1200,7 +1588,9 @@ Both `Ask the model` and `Judge` accept `about the image in the file <text>`. Th
 - `the model` is recognised by its place, straight after `Ask`; `model` is not reserved. While a name in view starts with the word `model` (a variable, a role, a thing, a worked-out value or a kind), `Ask the model ...` is refused, because it could also ask a person about what that name holds. Rename it.
 - The question is text, with fill-ins as in any text.
 - `about <value>` hands over what the question is about: a text, or a thing. A thing is handed over written out, in this layout: a first line `<kind> called <name>`, then one line `<property>: <value>` for each stored property, in the order the kind lists them. Each value is said as `Say` says it; a property that is a thing is given by its name; a missing value is `nothing`; a list is written as a list is written in a program, `a list of 3, 8 and 5`, or `an empty list`. Its adjectives and worked-out properties are not handed over: to hand one over, fill it into the question.
-- The type may be `text`, `number`, `money`, `percent`, `yes or no`, a set of choices (section 4.6), or a list of text, numbers, money or percentages. It may not be a kind: ask for a name as text, and find the thing with `the <kind> called` (section 5.7). With `, if any`, the model may answer `nothing`, and the variable is then nothing.
+- The type may be `text`, `number`, `money`, `percent`, `yes or no`, a set of choices (section 4.6), a pattern (section 5.8), or a list of text, numbers, money or percentages. It may not be a kind: ask for a name as text, and find the thing with `the <kind> called` (section 5.7). With `, if any`, the model may answer `nothing`, and the variable is then nothing.
+- **A reply typed by a pattern** must match the whole pattern, once spaces and line breaks at either end are taken away; the value is a match, whose parts are reached with `'s`. A reply that doesn't match is asked for again, and the model is told, in the pattern's own words: `It should look like "#" and 6 digits.` After the third try it is `a bad reply`. With `, if any`, a reply of `nothing` gives nothing, even where the pattern could match it. Whoever listens is told what the reply should look like: the question's shape still says `text`, with one more entry, `pattern`, holding the pattern's pieces as the program writes them. Every other question is sent and recorded as before, so recorded transcripts still replay.
+- A long question is written with `these lines:` (section 5.6) in a `Let`, and asked by its name.
 - The reply is read as a person's reply is (section 7.6): a number as section 2 writes them, money with or without `$`, a percentage with `%`, `yes`, `no`, `y` or `n`. A choice is one of the choices as they were written, whatever its capitals. A list is one item to a line; blank lines are passed over. Text is kept as it came.
 - If the reply cannot be read as the type, the model is asked again, and told what was wrong, up to two more times. After that it is the problem `a bad reply`, whose text says what was wanted and quotes the reply: `The model's reply could not be read as a number, such as 7 or 2.5: "about seven"`.
 - A model that refuses to answer, or whose answer is cut short, gives no reply. That is `a bad reply` too: `The model gave no reply: it refused to answer, or its answer was cut short.`
@@ -1210,6 +1600,7 @@ Both `Ask the model` and `Judge` accept `about the image in the file <text>`. Th
 
 - `about` is required: a judgement takes text, a thing, or an image from a file as described above.
 - With `the chance`, the question is a statement or a yes-or-no question, and the value is how likely it is to be so, from 0% to 100%.
+- **Bands on a chance.** A chance or a likelihood straight from a `Judge`, and not changed since, is known to lie from 0% to 100%, as a value is known to be there after a check for nothing (section 2). So cases on it in a `Depending on` (section 8.1) that cover 0% to 100% need no `Otherwise`: `For less than 30%`, `For 30% to 70%` and `For more than 70%` cover every chance, since cases are compared on exact values and 70.5% is `more than 70%`. Bands that leave a gap, such as `30% to 70%` then `at least 71%`, are allowed, and the linter names the gap: `No case takes a chance of more than 70% and less than 71%.` Any other percentage has no bounds, and its cases need `Otherwise` as numbers do.
 - With `the verdict`, the question is one whose answer is one of the choices of the set in brackets, and the value is the likeliest choice. If two are equally likely, the one written first in the set wins. `the likelihood`, if it is asked for, is how likely that choice is: the judge's own figure for it, not a second opinion.
 - With `the grade`, the set of choices is a scale, in the order it was written (section 4.6), and the value is worked out from the chances, not picked: the choices are numbered 0, 1, 2 ... in the order written, the mean of those numbers is taken, each weighted by its choice's chance, and the grade is the choice whose number is nearest that mean. A mean exactly halfway between two choices goes to the higher one. `the likelihood`, if asked for, is the chance of the choice given as the grade. Whoever judges is told that the set is a scale.
 - A verdict and a grade differ on a split answer. With `A level is one of low, middle or high.` and the chances `low` 0.45, `middle` 0.10, `high` 0.45, the verdict is `low` (a tie goes to the choice written first), and the grade is `middle` (the mean is 1), with a likelihood of 10%.
@@ -1219,7 +1610,7 @@ Both `Ask the model` and `Judge` accept `about the image in the file <text>`. Th
 
 **One answer per question**
 
-The meanings attached to the choices are part of a judgment's identity. Two chapters may have private choices with identical names and different meanings. Each gets its own judgment. Recorded questions also distinguish reply types, verdicts and ordered grades. A recording preserves recoverable provider errors and their order, so repeating a failed question inside a fallback replays the same branch. Transcripts written before typed request metadata was introduced can still be replayed in their original order.
+The meanings attached to the choices are part of a judgment's identity. Two chapters may have private choices with identical names and different meanings. Each gets its own judgment. A choice word shared by two sets keeps the meaning given for each set. In the same way, a reply typed by a pattern is told apart by which pattern it is, its file and name, not by its words: two patterns written alike are two questions. Recorded questions also distinguish reply types, verdicts and ordered grades. A recording preserves recoverable provider errors and their order, so repeating a failed question inside a fallback replays the same branch. Transcripts written before typed request metadata was introduced can still be replayed in their original order.
 
 Within one run, the same question to a model about the same state, wanting the same type of reply, is asked once: a later asking gets the earlier answer, and the model is not asked again. The same holds for a judgement: the same question, about the same state, with the same choices and of the same sort (chance, verdict or grade). The question and the state are compared as they were worked out, after the fill-ins. A reply that could not be read and was asked for again is not kept; only the answer that was finally read. A failed `Try` does not forget an answer: like a file written, an answer is outside the world. One sentence means one thing, and a question asked twice about the same thing should not get two answers in one run. A program that wants a fresh answer asks a different question, or about a different state.
 - A choice may be given a meaning for the judge, at the top level, after its set is described: `For a team, returns means "the customer wants to send something back".` Each choice may have one meaning, in plain text without braces; each is optional. The meanings are handed to whoever judges, with the choices. They change nothing else.
@@ -1255,14 +1646,44 @@ To screen a letter:
     Let the urgency be (the anger + the refund) / 2.
     If the urgency is at least 75%:
       Say "Call {the letter's sender} today."
-  If that fails:
-    If the problem is no model:
-      Say "No one to judge {the letter}; it waits its turn."
-    Otherwise:
-      Fail again.
+  If that fails because of no model:
+    Say "No one to judge {the letter}; it waits its turn."
+  If that fails because of a bad reply:
+    Say "{the letter} goes to a person to sort."
+
+To weigh a letter:
+  Try:
+    Judge "Is the writer asking for a refund?" about the letter and let the asking (percent) be the chance.
+    Depending on the asking:
+      For less than 30%:
+        Say "{the letter}: not a refund."
+      For 30% to 70%:
+        Say "{the letter}: held for a person."
+      For more than 70%:
+        Say "{the letter}: a refund request."
+  If that fails because of no model:
+    Say "{the letter} waits for a judge."
 
 Route Ticket.      #> Ticket goes to a person to sort, because: No model is listening.
 Screen Ticket.     #> No one to judge Ticket; it waits its turn.
+Weigh Ticket.      #> Ticket waits for a judge.
+```
+
+A reply in a shape the program can check, with nothing listening:
+
+```englishscript
+An order code looks like "#" and 6 digits called the figures (number).
+A letter has a wording (text).
+There is a letter called Query whose wording is "Where is order #123456?"
+Let the question be these lines:
+  "What is the order number in this letter?"
+  "Answer with the order number alone."
+Try:
+  Ask the model the question about Query and let the order (order code, if any) be the reply.
+  If the order is not nothing:
+    Say "Looking up order {the order's figures}."
+If that fails because of no model:
+  Say "No one to read {Query}."            #> No one to read Query.
 ```
 
 Asking a model, with a person as the fallback:
@@ -1359,7 +1780,14 @@ Depending on <subject>:
     <sentences>
 ```
 
-EnglishScript reads the subject once. If it is text, use quoted cases with the exact spelling and capitalization. If it is a named choice, use members of its set. Each case may appear only once. EnglishScript runs the matching block, then continues after the whole statement. A final `Otherwise` block handles unmatched values. Without it, an unmatched value skips all the blocks.
+EnglishScript reads the subject once. If it is text, use quoted cases with the exact spelling and capitalization. If it is a named choice, use members of its set. EnglishScript runs the block of the first case that holds, then continues after the whole statement. A final `Otherwise` block handles unmatched values. Without it, an unmatched value skips all the blocks.
+
+- **Several subjects.** `Depending on <value> and <value> [and <value>]:` reads each once. Each case writes one value for each subject, joined by `and`, in the same order. Where a list has more than one such case, each goes in brackets: `For (win and "Brock") or (win and "Misty"):`. Without them, `and` beside `or` could be heard more than one way, so the case is refused.
+- **`anything`** stands for any value of its subject. It is read this way only as a case's value; where `anything` is one of the subject's choices, it is that choice.
+- **Numbers.** A subject may be a number, money or a percentage. A case is one written out, `<number> to <number>` (both ends counted), or `more than`, `less than`, `at least` or `at most` and a number written out.
+- **Patterns.** A text subject may be matched against a pattern (section 5.8): `For a placeholder:` holds when the whole text matches, and inside the block `the placeholder` is the match. A case names its match only when it has one pattern: `For a placeholder or a location:` names neither.
+- **A condition.** `, when <condition>` after a case's values adds a test: the case is taken only when its values match and its condition holds.
+- **Order.** Cases are tried from the top, and the first that holds is taken. A case that can never be taken is refused, naming the case above that takes it: the same values twice with no `when` between, values under an `anything` or a range above, the same pattern twice, or a text that a pattern above matches. Whether one pattern takes everything another would is not checked.
 
 ```englishscript
 A mood is one of sleepy, grumpy or cheerful.
@@ -1373,6 +1801,46 @@ Depending on "Misty":
   For "Oak" or "Red":
     Say "Pallet Town".
 Say "Done".                             #> Done
+```
+
+```englishscript
+An outcome is one of win, fainted or caught.
+To report an outcome (outcome) against a challenger (text):
+  Depending on the outcome and the challenger:
+    For (win and "Brock") or (win and "Misty"):
+      Say "You earned a badge!".
+    For win and anything:
+      Say "You won!".
+    For fainted and anything, when Robin's courage is more than 1:
+      Say "Choose your next knight.".
+    Otherwise:
+      Say "You blacked out!".
+Report win against "Misty".             #> You earned a badge!
+Report win against "Oak".               #> You won!
+Report fainted against "Oak".           #> Choose your next knight.
+Depending on Gawain's courage:
+  For less than 3:
+    Say "timid".
+  For 3 to 7:
+    Say "steady".
+  Otherwise:
+    Say "bold".                         #> bold
+```
+
+```refused
+An outcome is one of win, fainted or caught.
+To report an outcome (outcome) against a challenger (text):
+  Depending on the outcome and the challenger:
+    For win and "Brock" or win and "Misty":
+      Say "You earned a badge!".
+```
+
+```refused
+Depending on Gawain's courage:
+  For 1 to 10:
+    Say "any".
+  For 5:
+    Say "never reached".
 ```
 
 ### 8.2 For each
@@ -1450,12 +1918,14 @@ Say the fuse.      #> 0
 ```text
 Stop.                  ends the verb, or the reaction, being carried out
 Stop repeating.        ends the loop around this sentence
+Stop at this <noun>.   ends the named For each loop
 Skip this <noun>.      goes on to the next thing in a For each
 Skip this round.       goes on to the next round of a Repeat or While
 End the program.
 ```
 
 - `Stop.` is refused outside a verb or a reaction (section 9.5). Inside `To work out` (section 9.3), use `The answer is`.
+- `Stop at this <noun>.` ends the `For each` named by its own noun or name, even from a nested loop: in `For each rival in knights:`, `Stop at this rival.` ends that loop. Leaving a `Try` this way is not a failure; its `Either way:` still runs. It is refused inside `For each ... at the same time`, whose strands do not run one after another.
 - `Skip this <noun>.` names its loop by the loop's noun, or by the name given in `For each <name> in ...`, so it is clear in nested loops.
 - `Stop repeating.` and `Skip this round.` are refused when more than one loop is around the sentence, because they could mean either. Move the inner loop into its own verb and use `Stop.` there.
 - A loop written outside a verb is not "around" the sentences inside that verb, nor around the sentences of a reaction.
@@ -1506,21 +1976,31 @@ Stop.
 
 ```text
 Try:
+Try within <time> [while <condition>]:
+Try while <condition>:
+If that fails because of a | an <kind of problem> [or a | an <kind of problem>]...:
 If that fails:
 Either way:
+A | An <name> is a kind of problem.
 Fail because <text>.
+Fail because of a | an <kind of problem>[, saying <text>].
 Fail again.
 the problem
 the problem is [not] a | an <kind of problem>
 ```
 
-- `Try:` carries out its block. If a problem arises, the rest of the block is abandoned and the `If that fails:` block is carried out. `If that fails:` must follow directly, and is required.
+- `Try:` carries out its block. If a problem arises, the rest of the block is abandoned and the clause that catches it is carried out. At least one `If that fails` clause follows the `Try` directly: any number of `If that fails because of ...:`, then perhaps one plain `If that fails:`, which comes last.
+- **Catching one kind of problem.** `If that fails because of <kind>:` catches only problems of that kind, and `or` joins more kinds: `If that fails because of a missing file or a bad reply:`. As many of these clauses as needed follow the `Try`, one after another, and at most one plain `If that fails:` comes last, for every other kind. The first clause whose kind fits is carried out, and only that one. A problem that no clause catches goes on out of the `Try` unchanged, as `Fail again.` would pass it on, after the world is put back. A kind named twice is refused, and so is a kind of the program's own named after `a failure`, which already catches it: the later clause could never be carried out.
+- **A program's own kinds.** `A missing move is a kind of problem.`, at the top level of a file, names a kind of problem of the program's own. Its name is words, with `a` or `an` before it, and it is used with the same article. `Fail because of a missing move, saying "..."` raises one, with that text as `the problem` (without `saying`, the text is the kind's name: `A missing move.`). Each such kind is a kind of `a failure`: `the problem is a failure` holds for it, and a clause for `a failure` catches it. Only a program's own kinds can be raised: the language's own kinds in the table below are raised only by the language. A kind of problem is shared between chapters like any other name (section 9.6).
+- These names are set aside for kinds of problem the language will raise, so no program can name a kind of problem so: `no web`, `a missing page`, `a refused request` and `a failed request`. Nor can a program's own kind start with `no`, or take a name of the table below.
+- **A time limit.** `Try within 20 seconds:` is a `Try` whose block is abandoned, at the wait it has reached, once the time is up; the problem is `a timeout`. `Try while <condition>:` tests the condition when the block starts and each time its work comes back from a wait (section 12.2), and abandons the block there once the condition no longer holds; the problem is `an interruption`. The condition is not watched in between: a long `Wait`, or a person slow to answer, is not cut short. It reads the world as other strands see it. The two go together: `Try within 20 seconds while Talk's phase is waiting:`. If the time is up at the same wait at which the condition fails, the problem is `an interruption`. These two problems belong to the `Try` that raised them: a `Try` inside its block does not catch them, though its `Either way:` still runs. `within` is not reserved: it is read so only straight after `Try`.
+- **Held changes.** In a program that starts strands (section 12: `Meanwhile`, `At the same time`, `Whichever` or `Every`, or a library that keeps the program going, as a page does), a `Try` whose block may wait holds its changes: its own sentences see them, and no other strand does until the block ends well. They are then applied at once, as one step: the rules are checked, and the reactions run. If a rule would be broken, nothing is applied, and the `Try` has failed with `a broken rule`. If the block fails, or is abandoned, its held changes are dropped. A held `Add` is kept as the amount added, so another strand's change in between is not lost; a held `Set` writes its value. A `Try` inside a held block keeps its changes in the outer block's held set. A `Try` whose block can't wait, or in a program with no other strands, works as described above.
 - `Either way:` may follow the `If that fails:` block, at the same indent. Its block is carried out after the `Try` and its `If that fails:`, whether the `Try` failed or not, and however they end: normally, by a problem that goes on out of `If that fails:`, or by `Stop.`, `Skip`, `Stop repeating.` or `The answer is` leaving them. It is not carried out when the program is ending (`End the program.`, or a problem that always ends the program). A problem inside `Either way:` is an ordinary problem at that point. `either` is not reserved: it is read this way only at the start of a sentence followed by `way`.
 - **A failed `Try` leaves the world as it was.** Every change its block made is undone: to properties, to stored adjectives, to variables that existed before the `Try`, and to which things exist, including changes made by verbs it used and by reactions it set off (section 9.5). What was said, asked or written to a file stays. Putting things back does not set off reactions.
 - Inside `If that fails:`, `the problem` is text saying what went wrong. It means nothing anywhere else.
 - A problem also has a **kind**, which `the problem is a broken rule` (or `is not`) tests, inside `If that fails:`. The kinds are in the table below.
 - `Fail because <text>.` raises a problem of the program's own, of the kind `a failure`.
-- `Fail again.`, inside `If that fails:`, passes the same problem on, with its kind and its text unchanged, to the `Try` around this one, or ends the program if there is none.
+- `Fail again.`, inside any `If that fails` block, passes the same problem on, with its kind and its text unchanged, to the `Try` around this one, or ends the program if there is none.
 - `Stop.`, `Skip`, `Stop repeating.`, `The answer is` and `End the program.` leaving a `Try` are not failures. They leave as usual, and the changes stay.
 - For checks for nothing, the two blocks count like the branches of an `If`: after the `Try`, nothing that either block may have changed is relied on.
 
@@ -1538,8 +2018,11 @@ These problems can be recovered from. The text is what `the problem` holds, with
 | `a bad number` | the square root of a negative number; a negative number raised to a power that isn't whole; rounding to a step that is not more than nothing | `A negative number, ..., has no square root.`, `A negative number, ..., can't be raised to a power that is not whole.`, `A value is rounded to the nearest step of more than nothing, not ....` |
 | `a bad reply` | a model's reply that can't be read as the type asked for, after three tries; no reply; a judgement that is not well-formed; a problem the listener reports (section 7.8) | `The model's reply could not be read as ...: "..."`, `The model gave no reply: it refused to answer, or its answer was cut short.`, `The model's judgement could not be used: ...` |
 | `no model` (written without `a`: `the problem is no model`) | `Ask the model` or `Judge` with nothing listening (section 7.8) | `No model is listening.` |
+| `a timeout` | the time of a `Try within` is up | `This took longer than ....` |
+| `an interruption` | the condition of a `Try while` no longer holds | `This stopped because "..." no longer held.` |
 | `a library problem` | a problem a library reports (section 9.4), unless it is one of the kinds above | the library's own words |
-| `a failure` | `Fail because <text>.` | the text |
+| `a failure` | `Fail because <text>.`, `or else fail because <text>`, and every kind the program names | the text |
+| a kind the program names, such as `a missing move` | `Fail because of a missing move, saying <text>.` | the text, or the kind's name |
 
 These always end the program, because they are faults in the program rather than events in the world: a `For example` that does not hold, a `While` passing 1,000,000 rounds, a verb or worked-out value using itself more than 200 levels deep, and reactions setting off reactions more than 200 levels deep.
 
@@ -1586,6 +2069,57 @@ If that fails:
   Say whether (the problem is a division by zero).    #> yes
 ```
 
+A program's own kinds, each caught by its own clause:
+
+```englishscript
+A missing move is a kind of problem.
+A full move list is a kind of problem.
+A fighter has some moves (list of text).
+There is a fighter called Newcomer whose moves is a list of "Tackle", "Growl", "Bide" and "Ember".
+
+To teach a move (text) to a fighter (fighter):
+  If the move is not one of "Tackle", "Growl", "Bide" or "Ember":
+    Fail because of a missing move, saying "No battle data for {the move}.".
+  If the number of items in the fighter's moves is 4:
+    Fail because of a full move list, saying "{the fighter} already knows 4 moves.".
+  Add the move to the fighter's moves.
+
+To offer a move (text):
+  Try:
+    Teach the move to Newcomer.
+  If that fails because of a full move list:
+    Say "Forget a move to make room?"
+  If that fails because of a missing move:
+    Say "Something went wrong: {the problem}"
+  Either way:
+    Say "The battle screen is drawn."
+
+Offer "Bide".
+#> Forget a move to make room?
+#> The battle screen is drawn.
+Offer "Splash".
+#> Something went wrong: No battle data for Splash.
+#> The battle screen is drawn.
+```
+
+```refused
+A missing move is a kind of problem.
+Try:
+  Say "Ready."
+If that fails because of a failure:
+  Say "Caught."
+If that fails because of a missing move:
+  Say "Never reached."
+```
+
+```refused
+Fail because of a division by zero.
+```
+
+```refused
+A timeout is a kind of problem.
+```
+
 ```refused
 Either way:
   Say "Too soon."
@@ -1618,6 +2152,7 @@ A role is written in one of two ways:
 - Inside the block, a role is referred to as `the <role>`. Roles that are things are in view for pronouns.
 - The block can also use named things and top-level variables defined before the verb. It cannot see the variables of whoever uses the verb.
 - A verb does not produce a value. It may use itself, to a depth of 200.
+- **A verb may be several words**: every word after `To` up to the first `a`, `an`, linking word or colon (`To pick up a treasure for a knight:`). It may go on with `the` and plain words that name what it does (`To draw the battle screen:`); those words are part of the verb, not a role, and the sentence that uses it writes them the same way. They have no `'s` and no `of`, because `the rival's name` and `the moves of Gawain` are values, and, like every name, no reserved word: `To name the rival` and `To list the moves` are refused. Where two verbs would both fit a sentence, such as `To draw the battle screen:` and `To draw a screen:` with a variable `the battle screen`, the sentence is refused with both readings.
 - **A verb may have several shapes.** The same verb may be taught again with other linking words: `To send a knight against a dragon:` and `To send a treasure to a knight:` are two shapes of `send`. Having a direct object or not counts as a difference, so `To send:` is a third. Two shapes with the same linking words are refused, whatever their kinds (`To greet a knight:` and `To greet a dragon:`): which verb a sentence uses must never depend on looking at its values. All the shapes of a verb are taught in one file.
 - A verb, like a worked-out value, must be taught before it is used, so two verbs cannot use each other. The way round it is one verb with a role that says which work to do, or a worked-out value that both use.
 
@@ -1657,6 +2192,14 @@ Count from 2.
 #> 2
 #> 1
 Cheer.                              #> Hurrah!
+
+To pick up a treasure for a knight:
+  Say "{the knight} picks up {the treasure}."
+To count the hoards:
+  Say "Two hoards."
+
+Pick up Cup for Gawain.             #> Gawain picks up Cup.
+Count the hoards.                   #> Two hoards.
 ```
 
 ```refused
@@ -1706,7 +2249,7 @@ Choose the answer by <subject>:
   Otherwise, use <expression>.
 ```
 
-Use quoted literals for text and named choices for a value such as a mood. Each case may appear only once across all rows. Text needs a final `Otherwise` row. For a named set of choices, you can omit `Otherwise` when the rows cover every choice.
+The rows take the same cases as `Depending on`: several subjects, `anything`, numbers and ranges, patterns, and `, when <condition>` before `, use`. Text, numbers, money and percentages need a final `Otherwise` row. For named sets of choices, you can omit `Otherwise` when the rows without `when` cover every choice, or every combination of choices of several subjects.
 
 EnglishScript reads the subject once and evaluates the answer on the matching row. If no case matches, it evaluates the `Otherwise` answer. Each answer must fit the declared result type and returns immediately, just like `The answer is`.
 
@@ -1726,6 +2269,13 @@ To work out the town (text) for a visitor (text):
     Otherwise, use "unknown".
 Say the town for "Oak".                 #> Pallet Town
 Say the town for "Misty".               #> unknown
+
+To work out the size (text) of a hoard (money):
+  Choose the answer by the hoard:
+    For less than $100, use "small".
+    For $100 to $999.99, use "middling".
+    Otherwise, use "great".
+Say the size of $500.                   #> middling
 ```
 
 A worked-out property (section 4.4) remains the short form for one thing and one expression.
@@ -2111,6 +2661,7 @@ Let the roman be "MMXXVI"
 - A chapter with no `shares` sentence shares everything it defines.
 - `This chapter shares only A, B and C.` shares just those. `This chapter shares nothing.` shares none. Either must be the first sentence of its file (comments may come before it). A program may say it too, so that one file can be both a program and a chapter.
 - The names are written as they were defined, without an article, separated by commas and `and`. Each must be defined at the top level of the chapter by its end, and must be one thing: a name that is both a kind and a verb, say, is refused, because it would not be clear which is shared.
+- A set of choices is shared as a kind is, by its name, and its choices go with it. A shared kind brings with it the sets of choices of its stored properties, so that `Set Combat's result to loss.` can be written in a file that uses the duel chapter, even when the chapter does not list `result`.
 - A shared kind brings its stored properties with it. Its adjectives, its worked-out properties and its things are names of their own, and are shared only if they are listed. So two chapters may each give a shared kind a private adjective or worked-out property spelt the same way.
 - A property has one type for each kind: a kind's stored properties are listed once, where it is described, and a worked-out property of a kind may not be defined twice in one file. Another kind may have a property of the same name and another type.
 - A worked-out value that is shared may take or give back a thing of a kind that is not shared. The thing can then be passed around, compared and said, but its kind can't be named, so its properties can't be read, nothing can be made of it, and it can't be removed: `Remove` is refused for a thing whose kind the file cannot name.
@@ -2264,7 +2815,10 @@ python -m englishscript my_program.english --lint --json
   - a sentence that can never be reached, because the one before it in the same block always leaves (section 8.4);
   - a sentence that starts with a small letter;
   - `a` before a vowel sound or `an` before any other (`a egg`, `an weight`). Only words whose sound the spelling makes plain are judged, with a list of the usual exceptions (`an hour`, `a unit`, `a one`); for other words, such as most that start with `u`, and words that start with a letter outside unaccented English (`élan`), nothing is said;
-  - `are` after one thing in a comparison (`If Gawain's purse are $300:`). When the last word of the thing ends in `s`, nothing is said.
+  - `are` after one thing in a comparison (`If Gawain's purse are $300:`). When the last word of the thing ends in `s`, nothing is said;
+  - `a` or `an` before a list property (`a moves (list of text)`, `a pp (list of numbers)`), with `some` as the fix (section 4.1).
+  - `to the nearest 1` after `rounded`, `rounded up` or `rounded down` of a plain number, which it rounds to a whole number already, with the words taken out as the fix (section 5.3).
+  - cases on a judge's chance that leave a gap between 0% and 100%, naming it: `No case takes a chance of more than 70% and less than 71%.` (section 7.8).
 - A warning is never given for a sentence that is refused, nor for anything that comes from a library. A warning never stops a program compiling or running.
 - With `--json`, the problems are printed as a list of objects with the fields `line`, `col`, `width`, `kind` (`"error"` or `"warning"`), `message`, `hint`, `sentence`, `file` (the file of a chapter, or `null` for the file being linted), `category` (`"spelling"`, `"punctuation"`, `"capitals"`, `"grammar"`, `"vocabulary"`, `"meaning"`, `"kinds"`, `"layout"`, `"borrowed"`, `"style"` or `"running"`), `rule` (the rule to remember), `see` (the section of this document, such as `"4.1"`) and `fix`. `fix` is `null`, or, when the correction is certain, `{"line": <number>, "text": <the whole line as it should be>}`; the line may be another one than the problem's, as when the sentence under an empty block should be indented. A fix is only ever offered, never applied.
 - It ends with a tally, such as `2 things to mend: 1 of vocabulary, 1 of kinds of value. 1 suggestion.`, or `Nothing to mend: every sentence reads one way.`, and with status 1 if there is an error, and 0 otherwise, warnings included.
@@ -2277,9 +2831,9 @@ An editor, a language server or a page can use the compiler from Python:
 |---|---|
 | `englishscript.lint(source, folder=None, name=None)` | the list of problems, as above |
 | `lint(..., notes=True)` | `(problems, notes)`: the notes are `(line, text)`, how each sentence was read (as `--explain` shows it), for every line of the file that has no error, so one mistake does not hide the explanations of the good lines |
-| `englishscript.names(source, folder=None, name=None)` | the table of names: `{"names": [...], "chapters": [...]}`. Each name has `name`, `what` (`kind`, `plural of a kind`, `property`, `worked-out property`, `thing`, `adjective`, `verb`, `worked-out value`, `variable`, `role`, `loop name`, `reaction` (a settled block too), `set of choices` or `choice`), `of` (the kind it belongs to, or the set of a choice), `file` (`None` for the file itself), `line`, `col` and `width` of where it is defined; `type`, its type as written in brackets (`"number"`, `"dragon, if any"`, `"list of text"`), or `None` where it has none; `scope`, `None` for the top level, or `{"from": <line>, "to": <line>}`, the block it belongs to (for a role, its verb's or worked-out value's block; for a loop name, the loop's block); `by_kind`, `true` for a role called by its kind (`To greet a dragon:`) rather than by a name of its own; and `library`, the library a word comes from, or `None`. A word a library brings has `line`, `col` and `width` `None`. A verb and a worked-out value also have `roles`, a list of `{"link": <linking word, or None for the direct object>, "name", "type"}`. Each chapter has `file`, `name` and `shares` (a list, or `None` for everything). A program with errors gives what its readable sentences define. If the table could not be finished, it has an `"error"` key saying why, with what had been read so far. |
+| `englishscript.names(source, folder=None, name=None)` | the table of names: `{"names": [...], "chapters": [...]}`. Each name has `name`, `what` (`kind`, `plural of a kind`, `property`, `worked-out property`, `thing`, `adjective`, `verb`, `worked-out value`, `variable`, `role`, `loop name`, `reaction` (a settled block too), `set of choices`, `choice`, `pattern` or `kind of problem`), `of` (the kind it belongs to, or the set of a choice), `file` (`None` for the file itself), `line`, `col` and `width` of where it is defined; `type`, its type as written in brackets (`"number"`, `"dragon, if any"`, `"list of text"`), or `None` where it has none; `scope`, `None` for the top level, or `{"from": <line>, "to": <line>}`, the block it belongs to (for a role, its verb's or worked-out value's block; for a loop name, the loop's block); `by_kind`, `true` for a role called by its kind (`To greet a dragon:`) rather than by a name of its own; and `library`, the library a word comes from, or `None`. A word a library brings has `line`, `col` and `width` `None`. A verb and a worked-out value also have `roles`, a list of `{"link": <linking word, or None for the direct object>, "name", "type"}`. Each chapter has `file`, `name` and `shares` (a list, or `None` for everything). A program with errors gives what its readable sentences define. If the table could not be finished, it has an `"error"` key saying why, with what had been read so far. |
 | `Program.run(..., judges=None)` | `judges(requests)` answers several judgements at once (section 7.8, "Judgements put together"): each request is `{"question": text, "state": text or ImageState, "choices": [...] or None, "meanings": {...} or None, "scale": True for a grade}`, and it returns a list of what `judge` would return for each, in the same order. A list of another length is a fault in it. An `EnglishError` it raises is a problem at the first sentence of the group. When only `judges` is connected, a single judgement is put to it as a list of one; when only `judge` is, a group is put to it one question at a time, and a grade is asked for as a verdict is (the scale is a hint for `judges`). The answers of a run are kept in `world.answers`. `--model SPEC` passes the `judges` attribute of what `connect` returns, if it has one. |
-| `Program.run(out=print, ask=None, trace=None, model=None, judge=None, testing=False, *, judges=None)` | carries out a compiled program (`compile_source(...)`). `model(question, state, shape, complaint)` answers `Ask the model`: `question` is text. `state` is `None` without `about`, an `ImageState` for an image, or text (including a thing written out as section 7.8 shows), `shape` is `{"type": "text" \| "number" \| "money" \| "percent" \| "yes or no" \| "choice" \| "list", "choices": [...] or None, "items": the item type of a list or None, "optional": True or False}`, `complaint` is `None` the first time and, on a second or third asking, says what was wrong; it returns the reply as text, or `None` for no reply. `judge(question, state, choices, meanings)` answers `Judge`: with `choices` `None` it returns a chance from 0 to 1, otherwise `{choice: chance}`; `meanings` is `{choice: text}` for the choices given a meaning. Either may raise `EnglishError(..., stage="run", recoverable=True)` for a problem of its own, which is `a bad reply` unless it says otherwise; anything else it raises ends the program as its fault. Without them nothing is listening. `Program.test()` connects neither. |
+| `Program.run(out=print, ask=None, trace=None, model=None, judge=None, testing=False, *, judges=None)` | carries out a compiled program (`compile_source(...)`). `model(question, state, shape, complaint)` answers `Ask the model`: `question` is text. `state` is `None` without `about`, an `ImageState` for an image, or text (including a thing written out as section 7.8 shows), `shape` is `{"type": "text" \| "number" \| "money" \| "percent" \| "yes or no" \| "choice" \| "list", "choices": [...] or None, "items": the item type of a list or None, "optional": True or False}`, with one more entry, `"pattern"`, the pattern's pieces as written, when the reply is typed by a pattern (its `"type"` is then `"text"`); `complaint` is `None` the first time and, on a second or third asking, says what was wrong; it returns the reply as text, or `None` for no reply. `judge(question, state, choices, meanings)` answers `Judge`: with `choices` `None` it returns a chance from 0 to 1, otherwise `{choice: chance}`; `meanings` is `{choice: text}` for the choices given a meaning. Either may raise `EnglishError(..., stage="run", recoverable=True)` for a problem of its own, which is `a bad reply` unless it says otherwise; anything else it raises ends the program as its fault. Without them nothing is listening. `Program.test()` connects neither. |
 | `python -m englishscript program.english --model SPEC` | runs the program with `englishscript.models.connect(SPEC)` listening; that module is imported only then |
 | `read=fn` (to `lint`, `names` and `compile_source`) | `fn(path)` gives the text of a chapter that is open and unsaved, or `None` to read the file from the disk |
 | `englishscript.KEYWORDS` | the reserved words of section 3 |
@@ -2295,24 +2849,48 @@ Words in capitals are names from the program's own vocabulary. Quoted words are 
 ```text
 sentence    = definition | action | block-opener
 
-definition  = kind | thing | adjective | stored-adj | property | rule | verb | work-out | fact-table
-            | reaction | settled | library | chapter | shares | choices | keep | meaning   (top level only)
-fact-table  = "The" NAME "are" NAME { sep NAME } "," "in that order" ":"
+definition  = kind | more | starts | thing | adjective | stored-adj | property | rule | verb | work-out
+            | fact-table | keyed-table | reaction | settled | library | chapter | shares | choices | keep
+            | meaning | pattern | problem-kind              (top level only)
+problem-kind = article NAME "is a kind of problem" "."     (read by its end; NAME: not a kind of the language's
+                                                          own, not set aside, not starting with "no")
+fact-table  = "The" NAME "are" column { sep column } "," "in that order" ":"
               (indented rows: TEXT [ "from" NUMBER ] "has" literal { sep literal } "."
-               or TEXT [ "from" NUMBER ] "has" ":" with indented NAME "is" literal "." fields)
+               or TEXT [ "from" NUMBER ] "has" ":" with indented NAME "is" literal "." fields;
+               in a column with a CHOICE-SET, the literal is a CHOICE of it)
+column      = NAME [ "(" CHOICE-SET ")" ]
+keyed-table = "The" NAME ( "give" | "gives" ) part { sep part } "for" part { PREPOSITION part } ":"
+              (indented rows: literal { PREPOSITION literal } "gives" literal { sep literal } "."
+               or the keys and "gives" ":" with indented NAME "is" literal "." fields;
+               the keys in the heading's order, with its linking words)
+part        = ( article | "some" ) NAME "(" ( "number" | "money" | "percent" | "text" | CHOICE-SET ) ")"
 meaning     = "For" article CHOICE-SET "," CHOICE "means" TEXT "."             (TEXT: without braces)
 keep        = "Keep each" KIND "'s" PROPERTY "as" whole "." | "Keep" THING "'s" PROPERTY "as" whole "."
             | "Keep each" KIND ADJECTIVE "when" condition "."
 choices     = article NAME "is one of" CHOICE { "," CHOICE } [ "," ] "or" CHOICE "."
 kind        = article KIND [ "(" "plural" WORD ")" ] "has" field { sep field } "."
-field       = article NAME "(" type ")"
+more        = article KIND "also has" field { sep field } "."
+field       = ( article | "some" ) NAME "(" type ")"
+starts      = article KIND "starts with" start { sep start } "."
+start       = ( article | "some" ) PROPERTY "of" ( [ "-" ] NUMBER | [ "-" ] MONEY | [ "-" ] PERCENT | TEXT
+            | CHOICE | "nothing" )                       (TEXT: without braces)
 thing       = "There is" article { ADJECTIVE } KIND "called" NAME [ whose { sep whose } ] "."
 whose       = "whose" PROPERTY "is" whole
-adjective   = article KIND "is" ADJECTIVE "when" condition "."
+adjective   = article KIND "is" ADJECTIVE { PREPOSITION role } "when" condition "."
 stored-adj  = article KIND "can be" ADJECTIVE "."
 property    = "The" NAME "of" article KIND "is" expression "."
 rule        = article KIND "'s" PROPERTY "is" ( "never" | "always" ) tail "."
-verb        = "To" VERB [ role ] { PREPOSITION role } ":"
+verb        = "To" VERB-WORD { VERB-WORD } [ "the" VERB-WORD { VERB-WORD } ] [ role ] { PREPOSITION role } ":"
+pattern     = article NAME "looks like" piece { sep piece } "."
+piece       = one-piece [ "called the" NAME [ "(" "number" ")" ] ]
+one-piece   = TEXT | "the start" | "the end" | "any text" | "perhaps" one-piece
+            | "one of" one-piece { "," one-piece } "or" one-piece
+            | "one of the characters of" TEXT | article CHARACTER [ "or" article CHARACTER ]
+            | "any character" | article PATTERN
+            | ( "some" | "any number of" | "at least" NUMBER | "at most" NUMBER | NUMBER [ "to" NUMBER ] )
+              CHARACTERS [ "or" CHARACTERS ]
+CHARACTER   = "letter" | "capital letter" | "small letter" | "digit" | "space" | "line break" | "quote mark"
+            | "character" [ "other than" one-piece ]          (CHARACTERS: the same, with "s")
 work-out    = "To work out the" NAME "(" type ")" { ( PREPOSITION | "of" ) role }
               ( ":" | "," ( "ask the model" | "judge" | "grade" ) expression "." )   (with ",": no block)
 reaction    = "Whenever" ( article KIND | THING ) "becomes" [ "not" ] ADJECTIVE ":"
@@ -2329,28 +2907,34 @@ role        = article ( KIND | NAME "(" type ")" )
 article     = "a" | "an"
 sep         = "," | "and" | "," "and"
 type        = base-type [ "," "if any" ]
-base-type   = "number" | "money" | "text" | "percent" | "yes or no" | KIND | CHOICE-SET
+base-type   = "number" | "money" | "text" | "percent" | "time" | "yes or no" | KIND | CHOICE-SET | PATTERN
             | "list of" PLURAL-TYPE
 PLURAL-TYPE = "numbers" | "percentages" | "money" | "text" | KINDS
 
 action      = let | change | say | use | example | answer | leave
-            | now | create | remove | ask | ask-model | judge | write | fail
-let         = "Let" [ "the" ] NAME [ "(" type ")" ] [ "always" ] "be" ( whole | new-thing ) "."
+            | now | create | remove | ask | ask-model | judge | write | fail | wait
+let         = "Let" [ "the" ] NAME [ "(" type ")" ] [ "always" ] "be" ( whole [ must ] | new-thing ) "."
+            | "Let" [ "the" ] NAME [ "(" type ")" ] "be" lines
 whole       = expression | list-written | group                     (a group becomes a list and may be bracketed)
+must        = "or else fail because" ( expression | "of" article PROBLEM-KIND [ "," "saying" expression ] )
+                                                                    (after a value that may be nothing)
+lines       = "these lines" ":"                                     (indented lines: TEXT [ "." ], each one line)
 list-written = "a list of" expression { "," expression } [ [ "," ] "and" expression ]
             | "an empty list of" PLURAL-TYPE
-change      = "Set" target "to" whole "."
+change      = "Set" target "to" whole [ must ] "."
+            | "Set" target "to" lines
             | "Set item" value "of" target "to" expression "."
             | "Add" expression "to" target "."                      (a list target: put at the end)
             | "Remove" expression "from" target "."                 (target: a list)
             | "Subtract" expression "from" target "."
             | "Multiply" target "by" expression "."
             | "Divide" target "by" expression "."
-say         = "Say" expression "."
+say         = "Say" expression "." | "Say a blank line."
 use         = VERB [ expression ] { PREPOSITION expression } "."
 example     = "For example" [ "," ] condition "."
-answer      = "The answer is" whole "."                             (inside To work out)
-leave       = "Stop." | "Stop repeating." | "Skip this" NOUN "." | "Skip this round."
+answer      = "The answer is" whole "." | "The answer is" lines       (inside To work out)
+wait        = "Wait" expression "." | "Wait until" condition "."
+leave       = "Stop." | "Stop repeating." | "Stop at this" NOUN "." | "Skip this" NOUN "." | "Skip this round."
             | "End the program."
 target      = a variable made with Let | a stored property of a thing
 now         = "Now" expression "is" [ "not" ] ADJECTIVE "."
@@ -2367,6 +2951,8 @@ judge       = "Judge" expression "about" model-state "and let" [ "the" ] NAME
                 [ "and" [ "the" ] NAME "(" "percent" ")" "be the likelihood" ] ) "."
 write       = ( "Write" | "Add" ) expression "to the file" value "."
 fail        = "Fail because" expression "." | "Fail again."           (Fail again: inside If that fails)
+            | "Fail because of" article PROBLEM-KIND [ "," "saying" expression ] "."
+                                                                    (PROBLEM-KIND: one the program names)
 
 block-opener = "Set" target "to" expression "," "except" ":"
             | "Set item" value "of" target "to" expression "," "except" ":"
@@ -2377,17 +2963,29 @@ block-opener = "Set" target "to" expression "," "except" ":"
             | "For each" NAME "in" ( group | expression ) ":"
             | "Repeat" expression "times" ":"
             | "While" condition ":"
-            | "Try" ":"                                                (followed by "If that fails:")
-            | "If that fails" ":"                                      (perhaps followed by "Either way:")
+            | "Try" [ "within" expression ] [ "while" condition ] ":"
+            | "At the same time" ":" | "Meanwhile" ":" | "Whichever finishes first" ":"
+            | "Every" expression "until" condition ":"
+            | "For each" NAME "in" ( group | expression ) "at the same time" ":"
+            | "For each" { ADJECTIVE } KIND [ "of" value ] [ filter ] "at the same time" ":"
+            | "If that fails because of" caught { "or" caught } ":"   (any number, one after another)
+            | "If that fails" ":"                                      (at most one, after them; then perhaps
+                                                                        "Either way:")
             | "Either way" ":"
-            | "Choose the answer by" expression ":"                    (inside To work out)
-            | "Depending on" expression ":"
-            | "For" case-list ":"                                    (inside Depending on)
+            | "Choose the answer by" expression { "and" expression } ":"     (inside To work out)
+            | "Depending on" expression { "and" expression } ":"
+            | "For" case-list [ ", when" condition ] ":"            (inside Depending on)
+caught      = article PROBLEM-KIND | "no model"
 
-choose-case = "For" case-list ", use" expression "."
+choose-case = "For" case-list [ ", when" condition ] ", use" ( expression "." | lines )
             | "Otherwise, use" expression "."
-case-list   = CASE { ( "," | "or" | "," "or" ) CASE }
-CASE        = TEXT | CHOICE                               (literal text or a choice of the subject’s type)
+case-list   = case { ( "," | "or" | "," "or" ) case }
+case        = CASE                                        (one subject)
+            | CASE "and" CASE { "and" CASE }              (several subjects: one CASE each, in order;
+            | "(" CASE "and" CASE { "and" CASE } ")"       bracketed when the list has more than one)
+CASE        = TEXT | CHOICE | "anything" | article PATTERN
+            | NUMBER [ "to" NUMBER ] | ( "less than" | "more than" | "at least" | "at most" ) NUMBER
+                                                          (NUMBER: also money or a percentage, written out)
 
 exception-case = "Use" expression "for" expression [ "when" condition ] "."  (inside Set ... except)
 
@@ -2399,18 +2997,24 @@ comparison  = ( "is" | "are" ) [ "not" ] tail
             | ( "=" | "<" | ">" | "<=" | ">=" ) expression
             | ( "contains" | "starts with" | "ends with" | "comes before" | "comes after" ) expression
             | ( "does not contain" | "does not start with" | "does not end with" ) expression
+            | ( "can be read as" | "cannot be read as" ) base-type
+            | ( "matches" | "does not match" ) ( article PATTERN | TEXT )
+            | ( "contains" | "starts with" | "ends with" | "does not contain" | "does not start with"
+              | "does not end with" ) article PATTERN
 tail        = "less than" expression | "more than" expression
             | "greater than" expression | "at least" expression
             | "at most" expression | "divisible by" expression
-            | "nothing" | ADJECTIVE | "in" value | "one of" case-list | expression
+            | "between" expression "and" expression
+            | "nothing" | ADJECTIVE { PREPOSITION value } | "in" value | "one of" case-list | expression
 
 expression  = sum { "or else" sum }
 sum         = term { ( "+" | "plus" | "-" | "minus" ) term }
 term        = factor { ( "*" | "times" | "/" | "divided by" ) factor }
 factor      = "-" factor | value { postfix } [ "of" factor ]   ("of" needs a percentage on its left)
-postfix     = "in upper case" | "in lower case" | "as a number" | "joined with" value
-            | "rounded" [ "up" | "down" ] "to the nearest" value | "raised to the power of" value
-value       = NUMBER | MONEY | PERCENT | TEXT | "(" expression ")" | "nothing" | "-" value | CHOICE
+postfix     = "in upper case" | "in lower case" | "as" base-type | "joined with" value
+            | "rounded" [ "up" | "down" ] [ "to the nearest" value ] | "raised to the power of" value
+            | "with each" ( PATTERN | TEXT ) "replaced by" value
+value       = NUMBER [ unit ] | MONEY | PERCENT | TEXT | "(" expression ")" | "nothing" | "-" value | CHOICE
             | "the remainder of" value "divided by" value | "the square root of" value
             | "the" ( "larger" | "smaller" ) "of" value "and" value | "the absolute value of" value
             | "letter" value "of" value
@@ -2428,21 +3032,23 @@ value       = NUMBER | MONEY | PERCENT | TEXT | "(" expression ")" | "nothing" |
             | "the number of items in" value
             | "item" value "of" value
             | "the" ( "first" | "last" | "total" ) "of" value        (value: a list)
-            | "the" ( "length" | "words" | "lines" ) "of" value
+            | "the" ( "length" | "words" | "lines" | "letters" ) "of" value
+            | "the next choice after" value | "the choice before" value
             | "the" ( "first" | "last" ) factor "letters of" value
             | "the" ( "text" | "lines" ) "of the file" value
             | "the" NAME "for" expression [ "at" expression ]          (fact-table lookup)
+            | "the" NAME "for" value { PREPOSITION value }             (a table with several keys)
             | "the" KIND "called" value
+            | "the" ( PATTERN | PATTERNS ) "in" value
             | "the problem"                                          (inside If that fails)
+unit        = "second" | "seconds" | "minute" | "minutes" | "hour" | "hours"
 group       = [ "all" ] { ADJECTIVE } KINDS [ "of" value ] [ filter ]
             | ( "its" | "their" ) { ADJECTIVE } KINDS [ filter ]
             | value "'s" { ADJECTIVE } KINDS [ filter ]
 filter      = "whose" PROPERTY comparison { "and whose" PROPERTY comparison }
 ```
 
-## 12. Proposed: time, and doing things at once
-
-> **Status: designed, partly built.** `Whenever` (12.6) has been built, and is described in section 9.5. The compiler does not accept the other sentences in this section yet, and its examples are not run by the tests.
+## 12. Time, and doing things at once
 
 Other languages call these ideas "async" and "threading". EnglishScript does not use either word. It adds the two things English already says:
 
@@ -2478,7 +3084,7 @@ Wait <time>.
 Wait until <condition>.
 ```
 
-`Wait <time>` pauses the work it is part of for that long. `Wait until` pauses until the condition holds; if it already holds, there is no pause. Other work carries on during either.
+`Wait <time>` pauses the work it is part of for that long. `Wait until` pauses until the condition holds; if it already holds, there is no pause. Other work carries on during either. `Ask`, `Ask the model` and `Judge` also wait for their answers. A `Try within` or `Try while` can abandon work at a wait; see section 8.5.
 
 ```text
 Say "The kettle is on."
@@ -2522,6 +3128,12 @@ Nothing is handed back from a strand. A strand's results are the changes it made
 
 `Let` is refused directly inside `At the same time`, because the variable would belong to a strand that ends with that sentence.
 
+`Meanwhile:` starts its block as a strand and carries on with the next sentence immediately. The program waits for remaining `Meanwhile` work before it ends; `End the program.` stops that work at its wait. A reaction or verb may start it, but it cannot appear in a `To work out` or inside a `Try` block. Unlike `At the same time`, it makes no promise that order does not matter.
+
+`Whichever finishes first:` starts each sentence in its block as a strand. The first to finish without a problem wins, and the others are abandoned at their waits. Only the winner's held changes are applied; things said, asked or written by losing strands remain. If every strand fails, the last problem is raised. Strands may change the same things, but may not read what another strand changes. A strand that finishes without waiting wins before the next begins.
+
+A waiting `Try` in a program with strands holds its changes until it succeeds, so other strands cannot see changes that might be undone. Failed or abandoned changes are dropped; rules and reactions run when successful changes are applied. See section 8.5.
+
 ### 12.4 For each, at the same time
 
 ```text
@@ -2555,11 +3167,11 @@ Every 10 seconds until the rounds is 3:
 
 **Built.** See section 9.5. It also takes a thing by name, and `becomes not`.
 
-What remains belongs to the rest of this section: with strands, a reaction is carried out at once, before any other strand continues, and a `Wait` inside a reaction is not yet designed.
+With strands, a reaction is carried out at once, before another strand continues. A reaction may start waiting work with `Meanwhile`.
 
 ### 12.7 The rules that keep it strict
 
-**1. Work changes hands only at a wait.** Between one `Wait` and the next, a strand's sentences are carried out without interruption. No strand ever sees a change half made, and a `never` or `always` rule cannot be caught in between.
+**1. Work changes hands only at a wait.** Between one wait and the next, a strand's sentences are carried out without interruption. No strand ever sees a change half made, and a `never` or `always` rule cannot be caught in between.
 
 **2. "At the same time" is a promise that order doesn't matter, and the compiler checks it.** For each strand, the compiler works out what it reads and what it changes, following the verbs it uses. Two strands conflict when one changes something the other reads or changes. A strand's changes include everything they set off: the reactions to them (section 9.5), with what those change in turn, and the kept values (section 9.5) that are worked out again because of them. A conflict is refused before the program runs.
 
@@ -2583,7 +3195,7 @@ At the same time:
 
 Saying is not a conflict. Lines are said in the order they happen, which rule 5 fixes.
 
-**3. A wait that can never end is an error.** If every strand is at a `Wait until`, and no `Wait <time>` or `Every` is pending, nothing can change. The program stops and lists what each strand was waiting for.
+**3. A wait that can never end is an error.** If every strand is at a `Wait until`, and no `Wait <time>`, `Every` or unanswered question is pending, nothing can change. The program stops and lists what each strand was waiting for.
 
 **4. Each strand has its own view.** `the <noun>` and pronouns work as they do elsewhere. A variable made inside a strand belongs to it.
 
@@ -2591,7 +3203,7 @@ Saying is not a conflict. Lines are said in the order they happen, which rule 5 
 
 ### 12.8 New words and grammar
 
-No word would become reserved (section 3: the list is frozen). `Wait`, `Wait until`, `Every ... until` and `At the same time` are recognised at the start of a sentence, `at the same time` at the end of a `For each` heading, `time` only in brackets as a type, and the unit words only straight after a number written out.
+No word becomes reserved (section 3: the list is frozen). `Wait`, `Wait until`, `Every ... until`, `Meanwhile`, `Whichever finishes first` and `At the same time` are recognised at the start of a sentence, `at the same time` at the end of a `For each` heading, `time` only in brackets as a type, and the unit words only straight after a number written out.
 
 ```text
 type         = ... | "time"
@@ -2602,22 +3214,20 @@ action       = ... | wait
 wait         = "Wait" expression "." | "Wait until" condition "."
 
 block-opener = ...
-             | "At the same time" ":"
+             | "At the same time" ":" | "Meanwhile" ":" | "Whichever finishes first" ":"
+             | "Try" [ "within" expression ] [ "while" condition ] ":"
              | "For each" { ADJECTIVE } KIND [ "of" value ] [ filter ] "at the same time" ":"
              | "Every" expression "until" condition ":"
 ```
 
-### 12.9 How it would run
+### 12.9 How it runs
 
 - All strands run on one thread, taking turns at each `Wait` (in Python, `asyncio`).
-- Tests and the tour would use a simulated clock, so `Wait 2 seconds` takes no real time and the order of events stays the same.
-- Operating-system threads are not part of the design. Rules 1 and 2 are what would let strands run truly in parallel later, without changing the meaning of any program.
+- Tests and replays use a simulated clock, so `Wait 2 seconds` takes no real time. Recordings number requests and keep the time of each answer or timeout, so a replay follows the same order and an abandoned answer cannot answer a later request. Older recordings without numbers or times are answered in order without time passing.
+- Operating-system threads are not part of the design.
 
 ### 12.10 Left for later
 
-- **Detached work**: starting something and carrying on ("Meanwhile, ..."). It is natural English, but it raises the question of what happens to work still running at the end.
-- **Time limits**: "For at most 10 seconds: ...".
-- **Racing**: "Whichever finishes first: ...".
 - **Stopping** another strand.
 - **Calendar time**: times of day and "every Monday". Dates and the present moment are in section 13.15.
 - **Reactions to a plain condition**, not only to a thing becoming an adjective.
@@ -2653,8 +3263,8 @@ This section gives a syntax to every gap that used to be listed here. Many of it
 | Irregular plurals, multi-word verbs, kinds that extend kinds | 13.17 |
 | Time and concurrency | 12, with 13.18 |
 | Copying the properties of a named kind | Proposed in section 13.20 |
-| Starting values for a kind's properties | Proposed in section 13.21 |
-| Fact tables with two typed key parts | Proposed in section 13.22 |
+| Starting values for a kind's properties | Built: section 4.2 |
+| Fact tables with keys of more than one part | Built: section 4.7 |
 
 ### 13.1 Nothing, and properties that may be absent
 
@@ -2914,7 +3524,7 @@ For each person:
     Say "{the person} carries {the person's purse}."     #> Gawain carries $300.
 ```
 
-**A verb may be more than one word.** Its name is every word after `To` up to the first `a`, `an`, preposition or colon. A verb is used by writing all of its words.
+**A verb may be more than one word.** **Built.** See section 9.1. Its name is every word after `To` up to the first `a`, `an`, preposition or colon, and it may go on with `the` and plain words. A verb is used by writing all of its words.
 
 ```text
 To pick up a treasure for a dragon:
@@ -2969,17 +3579,10 @@ group        = ... | group "in order of" PROPERTY | group "in reverse order of" 
 
 `list-form`, `number-form` and `clock-form` are the forms in the tables of sections 13.7, 13.10, 13.12 and 13.15 that are not built yet.
 
-Sections 13.20 to 13.22 add these proposed forms. Their words are recognised in context.
+Section 13.20 adds this proposed form. Its words are recognised in context.
 
 ```text
 action       = ... | "Copy the" KIND "properties from" value "to" value "."
-definition   = ... | article KIND "starts with" initial { sep initial } "." | keyed-table
-initial      = PROPERTY "set to" literal
-keyed-table  = "The" NAME "give" NAME { sep NAME } "for each" key-part "and" key-part ":"
-               (indented rows: "For" NAME literal "and" NAME literal "," field-value { sep field-value } ".")
-key-part     = NAME "(" type ")"
-field-value  = "the" NAME "is" literal
-value        = ... | "the" TABLE "for" NAME value "and" NAME value
 ```
 
 ### 13.20 Copying the properties of a named kind
@@ -3000,38 +3603,11 @@ The first version covers stored scalar values such as the member's species, heal
 
 ### 13.21 Starting values for a kind's properties
 
-**Proposed.** A kind can give a stored property a starting value once, before any things of that kind are made. A `whose` clause can override it for one thing.
+**Built.** See "Starting values" in section 4.2. The English wording replaced `set to`: `A teammate starts with a species of "" and a health of 0.` A property's starting value is given once, in the file that describes the kind, before the first thing of the kind is made.
 
-```text
-A teammate has a species (text) and a health (number).
-A teammate starts with species set to "" and health set to 0.
+### 13.22 Fact tables with keys of more than one part
 
-There is a teammate called First.
-There is a teammate called Second whose species is "Squirtle" and whose health is 7.
-Say First's health.       #> 0
-Say Second's health.      #> 7
-```
-
-Each starting value must be a literal of the property's declared type. Giving the same property two starting values is a compile-time error. Both named things (section 4.2) and things made while the program runs (section 7.5) use these values at creation. Each thing can then change independently. A required property without a starting value still needs a value when the thing is made.
-
-### 13.22 Fact tables with two typed key parts
-
-**Proposed.** A place and a slot together identify a wild encounter. Naming and typing both parts lets the compiler check the lookup.
-
-```text
-The wild encounters give species and level for each place (text) and slot (number):
-  For place "Route 1" and slot 3, the species is "Rattata" and the level is 3.
-  For place "Route 2" and slot 3, the species is "Pidgey" and the level is 4.
-
-Let the meeting be the wild encounters for place "Route 1" and slot 3.
-Say the meeting's species or else "none".       #> Rattata
-Let the missing be the wild encounters for place "Route 1" and slot 11.
-Say the missing's species or else "none".       #> none
-```
-
-Each row and lookup supplies both named key parts exactly once. The pair must match exactly, including capitalisation in text. An absent pair gives `nothing`, even when a lower-numbered slot exists. Section 4.7 describes the separate threshold form for finding the nearest qualifying row.
-
-A duplicate pair is a compile-time error that points to both rows. Passing `slot "3"` would point to `"3"` and say that `slot` needs a number. The value columns follow the existing fact-table rules in section 4.7.
+**Built**, in another form. See "Keys of more than one part" in section 4.7. The heading names what a table gives and what it is looked up by, and its keys are written with linking words, as a verb's roles are: `The wild encounters give a species (text) and a level (number) for a place (text) at a slot (number):`, with rows such as `"Route 1" at 3 gives "Rattata" and 3.` and lookups such as `the wild encounters for "Route 1" at 3`.
 
 ## 14. Not defined yet
 
@@ -3041,13 +3617,12 @@ Sections 12 and 13 settle most of what used to be listed here. These remain open
 - Chapters and books (section 9.6) reach only the chapters beside a file, and the books beside it or beside the program: there is no shelf of books shared by programs.
 - Chance: a number or a thing picked at random.
 - Rules that span several things, rules about worked-out properties or adjectives, and rules that read a variable that can change. Today a rule may read only values written out, variables made with `always`, and its own thing's stored properties (section 4.5), because it is checked only when that thing's stored properties change; a rule that read anything else could be broken without anyone noticing. Checking such rules would mean finding, after every change, every rule whose answer that change could alter.
-- Fact-table keys beyond the existing text and threshold forms (section 4.7) and the proposed two-part keys (section 13.22). Value columns beyond number, money, percent and text literals also remain open.
+- Fact-table keys beyond text, threshold and several-part keys (section 4.7), and a table with both a threshold and a second key. Value columns beyond number, money, percent, text and choice literals also remain open.
 - Asking a model (section 7.8) for a thing of a kind, for a list of things or of choices, or for several values in one reply; a limit on how long a model may take; and handing a model a group of things, or a thing's adjectives and worked-out properties, other than by filling them into the question.
 
 **Values**
 - Times of day, time zones, and calendar arithmetic such as "a month from now" or "every Monday".
 - Measures built from other measures, such as speed, and conversion between measures, such as exchange rates.
-- Searching and replacing inside text.
 - Bit operations on whole numbers: and, or, exclusive-or and shifts. They can be built today from halving and `is divisible by`, as `examples/sha256.english` does, but there are no words for them.
 - The code of a character, and the character for a code. `examples/sha256.english` looks each character up in a text holding the whole keyboard.
 - Choosing how many decimal places a value is said with, beyond rounding it first.

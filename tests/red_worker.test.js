@@ -8,25 +8,28 @@ const root = path.resolve(__dirname, '..');
 const source = name => fs.readFileSync(path.join(root, 'docs', name), 'utf8');
 const settle = () => new Promise(resolve => setTimeout(resolve, 5));
 
-function worker({ chapters = { 'main.english': 'Say "hi".', 'field.english': 'A field.' }, replayFails = false, fetchFails, runtime, runtimePatience } = {}) {
-  const messages = [], requests = [], replays = [], timeouts = [];
+function worker({ chapters = { 'main.english': 'Say "hi".', 'field.english': 'A field.' }, panel = 'Use the main chapter.', replayFails = false, fetchFails, runtime, runtimePatience } = {}) {
+  const messages = [], requests = [], replays = [], timeouts = [], stages = [], plays = [];
+  let answered = '';
   const python = {
     FS: { mkdirTree() {}, writeFile() {} },
     unpackArchive() {},
     runPython() {},
     globals: { get: name => functions[name] || (() => {}) },
   };
-  const start = async () => context.redReady();
+  const start = async (stage, version) => { stages.push([stage, version]); context.redReady(); };
   start.destroy = () => {};
   const functions = {
     start,
     replay: history => { if (replayFails) throw Error('The program stopped.'); replays.push(JSON.parse(history)); },
+    answer: () => answered,
+    play: (saving, watching) => plays.push([saving, watching]),
   };
   const fetch = async (url, options) => {
     requests.push({ url: String(url), options });
     if (fetchFails) throw fetchFails;
     const name = new URL(url).pathname.split('/').pop();
-    return { ok: true, status: 200, json: async () => Object.keys(chapters), text: async () => chapters[name] ?? '', arrayBuffer: async () => new ArrayBuffer(0) };
+    return { ok: true, status: 200, json: async () => Object.keys(chapters), text: async () => name === 'panel.english' ? panel : chapters[name] ?? '', arrayBuffer: async () => new ArrayBuffer(0) };
   };
   const AbortSignal = Object.assign(function AbortSignal() {}, { timeout: milliseconds => { timeouts.push(milliseconds); return { milliseconds }; } });
   const context = {
@@ -48,10 +51,11 @@ function worker({ chapters = { 'main.english': 'Say "hi".', 'field.english': 'A 
     while (!messages.some(message => ['ready', 'changed', 'error', 'restore-failed'].includes(message.type)) && Date.now() < deadline) await settle();
   };
   return {
-    messages, requests, replays, timeouts,
+    messages, requests, replays, timeouts, stages, plays,
     async start(history = [], content) { context.onmessage({ data: { type: 'start', history, content, offersChoice: true } }); await finished(); },
     async startFromOldPage(history) { context.onmessage({ data: { type: 'start', history } }); await finished(); },
     send: data => context.onmessage({ data }),
+    press(stage) { answered = stage; context.onmessage({ data: { type: 'page', event: '{"event": "pressed", "id": 9}' } }); },
     last: () => messages.at(-1),
   };
 }
@@ -59,7 +63,7 @@ function worker({ chapters = { 'main.english': 'Say "hi".', 'field.english': 'A 
 test('every chapter, manifest, bridge and compiler download is revalidated and has a deadline', async () => {
   const game = worker();
   await game.start();
-  assert.deepEqual(game.requests.map(request => request.url.split('/').pop()).sort(), ['bridge.py', 'chapters.json', 'englishscript.zip', 'field.english', 'main.english']);
+  assert.deepEqual(game.requests.map(request => request.url.split('/').pop()).sort(), ['bridge.py', 'chapters.json', 'companion_model.english', 'englishscript.zip', 'field.english', 'main.english', 'panel.english', 'reader.english']);
   for (const request of game.requests) {
     assert.equal(request.options.cache, 'no-cache', request.url);
     assert.ok(request.options.signal, request.url);
@@ -83,6 +87,26 @@ test('ready reports a fingerprint that follows the chapter text', async () => {
   assert.notEqual(fingerprint(first), fingerprint(changed));
 });
 
+test('the fingerprint leaves out the page around the game, so rewording it keeps saves', async () => {
+  const first = worker(), reworded = worker({ panel: 'There is a note called Display whose wording is "ON".' });
+  for (const game of [first, reworded]) await game.start();
+  const fingerprint = game => game.messages.find(message => message.type === 'ready').content;
+  assert.equal(fingerprint(first), fingerprint(reworded));
+});
+
+test('the page learns how the game began and when play starts', async () => {
+  const fresh = worker();
+  await fresh.start();
+  assert.deepEqual(fresh.stages, [['connecting', 'same']]);
+  fresh.send({ type: 'playing', saving: false, watching: true });
+  assert.deepEqual(fresh.plays, [[false, true]]);
+  const probe = worker();
+  await probe.start();
+  const resumed = worker();
+  await resumed.start(['a'], probe.last().content);
+  assert.deepEqual(resumed.stages, [['restoring', 'same']]);
+});
+
 test('a save with the current fingerprint is replayed at once', async () => {
   const probe = worker();
   await probe.start();
@@ -97,15 +121,27 @@ for (const [name, content] of [['changed', '0000000000000000'], ['older', undefi
   test(`a ${name} save waits for the player before it is replayed`, async () => {
     const game = worker();
     await game.start(['a', 'b'], content);
+    assert.deepEqual(game.stages, [['choosing', name]]);
     assert.equal(game.last().type, 'changed');
+    game.press('');
     assert.deepEqual(game.replays, []);
-    game.send({ type: 'restore', history: ['a', 'b'] });
+    assert.equal(game.last().type, 'changed');
+    game.press('restoring');
+    assert.deepEqual(game.messages.slice(-2), [{ type: 'chosen', fresh: false }, { type: 'ready', content: game.last().content }]);
     assert.deepEqual(game.replays, [['a', 'b']]);
-    assert.equal(game.last().type, 'ready');
-    game.send({ type: 'restore', history: ['a'] });
+    game.press('restoring');
     assert.equal(game.replays.length, 1);
   });
 }
+
+test('a changed save can be put aside for a fresh start', async () => {
+  const game = worker();
+  await game.start(['a', 'b'], '0000000000000000');
+  game.press('connecting');
+  assert.deepEqual(game.messages.at(-2), { type: 'chosen', fresh: true });
+  assert.equal(game.last().type, 'ready');
+  assert.deepEqual(game.replays, []);
+});
 
 test('a save that cannot be replayed is reported as a restore failure', async () => {
   const probe = worker();

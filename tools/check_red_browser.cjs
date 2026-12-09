@@ -239,7 +239,7 @@ async function main() {
       }
     }
     let state = await ev(
-      '({state:window.testState,badge:document.querySelector("#badge").textContent,objective:document.querySelector("#objective").textContent,canvas:[document.querySelector("#screen").width,document.querySelector("#screen").height],status:document.querySelector("#display-status").textContent})',
+      '({state:window.testState,badge:document.querySelector("#badge").textContent,objective:document.querySelector("#objective").textContent,canvas:[document.querySelector("#screen canvas").width,document.querySelector("#screen canvas").height],status:document.querySelector("#display-status").textContent})',
     );
     console.log("FINAL", JSON.stringify(state));
     if (

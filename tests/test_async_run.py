@@ -26,24 +26,26 @@ class AsyncRunTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(events, ['input'])
         self.assertEqual(outputs, ['before', '42'])
 
-    async def test_nested_request_is_refused(self):
-        program = compile_source('Try:\n  Ask the model "Q" and let the n (number) be the reply.\n'
+    async def test_nested_request_waits(self):
+        program = compile_source('Try:\n  Ask the model "Q" and let the n (number) be the reply.\n  Say the n.\n'
                                  'If that fails:\n  Say "caught".\n')
         async def model(*args):
             return '1'
-        with self.assertRaisesRegex(EnglishError, 'Only a top-level model question'):
-            await program.run_async(model=model)
+        output = []
+        await program.run_async(out=output.append, model=model)
+        self.assertEqual(output, ['1'])
 
-    async def test_model_worked_out_value_is_refused_before_calling_async_listener(self):
+    async def test_model_worked_out_value_waits_for_async_listener(self):
         calls = []
         async def model(*args):
             calls.append(args)
             return '3'
         source = ('To work out the count (number), ask the model "How many?".\n'
                   'Say the count.\n')
-        with self.assertRaisesRegex(EnglishError, 'Only a top-level model question'):
-            await compile_source(source).run_async(model=model)
-        self.assertEqual(calls, [])
+        output = []
+        await compile_source(source).run_async(out=output.append, model=model)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(output, ['3'])
         output = []
         compile_source(source).run(out=output.append, model=lambda *args: '3')
         self.assertEqual(output, ['3'])

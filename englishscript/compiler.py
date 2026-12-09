@@ -25,8 +25,11 @@ not, and always end the program.
 """
 from __future__ import annotations
 
+import asyncio
 import difflib
 import importlib
+import inspect
+import itertools
 import math
 import os
 import pkgutil
@@ -41,11 +44,13 @@ from fractions import Fraction
 from . import libraries
 from .imports import import_parts
 from .lexer import (
-    PROBLEM_KINDS, PROBLEM_NAMES, QUESTION_WORDS, RULES, EnglishError, Token, chapter_of, read_source, swap, tokenize,
+    PROBLEM_KINDS, PROBLEM_NAMES, PROBLEMS_SET_ASIDE, QUESTION_WORDS, RULES, EnglishError, Token, chapter_of, read_source, swap, tokenize,
 )
 from .runtime import (
-    RECURSION_LIMIT, Env, Example, Reaction, Thing, World, _EndProgram, _Signal, alive, chance_of, expected, fmt,
-    no_digit_limit, power, read_file, read_image, read_model_reply, read_number, read_reply, remainder, rounded, said, shortened,
+    RECURSION_LIMIT, Env, Example, HeldChanges, Limit, Pause, Race, Reaction, Strands, Thing, World, _EndProgram,
+    _NeedAnswer,
+    _Signal, alive, chance_of, expected,
+    fmt, found_in, is_capital, is_small, pattern_match, pattern_matches, pattern_replaced, no_digit_limit, power, read_file, read_image, read_match, read_model_reply, read_number, read_reply, remainder, rounded, said, shortened,
     split_lines, square_root, thing_state, verdict_of, write_file,
 )
 
@@ -70,12 +75,17 @@ KEYWORDS = PREPOSITIONS | set(BUILTIN_VERBS) | set(BASE_TYPES) | set(POSSESSIVES
     "try", "fail", "reply", "problem", "list", "items", "use", "whenever", "becomes",
 }
 YES_NO = "yes or no"
+SHARED = "\0choice"
 LIST = "list of "
 # What may follow "list of": the plural of a plain type.
 LIST_PLURALS = {"numbers": "number", "money": "money", "text": "text", "percentages": "percent"}
 ASKABLE = ("text", "number", "money", "percent", YES_NO)
+TOGETHER = ("at", "the", "same", "time")
+TIME_UNITS = {"second": 1, "seconds": 1, "minute": 60, "minutes": 60, "hour": 3600, "hours": 3600}
 PROBLEM = "\0problem"  # the hidden variable that holds "the problem"
 PROBLEM_ERROR = "\0problem error"  # ... and the EnglishError itself, for its kind and for "Fail again."
+CHANCE = "\0chance"
+MATCHER = "\0matcher"
 # Words that start a sentence in other programming languages or in loose
 # English, and what EnglishScript says instead (see Compiler.start_advice).
 BORROWED = {
@@ -146,6 +156,17 @@ LOOP_LIMIT = 1_000_000
 CALL_LIMIT = 200
 WHENEVER_LINE = re.compile(r"^[ ]*whenever\b", re.I | re.M)  # a "Whenever" in a library's SOURCE
 NONE = frozenset()
+CASE_TYPES = ("text", "number", "money", "percent")  # what a case may test, besides a set of choices
+PATTERN_COUNT = 10_000  # the most a counted piece of a pattern may count
+TEXT_OF = ("length", "words", "lines", "letters")  # "the words of <text>", and the rest
+PATTERN_WAYS = 100  # the most ways a search may follow at once: about 2 seconds for 100,000 characters
+# The pieces of one character inside "looks like": the words, and the test of one character.
+CHARACTERS = {
+    "capital letter": is_capital, "small letter": is_small, "line break": "\n".__eq__,
+    "quote mark": frozenset('"“”').__contains__, "letter": str.isalpha,
+    "digit": frozenset("0123456789").__contains__, "space": frozenset(" \t").__contains__,
+    "character": lambda char: True,
+}
 
 
 def article(word):
@@ -205,6 +226,20 @@ def block_span(lines):
     while getattr(last, "children", None):
         last = last.children[-1]
     return (lines[0].number, last.number)
+
+
+def text_ways(text):
+    """The most places inside a quoted text that a search can be at once: one for each start of the
+    text that is also the end of what has been read, as in "aaa", where every start is."""
+    border, depth = [0] * len(text), [0] * len(text)
+    for k in range(1, len(text)):
+        b = border[k - 1]
+        while b and text[k] != text[b]:
+            b = border[b - 1]
+        border[k] = b + 1 if text[k] == text[b] else b
+    for k in range(1, len(text)):
+        depth[k] = 1 + depth[border[k - 1]]
+    return 1 + max(depth, default=0)
 
 
 def full_stop(sentence):
@@ -351,7 +386,124 @@ def listener_errors():
 
 def call_listener(fn, *args):
     with listener_errors():
-        return fn(*args)
+        reply = fn(*args)
+    if inspect.isawaitable(reply):
+        if inspect.iscoroutine(reply):
+            reply.close()
+        raise EnglishError("A question asked in a reaction or a library's verb can't wait for its answer.",
+                           stage="run", teach="strand_place",
+                           hint='Ask it in a "Meanwhile:" block, or in a sentence of the program or of a verb.')
+    return reply
+
+
+def timed_call(fn, now, *args):
+    """Call a listener, telling one that keeps times (models.Transcript) the time on the run's clock."""
+    if getattr(fn, "timed", False):
+        return fn(*args, clock=now)
+    return fn(*args)
+
+
+async def listened(fn, *args):
+    """What a listener answers, waited for: other strands go on meanwhile."""
+    with listener_errors():
+        return await Pause(("ask", lambda now: timed_call(fn, now, *args)))
+
+
+async def awaited(fn, env):
+    """fn(env), waiting first for every answer it needs (runtime._NeedAnswer)."""
+    world = env.world
+    while True:
+        world.awaiting = True
+        try:
+            return fn(env)
+        except _NeedAnswer as need:
+            fetch = need.fetch
+        finally:
+            world.awaiting = False
+        await fetch()
+
+
+async def strand_of(step, env):
+    waits = getattr(step, "waits", None)
+    if waits is None:
+        step(env)
+    else:
+        await waits(env)
+
+
+async def join(strands, works):
+    """Carry out each work as a strand, in the order given, and wait for all of them. A problem in
+    one abandons the rest, and is the problem of the whole."""
+    current = strands.current
+    children = []
+    for work in works:
+        child = strands.begin(work, alone=False)
+        child.hold, child.limits = current.hold, list(current.limits)
+        children.append(child)
+    if not children:
+        return
+    await Pause(("join", children))
+    failed = next((child for child in children if child.failure is not None), None)
+    if failed is not None:
+        for child in children:
+            strands.abandon(child)
+        raise failed.failure
+
+
+async def racer(world, race, step, env):
+    """One strand of "Whichever finishes first": if it finishes first, its held changes are applied,
+    and the others are abandoned."""
+    await strand_of(step, env)
+    strands = world.strands
+    strand = strands.current
+    hold, strand.hold, world.hold = strand.hold, None, None
+    if race.winner is not None:
+        hold.put_outside()
+        return
+    hold.commit()
+    race.winner = strand
+    for other in race.strands:
+        if other is not strand:
+            strands.abandon(other)
+
+
+async def round_of(body, env, loop):
+    """One round of a loop that may wait: False once the loop is to stop."""
+    try:
+        await carry_out(body, env)
+    except _SkipRound as signal:
+        if signal.loop != loop:
+            raise
+    except _StopLoop as signal:
+        if signal.loop != loop:
+            raise
+        return False
+    return True
+
+
+async def carry_out(steps, env):
+    for step in steps:
+        waits = getattr(step, "waits", None)
+        if waits is None:
+            step(env)
+        else:
+            await waits(env)
+
+
+def may_wait(steps):
+    return any(getattr(step, "waits", None) is not None for step in steps)
+
+
+def asking(fn):
+    """The waiting form of a sentence that may ask: carried out again once each answer has come."""
+    fn.waits = lambda env: awaited(fn, env)
+    return fn
+
+
+def cannot_wait(env):
+    raise EnglishError("This can't wait here: a reaction and a library's verb are carried out at once.",
+                       stage="run", teach="strand_place",
+                       hint='To start work that waits, put it in a "Meanwhile:" block.')
 
 
 def no_model():
@@ -367,9 +519,10 @@ def bad_judgement(wanted, result):
 
 class ModelRequest:
     def __init__(self, asked, about, shape):
-        self.shape = shape
+        self.matcher = shape.get(MATCHER)
+        self.shape = {key: value for key, value in shape.items() if key != MATCHER}
         self.key = ("model", asked, about, shape["type"], tuple(shape["choices"] or ()),
-                    shape["items"], shape["optional"])
+                    shape["items"], shape["optional"]) + ((self.matcher[2],) if self.matcher else ())
         self.complaint = None
         self.attempts = 0
 
@@ -382,32 +535,77 @@ class ModelRequest:
             raise EnglishError("The model gave no reply: it refused to answer, or its answer was cut short.",
                                stage="run", recoverable=True, teach="bad_reply")
         if not isinstance(reply, str):
-            raise EnglishError(f"The model failed: it gave back {type(reply).__name__}, not text.",
+            gave = {bool: "true or false", int: "a number", float: "a number", list: "a list",
+                    dict: "a JSON object"}.get(type(reply), "something else")
+            raise EnglishError(f"The model failed: it gave back {gave}, not text.",
                                stage="run", hint=MODEL_FAULT, teach="model_fault")
-        read, value = read_model_reply(reply, self.shape)
+        if self.matcher and self.shape["type"] == "list":
+            read, value = read_model_reply(reply, self.shape)
+            if read:
+                items = [read_match(item, False, *self.matcher[:2]) for item in value]
+                wrong = next((item for item in items if not item[0]), None)
+                read, value = (False, wrong[1]) if wrong else (True, tuple(item[1] for item in items))
+        elif self.matcher:
+            read, value = read_match(reply, self.shape["optional"], *self.matcher[:2])
+        else:
+            read, value = read_model_reply(reply, self.shape)
         if read:
             return True, value
         if self.attempts == MODEL_TRIES:
             raise EnglishError(f'The model\'s reply could not be read as {expected(self.shape)}: "{shortened(reply)}"',
                                stage="run", recoverable=True, teach="bad_reply")
-        self.complaint = (f'I could not read "{shortened(value)}": the reply has to be {expected(self.shape)}, and '
-                          "nothing else.")
+        if self.matcher:
+            self.complaint = f'I could not read "{shortened(value)}". It should look like {self.shape["pattern"]}.'
+        else:
+            self.complaint = (f'I could not read "{shortened(value)}": the reply has to be {expected(self.shape)}, '
+                              "and nothing else.")
         return False, None
 
 
 def ask_model(world, asked, about, shape):
-    if getattr(world, "async_run", False):
-        raise EnglishError("Only a top-level model question can wait in an asynchronous run.",
-                           stage="run", teach="model_form")
     request = ModelRequest(asked, about, shape)
     if request.key in world.answers:
         return world.answers[request.key]
+    if world.awaiting:
+        raise _NeedAnswer(lambda: model_answer(world, request, asked, about))
     while True:
         fresh, complaint = request.arguments()
         read, value = request.read(call_listener(world.model, asked, about, fresh, complaint))
         if read:
             world.answers[request.key] = value
             return value
+
+
+async def model_answer(world, request, asked, about):
+    while True:
+        fresh, complaint = request.arguments()
+        reply = await listened(world.model, asked, about, fresh, complaint)
+        read, value = request.read(reply)
+        if read:
+            world.answers[request.key] = value
+            return
+
+
+def person_reply(world, prompt):
+    """A person's reply to `prompt`, or None once input has ended. While waiting is allowed, the
+    reply is waited for, and kept for the sentence carried out again (World.given)."""
+    if world.awaiting:
+        key = ("ask", world.strands.current)
+        if key in world.given:
+            return world.given.pop(key)
+        raise _NeedAnswer(lambda: person_answer(world, prompt, key))
+    try:
+        return world.ask(prompt)
+    except EOFError:
+        return None
+
+
+async def person_answer(world, prompt, key):
+    try:
+        reply = await Pause(("ask", lambda now: world.ask(prompt)))
+    except EOFError:
+        reply = None
+    world.given[key] = reply
 
 
 def judge_request(asked, about, cset, scale=False):
@@ -465,7 +663,10 @@ def judgement_of(result, request):
 
 def judges_answers(world, requests):
     """Put several judgements to world.judges at once: what it gave for each, in order."""
-    results = call_listener(world.judges, [fresh_request(request) for request in requests])
+    return judged(call_listener(world.judges, [fresh_request(request) for request in requests]), requests)
+
+
+def judged(results, requests):
     if not isinstance(results, (list, tuple)) or len(results) != len(requests):
         got = f"{len(results)} answers" if isinstance(results, (list, tuple)) else type(results).__name__
         raise EnglishError(f"The model failed: it was asked {len(requests)} questions at once and gave back {got}.",
@@ -499,8 +700,12 @@ def judgement_group(steps):
                 failed = error
                 break
         keys = [judge_key(request) for request in requests]
-        asking = [k for k, key in enumerate(keys) if key not in world.answers and key not in keys[:k]]
+        asking = [k for k, key in enumerate(keys) if key not in world.answers and key not in keys[:k]
+                  and key not in world.given]
         given = {}
+        if asking and world.awaiting:
+            raise _NeedAnswer(lambda: group_answers(world, [requests[k] for k in asking], [keys[k] for k in asking],
+                                                    [steps[k].line for k in asking]))
         if asking:
             try:
                 given = dict(zip(asking, judges_answers(world, [requests[k] for k in asking])))
@@ -512,6 +717,8 @@ def judgement_group(steps):
             one = steps[k]
             if k and world.trace is not None:
                 world.traced(one.line)
+            if key not in world.answers and key in world.given:
+                raise world.given.pop(key)
             if key not in world.answers:
                 try:
                     world.answers[key] = judgement_of(given[k], requests[k])
@@ -525,7 +732,21 @@ def judgement_group(steps):
             raise failed
     step.line, step.answers, step.leaves, step.judging = first.line, False, False, None
     step.group = steps  # for tests and tools: the sentences put together
+    if may_wait(steps):
+        asking(step)
     return step
+
+
+async def group_answers(world, requests, keys, lines):
+    """The judgements of a group, put to world.judges at once and waited for. A judgement that
+    can't be used is kept as its problem, raised when its own sentence is carried out again."""
+    results = judged(await listened(world.judges, [fresh_request(request) for request in requests]), requests)
+    for result, request, key, line in zip(results, requests, keys, lines):
+        try:
+            world.answers[key] = judgement_of(result, request)
+        except EnglishError as error:
+            error.line = line
+            world.given[key] = error
 
 
 def ask_judge(world, asked, about, cset, scale=False):
@@ -536,6 +757,8 @@ def ask_judge(world, asked, about, cset, scale=False):
     key = judge_key(request)
     if key in world.answers:
         return world.answers[key]
+    if world.awaiting:
+        raise _NeedAnswer(lambda: judge_answer(world, request, key, scale))
     if world.judge is not None and not (scale and world.judges is not None):
         fresh = fresh_request(request)
         result = call_listener(world.judge, fresh["question"], fresh["state"], fresh["choices"], fresh["meanings"])
@@ -545,7 +768,16 @@ def ask_judge(world, asked, about, cset, scale=False):
     return found
 
 
-def from_library(value, type_):
+async def judge_answer(world, request, key, scale):
+    if world.judge is not None and not (scale and world.judges is not None):
+        fresh = fresh_request(request)
+        result = await listened(world.judge, fresh["question"], fresh["state"], fresh["choices"], fresh["meanings"])
+    else:
+        result = judged(await listened(world.judges, [fresh_request(request)]), [request])[0]
+    world.answers[key] = judgement_of(result, request)
+
+
+def from_library(value, type_, choice_sets=None):
     """A value a library gave back, as the language holds it, or _MISMATCH."""
     if value is None:
         return None if is_opt(type_) else _MISMATCH
@@ -553,8 +785,13 @@ def from_library(value, type_):
     if is_list(type_):
         if not isinstance(value, (tuple, list)):
             return _MISMATCH
-        items = tuple(from_library(item, item_type(type_)) for item in value)
+        items = tuple(from_library(item, item_type(type_), choice_sets) for item in value)
         return _MISMATCH if any(item is _MISMATCH for item in items) else items
+    if choice_sets and type_ in choice_sets:
+        choices = choice_sets[type_]
+        if isinstance(value, str) and value.lower() in choices.choices:
+            return choices.displays[choices.choices.index(value.lower())]
+        return _MISMATCH
     if type_ == "text":
         return value if isinstance(value, str) else _MISMATCH
     if type_ == YES_NO:
@@ -672,6 +909,11 @@ class View(Mapping):
                 return
         values.append(value)
 
+    def add(self, key, value):
+        if key not in self.all and self.added is not None:
+            self.added(key, self)
+        self.all.setdefault(key, []).append(value)
+
     def anywhere(self, key):
         """Every file's meaning of `key`, in the order made."""
         return list(self.all.get(key, ()))
@@ -754,6 +996,10 @@ class Kind:
     plural_used: bool = False  # has a sentence used its plural? (then it can't be stated another way)
     unit: object = None  # the file that described it
     word: str = None  # the word it is written with: `name` is its key, which differs for a private kind
+    starts: dict = field(default_factory=dict)
+    started: object = None
+    made: object = None
+    made_by: object = None
 
     def __post_init__(self):
         if self.word is None:
@@ -780,6 +1026,7 @@ class Adj:
     unit: object = None
     line: object = None  # where it was defined
     mark: str = None  # a stored adjective: what Thing.marks holds for it (its name, unless it is private)
+    roles: list = None
 
     def __post_init__(self):
         if self.mark is None:
@@ -857,12 +1104,109 @@ class Workout:
 
 
 @dataclass
+class Pattern:
+    name: str
+    plural: str
+    program: list  # the steps that match it (Compiler.pattern_program)
+    pieces: object  # the pieces, for another pattern that uses this one
+    kind: str  # the key of the kind of its matches, whose properties are its named parts
+    parts: list  # [(name, type)]
+    unit: object = None
+    looks: str = ""  # its pieces as written, without the names of its parts
+    ways: int = 1  # the most characters a search may have to follow at once (Compiler.pattern_ways)
+
+
+@dataclass
+class ProblemKind:
+    name: str
+    article: str
+    unit: object
+    slot: str
+
+    @property
+    def said(self):
+        return f"{self.article} {self.name}"
+
+
+class Case:
+    """One case of "Depending on" or "Choose the answer by": its options, each a value for each
+    subject; the (subject, pattern) whose match it names, if any; and its "when", if it has one."""
+
+    def __init__(self, options, found, line):
+        self.options, self.found, self.line = options, found, line
+        self.condition, self.known, self.run = None, NONE, None
+        self.tests = [[self.test(value) for value in option] for option, _ in options]
+
+    @staticmethod
+    def test(value):
+        kind = value[0]
+        if kind == "anything":
+            return lambda v: True
+        if kind == "is":
+            return lambda v, x=value[1]: v == x
+        if kind == "range":
+            return lambda v, low=value[1], high=value[2]: low <= v <= high
+        if kind == "pattern":
+            return lambda v, program=value[2]: pattern_match(program, v, 0, True, True) is not None
+        op, n = value[1], value[2]
+        return {"<": lambda v: v < n, "<=": lambda v: v <= n, ">": lambda v: v > n, ">=": lambda v: v >= n}[op]
+
+    def holds(self, values, env):
+        """The variables of the case's block if it takes these values, or None."""
+        for tests in self.tests:
+            if len(tests) == 1:
+                taken = tests[0](values[0])
+            elif len(tests) == 2:
+                taken = tests[0](values[0]) and tests[1](values[1])
+            else:
+                taken = all(test(v) for test, v in zip(tests, values))
+            if taken:
+                if self.found is None and self.condition is None:
+                    return env
+                inner = Env(env)
+                if self.found is not None:
+                    k, pattern = self.found
+                    text = values[k]
+                    inner.vars[pattern.name] = found_in(text, pattern_match(pattern.program, text, 0, True, True),
+                                                        pattern.parts)
+                if self.condition is None or self.condition(inner):
+                    return inner
+        return None
+
+    @property
+    def plain(self):
+        """Is it taken by one value of one subject, or by one of several values, and nothing more?"""
+        return self.found is None and self.condition is None and all(
+            len(option) == 1 and option[0][0] == "is" for option, _ in self.options)
+
+
+def case_finder(cases):
+    """fn(values, env) -> (the first case that takes the values, the variables of its block),
+    or (None, env). Cases that each name plain values of one subject are found by their value."""
+    if cases and all(case.plain for case in cases):
+        table = {}
+        for case in cases:
+            for option, _ in case.options:
+                table.setdefault(option[0][1], case)
+        return lambda values, env: (table.get(values[0]), env)
+
+    def find(values, env):
+        for case in cases:
+            inner = case.holds(values, env)
+            if inner is not None:
+                return case, inner
+        return None, env
+    return find
+
+
+@dataclass
 class FactTable:
     name: str
     kind: str
     rows: dict
     unit: object
     threshold: bool = False
+    keys: list = None
 
 
 @dataclass(frozen=True)
@@ -933,6 +1277,65 @@ class Scope:
         return seen
 
 
+class Effects:
+    """What sentences read and change, for section 12.7, rule 2. A key is ("var", binding),
+    ("field", kind, property, owner), ("mark", kind, adjective, owner), ("things", kind) or
+    ("library", name); "*" stands for any property or adjective, and the owner is a named
+    thing's key, "own" for the thing of a strand of "For each ... at the same time", or None
+    for a thing that could be any."""
+
+    def __init__(self, boundary=None):
+        self.boundary = boundary  # the scope whose variables, and those inside it, belong to the sentences
+        self.reads = []  # [(key, line)]
+        self.changes = []  # [(key, "add" or "set", line)]
+
+    def merge(self, other, line, tags=None):
+        def retag(key):
+            if tags is not None and key[0] in ("field", "mark") and isinstance(key[3], tuple) and key[3][0] == "role":
+                return (key[0], key[1], key[2], tags.get(key[3][1]))
+            return key
+        self.reads += [(retag(key), line) for key, _ in other.reads]
+        self.changes += [(retag(key), how, line) for key, how, _ in other.changes]
+
+    def split(self, lines):
+        """These effects divided among the sentences that start at `lines`, by where each was noted."""
+        parts = [Effects() for _ in lines]
+        numbers = [line.number for line in lines]
+
+        def part(line):
+            k = 0
+            while k + 1 < len(numbers) and numbers[k + 1] <= line.number:
+                k += 1
+            return parts[k]
+        for key, line in self.reads:
+            part(line).reads.append((key, line))
+        for key, how, line in self.changes:
+            part(line).changes.append((key, how, line))
+        return parts
+
+
+def same_place(a, b, own_differs):
+    """Could keys a and b be the same variable, property, adjective, group or library?"""
+    if a[0] != b[0]:
+        return a[0] in ("field", "mark") and b[0] in ("field", "mark") and "*" in (a[2], b[2]) \
+            and a[1] == b[1] and same_owner(a[3], b[3], own_differs)
+    if a[0] == "var":
+        return a[1] is b[1]
+    if a[0] in ("things", "library"):
+        return a[1] == b[1]
+    return a[1] == b[1] and (a[2] == b[2] or "*" in (a[2], b[2])) and same_owner(a[3], b[3], own_differs)
+
+
+def same_owner(a, b, own_differs):
+    if a is None or b is None:
+        return True
+    if (isinstance(a, tuple) and a[0] == "role") or (isinstance(b, tuple) and b[0] == "role"):
+        return True
+    if a == "own" and b == "own":
+        return not own_differs
+    return a == b
+
+
 class Expr:
     """A compiled value or condition.
 
@@ -943,7 +1346,7 @@ class Expr:
     """
 
     __slots__ = ("type", "fn", "text", "span", "target", "literal", "subject",
-                 "key", "declared", "check", "nt", "nf", "equal")
+                 "key", "declared", "check", "nt", "nf", "equal", "choices", "bound", "matched")
 
     def __init__(self, type_, fn, literal=False):
         self.type = type_
@@ -959,6 +1362,9 @@ class Expr:
         self.nt = NONE
         self.nf = NONE
         self.equal = None  # for "<left> is <right>": (left, right), so a group may use an index
+        self.choices = None
+        self.bound = None
+        self.matched = None
 
 
 class Sentence:
@@ -1074,6 +1480,14 @@ class Compiler:
         self.choice_words = View(lambda key, entry: self.can_see(entry.unit, key), index)
         self.workouts = View(lambda key, w: self.can_see(w.unit, key), index)
         self.fact_tables = View(lambda key, t: self.can_see(t.unit, key), index)
+        self.patterns = View(lambda key, entry: self.can_see(entry[0].unit, entry[0].name), index,
+                             lambda key, entry: (entry[0].unit, entry[0].name))  # -> (Pattern, plural)
+        self.match_kinds = {}  # the kinds of what patterns match -> their Pattern
+        self.problem_kinds = View(lambda key, kind: self.can_see(kind.unit, key))
+        self.keep_match = None  # (sentence, place) of a value that keeps a pattern's match as it is (as_text)
+        self.failing = None
+        self.filtering = 0
+        self.filter_roles = []
         self.member_names = NameSet({"name"}, index)
         self.adjective_names = NameSet((), index)
         self.globals = Scope()
@@ -1090,6 +1504,18 @@ class Compiler:
         self.defining = False  # inside an adjective, a property, a rule or a kept value (see fresh)
         self.span = None  # (first, last) line of the block being compiled; None at the top level
         self.loops = []  # loops around the sentence: [{"id", "noun"}]
+        self.asking = False  # does the sentence being compiled ask a person or a model?
+        self.timed = False  # does the program wait, or do things at once (section 12)?
+        self.strands_started = False  # does it start strands: Meanwhile, At the same time, Whichever or Every?
+        self.trying = 0  # how many Try blocks are around the sentence
+        self.strand_scope = None  # the scope of the Meanwhile block being compiled
+        self.effects = None  # Effects: what the sentences being compiled read and change (section 12.7, rule 2)
+        self.reaction_effects = []  # (kind, Effects) of each reaction
+        self.conflict_checks = []  # the checks of rule 2, made once every reaction is known
+        self.recorders = []  # the Effects being noted, innermost last
+        self.adding = False  # is the assignment being compiled an Add or a Subtract of a number?
+        self.own_things = set()  # the slots of the things of "For each ... at the same time" loops
+        self.asks = False  # does the program ask a person or a model anywhere?
         # For the linter (englishscript/linter.py). Without it, a refused sentence is raised.
         self.lint = None  # the linter's collector, which records problems and carries on
         self.declared = []  # (what, name, line, column, width, is it used?) for "never used"
@@ -1199,7 +1625,7 @@ class Compiler:
             if name not in found or (shared(entry) and not shared(found[name])):
                 found[name] = entry
         for kind, K in self.kinds.items():
-            if kind.startswith("\0facts:"):
+            if kind.startswith("\0"):
                 continue
             put(K.word, K.unit, K.word, "kind")
             put(K.plural, K.unit, K.word, "kind")
@@ -1294,6 +1720,8 @@ class Compiler:
     def describe(self, type_):
         if type_ == "nothing":
             return "nothing"
+        if type_ == SHARED:
+            return "a choice of several sets"
         if is_opt(type_):
             return self.describe(base(type_)) + ", if any"
         if is_list(type_):
@@ -1301,6 +1729,7 @@ class Compiler:
         plain = {
             "number": "a plain number", "money": "money", "text": "text",
             "percent": "a percentage", "truth": "a yes-or-no answer", YES_NO: "a yes-or-no value",
+            "time": "a length of time",
         }
         if type_ in self.kinds and self.kind_visible(type_):
             return article(self.kinds[type_].word)  # a private kind's key also names its file
@@ -1431,6 +1860,8 @@ class Compiler:
                 return self.choice_names[tok.low].name
             if also and tok.low == also[0]:
                 return also[1]
+            if tok.low == "time":
+                return "time"
         self.hidden_word(s, tok)
         known = list(BASE_TYPES) + self.visible_kinds() + ([also[0]] if also and also[1] not in self.kinds else [])
         if tok.kind == "WORD" and tok.low in self.nouns and self.nouns[tok.low][1]:
@@ -1453,8 +1884,13 @@ class Compiler:
         elif s.at_words("list", "of"):
             s.next()
             s.next()
+            plural = self.match_words(s, [key for key in self.patterns if self.patterns[key][1]])
             tok = s.next()
-            if tok.is_word(*LIST_PLURALS):
+            if plural is not None:
+                for _ in range(plural[1] - 1):
+                    s.next()
+                type_ = LIST + self.patterns[plural[0]][0].kind
+            elif tok.is_word(*LIST_PLURALS):
                 type_ = LIST + LIST_PLURALS[tok.low]
             elif tok.kind == "WORD" and self.nouns.get(tok.low, (None, False))[1]:
                 type_ = LIST + self.nouns[tok.low][0]
@@ -1477,6 +1913,11 @@ class Compiler:
                     hint="After \"list of\" comes a plural: " + ", ".join(some_of(plurals, tok.text)) + ".",
                     teach="types",
                 )
+        elif self.pattern_ahead(s):
+            pattern, count = self.pattern_ahead(s)
+            for _ in range(count):
+                s.next()
+            type_ = pattern.kind
         else:
             type_ = self.type_name(s, s.next(), also)
         if s.eat_punct(","):
@@ -1494,6 +1935,8 @@ class Compiler:
 
     def need(self, s, expr):
         """Refuse a value that may be nothing where a value is required."""
+        if expr.type == SHARED:
+            self.which_set(s, expr)
         if expr.type == "nothing":
             s.fail_span('"Nothing" can\'t be used as a value here.', expr.span,
                         hint='To test for it, write "is nothing" or "is not nothing".', teach="maybe_nothing")
@@ -1534,6 +1977,17 @@ class Compiler:
             return fn(env)
         return ask
 
+    @staticmethod
+    def roles_fn(kind, roles, fn):
+        names = [role.name for role in roles]
+
+        def ask(world, thing, values):
+            env = Env(world.globals)
+            env.vars[kind] = thing
+            env.vars.update(zip(names, values))
+            return fn(env)
+        return ask
+
     # Remembering what has been checked for nothing ----------------------
 
     @staticmethod
@@ -1554,7 +2008,13 @@ class Compiler:
         """A verb may change any thing and any top-level variable."""
         self.present = frozenset(
             k for k in self.present if k[0] == "var" and k[1] not in self.globals.names
+            or k[-1] == CHANCE and k[1][1] not in self.globals.names
         )
+
+    @staticmethod
+    def chance_key(key):
+        """What stands in `present` while a variable holds a chance or a likelihood straight from a judge."""
+        return ("field", key, CHANCE)
 
     def needless(self, expr):
         """Is a check for nothing to be let through, although the value is known to be
@@ -1649,6 +2109,7 @@ class Compiler:
         else:
             expr = Expr(type_, lambda env: get(env.world, owner_fn(env)))
         K = self.kinds[kind]
+        self.affects(None, ("field", kind, name if name in K.fields else "*", self.owner_tag(owner)))
         if name in K.fields:
             expr.target = ("maybe", owner) if maybe else ("field", owner, name, K)
             if owner.key is not None:
@@ -1682,7 +2143,7 @@ class Compiler:
     def expr(self, s):
         start = s.i
         left = self.sum(s)
-        while s.at_words("or", "else"):
+        while s.at_words("or", "else") and not s.peek(2).is_word("fail"):
             left_end = s.i
             s.next()
             s.next()
@@ -1694,7 +2155,30 @@ class Compiler:
                 if op is not None:
                     self.or_else_mixed(s, start, left_end, right_start, s.i, op)
             left = self.or_else(s, left, right)
+        if s.at_words("or", "else", "fail") and self.failing != (s, start):
+            s.fail('"or else fail because" ends the whole value of "Let" or "Set", and stands nowhere else.', s.peek(2),
+                   hint="Keep the value in a variable first: Let the entry be ... or else fail because \"...\".",
+                   teach="must_succeed")
         return left
+
+    def must_succeed(self, s, value):
+        if not s.at_words("or", "else", "fail"):
+            return value
+        for _ in range(3):
+            s.next()
+        s.expect_word("because", hint='For example: or else fail because "the move is missing".',
+                      teach="must_succeed")
+        if not is_opt(value.type) and not self.needless(value):
+            s.fail_span(f'{cap(value.text)} is never nothing here, so "or else fail" isn\'t needed.', value.span,
+                        hint=f"Write just: {value.text}", teach="nothing_checks")
+        vf, raise_it = value.fn, self.failure(s)
+
+        def fn(env):
+            found = vf(env)
+            if found is None:
+                raise raise_it(env)
+            return found
+        return self.stamp(s, Expr(base(value.type), fn), value.span[0])
 
     @staticmethod
     def top_op(s, a, b):
@@ -1761,6 +2245,7 @@ class Compiler:
             s.fail_span(f'{cap(left.text)} is never nothing here, so "or else" isn\'t needed.', left.span,
                         hint=f"Write just: {left.text}", teach="nothing_checks")
         want = base(left.type)
+        right = self.settled(s, right, want)
         if base(right.type) != want:
             s.fail_span(
                 f"{cap(left.text)} is {self.describe(want)}, but the stand-in {right.text} is {self.describe(right.type)}.",
@@ -1866,10 +2351,14 @@ class Compiler:
             elif s.at_word("rounded") and (s.at_words("rounded", "to", "the", "nearest")
                                            or s.at_words("rounded", "up", "to", "the", "nearest")
                                            or s.at_words("rounded", "down", "to", "the", "nearest")):
-                s.next()
-                how = s.next().low if s.at_word("up", "down") else "nearest"
+                said = s.next()
+                how = "nearest"
+                if s.at_word("up", "down"):
+                    said = s.next()
+                    how = said.low
                 for _ in range(3):
                     s.next()
+                one = s.peek()
                 step = self.primary(s)
                 self.need(s, expr)
                 self.need(s, step)
@@ -1877,8 +2366,29 @@ class Compiler:
                     s.fail_span(f"Rounding needs a number, money or a percentage, and a step of the same sort: "
                                 f"{expr.text} is {self.describe(expr.type)}, and {step.text} is "
                                 f"{self.describe(step.type)}.", (expr.span[0], step.span[1]), teach="arith")
+                if expr.type == "number" and one.kind == "NUMBER" and one.value == 1 and s.prev_end(0) == one.end \
+                        and self.linting(s.line):
+                    words = s.line.text[expr.span[1]:said.end].strip()
+                    to = s.toks[s.toks.index(said) + 1]
+                    self.lint.warn(s.line, to.col, one.end - to.col,
+                                   f'"{words}" alone rounds a number to a whole number, so "to the nearest 1" isn\'t '
+                                   "needed.", None, "rounded_whole", swap(s.line, said.end, one.end, ""))
                 vf, sf = expr.fn, step.fn
                 new = Expr(expr.type, lambda env, vf=vf, sf=sf, how=how: rounded(vf(env), sf(env), how))
+            elif s.at_word("rounded"):
+                said = s.next()
+                how = s.next().low if s.at_word("up", "down") else "nearest"
+                self.need(s, expr)
+                if expr.type in ("money", "percent"):
+                    s.fail(f"{cap(expr.text)} is {self.describe(expr.type)}, so it is rounded to a step that has to "
+                           "be said.", said, hint=f'For example: "{expr.text} {s.line.text[said.col:s.prev_end(0)]} '
+                                                  f'to the nearest {"$1" if expr.type == "money" else "1%"}".',
+                           teach="rounded_whole")
+                if expr.type != "number":
+                    s.fail_span(f"Rounding needs a number, but {expr.text} is {self.describe(expr.type)}.", expr.span,
+                                teach="arith")
+                vf = expr.fn
+                new = Expr("number", lambda env, vf=vf, how=how: rounded(vf(env), Fraction(1), how))
             elif s.at_words("raised", "to", "the", "power", "of"):
                 for _ in range(5):
                     s.next()
@@ -1890,15 +2400,139 @@ class Compiler:
                                     f"{self.describe(side.type)}.", side.span, teach="arith")
                 vf, ef = expr.fn, exponent.fn
                 new = Expr("number", lambda env, vf=vf, ef=ef: power(vf(env), ef(env)))
-            elif s.at_words("as", "a", "number"):
-                self.need_text(s, expr, "read a number from")
+            elif s.at_words("as", "a", "number") and base(expr.type) in self.choice_sets:
                 for _ in range(3):
                     s.next()
+                places = {display: Fraction(place)
+                          for place, display in enumerate(self.choice_sets[base(expr.type)].displays, 1)}
                 fn = expr.fn
-                new = Expr("number?", lambda env, fn=fn: read_number(fn(env)))
+                new = Expr(opt("number") if is_opt(expr.type) else "number",
+                           lambda env, fn=fn, places=places: places.get(fn(env)))
+            elif s.at_word("as") and s.peek(1).is_word("a", "an") and self.pattern_ahead(s, 2):
+                new = self.read_as_match(s, expr)
+            elif s.at_word("as") and self.type_after_as(s):
+                new = self.read_as(s, expr)
+            elif s.at_words("with", "each"):
+                new = self.replaced(s, expr)
             else:
                 return expr
             expr = self.stamp(s, new, expr.span[0])
+
+    def type_after_as(self, s, offset=0):
+        """'as text', 'as money', 'as yes or no', 'as a number', 'as a percent', 'as a <set of choices>':
+        (the type, how many words from "as"), or None. A pattern is read by read_as_match."""
+        nxt = s.peek(offset + 1)
+        if nxt.is_word("text", "money"):
+            return nxt.low, 2
+        if nxt.is_word("yes") and s.peek(offset + 2).is_word("or") and s.peek(offset + 3).is_word("no"):
+            return YES_NO, 4
+        if not nxt.is_word("a", "an"):
+            return None
+        word = s.peek(offset + 2)
+        if word.is_word("number", "percent"):
+            return word.low, 3
+        if word.kind == "WORD" and word.low in self.choice_names:
+            return self.choice_names[word.low].name, 3
+        return None
+
+    def read_as(self, s, expr):
+        """'<value> as <type>': a text read as a person's reply is, or nothing if it can't be; a number
+        as money and money as a number, kept; a choice as its place and a place as its choice; and
+        anything that can be said, as text."""
+        start = s.next()
+        want, count = self.type_after_as(s, -1)
+        for _ in range(count - 1):
+            s.next()
+        span = (start.col, s.prev_end(start.col))
+        written = s.line.text[span[0]:span[1]]
+        self.need(s, expr)
+        have, fn = expr.type, expr.fn
+        if want == "text":
+            if is_list(have):
+                s.fail_span(f"{cap(expr.text)} is {self.describe(have)}, and a list can't be said as text yet.",
+                            expr.span, hint='Join it first: "... joined with ", "".', teach="list")
+            if have == "text":
+                s.fail_span(f"{cap(expr.text)} is text already.", span, teach="conversion",
+                            fix=swap(s.line, expr.span[1], span[1], ""))
+            return Expr("text", lambda env: fmt(fn(env), have))
+        if have == "text":
+            if want in self.choice_sets:
+                displays = {choice: display for choice, display in
+                            zip(self.choice_sets[want].choices, self.choice_sets[want].displays)}
+                return Expr(opt(want), lambda env: displays.get(" ".join(fn(env).split()).lower()))
+            return Expr(opt(want), lambda env: read_reply(fn(env), want))
+        if {have, want} == {"number", "money"}:
+            return Expr(want, fn)
+        if have == "number" and want in self.choice_sets:
+            displays = self.choice_sets[want].displays
+
+            def chosen(env):
+                place = fn(env)
+                return displays[int(place) - 1] if place.denominator == 1 and 1 <= place <= len(displays) else None
+            return Expr(opt(want), chosen)
+        if have == want:
+            s.fail_span(f"{cap(expr.text)} is {self.describe(have)} already.", span, teach="conversion",
+                        fix=swap(s.line, expr.span[1], span[1], ""))
+        roads = ("Text can be read as a number, money, a percent, yes or no, a choice or a pattern; a number "
+                 "as money and money as a number; a choice as a number and a number as a choice; and anything "
+                 "but a list as text.")
+        if want == "percent" and have in ("number", "money"):
+            roads = "Say which is meant with arithmetic: 5 * 1% is 5%, and 0.05 * 100% is 5%."
+        elif have in self.kinds:
+            roads = f"A thing is read only as text, which gives its name: {expr.text} as text."
+        s.fail_span(f'{cap(expr.text)} is {self.describe(have)}, so it can\'t be read {written}.', span,
+                    hint=roads, teach="conversion")
+
+    def read_as_match(self, s, expr):
+        """'<text> as a <pattern>': the match, if the whole text is one, or nothing."""
+        self.need_text(s, expr, "read as a pattern")
+        s.next()
+        s.next()
+        pattern, count = self.pattern_ahead(s)
+        for _ in range(count):
+            s.next()
+        fn, program, parts = expr.fn, pattern.program, pattern.parts
+
+        def matched(env):
+            text = fn(env)
+            match = pattern_match(program, text, 0, True, True)
+            return None if match is None else found_in(text, match, parts)
+        return Expr(opt(pattern.kind), matched)
+
+    def replaced(self, s, expr):
+        """'<text> with each <pattern> replaced by <text>': inside the replacement, "the <pattern>"
+        is the match being replaced."""
+        self.need_text(s, expr, "replace inside")
+        s.next()
+        s.next()
+        pattern, program = self.pattern_used(s, "with each", article=False)
+        s.expect_word("replaced", hint='For example: "the name with each "é" replaced by "e"".', teach="pattern_use")
+        s.expect_word("by", hint='For example: "the name with each "é" replaced by "e"".', teach="pattern_use")
+        saved = self.scope
+        if pattern is not None:
+            self.scope = Scope(saved)
+            self.scope.names[pattern.name] = Binding(pattern.name, pattern.kind)
+        try:
+            value = self.primary(s)
+        finally:
+            self.scope = saved
+        self.need(s, value)
+        if value.type != "text":
+            s.fail_span(f"What replaces a match is text, but {value.text} is {self.describe(value.type)}.", value.span,
+                        hint="Bracket a longer replacement: replaced by (the filling for the placeholder).",
+                        teach="pattern_use")
+        tf, rf = expr.fn, value.fn
+        name, parts = (pattern.name, pattern.parts) if pattern is not None else (None, [])
+
+        def fn(env):
+            text = tf(env)
+
+            def replacement(match):
+                inner = Env(env)
+                inner.vars[name] = found_in(text, match, parts)
+                return rf(inner)
+            return pattern_replaced(program, text, replacement)
+        return Expr("text", fn)
 
     @staticmethod
     def case_fn(fn, upper):
@@ -1912,7 +2546,7 @@ class Compiler:
         lt, rt = left.type, right.type
         result = None
         if op in "+-":
-            if lt == rt and lt in ("number", "money", "percent"):
+            if lt == rt and lt in ("number", "money", "percent", "time"):
                 result = lt
         elif op == "*":
             if lt == rt == "number":
@@ -1921,10 +2555,12 @@ class Compiler:
                 result = "money"
             elif {lt, rt} == {"percent", "number"}:
                 result = "percent"
+            elif {lt, rt} == {"time", "number"}:
+                result = "time"
         else:
-            if lt == rt and lt in ("number", "money", "percent"):
+            if lt == rt and lt in ("number", "money", "percent", "time"):
                 result = "number"
-            elif lt in ("money", "percent") and rt == "number":
+            elif lt in ("money", "percent", "time") and rt == "number":
                 result = lt
         span = (min(left.span[0], right.span[0]), max(left.span[1], right.span[1]))
         if result is None:
@@ -1975,10 +2611,14 @@ class Compiler:
         s.expect_punct(")")
         return value
 
-    def primary(self, s, dangling_ok=False):
+    def primary(self, s, dangling_ok=False, keep=False):
         tok = s.peek()
-        start = tok.col
-        if tok.kind in ("NUMBER", "MONEY", "PERCENT"):
+        start, first = tok.col, s.i
+        if tok.kind == "NUMBER" and s.peek(1).kind == "WORD" and s.peek(1).low in TIME_UNITS:
+            s.next()
+            value = tok.value * TIME_UNITS[s.next().low]
+            expr = Expr("time", lambda env: value, literal=True)
+        elif tok.kind in ("NUMBER", "MONEY", "PERCENT"):
             s.next()
             value = tok.value
             expr = Expr(tok.kind.lower(), lambda env: value, literal=True)
@@ -2059,7 +2699,20 @@ class Compiler:
                 self.no_member(s, expr.type, 1)
             s.next()
             expr = self.member(s, expr, match, start)
-        return expr
+        if keep or (self.keep_match == (s, first) and (s.at_end() or s.at_words("or", "else", "fail"))):
+            return expr
+        return self.as_text(expr)
+
+    def as_text(self, expr):
+        """What a pattern matched, used as the text it matched: as the whole value of "Let" or the
+        list of "For each", and before "'s", it stays a match, whose parts can be reached."""
+        type_ = expr.type
+        if (item_type(type_) if is_list(type_) else base(type_)) not in self.match_kinds:
+            return expr
+        text = Expr(LIST + "text" if is_list(type_) else ("text?" if is_opt(type_) else "text"), expr.fn)
+        text.text, text.span, text.key, text.check = expr.text, expr.span, expr.key, expr.check
+        text.matched = None if is_list(type_) else base(type_)
+        return text
 
     def no_value(self, s, tok):
         """Refuse a sentence where a value belongs and there is none."""
@@ -2109,6 +2762,7 @@ class Compiler:
             self.rule_refuses(s, (start, s.prev_end(start)), f'the variable "{name}"',
                               hint=f'Make it with "always" ("Let {name} always be ..."), or write the value itself.')
         self.read_binding(b)
+        self.affects(None, ("var", b), b)
         slot = b.slot  # where the value is kept: the name, unless it is a private one of this file
         expr = Expr(b.type, lambda env: env.get(slot))
         expr.key = ("var", slot)
@@ -2136,9 +2790,7 @@ class Compiler:
             key, count = match
             for _ in range(count):
                 s.next()
-            entry = self.choice_words[key]
-            display = entry[0]
-            return Expr(entry[1], lambda env: display, literal=True)
+            return self.choice_value(key)
         match = self.match_words(s, self.scope.visible())
         if match:
             return self.variable(s, match)
@@ -2236,7 +2888,7 @@ class Compiler:
             coll = self.collection(s, plural=True, value_start=the.col)
             cf = coll.fn
             return Expr("number", lambda env: Fraction(len(cf(env))))
-        found = self.list_phrase(s, the) or self.number_phrase(s, the)
+        found = self.list_phrase(s, the) or self.number_phrase(s, the) or self.choice_step(s)
         if found:
             return found
         table = self.match_words(s, self.fact_tables)
@@ -2244,6 +2896,8 @@ class Compiler:
             name, count = table
             for _ in range(count + 1):
                 s.next()
+            if self.fact_tables[name].keys:
+                return self.keyed_lookup(s, self.fact_tables[name])
             key = self.primary(s)
             self.need(s, key)
             if key.type != "text":
@@ -2264,6 +2918,9 @@ class Compiler:
                     return candidates.get(threshold)
                 return Expr(opt(lookup.kind), find_row)
             return Expr(opt(lookup.kind), lambda env: lookup.rows.get(kf(env)))
+        found = self.pattern_phrase(s)
+        if found:
+            return found
         match = self.match_words(s, self.workouts)
         if match:
             return self.use_workout(s, match)
@@ -2317,7 +2974,7 @@ class Compiler:
             in_view = not total and name in self.scope.visible()
             mark = (len(self.notes), self.present)
             try:
-                owner = self.primary(s)
+                owner = self.primary(s, keep=True)
             except EnglishError:
                 if not in_view:
                     raise
@@ -2364,6 +3021,76 @@ class Compiler:
             )
         self.unknown(s, the=True)
 
+    def pattern_phrase(self, s):
+        """'the <pattern> in <text>': the first match, or nothing. 'the <patterns> in <text>': every match.
+        Inside a replacement or a case, "the <pattern>" without "in" is the match (a variable)."""
+        match = self.match_words(s, self.patterns)
+        if not match:
+            return None
+        name, count = match
+        pattern, plural = self.patterns[name]
+        after = s.peek(count)
+        case = after.is_word("in") and s.peek(count + 1).is_word("upper", "lower") and s.peek(count + 2).is_word("case")
+        if not after.is_word("in") or case:
+            if self.match_words(s, self.scope.visible()) or after.is_word("of") and name in TEXT_OF:
+                return None
+            s.fail(f'"the {name}" is a pattern: write "the {name} in" and the text to look in.', s.peek(),
+                   hint=f'For example: "the {name} in the line".', teach="pattern_use")
+        for _ in range(count + 1):
+            s.next()
+        text = self.primary(s)
+        self.need_text(s, text, f"look for {pattern.plural} in")
+        tf, program, parts = text.fn, pattern.program, pattern.parts
+
+        def every(env):
+            text = tf(env)
+            return [found_in(text, match, parts) for match in pattern_matches(program, text)]
+
+        def first(env):
+            text = tf(env)
+            match = pattern_match(program, text)
+            return None if match is None else found_in(text, match, parts)
+        return Expr(LIST + pattern.kind, every) if plural else Expr(opt(pattern.kind), first)
+
+    def pattern_ahead(self, s, offset=0):
+        """The pattern whose name, in the singular, starts at the cursor: (pattern, how many words), or None."""
+        match = self.match_words(s, [key for key in self.patterns if not self.patterns[key][1]], offset)
+        return (self.patterns[match[0]][0], match[1]) if match else None
+
+    def pattern_used(self, s, doing, article=True):
+        """A pattern where it is used: "a <pattern>" (or, after "with each", "<pattern>"), or a quoted
+        text, which matches exactly itself. (the pattern or None, its regular expression)."""
+        tok = s.peek()
+        if tok.kind == "STRING":
+            s.next()
+            text = self.literal_text(s, tok, "A text used as a pattern")
+            if not text:
+                s.fail("An empty text can't be looked for: it is found everywhere.", tok, teach="pattern_use")
+            return None, [("text", text), ("match", 0)]
+        found = self.pattern_ahead(s, 1 if article else 0) if not article or s.at_word("a", "an") else None
+        if found is None:
+            hidden = self.match_words(s, self.patterns.all, 1 if article else 0)
+            if hidden:
+                pattern = self.patterns.elsewhere(hidden[0])[0]
+                message, hint = self.unseen(pattern.name, pattern.unit, pattern.name)
+                s.fail(message, s.peek(1 if article else 0), hint=hint, teach="shared")
+            named = 'a pattern with "a" or "an"' if article else "a pattern"
+            s.fail(f'After "{doing}" comes {named}, or a quoted text.', tok, teach="pattern_use")
+        for _ in range(found[1] + (1 if article else 0)):
+            s.next()
+        return found[0], found[0].program
+
+    def pattern_test(self, s, left, doing, how):
+        """'<text> matches a <pattern>', and 'contains', 'starts with' and 'ends with' a pattern."""
+        self.need_text(s, left, "match")
+        _, program = self.pattern_used(s, doing)
+        lf = left.fn
+        anchored, at_end = {"whole": (True, True), "contains": (False, False), "starts with": (True, False),
+                            "ends with": (False, True)}[how]
+        cond = Expr("truth", lambda env: pattern_match(program, lf(env), 0, anchored, at_end) is not None)
+        cond.subject = left
+        return cond
+
     def use_workout(self, s, match):
         """'the bounty for Smaug': a value worked out by a "To work out" block."""
         name, count = match
@@ -2372,6 +3099,8 @@ class Compiler:
         w = self.workouts[name]
         if self.workout is not w:
             w.used = True
+        if w.asks:
+            self.asking = True
         if w.asks and (self.workout is not None or self.defining):
             first = s.toks[s.i - count]
             s.fail(f'"The {w.name}" asks a model, and working something out can\'t ask anything: a worked-out value, '
@@ -2388,6 +3117,7 @@ class Compiler:
                 s.fail(f'After "{ptok.text}" comes {article(param.name)}.', hint=usage, teach="verb_roles")
             # one value; arithmetic in a role needs brackets. A group, where a list is wanted, is made a list.
             value = (self.group_as_list(s) if is_list(param.type) else None) or self.primary(s)
+            value = self.settled(s, value, param.type)
             if not self.fits(value.type, param.type):
                 if base(value.type) == base(param.type):
                     self.need(s, value)
@@ -2403,6 +3133,8 @@ class Compiler:
         if args:
             given = ", ".join(f"{n} = {v.text}" for n, v in args.items())
             self.note(f'"{w.name}" → worked out with {given}')
+        if getattr(w, "effects", None) is not None:
+            self.merge_effects(w.effects, args)
         fns = [(n, v.fn) for n, v in args.items()]
 
         def fn(env):
@@ -2426,6 +3158,25 @@ class Compiler:
             raise EnglishError(f'"The {w.name}" finished without an answer.', stage="run", teach="answer_paths")
         return Expr(w.type, fn)
 
+    @staticmethod
+    def key_pattern(keys, slot):
+        return " ".join((f"{prep} " if k else "") + slot(key) for k, (prep, key, _) in enumerate(keys))
+
+    def keyed_lookup(self, s, table):
+        usage = f"It goes: the {table.name} for {self.key_pattern(table.keys, article)}."
+        fns = []
+        for k, (prep, key, type_) in enumerate(table.keys):
+            if k:
+                s.expect_word(prep, hint=usage, teach="keyed_table")
+            value = self.settled(s, self.primary(s), type_)
+            self.need(s, value)
+            if value.type != type_:
+                s.fail_span(f'Here "the {table.name}" needs {article(key)}, which is {self.describe(type_)}, but '
+                            f"{value.text} is {self.describe(value.type)}.", value.span, hint=usage, teach="fit")
+            fns.append(value.fn)
+        rows = table.rows
+        return Expr(opt(table.kind), lambda env: rows.get(tuple(fn(env) for fn in fns)))
+
     # Text, files and finding things ---------------------------------------
 
     def no_group_for_list(self, s, want, lead):
@@ -2446,7 +3197,41 @@ class Compiler:
             group = self.group_as_list(s)
             if group is not None:
                 return group
-        return self.expr(s)
+        value = self.expr(s)
+        return value if want is None else self.settled(s, value, want)
+
+    def these_lines_end(self, s, at=None):
+        """Does the sentence end with "these lines:" (at `at`, if given), where no name in view starts
+        with "these", so that the words can't be read as a name?"""
+        toks = s.toks
+        k = len(toks) - 3 if at is None else at
+        if s.line.terminator != ":" or k < 0 or k + 2 != len(toks) - 1:
+            return False
+        if not (toks[k].is_word("these") and toks[k + 1].is_word("lines")):
+            return False
+        return not any(self.match_words(s, view, k - s.i) for view in (self.scope.visible(), self.names,
+                                                                         self.workouts))
+
+    def these_lines(self, s):
+        """these lines: with one quoted text on each line of its block, joined with line breaks."""
+        start = s.next().col
+        s.next()
+        line, parts = s.line, []
+        if not line.children:
+            s.fail('"these lines:" needs its lines under it, each a quoted text, indented.', s.toks[s.i - 1],
+                   teach="these_lines")
+        for child in line.children:
+            self.line = child
+            sub = Sentence(child)
+            tok = sub.next()
+            if tok.kind != "STRING" or child.children:
+                sub.fail('Each line under "these lines:" is one quoted text, such as "Answer kindly."', tok,
+                         teach="these_lines")
+            parts.append(self.template(sub, tok).fn)
+            self.needs_block(sub, False)
+            self.end(sub)
+        self.line = line
+        return self.stamp(s, Expr("text", lambda env: "\n".join(part(env) for part in parts)), start)
 
     def list_written(self, s):
         """'a list of <value>, <value> ... and <value>' or 'an empty list of <plural type>'."""
@@ -2587,7 +3372,7 @@ class Compiler:
         follows is text: "the length of the bridge" may still be a property.
         """
         word = s.peek()
-        if not (word.is_word("length", "words", "lines") and s.peek(1).is_word("of")):
+        if not (word.is_word(*TEXT_OF) and s.peek(1).is_word("of")):
             return None
         mark = (s.i, len(self.notes))
         s.next()
@@ -2598,12 +3383,20 @@ class Compiler:
         except EnglishError as caught:
             error = caught
         if value is not None and base(value.type) == "text":
+            if word.low == "letters" and "letters" in self.member_names:
+                the = s.toks[mark[0] - 1]
+                s.fail_span(f'"{s.line.text[the.col:s.prev_end(the.col)]}" can be read two ways: as the letters of '
+                            'the text, or as a property called "letters".', (the.col, s.prev_end(the.col)),
+                            hint='Rename that property, so that "the letters of" a text reads one way.',
+                            teach="ambiguous_name")
             self.need(s, value)
             vf = value.fn
             if word.low == "length":
                 return Expr("number", lambda env: Fraction(len(vf(env))))
             if word.low == "words":
                 return Expr(LIST + "text", lambda env: tuple(vf(env).split()))
+            if word.low == "letters":
+                return Expr(LIST + "text", lambda env: tuple(vf(env)))
             return Expr(LIST + "text", lambda env: split_lines(vf(env)))
         s.i = mark[0]
         del self.notes[mark[1]:]
@@ -2652,6 +3445,32 @@ class Compiler:
         if word.low == "first":
             return Expr(opt(item), lambda env: next(iter(lf(env)), None))
         return Expr(opt(item), lambda env: lf(env)[-1] if lf(env) else None)
+
+    def choice_step(self, s):
+        words = next((w for w in (("next", "choice", "after"), ("choice", "before")) if s.at_words(*w)), None)
+        if words is None:
+            return None
+        for view in (self.scope.visible(), self.names, self.workouts):
+            match = self.match_words(s, view)
+            if match and match[1] >= 2:
+                return None
+        for _ in words:
+            s.next()
+        value = self.primary(s)
+        if value.type == SHARED:
+            self.need(s, value)
+        if base(value.type) not in self.choice_sets:
+            s.fail_span(f'"The {" ".join(words)}" steps through a set of choices, but {value.text} is '
+                        f"{self.describe(value.type)}.", value.span, teach="next_choice")
+        order = self.choice_sets[base(value.type)].displays
+        step = 1 if words[0] == "next" else -1
+        vf = value.fn
+
+        def fn(env):
+            choice = vf(env)
+            place = -1 if choice is None else order.index(choice) + step
+            return order[place] if 0 <= place < len(order) else None
+        return Expr(opt(value.type), fn)
 
     NUMBER_PHRASES = (("remainder", "of"), ("square", "root", "of"), ("larger", "of"), ("smaller", "of"),
                       ("absolute", "value", "of"))
@@ -2863,9 +3682,11 @@ class Compiler:
 
         def fn(env):
             return "".join(p if isinstance(p, str) else fmt(p.fn(env), p.type) for p in parts)
-        return Expr("text", fn)
+        return Expr("text", fn, literal=len(parts) == 1)
 
     def sayable(self, s, expr):
+        if expr.type == SHARED:
+            self.which_set(s, expr)
         if is_list(expr.type):
             s.fail_span(
                 f"{cap(expr.text)} is a list, and a list can't be said directly yet.", expr.span,
@@ -2960,8 +3781,11 @@ class Compiler:
             adj = K.adjectives.get(adj_tok.low)
             if not adj:
                 self.unknown_adjective(s, adj_tok, kind)
+            if adj.roles:
+                self.role_in_front(s, adj_tok, adj, K)
             tests.append(adj.fn)
             adj.used = True
+            self.affects(None, ("field", kind, "*", None))
             self.note(f'"{adj_tok.text}" → {adj.source}')
         if owner is None and s.at_word("of"):
             s.next()
@@ -2986,7 +3810,11 @@ class Compiler:
             each.text = f"the {K.word}"
             left = self.member(s, each, match)
             after_member = s.i
-            cond = self.comparison_rest(s, left)
+            self.filtering += 1
+            try:
+                cond = self.comparison_rest(s, left)
+            finally:
+                self.filtering -= 1
             if not filters and not adjectives and cond.equal is not None and cond.equal[0] is left \
                     and left.target is not None and left.target[0] == "field":
                 # "whose <stored property> is <value>", first: the things are found through an
@@ -3089,6 +3917,7 @@ class Compiler:
         try:
             negated = s.peek() if s.at_word("not") else None
             parts = [self.cond_atom(s)]
+            spans = [(start, s.prev_end(start))]
             ops = []
             while s.at_word("and", "or"):
                 if negated is not None:  # "not A and B": only the last of a chain may stand bare after "not"
@@ -3099,9 +3928,13 @@ class Compiler:
                 ops.append(op)
                 self.present = self.present | (parts[-1].nt if op.low == "and" else parts[-1].nf)
                 negated = s.peek() if s.at_word("not") else None
+                at = s.peek().col
                 parts.append(self.cond_atom(s))
+                spans.append((at, s.prev_end(at)))
         finally:
             self.present = saved
+        if ops and ops[0].low == "and" and self.linting(s.line):
+            self.between_advice(s, parts, spans)
         if not ops:
             return parts[0]
         fns = [p.fn for p in parts]
@@ -3112,6 +3945,27 @@ class Compiler:
             cond = Expr("truth", lambda env: any(f(env) for f in fns))
             cond.nf = frozenset().union(*(p.nf for p in parts))
         return cond
+
+    def between_advice(self, s, parts, spans):
+        """'the row is at least 26 and the row is less than 30' reads better as 'the row is between 26
+        and 29'. Suggested only for whole numbers, and never mended by itself: for a fraction,
+        "less than 30" and "at most 29" differ."""
+        for (a, b), (first, last) in zip(zip(parts, parts[1:]), zip(spans, spans[1:])):
+            if a.bound is None or b.bound is None or a.subject.text.lower() != b.subject.text.lower():
+                continue
+            ends = {}
+            for op, n in (a.bound, b.bound):
+                if n.denominator != 1:
+                    break
+                if op in (">", ">="):
+                    ends["low"] = n + (op == ">")
+                else:
+                    ends["high"] = n - (op == "<")
+            if len(ends) == 2 and ends["low"] <= ends["high"]:
+                self.lint.warn(s.line, first[0], last[1] - first[0],
+                               f'This reads more plainly as "{a.subject.text} is between {fmt(ends["low"], "number")} '
+                               f'and {fmt(ends["high"], "number")}", if {a.subject.text} is a whole number.', None,
+                               "between")
 
     def not_mixed(self, s, start, negated, op):
         """Refuse "not A and B" with its two readings."""
@@ -3163,13 +4017,13 @@ class Compiler:
             try:
                 return self.in_brackets(s, self.condition)
             except EnglishError as error:
-                first_error = error
+                first_error, first_reached = error, s.i
             s.i = mark[0]
             del self.notes[mark[1]:]
         try:
             return self.comparison(s)
         except EnglishError as error:
-            if first_error is not None and (first_error.col or 0) > (error.col or 0):
+            if first_error is not None and s.i <= first_reached and (first_error.col or 0) > (error.col or 0):
                 raise first_error from None
             raise
 
@@ -3193,17 +4047,30 @@ class Compiler:
         if tok.is_punct("<", ">", "<=", ">=", "="):
             s.next()
             return self.compare(s, tok.text, left, self.expr(s))
+        if tok.is_word("matches"):
+            s.next()
+            return self.pattern_test(s, left, "matches", "whole")
+        if s.at_words("does", "not", "match"):
+            for _ in range(3):
+                s.next()
+            return self.negate(self.pattern_test(s, left, "does not match", "whole"))
         for words in (("contains",), ("starts", "with"), ("ends", "with"), ("comes", "before"), ("comes", "after")):
             if s.at_words(*words):
                 for _ in words:
                     s.next()
+                if s.at_word("a", "an") and words[0] != "comes" and self.pattern_ahead(s, 1):
+                    return self.pattern_test(s, left, " ".join(words), " ".join(words))
                 return self.text_test(s, " ".join(words), left, self.expr(s))
         for words, phrase in ((("does", "not", "contain"), "contains"), (("does", "not", "start", "with"), "starts with"),
                               (("does", "not", "end", "with"), "ends with")):
             if s.at_words(*words):
                 for _ in words:
                     s.next()
+                if s.at_word("a", "an") and self.pattern_ahead(s, 1):
+                    return self.negate(self.pattern_test(s, left, " ".join(words), phrase))
                 return self.negate(self.text_test(s, phrase, left, self.expr(s)))
+        if s.at_words("can", "be", "read", "as") or s.at_words("cannot", "be", "read", "as"):
+            return self.readable(s, left)
         if tok.is_word("equals"):
             s.fail(f'A comparison is written with "is": "{left.text} is ...", not "equals".', tok,
                    teach="comparison", fix=s.replace(tok, "is"))
@@ -3212,6 +4079,25 @@ class Compiler:
                    '"is more than".', tok, teach="comparison")
         s.fail(f'After "{left.text}" comes a comparison, such as "is", "is less than" or "is at least".',
                teach="comparison")
+
+    def readable(self, s, left):
+        """'<value> can be read as <type>' and 'cannot be read as': would "as <type>" give a value?"""
+        negated = s.next().low == "cannot"
+        s.next()
+        s.next()
+        if s.peek(1).is_word("a", "an") and self.pattern_ahead(s, 2):
+            read = self.read_as_match(s, left)
+        elif self.type_after_as(s):
+            read = self.read_as(s, left)
+        else:
+            s.fail('After "can be read as" comes a type, such as "a number", "money" or "a mood".', s.peek(1),
+                   teach="conversion")
+        if not is_opt(read.type):
+            s.fail_span(f"{cap(left.text)} can always be read so, so there is nothing to check.",
+                        (left.span[0], s.prev_end(0)), teach="nothing_checks")
+        rf = read.fn
+        cond = Expr("truth", lambda env: rf(env) is not None)
+        return self.negate(cond) if negated else cond
 
     def one_thing(self, expr):
         """Is the value surely one thing, so that "is" goes with it, not "are"? When
@@ -3295,8 +4181,7 @@ class Compiler:
                 value, option_type = self.literal_text(s, tok, "A grouped choice"), "text"
             else:
                 match = self.match_words(s, self.choice_words)
-                entry = self.choice_words[match[0]]
-                value, option_type = entry[0], entry[1]
+                value, option_type = self.choice_in(match[0], type_)
                 for _ in range(count):
                     s.next()
             if option_type != type_:
@@ -3324,49 +4209,46 @@ class Compiler:
             s.fail('"Choose the answer" belongs inside a "To work out ...:" block.')
         for _ in range(4):
             s.next()
-        subject = self.whole_value(s)
-        self.need(s, subject)
-        if subject.type != "text" and subject.type not in self.choice_sets:
-            s.fail_span("Grouped choices need text or a set of choices.", subject.span)
+        subjects = self.case_subjects(s)
         self.end(s)
         self.needs_block(s, True)
-        branches, otherwise = {}, None
+        cases, otherwise = [], None
         for line in s.line.children:
             self.line = line
             child = Sentence(line)
-            self.needs_block(child, False)
+            self.needs_block(child, self.these_lines_end(child))
             if child.eat_word("otherwise"):
                 if otherwise is not None:
                     child.fail('Only one "Otherwise" is allowed.')
                 child.expect_punct(",")
                 child.expect_word("use")
-                value = self.answer_value(child)
-                otherwise = value.fn
+                otherwise = self.answer_value(child).fn
                 continue
             if otherwise is not None:
                 child.fail('"Otherwise" must be the last row.')
             child.expect_word("for")
-            values = self.grouped_options(child, subject.type, row=True)
-            for choice in values:
-                if choice in branches:
-                    child.fail(f'"{choice}" is listed twice.')
+            case = self.case_head(child, subjects, cases, row=True)
             child.expect_punct(",")
             child.expect_word("use")
-            value = self.answer_value(child)
-            for choice in values:
-                branches[choice] = value.fn
+            with self.case_scope(case):
+                case.run = self.answer_value(child).fn
+            cases.append(case)
         if otherwise is None:
-            if subject.type == "text":
-                s.fail('A choice over text needs a final "Otherwise, use ..." row.')
-            missing = [v for v in self.choice_sets[subject.type].displays if v not in branches]
+            missing = self.uncovered(subjects, cases)
+            if missing is None:
+                s.fail('A choice over text or numbers needs a final "Otherwise, use ..." row.', teach="case_form")
             if missing:
-                s.fail("These choices are missing: " + join_words(missing) + ".")
-        sf = subject.fn
+                shown = "; ".join(missing) if len(subjects) > 1 else join_words(missing)
+                s.fail(f"These choices are missing: {shown}.", teach="case_form")
+        fns, find = [subject.fn for subject in subjects], case_finder(cases)
+
         def step(env):
-            result = branches.get(sf(env), otherwise)
-            if result is None:
+            case, inner = find([fn(env) for fn in fns], env)
+            if case is not None:
+                raise _Answer(case.run(inner))
+            if otherwise is None:
                 raise EnglishError("No choice matched.", stage="run")
-            raise _Answer(result(env))
+            raise _Answer(otherwise(env))
         step.answers = step.leaves = True
         self.line = s.line
         return step
@@ -3374,14 +4256,11 @@ class Compiler:
     def depending_on(self, s):
         s.next()
         s.next()
-        subject = self.whole_value(s)
-        self.need(s, subject)
-        if subject.type != "text" and subject.type not in self.choice_sets:
-            s.fail_span("Grouped choices need text or a set of choices.", subject.span)
+        subjects = self.case_subjects(s)
         self.end(s)
         self.needs_block(s, True)
         before, lost = self.present, set()
-        branches, otherwise = {}, None
+        cases, otherwise = [], None
         all_answer, all_leave = True, True
         for line in s.line.children:
             self.line = line
@@ -3391,39 +4270,306 @@ class Compiler:
                 if otherwise is not None:
                     child.fail('Only one "Otherwise" is allowed.')
                 self.end(child)
-                values = None
+                case = None
             else:
                 if otherwise is not None:
                     child.fail('"Otherwise" must be the last row.')
                 child.expect_word("for")
-                values = self.grouped_options(child, subject.type)
+                case = self.case_head(child, subjects, cases)
                 self.end(child)
-                for value in values:
-                    if value in branches:
-                        child.fail(f'"{value}" is listed twice.')
-            self.present = before
-            steps = self.block(line.children)
+            self.present = before | (case.known if case is not None else NONE)
+            with self.case_scope(case):
+                steps = self.block(line.children)
             lost.update(before - self.present)
             all_answer = all_answer and self.answers(steps)
             all_leave = all_leave and self.leaves(steps)
-            if values is None:
+            if case is None:
                 otherwise = steps
             else:
-                for value in values:
-                    branches[value] = steps
+                case.run = steps
+                cases.append(case)
         self.present = before - lost
-        covered = otherwise is not None or (subject.type in self.choice_sets and
-                    all(value in branches for value in self.choice_sets[subject.type].displays))
-        sf, run = subject.fn, self.run_block
+        bounded = [subject.type == "percent" and subject.key is not None and self.chance_key(subject.key) in before
+                   for subject in subjects]
+        missing = None if otherwise is not None else self.uncovered(subjects, cases, bounded)
+        covered = otherwise is not None or missing == []
+        if missing and bounded == [True] and self.linting(s.line):
+            self.chance_gaps(s, subjects[0], cases)
+        fns, run, find = [subject.fn for subject in subjects], self.run_block, case_finder(cases)
 
         def step(env):
-            steps = branches.get(sf(env), otherwise)
-            if steps is not None:
-                run(steps, env)
+            case, inner = find([fn(env) for fn in fns], env)
+            if case is not None:
+                run(case.run, inner)
+            elif otherwise is not None:
+                run(otherwise, env)
+
+        if any(may_wait(case.run) for case in cases) or (otherwise is not None and may_wait(otherwise)):
+            async def waiting(env):
+                case, inner = find([await awaited(fn, env) for fn in fns], env)
+                if case is not None:
+                    await carry_out(case.run, Env(inner))
+                elif otherwise is not None:
+                    await carry_out(otherwise, Env(env))
+            step.waits = waiting
         step.answers = covered and all_answer
         step.leaves = covered and all_leave
         self.line = s.line
         return step
+
+    def case_subjects(self, s):
+        """Depending on <value> [and <value>]...: each subject is read once."""
+        subjects = []
+        while True:
+            subject = self.whole_value(s)
+            self.need(s, subject)
+            if subject.type not in CASE_TYPES and subject.type not in self.choice_sets:
+                s.fail_span("Grouped choices need text, a number, money, a percentage or a set of choices.",
+                            subject.span, teach="case_form")
+            subjects.append(subject)
+            if not s.eat_word("and"):
+                return subjects
+
+    @contextmanager
+    def case_scope(self, case):
+        """Inside a case that names one pattern, "the <pattern>" is the match."""
+        saved = self.scope
+        if case is not None and case.found is not None:
+            self.scope = Scope(saved)
+            pattern = case.found[1]
+            self.scope.names[pattern.name] = Binding(pattern.name, pattern.kind)
+        try:
+            yield
+        finally:
+            self.scope = saved
+
+    def case_head(self, s, subjects, cases, row=False):
+        """For <case>, <case> or <case> [, when <condition>]: what follows "For" in a case."""
+        several = len(subjects) > 1
+        options = []
+        while True:
+            start = s.peek()
+            bracketed = several and s.eat_punct("(")
+            option = []
+            for k, subject in enumerate(subjects):
+                if k:
+                    s.expect_word("and", hint=f"This case needs a value for each of the {len(subjects)} subjects, "
+                                              'joined by "and".', teach="case_form")
+                option.append(self.case_value(s, subject))
+            if bracketed:
+                s.expect_punct(")")
+            options.append((tuple(option), start))
+            more = s.at_word("or") or (s.peek().is_punct(",") and not s.peek(1).is_word("when")
+                                       and not (row and s.peek(1).is_word("use")))
+            if more and several and not bracketed or several and len(options) > 1 and not bracketed:
+                s.fail('With several subjects, "and" beside "or" can be read more than one way, so a list of '
+                       "cases puts each case in brackets.", start, hint='For example: For (win and "Brock") or '
+                       '(win and "Misty"):', teach="case_form")
+            if not more:
+                break
+            if s.eat_punct(","):
+                s.eat_word("or")
+            else:
+                s.next()
+        condition = None
+        found = [(k, m[1]) for option, _ in options for k, m in enumerate(option) if m[0] == "pattern"]
+        case = Case(options, found[0] if len(options) == 1 and len(found) == 1 else None, s.line)
+        if s.peek().is_punct(",") and s.peek(1).is_word("when"):
+            s.next()
+            s.next()
+            with self.case_scope(case):
+                condition = self.condition(s)
+            case.known, case.condition = condition.nt, condition.fn
+        for option, tok in options:
+            self.reachable(s, option, tok, cases, options)
+        return case
+
+    def case_value(self, s, subject):
+        """One subject's value in a case: ("is", value), ("anything",), ("range", low, high),
+        ("pattern", the pattern or None, its program), or a comparison with a number written out."""
+        tok, type_ = s.peek(), subject.type
+        if type_ in self.choice_sets or type_ == "text":
+            match = self.match_words(s, self.choice_words)
+            if match and not (type_ == "text" and tok.is_word("anything")):
+                value, option_type = self.choice_in(match[0], type_)
+                for _ in range(match[1]):
+                    s.next()
+                if option_type != type_:
+                    s.fail(f"This choice is {self.describe(option_type)}, but the subject is "
+                           f"{self.describe(type_)}.", tok, teach="compare_kinds")
+                return ("is", value)
+        if tok.is_word("anything"):
+            s.next()
+            return ("anything",)
+        if type_ == "text":
+            if tok.kind == "STRING":
+                s.next()
+                return ("is", self.literal_text(s, tok, "A grouped choice"))
+            if s.at_word("a", "an") and self.pattern_ahead(s, 1):
+                pattern, program = self.pattern_used(s, "For")
+                return ("pattern", pattern, program)
+            if tok.kind == "WORD":
+                s.fail(f'"{tok.text}" is not a choice of the subject, which is text: a case of text is quoted text, '
+                       'a pattern with "a" or "an", or "anything".', tok, teach="case_form")
+            s.fail('Expected quoted text, a pattern with "a" or "an", or "anything" here.', tok, teach="case_form")
+        if type_ in self.choice_sets:
+            if tok.kind == "WORD":
+                self.not_a_choice(s, tok, type_)
+            s.fail('Expected a choice or "anything" here.', tok, teach="case_form")
+        for words, op in ((("less", "than"), "<"), (("more", "than"), ">"), (("at", "least"), ">="),
+                          (("at", "most"), "<=")):
+            if s.at_words(*words):
+                s.next()
+                s.next()
+                return ("compare", op, self.case_number(s, type_))
+        low = self.case_number(s, type_)
+        if not s.eat_word("to"):
+            return ("is", low)
+        to = s.toks[s.i - 1]
+        high = self.case_number(s, type_)
+        if high < low:
+            s.fail("This range counts down: write the smaller end first.", to, teach="case_form")
+        return ("range", low, high)
+
+    def case_number(self, s, type_):
+        tok = s.peek()
+        minus = s.eat_punct("-")
+        written = s.next() if s.peek().kind in ("NUMBER", "MONEY", "PERCENT", "STRING") else None
+        if written is not None and written.kind == "STRING":
+            s.fail(f"This is text, but the subject is {self.describe(type_)}.", written, teach="compare_kinds")
+        if written is None:
+            s.fail(f'Expected {self.describe(type_)} written out, a range such as "16 to 35", "more than 3" or '
+                   '"anything" here.', tok, teach="case_form")
+        if written.kind.lower() != type_:
+            s.fail(f"This is {self.describe(written.kind.lower())}, but the subject is {self.describe(type_)}.",
+                   written, teach="compare_kinds")
+        return -written.value if minus else written.value
+
+    @staticmethod
+    def interval(value):
+        """A number's case as (low, high, low counted, high counted), None for an end that is open."""
+        if value[0] == "is":
+            return value[1], value[1], True, True
+        if value[0] == "range":
+            return value[1], value[2], True, True
+        op, n = value[1], value[2]
+        return {"<": (None, n, True, False), "<=": (None, n, True, True), ">": (n, None, False, True),
+                ">=": (n, None, True, True)}[op]
+
+    def covers(self, above, below):
+        """Does a case's value `above` match every value that `below` matches?"""
+        if above[0] == "anything" or above == below:
+            return True
+        if below[0] == "anything" or below[0] == "pattern" or above[0] == "is":
+            return False
+        if above[0] == "pattern":
+            return below[0] == "is" and pattern_match(above[2], below[1], 0, True, True) is not None
+        a_low, a_high, a_low_in, a_high_in = self.interval(above)
+        b_low, b_high, b_low_in, b_high_in = self.interval(below)
+        low = a_low is None or (b_low is not None and (a_low < b_low or a_low == b_low and (a_low_in or not b_low_in)))
+        high = a_high is None or (b_high is not None and (a_high > b_high or a_high == b_high
+                                                           and (a_high_in or not b_high_in)))
+        return low and high
+
+    def reachable(self, s, option, tok, cases, options):
+        """Refuse a case that an earlier one always takes: the same values with no "when" between,
+        values under an "anything" or a range above, or the same pattern twice."""
+        earlier = [(case.line, other) for case in cases if case.condition is None for other, _ in case.options]
+        earlier += [(None, other) for other, _ in options if _.col < tok.col]
+        for line, other in earlier:
+            if all(self.covers(a, b) for a, b in zip(other, option)):
+                where_ = "this case" if line is None else f"the case on line {line.number}"
+                if len(option) == 1 and option[0][0] == "is" and option == other:
+                    shown = option[0][1]
+                    s.fail(f'"{shown}" is listed twice: {where_} takes it first.', tok, teach="case_form")
+                s.fail(f"This case is never reached: {where_} takes everything it would.", tok,
+                       hint="Take it out, or move it above the case that takes it.", teach="case_form")
+
+    def uncovered(self, subjects, cases, bounded=()):
+        """The values no case without "when" takes, as they would be written, for subjects that are
+        sets of choices, chances from a judge (`bounded`), or taken whole by "anything"; None where only
+        "Otherwise" can cover."""
+        options = [option for case in cases if case.condition is None for option, _ in case.options]
+        values = []
+        for k, subject in enumerate(subjects):
+            if subject.type in self.choice_sets:
+                values.append([("is", display) for display in self.choice_sets[subject.type].displays])
+            elif k < len(bounded) and bounded[k]:
+                values.append(self.chance_pieces([option[k] for option in options]))
+            else:
+                values.append([None])
+        missing = [combination for combination in itertools.product(*values)
+                   if not any(all(self.takes(m, v) for m, v in zip(option, combination)) for option in options)]
+        if missing and [None] in values:
+            return None
+        if len(subjects) == 1 and missing and missing[0][0][0] == "piece":
+            return [self.piece_text(piece, subjects[0].type) for piece in self.joined_pieces(
+                [combination[0] for combination in missing])]
+        return [" and ".join(v[1] if v[0] == "is" else self.piece_text(v, subject.type)
+                             for v, subject in zip(combination, subjects)) for combination in missing]
+
+    def chance_gaps(self, s, subject, cases):
+        """Warn of chances that fall between two cases, such as 70.5% after "30% to 70%" and
+        "at least 71%". What lies below the lowest case or above the highest is left alone on purpose."""
+        values = [option[0] for case in cases if case.condition is None for option, _ in case.options]
+        pieces = [piece for piece in self.chance_pieces(values) if not any(self.takes(v, piece) for v in values)]
+        gaps = [piece for piece in self.joined_pieces(pieces) if piece[1] > 0 and piece[2] < 1] if pieces else []
+        if gaps:
+            shown = join_words([self.piece_text(gap, subject.type) for gap in gaps], "or")
+            self.lint.warn(s.line, s.toks[0].col, len(s.line.text) - s.toks[0].col,
+                           f"No case takes a chance of {shown}.", 'Add a case for it, or an "Otherwise:".',
+                           "case_form")
+
+    def chance_pieces(self, written):
+        """The pieces 0% to 100% falls into at the ends of the ranges written: each end alone, and what
+        lies between two ends, so that every range takes each piece whole or not at all."""
+        ends = {Fraction(0), Fraction(1)}
+        for value in written:
+            if value[0] in ("is", "range", "compare"):
+                ends.update(end for end in self.interval(value)[:2] if end is not None and 0 <= end <= 1)
+        ends = sorted(ends)
+        pieces = []
+        for k, end in enumerate(ends):
+            pieces.append(("piece", end, end, True, True))
+            if k + 1 < len(ends):
+                pieces.append(("piece", end, ends[k + 1], False, False))
+        return pieces
+
+    def takes(self, value, cell):
+        """Does a case's value take every value of `cell`: a choice, or a piece of 0% to 100%?"""
+        if value[0] == "anything" or cell is None:
+            return value[0] == "anything"
+        if cell[0] == "is":
+            return value == cell
+        if value[0] not in ("is", "range", "compare"):
+            return False
+        low, high, low_in, high_in = self.interval(value)
+        _, start, stop, start_in, stop_in = cell
+        above = low is None or low < start or low == start and (low_in or not start_in)
+        below = high is None or high > stop or high == stop and (high_in or not stop_in)
+        return above and below
+
+    @staticmethod
+    def joined_pieces(pieces):
+        """Pieces next to each other, put together into one."""
+        joined = [pieces[0]]
+        for piece in pieces[1:]:
+            last = joined[-1]
+            if last[2] == piece[1] and (last[4] or piece[3]):
+                joined[-1] = ("piece", last[1], piece[2], last[3], piece[4])
+            else:
+                joined.append(piece)
+        return joined
+
+    @staticmethod
+    def piece_text(piece, type_):
+        _, low, high, low_in, high_in = piece
+        if low == high:
+            return fmt(low, type_)
+        if low_in and high_in:
+            return f"{fmt(low, type_)} to {fmt(high, type_)}"
+        return (f"{'at least' if low_in else 'more than'} {fmt(low, type_)} and "
+                f"{'at most' if high_in else 'less than'} {fmt(high, type_)}")
 
     def tail(self, s, left):
         """What follows "is": nothing, a comparison, an adjective, or a value."""
@@ -3438,6 +4584,20 @@ class Compiler:
             cond = Expr("truth", lambda env: lf(env) is None)
             if left.key is not None:
                 cond.nf = frozenset([left.key])
+            return cond
+        if left.type == SHARED and not s.at_words("one", "of"):
+            right = self.expr(s)
+            if right.type == SHARED:
+                self.which_set(s, left)
+            return self.compare(s, "=", self.settled(s, left, right.type), right)
+        if left.type == SHARED:
+            left = self.settled_by_options(s, left)
+        if is_opt(left.type) and self.equality_ahead(s, left):
+            cond = self.tail(s, self.as_it_is(left))
+            if cond.equal is not None and is_opt(cond.equal[1].type):
+                cond.nt = cond.nt - {cond.equal[1].key}
+            elif left.key is not None:
+                cond.nt = cond.nt | {left.key}
             return cond
         self.need(s, left)
         if s.at_words("one", "of"):
@@ -3464,6 +4624,21 @@ class Compiler:
                     return any(v is wanted for v in items_fn(env))
                 return Expr("truth", holds)
             return Expr("truth", lambda env: lf(env) in items_fn(env))
+        adjective = left.type in self.kinds and self.kinds[left.type].adjectives.get("between")
+        if adjective and not adjective.roles and s.at_word("between") and not (
+                s.peek(1).kind == "END" or s.peek(1).is_word("and", "or") or s.peek(1).is_punct(",", ")")):
+            s.fail(f'"is between" can be read two ways: "between" is an adjective of {self.kinds[left.type].plural} '
+                   "here, and \"is between ... and ...\" also compares a value with two ends.", s.peek(),
+                   hint=f"Rename the adjective, or compare a number: {left.text}'s ... is between ... and ....",
+                   teach="between")
+        if s.at_word("between") and not adjective and not any(self.match_words(s, view) for view in (
+                self.scope.visible(), self.names, self.choice_words, self.workouts)):
+            s.next()
+            low = self.compare(s, ">=", left, self.expr(s))
+            s.expect_word("and", hint=f'For example: "{left.text} is between 1 and 10".', teach="between")
+            high = self.compare(s, "<=", left, self.expr(s))
+            lf, hf = low.fn, high.fn
+            return Expr("truth", lambda env: lf(env) and hf(env))
         phrases = (
             (("less", "than"), "<"), (("more", "than"), ">"), (("greater", "than"), ">"),
             (("at", "least"), ">="), (("at", "most"), "<="),
@@ -3491,6 +4666,9 @@ class Compiler:
                 self.note(f'"{tok.text}" → {adj.source}')
                 test, lf = adj.fn, left.fn
                 adj.used = True
+                self.affects(None, ("field", left.type, "*", self.owner_tag(left)))
+                if adj.roles:
+                    return self.adjective_with_roles(s, tok, adj, left)
                 return Expr("truth", lambda env: test(env.world, alive(lf(env))))
             starts_value = (
                 tok.low in ("the",) + POSSESSIVES + PRONOUNS
@@ -3504,7 +4682,51 @@ class Compiler:
                 and not (tok.low in ("the",) + POSSESSIVES + PRONOUNS or self.match_words(s, self.names)
                          or self.match_words(s, self.scope.visible())):
             self.not_a_choice(s, tok, left.type)
-        return self.compare(s, "=", left, self.expr(s))
+        return self.compare(s, "=", left, self.settled(s, self.expr(s), left.type))
+
+    def equality_ahead(self, s, left):
+        """After "is" or "is not": does a plain comparison with a value, or "one of", follow?
+        It can't go wrong on a value that may be nothing, which is then simply not equal."""
+        if s.at_words("one", "of"):
+            return True
+        if s.at_word("in", "less", "more", "greater", "at", "divisible", "between"):
+            return False
+        K = self.kinds.get(base(left.type))
+        return not (K is not None and s.peek().kind == "WORD" and s.peek().low in K.adjectives)
+
+    @staticmethod
+    def as_it_is(expr):
+        """A value that may be nothing, to be compared as it is."""
+        bare = Expr(base(expr.type), expr.fn)
+        bare.text, bare.span, bare.key = expr.text, expr.span, expr.key
+        return bare
+
+    def adjective_with_roles(self, s, tok, adj, left):
+        usage = f"It goes: {left.text} is {adj.name} " + " ".join(f"{r.prep} {article(r.name)}" for r in adj.roles)
+        fns = []
+        for role in adj.roles:
+            if not s.eat_word(role.prep):
+                s.fail(f'After "{tok.text}" comes "{role.prep}" and {article(role.name)}.', hint=usage + ".",
+                       teach="adjective_roles")
+            value = self.settled(s, self.primary(s), role.type)
+            if not self.fits(value.type, role.type):
+                if base(value.type) == base(role.type):
+                    self.need(s, value)
+                s.fail_span(f'"{cap(adj.name)}" wants {article(role.name)} here, but {value.text} is '
+                            f"{self.describe(value.type)}.", value.span, hint=usage + ".", teach="fit")
+            fns.append(value.fn)
+        if self.filtering:
+            self.filter_roles.append((tok, adj))
+        test, lf = adj.fn, left.fn
+        return Expr("truth", lambda env: test(env.world, alive(lf(env)), [fn(env) for fn in fns]))
+
+    @staticmethod
+    def role_in_front(s, tok, adj, K):
+        role = adj.roles[0]
+        s.fail(f'"{tok.text}" takes {article(role.name)}, so it can\'t stand in front of a kind: nothing would say '
+               f"what it is {tok.text} {role.prep}.", tok,
+               hint=f'Test each one instead: "If the {K.word} is {tok.text} {role.prep} ...:".',
+               teach="adjective_roles")
 
     def choice_expected(self, s, want):
         """Where one of a set's choices is wanted and the word there is no value at all,
@@ -3520,31 +4742,184 @@ class Compiler:
     def problem_kind(self, s):
         """'the problem is [not] a broken rule': what kind of problem it is (section 8.5).
         'the problem is [not] no model' takes no article."""
-        if s.at_words("no", "model"):
+        test = self.problem_named(s)[2]
+        return Expr("truth", lambda env: test(env.get(PROBLEM_ERROR)))
+
+    def problem_named(self, s, raised=False):
+        """A kind of problem where it is used: (what tells it apart, how it is written, its test of a
+        problem). A program's own kinds are kinds of failure. With `raised`, only a program's own."""
+        if s.at_words("no", "model") and not raised:
             s.next()
             s.next()
-            return Expr("truth", lambda env: env.get(PROBLEM_ERROR).kind == "no model")
+            return ("language", "no model"), "no model", lambda error: error.kind == "no model"
         article_tok = s.next()
         toks = []
         while s.peek().kind == "WORD" and not s.at_word("and", "or"):
             toks.append(s.next())
         words = " ".join(t.low for t in toks)
-        if words == "no model":
+        span = (article_tok.col, s.prev_end(article_tok.col))
+        written = s.line.text[span[0]:span[1]]
+        if words == "no model" and not raised:
             s.fail('Write "no model", without "a".', article_tok, teach="article",
                    fix=swap(s.line, article_tok.col, toks[-1].end, "no model"))
+        own = self.problem_kinds.get(words)
+        if own is not None:
+            if article_tok.low != own.article:
+                s.fail(f'Write "{own.said}".', article_tok, teach="article",
+                       fix=swap(s.line, article_tok.col, article_tok.end, own.article))
+            return ("own", own.slot), own.said, lambda error, slot=own.slot: error.own == slot
+        if raised and (words in PROBLEM_NAMES or article_tok.is_word("no")):
+            s.fail_span(f'"{written}" is raised only by the language itself: "Fail because of" raises a kind of '
+                        "problem the program names.", span,
+                        hint='Name one first, such as "A missing move is a kind of problem.", or write "Fail because '
+                             '<text>." for a failure.', teach="problem_kind_form")
         if words not in PROBLEM_NAMES:
+            elsewhere = self.problem_kinds.elsewhere(words)
+            if elsewhere is not None:
+                message, hint = self.unseen(written, elsewhere.unit, words)
+                s.fail_span(message, span, hint=hint, teach="shared")
+            names = list(PROBLEM_NAMES) + list(self.problem_kinds)
             kinds = [k if k == "no model" else article(k) for k in PROBLEM_NAMES]
-            close = close_words(words, PROBLEM_NAMES) if words else []
+            kinds += [self.problem_kinds[k].said for k in self.problem_kinds]
+            close = close_words(words, names) if words else []
             fix = None
             if len(close) == 1 and toks:
-                fix = swap(s.line, article_tok.col, toks[-1].end, article(close[0]))
-            s.fail_span(f'"{s.line.text[article_tok.col:s.prev_end(article_tok.col)]}" is not a kind of problem.',
-                        (article_tok.col, s.prev_end(article_tok.col)),
+                said = self.problem_kinds[close[0]].said if close[0] in self.problem_kinds else article(close[0])
+                fix = swap(s.line, article_tok.col, toks[-1].end, said)
+            s.fail_span(f'"{written}" is not a kind of problem.', span,
                         hint="The kinds are: " + join_words(kinds, "and") + ".", teach="problem_kind", fix=fix)
         if article_tok.low != article(words).split(" ")[0]:
             s.fail(f'Write "{article(words)}".', article_tok, teach="article",
                    fix=swap(s.line, article_tok.col, article_tok.end, article(words).split(" ")[0]))
-        return Expr("truth", lambda env: env.get(PROBLEM_ERROR).kind == words)
+        if words == "failure":
+            return ("language", words), article(words), lambda error: error.kind == "failure" or error.own is not None
+        return ("language", words), article(words), lambda error: error.kind == words
+
+    @staticmethod
+    def kind_of_problem_ahead(s):
+        """Is this "<kind> is a kind of problem.", told by its end before its first words are read?"""
+        tail = s.toks[-6:-1]
+        return len(s.toks) > 6 and all(tok.is_word(word) for tok, word in zip(tail, ("is", "a", "kind", "of",
+                                                                                      "problem")))
+
+    def define_problem_kind(self, s):
+        """A | An <name> is a kind of problem."""
+        usage = 'For example: "A missing move is a kind of problem."'
+        first = s.next()
+        if not first.is_word("a", "an"):
+            s.fail('A kind of problem is named with "a" or "an", as the language\'s own kinds are.', first, hint=usage,
+                   teach="problem_kind_form")
+        toks = s.toks[s.i:len(s.toks) - 6]
+        if not toks:
+            s.fail("This kind of problem needs a name.", s.peek(), hint=usage, teach="problem_kind_form")
+        for tok in toks:
+            if tok.kind != "WORD" or tok.is_word("a", "an", "and", "or"):
+                s.fail(f'A kind of problem is named with plain words, without "{tok.text}".', tok, hint=usage,
+                       teach="problem_kind_form")
+        name = " ".join(t.low for t in toks)
+        span = (first.col, toks[-1].end)
+        written = s.line.text[span[0]:span[1]]
+        if name in PROBLEM_NAMES:
+            s.fail_span(f'"{written}" is already a kind of problem of the language\'s own.', span,
+                        hint="Choose another name.", teach="problem_kind_form")
+        if name in PROBLEMS_SET_ASIDE:
+            s.fail_span(f'"{written}" is set aside for a kind of problem the language will raise, so a program '
+                        "can't name one so.", span, hint="Choose another name.", teach="problem_kind_form")
+        if toks[0].is_word("no"):
+            s.fail(f'A kind of problem may not start with "no": the language\'s "no model" is written that way, '
+                   'without "a" or "an".', toks[0], hint="Choose another name.", teach="problem_kind_form")
+        found = self.problem_kinds.clash(name, self.unit)
+        if found is not None and (found.unit is self.unit or self.can_see(found.unit, name)):
+            s.fail_span(f'"{written}" is already a kind of problem.', span, hint="Name each kind of problem once.",
+                        teach="problem_kind_form")
+        if found is not None:
+            self.refuse_clash(s, toks[0], name, "a kind of problem", found.unit)
+        for _ in toks:
+            s.next()
+        for _ in range(5):
+            s.next()
+        self.end(s)
+        kind = ProblemKind(name, first.low, self.unit, self.slot(name, self.unit))
+        self.problem_kinds[name] = kind
+        self.defines("kind of problem", name, s.line, toks[0].col, toks[-1].end - toks[0].col)
+        self.note(f'"{kind.said}" is a kind of problem, and so a kind of failure')
+
+    def settled_by_options(self, s, expr):
+        start, mark = s.i, len(self.notes)
+        fitting = []
+        for kind in expr.choices:
+            s.i = start + 2
+            try:
+                self.grouped_options(s, kind)
+                fitting.append(kind)
+            except EnglishError:
+                pass
+            del self.notes[mark:]
+        s.i = start
+        if len(fitting) != 1:
+            self.which_set(s, expr)
+        return self.settled(s, expr, fitting[0])
+
+    def choices_named(self, word):
+        return [entry for entry in self.choice_words.anywhere(word) if self.choice_words.visible(word, entry)]
+
+    def choice_value(self, word):
+        sets = {kind: display for display, kind in self.choices_named(word)}
+        if len(sets) == 1:
+            (kind, display), = sets.items()
+            return Expr(kind, lambda env: display, literal=True)
+        expr = Expr(SHARED, None, literal=True)
+        expr.choices = sets
+        return expr
+
+    def choice_in(self, word, kind):
+        entries = self.choices_named(word)
+        return next((entry for entry in entries if entry[1] == kind), entries[0])
+
+    def settled(self, s, expr, want):
+        kind = base(want) if want is not None else None
+        if kind in self.match_kinds and base(expr.type) == "text":
+            return self.made_match(s, expr, kind)
+        if expr.type != SHARED:
+            return expr
+        if kind in expr.choices:
+            display = expr.choices[kind]
+            chosen = Expr(kind, lambda env: display, literal=True)
+            chosen.span, chosen.text = expr.span, expr.text
+            return chosen
+        if kind in self.choice_sets:
+            self.not_a_choice(s, next(t for t in s.toks if t.col == expr.span[0]), kind)
+        self.which_set(s, expr)
+
+    def made_match(self, s, expr, kind):
+        """Text where a match of a pattern is wanted: a match read as text, or a quoted text that
+        matches, checked here. Any other text becomes a match only by matching, with "as a <pattern>"."""
+        pattern = self.match_kinds[kind]
+        if expr.matched == kind:
+            found = Expr(opt(kind) if is_opt(expr.type) else kind, expr.fn)
+        elif expr.literal:
+            text = expr.fn(None)
+            match = pattern_match(pattern.program, text, 0, True, True)
+            if match is None:
+                s.fail_span(f"{expr.text} is not {article(pattern.name)}: it should look like {pattern.looks}.",
+                            expr.span, teach="pattern_use")
+            value = found_in(text, match, pattern.parts)
+            found = Expr(kind, lambda env: value, literal=True)
+        else:
+            s.fail_span(f"{cap(expr.text)} is text, and {article(pattern.name)} is made only by matching.",
+                        expr.span, hint=f"Write: {expr.text} as {article(pattern.name)}", teach="pattern_use")
+        found.text, found.span, found.key, found.check = expr.text, expr.span, expr.key, expr.check
+        return found
+
+    def sets_of(self, expr):
+        return [self.choice_sets[kind].word for kind in expr.choices]
+
+    def which_set(self, s, expr, hint=None):
+        sets = self.sets_of(expr)
+        s.fail_span(f'"{expr.text}" is {join_words([f"one of the {pluralize(w)}" for w in sets])}, and nothing '
+                    "here says which.", expr.span,
+                    hint=hint or f'Name its set where it is kept, as in "Let the choice ({sets[0]}) be {expr.text}.", '
+                                 "or compare it with a value of the set.", teach="shared_choice")
 
     def not_a_choice(self, s, tok, type_):
         """Refuse a word that is not one of the choices of the set `type_`."""
@@ -3630,12 +5005,18 @@ class Compiler:
 
     def compare(self, s, op, left, right):
         self.need(s, left)
+        if op == "=" and is_opt(right.type):
+            cond = self.compare(s, op, left, self.as_it_is(right))
+            cond.equal = (cond.equal[0], right)
+            if right.key is not None:
+                cond.nt = cond.nt | {right.key}
+            return cond
         self.need(s, right)
         lt, rt = left.type, right.type
         if is_list(lt) or is_list(rt):
             s.fail_span("Lists can't be compared yet.", (left.span[0], right.span[1]),
                         hint='Go through a list with "For each ... in ...:".', teach="list")
-        ordered = ("number", "money", "percent")
+        ordered = ("number", "money", "percent", "time")
         if lt != rt or (op != "=" and lt not in ordered):
             span = (left.span[0], right.span[1])
             if lt != rt:
@@ -3645,7 +5026,7 @@ class Compiler:
                 s.fail_span(f"I can't compare {self.describe(lt)} with {self.describe(rt)}: "
                             f"{left.text} is {self.describe(lt)}, and {right.text} is {self.describe(rt)}.",
                             span, hint=hint, teach="compare_kinds")
-            s.fail_span("Only numbers, money and percentages can be more or less than each other.", span,
+            s.fail_span("Only numbers, money, percentages and times can be more or less than each other.", span,
                         teach="compare_kinds")
         lf, rf = left.fn, right.fn
         if op == "=":
@@ -3665,6 +5046,8 @@ class Compiler:
         cond.subject = left
         if op == "=":
             cond.equal = (left, right)
+        elif right.literal and rt == "number":
+            cond.bound = (op, right.fn(None))
         return cond
 
     # -------------------------------------------------------------- blocks
@@ -3763,7 +5146,19 @@ class Compiler:
             self.line = line
             self.define_fact_table(Sentence(line))
             return i + 1, None
-        step = self.statement(line)
+        if self.keyed_table_ahead(Sentence(line)):
+            self.line = line
+            self.define_keyed_table(Sentence(line))
+            return i + 1, None
+        outer, self.asking = self.asking, False
+        try:
+            step = self.statement(line)
+            if self.asking:
+                self.asks = True
+            if step is not None and self.asking and getattr(step, "waits", None) is None:
+                asking(step)
+        finally:
+            self.asking = outer or self.asking
         if step is None:
             return i + 1, None
         if getattr(step, "changes", False) and self.reactive and self.workout is None:
@@ -3833,6 +5228,12 @@ class Compiler:
                 if line is not None and error.line is not None and error.line is not line and len(error.trace) < 5:
                     error.trace.append(line)
                 raise
+        waits = getattr(fn, "waits", None)
+        if waits is not None:
+            async def waiting(env):
+                env.world.changed = True
+                await waits(env)
+            step.waits = waiting
         return step
 
     def program(self, lines):
@@ -3904,8 +5305,11 @@ class Compiler:
         if first.is_word("if") and not self.is_if_fails(lines[i - 1]):
             while i < len(lines) and lines[i].tokens[0].is_word("otherwise"):
                 i += 1
-        elif first.is_word("try") and i < len(lines) and self.is_if_fails(lines[i]):
-            i += 1
+        elif first.is_word("try"):
+            while i < len(lines) and self.is_if_fails(lines[i]):
+                i += 1
+            if i < len(lines) and self.is_either_way(lines[i]):
+                i += 1
         return i
 
     @staticmethod
@@ -3928,7 +5332,18 @@ class Compiler:
         step.leaves = getattr(fn, "leaves", False)
         step.line = line
         step.judging = getattr(fn, "judging", None)
-        step.async_model = getattr(fn, "async_model", None)
+        waits = getattr(fn, "waits", None)
+        if waits is not None:
+            async def waiting(env):
+                if env.world.trace is not None:
+                    env.world.traced(line)
+                try:
+                    await waits(env)
+                except EnglishError as error:
+                    if error.line is None:
+                        error.line = line
+                    raise
+            step.waits = waiting
         return step
 
     @staticmethod
@@ -4059,11 +5474,21 @@ class Compiler:
                     return
             if otherwise is not None:
                 run(otherwise, env)
+
+        if any(may_wait(steps) for _, steps in branches) or (otherwise is not None and may_wait(otherwise)):
+            async def waiting(env):
+                for cond_fn, steps in branches:
+                    if await awaited(cond_fn, env):
+                        await carry_out(steps, Env(env))
+                        return
+                if otherwise is not None:
+                    await carry_out(otherwise, Env(env))
+            step.waits = waiting
         step.answers = all_answer and otherwise is not None
         step.leaves = all_leave and otherwise is not None
         return i, step
 
-    def loop_body(self, lines, noun=None, binding=None, head=None):
+    def loop_body(self, lines, noun=None, binding=None, head=None, together=False):
         """Compile the block of a loop. Returns (loop id, steps), or (loop id, steps,
         condition) when `head` compiles a condition checked before each round
         ("While"): what it shows holds inside the block.
@@ -4075,7 +5500,7 @@ class Compiler:
         needless only because of what was known before the loop is let through
         ("lenient"); the block is then compiled once more, strictly.
         """
-        loop = {"id": self.uid(), "noun": noun}
+        loop = {"id": self.uid(), "noun": noun, "together": together}
         before = self.present
         mark = len(self.notes)
         self.loops.append(loop)
@@ -4084,6 +5509,7 @@ class Compiler:
         try:
             for attempt in range(8):
                 start = self.present
+                found = len(self.lint.problems) if self.lint is not None else 0
                 final = final or attempt == 7
                 self.lenient, self.lenient_used = (outer if final else True), False
                 # What is known at each "Skip" and "Stop repeating" aimed at this
@@ -4109,6 +5535,8 @@ class Compiler:
                 else:
                     self.present = start & end
                 del self.notes[mark:]
+                if self.lint is not None:
+                    del self.lint.problems[found:]
         finally:
             self.loops.pop()
             self.lenient, self.lenient_used = outer, outer_used or used_any
@@ -4140,6 +5568,17 @@ class Compiler:
         self.line = line
         s = Sentence(line)
         s.next()  # try
+        seconds = cond = None
+        if s.at_word("within"):
+            s.next()
+            self.strand_form(s, "Try within")
+            seconds = self.time_value(s, "Try within")
+        if s.at_word("while"):
+            s.next()
+            self.strand_form(s, "Try while")
+            start = s.peek().col
+            cond = self.condition(s).fn
+            said = line.text[start:s.prev_end(start)]
         self.needs_block(s, True)
         self.end(s)
         if i + 1 >= len(lines) or not self.is_if_fails(lines[i + 1]):
@@ -4148,25 +5587,38 @@ class Compiler:
                 hint="Say what to do when it goes wrong, at the same indent as the Try.", teach="try",
             )
         before = self.present
-        tried = self.block(line.children)
-        after_try = self.present
-        fails_line = lines[i + 1]
-        self.line = fails_line
-        if self.linting(fails_line):
-            self.lint.capital(fails_line)
-        s = Sentence(fails_line)
-        s.i = 3
-        self.needs_block(s, True)
-        self.end(s)
-        self.present = before
-        scope = Scope(self.scope)
-        scope.names[PROBLEM] = Binding(PROBLEM, "text")
-        scope.names[PROBLEM_ERROR] = Binding(PROBLEM_ERROR, "text")
-        fallback = self.block(fails_line.children, scope)
-        self.present = before & after_try & self.present
+        self.trying += 1
+        try:
+            tried = self.block(line.children)
+        finally:
+            self.trying -= 1
+        known = self.present
+        clauses, caught, k = [], {}, i + 1
+        while k < len(lines) and self.is_if_fails(lines[k]):
+            fails_line = lines[k]
+            self.line = fails_line
+            if self.linting(fails_line):
+                self.lint.capital(fails_line)
+            s = Sentence(fails_line)
+            s.i = 3
+            if clauses and clauses[-1][0] is None:
+                s.fail('A plain "If that fails:" is the last part of a "Try:": only "Either way:" may follow it.',
+                       s.toks[0], hint='Put each "If that fails because of ...:" before the plain "If that fails:".',
+                       teach="try")
+            tests = self.caught_kinds(s, caught) if s.at_words("because", "of") else None
+            self.needs_block(s, True)
+            self.end(s)
+            self.present = before
+            scope = Scope(self.scope)
+            scope.names[PROBLEM] = Binding(PROBLEM, "text")
+            scope.names[PROBLEM_ERROR] = Binding(PROBLEM_ERROR, "text")
+            clauses.append((tests, self.block(fails_line.children, scope)))
+            known = known & self.present
+            k += 1
+        self.present = before & known
         either = None
-        if i + 2 < len(lines) and self.is_either_way(lines[i + 2]):
-            either_line = lines[i + 2]
+        if k < len(lines) and self.is_either_way(lines[k]):
+            either_line = lines[k]
             self.line = either_line
             if self.linting(either_line):
                 self.lint.capital(either_line)
@@ -4185,11 +5637,98 @@ class Compiler:
                 if not error.recoverable:
                     raise
                 restore()
-                inner = Env(env)
-                inner.vars[PROBLEM] = error.message
-                inner.vars[PROBLEM_ERROR] = error
-                for inner_step in fallback:
-                    inner_step(inner)
+                for tests, fallback in clauses:
+                    if tests is None or any(test(error) for test in tests):
+                        inner = Env(env)
+                        inner.vars[PROBLEM] = error.message
+                        inner.vars[PROBLEM_ERROR] = error
+                        for inner_step in fallback:
+                            inner_step(inner)
+                        return
+                raise
+
+        waiting = may_wait(tried) or any(may_wait(fallback) for _, fallback in clauses) or \
+            (either is not None and may_wait(either)) or seconds is not None or cond is not None
+
+        async def attempt_waiting(env):
+            world = env.world
+            strands = world.strands
+            strand = strands.current
+            limit = None
+            if seconds is not None or cond is not None:
+                length = await awaited(seconds, env) if seconds is not None else None
+                limit = Limit(None if length is None else strands.now() + length,
+                              None if cond is None else (lambda: cond(env)), length, said if cond else None)
+            holding = strands.shared and may_wait(tried)
+            if holding:
+                hold, mark = strands.hold_begin()
+            else:
+                restore = world.snapshot(env)
+            if limit is not None:
+                strand.limits.append(limit)
+            try:
+                if limit is not None and limit.test is not None and not limit.test():
+                    raise limit.problem(True)
+                await carry_out(tried, Env(env))
+            except EnglishError as error:
+                if holding:
+                    strands.hold_end(hold, mark, False)
+                if not error.recoverable:
+                    raise
+                if not holding:
+                    restore()
+                owner = getattr(error, "owner", None)
+                if owner is not None and owner is not limit:
+                    raise
+                for tests, fallback in clauses:
+                    if tests is None or any(test(error) for test in tests):
+                        inner = Env(env)
+                        inner.vars[PROBLEM] = error.message
+                        inner.vars[PROBLEM_ERROR] = error
+                        await carry_out(fallback, inner)
+                        return
+                raise
+            except _Signal:
+                if holding:
+                    strands.hold_end(hold, mark, True)
+                raise
+            except GeneratorExit:
+                strand.hold = None
+                raise
+            except BaseException:
+                if holding:
+                    strands.hold_end(hold, mark, False)
+                raise
+            finally:
+                if limit is not None and limit in strand.limits:
+                    strand.limits.remove(limit)
+            if holding:
+                try:
+                    strands.hold_end(hold, mark, True)
+                except EnglishError as error:
+                    for tests, fallback in clauses:
+                        if tests is None or any(test(error) for test in tests):
+                            inner = Env(env)
+                            inner.vars[PROBLEM] = error.message
+                            inner.vars[PROBLEM_ERROR] = error
+                            await carry_out(fallback, inner)
+                            return
+                    raise
+
+        async def either_waiting(env):
+            try:
+                await attempt_waiting(env)
+            except _EndProgram:
+                raise
+            except EnglishError as error:
+                if not error.recoverable:
+                    raise
+                await carry_out(either, Env(env))
+                raise
+            except _Signal:
+                await carry_out(either, Env(env))
+                raise
+            await carry_out(either, Env(env))
 
         if either is None:
             step = attempt
@@ -4210,13 +5749,35 @@ class Compiler:
                     run(either, env)
                     raise
                 run(either, env)
-        leaves = self.leaves(tried) and self.leaves(fallback)
-        answers = self.answers(tried) and self.answers(fallback)
+        if waiting:
+            step.waits = attempt_waiting if either is None else either_waiting
+        leaves = self.leaves(tried) and all(self.leaves(fallback) for _, fallback in clauses)
+        answers = self.answers(tried) and all(self.answers(fallback) for _, fallback in clauses)
         if either is not None:
             leaves = leaves or self.leaves(either)
             answers = answers or self.answers(either)
         step.answers, step.leaves = answers, leaves
-        return i + (2 if either is None else 3), step
+        return k + (0 if either is None else 1), step
+
+    def caught_kinds(self, s, caught):
+        """'because of <kind> [or <kind>]...': the tests of the kinds a clause catches. `caught` is
+        what the clauses above it catch, so that a kind they already catch is refused."""
+        s.next()
+        s.next()
+        tests = []
+        while True:
+            start = s.peek()
+            key, said, test = self.problem_named(s)
+            first = caught.get(key) or (caught.get(("language", "failure")) if key[0] == "own" else None)
+            if first is not None:
+                where_ = "this clause" if first[0] is s.line else f"the clause on line {first[0].number}"
+                reason = f'"{said}" is named twice' if first[1] == said else f'"{said}" is a kind of failure'
+                s.fail_span(f"{reason}: {where_} catches it first.", (start.col, s.prev_end(start.col)),
+                            hint="Take it out, or move it above the clause that catches it.", teach="try")
+            caught[key] = (s.line, said)
+            tests.append(test)
+            if not s.eat_word("or"):
+                return tests
 
     # ---------------------------------------------------------- statements
 
@@ -4236,14 +5797,25 @@ class Compiler:
         if s.line.terminator == ":" and s.at_words("choose", "the", "answer", "by"):
             return self.choose_answer(s)
 
-        if word == "the" and s.peek(1).is_word("answer"):
-            self.needs_block(s, False)
+        many_lines = self.these_lines_end(s)
+        answer = word == "the" and s.peek(1).is_word("answer")
+        if many_lines and not (answer or word in ("let", "set")):
+            s.fail('"these lines:" is the whole value of "Let", "Set", "The answer is" or "use".', s.toks[-3],
+                   hint='Make the text with "Let" first, and use its name here: Let the question be these lines:',
+                   teach="these_lines")
+
+        if answer:
+            self.needs_block(s, many_lines)
             return self.answer(s)
 
         definition = None
-        if word in ("a", "an"):
+        if self.kind_of_problem_ahead(s):
+            definition = self.define_problem_kind
+        elif word in ("a", "an"):
             nxt = s.peek(2)
-            if nxt.is_word("has") or (nxt.is_punct("(") and s.peek(3).is_word("plural")):
+            if self.looks_like_ahead(s):
+                definition = self.define_pattern
+            elif nxt.is_word("has") or (nxt.is_punct("(") and s.peek(3).is_word("plural")):
                 definition = self.define_kind
             elif nxt.is_word("is") and s.peek(3).is_word("one") and s.peek(4).is_word("of"):
                 definition = self.define_choices
@@ -4253,6 +5825,10 @@ class Compiler:
                 definition = self.define_stored_adjective
             elif nxt.kind == "POS":
                 definition = self.define_rule
+            elif nxt.is_word("also") and s.peek(3).is_word("has"):
+                definition = self.define_more_properties
+            elif nxt.is_word("starts") and s.peek(3).is_word("with"):
+                definition = self.define_starts
             else:
                 kind = s.peek(1).text
                 if nxt.is_word("are"):
@@ -4296,6 +5872,11 @@ class Compiler:
         if word == "for" and s.peek(1).is_word("example"):
             self.needs_block(s, False)
             return self.example(s)
+        if not self.verbs_ahead(s):
+            form = self.strand_sentence(s, word)
+            if form is not None:
+                self.needs_block(s, form != self.wait)
+                return form(s)
         blocks = {"for": self.for_each, "repeat": self.repeat, "while": self.while_loop}
         simple = {
             "let": self.let, "set": self.assign, "add": self.assign, "subtract": self.assign,
@@ -4314,14 +5895,16 @@ class Compiler:
             self.needs_block(s, True)
             return self.except_assignment(s)
         if word in simple:
-            self.needs_block(s, False)
+            self.needs_block(s, many_lines)
             return simple[word](s)
-        if word in self.procs:
+        verbs = self.verbs_ahead(s)
+        if verbs:
             self.needs_block(s, False)
-            return self.call(s)
-        proc = self.procs.elsewhere(word)
-        if proc is not None:  # a verb of another file, which this one may not use
-            message, hint = self.unseen(word, proc.unit, word)
+            return self.call(s, verbs)
+        unseen = self.match_words(s, self.procs.all)
+        if unseen is not None:  # a verb of another file, which this one may not use
+            proc = self.procs.elsewhere(unseen[0])
+            message, hint = self.unseen(unseen[0], proc.unit, unseen[0])
             s.fail(message, first, hint=hint, teach="shared")
         advice = self.start_advice(s, first)
         if advice:
@@ -4335,6 +5918,23 @@ class Compiler:
             )
         starts = list(simple) + list(blocks) + ["if", "try", "otherwise", "use", "whenever", "judge"]
         self.not_a_verb(s, first, starts)
+
+    def strand_sentence(self, s, word):
+        """The sentence of section 12 that starts here, if any: the words are read so only at the
+        start of a sentence, and only where no verb of the program starts it."""
+        opens = s.line.terminator == ":"
+        if word == "wait" and not opens:
+            return self.wait
+        if word == "meanwhile" and opens and s.peek(1).kind == "END":
+            return self.meanwhile
+        if s.at_words(*TOGETHER) and opens and s.peek(4).kind == "END":
+            return self.together
+        if word == "every" and opens and s.peek(1).kind == "NUMBER" or word == "every" and opens and \
+                any(tok.is_word("until") for tok in s.toks):
+            return self.every
+        if s.at_words("whichever", "finishes", "first") and opens and s.peek(3).kind == "END":
+            return self.whichever
+        return None
 
     def not_a_verb(self, s, first, starts):
         """Refuse a sentence whose first word is not a verb: a word put in front of the
@@ -4429,7 +6029,8 @@ class Compiler:
         """Remember that each word of `name` is part of a name in `where_` (a registry,
         or None for one that is always in view), for defined_word."""
         for word in name.split(" "):
-            self.word_index.setdefault(word, []).append((name, where_))
+            if word != "the":
+                self.word_index.setdefault(word, []).append((name, where_))
 
     def defined_word(self, word):
         """Is `word` part of a name the program has given a meaning, that this file
@@ -4728,14 +6329,64 @@ class Compiler:
             s.fail(f"{subject} must be literal text without fill-ins.", tok)
         return tok.text[1:-1].replace('""', '"')
 
-    def fact_literal(self, s):
+    def fact_literal(self, s, kind=None):
+        if kind in self.match_kinds:
+            return self.fact_match(s, self.match_kinds[kind])
+        if kind is not None:
+            return self.fact_choice(s, kind)
         minus = bool(s.eat_punct("-"))
         tok = s.next()
         if tok.kind not in ("NUMBER", "MONEY", "PERCENT", "STRING") or (minus and tok.kind == "STRING"):
-            s.fail("A fact table value must be a literal number, money, percent or quoted text.", tok)
+            hint = None
+            if tok.kind == "WORD" and tok.low in self.choice_words:
+                word = self.choice_sets[self.choice_in(tok.low, None)[1]].word
+                hint = f'A column that holds choices names its set in brackets in the heading, such as "{word} ({word})".'
+            s.fail("A fact table value must be a literal number, money, percent or quoted text.", tok, hint=hint,
+                   teach="fact_column" if hint else None)
         if tok.kind == "STRING":
             return self.literal_text(s, tok, "A fact table value"), "text"
         return (-tok.value if minus else tok.value), tok.kind.lower()
+
+    def fact_choice(self, s, kind):
+        tok = s.peek()
+        match = self.match_words(s, self.choice_words) if tok.kind == "WORD" else None
+        if match is None or kind not in (entry[1] for entry in self.choices_named(match[0])):
+            if tok.kind == "STRING":
+                cset = self.choice_sets[kind]
+                s.fail(f"This column holds {pluralize(cset.word)}, and a choice is written without quotes: "
+                       f"{join_words(cset.displays, 'or')}.", tok, teach="fact_column")
+            self.not_a_choice(s, tok, kind)
+        for _ in range(match[1]):
+            s.next()
+        return self.choice_in(match[0], kind)[0], kind
+
+    def fact_match(self, s, pattern):
+        tok = s.next()
+        if tok.kind != "STRING":
+            s.fail(f"This column holds {pattern.plural}, each written as quoted text.", tok, teach="fact_column")
+        text = self.literal_text(s, tok, "A fact table value")
+        read, found = read_match(text, False, pattern.program, pattern.parts)
+        if not read:
+            s.fail(f"{tok.text} is not {article(pattern.name)}: it should look like {pattern.looks}.", tok,
+                   teach="fact_column")
+        return found, pattern.kind
+
+    def column_set(self, s):
+        found = self.pattern_ahead(s)
+        if found is not None:
+            for _ in range(found[1]):
+                s.next()
+            s.expect_punct(")")
+            return found[0].kind
+        tok = s.next()
+        if tok.kind == "WORD" and tok.low in self.choice_names:
+            s.expect_punct(")")
+            return self.choice_names[tok.low].name
+        self.misspelt(s, tok, list(self.choice_names), "fact_column")
+        s.fail(f'In the heading of a fact table, brackets name the set of choices or the pattern a column holds, '
+               f'and "{tok.text}" is neither.', tok,
+               hint="A column of numbers, money, percentages or text takes its type from the first row, with no "
+                    "brackets.", teach="fact_column")
 
     def define_fact_table(self, s):
         if self.scope is not self.globals:
@@ -4752,6 +6403,7 @@ class Compiler:
         s.expect_word("are")
         columns = []
         column_tokens = []
+        sets = []
         while not s.at_words("in", "that", "order"):
             words = []
             while s.peek().kind == "WORD" and not s.at_word("and", "in"):
@@ -4764,6 +6416,7 @@ class Compiler:
                 s.fail(f'Column "{column}" is listed twice.', words[0])
             columns.append(column)
             column_tokens.append(words)
+            sets.append(self.column_set(s) if s.eat_punct("(") else None)
             if s.at_words("in", "that", "order"):
                 break
             if not (s.eat_punct(",") or s.eat_word("and")):
@@ -4800,51 +6453,7 @@ class Compiler:
             if entry_key in entries:
                 row.fail(f'The key {key.text}' + (f' at {threshold}' if has_threshold else '') + ' is listed twice.', key)
             row.expect_word("has")
-            values, row_types = [], []
-            field_locations = {}
-            if line.terminator == ":":
-                if not row.at_end():
-                    row.fail("A fact table row block starts after has.")
-                if not line.children:
-                    row.fail("A fact table row block needs its columns.")
-                fields = {}
-                for child in line.children:
-                    field = Sentence(child)
-                    words = []
-                    while field.peek().kind == "WORD" and not field.at_word("is"):
-                        words.append(field.next())
-                    column = " ".join(t.low for t in words)
-                    if column not in columns:
-                        field.fail(f'Column "{column}" is not declared in this table.', words[0] if words else field.peek())
-                    if column in fields:
-                        field.fail(f'Column "{column}" is listed twice.', words[0])
-                    field.expect_word("is")
-                    value, type_ = self.fact_literal(field)
-                    if not field.at_end() or child.children or child.terminator != ".":
-                        field.fail("A fact table field ends with a period and has no block.")
-                    fields[column] = (value, type_)
-                    field_locations[column] = (field, words[0])
-                missing = [c for c in columns if c not in fields]
-                if missing:
-                    row.fail(f'Column "{missing[0]}" is missing from this row.', key)
-                values, row_types = map(list, zip(*(fields[c] for c in columns)))
-            else:
-                while not row.at_end():
-                    value, type_ = self.fact_literal(row)
-                    values.append(value)
-                    row_types.append(type_)
-                    if row.at_end():
-                        break
-                    if not (row.eat_punct(",") or row.eat_word("and")):
-                        row.fail('Separate values with commas or "and".')
-                    row.eat_word("and")
-                    if row.at_end():
-                        row.fail("A value is missing after the separator.")
-                if line.children or line.terminator != ".":
-                    row.fail("A fact table row ends with a period and has no block.")
-                if len(values) != len(columns):
-                    row.fail(f"This row has {len(values)} value{'s' if len(values) != 1 else ''}, but the table has "
-                             f"{len(columns)} column{'s' if len(columns) != 1 else ''}.", key)
+            values, row_types, field_locations = self.row_values(row, line, key, columns, sets, "has")
             if types is None:
                 types = row_types
             elif types != row_types:
@@ -4852,6 +6461,161 @@ class Compiler:
                 location, token = field_locations.get(columns[mismatch], (row, key))
                 location.fail(f'The "{columns[mismatch]}" column needs {types[mismatch]}, but this row has {row_types[mismatch]}.', token)
             entries[entry_key] = FactRow(key_value, tuple(values))
+        self.fact_table_kind(s, name, names, columns, column_tokens, types, rows, threshold_table)
+
+    def row_values(self, row, line, key, columns, sets, verb):
+        values, row_types = [], []
+        field_locations = {}
+        if line.terminator == ":":
+            if not row.at_end():
+                row.fail(f"A fact table row block starts after {verb}.")
+            if not line.children:
+                row.fail("A fact table row block needs its columns.")
+            fields = {}
+            for child in line.children:
+                field = Sentence(child)
+                words = []
+                while field.peek().kind == "WORD" and not field.at_word("is"):
+                    words.append(field.next())
+                column = " ".join(t.low for t in words)
+                if column not in columns:
+                    field.fail(f'Column "{column}" is not declared in this table.', words[0] if words else field.peek())
+                if column in fields:
+                    field.fail(f'Column "{column}" is listed twice.', words[0])
+                field.expect_word("is")
+                value, type_ = self.fact_literal(field, sets[columns.index(column)])
+                if not field.at_end() or child.children or child.terminator != ".":
+                    field.fail("A fact table field ends with a period and has no block.")
+                fields[column] = (value, type_)
+                field_locations[column] = (field, words[0])
+            missing = [c for c in columns if c not in fields]
+            if missing:
+                row.fail(f'Column "{missing[0]}" is missing from this row.', key)
+            values, row_types = map(list, zip(*(fields[c] for c in columns)))
+        else:
+            while not row.at_end():
+                value, type_ = self.fact_literal(row, sets[len(values)] if len(values) < len(sets) else None)
+                values.append(value)
+                row_types.append(type_)
+                if row.at_end():
+                    break
+                if not (row.eat_punct(",") or row.eat_word("and")):
+                    row.fail('Separate values with commas or "and".')
+                row.eat_word("and")
+                if row.at_end():
+                    row.fail("A value is missing after the separator.")
+            if line.children or line.terminator != ".":
+                row.fail("A fact table row ends with a period and has no block.")
+            if len(values) != len(columns):
+                row.fail(f"This row has {len(values)} value{'s' if len(values) != 1 else ''}, but the table has "
+                         f"{len(columns)} column{'s' if len(columns) != 1 else ''}.", key)
+        return values, row_types, field_locations
+
+    def keyed_table_ahead(self, s):
+        toks = s.toks
+        give = next((k for k, t in enumerate(toks) if t.kind != "WORD" or t.is_word("give", "gives")), None)
+        return (s.line.terminator == ":" and toks[0].is_word("the") and give is not None and give >= 2
+                and toks[give].kind == "WORD" and toks[give + 1].is_word("a", "an", "some")
+                and any(t.is_word("for") for t in toks[give:]))
+
+    def table_part(self, s, what):
+        article_tok = s.eat_word("a", "an", "some")
+        if not article_tok:
+            s.fail(f'In this heading, each {what} is written with "a" or "an" and its type in brackets, as in '
+                   '"a multiplier (number)".', teach="keyed_table")
+        toks = []
+        while s.peek().kind == "WORD" and not s.at_word("and", "for") and s.peek().low not in PREPOSITIONS:
+            toks.append(s.next())
+        if not toks:
+            s.fail(f'This needs the name of a {what} here, after "{article_tok.text}".', teach="keyed_table")
+        self.check_new_name(s, toks, f"a {what} name")
+        name = " ".join(t.low for t in toks)
+        if not s.eat_punct("("):
+            s.fail(f'The {what} "{name}" needs its type in brackets, as in "{article(name)} (number)".', toks[-1],
+                   teach="keyed_table")
+        type_ = self.bracket_type(s)
+        if type_ not in ("number", "money", "percent", "text") and type_ not in self.choice_sets:
+            s.fail(f'A fact table holds numbers, money, percentages, text and choices, but "{name}" is '
+                   f"{self.describe(type_)}.", toks[0], teach="keyed_table")
+        return name, type_, toks
+
+    def key_literal(self, row, name, type_):
+        start = row.peek()
+        value, have = self.fact_literal(row, type_ if type_ in self.choice_sets else None)
+        if have != type_:
+            row.fail(f"The {name} is {self.describe(type_)}, but {row.line.text[start.col:row.toks[row.i - 1].end]} "
+                     f"is {self.describe(have)}.", start, teach="keyed_table")
+        return value
+
+    def define_keyed_table(self, s):
+        if self.scope is not self.globals:
+            s.fail("A fact table belongs at the top level.")
+        s.next()
+        names = []
+        while not s.at_word("give", "gives"):
+            names.append(s.next())
+        name = " ".join(t.low for t in names)
+        self.check_new_name(s, names, "a fact table name")
+        self.name_is_new(s, name, names[0])
+        s.next()
+        columns, column_tokens, types = [], [], []
+        while True:
+            column, type_, toks = self.table_part(s, "column")
+            if column in columns:
+                s.fail(f'Column "{column}" is listed twice.', toks[0])
+            columns.append(column)
+            column_tokens.append(toks)
+            types.append(type_)
+            if s.at_word("for"):
+                break
+            if not (s.eat_punct(",") or s.eat_word("and")):
+                s.fail('Separate columns with commas or "and", and then write "for" and the keys.',
+                       teach="keyed_table")
+            s.eat_word("and")
+        keys = []
+        link = s.next()
+        while True:
+            key, type_, toks = self.table_part(s, "key")
+            if key in columns or any(key == k for _, k, _ in keys):
+                s.fail(f'"{key}" is already named in this heading.', toks[0], teach="keyed_table")
+            keys.append((link.low, key, type_))
+            if s.at_end():
+                break
+            link = s.next()
+            if link.kind != "WORD" or link.low not in PREPOSITIONS - {"for"}:
+                s.fail('Each key after the first starts with a linking word, such as "against", "at" or "by".', link,
+                       teach="keyed_table")
+        usage = "Its rows go: " + self.key_pattern(keys, lambda key: f"<{key}>") + " gives ..."
+        if not s.line.children:
+            s.fail("A fact table needs at least one row.")
+        sets = [type_ if type_ in self.choice_sets else None for type_ in types]
+        rows, seen = {}, {}
+        for line in s.line.children:
+            row = Sentence(line)
+            first = row.peek()
+            parts = []
+            for k, (prep, key, type_) in enumerate(keys):
+                if k:
+                    row.expect_word(prep, hint=usage, teach="keyed_table")
+                parts.append(self.key_literal(row, key, type_))
+            if row.at_word("has"):
+                row.fail('A row of this table ends its keys with "gives", as its heading does.', row.peek(),
+                         teach="keyed_table", fix=row.replace(row.peek(), "gives"))
+            written = line.text[first.col:row.prev_end(first.col)]
+            row.expect_word("gives", hint=usage, teach="keyed_table")
+            values, row_types, _ = self.row_values(row, line, first, columns, sets, "gives")
+            for column, type_, have in zip(columns, types, row_types):
+                if have != type_:
+                    row.fail(f'The "{column}" column holds {self.describe(type_)}, but this row has '
+                             f"{self.describe(have)}.", first, teach="keyed_table")
+            if tuple(parts) in seen:
+                row.fail(f"These keys are listed twice: {written}, first on line {seen[tuple(parts)].number}.", first,
+                         teach="keyed_table")
+            seen[tuple(parts)] = line
+            rows[tuple(parts)] = FactRow(written, tuple(values))
+        self.fact_table_kind(s, name, names, columns, column_tokens, types, rows, keys=keys)
+
+    def fact_table_kind(self, s, name, names, columns, column_tokens, types, rows, threshold=False, keys=None):
         kind = f"\0facts:{self.uid()}"
         K = Kind(kind, name, s.line, word=f"row of {name}")
         K.adjectives = View(lambda word, adj: True)
@@ -4860,7 +6624,7 @@ class Compiler:
             K.props[column] = Prop(column, type_, lambda world, row, i=i: row.values[i], "a fact table")
         self.kinds[kind] = K
         self.member_names.update(columns)
-        self.fact_tables[name] = FactTable(name, kind, rows, self.unit, threshold_table)
+        self.fact_tables[name] = FactTable(name, kind, rows, self.unit, threshold, keys)
         self.defines("fact table", name, s.line, names[0].col, names[-1].end - names[0].col)
         for column, words, type_ in zip(columns, column_tokens, types):
             self.defines("property", column, s.line, words[0].col, words[-1].end - words[0].col,
@@ -4903,9 +6667,137 @@ class Compiler:
         self.kind_words_free(s, ktok, name, plural)
         s.expect_word("has", teach="kind_form")
         K = Kind(key, plural, s.line, word=name)
-        example = 'For example: "A dragon has an age (number) and a lair (text)."'
+        self.properties(s, K)
+        self.defines("kind", name, s.line, ktok.col, len(ktok.text))
+        if plural != pluralize(name):
+            ptok = next(t for t in s.toks if t.is_word(plural))
+            self.defines("plural of a kind", plural, s.line, ptok.col, len(ptok.text), of=name)
+        self.defines_properties(s, K, K.fields)
+        K.unit = self.unit
+        K.adjectives = View(lambda word, adj: self.can_see(adj.unit, word))
+        K.props = View(lambda word, prop: self.can_see(prop.unit, word))
+        self.kinds[key] = K
+        self.nouns[name] = (key, False)
+        self.nouns[K.plural] = (key, True)
+        self.member_names.update(K.fields)
+
+    def define_more_properties(self, s):
+        K, ktok = self.kind_described_here(s, "be given more properties")
+        if K.started is not None:
+            s.fail(f"{cap(article(K.word))} is given starting values on line {K.started.number}, and its properties "
+                   "are described before that.", ktok, hint=f"Move this sentence above line {K.started.number}.",
+                   teach="more_properties")
+        added = self.properties(s, K)
+        self.defines_properties(s, K, added)
+        self.member_names.update(added)
+        self.note(f'"{K.word}" also has {join_words(added)}')
+
+    def kind_described_here(self, s, doing):
+        s.next()
+        ktok = s.next()
+        K = self.need_kind(s, ktok)
+        if K.unit is not self.unit or K.line.library:
+            s.fail(f"{cap(article(K.word))} is described {where(K.line)}, so it can {doing} only there.", ktok,
+                   hint="Write this sentence in that file, after the sentence that describes the kind.",
+                   teach="more_properties")
+        if K.made is not None and K.made_by is not None:
+            verb = K.made_by
+            maker = 'a "Whenever" block' if verb.verb == "whenever" else f'the verb "{verb.verb}"'
+            s.fail(f'{cap(article(K.word))} is made by {maker} above, in "{K.made.text.strip()}" '
+                   f"(line {K.made.number}), so it can't {doing} after that.", ktok,
+                   hint=f"Move this sentence above line {verb.line.number}.", teach="more_properties")
+        if K.made is not None:
+            s.fail(f"{cap(article(K.word))} is already made on line {K.made.number}, so it can't {doing} after that.",
+                   ktok, hint=f"Move this sentence above line {K.made.number}.", teach="more_properties")
+        s.next()
+        s.next()
+        return K, ktok
+
+    def define_starts(self, s):
+        K, ktok = self.kind_described_here(s, "be given starting values")
+        starts = {}
+        usage = f'For example: "{cap(article(K.word))} starts with a level of 0 and a mood of calm."'
         while True:
-            if not s.eat_word("a", "an"):
+            if not s.eat_word("a", "an", "some"):
+                s.fail('After "starts with" comes a property, with "a" or "an", and then "of" and its starting '
+                       'value, such as "a level of 0".', hint=usage, teach="starts_form")
+            toks = []
+            while s.peek().kind == "WORD" and not s.at_word("of"):
+                toks.append(s.next())
+            fname = " ".join(t.low for t in toks)
+            self.startable(s, K, fname, toks)
+            if fname in starts or fname in K.starts:
+                s.fail(f'{cap(article(K.word))}\'s {fname} is given a starting value twice.', toks[0],
+                       hint="Give it one.", teach="starts_form")
+            s.expect_word("of", hint=usage, teach="starts_form")
+            starts[fname] = self.starting_value(s, K, fname)
+            if s.at_end():
+                break
+            comma, conj = s.eat_punct(","), s.eat_word("and")
+            if not (comma or conj):
+                s.fail('Starting values are separated by a comma or by "and".', hint=usage, teach="list_commas")
+        K.starts.update(starts)
+        K.started = K.started or s.line
+        self.note(f"a new {K.word} starts with these values for its {join_words(starts)}, unless a \"whose\" gives "
+                  "another")
+
+    def startable(self, s, K, fname, toks):
+        if fname in K.fields and not is_list(K.fields[fname]):
+            return
+        if not toks:
+            s.fail('This needs the name of a property here, before "of".', teach="starts_form")
+        if fname in K.fields:
+            s.fail(f"{cap(article(K.word))}'s {fname} is a list, and a list already starts empty.", toks[0],
+                   hint="Take it out of this sentence.", teach="starts_form")
+        if fname in K.props:
+            s.fail(f"{cap(article(K.word))}'s {fname} is worked out, so it has no starting value.", toks[0],
+                   teach="starts_form")
+        if len(toks) == 1:
+            self.misspelt(s, toks[0], list(K.fields), "unknown_property")
+        s.fail(f'{cap(article(K.word))} has no "{fname}".', toks[0],
+               hint=f"{cap(article(K.word))} has: " + ", ".join(K.fields) + ".", teach="unknown_property")
+
+    def starting_value(self, s, K, fname):
+        want = K.fields[fname]
+        tok = s.peek()
+        if base(want) in self.choice_sets and tok.kind == "WORD" and not tok.is_word("nothing", "yes", "no"):
+            return self.fact_choice(s, base(want))[0]
+        minus = s.eat_punct("-")
+        tok = s.next()
+        if tok.kind in ("NUMBER", "MONEY", "PERCENT"):
+            value, type_ = (-tok.value if minus else tok.value), tok.kind.lower()
+        elif tok.kind == "STRING" and not minus:
+            value, type_ = self.literal_text(s, tok, "A starting value"), "text"
+        elif tok.is_word("nothing") and not minus:
+            value, type_ = None, "nothing"
+        elif tok.is_word("yes", "no") and not minus:
+            value, type_ = tok.is_word("yes"), YES_NO
+        else:
+            s.fail("A starting value is written out: a number, money, a percentage, quoted text, a choice or "
+                   '"nothing".', tok, teach="starts_form")
+        if not self.fits(type_, want):
+            written = s.line.text[(minus or tok).col:tok.end]
+            s.fail(f"{cap(article(K.word))}'s {fname} is {self.describe(want)}, but {written} is "
+                   f"{self.describe(type_)}.", tok, teach="fit")
+        return value
+
+    def defines_properties(self, s, K, fnames):
+        ftoks = [t for t in s.toks if t.kind == "WORD"]
+        for fname in fnames:
+            words = fname.split(" ")
+            at = next((k for k in range(len(ftoks)) if [t.low for t in ftoks[k:k + len(words)]] == words), None)
+            if at is not None:
+                first, last = ftoks[at], ftoks[at + len(words) - 1]
+                self.defines("property", fname, s.line, first.col, last.end - first.col, of=K.word,
+                             type_=K.fields[fname])
+
+    def properties(self, s, K):
+        name, key, plural = K.word, K.name, K.plural
+        example = 'For example: "A dragon has an age (number) and a lair (text)."'
+        added = {}
+        while True:
+            lead = s.eat_word("a", "an", "some")
+            if not lead:
                 tok = s.peek()
                 if tok.kind == "WORD" and tok.low not in KEYWORDS:  # "A dragon has age (number)."
                     s.fail(f'A property takes an article: "{article(tok.text)}".', tok, teach="article",
@@ -4915,12 +6807,23 @@ class Compiler:
             toks = []
             while s.peek().kind == "WORD" and not s.at_word("and"):
                 toks.append(s.next())
+            if not toks and lead.is_word("some"):
+                s.fail('A property called "some" is written with "a": "a some".', lead, teach="article",
+                       fix=s.replace(lead, "a some"))
             if not toks:
-                s.fail('This needs the name of a property here, after "a" or "an".', hint=example, teach="kind_form")
+                s.fail(f'This needs the name of a property here, after "{lead.text}".', hint=example,
+                       teach="kind_form")
+            if lead.is_word("some") and toks[0].is_word("some"):
+                s.fail(f'A property whose name starts with "some" is written with "a": "a {toks[0].text} ...".',
+                       lead, hint=f'Write "a {" ".join(t.text for t in toks)}".', teach="article",
+                       fix=s.replace(lead, "a"))
             self.check_new_name(s, toks, "a property name")
             fname = " ".join(t.low for t in toks)
-            if fname in K.fields:
+            if fname in added:
                 s.fail(f'"{fname}" is listed twice.', toks[0], hint="Take one of them out.", teach="taken")
+            if fname in K.fields or fname in K.props:
+                s.fail(f'{cap(article(name))} already has "{fname}".', toks[0], hint="Take this one out.",
+                       teach="taken")
             if fname in self.workouts:
                 s.fail(f'"{fname}" is already something that is worked out'
                        f'{self.elsewhere(self.workouts[fname].unit)}, so a property can\'t share its name.', toks[0],
@@ -4932,45 +6835,41 @@ class Compiler:
                     "Types: number, money, text, percent, or a kind you have described.", teach="kind_form",
                 )
             type_at = s.peek().col
-            K.fields[fname] = self.bracket_type(s, also=(name, key, plural))
-            if K.fields[fname] == key and self.linting(s.line):
+            added[fname] = type_ = self.bracket_type(s, also=(name, key, plural))
+            if type_ == key and self.linting(s.line):
                 # "A node has a next (node).": the first node would need another before it.
                 close = s.toks[s.i - 1]
                 self.lint.warn(s.line, toks[0].col, close.end - toks[0].col,
                                f"{cap(article(name))} could never be made: each one needs another {name} as its "
                                f"{fname} before it can be made.", f'Let the {fname} be missing: "({name}, if any)".',
                                "endless_kind", swap(s.line, type_at, close.col, f"{name}, if any"))
-            if base(K.fields[fname]) == YES_NO:
+            if base(type_) == YES_NO:
                 s.fail(
                     f'A property can\'t be yes or no. A yes-or-no fact about {article(name)} is an adjective.', toks[0],
                     hint=f'Write it as its own sentence: "{article(name).capitalize()} can be {fname}."',
                     teach="yes_no_property",
                 )
-
+            many = is_list(type_) or self.looks_plural(toks[-1].low)
+            written = " ".join(t.text for t in toks)
+            if lead.is_word("some") and not many:
+                s.fail(f'"{written}" is one value, so it takes "{article(written).split(" ")[0]}", not "some".', lead,
+                       hint='"some" goes with a plural name or a list, as in "some moves (list of text)".',
+                       teach="some_plural", fix=s.replace(lead, article(written).split(" ")[0]))
+            if not lead.is_word("some") and is_list(type_) and self.linting(s.line):
+                self.lint.warn(s.line, lead.col, len(lead.text),
+                               f'"{written}" holds a list, so it reads better with "some" than with "{lead.text}".',
+                               None, "some_plural", s.replace(lead, "some"))
             if s.at_end():
                 break
             comma, conj = s.eat_punct(","), s.eat_word("and")
             if not (comma or conj):
                 s.fail('Properties are separated by a comma or by "and".', hint=example, teach="list_commas")
-        self.defines("kind", name, s.line, ktok.col, len(ktok.text))
-        if plural != pluralize(name):
-            ptok = next(t for t in s.toks if t.is_word(plural))
-            self.defines("plural of a kind", plural, s.line, ptok.col, len(ptok.text), of=name)
-        for fname in K.fields:
-            ftoks = [t for t in s.toks if t.kind == "WORD"]
-            words = fname.split(" ")
-            at = next((k for k in range(len(ftoks)) if [t.low for t in ftoks[k:k + len(words)]] == words), None)
-            if at is not None:
-                first, last = ftoks[at], ftoks[at + len(words) - 1]
-                self.defines("property", fname, s.line, first.col, last.end - first.col, of=name,
-                             type_=K.fields[fname])
-        K.unit = self.unit
-        K.adjectives = View(lambda word, adj: self.can_see(adj.unit, word))
-        K.props = View(lambda word, prop: self.can_see(prop.unit, word))
-        self.kinds[key] = K
-        self.nouns[name] = (key, False)
-        self.nouns[K.plural] = (key, True)
-        self.member_names.update(K.fields)
+        K.fields.update(added)
+        return list(added)
+
+    @staticmethod
+    def looks_plural(word):
+        return word.endswith("s") and not word.endswith(("ss", "us", "is"))
 
     def plural_hint(self, word):
         """For a word that looks like the plural of a kind but is not it ("children"
@@ -5020,7 +6919,8 @@ class Compiler:
                 every = old + new
                 listed = ", ".join(every[:-1]) + " and " + every[-1] if len(every) > 1 else every[0]
                 hint = (f"To give {article(name)} more properties, add them to that sentence. Line {earlier.number} "
-                        f"would read: {cap(article(name))} has {listed}.")
+                        f"would read: {cap(article(name))} has {listed}.\n"
+                        f"Or add them in a sentence of their own: {cap(article(name))} also has {join_words(new)}.")
             else:
                 hint = "This sentence adds nothing new: take it out."
         s.fail(f"{cap(article(name))} was already described {at}, and a kind is described only once.", ktok,
@@ -5067,11 +6967,11 @@ class Compiler:
             if choice in (c for c, _, _ in choices):
                 s.fail(f'"{choice}" is listed twice.', toks[0], hint="List each choice once.", teach="choices_form")
             found = self.name_clash(choice)
-            if found is not None:
+            if found is not None and found[0] != "a choice":
                 what, owner = found
                 self.refuse_clash(s, toks[0], choice, what, owner,
                                   hint="A choice is a name: it can't also be a kind, a thing, a variable or "
-                                       "a worked-out value, nor a choice of another set.")
+                                       "a worked-out value.")
             choices.append((choice, " ".join(t.text for t in toks), toks[0]))
             if s.at_end():
                 break
@@ -5095,8 +6995,385 @@ class Compiler:
         self.choice_sets[key] = cset
         self.choice_names[word] = cset
         for choice, display, _ in choices:
-            self.choice_words[choice] = Named(display, key, self.unit)
+            self.choice_words.add(choice, Named(display, key, self.unit))
         self.note(f'"{word}" → one of {join_words([d for _, d, _ in choices], "or")}')
+
+    @staticmethod
+    def looks_like_ahead(s):
+        """Is this "A <name> looks like ...": a pattern being described?"""
+        k = 1
+        while s.peek(k).kind == "WORD" and s.peek(k).low not in KEYWORDS and not s.peek(k).is_word("looks"):
+            k += 1
+        return k > 1 and s.peek(k).is_word("looks") and s.peek(k + 1).is_word("like")
+
+    def define_pattern(self, s):
+        """A <name> looks like <piece>, <piece> ... and <piece>."""
+        s.next()
+        toks = []
+        while not s.at_word("looks"):
+            toks.append(s.next())
+        s.next()
+        s.next()
+        self.check_new_name(s, toks, "the name of a pattern")
+        name = " ".join(t.low for t in toks)
+        plural = pluralize(name)
+        for word in (name, plural):
+            self.name_is_new(s, word, toks[0])
+        self.not_an_adjective(s, toks, "the name of a pattern")
+        parts = []
+        start = s.i
+        pieces = self.pattern_list(s, parts)
+        self.end(s)
+        ways = self.pattern_ways(pieces)
+        if ways > PATTERN_WAYS:
+            s.fail_span(f"This pattern is too large to search with: at each character of a text it may have to "
+                        f"follow {ways} ways at once, and the most is {PATTERN_WAYS}.",
+                        (s.toks[start].col, s.toks[-1].col),
+                        hint=self.pattern_size_hint(pieces), teach="pattern_use")
+        kind = f"\0match:{self.uid()}"
+        K = Kind(kind, plural, s.line, unit=self.unit, word=name)
+        K.adjectives = View(lambda word, adj: True)
+        K.props = View(lambda word, prop: True)
+        for part, type_ in parts:
+            K.props[part] = Prop(part, type_, lambda world, found, part=part: found.parts[part], "a pattern")
+        self.kinds[kind] = K
+        self.member_names.update(part for part, _ in parts)
+        program = self.pattern_program(pieces, [], True) + [("match", 2 * len(parts))]
+        pattern = Pattern(name, plural, program, pieces, kind, parts, self.unit, self.pattern_words(s, start), ways)
+        self.match_kinds[kind] = pattern
+        self.patterns[name] = (pattern, False)
+        self.patterns[plural] = (pattern, True)
+        self.defines("pattern", name, s.line, toks[0].col, toks[-1].end - toks[0].col)
+        for part, type_ in parts:
+            at = self.part_written(s, part) or (toks[0], toks[-1])
+            self.defines("property", part, s.line, at[0].col, at[1].end - at[0].col, of=name, type_=type_)
+        self.note(f'"{name}" is a pattern' + (f" with {join_words(part for part, _ in parts)}" if parts else ""))
+
+    @staticmethod
+    def part_written(s, part):
+        """(first, last) token of the name a pattern gives a part, after "called the"."""
+        words, toks = part.split(" "), s.toks
+        for k in range(1, len(toks) - len(words) + 1):
+            if toks[k - 1].is_word("the") and [tok.low for tok in toks[k:k + len(words)]] == words:
+                return toks[k], toks[k + len(words) - 1]
+        return None
+
+    @staticmethod
+    def pattern_words(s, start):
+        """The pieces of a pattern as they were written, without the names given to its parts."""
+        text, toks = s.line.text, s.toks
+        kept, at, k = [], toks[start].col, start
+        while k < len(toks) - 1:
+            if toks[k].is_word("called") and toks[k + 1].is_word("the"):
+                kept.append(text[at:toks[k - 1].end])
+                k += 2
+                while toks[k].kind == "WORD" and toks[k].low not in KEYWORDS:
+                    k += 1
+                if toks[k].is_punct("("):
+                    while not toks[k].is_punct(")"):
+                        k += 1
+                    k += 1
+                at = toks[k - 1].end
+            else:
+                k += 1
+        kept.append(text[at:toks[-1].col])
+        return "".join(kept).strip()
+
+    def pattern_list(self, s, parts):
+        """Pieces matched one after another, listed as a list is: "a, b and c"."""
+        pieces = [self.piece(s, parts, False)]
+        while s.peek().is_punct(",") or s.at_word("and"):
+            if s.eat_punct(","):
+                s.eat_word("and")
+            else:
+                s.next()
+            pieces.append(self.piece(s, parts, False))
+        return ("seq", pieces)
+
+    def piece(self, s, parts, optional, union=True):
+        """A piece of a pattern, perhaps with "called the <name>" and "(number)" after it."""
+        node = self.piece_itself(s, parts, optional, union)
+        if not s.at_word("called"):
+            return node
+        if node[0] == "perhaps":
+            return ("perhaps", self.named_part(s, parts, True, node[1]))
+        return self.named_part(s, parts, optional, node)
+
+    def named_part(self, s, parts, optional, node):
+        """'called the <name> [(number)]' after a piece."""
+        s.next()
+        s.expect_word("the", hint='For example: "some digits called the column (number)".', teach="pattern_form")
+        toks = []
+        while s.peek().kind == "WORD" and s.peek().low not in KEYWORDS:
+            toks.append(s.next())
+        if not toks:
+            s.fail('After "called the" comes the name of the part.', teach="pattern_form")
+        self.check_new_name(s, toks, "the name of a part")
+        name = " ".join(t.low for t in toks)
+        if any(name == part for part, _ in parts):
+            s.fail(f'Two parts are called "{name}".', toks[0], hint="Give each part its own name.",
+                   teach="pattern_form")
+        type_ = "text"
+        if s.eat_punct("("):
+            bracket = s.peek()
+            if self.bracket_type(s) != "number":
+                s.fail('A part is text, or a number written "(number)".', bracket, teach="pattern_form")
+            if not self.only_digits(node):
+                s.fail(f'"{name}" can be read as a number only if it is made of digits.', bracket,
+                       hint='For example: "some digits called the row (number)".', teach="pattern_form")
+            type_ = "number"
+        self.kind_named(s, name, type_, (toks[0].col, toks[-1].end), "part")
+        parts.append((name, opt(type_) if optional else type_))
+        return ("part", len(parts) - 1, node)
+
+    @staticmethod
+    def only_digits(node):
+        return node[0] in ("one", "count") and node[-1]
+
+    def piece_itself(self, s, parts, optional, union):
+        tok = s.peek()
+        if tok.kind == "STRING":
+            s.next()
+            text = self.literal_text(s, tok, "A piece of a pattern")
+            if not text:
+                s.fail('An empty text is no piece of a pattern: leave it out, or write "perhaps" before a piece '
+                       "that may be missing.", tok, teach="pattern_form")
+            return ("text", text)
+        if s.at_words("the", "start") or s.at_words("the", "end"):
+            s.next()
+            return (s.next().low,)
+        if s.at_word("the"):
+            s.fail('Inside "looks like", another pattern is named with "a" or "an", never "the".', tok,
+                   teach="pattern_form")
+        if s.eat_word("perhaps"):
+            return ("perhaps", self.piece_itself(s, parts, True, union))
+        if s.at_words("one", "of", "the", "characters", "of"):
+            for _ in range(5):
+                s.next()
+            text_tok = s.next()
+            text = self.literal_text(s, text_tok, "The characters") if text_tok.kind == "STRING" else ""
+            if not text:
+                s.fail('After "one of the characters of" comes a quoted text, such as "aeiou".', text_tok,
+                       teach="pattern_form")
+            return ("one", frozenset(text).__contains__, all(c in "0123456789" for c in text))
+        if s.at_words("one", "of"):
+            return self.one_of_pieces(s, parts)
+        if s.at_words("any", "text"):
+            s.next()
+            s.next()
+            return ("any text",)
+        if s.at_words("any", "character"):
+            s.next()
+            return ("one",) + self.characters(s, False, union)
+        if s.eat_word("some"):
+            return self.counted(s, union, 1, None, "some")
+        if s.at_words("any", "number", "of"):
+            for _ in range(3):
+                s.next()
+            return self.counted(s, union, 0, None, "any number of")
+        if s.at_words("at", "least") or s.at_words("at", "most"):
+            s.next()
+            most = s.next().is_word("most")
+            count_tok = s.peek()
+            count = self.piece_count(s)
+            if most and count == 0:
+                s.fail("A piece counted at most 0 times matches nothing: leave it out.", count_tok,
+                       teach="pattern_form")
+            return self.counted(s, union, 0, count, "at most") if most else self.counted(s, union, count, None, "at least")
+        if tok.kind == "NUMBER":
+            low = high = self.piece_count(s)
+            if s.eat_word("to"):
+                high = self.piece_count(s)
+                if high < low:
+                    s.fail(f"{low} to {high} counts down: write the smaller number first.", tok, teach="pattern_form")
+            if high == 0:
+                s.fail("A piece counted 0 times matches nothing: leave it out.", tok, teach="pattern_form")
+            return self.counted(s, union, low, high, s.line.text[tok.col:s.prev_end(tok.col)])
+        if s.at_word("a", "an"):
+            s.next()
+            found = self.characters(s, False, union)
+            if found is not None:
+                return ("one",) + found
+            singular = [key for key in self.patterns if not self.patterns[key][1]]
+            match = self.match_words(s, singular)
+            if match:
+                for _ in range(match[1]):
+                    s.next()
+                return ("pattern", self.patterns[match[0]][0])
+        self.no_piece(s, tok)
+
+    def no_piece(self, s, tok):
+        if tok.kind == "END":
+            s.fail('The pattern stops too soon: a piece belongs here.', tok, teach="pattern_form")
+        s.fail(f'"{s.line.text[tok.col:tok.end]}" is no piece of a pattern I know.', tok,
+               hint='A piece is a quoted text, "a letter", "a digit", "a space", "a character", "some letters", '
+                    '"3 digits", "perhaps ...", "one of ...", "any text", "the start", "the end", or another '
+                    'pattern with "a" or "an".', teach="pattern_form")
+
+    def piece_count(self, s):
+        tok = s.next()
+        if tok.kind != "NUMBER" or tok.value.denominator != 1 or tok.value < 0:
+            s.fail("A piece is counted with a whole number, such as 3.", tok, teach="pattern_form")
+        if tok.value > PATTERN_COUNT:
+            s.fail(f"A piece may be counted at most {PATTERN_COUNT:,} times.", tok, teach="pattern_form")
+        return int(tok.value)
+
+    def counted(self, s, union, low, high, how):
+        one = 1 in (low, high)
+        found = self.characters(s, True, union) or (self.characters(s, False, union, bare=True) if one else None)
+        if found is None:
+            s.fail(f'After "{how}" comes a piece of one character, in the plural, such as "letters", "digits" or '
+                   '"spaces".', teach="pattern_form")
+        return ("count", found[0], low, high, found[1])
+
+    @staticmethod
+    def character_words(s, plural, offset=0):
+        """(the words of a piece of one character at the cursor, how many there are), or None."""
+        for words in CHARACTERS:
+            written = words + "s" if plural else words
+            if all(s.peek(offset + k).is_word(w) for k, w in enumerate(written.split(" "))):
+                return words, len(written.split(" "))
+        return None
+
+    def characters(self, s, plural, union, bare=False):
+        """A piece of one character, after its article or its count: (what it matches, whether
+        it is a digit). "a character other than <piece>"; "a letter or a digit". `bare`: after
+        a count of 1, as in "1 space or line break", where no article follows "or"."""
+        found = self.character_words(s, plural)
+        if found is None:
+            return None
+        words, count = found
+        for _ in range(count):
+            s.next()
+        atom = CHARACTERS[words]
+        digits = words == "digit"
+        if words == "character" and s.at_words("other", "than"):
+            s.next()
+            s.next()
+            tok = s.peek()
+            other = self.piece_itself(s, [], False, union)
+            if other[0] == "text" and len(other[1]) == 1:
+                other = ("one", other[1].__eq__, False)
+            if other[0] != "one":
+                s.fail('After "other than" comes a piece of one character, such as "a digit" or "one of the '
+                       'characters of" a text.', tok, teach="pattern_form")
+            atom, digits = (lambda char, other=other[1]: not other(char)), False
+        if union and s.at_word("or"):
+            article_words = 0 if plural or bare else (1 if s.peek(1).is_word("a", "an") else -1)
+            if article_words >= 0 and self.character_words(s, plural, 1 + article_words):
+                s.next()
+                if article_words:
+                    s.next()
+                other, other_digits = self.characters(s, plural, union, bare)
+                atom, digits = (lambda char, one=atom, other=other: bool(one(char) or other(char))), \
+                    digits and other_digits
+        return atom, digits
+
+    def one_of_pieces(self, s, parts):
+        """one of <piece>, <piece> or <piece>: the first that lets the rest match."""
+        start = s.next()
+        s.next()
+        options = [self.piece_itself(s, parts, True, False)]
+        while not s.eat_word("or"):
+            if not s.eat_punct(","):
+                s.fail('"One of" lists its pieces with commas, and "or" before the last.', start,
+                       hint='For example: one of "Mr", "Mrs" or "Ms".', teach="pattern_form")
+            options.append(self.piece_itself(s, parts, True, False))
+        options.append(self.piece_itself(s, parts, True, False))
+        return ("one of", options)
+
+    @staticmethod
+    def pattern_size_hint(pieces):
+        kinds = set()
+
+        def look(node):
+            kinds.add(node[0])
+            for piece in node[1] if node[0] in ("seq", "one of") else node[1:2] if node[0] == "perhaps" else ():
+                look(piece)
+        look(pieces)
+        if "one of" in kinds:
+            return ('A long "one of" is the usual cause. Split it into a few patterns and look for each, or keep the '
+                    "texts in a fact table and look the text up there.")
+        if "perhaps" in kinds:
+            return 'Many "perhaps" pieces are the usual cause. Write "at most 5 letters" in place of five of them.'
+        return 'A large count is the usual cause. Write "some letters" for any number of letters, and check the length apart.'
+
+    def pattern_ways(self, node):
+        """The most steps that read a character which a search for these pieces may follow at once.
+        The search costs at most this many tests for each character of the text."""
+        kind = node[0]
+        if kind in ("seq", "one of"):
+            return sum(self.pattern_ways(piece) for piece in node[1])
+        if kind == "text":
+            return text_ways(node[1])
+        if kind == "count":
+            return node[2] + 1 if node[3] is None else node[3]
+        if kind in ("one", "any text"):
+            return 1
+        if kind in ("start", "end"):
+            return 0
+        if kind == "perhaps":
+            return self.pattern_ways(node[1]) + 3  # a branch costs about as much as three more ways (measured)
+        if kind == "pattern":
+            return node[1].ways
+        return self.pattern_ways(node[2])
+
+    def pattern_program(self, node, steps, capture):
+        """Add to `steps` the steps that match a pattern's pieces (runtime.pattern_match). A quoted text is
+        compared character by character, and a piece of one character is tested by a test of one character
+        the compiler made; so nothing a program writes is ever read as the syntax of a regular expression. With `capture`, the named parts save where they start and end."""
+        kind = node[0]
+        if kind == "seq":
+            for piece in node[1]:
+                self.pattern_program(piece, steps, capture)
+        elif kind == "text":
+            steps.extend(("is", char) for char in node[1])
+        elif kind == "one":
+            steps.append(("char", node[1]))
+        elif kind == "count":
+            one, low, high = ("char", node[1]), node[2], node[3]
+            steps.extend([one] * low)
+            if high is None:
+                loop = len(steps)
+                steps.extend([("split", loop + 1, loop + 3), one, ("jump", loop)])
+            else:
+                places = []
+                for _ in range(high - low):
+                    places.append(len(steps))
+                    steps.extend([None, one])
+                for at in places:
+                    steps[at] = ("split", at + 1, len(steps))
+        elif kind == "any text":
+            loop = len(steps)
+            steps.extend([("split", loop + 3, loop + 1), ("char", CHARACTERS["character"]), ("jump", loop)])
+        elif kind in ("start", "end"):
+            steps.append((kind,))
+        elif kind == "perhaps":
+            at = len(steps)
+            steps.append(None)
+            self.pattern_program(node[1], steps, capture)
+            steps[at] = ("split", at + 1, len(steps))
+        elif kind == "one of":
+            jumps = []
+            for option in node[1][:-1]:
+                at = len(steps)
+                steps.append(None)
+                self.pattern_program(option, steps, capture)
+                jumps.append(len(steps))
+                steps.append(None)
+                steps[at] = ("split", at + 1, len(steps))
+            self.pattern_program(node[1][-1], steps, capture)
+            for at in jumps:
+                steps[at] = ("jump", len(steps))
+        elif kind == "pattern":
+            self.pattern_program(node[1].pieces, steps, False)
+        else:
+            if capture:
+                steps.append(("save", 2 * node[1]))
+            self.pattern_program(node[2], steps, capture)
+            if capture:
+                steps.append(("save", 2 * node[1] + 1))
+        return steps
 
     def define_adjective(self, s):
         s.next()
@@ -5105,10 +7382,30 @@ class Compiler:
         atok = s.next()
         self.check_new_name(s, [atok], "an adjective")
         self.adjective_is_new(s, atok, K)
+        roles = []
+        while s.peek().kind == "WORD" and s.peek().low in PREPOSITIONS:
+            ptok = s.next()
+            if any(role.prep == ptok.low for role in roles):
+                s.fail(f'"{ptok.text}" is used twice, so I couldn\'t tell the two apart.', ptok,
+                       hint="Give each role its own linking word.", teach="adjective_roles")
+            role = self.param(s, ptok.low, stops=PREPOSITIONS | {"when"})
+            if role.name in K.fields or role.name in K.props:
+                s.fail(f'{cap(article(K.word))} already has a property called "{role.name}", so the role needs '
+                       "another name.", ptok, hint="Give the role its own name, with its type in brackets.",
+                       teach="adjective_roles")
+            roles.append(role)
         s.expect_word("when", hint='For example: "A dragon is ancient when its age is at least 500."',
                       teach="adjective_form")
         start = s.peek().col
         self.scope = self.subject_scope(K.name)
+        if roles:
+            self.scope = self.role_scope(s, roles, atok)
+            for binding in self.scope.names.values():
+                binding.focus = False
+            if K.word in self.scope.names:
+                s.fail(f'There are two things called "{K.word}" here, so "the {K.word}" would be ambiguous.', atok,
+                       hint=f'Give the role its own name: "a rival ({K.word})".', teach="ambiguous_name")
+            self.scope.names[K.word] = Binding(K.word, K.name, focus=True, slot=K.name)
         # Find out whether it reads only its own thing's stored properties: then a change
         # to one thing can change it only for that thing (World.noting).
         self.rule_for, self.probe = K.name, {"local": True}
@@ -5121,8 +7418,10 @@ class Compiler:
             local = self.probe["local"]
             self.rule_for, self.probe = None, None
         source = s.line.text[start:].rstrip(".").strip()
-        adj = K.adjectives[atok.low] = Adj(atok.low, self.subject_fn(K.name, cond.fn), source, unit=self.unit,
-                                                   line=s.line, local=local, mark=self.slot(atok.low, self.unit))
+        test = self.roles_fn(K.name, roles, cond.fn) if roles else self.subject_fn(K.name, cond.fn)
+        adj = K.adjectives[atok.low] = Adj(atok.low, test, source, unit=self.unit, line=s.line,
+                                           local=local and not roles, mark=self.slot(atok.low, self.unit),
+                                           roles=roles or None)
         self.declare("adjective", atok.low, s.line, (atok.col, len(atok.text)), lambda: adj.used, of=K.word)
         self.adjective_names.add(atok.low)
 
@@ -5141,6 +7440,9 @@ class Compiler:
     def kind_named(self, s, name, type_, span, what):
         """Inside a block, a variable or role may have a kind's name only when it holds
         a thing of that kind: "the card" then means a card either way."""
+        if name in self.patterns:
+            s.fail_span(f'"the {name}" would read as the pattern "{self.patterns[name][0].name}".', span,
+                        hint=f"Choose another name for the {what}.", teach="kind_variable")
         noun = self.nouns.get(name)  # only a kind this file may name can be meant
         if noun is None or (not noun[1] and base(type_) == noun[0]):
             return
@@ -5212,6 +7514,10 @@ class Compiler:
         atok = s.next()
         self.check_new_name(s, [atok], "an adjective")
         self.adjective_is_new(s, atok, K)
+        if s.peek().kind == "WORD" and s.peek().low in PREPOSITIONS:
+            s.fail(f'"{atok.text} {s.peek().text} ..." takes a role, so it is worked out each time and can\'t be '
+                   "stored.", s.peek(), hint=f'Say when it holds: "{cap(article(K.word))} is {atok.text} '
+                                             f'{s.peek().text} ... when ...".', teach="adjective_roles")
         self.end(s)
         name = atok.low
         source = f'stored for each {K.word}, set with "Now"'
@@ -5423,11 +7729,14 @@ class Compiler:
                 if b.name == name and b.unit is not None and b.unit is not unit and b.unit.shares_name(name):
                     return "a variable", b.unit
         for view, what in ((self.names, "a thing"), (self.workouts, "a worked-out value"), (self.nouns, "a kind"),
-                           (self.choice_words, "a choice"), (self.fact_tables, "a fact table")):
+                           (self.choice_words, "a choice"), (self.fact_tables, "a fact table"),
+                           (self.patterns, "a pattern")):
             found = view.clash(name, unit, shared_as)
             if found is not None:
                 if view is self.nouns:
                     return ("the plural of a kind" if found[1] else "a kind"), self.kinds[found[0]].unit
+                if view is self.patterns:
+                    return what, found[0].unit
                 return what, found.unit
         return None
 
@@ -5448,9 +7757,9 @@ class Compiler:
         s.next()  # to
         if s.at_words("work", "out", "the"):
             return self.define_workout(s, outside)
-        vtok = s.next()
-        self.check_new_name(s, [vtok], "a verb")
-        verb = vtok.low
+        vtoks = self.verb_words(s)
+        vtok = vtoks[0]
+        verb = " ".join(t.low for t in vtoks)
         earlier = self.procs.clash(verb, self.unit)
         if earlier is not None:
             if not self.can_see(earlier.unit, verb):
@@ -5462,8 +7771,6 @@ class Compiler:
         params = []
         if s.at_word("a", "an"):
             params.append(self.param(s, None))
-        elif s.peek().kind == "WORD" and s.peek().low in self.nouns and not self.nouns[s.peek().low][1]:
-            self.param(s, None)  # "To feed dragon:" is refused there, with the article
         while not s.at_end():
             ptok = s.next()
             if ptok.kind != "WORD" or ptok.low not in PREPOSITIONS:
@@ -5492,18 +7799,54 @@ class Compiler:
                                   "sentence uses must never depend on what its values are.", teach="verb_shapes")
             earlier.shapes.append(proc)
             proc.shapes = earlier.shapes
-        self.declare("verb", verb, s.line, (vtok.col, len(vtok.text)), lambda: proc.used,
+        self.declare("verb", verb, s.line, (vtok.col, vtoks[-1].end - vtok.col), lambda: proc.used,
                      roles=[(p.prep, p.name, p.type) for p in params])
         if earlier is None:
             self.procs[verb] = proc  # registered first, so it can call itself
+        proc.effects = Effects(scope)
         if outside:
             step = self.outside_verb(s, proc)
             if self.reactive:  # the library's Python code may change things
                 step = self.watched(step, None)
             proc.body = [step]
+            proc.effects.changes.append((("library", self.library[0]), "set", s.line))
             return
-        with self.fresh(verb=proc):
+        with self.fresh(verb=proc), self.recording(proc.effects):
             proc.body = self.block(s.line.children, scope)
+
+    def verb_words(self, s):
+        """The words of a verb being taught: every word after "To" up to the first "a", "an",
+        linking word or colon, perhaps going on with "the" and the words that name what it does."""
+        toks, the = [s.next()], None
+        while s.peek().kind == "WORD" and not s.at_word("a", "an") and s.peek().low not in PREPOSITIONS:
+            tok = s.peek()
+            if tok.low == "the":
+                if the is not None:
+                    s.fail('A verb names what it does with "the" once.', tok, teach="verb_words")
+                the = tok
+            elif the is None and tok.low in self.nouns and not self.nouns[tok.low][1]:
+                self.param(s, None)  # "To feed dragon:" is refused there, with the article
+            elif the is not None and (tok.low == "of" or s.peek(1).kind == "POS"):
+                s.fail("The words of a verb are plain words, without \"of\" or \"'s\", because \"the moves of ...\" "
+                       "and \"the rival's ...\" are values.", tok,
+                       hint='For example: "To show the moves for a fighter:".', teach="verb_words")
+            toks.append(s.next())
+        if the is toks[-1]:
+            s.fail('After "the" come the words that name what the verb does, as in "To draw the battle screen:".',
+                   the, teach="verb_words")
+        self.check_new_name(s, [t for t in toks if t is not the], "a verb")
+        return toks
+
+    def verbs_ahead(self, s):
+        """Every verb whose words start the sentence, longest first: (its words, how many)."""
+        found = []
+        words = []
+        while len(words) < MATCH_WORDS and s.peek(len(words)).kind == "WORD":
+            words.append(s.peek(len(words)).low)
+            key = " ".join(words)
+            if key in self.procs:
+                found.insert(0, (key, len(words)))
+        return found
 
     @staticmethod
     def one_question(line):
@@ -5652,7 +7995,8 @@ class Compiler:
             w.asks = True
             w.body = [self.question_body(s, w, scope)]
             return
-        with self.fresh(workout=w):
+        w.effects = Effects(scope)
+        with self.fresh(workout=w), self.recording(w.effects):
             w.body = self.block(s.line.children, scope)
         if not self.answers(w.body):
             raise EnglishError(
@@ -5912,14 +8256,22 @@ class Compiler:
                 hint=f'Define it first: "{article(K.word).capitalize()} is {atok.text} when ..." '
                      f'or "{article(K.word).capitalize()} can be {atok.text}."',
             )
+        if adj.roles:
+            role = adj.roles[0]
+            s.fail(f'"{atok.text}" takes {article(role.name)}, so nothing can watch for {article(K.word)} becoming '
+                   f"{atok.text}: it is worked out only when a sentence asks with its {role.name}.", atok,
+                   hint=f'Test it where it matters: "If ... is {atok.text} {role.prep} ...:".', teach="adjective_roles")
         self.end(s)
         adj.used = True
         self.note(f'"{atok.text}" → {adj.source}')
         if not self.reactive:  # program() looks ahead for every "Whenever"
             raise EnglishError("This reaction was not expected by the compiler.", s.line, start.col, len(start.text))
         kind = K.name
-        with self.fresh(verb=Proc("whenever", [], s.line)):
-            body = self.block(s.line.children, self.subject_scope(kind))  # the thing is kept under its kind's key
+        scope = self.subject_scope(kind)
+        effects = Effects(scope)
+        self.reaction_effects.append((kind, effects))
+        with self.fresh(verb=Proc("whenever", [], s.line)), self.recording(effects):
+            body = self.block(s.line.children, scope)  # the thing is kept under its kind's key
         text = s.line.text.strip().rstrip(":").strip()
         test, adjective, becomes, local = adj.fn, adj.mark, not negated, adj.stored or adj.local
         line, word = s.line, atok.low
@@ -6217,6 +8569,8 @@ class Compiler:
         for view, what in ((self.names, "a thing"), (self.workouts, "a worked-out value"), (self.procs, "a verb"), (self.fact_tables, "a fact table")):
             found += [(key, what, None) for key, value in view.every()
                       if value.unit is unit and unit.shares_name(key)]
+        found += [(c.word, "a set of choices", None) for c in self.choice_sets.values()
+                  if c.unit is unit and unit.shares_name(c.word)]
         found += [(b.name, "a variable", None) for b in self.globals.names.values()
                   if b.unit is unit and unit.shares_name(b.name)]
         return found
@@ -6248,6 +8602,8 @@ class Compiler:
                     mine = ("a worked-out value", self.workouts[word].unit)
                 elif word in self.fact_tables:
                     mine = ("a fact table", self.fact_tables[word].unit)
+                elif word in self.choice_names:
+                    mine = ("a set of choices", self.choice_names[word].unit)
                 elif word in self.nouns:
                     plural = self.nouns[word][1]
                     mine = ("the plural of a kind" if plural else "a kind", self.kinds[self.nouns[word][0]].unit)
@@ -6346,7 +8702,7 @@ class Compiler:
                 s.fail("This needs a name here, as it was defined, without \"the\".", hint=usage,
                        teach="shares_form")
             for tok in toks:
-                if tok.low in ("the", "a", "an"):
+                if tok.low in ("a", "an") or tok.is_word("the") and tok is toks[0]:
                     s.fail("Names are listed as they were defined, without an article.", tok, hint=usage,
                            teach="shares_form", fix=swap(s.line, tok.col, toks[1].col, "")
                            if tok is toks[0] and len(toks) > 1 else None)
@@ -6381,12 +8737,29 @@ class Compiler:
         kinds = self.kinds.values()
         if any(adj.unit is unit for K in kinds for adj in K.adjectives.anywhere(name)):
             found.append("adjective")
-        if any(prop.unit is unit for K in kinds for prop in K.props.anywhere(name)):
+        if any(entry[0].unit is unit and not entry[1] for entry in self.patterns.anywhere(name)):
+            found.append("pattern")
+        if any(kind.unit is unit for kind in self.problem_kinds.anywhere(name)):
+            found.append("kind of problem")
+        if any(c.unit is unit for c in self.choice_names.anywhere(name)):
+            found.append("set of choices")
+        elif any(prop.unit is unit for K in kinds for prop in K.props.anywhere(name)):
             found.append("property")
         return found
 
+    def share_choices(self, unit):
+        """A set of choices that a file shares, by name or as the type of a property of a kind
+        it shares, is shared with its words."""
+        kinds = [K for K in self.kinds.values() if K.unit is unit and unit.shares_name(K.word)]
+        types = {base(item_type(t) if is_list(t) else t) for K in kinds for t in K.fields.values()}
+        for cset in self.choice_sets.values():
+            if cset.unit is unit and (unit.shares_name(cset.word) or cset.name in types):
+                unit.shares.update([cset.word] + cset.choices)
+
     def check_shares(self, unit):
         """At the end of a file: every name it shares must be one thing it defined."""
+        if unit.shares is not None:
+            self.share_choices(unit)
         for name, (line, col, width, _) in unit.share_at.items():
             found = self.defined_by(unit, name)
             message = hint = None
@@ -6458,7 +8831,7 @@ class Compiler:
 
     def outside_verb(self, s, proc):
         """The body of a verb that is done by the library."""
-        lib, fn = self.library_function(s, "verb_" + proc.verb)
+        lib, fn = self.library_function(s, "verb_" + proc.verb.replace(" ", "_"))
         roles = [(p.name, p.name.replace(" ", "_")) for p in proc.params]
 
         def step(env):
@@ -6477,7 +8850,7 @@ class Compiler:
 
         def step(env):
             value = call_library(lib, fn, env.world, {key: env.get(role) for role, key in roles})
-            converted = from_library(value, w.type)
+            converted = from_library(value, w.type, self.choice_sets)
             if converted is _MISMATCH:
                 shown = repr(value)
                 if len(shown) > 60:
@@ -6557,6 +8930,7 @@ class Compiler:
                    hint="Make it in a verb, or where the worked-out value is used.", teach="working_out")
         K, marks = self.thing_head(s)
         kind = K.name
+        self.affects("set", ("things", kind))
         if s.eat_word("called"):
             name = self.expr(s)
             self.need(s, name)
@@ -6652,12 +9026,15 @@ class Compiler:
                     f"but {value.text} is {self.describe(value.type)}.", value.span, teach="fit",
                 )
             values[fname] = value.fn
-        missing = [f for f, t in K.fields.items() if f not in values and not is_opt(t) and not is_list(t)]
+        missing = [f for f, t in K.fields.items()
+                   if f not in values and f not in K.starts and not is_opt(t) and not is_list(t)]
         if missing:
             s.fail(
                 f"{article(K.word).capitalize()} also needs {join_words(article(m) for m in missing)}.", at,
                 hint=f'Add: "whose {missing[0]} is ...".', teach="thing_form",
             )
+        if K.made is None:
+            K.made, K.made_by = s.line, self.verb
         return values
 
     @staticmethod
@@ -6665,7 +9042,8 @@ class Compiler:
         """fn(env) -> a new thing of kind K, checked against the kind's rules."""
         kind = K.name
         # A list property not given starts empty; any other property not given is nothing.
-        absent = [(f, () if is_list(t) and not is_opt(t) else None) for f, t in K.fields.items() if f not in values]
+        absent = [(f, K.starts[f] if f in K.starts else () if is_list(t) and not is_opt(t) else None)
+                  for f, t in K.fields.items() if f not in values]
 
         def make(env):
             world = env.world
@@ -6716,8 +9094,12 @@ class Compiler:
             start = s.next().col
             kind, make = self.new_thing(s)
             value = self.stamp(s, Expr(kind, make), start)
+        elif self.these_lines_end(s, s.i):
+            value = self.these_lines(s)
         else:
-            value = self.whole_value(s, declared)
+            self.failing = self.keep_match = (s, s.i)
+            value = self.must_succeed(s, self.whole_value(s, declared))
+            self.keep_match = None
         self.end(s)
         if declared is None:
             if value.type == "nothing":
@@ -6725,6 +9107,11 @@ class Compiler:
                     "Nothing of what sort? I can't tell what this may hold later.", value.span,
                     hint=f'Say so in brackets: "Let {name} (number, if any) be nothing."', teach="let_form",
                 )
+            if value.type == SHARED:
+                written = " ".join(t.text for t in toks)
+                the = "the " if s.toks[1].is_word("the") else ""
+                mends = [f'"Let {the}{written} ({word}) be {value.text}."' for word in self.sets_of(value)]
+                self.which_set(s, value, hint="Say which in brackets: " + join_words(mends, "or"))
             declared = value.type
         elif not self.fits(value.type, declared):
             if base(value.type) == base(declared):
@@ -6755,7 +9142,7 @@ class Compiler:
         return step
 
     def target(self, s):
-        expr = self.primary(s)
+        expr = self.primary(s, keep=True)
         kind = expr.target[0] if expr.target else None
         if kind == "item":  # "item 2 of the scores": what is changed is the list
             self.check_target(s, expr.target[1])
@@ -6877,6 +9264,8 @@ class Compiler:
         target = self.target(s)
         if target.target[0] == "var":
             self.scope.find(target.target[1]).reads -= 1
+        if target.target[0] in ("var", "field"):
+            self.unread(target)
         self.linking(s, "set", "to")
         s.expect_word("to", hint='For example: "Set the total to 0."', teach="linking_word")
         value = self.whole_value(s, target.declared)
@@ -6930,10 +9319,16 @@ class Compiler:
         if verb == "set":
             target = self.target(s)
             if target.target[0] == "var":
-                self.scope.find(target.target[1]).reads -= 1  # set, not read
+                self.scope.find(target.target[1]).reads -= 1
+            if target.target[0] in ("var", "field"):
+                self.unread(target)
             self.linking(s, "set", "to")
             s.expect_word("to", hint='For example: "Set the total to 0."', teach="linking_word")
-            new = value = self.whole_value(s, target.declared)
+            self.failing = (s, s.i)
+            if self.these_lines_end(s, s.i):
+                new = value = self.these_lines(s)
+            else:
+                new = value = self.must_succeed(s, self.whole_value(s, target.declared))
             if target.target[0] == "item":
                 target, new = self.item_set(s, target, value)
         elif verb in ("add", "subtract"):
@@ -6958,6 +9353,7 @@ class Compiler:
                 new = self.list_add(s, verb, target, value)
             else:
                 new = self.arith(s, "+" if verb == "add" else "-", target, value)
+                self.adding = True
         else:
             target = self.target(s)
             self.linking(s, verb, "by")
@@ -6989,6 +9385,10 @@ class Compiler:
             self.present = self.present | {target.key}
         put, fn = self.store(target), new.fn
         step = lambda env: put(env, fn(env))  # noqa: E731
+        adding, self.adding = self.adding, False
+        self.changed_by(target, adding)
+        if adding and target.target[0] in ("var", "field"):
+            step = self.held_add(target, step)
         # An adjective may read a property or a top-level variable, never a variable of a block.
         if target.target[0] != "var" or target.target[1] in self.globals.names:
             self.changing(step)
@@ -7001,11 +9401,26 @@ class Compiler:
             s.fail("Working something out can't say anything.",
                    hint="Say it from a verb, or where the worked-out value is used.", teach="working_out")
         s.next()
+        if s.at_words("a", "blank", "line") and s.peek(3).kind == "END":
+            return self.blank_line(s)
         value = self.expr(s)
         self.end(s)
         self.sayable(s, value)
+        if value.text == '""' and self.linting(s.line):
+            self.lint.warn(s.line, s.toks[0].col, value.span[1] - s.toks[0].col,
+                           'An empty line is said with "Say a blank line.".', None, "blank_line",
+                           swap(s.line, value.span[0], value.span[1], "a blank line"))
         fn, type_ = value.fn, value.type
         return lambda env: env.world.out(fmt(fn(env), type_))
+
+    def blank_line(self, s):
+        s.next()
+        if any(self.match_words(s, view) == ("blank line", 2) for view in (self.scope.visible(), self.names,
+                                                                             self.workouts)):
+            s.fail_span('"Say a blank line." can be read two ways: as an empty line, or as saying "blank line", '
+                        "which is a name here.", (s.toks[1].col, s.toks[3].end),
+                        hint='For an empty line, write: Say "".', teach="blank_line")
+        return lambda env: env.world.out("")
 
     def answer(self, s):
         """The answer is <expression>.  Ends a "To work out" block."""
@@ -7024,7 +9439,7 @@ class Compiler:
         return step
 
     def answer_value(self, s):
-        value = self.whole_value(s, self.workout.type)
+        value = self.these_lines(s) if self.these_lines_end(s, s.i) else self.whole_value(s, self.workout.type)
         self.end(s)
         w = self.workout
         if not self.fits(value.type, w.type):
@@ -7046,6 +9461,376 @@ class Compiler:
             )
         return self.loops[-1]
 
+    # what sentences read and change (section 12.7, rule 2) -----------------
+
+    @contextmanager
+    def recording(self, effects):
+        self.recorders.append(effects)
+        try:
+            yield effects
+        finally:
+            self.recorders.pop()
+
+    def affects(self, how, key, binding=None):
+        """Note that the sentence reads (`how` None) or changes ("add" or "set") `key`."""
+        for effects in self.recorders:
+            if binding is not None and self.belongs(binding, effects.boundary):
+                continue
+            if how is None:
+                effects.reads.append((key, self.line))
+            else:
+                effects.changes.append((key, how, self.line))
+
+    def belongs(self, binding, boundary):
+        """Was `binding` made inside the scope `boundary`?"""
+        scope = self.scope
+        while scope is not None:
+            if any(b is binding for b in scope.names.values()):
+                return True
+            if scope is boundary:
+                return False
+            scope = scope.parent
+        return False
+
+    def merge_effects(self, effects, args=None):
+        tags = {name: self.owner_tag(value) for name, value in args.items()} if args is not None else None
+        for recorder in self.recorders:
+            recorder.merge(effects, self.line, tags)
+
+    def owner_tag(self, owner):
+        key = owner.key
+        if key is not None and key[0] == "thing":
+            return key
+        if key is not None and key[0] == "var":
+            if key[1] in self.own_things:
+                return "own"
+            active = self.verb or self.workout
+            if active is not None and any(p.name == key[1] for p in active.params):
+                return ("role", key[1])
+        return None
+
+    def target_key(self, target):
+        if target.target[0] == "var":
+            binding = self.scope.find(target.target[1])
+            return ("var", binding), binding
+        if target.target[0] == "field":
+            _, owner, name, K = target.target
+            return ("field", K.name, name, self.owner_tag(owner)), None
+        return None, None
+
+    def unread(self, target):
+        key, _ = self.target_key(target)
+        if key is None:
+            return
+        for effects in self.recorders:
+            for k in range(len(effects.reads) - 1, -1, -1):
+                if effects.reads[k][0] == key:
+                    del effects.reads[k]
+                    break
+
+    def changed_by(self, target, adding):
+        key, binding = self.target_key(target)
+        if key is None:
+            return
+        if adding:
+            self.unread(target)
+        self.affects("add" if adding else "set", key, binding)
+        if self.strand_scope is not None and binding is not None and binding.slot not in self.globals.names \
+                and not self.belongs(binding, self.strand_scope):
+            raise EnglishError(f'"Meanwhile" sees {target.text} as it was when it started, so it can\'t change it.',
+                               self.line, hint="Change a property of a thing, or a top-level variable, instead.",
+                               teach="strands")
+
+    @staticmethod
+    def held_add(target, step):
+        """An Add or a Subtract that a waiting Try holding its changes keeps as the amount added."""
+        if target.target[0] == "var":
+            slot = target.target[1]
+            key = lambda env: ("var", slot)  # noqa: E731
+        else:
+            owner_fn, name = target.target[1].fn, target.target[2]
+            key = lambda env: (owner_fn(env), name)  # noqa: E731
+        now = target.fn
+
+        def held(env):
+            hold = env.world.hold
+            if hold is None:
+                step(env)
+                return
+            old = now(env)
+            step(env)
+            hold.added(key(env), now(env) - old)
+        for name in ("changes", "focus"):
+            if hasattr(step, name):
+                setattr(held, name, getattr(step, name))
+        return held
+
+    def with_reactions(self, effects):
+        """The effects, with those of every reaction to a kind whose things they change."""
+        kinds = {key[1] for key, _, _ in effects.changes if key[0] in ("field", "mark")}
+        whole = Effects()
+        whole.reads, whole.changes = list(effects.reads), list(effects.changes)
+        seen = set()
+        while kinds - seen:
+            kind = (kinds - seen).pop()
+            seen.add(kind)
+            for reacting, extra in self.reaction_effects:
+                if reacting == kind:
+                    whole.merge(extra, None)
+                    kinds |= {key[1] for key, _, _ in extra.changes if key[0] in ("field", "mark")}
+        return whole
+
+    def check_conflicts(self):
+        """Section 12.7, rule 2: strands that may happen in either order must not clash."""
+        for line, strands, how, starts in self.conflict_checks:
+            whole = [self.with_reactions(effects) for effects in strands]
+            for a in range(len(whole)):
+                for b in range(a + 1, len(whole)):
+                    conflict = self.conflict(whole[a], whole[b], how)
+                    if conflict is not None:
+                        self.refuse_conflict(line, starts, a, b, conflict, how)
+
+    def conflict(self, one, other, how):
+        own_differs = how == "together"
+        for first, second in ((one, other), (other, one)):
+            for key, way, _ in first.changes:
+                for read, _ in second.reads:
+                    if same_place(key, read, own_differs):
+                        return key, "reads"
+                if how == "first":
+                    continue
+                for changed, also, _ in second.changes:
+                    if same_place(key, changed, own_differs) and not (
+                            way == also == "add" and not self.ruled(key)
+                            and not any(same_place(key, r, own_differs) for r, _ in one.reads + other.reads)):
+                        return key, "changes"
+        return None
+
+    def ruled(self, key):
+        return key[0] == "field" and key[1] in self.kinds and bool(self.kinds[key[1]].rules)
+
+    def refuse_conflict(self, line, starts, a, b, conflict, how):
+        key, what = conflict
+        said = self.said_key(key)
+        if how == "together":
+            message = f"Two strands of this loop could clash over {said}: one changes it while another {what} it."
+            hint = "Strands of one loop must not depend on their order. Change only the loop's own thing in each."
+        else:
+            first, second = starts[a], starts[b]
+            if how == "first":
+                message = (f'The sentences on lines {first.number} and {second.number} could clash over {said}: one '
+                           "changes it while the other reads it, and which goes first is not fixed.")
+                hint = '"Whichever finishes first" lets strands change the same things, but not read what another changes.'
+            else:
+                message = (f'The sentences on lines {first.number} and {second.number} could clash over {said}: one '
+                           f"changes it while the other {what} it, so the result would depend on which went first.")
+                hint = 'Put them one after the other, outside "At the same time:", if the order matters.'
+        raise EnglishError(message, line, line.indent, len(line.text) - line.indent, hint, teach="strands")
+
+    @staticmethod
+    def said_key(key):
+        if key[0] == "var":
+            return f'"{key[1].name}"'
+        if key[0] == "field":
+            return "a property" if key[2] == "*" else f'"{key[2]}"'
+        if key[0] == "mark":
+            return "an adjective" if key[2] == "*" else f'"{key[2]}"'
+        if key[0] == "things":
+            return "which things there are"
+        return f"the {key[1]} library"
+
+    # time, and doing things at once (section 12) ---------------------------
+
+    def strand_form(self, s, what):
+        """Refuse waiting, or strands, where they can't be."""
+        self.timed = True
+        if what != "Meanwhile":
+            self.strands_started = self.strands_started or what != "Wait"
+        if self.workout is not None or self.defining:
+            s.fail(f'Working something out takes no time, so "{what}" can\'t be used here.', s.toks[0],
+                   hint="Use it in a verb, or in a sentence of the program.", teach="strand_place")
+        if what != "Meanwhile" and self.verb is not None and self.verb.verb == "whenever":
+            s.fail(f'A reaction is carried out at once, so "{what}" can\'t be used inside one.', s.toks[0],
+                   hint='Start the work that waits with "Meanwhile:".', teach="strand_place")
+
+    def time_value(self, s, after):
+        value = self.expr(s)
+        self.need(s, value)
+        if value.type != "time":
+            s.fail_span(f'After "{after}" comes a length of time, such as 3 seconds, but {value.text} is '
+                        f"{self.describe(value.type)}.", value.span,
+                        hint=f"To get a time from a number, multiply: {value.text} * 1 second.", teach="time")
+        return value.fn
+
+    def wait(self, s):
+        """Wait <time>.   Wait until <condition>."""
+        s.next()
+        self.strand_form(s, "Wait")
+        line = s.line
+        if s.eat_word("until"):
+            cond = self.condition(s).fn
+            self.end(s)
+
+            async def waiting(env):
+                if not await awaited(cond, env):
+                    await Pause(("until", lambda: cond(env), line))
+        else:
+            seconds = self.time_value(s, "Wait")
+            self.end(s)
+
+            async def waiting(env):
+                length = await awaited(seconds, env)
+                if length < 0:
+                    raise EnglishError(f"I can't wait {fmt(length, 'time')}.", stage="run", recoverable=True,
+                                       teach="time")
+                strands = env.world.strands
+                await Pause(("time", strands.now() + length))
+        self.forget_after_verb()
+        step = lambda env: cannot_wait(env)  # noqa: E731
+        step.waits = waiting
+        return step
+
+    def meanwhile(self, s):
+        """Meanwhile:   Its block is a strand of its own; the sentence after it goes on at once."""
+        s.next()
+        self.end(s)
+        self.strand_form(s, "Meanwhile")
+        if self.trying:
+            s.fail('"Meanwhile" can\'t be used inside a "Try" block, whose held changes it could not share.',
+                   s.toks[0], hint='Start it before the "Try", or after it.', teach="strand_place")
+        scope = Scope(self.scope)
+        saved = (self.loops, self.verb, self.strand_scope, self.present)
+        self.loops, self.strand_scope = [], scope
+        if self.verb is None or self.verb.verb == "whenever":
+            self.verb = Proc("meanwhile", [], s.line)
+        try:
+            body = self.block(s.line.children, scope)
+        finally:
+            self.loops, self.verb, self.strand_scope, self.present = saved
+        self.forget_after_verb()
+
+        async def strand(frame):
+            try:
+                await carry_out(body, frame)
+            except _StopVerb:
+                pass
+
+        def step(env):
+            world = env.world
+            frame = Env(world.globals)
+            chain = env
+            while chain is not None and chain is not world.globals:
+                for name, value in chain.vars.items():
+                    frame.vars.setdefault(name, value)
+                chain = chain.parent
+            if world.strands is None:
+                cannot_wait(env)
+            world.strands.begin(strand(frame))
+        return step
+
+    def together(self, s):
+        """At the same time:   Each sentence of its block is a strand; all finish before the next sentence."""
+        for _ in range(4):
+            s.next()
+        self.end(s)
+        self.strand_form(s, "At the same time")
+        lines = s.line.children
+        for line in lines:
+            if line.tokens[0].is_word("let"):
+                self.line = line
+                Sentence(line).fail('"Let" can\'t be used directly inside "At the same time": the variable would '
+                                    "belong to a strand that ends with that sentence.", line.tokens[0],
+                                    hint='Make it with "Let" before the block.', teach="strands")
+        effects = Effects(Scope(self.scope))
+        with self.recording(effects):
+            steps = self.block(lines, effects.boundary)
+        starts = [line for line in lines if any(step.line is line for step in steps)]
+        self.conflict_checks.append((s.line, effects.split(starts), "same", starts))
+        self.forget_after_verb()
+
+        async def waiting(env):
+            await join(env.world.strands, [strand_of(step, Env(env)) for step in steps])
+        step = lambda env: cannot_wait(env)  # noqa: E731
+        step.waits = waiting
+        return step
+
+    def together_step(self, name, items, loop, body, group):
+        async def round_alone(inner):
+            await round_of(body, inner, loop)
+
+        async def waiting(env):
+            rounds = []
+            for thing in await awaited(items, env):
+                if group and thing.removed:
+                    continue
+                inner = Env(env)
+                inner.vars[name] = thing
+                rounds.append(round_alone(Env(inner)))
+            await join(env.world.strands, rounds)
+        step = lambda env: cannot_wait(env)  # noqa: E731
+        step.waits = waiting
+        return step
+
+    def every(self, s):
+        """Every <time> until <condition>:   Wait the time; finish if the condition holds; else the block."""
+        s.next()
+        self.strand_form(s, "Every")
+        seconds = self.time_value(s, "Every")
+        s.expect_word("until", hint='For example: "Every 10 seconds until the rounds is 3:"', teach="time")
+        mark = s.i
+
+        def head():
+            s.i = mark
+            found = self.condition(s)
+            self.end(s)
+            return Expr("truth", found.fn)
+        loop, body, found = self.loop_body(s.line.children, head=head)
+        cond = found.fn
+
+        async def waiting(env):
+            length = await awaited(seconds, env)
+            strands = env.world.strands
+            while True:
+                await Pause(("time", strands.now() + length))
+                if await awaited(cond, env):
+                    return
+                if not await round_of(body, Env(env), loop):
+                    return
+        self.forget_after_verb()
+        step = lambda env: cannot_wait(env)  # noqa: E731
+        step.waits = waiting
+        return step
+
+    def whichever(self, s):
+        """Whichever finishes first:   Each sentence is a strand; the first to finish well wins."""
+        for _ in range(3):
+            s.next()
+        self.end(s)
+        self.strand_form(s, "Whichever finishes first")
+        lines = s.line.children
+        effects = Effects(Scope(self.scope))
+        with self.recording(effects):
+            steps = self.block(lines, effects.boundary)
+        starts = [line for line in lines if any(step.line is line for step in steps)]
+        self.conflict_checks.append((s.line, effects.split(starts), "first", starts))
+        self.forget_after_verb()
+
+        async def waiting(env):
+            world = env.world
+            strands = world.strands
+            race = Race()
+            for step in steps:
+                strand = strands.begin(racer(world, race, step, Env(env)), alone=False)
+                strand.hold = HeldChanges(world)
+                strand.limits = list(strands.current.limits)
+                race.strands.append(strand)
+            await Pause(("race", race))
+            if race.winner is None:
+                raise race.strands[-1].failure
+        step = lambda env: cannot_wait(env)  # noqa: E731
+        step.waits = waiting
+        return step
+
     def stop(self, s):
         s.next()
         if s.eat_word("repeating"):
@@ -7058,6 +9843,8 @@ class Compiler:
                 raise _StopLoop(loop)
             step.leaves = True
             return step
+        if s.at_words("at", "this"):
+            return self.stop_at(s)
         self.end(s)
         if self.workout is not None:
             s.fail('Inside "To work out", finish with "The answer is ...".', s.toks[0], teach="answer_paths")
@@ -7070,6 +9857,43 @@ class Compiler:
 
         def step(env):
             raise _StopVerb()
+        step.leaves = True
+        return step
+
+    def loop_named(self, s, tok):
+        """The loop whose noun starts at the cursor: "Skip this knight." and "Stop at this knight."."""
+        match = self.match_words(s, [loop["noun"] for loop in self.loops if loop["noun"]])
+        if not match:
+            s.next()
+            self.end(s)
+            nouns = [loop["noun"] for loop in self.loops if loop["noun"]]
+            close = close_words(tok.text, nouns)
+            s.fail(f'There is no "For each {tok.text}" around this sentence.', tok, teach="leaving_form",
+                   hint=("Loops around it: " + ", ".join(f'"For each {n}"' for n in nouns) + ".") if nouns
+                   else 'No "For each" is around it: to go on to the next round, write "Skip this round."',
+                   fix=s.replace(tok, close[0]) if len(close) == 1 and " " not in close[0] else None)
+        for _ in range(match[1]):
+            s.next()
+        self.end(s)
+        return [loop for loop in self.loops if loop["noun"] == match[0]][-1]
+
+    def stop_at(self, s):
+        """Stop at this <noun>.  Ends the For each loop of that noun, from anywhere inside it."""
+        s.next()
+        s.next()
+        tok = s.peek()
+        if tok.kind != "WORD":
+            s.fail('After "Stop at this" comes the noun of a For each, as in "Stop at this treasure.".', tok,
+                   teach="leaving_form")
+        found = self.loop_named(s, tok)
+        if found.get("together"):
+            s.fail(f'"For each {found["noun"]} at the same time" has strands, not one round after another, so it '
+                   "can't be stopped at one of them.", tok, teach="leaving_form")
+        found["stops"].append(self.present)
+        loop = found["id"]
+
+        def step(env):
+            raise _StopLoop(loop)
         step.leaves = True
         return step
 
@@ -7088,21 +9912,7 @@ class Compiler:
                 s.fail('A "For each" has no rounds.', tok, teach="leaving_form",
                        fix=s.replace(tok, found["noun"]))
         else:
-            # A loop's noun may be several words: "For each old task in ...".
-            match = self.match_words(s, [loop["noun"] for loop in self.loops if loop["noun"]])
-            if not match:
-                s.next()
-                self.end(s)
-                nouns = [loop["noun"] for loop in self.loops if loop["noun"]]
-                close = close_words(tok.text, nouns)
-                s.fail(f'There is no "For each {tok.text}" around this sentence.', tok, teach="leaving_form",
-                       hint=("Loops around it: " + ", ".join(f'"For each {n}"' for n in nouns) + ".") if nouns
-                       else 'No "For each" is around it: to go on to the next round, write "Skip this round."',
-                       fix=s.replace(tok, close[0]) if len(close) == 1 and " " not in close[0] else None)
-            for _ in range(match[1]):
-                s.next()
-            self.end(s)
-            found = [loop for loop in self.loops if loop["noun"] == match[0]][-1]
+            found = self.loop_named(s, tok)
         found["skips"].append(self.present)
         loop = found["id"]
 
@@ -7149,24 +9959,43 @@ class Compiler:
             def step(env):
                 error = env.get(PROBLEM_ERROR)
                 raise EnglishError(error.message, stage="run", recoverable=True, teach=error.key, hint=error.hint,
-                                   problem=error.kind)
+                                   problem=error.kind, own=error.own)
             step.answers = step.leaves = True
             return step
         s.expect_word("because", hint='For example: "Fail because "the gate is shut"."', teach="fail_form")
-        reason = self.expr(s)
+        raise_it = self.failure(s)
         self.end(s)
-        self.need(s, reason)
-        if reason.type != "text":
-            s.fail_span(f"The reason is text, but {reason.text} is {self.describe(reason.type)}.", reason.span,
-                        hint='Put the reason in quotes, or fill it in: "the count is {the count}".', teach="fit")
-        rf = reason.fn
 
         def step(env):
-            raise EnglishError(rf(env), stage="run", recoverable=True, teach="fail")
+            raise raise_it(env)
         # A path that fails never falls off the end, so in "To work out" it
         # needs no answer of its own.
         step.answers = step.leaves = True
         return step
+
+    def failure(self, s):
+        """What follows "fail because": a text, or "of <kind>[, saying <text>]". Gives env -> the problem."""
+        if not s.eat_word("of"):
+            rf = self.reason(s).fn
+            return lambda env: EnglishError(rf(env), stage="run", recoverable=True, teach="fail")
+        key, said, _ = self.problem_named(s, raised=True)
+        name, slot = said.split(" ", 1)[1], key[1]
+        if s.eat_punct(","):
+            s.expect_word("saying", hint=f'For example: "Fail because of {said}, saying "what went wrong"."',
+                          teach="problem_kind_form")
+            rf = self.reason(s).fn
+        else:
+            text = cap(said) + "."
+            rf = lambda env: text  # noqa: E731
+        return lambda env: EnglishError(rf(env), stage="run", recoverable=True, teach="fail", problem=name, own=slot)
+
+    def reason(self, s):
+        reason = self.expr(s)
+        self.need(s, reason)
+        if reason.type != "text":
+            s.fail_span(f"The reason is text, but {reason.text} is {self.describe(reason.type)}.", reason.span,
+                        hint='Put the reason in quotes, or fill it in: "the count is {the count}".', teach="fit")
+        return reason
 
     def now(self, s):
         """Now <thing> is [not] <stored adjective>."""
@@ -7203,6 +10032,7 @@ class Compiler:
         self.note(f'"{atok.text}" → {adj.source}')
         tf, name = thing.fn, adj.mark
         adj.used = True
+        self.affects("set", ("mark", K.name, adj.mark, self.owner_tag(thing)))
 
         def step(env):
             target = alive(tf(env))
@@ -7234,6 +10064,7 @@ class Compiler:
                         hint=f"Leave it to {K.unit.title}: it could share a verb that removes it.", teach="shared")
         # Properties that pointed at it become nothing, so checks no longer hold.
         self.forget_after_verb()
+        self.affects("set", ("things", thing.type))
         tf, kinds = thing.fn, self.kinds
         return self.changing(lambda env: self.remove_thing(env.world, alive(tf(env)), kinds))
 
@@ -7375,32 +10206,38 @@ class Compiler:
         s.expect_word("and", hint=usage, teach="ask_form")
         s.expect_word("let", hint=usage, teach="ask_form")
         name, toks, type_, type_tok = self.reply_name(s, usage, "ask_form")
-        if type_ not in ASKABLE:
+        if type_ not in ASKABLE and type_ not in self.match_kinds:
             s.fail(f"I can't ask for {self.describe(type_)}.", type_tok,
-                   hint="A reply can be text, a number, money, a percentage, or yes or no.", teach="ask_form")
+                   hint="A reply can be text, a number, money, a percentage, yes or no, or a pattern.",
+                   teach="ask_form")
         for word in ("be", "the", "reply"):
             s.expect_word(word, hint=usage, teach="ask_form")
         self.end(s)
         slot = self.bind_reply(s, name, toks, type_)
         qf = question.fn
+        self.asking = True
         again = {
             "number": "Please answer with a number, such as 7 or 2.5.",
             "money": "Please answer with an amount of money, such as $5 or $2.50.",
             "percent": "Please answer with a percentage, such as 10%.",
             YES_NO: "Please answer yes or no.",
         }
+        pattern = self.match_kinds.get(type_)
+        if pattern is not None:
+            again[type_] = f"It should look like {pattern.looks}."
 
         def step(env):
             world = env.world
             prompt = qf(env)
             while True:
-                try:
-                    reply = world.ask(prompt)
-                except EOFError:
-                    reply = None
+                reply = person_reply(world, prompt)
                 if reply is None:  # input has ended: finish quietly, as "End the program." does
                     raise _EndProgram()
-                value = read_reply(reply, type_)
+                if pattern is not None:
+                    read, found = read_match(reply, False, pattern.program, pattern.parts)
+                    value = found if read else None
+                else:
+                    value = read_reply(reply, type_)
                 if value is not None:
                     break
                 world.out(again[type_])
@@ -7454,11 +10291,21 @@ class Compiler:
         shape = {"type": plain, "choices": None, "items": None, "optional": is_opt(type_)}
         if plain in ASKABLE:
             return shape
+        if plain in self.match_kinds:
+            pattern = self.match_kinds[plain]
+            shape.update(type="text", pattern=pattern.looks)
+            shape[MATCHER] = (pattern.program, pattern.parts, (pattern.unit.number, pattern.name))
+            return shape
         if plain in self.choice_sets:
             shape.update(type="choice", choices=list(self.choice_sets[plain].displays))
             return shape
         if is_list(plain) and item_type(plain) in BASE_TYPES:
             shape.update(type="list", items=item_type(plain))
+            return shape
+        if is_list(plain) and item_type(plain) in self.match_kinds:
+            pattern = self.match_kinds[item_type(plain)]
+            shape.update(type="list", items="text", pattern=pattern.looks)
+            shape[MATCHER] = (pattern.program, pattern.parts, (pattern.unit.number, pattern.name))
             return shape
         return None
 
@@ -7485,19 +10332,12 @@ class Compiler:
         self.end(s)
         slot = self.bind_reply(s, name, toks, type_, "the model's reply")
         qf, sf = question.fn, state
+        self.asking = True
 
         def step(env):
-            if getattr(env.world, "async_run", False):
-                raise EnglishError("Only a top-level model question can wait in an asynchronous run.",
-                                   stage="run", teach="model_form")
             if env.world.model is None:
                 raise no_model()
             env.vars[slot] = ask_model(env.world, qf(env), sf(env) if sf is not None else None, shape)
-
-        def prepare(env):
-            return qf(env), sf(env) if sf is not None else None, shape, slot
-
-        step.async_model = prepare
         return step
 
     def judge_ahead(self, s):
@@ -7572,8 +10412,11 @@ class Compiler:
         self.end(s)
         slot = self.bind_reply(s, name, toks, type_, "the judgement")
         lslot = self.bind_reply(s, likely[0], likely[1], "percent", "the judgement") if likely else None
+        for chance in ([] if verdict else [slot]) + ([lslot] if likely else []):
+            self.present = self.present | {self.chance_key(("var", chance))}
         qf, sf = question.fn, state
         cset = self.choice_sets[type_] if verdict else None
+        self.asking = True
 
         def prepare(env):
             """The judgement this sentence asks for, worked out where it stands."""
@@ -7698,6 +10541,10 @@ class Compiler:
         if not s.at_word("each"):
             self.for_advice(s)
         s.expect_word("each", hint='For example: "For each dragon:"', teach="loop_form")
+        if len(s.toks) > s.i + 5 and all(tok.is_word(word) for tok, word in zip(s.toks[-5:-1], TOGETHER)):
+            toks, at = s.toks[:-5] + s.toks[-1:], s.i
+            s = Sentence(s.line, toks)
+            s.i, s.together = at, True
         j = s.i
         while s.toks[j].kind == "WORD" and s.toks[j].low not in KEYWORDS:
             j += 1
@@ -7712,8 +10559,8 @@ class Compiler:
                 hint=f'Give the loop\'s thing its own name: "For each other in {self.kinds[coll.kind].plural}:".',
                 teach="ambiguous_name",
             )
-        loop, body = self.loop_body(s.line.children, noun=name, binding=Binding(name, coll.kind, focus=True))
-        return self.each_step(name, coll.fn, loop, body)
+        self.affects(None, ("things", coll.kind))
+        return self.each_loop(s, name, coll.fn, Binding(name, coll.kind, focus=True))
 
     def for_each_named(self, s, j):
         """For each <name> in <group, in the plural>:   or   For each <name> in <list>:"""
@@ -7735,10 +10582,12 @@ class Compiler:
         items = None
         if not self.group_head(s):
             mark = (s.i, len(self.notes))
+            self.keep_match = (s, s.i)
             try:
                 items = self.expr(s)
             except EnglishError:
                 items = None
+            self.keep_match = None
             if items is not None and s.at_end():
                 if not is_list(items.type):
                     s.fail_span(f"{cap(items.text)} is {self.describe(items.type)}, not a group of things or a list.",
@@ -7760,8 +10609,26 @@ class Compiler:
         self.kind_named(s, name, binding.type, (toks[0].col, toks[-1].end), "loop's thing")
         self.defines("loop name", name, s.line, toks[0].col, toks[-1].end - toks[0].col, type_=binding.type,
                      span=block_span(s.line.children) or (s.line.number, s.line.number))
-        loop, body = self.loop_body(s.line.children, noun=name, binding=binding)
-        return self.each_step(name, get, loop, body, group=items is None)
+        if items is None:
+            self.affects(None, ("things", binding.type))
+        return self.each_loop(s, name, get, binding, group=items is None)
+
+    def each_loop(self, s, name, items, binding, group=True):
+        """The block of a For each, one round after another, or with "at the same time" one strand
+        for each thing (section 12.4)."""
+        if not getattr(s, "together", False):
+            loop, body = self.loop_body(s.line.children, noun=name, binding=binding)
+            return self.each_step(name, items, loop, body, group)
+        self.strand_form(s, "For each ... at the same time")
+        effects = Effects(Scope(self.scope))
+        self.own_things.add(binding.slot)
+        try:
+            with self.recording(effects):
+                loop, body = self.loop_body(s.line.children, noun=name, binding=binding, together=True)
+        finally:
+            self.own_things.discard(binding.slot)
+        self.conflict_checks.append((s.line, [effects, effects], "together", None))
+        return self.together_step(name, items, loop, body, group)
 
     def each_step(self, name, items, loop, body, group=True):
         """The loop itself. A group is settled when the loop starts, but a thing
@@ -7783,6 +10650,17 @@ class Compiler:
                     if signal.loop != loop:
                         raise
                     break
+
+        if may_wait(body):
+            async def waiting(env):
+                for thing in await awaited(items, env):
+                    if group and thing.removed:
+                        continue
+                    inner = Env(env)
+                    inner.vars[name] = thing
+                    if not await round_of(body, Env(inner), loop):
+                        break
+            step.waits = waiting
         return step
 
     def repeat(self, s):
@@ -7812,6 +10690,16 @@ class Compiler:
                     if signal.loop != loop:
                         raise
                     break
+
+        if may_wait(body):
+            async def waiting(env):
+                n = await awaited(fn, env)
+                if n.denominator != 1 or n < 0:
+                    step(env)
+                for _ in range(int(n)):
+                    if not await round_of(body, Env(env), loop):
+                        break
+            step.waits = waiting
         return step
 
     def while_loop(self, s):
@@ -7823,8 +10711,10 @@ class Compiler:
             found = self.condition(s)
             self.end(s)
             return found
+        outer, self.asking = self.asking, False
         loop, body, found = self.loop_body(s.line.children, head=head)
-        cond = found.fn
+        cond, asks = found.fn, self.asking
+        self.asking = outer
         run = self.run_block
 
         def step(env):
@@ -7846,34 +10736,68 @@ class Compiler:
                     if signal.loop != loop:
                         raise
                     break
+
+        if asks or may_wait(body):
+            async def waiting(env):
+                turns = 0
+                while await awaited(cond, env):
+                    turns += 1
+                    if turns > LOOP_LIMIT:
+                        raise EnglishError(
+                            f"This loop has gone round {LOOP_LIMIT:,} times, so I stopped it.", stage="run",
+                            hint="Look at what its condition tests: something in the block has to change it.",
+                            teach="loop_limit",
+                        )
+                    if not await round_of(body, Env(env), loop):
+                        break
+            step.waits = waiting
         return step
 
-    def call(self, s):
-        """A verb used as a sentence. A verb with several shapes (define_procedure) is
-        read with each; the shape is the one whose linking words the sentence has."""
-        vtok = s.next()
-        proc = self.procs[vtok.low]
-        if len(proc.shapes) == 1:
-            return self.call_shape(s, vtok, proc)
+    def call(self, s, verbs):
+        """A verb used as a sentence. A verb with several shapes (define_procedure), and the
+        verbs whose words start the sentence ("draw" and "draw the battle screen"), are each
+        tried; the sentence must fit exactly one."""
+        vtok = s.peek()
+        readings = [(shape, count) for key, count in verbs for shape in self.procs[key].shapes]
+        if len(readings) == 1:
+            s.i += readings[0][1]
+            return self.call_shape(s, vtok, readings[0][0])
         start, notes, present = s.i, len(self.notes), self.present
         found, errors = [], []
-        for shape in proc.shapes:
-            s.i, self.present = start, present
+        for shape, count in readings:
+            s.i, self.present = start + count, present
             del self.notes[notes:]
             try:
                 self.call_shape(s, vtok, shape)
-                found.append(shape)
+                found.append((shape, count))
             except EnglishError as error:
                 errors.append(error)
         s.i, self.present = start, present
         del self.notes[notes:]
         if len(found) == 1:
-            return self.call_shape(s, vtok, found[0])
+            s.i += found[0][1]
+            return self.call_shape(s, vtok, found[0][0])
         if found:
-            readings = "\n".join(f"  ({k}) {shape.usage()}" for k, shape in enumerate(found, 1))
-            s.fail(f'This sentence fits more than one shape of "{proc.verb}":', vtok, hint=readings,
+            shown = "\n".join(f"  ({k}) {shape.usage()}" for k, (shape, _) in enumerate(found, 1))
+            if len({shape.verb for shape, _ in found}) == 1:
+                s.fail(f'This sentence fits more than one shape of "{found[0][0].verb}":', vtok, hint=shown,
+                       teach="ambiguous_name")
+            s.fail("This sentence can be read with more than one verb:", vtok,
+                   hint=shown + "\nRename one of the verbs, so that each sentence reads one way.",
                    teach="ambiguous_name")
         raise max(errors, key=lambda error: (error.col or 0))
+
+    @staticmethod
+    def role_or_verb(s, proc, tok, adj, value):
+        verb_roles = {p.prep: p for p in proc.params if p.prep}
+        role = next((r for r in adj.roles if r.prep in verb_roles), None)
+        if role is None:
+            return
+        readings = (f'  (1) "{role.prep} ..." is {article(role.name)} that "{tok.text}" takes\n'
+                    f'  (2) "{role.prep} ..." is {article(verb_roles[role.prep].name)} that "{proc.verb}" takes')
+        s.fail(f'"{tok.text} {role.prep}" at the end of a "whose" can be read two ways:', tok,
+               hint=f'{readings}\nName the group first: "Let the chosen be {value.text}.", and then '
+                    f'{proc.verb} the chosen.', teach="adjective_roles")
 
     def call_shape(self, s, vtok, proc):
         if self.verb is not proc:
@@ -7892,8 +10816,16 @@ class Compiler:
                 s.fail(f'The sentence stops too soon: "{proc.verb.capitalize()}" needs {article(param.name)} here.',
                        hint=usage, teach="verb_roles")
             self.choice_expected(s, param.type)
+            filtered = len(self.filter_roles)
             value = (self.group_as_list(s) if is_list(param.type) else None) or self.expr(s)
-            if not self.fits(value.type, param.type):
+            value = self.settled(s, value, param.type)
+            for tok, adj in self.filter_roles[filtered:]:
+                self.role_or_verb(s, proc, tok, adj, value)
+            numeric_choice = (proc.unit.kind == "library" and param.type in self.choice_sets
+                              and self.choice_sets[param.type].word in getattr(
+                                  self.libraries[proc.unit.name][0], "NUMERIC_CHOICES", ())
+                              and value.type == "number")
+            if not numeric_choice and not self.fits(value.type, param.type):
                 if base(value.type) == base(param.type):
                     self.need(s, value)
                 s.fail_span(
@@ -7929,6 +10861,8 @@ class Compiler:
             f'"{proc.verb}" → ' + ", ".join(f"{name} = {value.text}" for name, value in args.items())
         )
         self.forget_after_verb()
+        if getattr(proc, "effects", None) is not None:
+            self.merge_effects(proc.effects, args)
         fns = [(name, value.fn) for name, value in args.items()]
         line = s.line
 
@@ -7954,6 +10888,30 @@ class Compiler:
                 raise
             finally:
                 world.depth -= 1
+
+        if proc.body is None or may_wait(proc.body):
+            async def waiting(env):
+                if not may_wait(proc.body):
+                    step(env)
+                    return
+                world = env.world
+                frame = Env(world.globals)
+                for name, fn in fns:
+                    frame.vars[name] = await awaited(fn, env)
+                world.depth += 1
+                try:
+                    if world.depth > CALL_LIMIT:
+                        step(env)
+                    await carry_out(proc.body, frame)
+                except _StopVerb:
+                    pass
+                except EnglishError as error:
+                    if error.line is not None and error.line is not line and len(error.trace) < 5:
+                        error.trace.append(line)
+                    raise
+                finally:
+                    world.depth -= 1
+            step.waits = waiting
         return step
 
 
@@ -7977,7 +10935,8 @@ class Program:
         self.notes = notes
         self.compiler = compiler
 
-    def run(self, out=print, ask=None, trace=None, model=None, judge=None, testing=False, *, judges=None):
+    def run(self, out=print, ask=None, trace=None, model=None, judge=None, testing=False, *, judges=None,
+            simulated=False):
         """Carry out the program. `ask` takes a question and returns the reply,
         or None (or raises EOFError) when input has ended; by default it reads
         a line from standard input.
@@ -7998,7 +10957,11 @@ class Program:
         If the sentences run to their end, each library's `live(world)` is
         called; then, however the run ended, each library's `finish(world)`.
         Returns the World, which a live library may still bring events into
-        (World.event)."""
+        (World.event).
+
+        A program that waits or does things at once (section 12) runs its strands
+        on a real clock, or with `simulated` on a clock that moves straight to the
+        next time something is due."""
         world = World(out, ask, model, judge, judges)
         world.trace = trace
         if testing:
@@ -8013,11 +10976,17 @@ class Program:
         try:
             world.busy = True  # world.event must wait until the sentences are done
             with no_digit_limit():
-                for step in self.steps:
-                    world.changed = False
-                    step(world.globals)
-                    if world.settlers or world.keepers:  # each top-level sentence is a turn
-                        world.settle(step.line)
+                if self.compiler.timed:
+                    world.busy = False
+                    self.strands(world, simulated or testing)
+                    world.strands.begin(self.sentences(world))
+                    world.strands.drive()
+                else:
+                    for step in self.steps:
+                        world.changed = False
+                        step(world.globals)
+                        if world.settlers or world.keepers:  # each top-level sentence is a turn
+                            world.settle(step.line)
             to_the_end = True
         except _EndProgram:
             pass
@@ -8028,6 +10997,8 @@ class Program:
             sys.setrecursionlimit(limit)
             world.busy = False
             world.ended = not to_the_end
+            if world.strands is not None and (world.ended or not world.strands.keeps_going):
+                world.strands.close()
             # A library that goes on working after the sentences starts here; then
             # every library is told the run is over, however it ended. If the run
             # failed, that failure is what propagates, never a failure to finish.
@@ -8042,15 +11013,15 @@ class Program:
         return world
 
     async def run_async(self, out=print, ask=None, trace=None, model=None, judge=None, *, judges=None,
-                        on_world=None):
-        """Run with an awaitable model listener for direct top-level model questions.
+                        on_world=None, simulated=False):
+        """Run with listeners that may be awaitable: any question, anywhere, may wait for its
+        answer, and the program's strands (section 12) take turns meanwhile.
 
-        on_world receives the World before the first sentence. While a model reply
-        is pending, the host may bring in events with World.event. Nested model
-        questions and cooperative slicing of synchronous sentences are not supported.
+        on_world receives the World before the first sentence. While the program waits, the
+        host may bring in events with World.event. Strands still waiting when the sentences
+        have run, in a program a library keeps going, go on after this returns.
         """
         world = World(out, ask, model, judge, judges)
-        world.async_run = True
         world.trace = trace
         for name in self.compiler.libraries:
             world.libraries[name] = {}
@@ -8060,43 +11031,25 @@ class Program:
         try:
             if on_world is not None:
                 on_world(world)
-            for step in self.steps:
-                if world.ended:
-                    break
-                world.busy = True
-                try:
-                    with run_limits():
-                        world.changed = False
-                        if getattr(step, "async_model", None) is None:
-                            step(world.globals)
-                        else:
-                            if world.trace is not None:
-                                world.traced(step.line)
-                            asked, about, shape, slot = step.async_model(world.globals)
-                except EnglishError as error:
-                    if error.line is None:
-                        error.line = step.line
-                    raise
-                finally:
-                    world.busy = False
-                if getattr(step, "async_model", None) is not None:
-                    try:
-                        value = await self._async_model(world, asked, about, shape)
-                    except EnglishError as error:
-                        if error.line is None:
-                            error.line = step.line
-                        raise
-                    if world.ended:
-                        break
-                    world.globals.vars[slot] = value
-                world.busy = True
-                try:
-                    with run_limits():
-                        if world.settlers or world.keepers:
-                            world.settle(step.line)
-                finally:
-                    world.busy = False
+            if self.compiler.timed or self.compiler.asks:
+                self.strands(world, simulated)
+                strands = world.strands
+                strands.loop = asyncio.get_running_loop()
+                with run_limits():
+                    main = strands.begin(self.sentences(world))
+                    await strands.drive_async(until=main)
+                to_the_end = not world.ended
             else:
+                for step in self.steps:
+                    world.busy = True
+                    try:
+                        with run_limits():
+                            world.changed = False
+                            step(world.globals)
+                            if world.settlers or world.keepers:
+                                world.settle(step.line)
+                    finally:
+                        world.busy = False
                 to_the_end = True
         except _EndProgram:
             pass
@@ -8106,6 +11059,9 @@ class Program:
         finally:
             world.busy = False
             world.ended = not to_the_end
+            strands = world.strands
+            if strands is not None and (world.ended or not strands.keeps_going):
+                strands.close()
             if to_the_end:
                 failures = self.call_libraries(world, "live", "could not go on")
                 if failures:
@@ -8114,38 +11070,38 @@ class Program:
         if failures:
             raise EnglishError("A library " + "; ".join(failures), stage="run",
                                hint="This is a fault in the library, not in your program.", teach="library_run")
+        if strands is not None and strands.strands and not world.ended:
+            strands.carry_on()
         return world
 
-    @staticmethod
-    async def _async_model(world, asked, about, shape):
-        if world.model is None:
-            raise no_model()
-        request = ModelRequest(asked, about, shape)
-        if request.key in world.answers:
-            return world.answers[request.key]
-        while True:
-            fresh, complaint = request.arguments()
-            try:
-                with listener_errors():
-                    reply = await world.model(asked, about, fresh, complaint)
-            except Exception:
-                if world.ended:
-                    return None
-                raise
-            if world.ended:
-                return None
-            with run_limits():
-                read, value = request.read(reply)
-            if read:
-                world.answers[request.key] = value
-                return value
+    def strands(self, world, simulated):
+        """Make ready to run strands (section 12)."""
+        keeps_going = any(callable(getattr(module, "live", None)) for module, _ in self.compiler.libraries.values())
+        world.strands = Strands(world, simulated, keeps_going)
+        world.strands.shared = self.compiler.strands_started or keeps_going
+
+    def sentences(self, world):
+        """The program's own sentences, as the strand that carries them out."""
+        steps = self.steps
+
+        async def carry():
+            for step in steps:
+                world.changed = False
+                waits = getattr(step, "waits", None)
+                if waits is None:
+                    step(world.globals)
+                else:
+                    await waits(world.globals)
+                if world.settlers or world.keepers:
+                    world.settle(step.line)
+        return carry()
 
     def test(self):
         """Carry out the program with nothing said, nothing asked (as if input had
         ended at once), no model listening and no file written, and give back every "For example" it
         reached, in order, as runtime.Example: one that does not hold is noted, and
         the program goes on. A problem that stops the program is raised as usual."""
-        world = self.run(out=lambda text: None, ask=lambda question: None, testing=True)
+        world = self.run(out=lambda text: None, ask=lambda question: None, testing=True, simulated=True)
         return world.testing
 
     def call_libraries(self, world, hook, failed):
@@ -8173,6 +11129,7 @@ def compile_source(source, folder=None, name=None, read=None):
         compiler = Compiler(folder, name, read)
         lines = read_source(source, unit=compiler.main)
         steps = compiler.program(lines)
+    compiler.check_conflicts()
     return Program(steps, compiler.notes, compiler)
 
 

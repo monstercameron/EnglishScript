@@ -43,7 +43,7 @@ function game({ saved = {}, quota = Infinity, fetch, cache } = {}) {
     fetch: fetch || (async () => ({ ok: true, json: async () => ({}) })),
     setTimeout: () => 1, clearTimeout() {}, setInterval() {}, confirm: () => true,
   };
-  sandbox.window = { addEventListener() {} };
+  sandbox.window = { addEventListener() {}, pageHost: { connect: () => ({ stop() {}, memory: () => '{}' }) } };
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync('docs/red/main.js', 'utf8'), sandbox);
   const worker = () => workers.at(-1);
@@ -69,39 +69,43 @@ test('autosave and manual SAVE record the content fingerprint of the loaded chap
 
 test('a save is sent to the worker with its fingerprint', () => {
   const g = game({ saved: { [autosaveKey]: save(['a', 'b'], 'chapters-1') } });
-  assert.deepEqual(g.worker().messages[0], { type: 'start', history: ['a', 'b'], content: 'chapters-1', offersChoice: true });
+  assert.deepEqual(g.worker().messages[0], { type: 'start', history: ['a', 'b'], content: 'chapters-1', offersChoice: true, memory: '{}' });
 });
 
-for (const [name, content, wording] of [['changed', 'chapters-1', /has changed since this save/], ['older', undefined, /older version/]]) {
-  test(`a ${name} save offers to continue anyway`, () => {
-    const g = game({ saved: { [autosaveKey]: save(['a', 'b'], content) } });
-    g.send({ type: 'changed', content: 'chapters-2' });
-    assert.equal(g.el('#save-choice').hidden, false);
-    assert.match(g.el('#save-choice-text').textContent, wording);
-    g.el('#save-keep').listeners.click();
-    assert.equal(g.el('#save-choice').hidden, true);
-    assert.deepEqual(g.worker().messages.at(-1), { type: 'restore', history: ['a', 'b'] });
-    g.send({ type: 'ready', content: 'chapters-2' });
-    assert.deepEqual(g.autosave(), { version: 2, content: 'chapters-2', actions: ['a', 'b'] });
-  });
-}
+test('a changed save shows the question and keeps the adventure when the player continues', () => {
+  const g = game({ saved: { [autosaveKey]: save(['a', 'b'], 'chapters-1') } });
+  let focused = false;
+  g.el('[data-name="Continuer"]').focus = () => { focused = true; };
+  g.send({ type: 'changed', content: 'chapters-2' });
+  assert.equal(g.el('#save-choice').hidden, false);
+  assert.ok(focused);
+  g.send({ type: 'chosen', fresh: false });
+  assert.equal(g.el('#save-choice').hidden, true);
+  g.send({ type: 'ready', content: 'chapters-2' });
+  assert.deepEqual(g.autosave(), { version: 2, content: 'chapters-2', actions: ['a', 'b'] });
+});
 
 test('a changed save can be replaced by a fresh start', () => {
   const g = game({ saved: { [autosaveKey]: save(['a', 'b'], 'chapters-1') } });
   g.send({ type: 'changed', content: 'chapters-2' });
-  g.el('#save-fresh').listeners.click();
-  assert.deepEqual(g.worker().messages.at(-1), { type: 'restore', history: [] });
-  g.el('#save-fresh').listeners.click();
-  assert.equal(g.worker().messages.filter(message => message.type === 'restore').length, 1);
+  g.send({ type: 'chosen', fresh: true });
+  assert.equal(g.el('#save-choice').hidden, true);
   g.send({ type: 'ready', content: 'chapters-2' });
   assert.deepEqual(g.autosave(), { version: 2, content: 'chapters-2', actions: [] });
+});
+
+test('the page is told when play begins and whether progress is being saved', () => {
+  const g = game({ quota: 0 });
+  g.send({ type: 'ready', content: 'chapters-1' });
+  assert.deepEqual(g.worker().messages.at(-1), { type: 'playing', saving: false, watching: false });
 });
 
 test('a failed restore offers a new adventure or the last SAVE instead of reloading', async () => {
   const g = game({ saved: { [autosaveKey]: save(['a'], 'chapters-1'), [manualKey]: JSON.stringify({ version: 2, content: 'chapters-1', savedAt: 1, actions: ['b'] }) } });
   await settle();
   g.send({ type: 'restore-failed', message: 'The program stopped.' });
-  const text = g.el('#connection').textContent;
+  const text = g.el('[data-slot="Connection"] > p').textContent;
+  assert.equal(g.el('[data-slot="Display"] > p').textContent, 'STOPPED');
   assert.match(text, /could not be restored/);
   assert.match(text, /New adventure/);
   assert.match(text, /Continue last SAVE/);

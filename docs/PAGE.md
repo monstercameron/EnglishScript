@@ -1,6 +1,6 @@
 # The page library
 
-`Use the page library.` lets an EnglishScript program be a web page. It adds fifteen kinds of thing, and each thing of one of those kinds **is** an element of the page. The program never touches the page. It makes things and changes them, and the page follows; a person presses and types, and the things change.
+`Use the page library.` lets an EnglishScript program be a web page. It adds sixteen kinds of thing, and each thing of one of those kinds **is** an element of the page. The program never touches the page. It makes things and changes them, and the page follows; a person presses and types, and the things change.
 
 `examples/web_almanac.english` is a small one: a menu of years and a table of feasts, set out over three chapters that know nothing about pages. `examples/web_todo.english` is a to-do list written this way, and [the page called "A page"](todo.html) runs it. Its work is divided among four chapters of the book in `examples/tasks`: what is on the page, what a task is, which cards are in sight, and what is remembered.
 
@@ -24,12 +24,12 @@ Whenever Clicker becomes pressed:
 |---|---|---|---|
 | `panel` | A box that holds other elements, side by side where they fit | `title (text, if any)`, `panel (panel, if any)` | `hidden` |
 | `heading` | A title | `wording (text)`, `panel (panel, if any)` | `hidden` |
-| `note` | A line of text | `wording (text)`, `panel (panel, if any)` | `hidden` |
+| `note` | A line of text, read aloud to a reader who cannot see it whenever it changes, unless it is quiet | `wording (text)`, `panel (panel, if any)` | `hidden`, `quiet` |
 | `field` | A box to type in | `wording (text)`, `hint (text, if any)`, `panel (panel, if any)` | `changed`, `entered`, `hidden` |
 | `button` | Something to press | `label (text)`, `panel (panel, if any)` | `pressed`, `chosen`, `hidden` |
 | `card` | A line with a tick box, words that can be edited where they stand, a tag, a star, and a cross to dismiss it | `wording (text)`, `tag (text, if any)`, `order (number, if any)`, `panel (panel, if any)` | `ticked`, `starred`, `reworded`, `dismissed`, `hidden` |
 | `gauge` | A bar that shows how far along something is | `level (number)`, `limit (number)`, `panel (panel, if any)` | `hidden` |
-| `canvas` | A four-shade pixel drawing | `width (number)`, `height (number)`, `panel (panel, if any)` | `hidden` |
+| `canvas` | A four-shade pixel drawing | `width (number)`, `height (number)`, `caption (text, if any)`, `panel (panel, if any)` | `hidden` |
 | `picture` | An image | `source (text)`, `caption (text, if any)`, `panel (panel, if any)` | `hidden` |
 | `link` | Words that lead somewhere else | `wording (text)`, `target (text)`, `panel (panel, if any)` | `hidden` |
 | `table` | Rows of cells | `title (text, if any)`, `panel (panel, if any)` | `hidden` |
@@ -37,6 +37,7 @@ Whenever Clicker becomes pressed:
 | `cell` | One cell of a row | `wording (text)`, `row (row)` | |
 | `menu` | A list to choose one of | `hint (text, if any)`, `panel (panel, if any)` | `hidden` |
 | `option` | One of a menu's choices | `wording (text)`, `menu (menu)` | `picked` |
+| `code` | Lines of program text, numbered, with quoted texts, numbers and keywords picked out | `wording (text)`, `keywords (list of text)`, `first line (number, if any)`, `caption (text, if any)`, `panel (panel, if any)` | `hidden` |
 
 These are ordinary kinds. Everything the language does with a kind works on them: `For each ticked card:`, `the number of cards`, `A card is open when it is not ticked.`, `Remove the card.`
 
@@ -67,7 +68,7 @@ Whenever an option becomes picked:
   Set Verdict's wording to "{the option's wording} it is.".
 ```
 
-**Canvases.** A canvas holds pixels in four shades: 0 is white, 1 light gray, 2 dark gray, and 3 black. Width and height must be whole numbers from 1 to 1024; a rule rejects an invalid size when the canvas is made or changed, and `Try` can catch the problem. Columns and rows start at 0, at the top left. A new canvas is white. Painting, filling, reading a pixel, or synchronizing the page observes its dimensions; if they differ from the dimensions last observed, the pixels are cleared to white. If a dimension changes and changes back before any of those operations, the pixels remain.
+**Canvases.** A canvas holds pixels in four shades: `white`, `light gray`, `dark gray`, and `black` (also numbered 0, 1, 2, and 3). Width and height must be whole numbers from 1 to 1024; a rule rejects an invalid size when the canvas is made or changed, and `Try` can catch the problem. Columns and rows start at 0, at the top left. A new canvas is white. Painting, filling, reading a pixel, or synchronizing the page observes its dimensions; if they differ from the dimensions last observed, the pixels are cleared to white. If a dimension changes and changes back before any of those operations, the pixels remain.
 
 ```text
 There is a canvas called Screen whose width is 160 and whose height is 144.
@@ -76,12 +77,25 @@ Paint Screen at 10 by 12 with 3.
 Trace Screen from 10 by 12 to 14 at 15 with 1.
 Let the corners be a list of 0, 0, 8, 0, 4 and 6.
 Shade Screen at 10 by 12 with the corners as 3.
+Move the pen to 10 by 12.
+Paint Screen at 0 by 0 with black.
+Draw the row "·###·" on Screen at 0 by 1.
 Say the pixel of Screen at 10 by 12.
 ```
 
-A fill specifies its left column, top row, width, height, and shade; the whole rectangle must fit inside the canvas. A trace draws a one-pixel-wide solid line between two inclusive endpoints using Bresenham's algorithm. Both endpoints must be whole-number coordinates inside the canvas, and the shade must be a whole number from 0 to 3. A shade fills a polygon in one shade, including its contour. Its list contains at least three pairs of whole-number coordinates, alternating columns and rows, relative to the given whole-number origin. Local coordinates may be negative, but every translated vertex must fit inside the canvas. The interior uses the even-odd rule. The pixel value can be read before the page is shown. Painting, filling, tracing, and shading are external effects, like remembering, and are not reversed if a later sentence fails. In a browser the canvas is drawn when the page is brought up to date; outside a browser the stand-in retains its pixels. A host running in a worker may call `page.use_remote_canvas(world, callback)` in the `on_world` hook of `run_async`, before the page is first used. The selection belongs to that world. The callback receives the canvas serial, name, width, height, and a row-major `bytes` frame of shade indices whenever a changed canvas is synchronized. This backend supports canvases only.
+A fill specifies its left column, top row, width, height, and shade; the whole rectangle must fit inside the canvas. `Fill`, `Paint`, `Trace`, and `Shade` accept a shade by name (`white`, `light gray`, `dark gray`, or `black`) or its legacy number from 0 to 3. A trace draws a one-pixel-wide solid line between two inclusive endpoints using Bresenham's algorithm. Both endpoints must be whole-number coordinates inside the canvas. A shade fills a polygon in one shade, including its contour. Its list contains at least three pairs of whole-number coordinates, alternating columns and rows, relative to the given whole-number origin. Local coordinates may be negative, but every translated vertex must fit inside the canvas. The interior uses the even-odd rule. `Move the pen to <x> by <y>.` sets a drawing origin, initially `0 by 0`, which is added to coordinates in `Fill`, `Paint`, `Trace`, `Shade`, and `Draw the row`. The pixel read by `the pixel of` is always at absolute canvas coordinates. `Draw the row <text> on <canvas> at <x> by <y>.` draws one horizontal row of pixels. Spaces, `.` and `·` leave pixels unchanged; `0` and `w` mean white, `1`, `:`, and `l` mean light gray, `2`, `+`, and `d` mean dark gray, and `3`, `#`, and `b` mean black. The letter forms are case-insensitive, and pixels outside the canvas are clipped. The pixel value can be read before the page is shown. Painting, filling, tracing, and shading are external effects, like remembering, and are not reversed if a later sentence fails. In a browser the canvas is drawn when the page is brought up to date; outside a browser the stand-in retains its pixels. A host running in a worker may call `page.use_remote_canvas(world, callback)` in the `on_world` hook of `run_async`, before the page is first used. The selection belongs to that world. The callback receives the canvas serial, name, width, height, and a row-major `bytes` frame of shade indices whenever a changed canvas is synchronized. This backend supports canvases only; [a whole page in a worker](#in-a-worker) is the other way. A canvas is an image to a reader who cannot see it, and its `caption` is read out as its name.
 
 **Pictures and links.** A picture's `caption` is read out to a reader who cannot see it, so it should say what the picture shows. An address may lead to the web (`https://...`), to the post (`mailto:...`, for a link), or to somewhere on the same site. Any other kind of address is not used: the picture is left empty, and the link is struck through and leads nowhere. A program cannot make a page run a script by putting one in a text.
+
+**Code.** A code shows its wording as it is, one numbered line per line, starting at its `first line` (1 if it has none). Quoted texts, numbers, and the words and phrases in its `keywords` are each shown in their own style. A keyword is matched whole, in any case, and a phrase of several words matches with any spaces between them. The program chooses the words; the page does the picking out, because a program would take too long to do it for thousands of lines.
+
+```text
+There is a code called Listing whose wording is "Say ""hello"" 3 times.".
+Set Listing's keywords to a list of "say" and "times".
+Set Listing's caption to "A greeting".
+```
+
+The caption is read out as the code's name. A code can be scrolled and reached with Tab, but not changed by a person.
 
 **The order of cards.** A card may be given an `order`, which is a number. Cards with a lower order come first. Cards with the same order, or with none (which counts as 0), stay in the order they were made. The language has no sentence for sorting, and does not need one here: a program says which sort each card belongs to, and the page keeps them in place.
 
@@ -105,6 +119,7 @@ The program to the page:
 |---|---|
 | `There is a new card whose wording is "Buy milk".` | A new line |
 | `Set Tally's wording to "2 left".` | The note's words change |
+| `Now Tally is quiet.` | The note still shows its words, but a screen reader no longer announces each change. Use it for labels that change often, such as a place name beside a game. |
 | `Set Entry's wording to "".` | The box is emptied |
 | `Now the card is ticked.` | Its box is ticked |
 | `Now the card is starred.` | Its star is filled in |
@@ -232,12 +247,39 @@ The library gives each element a class named after its kind (`es-heading`, `es-f
 
 When a thing is removed, its element is given the attribute `data-leaving` and stays for a quarter of a second before it goes, so that a style sheet can show it leave. A reader who has asked for reduced motion gets no such pause.
 
+## In a worker
+
+A game runs its program in a Web Worker, so that drawing and thinking never hold up the page. A worker has no document. The library still builds the whole page there, on its stand-in, and sends what changes to a small host on the page's own thread, which does the same to real elements. Every kind of thing works, and so do `Remember` and `the memory of`.
+
+The worker chooses this in the `on_world` hook of `run_async`, before the page is first used:
+
+```python
+page.use_remote_page(world, send, memory)
+```
+
+- `send(text)` is given one JSON text each time the page is brought up to date, and only when something differs. It holds a list of patches, each a list that starts with what to do: `["make", id, tag]`, `["set", id, member, value]` (`textContent`, `value`, `checked`, `selected`, `hidden` or `className`), `["attr", id, name, value]`, `["unattr", id, name]`, `["put", parent, id, before]` (`before` is `null` for the end), `["remove", id]`, `["leave", id]` for a thing that was removed, `["frame", id, width, height, pixels]`, `["code", id, first, lines]` and `["keep", key, line]`. Elements are numbered from 1; 0 is the host's own container. A frame's pixels are the same row-major shade bytes `use_remote_canvas` gives, in base64. A code's lines are lists of runs, each `[style, text]`, where the style is `text`, `string`, `number` or `keyword`; the host draws them into the code's body, numbering the lines from `first`.
+- `memory` is a dict of what was remembered before, which the host reads from local storage and passes in at the start, so `the memory of` needs no waiting. `Remember` changes the dict and sends a `keep` patch, and the host writes it to local storage.
+
+What a person does comes back as one JSON event, which the worker hands to `page.remote_event(world, text)`: `{"event": "pressed", "id": 7}`, with a `value` for `typed` and `entered` (the words in the field), `ticked` (true or false), `reworded` (the card's words) and `picked` (the option's `value`), and none for `starred` and `dismissed`. It is carried out exactly as a click in a browser is: one event is one sentence, its reactions run, a failure is undone and the page put back, and the momentary adjectives last only while the answer is carried out. The changes are then sent. An event for an element that is no longer on the page is ignored.
+
+The host is `docs/play/page-host.js`, plain JavaScript with no build step:
+
+```js
+const host = pageHost.connect(container, worker, { palette, onError });
+worker.postMessage({ type: 'start', memory: host.memory() });
+```
+
+It listens for `{type: "page", patches}` messages from the worker and posts `{type: "page", event}` back. It gives elements the same classes and `data-kind` and `data-name` as in a browser, marks a leaving element with `data-leaving` for a quarter of a second, and draws a canvas in four shades, white to black unless `palette` gives four `[red, green, blue]` colours of its own. It makes only the tags the library makes, never sets `innerHTML`, and checks every address against the rules for pictures and links again. It draws a code's runs as text in spans of four fixed classes and refuses any other style. `host.stop()` disables its controls and stops listening.
+
+One worker may run more than one page. Each host is then given a `channel`, `pageHost.connect(container, worker, { channel: 'reader' })`; it hears only `{type: "page", channel, patches}` messages with that channel, and adds the channel to the events it posts. A host with no channel hears only messages that have none. The Pokémon page reads its own chapters this way, from `docs/red/reader.english`, beside the game.
+
+An element on the page itself goes at the end of the container, unless the container holds an element whose `data-slot` is the thing's name. Then the element takes the slot's place, and whatever was in the slot until then is a placeholder. The Boulder Badge field lab (`docs/boulder`) is built this way: its screen, the four buttons of its pad and its three lines of status are things in its chapters, and the page around them is plain HTML with slots.
+
 ## What it does not do
 
-- There are fifteen kinds of element, and the list stops there: no sound or moving pictures, and no page made of several pages.
+- There are sixteen kinds of element, and the list stops there: no sound or moving pictures, and no page made of several pages.
 - A picture cannot be pressed, and a link cannot be answered with `Whenever`: it only leads away.
-- Using the library takes fifteen everyday words for its kinds (`row`, `cell`, `table`, `menu`, `link` and the rest). A program that uses it cannot give those words another meaning.
+- Using the library takes sixteen everyday words for its kinds (`row`, `cell`, `table`, `menu`, `link` and the rest). A program that uses it cannot give those words another meaning.
 - Only cards can be put in an order of the program's choosing. Everything else stands in the order made.
 - A program cannot ask where the pointer is, or what key was pressed, beyond Enter in a field.
-- A panel cannot be put inside a panel.
 - The program's own sentences are carried out before the page is first shown, so a long calculation at the top delays it.

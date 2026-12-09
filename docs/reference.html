@@ -63,7 +63,7 @@
 <li><a href="#s9">9. Verbs</a></li>
 <li><a href="#s10">10. How a sentence can go wrong</a></li>
 <li><a href="#s11">11. Grammar summary</a></li>
-<li><a href="#s12" class="later">12. Proposed: time, and doing things at once</a></li>
+<li><a href="#s12" class="later">12. Time, and doing things at once</a></li>
 <li><a href="#s13" class="later">13. Proposed: the rest of the language</a></li>
 <li><a href="#s14" class="later">14. Not defined yet</a></li>
 </ol>
@@ -103,7 +103,7 @@ There is a knight called Robin whose purse is $20 and whose courage is 2.</pre>
 <li><strong>A closing quote may end a sentence</strong>, so <code>Say "Hello."</code> needs no second period. That is the one exception to the period, and it stays: a sentence whose last word is a text ends at its closing quotation mark, and the examples in this document write no period after it.</li>
 <li><strong><code>#</code> starts a comment</strong> that runs to the end of the line. Blank lines are ignored.</li>
 <li><strong>Capitals don't matter.</strong> <code>Say</code>, <code>say</code> and <code>SAY</code> are the same word, and so are <code>Smaug</code> and <code>smaug</code>. A name is shown the way it was first written. Text values, including fact-table keys, keep their case.</li>
-<li>Curly quotes (“ ” ’) are read as straight ones.</li>
+<li>Curly quotes (“ ” ’) are read as straight ones. Inside a quoted text, outside its fill-ins, a curly apostrophe ’ stays as it was written, so <code>"Oak’s lab"</code> says <code>Oak’s lab</code>.</li>
 </ul>
 <figure class="snippet" data-with-world>
 <pre class="program" data-expect="ok"># A comment on its own line.
@@ -111,7 +111,8 @@ Say "Hello, world!"              #&gt; Hello, world!
 If Smaug is ancient:
   say "Capitals don't matter."   #&gt; Capitals don't matter.
   SAY smaug's AGE.               #&gt; 771
-Say “Curly quotes work.”         #&gt; Curly quotes work.</pre>
+Say “Curly quotes work.”         #&gt; Curly quotes work.
+Say “Smaug’s age is {Smaug’s age}.”    #&gt; Smaug’s age is 771.</pre>
 </figure>
 <h2 id="s2">2. Values and types</h2>
 <p>Every value has one of these types. The compiler works out each type before the program runs. The words used in this document: a <strong>type</strong> is what sort of value something is; a <strong>kind</strong> is a type described by the program (<code>dragon</code>), whose values are <strong>things</strong>; a <strong>property</strong> belongs to a thing, and is stored or worked out (a <strong>worked-out property</strong>); an <strong>adjective</strong> is said of a thing, stored or worked out; a <strong>worked-out value</strong> is defined with <code>To work out</code>. The type of <code>10%</code> is written <code>percent</code>, and such a value is called a <strong>percentage</strong>.</p>
@@ -195,7 +196,7 @@ an empty list of &lt;plural type&gt;             a list with no items</pre>
 <li>A list may be kept in a variable, a role, a worked-out value or a property (<code>A knight has a trophy shelf (list of treasures).</code>). A list property that is not given when a thing is made starts empty.</li>
 <li><strong>A list written out may appear only as the whole value</strong> of <code>Let</code>, <code>Set</code>, a <code>whose</code> part or <code>The answer is</code>, so that its commas and its <code>and</code> can't be taken for anything else. Its items must have one of the list item types above. <code>a list of 5</code> has one item.</li>
 <li><strong>A group given where a list is expected becomes a list</strong> of the things in it at that moment: as the whole value of <code>Let</code>, <code>Set</code>, a <code>whose</code> part or <code>The answer is</code>, and as a role of a verb or a worked-out value whose type is a list. <code>Let the suspects be all poor dragons.</code> makes a list of dragons; making another poor dragon afterwards does not change it.</li>
-<li>Lists also come from <code>the words of</code> and <code>the lines of</code> (section <a href="#s5-6">5.6</a>) and from reading a file (section <a href="#s7-7">7.7</a>).</li>
+<li>Lists also come from <code>the words of</code>, <code>the lines of</code> and <code>the letters of</code> (section <a href="#s5-6">5.6</a>) and from reading a file (section <a href="#s7-7">7.7</a>).</li>
 </ul>
 <p>Reading a list:</p>
 <div class="scroll"><table>
@@ -283,12 +284,15 @@ nothing                                the missing value
 &lt;thing&gt; has a | an &lt;property&gt;          condition: the property is there
 &lt;thing&gt; has no &lt;property&gt;              condition: the property is missing
 &lt;value&gt; is [not] nothing               condition
-&lt;value&gt; or else &lt;value&gt;                the first value, or the second if the first is nothing</pre>
+&lt;value&gt; or else &lt;value&gt;                the first value, or the second if the first is nothing
+&lt;value&gt; or else fail because &lt;text&gt;    the value, or a problem with that text if it is nothing</pre>
 <ul>
 <li><code>, if any</code> may be added to the type of a property, a role, a variable, or a worked-out value.</li>
+<li><code>is in</code> a list is not a comparison of two values, and still needs the check.</li>
 <li>A property marked <code>if any</code> may be left out when a thing is created. It is then nothing.</li>
 <li>A property of something that may be nothing may itself be nothing: <code>Tom's mount's speed</code> is a number, if any.</li>
-<li><strong>A value that may be nothing is refused wherever a value is needed</strong>: in arithmetic, in a comparison other than <code>is nothing</code>, as a role, or as the owner of a group. It may be said, and is said as <code>nothing</code>.</li>
+<li><strong>A value that may be nothing is refused wherever a value is needed</strong>: in arithmetic, in a comparison other than <code>is</code> and <code>is not</code>, as a role, or as the owner of a group. It may be said, and is said as <code>nothing</code>.</li>
+<li><strong><code>is</code> and <code>is not</code> compare a value that may be nothing without a check</strong>, because the comparison can't go wrong: <code>If Combat's outcome is win:</code> does not hold while there is no outcome, and <code>If Combat's outcome is not win:</code> does. The same goes for <code>is one of</code>. Two values that are both nothing are equal, as <code>is nothing</code> says. Inside an <code>If</code> whose <code>is</code> holds, the value is known to be there. <code>is more than</code>, <code>is at least</code> and the rest still need the check.</li>
 <li><code>the total</code> leaves out things whose property is nothing.</li>
 <li>Because a property can be left out, a kind may have a property of its own kind.</li>
 </ul>
@@ -344,13 +348,44 @@ A squire has a wage (money) and a mount (horse, if any).
 There is a squire called Tom whose wage is $2.
 Say Tom's mount's speed + 1.</pre>
 </figure>
+<p><strong>A value that must be there.</strong> <code>or else fail because &lt;text&gt;</code> after a value that may be nothing gives the value, and stops with a problem if it is nothing, as <code>If ... is nothing:</code> followed by <code>Fail because &lt;text&gt;.</code> would. The problem is of the kind <code>a failure</code>, and a <code>Try</code> can recover from it (section <a href="#s8-5">8.5</a>). The value is then certain to be there.</p>
+<ul>
+<li>It may stand only at the end of the whole value of <code>Let</code> or <code>Set</code>. Anywhere else it is refused.</li>
+<li>The value before it must be one that may be nothing.</li>
+<li><code>or else fail because of &lt;kind&gt;, saying &lt;text&gt;</code> raises a kind of problem the program names instead (section <a href="#s8-5">8.5</a>). The <code>, saying</code> belongs to the failure.</li>
+</ul>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="ok">A horse has a speed (number).
+A squire has a wage (money) and a mount (horse, if any).
+A missing horse is a kind of problem.
+There is a horse called Shadowfax whose speed is 40.
+There is a squire called Wat whose wage is $3 and whose mount is Shadowfax.
+There is a squire called Tom whose wage is $2.
+Let the steed be Wat's mount or else fail because "Wat has no horse.".
+Say the steed's speed + 1.                       #&gt; 41
+Try:
+  Let the pony be Tom's mount or else fail because "{Tom} has no horse.".
+If that fails:
+  Say the problem.                               #&gt; Tom has no horse.
+Try:
+  Let the pony be Tom's mount or else fail because of a missing horse, saying "{Tom} walks.".
+If that fails because of a missing horse:
+  Say the problem.                               #&gt; Tom walks.</pre>
+</figure>
+<p>Refused, because it is not the whole value of <code>Let</code>:</p>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="refused">A horse has a speed (number).
+A squire has a wage (money) and a mount (horse, if any).
+There is a squire called Tom whose wage is $2.
+Let the speed be (Tom's mount or else fail because "No horse.")'s speed.</pre>
+</figure>
 <h2 id="s3">3. Names</h2>
 <p>A word is letters, digits and underscores, starting with a letter. A <strong>letter</strong> is a letter of any alphabet, accented or not (<code>Fáfnir</code>, <code>Größe</code>); a <strong>digit</strong> in a word is any digit, but a number is written only with the digits 0 to 9. Capitals are folded as Python folds them (<code>str.lower</code>). The plural rule, and <code>a</code> or <code>an</code> (section <a href="#s4-1">4.1</a>), look only at the unaccented English letters, so a kind spelt otherwise may need its plural stated, and <code>comes before</code> (section <a href="#s6">6</a>) orders letters by their character codes.</p>
 <div class="scroll"><table>
 <thead><tr><th>What is named</th><th>Length</th></tr></thead>
 <tbody>
-<tr><td>Kind, adjective, verb</td><td>one word</td></tr>
-<tr><td>Property, variable, thing</td><td>one or more words</td></tr>
+<tr><td>Kind, adjective</td><td>one word</td></tr>
+<tr><td>Verb, pattern, property, variable, thing</td><td>one or more words</td></tr>
 </tbody></table></div>
 <p>Three rules apply to every name:</p>
 <ol>
@@ -377,7 +412,7 @@ If the word starts with "a":
 <tr><td>Arithmetic</td><td><code>plus</code> <code>minus</code> <code>times</code> <code>divided</code></td></tr>
 <tr><td>Prepositions</td><td><code>with</code> <code>to</code> <code>from</code> <code>against</code> <code>for</code> <code>by</code> <code>on</code> <code>at</code> <code>into</code> <code>onto</code> <code>about</code> <code>over</code> <code>under</code> <code>as</code> <code>through</code> <code>toward</code> <code>towards</code> <code>upon</code></td></tr>
 </tbody></table></div>
-<p><strong>This list is frozen.</strong> A new word in it would break every program that already uses that word in a name, so a new sentence form is recognised by where its words stand instead, wherever that can be done. Many words of the built forms are already free in this way, and may be part of names: <code>that</code>, <code>this</code>, <code>round</code>, <code>program</code>, <code>file</code>, <code>total</code>, <code>first</code>, <code>last</code>, <code>item</code>, <code>letter</code>, <code>letters</code>, <code>length</code>, <code>words</code>, <code>lines</code>, <code>upper</code>, <code>lower</code>, <code>case</code>, <code>chapter</code>, <code>book</code>, <code>library</code>, <code>shares</code>, <code>only</code>, <code>everything</code>, <code>settled</code>, <code>keep</code>, <code>either</code>, <code>way</code>, <code>again</code>, <code>because</code>, <code>joined</code>, <code>empty</code>, <code>remainder</code>, <code>rounded</code>, <code>nearest</code>, <code>raised</code>, <code>power</code>, <code>square</code>, <code>root</code>, <code>larger</code>, <code>smaller</code>, <code>absolute</code>, <code>value</code>, <code>does</code>, <code>contain</code>, <code>contains</code>, <code>starts</code>, <code>ends</code>, <code>comes</code>, <code>before</code>, <code>after</code>, <code>one</code>, <code>plural</code>, <code>done</code>, <code>fails</code>, <code>model</code>, <code>judge</code>, <code>chance</code>, <code>verdict</code>, <code>grade</code>, <code>likelihood</code> and <code>means</code>. Each is read as part of its form only where the form's other words stand around it (<code>the total of</code> a list, <code>Skip this round</code>, <code>the text of the file</code>), and as a name everywhere else.</p>
+<p><strong>This list is frozen.</strong> A new word in it would break every program that already uses that word in a name, so a new sentence form is recognised by where its words stand instead, wherever that can be done. Many words of the built forms are already free in this way, and may be part of names: <code>that</code>, <code>this</code>, <code>round</code>, <code>program</code>, <code>file</code>, <code>total</code>, <code>first</code>, <code>last</code>, <code>item</code>, <code>letter</code>, <code>letters</code>, <code>length</code>, <code>words</code>, <code>lines</code>, <code>upper</code>, <code>lower</code>, <code>case</code>, <code>chapter</code>, <code>book</code>, <code>library</code>, <code>shares</code>, <code>only</code>, <code>everything</code>, <code>settled</code>, <code>keep</code>, <code>either</code>, <code>way</code>, <code>again</code>, <code>because</code>, <code>joined</code>, <code>empty</code>, <code>remainder</code>, <code>rounded</code>, <code>nearest</code>, <code>raised</code>, <code>power</code>, <code>square</code>, <code>root</code>, <code>larger</code>, <code>smaller</code>, <code>absolute</code>, <code>value</code>, <code>does</code>, <code>contain</code>, <code>contains</code>, <code>starts</code>, <code>ends</code>, <code>comes</code>, <code>before</code>, <code>after</code>, <code>one</code>, <code>plural</code>, <code>done</code>, <code>fails</code>, <code>model</code>, <code>judge</code>, <code>chance</code>, <code>verdict</code>, <code>grade</code>, <code>likelihood</code>, <code>means</code>, <code>also</code>, <code>some</code>, <code>give</code>, <code>gives</code>, <code>next</code>, <code>choice</code>, <code>between</code>, <code>blank</code>, <code>line</code>, <code>looks</code>, <code>like</code>, <code>perhaps</code>, <code>start</code>, <code>matches</code>, <code>match</code>, <code>replaced</code>, <code>other</code>, <code>character</code>, <code>characters</code>, <code>digit</code>, <code>digits</code>, <code>space</code>, <code>spaces</code>, <code>capital</code>, <code>small</code>, <code>quote</code>, <code>mark</code>, <code>marks</code>, <code>break</code>, <code>breaks</code> and <code>anything</code>. Each is read as part of its form only where the form's other words stand around it (<code>the total of</code> a list, <code>Skip this round</code>, <code>the text of the file</code>), and as a name everywhere else.</p>
 <p><strong>Plurals</strong> are formed by rule: add <code>s</code>; add <code>es</code> after <code>s</code>, <code>x</code>, <code>z</code>, <code>ch</code> or <code>sh</code>; change a consonant plus <code>y</code> to <code>ies</code>. So <code>dragon</code> gives <code>dragons</code>, <code>fox</code> gives <code>foxes</code> and <code>pony</code> gives <code>ponies</code>. Another plural can be stated where the kind is described: <code>A child (plural children) has ...</code> (section <a href="#s4-1">4.1</a>). Every kind has its own name and its own plural: a kind whose name or plural is already another kind's name or plural is refused (<code>bus</code> and <code>buse</code> would both be <code>buses</code>; <code>ax</code> and <code>axe</code> both <code>axes</code>; a kind <code>dragons</code> beside <code>dragon</code>).</p>
 <p><strong>Which names may share a word.</strong> There are four sets of words:</p>
 <div class="scroll"><table>
@@ -392,19 +427,38 @@ If the word starts with "a":
 <li><strong>A word is never both a name and an adjective</strong>, whichever comes first, because <code>If Smaug is ancient</code> must read one way. An adjective's word may not be the name of a kind, a thing, a variable, a role or a loop's thing, nor begin one; and no such name may be made with, or begin with, a word that is an adjective. So <code>For each ancient rival in dragons:</code> is refused: a reader would take <code>ancient</code> as a filter, and <code>For each ancient dragon:</code> says that.</li>
 <li>A property belongs to its kind, and may be the same word as anything else, since it is only reached through a possessive, <code>of</code> or <code>whose</code>.</li>
 <li>A verb is told apart by standing first in its sentence, and may share its word with a name or a worked-out value.</li>
+<li>A choice is a name, but the same choice may belong to several sets of choices: the sentence says which set it is (section <a href="#s4-6">4.6</a>).</li>
 </ul>
 <h2 id="s4">4. Describing the world</h2>
 <p>These sentence forms are definitions. They are allowed only at the top level, never inside a block.</p>
 <h3 id="s4-1">4.1 Kinds</h3>
-<pre class="form">A | An &lt;kind&gt; has a | an &lt;property&gt; (&lt;type&gt;) [, a | an &lt;property&gt; (&lt;type&gt;)]... .</pre>
+<pre class="form">A | An &lt;kind&gt; has a | an | some &lt;property&gt; (&lt;type&gt;) [, a | an | some &lt;property&gt; (&lt;type&gt;)]... .
+A | An &lt;kind&gt; also has a | an | some &lt;property&gt; (&lt;type&gt;) [, a | an | some &lt;property&gt; (&lt;type&gt;)]... .</pre>
 <ul>
 <li>The type in brackets is required. It is <code>number</code>, <code>money</code>, <code>text</code>, <code>percent</code>, or a kind that has already been described. Adding <code>, if any</code> lets the property be missing (section <a href="#s2">2</a>).</li>
 <li>Properties are separated by a comma, by <code>and</code>, or by both.</li>
+<li><strong><code>some</code> is the article of a plural property</strong>: <code>some moves (list of text)</code>, <code>some potions (number)</code>. It is accepted for a list, or for a name that looks plural (its last word ends in <code>s</code>, but not in <code>ss</code>, <code>us</code> or <code>is</code>); <code>some level (number)</code> is refused. <code>a</code> and <code>an</code> stay as they are, and the linter suggests <code>some</code> for a list (section <a href="#s10">10</a>). A property called <code>some</code>, or whose name starts with it, is written <code>a some ...</code>.</li>
+<li><strong><code>also has</code></strong> adds properties to a kind described earlier in the same file, so that a kind with many properties need not sit on one line. It comes before any thing of the kind is made (by <code>There is</code>, or by a verb that makes one), and before the kind's starting values (section <a href="#s4-2">4.2</a>). The properties are in the order written, across the sentences. A kind is still described with <code>has</code> only once.</li>
+<li><code>also</code> and <code>some</code> are not reserved. Before these forms, a kind's name could be followed only by <code>has</code>, <code>is</code>, <code>can be</code> or <code>'s</code>, so <code>A &lt;kind&gt; also has</code> can mean nothing else; and <code>some</code> is read as an article only where <code>a</code> or <code>an</code> would stand.</li>
 <li>Every thing also has a <code>name</code>, which is text and cannot be changed.</li>
 </ul>
 <figure class="snippet" data-with-world>
 <pre class="program" data-expect="ok">A wizard has a hat size (number) and a motto (text).
 A tower has a height (number), a keeper (knight), and a prisoner (dragon).</pre>
+</figure>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="ok">A fighter has a species (text), a level (number) and an experience (number).
+A fighter also has a health (number) and an attack (number).
+A fighter also has some moves (list of text) and some pp (list of numbers).
+There is a fighter called Pidgey whose species is "bird", whose level is 3, whose experience is 0, whose health is 15 and whose attack is 9.
+Add "Gust" to Pidgey's moves.
+Say "{Pidgey} is level {Pidgey's level}, with {the number of items in Pidgey's moves} move."   #&gt; Pidgey is level 3, with 1 move.</pre>
+</figure>
+<p>Refused, because a wizard has already been made by then:</p>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="refused">A wizard has a hat size (number).
+There is a wizard called Merlin whose hat size is 7.
+A wizard also has a motto (text).</pre>
 </figure>
 <p>A kind's plural is formed by rule (section <a href="#s3">3</a>). Another plural is stated in brackets after the kind's name, where the kind is described:</p>
 <pre class="form">A | An &lt;kind&gt; (plural &lt;word&gt;) has ...</pre>
@@ -430,7 +484,7 @@ Say the number of children.</pre>
 <h3 id="s4-2">4.2 Things</h3>
 <pre class="form">There is a | an [&lt;adjective&gt;]... &lt;kind&gt; called &lt;name&gt; [whose &lt;property&gt; is &lt;expression&gt;]... .</pre>
 <ul>
-<li>Every property listed for the kind must be given, with a value of the right type. A property marked <code>if any</code> may be left out.</li>
+<li>Every property listed for the kind must be given, with a value of the right type. A property marked <code>if any</code>, and one with a starting value (below), may be left out.</li>
 <li>Further <code>whose</code> parts are joined by a comma, by <code>and</code>, or by both.</li>
 <li>The name must be new.</li>
 <li>An adjective written before the kind must be a stored one (section <a href="#s4-3">4.3</a>); the thing starts with it.</li>
@@ -441,6 +495,31 @@ Say the number of children.</pre>
 There is a wizard called Merlin Ambrosius whose hat size is 7 and whose motto is "Never late"
 Say Merlin Ambrosius's motto.         #&gt; Never late
 Say the name of merlin ambrosius.     #&gt; Merlin Ambrosius</pre>
+</figure>
+<p><strong>Starting values.</strong> A kind may give its properties values that every new thing of it starts with:</p>
+<pre class="form">A | An &lt;kind&gt; starts with a | an | some &lt;property&gt; of &lt;value&gt; [, a | an | some &lt;property&gt; of &lt;value&gt;]... .</pre>
+<ul>
+<li>Each value is written out: a number, money, a percentage, a text without fill-ins, a choice (section <a href="#s4-6">4.6</a>), or <code>nothing</code> for a property marked <code>if any</code>. It must be of the property's type.</li>
+<li><code>of</code> ends the property's name, because <code>of</code> is reserved and no name contains it.</li>
+<li>A property may be given a starting value once. A list property already starts empty, and a worked-out property has no value to start with.</li>
+<li>A <code>whose</code> part gives the property another value for one thing. The kind's rules (section <a href="#s4-5">4.5</a>) are checked on the values the thing ends up with, when it is made.</li>
+<li>Both named things and things made while the program runs (section <a href="#s7-5">7.5</a>) start with these values; each can then change on its own.</li>
+<li>It is written in the file that describes the kind, after all its properties are described (section <a href="#s4-1">4.1</a>), and before the first thing of the kind is made.</li>
+</ul>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="ok">A temper is one of calm, wary or fierce.
+A sentry has a post (text), a watch (number) and a temper (temper).
+A sentry starts with a post of "the gate", a watch of 0 and a temper of calm.
+There is a sentry called Hob.
+There is a sentry called Nell whose temper is wary.
+Say "{Hob} keeps {Hob's post}, {Hob's temper}."     #&gt; Hob keeps the gate, calm.
+Say "{Nell} is {Nell's temper}."                    #&gt; Nell is wary.</pre>
+</figure>
+<p>Refused, because Hob is made before the sentry's starting values:</p>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="refused">A sentry has a watch (number).
+There is a sentry called Hob whose watch is 1.
+A sentry starts with a watch of 0.</pre>
 </figure>
 <h3 id="s4-3">4.3 Adjectives</h3>
 <pre class="form">A | An &lt;kind&gt; is &lt;adjective&gt; when &lt;condition&gt;.</pre>
@@ -471,6 +550,29 @@ For each sworn knight:
 </figure>
 <figure class="snippet" data-with-world>
 <pre class="program" data-expect="refused">Now Smaug is ancient.</pre>
+</figure>
+<p><strong>An adjective may take roles</strong>, written as a verb's are (section <a href="#s9-1">9.1</a>), each after a linking word of section <a href="#s3">3</a>:</p>
+<pre class="form">A | An &lt;kind&gt; is &lt;adjective&gt; &lt;linking word&gt; a | an &lt;role&gt; [&lt;linking word&gt; a | an &lt;role&gt;]... when &lt;condition&gt;.
+&lt;thing&gt; is [not] &lt;adjective&gt; &lt;linking word&gt; &lt;value&gt; [&lt;linking word&gt; &lt;value&gt;]...</pre>
+<ul>
+<li>Inside the condition, <code>it</code>, <code>its</code> and <code>the &lt;kind&gt;</code> mean the thing being described, and <code>the &lt;role&gt;</code> means a role. A role is never <code>it</code>.</li>
+<li>Where it is used, the roles follow the adjective, in the order of its definition, each with its linking word. Each is one value or a bracketed expression. <code>is not</code> turns it round.</li>
+<li>It is worked out each time, and changes nothing. So it can't be stored (<code>can be</code>), can't stand in front of a kind (<code>For each senior dragon</code> would not say whom it is senior to), can't be kept, and can't be watched by <code>Whenever</code>.</li>
+<li>In a <code>whose</code> filter that is a role of a verb, a linking word after such an adjective could start the verb's next role. Where the verb has a role with one of the adjective's linking words, the sentence is refused with both readings: name the group first with <code>Let</code>.</li>
+</ul>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="ok">A dragon is senior to a rival (dragon) by a margin (number) when its age is more than the rival's age + the margin.
+A knight is ready for a treasure when its purse is at least the treasure's worth.
+If Smaug is senior to Norbert by (700 + 50):
+  Say "Much older."                            #&gt; Much older.
+If Gawain is not ready for Goblet:
+  Say "Not yet."                               #&gt; Not yet.</pre>
+</figure>
+<p>Refused, because nothing says whom the dragons are senior to:</p>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="refused">A dragon is senior to a rival (dragon) when its age is more than the rival's age.
+For each senior dragon:
+  Say it.</pre>
 </figure>
 <h3 id="s4-4">4.4 Worked-out properties</h3>
 <pre class="form">The &lt;property&gt; of a | an &lt;kind&gt; is &lt;expression&gt;.</pre>
@@ -519,12 +621,35 @@ A dragon's age is always at least 100.</pre>
 <pre class="form">A | An &lt;name&gt; is one of &lt;choice&gt;, &lt;choice&gt; ... or &lt;choice&gt;.</pre>
 <ul>
 <li>This defines a type, written in brackets like any other: <code>(mood)</code>. Each choice is one or more words, and there are at least two. The choices are separated by commas, with <code>or</code> before the last.</li>
-<li>A choice is a name: it may not be the name of a kind, a thing, a variable or a worked-out value, nor a choice of another set. It may be the same word as an adjective, because the left side of <code>is</code> always says which is meant: a thing on the left takes an adjective, and a value of the set takes a choice.</li>
+<li>A choice is a name: it may not be the name of a kind, a thing, a variable or a worked-out value. It may be the same word as an adjective, because the left side of <code>is</code> always says which is meant: a thing on the left takes an adjective, and a value of the set takes a choice.</li>
 <li>Choices are compared with <code>is</code> and <code>is not</code> only. A choice is said as its words, as they were written in the definition.</li>
 <li>A word that is not one of the choices, where one of them is expected, is refused before the program runs.</li>
 <li>A set keeps its choices in the order they were written. That order means nothing to <code>is</code>, but it makes a set usable as a scale (<code>low, middling or high</code>): a model may be asked for a choice, and a judge for the likeliest one, where a tie goes to the choice written first (section <a href="#s7-8">7.8</a>).</li>
+<li><strong><code>&lt;choice&gt; as a number</code></strong> is its place in its set, counting from 1. It may be nothing exactly when the choice may be. <code>as a number</code> applies to the single value before it, as it does to text (section <a href="#s5-6">5.6</a>).</li>
+<li><strong>"Not yet" is <code>nothing</code>.</strong> A property, variable or role of a set may be marked <code>if any</code>, and is then nothing until it is given a choice (section <a href="#s2">2</a>, "Nothing").</li>
+<li><strong><code>the next choice after &lt;value&gt;</code></strong> and <strong><code>the choice before &lt;value&gt;</code></strong> give the next or the previous choice of the value's set, in its order, or nothing at either end or when the value is nothing, so going round is <code>or else</code>: <code>Set the cursor to the next choice after the cursor or else fight.</code> The value is one value or a bracketed expression, and the set is never named. Where a name <code>next choice</code> or <code>choice before</code> is in view, it keeps its meaning.</li>
 <li>Still proposed: lists of choices (section <a href="#s13-7">13.7</a>). A person can't yet be asked for a choice with <code>Ask</code> (section <a href="#s13-15">13.15</a>); a model can.</li>
 </ul>
+<p><strong>A choice word may belong to several sets.</strong> Which set is meant is known from the other side of the sentence: the value on the left of <code>is</code> or <code>is one of</code>, the target of <code>Set</code>, the subject of <code>Depending on</code> or <code>Choose the answer by</code>, the type of a <code>whose</code> property, of a variable made with a type, of a role, of a worked-out value's answer, of a fact table's column, or the value before <code>or else</code>. A choice on the left of <code>is</code> is read from the value on the right (<code>If caught is Dawn's outcome:</code>). Where nothing says which set (<code>Say caught.</code>, <code>Let the last be caught.</code>), the sentence is refused, and the mend is to name the set: <code>Let the last (outcome) be caught.</code></p>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="ok">An outcome is one of won, fled or caught.
+A result is one of caught, fled or full.
+A hunt has an outcome (outcome, if any) and a result (result).
+There is a hunt called Dawn whose result is full.
+Say Dawn's outcome.                          #&gt; nothing
+Set Dawn's outcome to caught.
+If caught is Dawn's outcome and Dawn's result is one of caught or full:
+  Say "A good hunt."                         #&gt; A good hunt.
+Let the last (result) be fled.
+Say the last as a number.                    #&gt; 2
+Say Dawn's outcome as a number.              #&gt; 3</pre>
+</figure>
+<p>Refused: <code>caught</code> is an outcome and a result, and nothing says which.</p>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="refused">An outcome is one of won, fled or caught.
+A result is one of caught, fled or full.
+Let the last be caught.</pre>
+</figure>
 <figure class="snippet" data-with-world>
 <pre class="program" data-expect="ok">A mood is one of sleepy, grumpy or very cross.
 A beast has a mood (mood).
@@ -541,12 +666,22 @@ Let the feeling be sleepy.
 If the feeling is happy:
   Say "Strange."</pre>
 </figure>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="ok">A command is one of fight, bag, run or swap.
+Let the cursor be run.
+Set the cursor to the next choice after the cursor or else fight.
+Say the cursor.                                          #&gt; swap
+Set the cursor to the next choice after the cursor or else fight.
+Say the cursor.                                          #&gt; fight
+Say the choice before the cursor or else swap.           #&gt; swap</pre>
+</figure>
 <h3 id="s4-7">4.7 Fact tables</h3>
 <p>A fact table names a set of columns and gives one row for each text key:</p>
-<pre class="form">The &lt;table&gt; are &lt;column&gt;, &lt;column&gt; ... and &lt;column&gt;, in that order:
+<pre class="form">The &lt;table&gt; are &lt;column&gt; [(&lt;set of choices&gt;)], &lt;column&gt; ... and &lt;column&gt;, in that order:
   "&lt;key&gt;" has &lt;value&gt;, &lt;value&gt; ... and &lt;value&gt;.</pre>
 <p>Each key is literal text and must be unique in an ordinary table. The rows give values in the declared column order. The first row establishes each column's type; table values are number, money, percent or text literals. A table is a definition, and its columns are read-only. A chapter can share a table by name (section <a href="#s9-6">9.6</a>).</p>
-<p>Look up a row with <code>the &lt;table&gt; for &lt;expression&gt;</code>, where the expression gives text. Keys match exactly, including capitalisation. The result is a record that may be nothing when the key is absent; its columns may be read as properties. Check the record first, or use <code>or else</code> for a missing column value (section <a href="#s2">2</a>, "Nothing").</p>
+<p>A column may hold choices of a set (section <a href="#s4-6">4.6</a>). It names its set in brackets in the heading, as a property does: <code>effect (effect)</code>. Its rows write the choices without quotes. A column without brackets holds what it holds today, and quoted text is never taken for a choice.</p>
+<p>Look up a row with <code>the &lt;table&gt; for &lt;expression&gt;</code>, where the expression gives text. A table may also be looked up by several keys of other types; see "Keys of more than one part" below. Keys match exactly, including capitalisation. The result is a record that may be nothing when the key is absent; its columns may be read as properties. Check the record first, or use <code>or else</code> for a missing column value (section <a href="#s2">2</a>, "Nothing").</p>
 <figure class="snippet" data-with-world>
 <pre class="program" data-expect="ok">The base stats are health, attack and defense, in that order:
   "Nidorino" has 61, 72 and 57.
@@ -556,6 +691,21 @@ If the profile is not nothing:
   Say the profile's attack.                  #&gt; 72
 Let the missing be the base stats for "nidorino".
 Say the missing's health or else 0.          #&gt; 0</pre>
+</figure>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="ok">An effect is one of burn, sleep or flinch.
+The battle moves are power and effect (effect), in that order:
+  "Ember" has 40 and burn.
+  "Hypnosis" has 0 and sleep.
+Let the move be the battle moves for "Ember".
+If the move is not nothing and the move's effect is burn:
+  Say "It burns."                            #&gt; It burns.</pre>
+</figure>
+<p>Refused, because a choice is written without quotes:</p>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="refused">An effect is one of burn, sleep or flinch.
+The battle moves are power and effect (effect), in that order:
+  "Ember" has 40 and "burn".</pre>
 </figure>
 <p>A row can name its columns instead of giving their values in order. Each declared column must appear exactly once; the fields may be in any order. Their values are the same kinds of literals as in a compact row, and text literals cannot contain fill-ins. Compact and named rows may be mixed in one table.</p>
 <figure class="snippet" data-with-world>
@@ -576,6 +726,42 @@ Let the evolution be the evolutions for "Nidoran M" at 20.
 Say the evolution's result or else "none"      #&gt; Nidorino
 Let the early be the evolutions for "Nidoran M" at 10.
 Say the early's result or else "none"          #&gt; none</pre>
+</figure>
+<p><strong>Keys of more than one part.</strong> A table may instead be headed by what it gives and what it is looked up by, with its keys written as a verb's roles are (section <a href="#s9-1">9.1</a>):</p>
+<pre class="form">The &lt;table&gt; give | gives a &lt;column&gt; (&lt;type&gt;), ... and a &lt;column&gt; (&lt;type&gt;) for a &lt;key&gt; (&lt;type&gt;) [&lt;linking word&gt; a &lt;key&gt; (&lt;type&gt;)]...:
+  &lt;key&gt; [&lt;linking word&gt; &lt;key&gt;]... gives &lt;value&gt;, &lt;value&gt; ... and &lt;value&gt;.
+  &lt;key&gt; [&lt;linking word&gt; &lt;key&gt;]... gives:
+    &lt;Column&gt; is &lt;value&gt;.
+the &lt;table&gt; for &lt;value&gt; [&lt;linking word&gt; &lt;value&gt;]...</pre>
+<ul>
+<li>The heading names the columns after <code>give</code>, each with its type in brackets, and then the keys after <code>for</code>, each with its type and, after the first, a linking word of section <a href="#s3">3</a>. A type is number, money, percent, text or a set of choices. <code>give</code> and <code>gives</code> are both accepted, as a table's name may be plural or not.</li>
+<li>A row writes its keys with the same linking words, in the same order as the heading, then <code>gives</code> and the values, or <code>gives:</code> and a named field for each column, as in a table of today's form. Each key and value is written out, and fits its type; choices are written without quotes. The same keys may not be given twice.</li>
+<li>A lookup writes the keys the same way, each one value or a bracketed expression. It gives the row, or nothing when no row has those keys. Text keys match exactly.</li>
+<li>A row is said as its keys, with the heading's linking words: <code>"a" with 1</code>.</li>
+<li>Such a table has no thresholds, so <code>at</code> in it is always a key's linking word. A table in today's form keeps <code>has</code> in its rows.</li>
+</ul>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="ok">A type is one of fire, water or grass.
+The type matchups give a multiplier (number) for an attacking type (type) against a defending type (type):
+  fire against water gives 0.5.
+  water against fire gives 2.
+The people give an occupant (text) for a place (text) at a column (number) by a row (number):
+  "Oak's Lab" at 5 by 2 gives "Oak".
+  "Pallet Town" at 3 by 8 gives:
+    Occupant is "Girl".
+Let the matchup be the type matchups for fire against water.
+Say the matchup's multiplier or else 1.        #&gt; 0.5
+Let the other be the type matchups for grass against fire.
+Say the other's multiplier or else 1.          #&gt; 1
+Let the column be 2.
+Let the spot be the people for "Pallet Town" at (the column + 1) by 8.
+If the spot is not nothing:
+  Say the spot's occupant.                     #&gt; Girl</pre>
+</figure>
+<p>Refused, because the keys are written in the heading's order:</p>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="refused">The people give an occupant (text) for a place (text) at a column (number) by a row (number):
+  "Oak's Lab" by 2 at 5 gives "Oak".</pre>
 </figure>
 <h2 id="s5">5. Expressions</h2>
 <h3 id="s5-1">5.1 Referring to something</h3>
@@ -695,6 +881,7 @@ Say the rate.             #&gt; 6%</pre>
 <tr><td><code>&lt;value&gt; rounded to the nearest &lt;value&gt;</code></td><td><code>$3.14159 rounded to the nearest $0.01</code></td><td><code>$3.14</code></td></tr>
 <tr><td><code>&lt;value&gt; rounded up to the nearest &lt;value&gt;</code></td><td><code>17 rounded up to the nearest 5</code></td><td><code>20</code></td></tr>
 <tr><td><code>&lt;value&gt; rounded down to the nearest &lt;value&gt;</code></td><td><code>17 rounded down to the nearest 5</code></td><td><code>15</code></td></tr>
+<tr><td><code>&lt;number&gt; rounded</code>, <code>&lt;number&gt; rounded up</code>, <code>&lt;number&gt; rounded down</code></td><td><code>(7 / 2) rounded down</code></td><td><code>3</code></td></tr>
 <tr><td><code>&lt;value&gt; raised to the power of &lt;value&gt;</code></td><td><code>2 raised to the power of 10</code></td><td><code>1,024</code></td></tr>
 <tr><td><code>the square root of &lt;value&gt;</code></td><td><code>the square root of 81</code></td><td><code>9</code></td></tr>
 <tr><td><code>the larger of &lt;value&gt; and &lt;value&gt;</code></td><td><code>the larger of $5 and $8</code></td><td><code>$8</code></td></tr>
@@ -704,7 +891,7 @@ Say the rate.             #&gt; 6%</pre>
 <ul>
 <li>Each <code>&lt;value&gt;</code> is a single value or a bracketed expression: <code>2 + 17 rounded to the nearest 5</code> is <code>2 + 15</code>. A leading minus works after them, as the order of working says: <code>-17 rounded up to the nearest 5</code> is <code>-(17 rounded up to the nearest 5)</code>, which is <code>-20</code>; write <code>(-17) rounded up to the nearest 5</code> for <code>-15</code>.</li>
 <li>Remainders, powers and square roots work on plain numbers. <strong>The remainder has the sign of the divisor</strong> (it is what is left after taking away the divisor a whole number of times, rounding down): the remainder of <code>-7</code> divided by <code>2</code> is <code>1</code>, and of <code>7</code> divided by <code>-2</code> is <code>-1</code>. So the remainder of a number divided by a positive number is never negative. A remainder of a division by zero is a problem.</li>
-<li>Rounding works on a number, money or a percentage, with a step of the same type that is more than nothing. Rounding "to the nearest" takes a value exactly halfway away from zero; <code>up</code> goes towards more, and <code>down</code> towards less.</li>
+<li>Rounding works on a number, money or a percentage, with a step of the same type that is more than nothing. Rounding "to the nearest" takes a value exactly halfway away from zero; <code>up</code> goes towards more, and <code>down</code> towards less. Without <code>to the nearest</code>, a plain number is rounded to a whole number; money and percentages always say their step, and are refused without one. The linter suggests leaving out <code>to the nearest 1</code> after a plain number.</li>
 <li>A power with a whole exponent is exact. Any other power, and a square root that does not come out exactly, is worked out to twelve decimal places from the exact fraction (a half away from zero), never through an approximation. A negative number has no square root, and is raised only to a whole power; zero raised to a negative power would divide by zero. Each of these is a problem a <code>Try</code> can recover from (section <a href="#s8-5">8.5</a>).</li>
 <li><code>the larger of</code> and <code>the smaller of</code> take two numbers, two amounts of money or two percentages; <code>the absolute value of</code> takes one.</li>
 <li>The words <code>remainder</code>, <code>rounded</code>, <code>nearest</code>, <code>raised</code>, <code>power</code>, <code>square</code>, <code>root</code>, <code>larger</code>, <code>smaller</code> and <code>absolute</code> are recognised only in these phrases, and stay free for names. If a worked-out value of the program is called <code>the remainder</code>, <code>the square root</code>, <code>the larger</code>, <code>the smaller</code> or <code>the absolute value</code>, the phrase could be read two ways, and is refused.</li>
@@ -714,6 +901,8 @@ Say the rate.             #&gt; 6%</pre>
 Say the remainder of -7 divided by 2.      #&gt; 1
 Say $3.14159 rounded to the nearest $0.01. #&gt; $3.14
 Say 17 rounded up to the nearest 5.        #&gt; 20
+Say (7 / 2) rounded down.                  #&gt; 3
+Say (7 / 2) rounded.                       #&gt; 4
 Say 2 raised to the power of 10.           #&gt; 1,024
 Say the square root of 2.                  #&gt; 1.4142
 Say the larger of $5 and $8.               #&gt; $8
@@ -792,13 +981,14 @@ There is a squire called Sum whose wage is the total wage of squires whose wage 
 <tr><td><code>the words of &lt;text&gt;</code></td><td>a list of text, split at any run of spaces, tabs or line breaks, with none empty</td></tr>
 <tr><td><code>letter &lt;number&gt; of &lt;text&gt;</code></td><td>text, if any: that letter, numbered from 1; nothing when there is no such letter</td></tr>
 <tr><td><code>the lines of &lt;text&gt;</code></td><td>a list of text, split at line breaks, with no empty last line</td></tr>
-<tr><td><code>&lt;text&gt; as a number</code></td><td>a number, if any: nothing when the text is not a number written the usual way (below)</td></tr>
+<tr><td><code>the letters of &lt;text&gt;</code></td><td>a list of text, one letter for each character, in order</td></tr>
+<tr><td><code>&lt;text&gt; as a number</code></td><td>a number, if any: nothing when the text is not a number written the usual way (below). For a choice, its place in its set (section <a href="#s4-6">4.6</a>)</td></tr>
 </tbody></table></div>
 <ul>
 <li>Each <code>&lt;text&gt;</code> and <code>&lt;number&gt;</code> after <code>of</code> is a single value or a bracketed expression.</li>
 <li><code>in upper case</code>, <code>in lower case</code> and <code>as a number</code> apply to the whole value before them, so <code>the length of the title in upper case</code> is refused: it asks to upper-case a number. Write <code>the length of (the title in upper case)</code>.</li>
 <li>Asking for more letters than there are gives the whole text. A negative count, or a fraction, is a problem (section <a href="#s8-5">8.5</a>).</li>
-<li><code>the length of</code> means this only when what follows is text. A thing may still have a property called <code>length</code>; the words <code>length</code>, <code>words</code>, <code>lines</code>, <code>letters</code>, <code>first</code>, <code>last</code>, <code>upper</code>, <code>lower</code> and <code>case</code> stay free for names.</li>
+<li><code>the length of</code> means this only when what follows is text. A thing may still have a property called <code>length</code>. Where a property called <code>letters</code> is in view, <code>the letters of</code> a text could be read two ways, and is refused; the words <code>length</code>, <code>words</code>, <code>lines</code>, <code>letters</code>, <code>first</code>, <code>last</code>, <code>upper</code>, <code>lower</code> and <code>case</code> stay free for names.</li>
 </ul>
 <p>Text conditions are in section <a href="#s6">6</a>.</p>
 <figure class="snippet" data-with-world>
@@ -808,11 +998,40 @@ Say the title in upper case.                         #&gt; THE "LONELY" MOUNTAIN
 Say the first 3 letters of the title.                #&gt; The
 Say the last 100 letters of "Smaug"                  #&gt; Smaug
 Say the number of items in the words of the title.   #&gt; 3
+For each letter in the letters of "Ice":
+  Say letter.
+#&gt; I
+#&gt; c
+#&gt; e
 Say ("12" as a number or else 0) + 1.                #&gt; 13
 Say "twelve" as a number.                            #&gt; nothing</pre>
 </figure>
 <figure class="snippet" data-with-world>
 <pre class="program" data-expect="refused">Say "12" as a number + 1.</pre>
+</figure>
+<p><strong>Text on several lines.</strong> A text too long for one line, such as a question for a model, is written with <code>these lines:</code>, its lines indented under it:</p>
+<pre class="form">Let | Set ... be | to these lines:
+The answer is these lines:
+For &lt;case&gt;, use these lines:
+  "&lt;text&gt;"
+  "&lt;text&gt;"</pre>
+<ul>
+<li><code>these lines:</code> is only the whole value of <code>Let</code>, <code>Set</code>, <code>The answer is</code> or a <code>use</code> row of <code>Choose</code>, at the end of the sentence. Each line of its block is one quoted text, with fill-ins, and may end with a period; <code>""</code> is an empty line. The texts are joined with line breaks.</li>
+<li><code>these</code> is not reserved. Where a name <code>these lines</code> is in view, <code>these lines</code> means it, as before.</li>
+</ul>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="ok">Let the speaker be "Smaug".
+Let the instructions be these lines:
+  "Write one short sentence as {the speaker}."
+  ""
+  "Speak plainly.".
+Say the number of items in the lines of the instructions.   #&gt; 3
+Say item 1 of the lines of the instructions.
+#&gt; Write one short sentence as Smaug.</pre>
+</figure>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="refused">Say these lines:
+  "Too far."</pre>
 </figure>
 <p><code>as a number</code> accepts, after taking away spaces, tabs and line breaks at either end: an optional minus sign (<code>"-5"</code>); then the digits 0 to 9, either all together (<code>"007"</code> is 7) or in groups of three after commas, the first group not starting with 0 (<code>"1,000"</code>, but not <code>"0,123"</code> or <code>"1,00"</code>); then, if there is one, a point and digits (<code>"2.5"</code>). Nothing else is a number: not <code>"+5"</code>, <code>"5."</code>, <code>".5"</code>, <code>"1e3"</code>, <code>"$5"</code>, <code>"5%"</code>, nor digits of another script such as <code>"٥"</code>.</p>
 <h4 id="regular-forms-and-the-exceptions">Regular forms, and the exceptions</h4>
@@ -833,6 +1052,113 @@ If the found is not nothing:
   Say the found's age.                      #&gt; 771
 Say the dragon called "Puff"                #&gt; nothing</pre>
 </figure>
+<h3 id="s5-8">5.8 Patterns in text</h3>
+<p>A pattern says what a piece of text looks like, once, and is then used by its name.</p>
+<pre class="form">A | An &lt;name&gt; looks like &lt;piece&gt;, &lt;piece&gt; ... and &lt;piece&gt;.</pre>
+<p>The pieces are matched one after another, in the order written, and are listed as a list is.</p>
+<div class="scroll"><table>
+<thead><tr><th>Piece</th><th>Matches</th></tr></thead>
+<tbody>
+<tr><td>a quoted text</td><td>exactly that text, capitals included</td></tr>
+<tr><td><code>a letter</code>, <code>a capital letter</code>, <code>a small letter</code></td><td>one letter of any alphabet, or one of each case</td></tr>
+<tr><td><code>a digit</code></td><td>one of 0 to 9</td></tr>
+<tr><td><code>a space</code>, <code>a line break</code>, <code>a quote mark</code></td><td>one space or tab; one line break; one <code>"</code>, <code>“</code> or <code>”</code></td></tr>
+<tr><td><code>a character</code>, <code>any character</code></td><td>any one character</td></tr>
+<tr><td><code>one of the characters of &lt;text&gt;</code></td><td>any one of the characters of a quoted text</td></tr>
+<tr><td><code>a character other than &lt;piece&gt;</code></td><td>any one character that a piece of one character does not match</td></tr>
+<tr><td><code>a letter or a digit</code>, <code>some letters or spaces</code></td><td>either kind of character, in one place</td></tr>
+<tr><td><code>one of &lt;piece&gt;, &lt;piece&gt; or &lt;piece&gt;</code></td><td>the first of the pieces that lets the rest match</td></tr>
+<tr><td>another pattern, with <code>a</code> or <code>an</code></td><td>that pattern</td></tr>
+<tr><td><code>the start</code>, <code>the end</code></td><td>the start or the end of the text, matching no characters</td></tr>
+<tr><td><code>some letters</code>, <code>any number of spaces</code></td><td>one or more, or none or more, as many as there are short of what the rest needs</td></tr>
+<tr><td><code>perhaps &lt;piece&gt;</code></td><td>the piece if the rest still matches, or nothing</td></tr>
+<tr><td><code>3 digits</code>, <code>2 to 4 digits</code>, <code>at least 2 letters</code>, <code>at most 3 spaces</code></td><td>that many, up to 10,000</td></tr>
+<tr><td><code>any text</code></td><td>any characters, as few as let the rest match</td></tr>
+</tbody></table></div>
+<ul>
+<li>Only a piece of one character is counted, and its plural is its words with <code>s</code>: <code>letters</code>, <code>capital letters</code>, <code>digits</code>, <code>spaces</code>, <code>characters</code>, <code>quote marks</code>, <code>line breaks</code>.</li>
+<li>A pattern may use only the patterns described before it, named with <code>a</code> or <code>an</code>, never <code>the</code>, so <code>the start</code> and <code>the end</code> are always the pieces.</li>
+<li><strong>Naming a part.</strong> <code>called the &lt;name&gt;</code> after a piece names the text it matched; <code>(number)</code> after the name reads it as a whole number, and is allowed only after digits. A part inside <code>perhaps</code> may match nothing, and is then nothing, so it is checked as any value that may be nothing. The parts of a pattern used inside another are not named in it. <code>called</code> after <code>one of ...</code> names what the whole <code>one of</code> matched.</li>
+<li>A pattern's name is new, and may not be a kind's, a variable's or a role's while it is in view, so <code>the &lt;pattern&gt;</code> always means the pattern, or, in a replacement or a case, the match.</li>
+</ul>
+<div class="scroll"><table>
+<thead><tr><th>Use</th><th>Gives</th></tr></thead>
+<tbody>
+<tr><td><code>&lt;text&gt; matches a &lt;pattern&gt;</code></td><td>yes if the whole text is one</td></tr>
+<tr><td><code>&lt;text&gt; contains a &lt;pattern&gt;</code>, <code>starts with a &lt;pattern&gt;</code>, <code>ends with a &lt;pattern&gt;</code></td><td>yes if a part of it is one</td></tr>
+<tr><td><code>does not match</code>, <code>does not contain</code>, <code>does not start with</code>, <code>does not end with</code></td><td>the opposites</td></tr>
+<tr><td><code>the &lt;pattern&gt; in &lt;text&gt;</code></td><td>the first match from the left (the one that starts first), or nothing</td></tr>
+<tr><td><code>the &lt;patterns&gt; in &lt;text&gt;</code></td><td>a list of every match, left to right, none overlapping</td></tr>
+<tr><td><code>&lt;text&gt; with each &lt;pattern&gt; replaced by &lt;text&gt;</code></td><td>a new text, every match replaced; in the replacement, <code>the &lt;pattern&gt;</code> is the match being replaced</td></tr>
+</tbody></table></div>
+<ul>
+<li>A quoted text may stand where a pattern is used, matching exactly itself: <code>the name with each "é" replaced by "e"</code>.</li>
+<li>A match is used where text is wanted as the text it matched, and its parts are reached with <code>'s</code>. It stays a match as the whole value of <code>Let</code>, or as the list of <code>For each</code>.</li>
+<li><code>with each ... replaced by</code> applies to the whole value before it, as <code>in upper case</code> does. The replacement is one value or a bracketed expression.</li>
+<li><strong>A search never takes long.</strong> Looking for a pattern reads the text once, from the left, and never goes back over it, whatever the text holds. So a program that looks through a long letter, a file or a model's reply for a pattern can't be made to hang by what the text happens to say. A pattern that would make each character too costly to read is refused when the program is read, as too large to search with: most often a large count, such as <code>at most 100 letters</code>, where <code>some letters</code> would do. Nothing in a program is ever read as the syntax of a regular expression, so a quoted text in a pattern always means just those characters.</li>
+<li><code>a letter</code> is a letter of any alphabet, not a digit, a fraction or a numeral such as <code>½</code>, <code>²</code> or <code>Ⅷ</code>. After a count of 1 the piece may be written in the singular: <code>1 digit</code>, <code>at least 1 space</code>, <code>1 space or line break</code>. <code>0 digits</code> and <code>at most 0 digits</code> are refused, since they match nothing.</li>
+<li>A part may not be named after a kind (<code>called the knight</code>), as a role may not, since <code>the knight</code> would read as the kind.</li>
+<li><code>the words of</code>, <code>the lines of</code>, <code>the letters of</code> and <code>the length of</code> keep their meaning (section <a href="#s5-6">5.6</a>) beside a pattern called <code>word</code> or <code>line</code>, whose matches are <code>the words in &lt;text&gt;</code>.</li>
+</ul>
+<p><strong>A pattern as a type.</strong> A pattern's name in brackets is a type wherever a type may be written: a property, a role, a variable, a worked-out value, and a reply asked for (<code>Ask</code>, <code>Ask the model</code>, section <a href="#s7-8">7.8</a>). Its values are matches.</p>
+<pre class="form">&lt;text&gt; as a | an &lt;pattern&gt;        the match, if the whole text is one, or nothing</pre>
+<ul>
+<li>A text becomes a match only by matching. Where a match is wanted, a quoted text is checked when the program is read, and refused there if it does not match; any other text is refused, and is written <code>&lt;text&gt; as a &lt;pattern&gt;</code>, which may be nothing.</li>
+<li>A match is compared with a text, or with another match, by the whole text it matched.</li>
+</ul>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="ok">An order code looks like "#" and 6 digits called the figures (number).
+A ticket has an order (order code).
+There is a ticket called Parcel whose order is "#123456".
+Say Parcel's order's figures + 1.            #&gt; 123,457
+Let the code be "#654321".
+Set Parcel's order to the code as an order code or else fail because "That is not an order code.".
+Say Parcel's order.                          #&gt; #654321
+If Parcel's order is "#654321":
+  Say "found"                                #&gt; found
+Say whether ("#12" as an order code is nothing).    #&gt; yes</pre>
+</figure>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="refused">An order code looks like "#" and 6 digits.
+A ticket has an order (order code).
+There is a ticket called Parcel whose order is "#12".</pre>
+</figure>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="ok">A placeholder looks like "[", some letters or spaces called the label, and "]".
+A location looks like some letters or spaces called the place, ":", some digits called the column (number), ",", and some digits called the row (number).
+A greeting looks like the start, one of "hi", "hello" or "hey", and the end.
+
+Let the spot be the location in "Pallet Town:5,2".
+If the spot is not nothing:
+  Say the spot's column + 1.                 #&gt; 6
+  Say the spot.                              #&gt; Pallet Town:5,2
+Let the line be "Hello [trainer], meet [rival starter]."
+For each found in the placeholders in the line:
+  Say the found's label.
+#&gt; trainer
+#&gt; rival starter
+Say the line with each placeholder replaced by (the placeholder's label in upper case).
+#&gt; Hello TRAINER, meet RIVAL STARTER.
+If "hey" matches a greeting and "hey you" does not match a greeting:
+  Say "greeted"                              #&gt; greeted</pre>
+</figure>
+<h3 id="s5-9">5.9 Reading a value as another type</h3>
+<p>Write <code>&lt;value&gt; as &lt;type&gt;</code> to read a value as another type. The conversion applies to the value immediately before <code>as</code>.</p>
+<ul>
+<li>Text can be read as a number, money, a percent, yes or no, a choice, or a pattern. Money may have a <code>$</code>; percentages have <code>%</code>. Yes or no accepts <code>yes</code>, <code>no</code>, <code>y</code> and <code>n</code>, without regard to capitals; choices also ignore capitals. A pattern must match the whole text. An unsuccessful reading gives nothing, so check it or use <code>or else</code> (section <a href="#s2">2</a>).</li>
+<li>A number and money can be read as each other, keeping the value. A choice can be read as its place in its set as a number; a number can be read as a choice at that place, or nothing if there is none.</li>
+<li><code>as text</code> gives what <code>Say</code> would say, including a thing's name. Lists cannot be read as text. A number and a percent cannot be read as each other: use arithmetic to make the intended scale clear.</li>
+</ul>
+<p><code>&lt;text&gt; can be read as &lt;type&gt;</code> is a condition that holds when the reading would give a value. <code>cannot be read as</code> is its opposite.</p>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="ok">Say "$5" as money or else $0.    #&gt; $5
+Say $5 as a number.              #&gt; 5
+Say "5%" as a percent or else 0%. #&gt; 5%
+If "hello" cannot be read as a number:
+  Say "That is not a number."    #&gt; That is not a number.
+If "12" can be read as a number:
+  Say "It is a number."          #&gt; It is a number.</pre>
+</figure>
 <h2 id="s6">6. Conditions</h2>
 <p>A comparison starts with an expression and continues in one of these ways. <code>are</code> may be used in place of <code>is</code>, and <code>not</code> may follow either.</p>
 <div class="scroll"><table>
@@ -844,7 +1170,8 @@ Say the dragon called "Puff"                #&gt; nothing</pre>
 <tr><td><code>is at least &lt;expression&gt;</code></td><td></td></tr>
 <tr><td><code>is at most &lt;expression&gt;</code></td><td></td></tr>
 <tr><td><code>is divisible by &lt;expression&gt;</code></td><td>Dividing leaves no remainder. Plain numbers only.</td></tr>
-<tr><td><code>is &lt;adjective&gt;</code></td><td>The adjective's definition holds. The left side must be a thing.</td></tr>
+<tr><td><code>is between &lt;expression&gt; and &lt;expression&gt;</code></td><td>The value is at least the first and at most the second: both ends count.</td></tr>
+<tr><td><code>is &lt;adjective&gt;</code></td><td>The adjective's definition holds. The left side must be a thing. An adjective that takes roles is followed by them (section <a href="#s4-3">4.3</a>).</td></tr>
 <tr><td><code>is nothing</code></td><td>The value is missing (section <a href="#s2">2</a>).</td></tr>
 <tr><td><code>is [not] one of &lt;value&gt;, &lt;value&gt; or &lt;value&gt;</code></td><td>A text or choice value matches one of the listed values, or does not.</td></tr>
 <tr><td><code>has a &lt;property&gt;</code>, <code>has no &lt;property&gt;</code></td><td>The property is there, or is missing. Written without <code>is</code>.</td></tr>
@@ -858,6 +1185,9 @@ Say the dragon called "Puff"                #&gt; nothing</pre>
 <li><code>is</code> between two texts is exact, capitals included, and so are <code>contains</code>, <code>starts with</code> and <code>ends with</code>. All five text tests need text on both sides.</li>
 <li><code>does not contain</code>, <code>does not start with</code> and <code>does not end with</code> are the opposites of the first three, as <code>not ... contains</code> is.</li>
 <li>A <code>yes or no</code> value is tested with <code>is yes</code> or <code>is no</code> (section <a href="#s2">2</a>).</li>
+<li><code>between</code> is read this way only where it can't begin a name after <code>is</code>, and the <code>and</code> after its first value belongs to it: <code>If the row is between 26 and 29 and the column is 3:</code>. Where <code>between</code> is an adjective of the thing on the left, it is the adjective, as before; <code>If Gawain is between 2 and 5:</code> is then refused, with both readings.</li>
+<li>Ends written the wrong way round are not swapped: <code>is between 29 and 26</code> is simply never so.</li>
+<li>The linter suggests <code>between</code> for <code>is at least 26 and ... is less than 30</code> on one value, where both ends are whole numbers. It never mends it by itself, because for a fraction <code>less than 30</code> and <code>at most 29</code> differ.</li>
 <li><code>is one of</code> compares text exactly, including capitals, or compares values of the same named set of choices. The listed values have the same type as the value being tested.</li>
 <li>Lists cannot be compared yet.</li>
 <li>Comparisons are joined with <code>and</code> or with <code>or</code>. <code>and</code> and <code>or</code> stop as soon as the answer is known: after a false part of <code>and</code>, or a true part of <code>or</code>, the rest is not worked out (so it may rely on what the earlier parts checked, section <a href="#s2">2</a>).</li>
@@ -871,6 +1201,8 @@ If Goblet's owner is Smaug and Gawain's purse is at least $300:
   Say "comparisons"      #&gt; comparisons
 If 12 is divisible by 4 and 12 is not divisible by 5:
   Say "divisible"        #&gt; divisible
+If Robin's courage is between 2 and 5 and Gawain's courage is not between 2 and 5:
+  Say "between"          #&gt; between
 If (Smaug is ancient and Robin is brave) or Gawain is brave:
   Say "brackets"         #&gt; brackets
 If not Robin is brave:
@@ -953,8 +1285,14 @@ Say the hoard of Norbert.         #&gt; $3,000</pre>
 Let the total be 2.</pre>
 </figure>
 <h3 id="s7-3">7.3 Saying</h3>
-<pre class="form">Say &lt;expression&gt;.</pre>
-<p>Says one line. A thing is said as its name.</p>
+<pre class="form">Say &lt;expression&gt;.
+Say a blank line.</pre>
+<p>Says one line. A thing is said as its name. <code>Say a blank line.</code> says an empty line, as <code>Say ""</code> does. It is read this way only as the whole sentence; where a name <code>blank line</code> is in view, it is refused with both readings.</p>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="ok">Say "Before."             #&gt; Before.
+Say a blank line.         #&gt;
+Say "After."              #&gt; After.</pre>
+</figure>
 <h3 id="s7-4">7.4 Examples</h3>
 <pre class="form">For example[,] &lt;condition&gt;.</pre>
 <p>An example is a test. If the condition is false when the sentence is reached, the program stops. For a single comparison, the message also gives the actual value of the left side.</p>
@@ -1057,7 +1395,9 @@ For a | an &lt;set of choices&gt;, &lt;choice&gt; means &lt;text&gt;.</pre>
 <li><code>the model</code> is recognised by its place, straight after <code>Ask</code>; <code>model</code> is not reserved. While a name in view starts with the word <code>model</code> (a variable, a role, a thing, a worked-out value or a kind), <code>Ask the model ...</code> is refused, because it could also ask a person about what that name holds. Rename it.</li>
 <li>The question is text, with fill-ins as in any text.</li>
 <li><code>about &lt;value&gt;</code> hands over what the question is about: a text, or a thing. A thing is handed over written out, in this layout: a first line <code>&lt;kind&gt; called &lt;name&gt;</code>, then one line <code>&lt;property&gt;: &lt;value&gt;</code> for each stored property, in the order the kind lists them. Each value is said as <code>Say</code> says it; a property that is a thing is given by its name; a missing value is <code>nothing</code>; a list is written as a list is written in a program, <code>a list of 3, 8 and 5</code>, or <code>an empty list</code>. Its adjectives and worked-out properties are not handed over: to hand one over, fill it into the question.</li>
-<li>The type may be <code>text</code>, <code>number</code>, <code>money</code>, <code>percent</code>, <code>yes or no</code>, a set of choices (section <a href="#s4-6">4.6</a>), or a list of text, numbers, money or percentages. It may not be a kind: ask for a name as text, and find the thing with <code>the &lt;kind&gt; called</code> (section <a href="#s5-7">5.7</a>). With <code>, if any</code>, the model may answer <code>nothing</code>, and the variable is then nothing.</li>
+<li>The type may be <code>text</code>, <code>number</code>, <code>money</code>, <code>percent</code>, <code>yes or no</code>, a set of choices (section <a href="#s4-6">4.6</a>), a pattern (section <a href="#s5-8">5.8</a>), or a list of text, numbers, money or percentages. It may not be a kind: ask for a name as text, and find the thing with <code>the &lt;kind&gt; called</code> (section <a href="#s5-7">5.7</a>). With <code>, if any</code>, the model may answer <code>nothing</code>, and the variable is then nothing.</li>
+<li><strong>A reply typed by a pattern</strong> must match the whole pattern, once spaces and line breaks at either end are taken away; the value is a match, whose parts are reached with <code>'s</code>. A reply that doesn't match is asked for again, and the model is told, in the pattern's own words: <code>It should look like "#" and 6 digits.</code> After the third try it is <code>a bad reply</code>. With <code>, if any</code>, a reply of <code>nothing</code> gives nothing, even where the pattern could match it. Whoever listens is told what the reply should look like: the question's shape still says <code>text</code>, with one more entry, <code>pattern</code>, holding the pattern's pieces as the program writes them. Every other question is sent and recorded as before, so recorded transcripts still replay.</li>
+<li>A long question is written with <code>these lines:</code> (section <a href="#s5-6">5.6</a>) in a <code>Let</code>, and asked by its name.</li>
 <li>The reply is read as a person's reply is (section <a href="#s7-6">7.6</a>): a number as section <a href="#s2">2</a> writes them, money with or without <code>$</code>, a percentage with <code>%</code>, <code>yes</code>, <code>no</code>, <code>y</code> or <code>n</code>. A choice is one of the choices as they were written, whatever its capitals. A list is one item to a line; blank lines are passed over. Text is kept as it came.</li>
 <li>If the reply cannot be read as the type, the model is asked again, and told what was wrong, up to two more times. After that it is the problem <code>a bad reply</code>, whose text says what was wanted and quotes the reply: <code>The model's reply could not be read as a number, such as 7 or 2.5: "about seven"</code>.</li>
 <li>A model that refuses to answer, or whose answer is cut short, gives no reply. That is <code>a bad reply</code> too: <code>The model gave no reply: it refused to answer, or its answer was cut short.</code></li>
@@ -1067,6 +1407,7 @@ For a | an &lt;set of choices&gt;, &lt;choice&gt; means &lt;text&gt;.</pre>
 <ul>
 <li><code>about</code> is required: a judgement takes text, a thing, or an image from a file as described above.</li>
 <li>With <code>the chance</code>, the question is a statement or a yes-or-no question, and the value is how likely it is to be so, from 0% to 100%.</li>
+<li><strong>Bands on a chance.</strong> A chance or a likelihood straight from a <code>Judge</code>, and not changed since, is known to lie from 0% to 100%, as a value is known to be there after a check for nothing (section <a href="#s2">2</a>). So cases on it in a <code>Depending on</code> (section <a href="#s8-1">8.1</a>) that cover 0% to 100% need no <code>Otherwise</code>: <code>For less than 30%</code>, <code>For 30% to 70%</code> and <code>For more than 70%</code> cover every chance, since cases are compared on exact values and 70.5% is <code>more than 70%</code>. Bands that leave a gap, such as <code>30% to 70%</code> then <code>at least 71%</code>, are allowed, and the linter names the gap: <code>No case takes a chance of more than 70% and less than 71%.</code> Any other percentage has no bounds, and its cases need <code>Otherwise</code> as numbers do.</li>
 <li>With <code>the verdict</code>, the question is one whose answer is one of the choices of the set in brackets, and the value is the likeliest choice. If two are equally likely, the one written first in the set wins. <code>the likelihood</code>, if it is asked for, is how likely that choice is: the judge's own figure for it, not a second opinion.</li>
 <li>With <code>the grade</code>, the set of choices is a scale, in the order it was written (section <a href="#s4-6">4.6</a>), and the value is worked out from the chances, not picked: the choices are numbered 0, 1, 2 ... in the order written, the mean of those numbers is taken, each weighted by its choice's chance, and the grade is the choice whose number is nearest that mean. A mean exactly halfway between two choices goes to the higher one. <code>the likelihood</code>, if asked for, is the chance of the choice given as the grade. Whoever judges is told that the set is a scale.</li>
 <li>A verdict and a grade differ on a split answer. With <code>A level is one of low, middle or high.</code> and the chances <code>low</code> 0.45, <code>middle</code> 0.10, <code>high</code> 0.45, the verdict is <code>low</code> (a tie goes to the choice written first), and the grade is <code>middle</code> (the mean is 1), with a likelihood of 10%.</li>
@@ -1075,7 +1416,7 @@ For a | an &lt;set of choices&gt;, &lt;choice&gt; means &lt;text&gt;.</pre>
 <li><strong>Judgements put together.</strong> Consecutive <code>Judge</code> sentences in the same block, about the same state written the same way (capitals and spaces aside), may be put to the judge together, in one request, when whoever runs the program has connected a judge that takes several at once (<code>judges</code>, section <a href="#s10">10</a>). A sentence that reads a name set by an earlier one of them (in its question or what it is about) starts a new group. This never changes the result: the questions are independent, and each gets the answer it would have got alone. The answers are checked in the order of the sentences, and the first that can't be used is the problem, at its own sentence, after the sentences before it have kept their answers; <code>no model</code> arises at the first sentence. With no such judge connected, each sentence is put to the judge by itself, in order.</li>
 </ul>
 <p><strong>One answer per question</strong></p>
-<p>The meanings attached to the choices are part of a judgment's identity. Two chapters may have private choices with identical names and different meanings. Each gets its own judgment. Recorded questions also distinguish reply types, verdicts and ordered grades. A recording preserves recoverable provider errors and their order, so repeating a failed question inside a fallback replays the same branch. Transcripts written before typed request metadata was introduced can still be replayed in their original order.</p>
+<p>The meanings attached to the choices are part of a judgment's identity. Two chapters may have private choices with identical names and different meanings. Each gets its own judgment. A choice word shared by two sets keeps the meaning given for each set. In the same way, a reply typed by a pattern is told apart by which pattern it is, its file and name, not by its words: two patterns written alike are two questions. Recorded questions also distinguish reply types, verdicts and ordered grades. A recording preserves recoverable provider errors and their order, so repeating a failed question inside a fallback replays the same branch. Transcripts written before typed request metadata was introduced can still be replayed in their original order.</p>
 <p>Within one run, the same question to a model about the same state, wanting the same type of reply, is asked once: a later asking gets the earlier answer, and the model is not asked again. The same holds for a judgement: the same question, about the same state, with the same choices and of the same sort (chance, verdict or grade). The question and the state are compared as they were worked out, after the fill-ins. A reply that could not be read and was asked for again is not kept; only the answer that was finally read. A failed <code>Try</code> does not forget an answer: like a file written, an answer is outside the world. One sentence means one thing, and a question asked twice about the same thing should not get two answers in one run. A program that wants a fresh answer asks a different question, or about a different state.</p>
 <ul>
 <li>A choice may be given a meaning for the judge, at the top level, after its set is described: <code>For a team, returns means "the customer wants to send something back".</code> Each choice may have one meaning, in plain text without braces; each is optional. The meanings are handed to whoever judges, with the choices. They change nothing else.</li>
@@ -1110,14 +1451,42 @@ To screen a letter:
     Let the urgency be (the anger + the refund) / 2.
     If the urgency is at least 75%:
       Say "Call {the letter's sender} today."
-  If that fails:
-    If the problem is no model:
-      Say "No one to judge {the letter}; it waits its turn."
-    Otherwise:
-      Fail again.
+  If that fails because of no model:
+    Say "No one to judge {the letter}; it waits its turn."
+  If that fails because of a bad reply:
+    Say "{the letter} goes to a person to sort."
+
+To weigh a letter:
+  Try:
+    Judge "Is the writer asking for a refund?" about the letter and let the asking (percent) be the chance.
+    Depending on the asking:
+      For less than 30%:
+        Say "{the letter}: not a refund."
+      For 30% to 70%:
+        Say "{the letter}: held for a person."
+      For more than 70%:
+        Say "{the letter}: a refund request."
+  If that fails because of no model:
+    Say "{the letter} waits for a judge."
 
 Route Ticket.      #&gt; Ticket goes to a person to sort, because: No model is listening.
-Screen Ticket.     #&gt; No one to judge Ticket; it waits its turn.</pre>
+Screen Ticket.     #&gt; No one to judge Ticket; it waits its turn.
+Weigh Ticket.      #&gt; Ticket waits for a judge.</pre>
+</figure>
+<p>A reply in a shape the program can check, with nothing listening:</p>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="ok">An order code looks like "#" and 6 digits called the figures (number).
+A letter has a wording (text).
+There is a letter called Query whose wording is "Where is order #123456?"
+Let the question be these lines:
+  "What is the order number in this letter?"
+  "Answer with the order number alone."
+Try:
+  Ask the model the question about Query and let the order (order code, if any) be the reply.
+  If the order is not nothing:
+    Say "Looking up order {the order's figures}."
+If that fails because of no model:
+  Say "No one to read {Query}."            #&gt; No one to read Query.</pre>
 </figure>
 <p>Asking a model, with a person as the fallback:</p>
 <figure class="snippet" data-with-world>
@@ -1185,7 +1554,15 @@ Otherwise:
     &lt;sentences&gt;
   Otherwise:
     &lt;sentences&gt;</pre>
-<p>EnglishScript reads the subject once. If it is text, use quoted cases with the exact spelling and capitalization. If it is a named choice, use members of its set. Each case may appear only once. EnglishScript runs the matching block, then continues after the whole statement. A final <code>Otherwise</code> block handles unmatched values. Without it, an unmatched value skips all the blocks.</p>
+<p>EnglishScript reads the subject once. If it is text, use quoted cases with the exact spelling and capitalization. If it is a named choice, use members of its set. EnglishScript runs the block of the first case that holds, then continues after the whole statement. A final <code>Otherwise</code> block handles unmatched values. Without it, an unmatched value skips all the blocks.</p>
+<ul>
+<li><strong>Several subjects.</strong> <code>Depending on &lt;value&gt; and &lt;value&gt; [and &lt;value&gt;]:</code> reads each once. Each case writes one value for each subject, joined by <code>and</code>, in the same order. Where a list has more than one such case, each goes in brackets: <code>For (win and "Brock") or (win and "Misty"):</code>. Without them, <code>and</code> beside <code>or</code> could be heard more than one way, so the case is refused.</li>
+<li><strong><code>anything</code></strong> stands for any value of its subject. It is read this way only as a case's value; where <code>anything</code> is one of the subject's choices, it is that choice.</li>
+<li><strong>Numbers.</strong> A subject may be a number, money or a percentage. A case is one written out, <code>&lt;number&gt; to &lt;number&gt;</code> (both ends counted), or <code>more than</code>, <code>less than</code>, <code>at least</code> or <code>at most</code> and a number written out.</li>
+<li><strong>Patterns.</strong> A text subject may be matched against a pattern (section <a href="#s5-8">5.8</a>): <code>For a placeholder:</code> holds when the whole text matches, and inside the block <code>the placeholder</code> is the match. A case names its match only when it has one pattern: <code>For a placeholder or a location:</code> names neither.</li>
+<li><strong>A condition.</strong> <code>, when &lt;condition&gt;</code> after a case's values adds a test: the case is taken only when its values match and its condition holds.</li>
+<li><strong>Order.</strong> Cases are tried from the top, and the first that holds is taken. A case that can never be taken is refused, naming the case above that takes it: the same values twice with no <code>when</code> between, values under an <code>anything</code> or a range above, the same pattern twice, or a text that a pattern above matches. Whether one pattern takes everything another would is not checked.</li>
+</ul>
 <figure class="snippet" data-with-world>
 <pre class="program" data-expect="ok">A mood is one of sleepy, grumpy or cheerful.
 Let the feeling be sleepy.
@@ -1198,6 +1575,43 @@ Depending on "Misty":
   For "Oak" or "Red":
     Say "Pallet Town".
 Say "Done".                             #&gt; Done</pre>
+</figure>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="ok">An outcome is one of win, fainted or caught.
+To report an outcome (outcome) against a challenger (text):
+  Depending on the outcome and the challenger:
+    For (win and "Brock") or (win and "Misty"):
+      Say "You earned a badge!".
+    For win and anything:
+      Say "You won!".
+    For fainted and anything, when Robin's courage is more than 1:
+      Say "Choose your next knight.".
+    Otherwise:
+      Say "You blacked out!".
+Report win against "Misty".             #&gt; You earned a badge!
+Report win against "Oak".               #&gt; You won!
+Report fainted against "Oak".           #&gt; Choose your next knight.
+Depending on Gawain's courage:
+  For less than 3:
+    Say "timid".
+  For 3 to 7:
+    Say "steady".
+  Otherwise:
+    Say "bold".                         #&gt; bold</pre>
+</figure>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="refused">An outcome is one of win, fainted or caught.
+To report an outcome (outcome) against a challenger (text):
+  Depending on the outcome and the challenger:
+    For win and "Brock" or win and "Misty":
+      Say "You earned a badge!".</pre>
+</figure>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="refused">Depending on Gawain's courage:
+  For 1 to 10:
+    Say "any".
+  For 5:
+    Say "never reached".</pre>
 </figure>
 <h3 id="s8-2">8.2 For each</h3>
 <pre class="form">For each [&lt;adjective&gt;]... &lt;kind&gt; [of &lt;thing&gt;] [whose &lt;property&gt; &lt;comparison&gt; [and whose ...]...]:</pre>
@@ -1254,11 +1668,13 @@ Say the fuse.      #&gt; 0</pre>
 <h3 id="s8-4">8.4 Stopping early</h3>
 <pre class="form">Stop.                  ends the verb, or the reaction, being carried out
 Stop repeating.        ends the loop around this sentence
+Stop at this &lt;noun&gt;.   ends the named For each loop
 Skip this &lt;noun&gt;.      goes on to the next thing in a For each
 Skip this round.       goes on to the next round of a Repeat or While
 End the program.</pre>
 <ul>
 <li><code>Stop.</code> is refused outside a verb or a reaction (section <a href="#s9-5">9.5</a>). Inside <code>To work out</code> (section <a href="#s9-3">9.3</a>), use <code>The answer is</code>.</li>
+<li><code>Stop at this &lt;noun&gt;.</code> ends the <code>For each</code> named by its own noun or name, even from a nested loop: in <code>For each rival in knights:</code>, <code>Stop at this rival.</code> ends that loop. Leaving a <code>Try</code> this way is not a failure; its <code>Either way:</code> still runs. It is refused inside <code>For each ... at the same time</code>, whose strands do not run one after another.</li>
 <li><code>Skip this &lt;noun&gt;.</code> names its loop by the loop's noun, or by the name given in <code>For each &lt;name&gt; in ...</code>, so it is clear in nested loops.</li>
 <li><code>Stop repeating.</code> and <code>Skip this round.</code> are refused when more than one loop is around the sentence, because they could mean either. Move the inner loop into its own verb and use <code>Stop.</code> there.</li>
 <li>A loop written outside a verb is not "around" the sentences inside that verb, nor around the sentences of a reaction.</li>
@@ -1302,20 +1718,30 @@ Say "This is never said."</pre>
 </figure>
 <h3 id="s8-5">8.5 Recovering from a problem</h3>
 <pre class="form">Try:
+Try within &lt;time&gt; [while &lt;condition&gt;]:
+Try while &lt;condition&gt;:
+If that fails because of a | an &lt;kind of problem&gt; [or a | an &lt;kind of problem&gt;]...:
 If that fails:
 Either way:
+A | An &lt;name&gt; is a kind of problem.
 Fail because &lt;text&gt;.
+Fail because of a | an &lt;kind of problem&gt;[, saying &lt;text&gt;].
 Fail again.
 the problem
 the problem is [not] a | an &lt;kind of problem&gt;</pre>
 <ul>
-<li><code>Try:</code> carries out its block. If a problem arises, the rest of the block is abandoned and the <code>If that fails:</code> block is carried out. <code>If that fails:</code> must follow directly, and is required.</li>
+<li><code>Try:</code> carries out its block. If a problem arises, the rest of the block is abandoned and the clause that catches it is carried out. At least one <code>If that fails</code> clause follows the <code>Try</code> directly: any number of <code>If that fails because of ...:</code>, then perhaps one plain <code>If that fails:</code>, which comes last.</li>
+<li><strong>Catching one kind of problem.</strong> <code>If that fails because of &lt;kind&gt;:</code> catches only problems of that kind, and <code>or</code> joins more kinds: <code>If that fails because of a missing file or a bad reply:</code>. As many of these clauses as needed follow the <code>Try</code>, one after another, and at most one plain <code>If that fails:</code> comes last, for every other kind. The first clause whose kind fits is carried out, and only that one. A problem that no clause catches goes on out of the <code>Try</code> unchanged, as <code>Fail again.</code> would pass it on, after the world is put back. A kind named twice is refused, and so is a kind of the program's own named after <code>a failure</code>, which already catches it: the later clause could never be carried out.</li>
+<li><strong>A program's own kinds.</strong> <code>A missing move is a kind of problem.</code>, at the top level of a file, names a kind of problem of the program's own. Its name is words, with <code>a</code> or <code>an</code> before it, and it is used with the same article. <code>Fail because of a missing move, saying "..."</code> raises one, with that text as <code>the problem</code> (without <code>saying</code>, the text is the kind's name: <code>A missing move.</code>). Each such kind is a kind of <code>a failure</code>: <code>the problem is a failure</code> holds for it, and a clause for <code>a failure</code> catches it. Only a program's own kinds can be raised: the language's own kinds in the table below are raised only by the language. A kind of problem is shared between chapters like any other name (section <a href="#s9-6">9.6</a>).</li>
+<li>These names are set aside for kinds of problem the language will raise, so no program can name a kind of problem so: <code>no web</code>, <code>a missing page</code>, <code>a refused request</code> and <code>a failed request</code>. Nor can a program's own kind start with <code>no</code>, or take a name of the table below.</li>
+<li><strong>A time limit.</strong> <code>Try within 20 seconds:</code> is a <code>Try</code> whose block is abandoned, at the wait it has reached, once the time is up; the problem is <code>a timeout</code>. <code>Try while &lt;condition&gt;:</code> tests the condition when the block starts and each time its work comes back from a wait (section <a href="#s12-2">12.2</a>), and abandons the block there once the condition no longer holds; the problem is <code>an interruption</code>. The condition is not watched in between: a long <code>Wait</code>, or a person slow to answer, is not cut short. It reads the world as other strands see it. The two go together: <code>Try within 20 seconds while Talk's phase is waiting:</code>. If the time is up at the same wait at which the condition fails, the problem is <code>an interruption</code>. These two problems belong to the <code>Try</code> that raised them: a <code>Try</code> inside its block does not catch them, though its <code>Either way:</code> still runs. <code>within</code> is not reserved: it is read so only straight after <code>Try</code>.</li>
+<li><strong>Held changes.</strong> In a program that starts strands (section <a href="#s12">12</a>: <code>Meanwhile</code>, <code>At the same time</code>, <code>Whichever</code> or <code>Every</code>, or a library that keeps the program going, as a page does), a <code>Try</code> whose block may wait holds its changes: its own sentences see them, and no other strand does until the block ends well. They are then applied at once, as one step: the rules are checked, and the reactions run. If a rule would be broken, nothing is applied, and the <code>Try</code> has failed with <code>a broken rule</code>. If the block fails, or is abandoned, its held changes are dropped. A held <code>Add</code> is kept as the amount added, so another strand's change in between is not lost; a held <code>Set</code> writes its value. A <code>Try</code> inside a held block keeps its changes in the outer block's held set. A <code>Try</code> whose block can't wait, or in a program with no other strands, works as described above.</li>
 <li><code>Either way:</code> may follow the <code>If that fails:</code> block, at the same indent. Its block is carried out after the <code>Try</code> and its <code>If that fails:</code>, whether the <code>Try</code> failed or not, and however they end: normally, by a problem that goes on out of <code>If that fails:</code>, or by <code>Stop.</code>, <code>Skip</code>, <code>Stop repeating.</code> or <code>The answer is</code> leaving them. It is not carried out when the program is ending (<code>End the program.</code>, or a problem that always ends the program). A problem inside <code>Either way:</code> is an ordinary problem at that point. <code>either</code> is not reserved: it is read this way only at the start of a sentence followed by <code>way</code>.</li>
 <li><strong>A failed <code>Try</code> leaves the world as it was.</strong> Every change its block made is undone: to properties, to stored adjectives, to variables that existed before the <code>Try</code>, and to which things exist, including changes made by verbs it used and by reactions it set off (section <a href="#s9-5">9.5</a>). What was said, asked or written to a file stays. Putting things back does not set off reactions.</li>
 <li>Inside <code>If that fails:</code>, <code>the problem</code> is text saying what went wrong. It means nothing anywhere else.</li>
 <li>A problem also has a <strong>kind</strong>, which <code>the problem is a broken rule</code> (or <code>is not</code>) tests, inside <code>If that fails:</code>. The kinds are in the table below.</li>
 <li><code>Fail because &lt;text&gt;.</code> raises a problem of the program's own, of the kind <code>a failure</code>.</li>
-<li><code>Fail again.</code>, inside <code>If that fails:</code>, passes the same problem on, with its kind and its text unchanged, to the <code>Try</code> around this one, or ends the program if there is none.</li>
+<li><code>Fail again.</code>, inside any <code>If that fails</code> block, passes the same problem on, with its kind and its text unchanged, to the <code>Try</code> around this one, or ends the program if there is none.</li>
 <li><code>Stop.</code>, <code>Skip</code>, <code>Stop repeating.</code>, <code>The answer is</code> and <code>End the program.</code> leaving a <code>Try</code> are not failures. They leave as usual, and the changes stay.</li>
 <li>For checks for nothing, the two blocks count like the branches of an <code>If</code>: after the <code>Try</code>, nothing that either block may have changed is relied on.</li>
 </ul>
@@ -1333,8 +1759,11 @@ the problem is [not] a | an &lt;kind of problem&gt;</pre>
 <tr><td><code>a bad number</code></td><td>the square root of a negative number; a negative number raised to a power that isn't whole; rounding to a step that is not more than nothing</td><td><code>A negative number, ..., has no square root.</code>, <code>A negative number, ..., can't be raised to a power that is not whole.</code>, <code>A value is rounded to the nearest step of more than nothing, not ....</code></td></tr>
 <tr><td><code>a bad reply</code></td><td>a model's reply that can't be read as the type asked for, after three tries; no reply; a judgement that is not well-formed; a problem the listener reports (section <a href="#s7-8">7.8</a>)</td><td><code>The model's reply could not be read as ...: "..."</code>, <code>The model gave no reply: it refused to answer, or its answer was cut short.</code>, <code>The model's judgement could not be used: ...</code></td></tr>
 <tr><td><code>no model</code> (written without <code>a</code>: <code>the problem is no model</code>)</td><td><code>Ask the model</code> or <code>Judge</code> with nothing listening (section <a href="#s7-8">7.8</a>)</td><td><code>No model is listening.</code></td></tr>
+<tr><td><code>a timeout</code></td><td>the time of a <code>Try within</code> is up</td><td><code>This took longer than ....</code></td></tr>
+<tr><td><code>an interruption</code></td><td>the condition of a <code>Try while</code> no longer holds</td><td><code>This stopped because "..." no longer held.</code></td></tr>
 <tr><td><code>a library problem</code></td><td>a problem a library reports (section <a href="#s9-4">9.4</a>), unless it is one of the kinds above</td><td>the library's own words</td></tr>
-<tr><td><code>a failure</code></td><td><code>Fail because &lt;text&gt;.</code></td><td>the text</td></tr>
+<tr><td><code>a failure</code></td><td><code>Fail because &lt;text&gt;.</code>, <code>or else fail because &lt;text&gt;</code>, and every kind the program names</td><td>the text</td></tr>
+<tr><td>a kind the program names, such as <code>a missing move</code></td><td><code>Fail because of a missing move, saying &lt;text&gt;.</code></td><td>the text, or the kind's name</td></tr>
 </tbody></table></div>
 <p>These always end the program, because they are faults in the program rather than events in the world: a <code>For example</code> that does not hold, a <code>While</code> passing 1,000,000 rounds, a verb or worked-out value using itself more than 200 levels deep, and reactions setting off reactions more than 200 levels deep.</p>
 <figure class="snippet" data-with-world>
@@ -1377,6 +1806,52 @@ Try:
 If that fails:
   Say whether (the problem is a division by zero).    #&gt; yes</pre>
 </figure>
+<p>A program's own kinds, each caught by its own clause:</p>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="ok">A missing move is a kind of problem.
+A full move list is a kind of problem.
+A fighter has some moves (list of text).
+There is a fighter called Newcomer whose moves is a list of "Tackle", "Growl", "Bide" and "Ember".
+
+To teach a move (text) to a fighter (fighter):
+  If the move is not one of "Tackle", "Growl", "Bide" or "Ember":
+    Fail because of a missing move, saying "No battle data for {the move}.".
+  If the number of items in the fighter's moves is 4:
+    Fail because of a full move list, saying "{the fighter} already knows 4 moves.".
+  Add the move to the fighter's moves.
+
+To offer a move (text):
+  Try:
+    Teach the move to Newcomer.
+  If that fails because of a full move list:
+    Say "Forget a move to make room?"
+  If that fails because of a missing move:
+    Say "Something went wrong: {the problem}"
+  Either way:
+    Say "The battle screen is drawn."
+
+Offer "Bide".
+#&gt; Forget a move to make room?
+#&gt; The battle screen is drawn.
+Offer "Splash".
+#&gt; Something went wrong: No battle data for Splash.
+#&gt; The battle screen is drawn.</pre>
+</figure>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="refused">A missing move is a kind of problem.
+Try:
+  Say "Ready."
+If that fails because of a failure:
+  Say "Caught."
+If that fails because of a missing move:
+  Say "Never reached."</pre>
+</figure>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="refused">Fail because of a division by zero.</pre>
+</figure>
+<figure class="snippet" data-with-world>
+<pre class="program" data-expect="refused">A timeout is a kind of problem.</pre>
+</figure>
 <figure class="snippet" data-with-world>
 <pre class="program" data-expect="refused">Either way:
   Say "Too soon."</pre>
@@ -1399,6 +1874,7 @@ Say "Done."</pre>
 <li>Inside the block, a role is referred to as <code>the &lt;role&gt;</code>. Roles that are things are in view for pronouns.</li>
 <li>The block can also use named things and top-level variables defined before the verb. It cannot see the variables of whoever uses the verb.</li>
 <li>A verb does not produce a value. It may use itself, to a depth of 200.</li>
+<li><strong>A verb may be several words</strong>: every word after <code>To</code> up to the first <code>a</code>, <code>an</code>, linking word or colon (<code>To pick up a treasure for a knight:</code>). It may go on with <code>the</code> and plain words that name what it does (<code>To draw the battle screen:</code>); those words are part of the verb, not a role, and the sentence that uses it writes them the same way. They have no <code>'s</code> and no <code>of</code>, because <code>the rival's name</code> and <code>the moves of Gawain</code> are values, and, like every name, no reserved word: <code>To name the rival</code> and <code>To list the moves</code> are refused. Where two verbs would both fit a sentence, such as <code>To draw the battle screen:</code> and <code>To draw a screen:</code> with a variable <code>the battle screen</code>, the sentence is refused with both readings.</li>
 <li><strong>A verb may have several shapes.</strong> The same verb may be taught again with other linking words: <code>To send a knight against a dragon:</code> and <code>To send a treasure to a knight:</code> are two shapes of <code>send</code>. Having a direct object or not counts as a difference, so <code>To send:</code> is a third. Two shapes with the same linking words are refused, whatever their kinds (<code>To greet a knight:</code> and <code>To greet a dragon:</code>): which verb a sentence uses must never depend on looking at its values. All the shapes of a verb are taught in one file.</li>
 <li>A verb, like a worked-out value, must be taught before it is used, so two verbs cannot use each other. The way round it is one verb with a role that says which work to do, or a worked-out value that both use.</li>
 </ul>
@@ -1432,7 +1908,15 @@ Say Robin's purse.                  #&gt; $110
 Count from 2.
 #&gt; 2
 #&gt; 1
-Cheer.                              #&gt; Hurrah!</pre>
+Cheer.                              #&gt; Hurrah!
+
+To pick up a treasure for a knight:
+  Say "{the knight} picks up {the treasure}."
+To count the hoards:
+  Say "Two hoards."
+
+Pick up Cup for Gawain.             #&gt; Gawain picks up Cup.
+Count the hoards.                   #&gt; Two hoards.</pre>
 </figure>
 <figure class="snippet" data-with-world>
 <pre class="program" data-expect="refused">To send a knight against a dragon:
@@ -1467,7 +1951,7 @@ The answer is &lt;expression&gt;.</pre>
 <pre class="form">Choose the answer by &lt;subject&gt;:
   For &lt;case&gt;, &lt;case&gt; or &lt;case&gt;, use &lt;expression&gt;.
   Otherwise, use &lt;expression&gt;.</pre>
-<p>Use quoted literals for text and named choices for a value such as a mood. Each case may appear only once across all rows. Text needs a final <code>Otherwise</code> row. For a named set of choices, you can omit <code>Otherwise</code> when the rows cover every choice.</p>
+<p>The rows take the same cases as <code>Depending on</code>: several subjects, <code>anything</code>, numbers and ranges, patterns, and <code>, when &lt;condition&gt;</code> before <code>, use</code>. Text, numbers, money and percentages need a final <code>Otherwise</code> row. For named sets of choices, you can omit <code>Otherwise</code> when the rows without <code>when</code> cover every choice, or every combination of choices of several subjects.</p>
 <p>EnglishScript reads the subject once and evaluates the answer on the matching row. If no case matches, it evaluates the <code>Otherwise</code> answer. Each answer must fit the declared result type and returns immediately, just like <code>The answer is</code>.</p>
 <figure class="snippet" data-with-world>
 <pre class="program" data-expect="ok">A mood is one of sleepy, grumpy or cheerful.
@@ -1484,7 +1968,14 @@ To work out the town (text) for a visitor (text):
     For "Oak", "Red" or "Blue", use "Pallet Town".
     Otherwise, use "unknown".
 Say the town for "Oak".                 #&gt; Pallet Town
-Say the town for "Misty".               #&gt; unknown</pre>
+Say the town for "Misty".               #&gt; unknown
+
+To work out the size (text) of a hoard (money):
+  Choose the answer by the hoard:
+    For less than $100, use "small".
+    For $100 to $999.99, use "middling".
+    Otherwise, use "great".
+Say the size of $500.                   #&gt; middling</pre>
 </figure>
 <p>A worked-out property (section <a href="#s4-4">4.4</a>) remains the short form for one thing and one expression.</p>
 <figure class="snippet" data-with-world>
@@ -1797,6 +2288,7 @@ Let the roman be "MMXXVI"</pre>
 <li>A chapter with no <code>shares</code> sentence shares everything it defines.</li>
 <li><code>This chapter shares only A, B and C.</code> shares just those. <code>This chapter shares nothing.</code> shares none. Either must be the first sentence of its file (comments may come before it). A program may say it too, so that one file can be both a program and a chapter.</li>
 <li>The names are written as they were defined, without an article, separated by commas and <code>and</code>. Each must be defined at the top level of the chapter by its end, and must be one thing: a name that is both a kind and a verb, say, is refused, because it would not be clear which is shared.</li>
+<li>A set of choices is shared as a kind is, by its name, and its choices go with it. A shared kind brings with it the sets of choices of its stored properties, so that <code>Set Combat's result to loss.</code> can be written in a file that uses the duel chapter, even when the chapter does not list <code>result</code>.</li>
 <li>A shared kind brings its stored properties with it. Its adjectives, its worked-out properties and its things are names of their own, and are shared only if they are listed. So two chapters may each give a shared kind a private adjective or worked-out property spelt the same way.</li>
 <li>A property has one type for each kind: a kind's stored properties are listed once, where it is described, and a worked-out property of a kind may not be defined twice in one file. Another kind may have a property of the same name and another type.</li>
 <li>A worked-out value that is shared may take or give back a thing of a kind that is not shared. The thing can then be passed around, compared and said, but its kind can't be named, so its properties can't be read, nothing can be made of it, and it can't be removed: <code>Remove</code> is refused for a thing whose kind the file cannot name.</li>
@@ -1919,7 +2411,10 @@ python -m englishscript my_program.english --lint --json</pre>
 <li>a sentence that can never be reached, because the one before it in the same block always leaves (section <a href="#s8-4">8.4</a>);</li>
 <li>a sentence that starts with a small letter;</li>
 <li><code>a</code> before a vowel sound or <code>an</code> before any other (<code>a egg</code>, <code>an weight</code>). Only words whose sound the spelling makes plain are judged, with a list of the usual exceptions (<code>an hour</code>, <code>a unit</code>, <code>a one</code>); for other words, such as most that start with <code>u</code>, and words that start with a letter outside unaccented English (<code>élan</code>), nothing is said;</li>
-<li><code>are</code> after one thing in a comparison (<code>If Gawain's purse are $300:</code>). When the last word of the thing ends in <code>s</code>, nothing is said.</li>
+<li><code>are</code> after one thing in a comparison (<code>If Gawain's purse are $300:</code>). When the last word of the thing ends in <code>s</code>, nothing is said;</li>
+<li><code>a</code> or <code>an</code> before a list property (<code>a moves (list of text)</code>, <code>a pp (list of numbers)</code>), with <code>some</code> as the fix (section <a href="#s4-1">4.1</a>).</li>
+<li><code>to the nearest 1</code> after <code>rounded</code>, <code>rounded up</code> or <code>rounded down</code> of a plain number, which it rounds to a whole number already, with the words taken out as the fix (section <a href="#s5-3">5.3</a>).</li>
+<li>cases on a judge's chance that leave a gap between 0% and 100%, naming it: <code>No case takes a chance of more than 70% and less than 71%.</code> (section <a href="#s7-8">7.8</a>).</li>
 </ul></li>
 <li>A warning is never given for a sentence that is refused, nor for anything that comes from a library. A warning never stops a program compiling or running.</li>
 <li>With <code>--json</code>, the problems are printed as a list of objects with the fields <code>line</code>, <code>col</code>, <code>width</code>, <code>kind</code> (<code>"error"</code> or <code>"warning"</code>), <code>message</code>, <code>hint</code>, <code>sentence</code>, <code>file</code> (the file of a chapter, or <code>null</code> for the file being linted), <code>category</code> (<code>"spelling"</code>, <code>"punctuation"</code>, <code>"capitals"</code>, <code>"grammar"</code>, <code>"vocabulary"</code>, <code>"meaning"</code>, <code>"kinds"</code>, <code>"layout"</code>, <code>"borrowed"</code>, <code>"style"</code> or <code>"running"</code>), <code>rule</code> (the rule to remember), <code>see</code> (the section of this document, such as <code>"4.1"</code>) and <code>fix</code>. <code>fix</code> is <code>null</code>, or, when the correction is certain, <code>{"line": &lt;number&gt;, "text": &lt;the whole line as it should be&gt;}</code>; the line may be another one than the problem's, as when the sentence under an empty block should be indented. A fix is only ever offered, never applied.</li>
@@ -1932,9 +2427,9 @@ python -m englishscript my_program.english --lint --json</pre>
 <tbody>
 <tr><td><code>englishscript.lint(source, folder=None, name=None)</code></td><td>the list of problems, as above</td></tr>
 <tr><td><code>lint(..., notes=True)</code></td><td><code>(problems, notes)</code>: the notes are <code>(line, text)</code>, how each sentence was read (as <code>--explain</code> shows it), for every line of the file that has no error, so one mistake does not hide the explanations of the good lines</td></tr>
-<tr><td><code>englishscript.names(source, folder=None, name=None)</code></td><td>the table of names: <code>{"names": [...], "chapters": [...]}</code>. Each name has <code>name</code>, <code>what</code> (<code>kind</code>, <code>plural of a kind</code>, <code>property</code>, <code>worked-out property</code>, <code>thing</code>, <code>adjective</code>, <code>verb</code>, <code>worked-out value</code>, <code>variable</code>, <code>role</code>, <code>loop name</code>, <code>reaction</code> (a settled block too), <code>set of choices</code> or <code>choice</code>), <code>of</code> (the kind it belongs to, or the set of a choice), <code>file</code> (<code>None</code> for the file itself), <code>line</code>, <code>col</code> and <code>width</code> of where it is defined; <code>type</code>, its type as written in brackets (<code>"number"</code>, <code>"dragon, if any"</code>, <code>"list of text"</code>), or <code>None</code> where it has none; <code>scope</code>, <code>None</code> for the top level, or <code>{"from": &lt;line&gt;, "to": &lt;line&gt;}</code>, the block it belongs to (for a role, its verb's or worked-out value's block; for a loop name, the loop's block); <code>by_kind</code>, <code>true</code> for a role called by its kind (<code>To greet a dragon:</code>) rather than by a name of its own; and <code>library</code>, the library a word comes from, or <code>None</code>. A word a library brings has <code>line</code>, <code>col</code> and <code>width</code> <code>None</code>. A verb and a worked-out value also have <code>roles</code>, a list of <code>{"link": &lt;linking word, or None for the direct object&gt;, "name", "type"}</code>. Each chapter has <code>file</code>, <code>name</code> and <code>shares</code> (a list, or <code>None</code> for everything). A program with errors gives what its readable sentences define. If the table could not be finished, it has an <code>"error"</code> key saying why, with what had been read so far.</td></tr>
+<tr><td><code>englishscript.names(source, folder=None, name=None)</code></td><td>the table of names: <code>{"names": [...], "chapters": [...]}</code>. Each name has <code>name</code>, <code>what</code> (<code>kind</code>, <code>plural of a kind</code>, <code>property</code>, <code>worked-out property</code>, <code>thing</code>, <code>adjective</code>, <code>verb</code>, <code>worked-out value</code>, <code>variable</code>, <code>role</code>, <code>loop name</code>, <code>reaction</code> (a settled block too), <code>set of choices</code>, <code>choice</code>, <code>pattern</code> or <code>kind of problem</code>), <code>of</code> (the kind it belongs to, or the set of a choice), <code>file</code> (<code>None</code> for the file itself), <code>line</code>, <code>col</code> and <code>width</code> of where it is defined; <code>type</code>, its type as written in brackets (<code>"number"</code>, <code>"dragon, if any"</code>, <code>"list of text"</code>), or <code>None</code> where it has none; <code>scope</code>, <code>None</code> for the top level, or <code>{"from": &lt;line&gt;, "to": &lt;line&gt;}</code>, the block it belongs to (for a role, its verb's or worked-out value's block; for a loop name, the loop's block); <code>by_kind</code>, <code>true</code> for a role called by its kind (<code>To greet a dragon:</code>) rather than by a name of its own; and <code>library</code>, the library a word comes from, or <code>None</code>. A word a library brings has <code>line</code>, <code>col</code> and <code>width</code> <code>None</code>. A verb and a worked-out value also have <code>roles</code>, a list of <code>{"link": &lt;linking word, or None for the direct object&gt;, "name", "type"}</code>. Each chapter has <code>file</code>, <code>name</code> and <code>shares</code> (a list, or <code>None</code> for everything). A program with errors gives what its readable sentences define. If the table could not be finished, it has an <code>"error"</code> key saying why, with what had been read so far.</td></tr>
 <tr><td><code>Program.run(..., judges=None)</code></td><td><code>judges(requests)</code> answers several judgements at once (section <a href="#s7-8">7.8</a>, "Judgements put together"): each request is <code>{"question": text, "state": text or ImageState, "choices": [...] or None, "meanings": {...} or None, "scale": True for a grade}</code>, and it returns a list of what <code>judge</code> would return for each, in the same order. A list of another length is a fault in it. An <code>EnglishError</code> it raises is a problem at the first sentence of the group. When only <code>judges</code> is connected, a single judgement is put to it as a list of one; when only <code>judge</code> is, a group is put to it one question at a time, and a grade is asked for as a verdict is (the scale is a hint for <code>judges</code>). The answers of a run are kept in <code>world.answers</code>. <code>--model SPEC</code> passes the <code>judges</code> attribute of what <code>connect</code> returns, if it has one.</td></tr>
-<tr><td><code>Program.run(out=print, ask=None, trace=None, model=None, judge=None, testing=False, *, judges=None)</code></td><td>carries out a compiled program (<code>compile_source(...)</code>). <code>model(question, state, shape, complaint)</code> answers <code>Ask the model</code>: <code>question</code> is text. <code>state</code> is <code>None</code> without <code>about</code>, an <code>ImageState</code> for an image, or text (including a thing written out as section <a href="#s7-8">7.8</a> shows), <code>shape</code> is <code>{"type": "text" | "number" | "money" | "percent" | "yes or no" | "choice" | "list", "choices": [...] or None, "items": the item type of a list or None, "optional": True or False}</code>, <code>complaint</code> is <code>None</code> the first time and, on a second or third asking, says what was wrong; it returns the reply as text, or <code>None</code> for no reply. <code>judge(question, state, choices, meanings)</code> answers <code>Judge</code>: with <code>choices</code> <code>None</code> it returns a chance from 0 to 1, otherwise <code>{choice: chance}</code>; <code>meanings</code> is <code>{choice: text}</code> for the choices given a meaning. Either may raise <code>EnglishError(..., stage="run", recoverable=True)</code> for a problem of its own, which is <code>a bad reply</code> unless it says otherwise; anything else it raises ends the program as its fault. Without them nothing is listening. <code>Program.test()</code> connects neither.</td></tr>
+<tr><td><code>Program.run(out=print, ask=None, trace=None, model=None, judge=None, testing=False, *, judges=None)</code></td><td>carries out a compiled program (<code>compile_source(...)</code>). <code>model(question, state, shape, complaint)</code> answers <code>Ask the model</code>: <code>question</code> is text. <code>state</code> is <code>None</code> without <code>about</code>, an <code>ImageState</code> for an image, or text (including a thing written out as section <a href="#s7-8">7.8</a> shows), <code>shape</code> is <code>{"type": "text" | "number" | "money" | "percent" | "yes or no" | "choice" | "list", "choices": [...] or None, "items": the item type of a list or None, "optional": True or False}</code>, with one more entry, <code>"pattern"</code>, the pattern's pieces as written, when the reply is typed by a pattern (its <code>"type"</code> is then <code>"text"</code>); <code>complaint</code> is <code>None</code> the first time and, on a second or third asking, says what was wrong; it returns the reply as text, or <code>None</code> for no reply. <code>judge(question, state, choices, meanings)</code> answers <code>Judge</code>: with <code>choices</code> <code>None</code> it returns a chance from 0 to 1, otherwise <code>{choice: chance}</code>; <code>meanings</code> is <code>{choice: text}</code> for the choices given a meaning. Either may raise <code>EnglishError(..., stage="run", recoverable=True)</code> for a problem of its own, which is <code>a bad reply</code> unless it says otherwise; anything else it raises ends the program as its fault. Without them nothing is listening. <code>Program.test()</code> connects neither.</td></tr>
 <tr><td><code>python -m englishscript program.english --model SPEC</code></td><td>runs the program with <code>englishscript.models.connect(SPEC)</code> listening; that module is imported only then</td></tr>
 <tr><td><code>read=fn</code> (to <code>lint</code>, <code>names</code> and <code>compile_source</code>)</td><td><code>fn(path)</code> gives the text of a chapter that is open and unsaved, or <code>None</code> to read the file from the disk</td></tr>
 <tr><td><code>englishscript.KEYWORDS</code></td><td>the reserved words of section <a href="#s3">3</a></td></tr>
@@ -1946,24 +2441,48 @@ python -m englishscript my_program.english --lint --json</pre>
 <p>Words in capitals are names from the program's own vocabulary. Quoted words are written as shown, in any capitalisation.</p>
 <pre class="form">sentence    = definition | action | block-opener
 
-definition  = kind | thing | adjective | stored-adj | property | rule | verb | work-out | fact-table
-            | reaction | settled | library | chapter | shares | choices | keep | meaning   (top level only)
-fact-table  = "The" NAME "are" NAME { sep NAME } "," "in that order" ":"
+definition  = kind | more | starts | thing | adjective | stored-adj | property | rule | verb | work-out
+            | fact-table | keyed-table | reaction | settled | library | chapter | shares | choices | keep
+            | meaning | pattern | problem-kind              (top level only)
+problem-kind = article NAME "is a kind of problem" "."     (read by its end; NAME: not a kind of the language's
+                                                          own, not set aside, not starting with "no")
+fact-table  = "The" NAME "are" column { sep column } "," "in that order" ":"
               (indented rows: TEXT [ "from" NUMBER ] "has" literal { sep literal } "."
-               or TEXT [ "from" NUMBER ] "has" ":" with indented NAME "is" literal "." fields)
+               or TEXT [ "from" NUMBER ] "has" ":" with indented NAME "is" literal "." fields;
+               in a column with a CHOICE-SET, the literal is a CHOICE of it)
+column      = NAME [ "(" CHOICE-SET ")" ]
+keyed-table = "The" NAME ( "give" | "gives" ) part { sep part } "for" part { PREPOSITION part } ":"
+              (indented rows: literal { PREPOSITION literal } "gives" literal { sep literal } "."
+               or the keys and "gives" ":" with indented NAME "is" literal "." fields;
+               the keys in the heading's order, with its linking words)
+part        = ( article | "some" ) NAME "(" ( "number" | "money" | "percent" | "text" | CHOICE-SET ) ")"
 meaning     = "For" article CHOICE-SET "," CHOICE "means" TEXT "."             (TEXT: without braces)
 keep        = "Keep each" KIND "'s" PROPERTY "as" whole "." | "Keep" THING "'s" PROPERTY "as" whole "."
             | "Keep each" KIND ADJECTIVE "when" condition "."
 choices     = article NAME "is one of" CHOICE { "," CHOICE } [ "," ] "or" CHOICE "."
 kind        = article KIND [ "(" "plural" WORD ")" ] "has" field { sep field } "."
-field       = article NAME "(" type ")"
+more        = article KIND "also has" field { sep field } "."
+field       = ( article | "some" ) NAME "(" type ")"
+starts      = article KIND "starts with" start { sep start } "."
+start       = ( article | "some" ) PROPERTY "of" ( [ "-" ] NUMBER | [ "-" ] MONEY | [ "-" ] PERCENT | TEXT
+            | CHOICE | "nothing" )                       (TEXT: without braces)
 thing       = "There is" article { ADJECTIVE } KIND "called" NAME [ whose { sep whose } ] "."
 whose       = "whose" PROPERTY "is" whole
-adjective   = article KIND "is" ADJECTIVE "when" condition "."
+adjective   = article KIND "is" ADJECTIVE { PREPOSITION role } "when" condition "."
 stored-adj  = article KIND "can be" ADJECTIVE "."
 property    = "The" NAME "of" article KIND "is" expression "."
 rule        = article KIND "'s" PROPERTY "is" ( "never" | "always" ) tail "."
-verb        = "To" VERB [ role ] { PREPOSITION role } ":"
+verb        = "To" VERB-WORD { VERB-WORD } [ "the" VERB-WORD { VERB-WORD } ] [ role ] { PREPOSITION role } ":"
+pattern     = article NAME "looks like" piece { sep piece } "."
+piece       = one-piece [ "called the" NAME [ "(" "number" ")" ] ]
+one-piece   = TEXT | "the start" | "the end" | "any text" | "perhaps" one-piece
+            | "one of" one-piece { "," one-piece } "or" one-piece
+            | "one of the characters of" TEXT | article CHARACTER [ "or" article CHARACTER ]
+            | "any character" | article PATTERN
+            | ( "some" | "any number of" | "at least" NUMBER | "at most" NUMBER | NUMBER [ "to" NUMBER ] )
+              CHARACTERS [ "or" CHARACTERS ]
+CHARACTER   = "letter" | "capital letter" | "small letter" | "digit" | "space" | "line break" | "quote mark"
+            | "character" [ "other than" one-piece ]          (CHARACTERS: the same, with "s")
 work-out    = "To work out the" NAME "(" type ")" { ( PREPOSITION | "of" ) role }
               ( ":" | "," ( "ask the model" | "judge" | "grade" ) expression "." )   (with ",": no block)
 reaction    = "Whenever" ( article KIND | THING ) "becomes" [ "not" ] ADJECTIVE ":"
@@ -1980,28 +2499,34 @@ role        = article ( KIND | NAME "(" type ")" )
 article     = "a" | "an"
 sep         = "," | "and" | "," "and"
 type        = base-type [ "," "if any" ]
-base-type   = "number" | "money" | "text" | "percent" | "yes or no" | KIND | CHOICE-SET
+base-type   = "number" | "money" | "text" | "percent" | "time" | "yes or no" | KIND | CHOICE-SET | PATTERN
             | "list of" PLURAL-TYPE
 PLURAL-TYPE = "numbers" | "percentages" | "money" | "text" | KINDS
 
 action      = let | change | say | use | example | answer | leave
-            | now | create | remove | ask | ask-model | judge | write | fail
-let         = "Let" [ "the" ] NAME [ "(" type ")" ] [ "always" ] "be" ( whole | new-thing ) "."
+            | now | create | remove | ask | ask-model | judge | write | fail | wait
+let         = "Let" [ "the" ] NAME [ "(" type ")" ] [ "always" ] "be" ( whole [ must ] | new-thing ) "."
+            | "Let" [ "the" ] NAME [ "(" type ")" ] "be" lines
 whole       = expression | list-written | group                     (a group becomes a list and may be bracketed)
+must        = "or else fail because" ( expression | "of" article PROBLEM-KIND [ "," "saying" expression ] )
+                                                                    (after a value that may be nothing)
+lines       = "these lines" ":"                                     (indented lines: TEXT [ "." ], each one line)
 list-written = "a list of" expression { "," expression } [ [ "," ] "and" expression ]
             | "an empty list of" PLURAL-TYPE
-change      = "Set" target "to" whole "."
+change      = "Set" target "to" whole [ must ] "."
+            | "Set" target "to" lines
             | "Set item" value "of" target "to" expression "."
             | "Add" expression "to" target "."                      (a list target: put at the end)
             | "Remove" expression "from" target "."                 (target: a list)
             | "Subtract" expression "from" target "."
             | "Multiply" target "by" expression "."
             | "Divide" target "by" expression "."
-say         = "Say" expression "."
+say         = "Say" expression "." | "Say a blank line."
 use         = VERB [ expression ] { PREPOSITION expression } "."
 example     = "For example" [ "," ] condition "."
-answer      = "The answer is" whole "."                             (inside To work out)
-leave       = "Stop." | "Stop repeating." | "Skip this" NOUN "." | "Skip this round."
+answer      = "The answer is" whole "." | "The answer is" lines       (inside To work out)
+wait        = "Wait" expression "." | "Wait until" condition "."
+leave       = "Stop." | "Stop repeating." | "Stop at this" NOUN "." | "Skip this" NOUN "." | "Skip this round."
             | "End the program."
 target      = a variable made with Let | a stored property of a thing
 now         = "Now" expression "is" [ "not" ] ADJECTIVE "."
@@ -2018,6 +2543,8 @@ judge       = "Judge" expression "about" model-state "and let" [ "the" ] NAME
                 [ "and" [ "the" ] NAME "(" "percent" ")" "be the likelihood" ] ) "."
 write       = ( "Write" | "Add" ) expression "to the file" value "."
 fail        = "Fail because" expression "." | "Fail again."           (Fail again: inside If that fails)
+            | "Fail because of" article PROBLEM-KIND [ "," "saying" expression ] "."
+                                                                    (PROBLEM-KIND: one the program names)
 
 block-opener = "Set" target "to" expression "," "except" ":"
             | "Set item" value "of" target "to" expression "," "except" ":"
@@ -2028,17 +2555,29 @@ block-opener = "Set" target "to" expression "," "except" ":"
             | "For each" NAME "in" ( group | expression ) ":"
             | "Repeat" expression "times" ":"
             | "While" condition ":"
-            | "Try" ":"                                                (followed by "If that fails:")
-            | "If that fails" ":"                                      (perhaps followed by "Either way:")
+            | "Try" [ "within" expression ] [ "while" condition ] ":"
+            | "At the same time" ":" | "Meanwhile" ":" | "Whichever finishes first" ":"
+            | "Every" expression "until" condition ":"
+            | "For each" NAME "in" ( group | expression ) "at the same time" ":"
+            | "For each" { ADJECTIVE } KIND [ "of" value ] [ filter ] "at the same time" ":"
+            | "If that fails because of" caught { "or" caught } ":"   (any number, one after another)
+            | "If that fails" ":"                                      (at most one, after them; then perhaps
+                                                                        "Either way:")
             | "Either way" ":"
-            | "Choose the answer by" expression ":"                    (inside To work out)
-            | "Depending on" expression ":"
-            | "For" case-list ":"                                    (inside Depending on)
+            | "Choose the answer by" expression { "and" expression } ":"     (inside To work out)
+            | "Depending on" expression { "and" expression } ":"
+            | "For" case-list [ ", when" condition ] ":"            (inside Depending on)
+caught      = article PROBLEM-KIND | "no model"
 
-choose-case = "For" case-list ", use" expression "."
+choose-case = "For" case-list [ ", when" condition ] ", use" ( expression "." | lines )
             | "Otherwise, use" expression "."
-case-list   = CASE { ( "," | "or" | "," "or" ) CASE }
-CASE        = TEXT | CHOICE                               (literal text or a choice of the subject’s type)
+case-list   = case { ( "," | "or" | "," "or" ) case }
+case        = CASE                                        (one subject)
+            | CASE "and" CASE { "and" CASE }              (several subjects: one CASE each, in order;
+            | "(" CASE "and" CASE { "and" CASE } ")"       bracketed when the list has more than one)
+CASE        = TEXT | CHOICE | "anything" | article PATTERN
+            | NUMBER [ "to" NUMBER ] | ( "less than" | "more than" | "at least" | "at most" ) NUMBER
+                                                          (NUMBER: also money or a percentage, written out)
 
 exception-case = "Use" expression "for" expression [ "when" condition ] "."  (inside Set ... except)
 
@@ -2050,18 +2589,24 @@ comparison  = ( "is" | "are" ) [ "not" ] tail
             | ( "=" | "&lt;" | "&gt;" | "&lt;=" | "&gt;=" ) expression
             | ( "contains" | "starts with" | "ends with" | "comes before" | "comes after" ) expression
             | ( "does not contain" | "does not start with" | "does not end with" ) expression
+            | ( "can be read as" | "cannot be read as" ) base-type
+            | ( "matches" | "does not match" ) ( article PATTERN | TEXT )
+            | ( "contains" | "starts with" | "ends with" | "does not contain" | "does not start with"
+              | "does not end with" ) article PATTERN
 tail        = "less than" expression | "more than" expression
             | "greater than" expression | "at least" expression
             | "at most" expression | "divisible by" expression
-            | "nothing" | ADJECTIVE | "in" value | "one of" case-list | expression
+            | "between" expression "and" expression
+            | "nothing" | ADJECTIVE { PREPOSITION value } | "in" value | "one of" case-list | expression
 
 expression  = sum { "or else" sum }
 sum         = term { ( "+" | "plus" | "-" | "minus" ) term }
 term        = factor { ( "*" | "times" | "/" | "divided by" ) factor }
 factor      = "-" factor | value { postfix } [ "of" factor ]   ("of" needs a percentage on its left)
-postfix     = "in upper case" | "in lower case" | "as a number" | "joined with" value
-            | "rounded" [ "up" | "down" ] "to the nearest" value | "raised to the power of" value
-value       = NUMBER | MONEY | PERCENT | TEXT | "(" expression ")" | "nothing" | "-" value | CHOICE
+postfix     = "in upper case" | "in lower case" | "as" base-type | "joined with" value
+            | "rounded" [ "up" | "down" ] [ "to the nearest" value ] | "raised to the power of" value
+            | "with each" ( PATTERN | TEXT ) "replaced by" value
+value       = NUMBER [ unit ] | MONEY | PERCENT | TEXT | "(" expression ")" | "nothing" | "-" value | CHOICE
             | "the remainder of" value "divided by" value | "the square root of" value
             | "the" ( "larger" | "smaller" ) "of" value "and" value | "the absolute value of" value
             | "letter" value "of" value
@@ -2079,18 +2624,21 @@ value       = NUMBER | MONEY | PERCENT | TEXT | "(" expression ")" | "nothing" |
             | "the number of items in" value
             | "item" value "of" value
             | "the" ( "first" | "last" | "total" ) "of" value        (value: a list)
-            | "the" ( "length" | "words" | "lines" ) "of" value
+            | "the" ( "length" | "words" | "lines" | "letters" ) "of" value
+            | "the next choice after" value | "the choice before" value
             | "the" ( "first" | "last" ) factor "letters of" value
             | "the" ( "text" | "lines" ) "of the file" value
             | "the" NAME "for" expression [ "at" expression ]          (fact-table lookup)
+            | "the" NAME "for" value { PREPOSITION value }             (a table with several keys)
             | "the" KIND "called" value
+            | "the" ( PATTERN | PATTERNS ) "in" value
             | "the problem"                                          (inside If that fails)
+unit        = "second" | "seconds" | "minute" | "minutes" | "hour" | "hours"
 group       = [ "all" ] { ADJECTIVE } KINDS [ "of" value ] [ filter ]
             | ( "its" | "their" ) { ADJECTIVE } KINDS [ filter ]
             | value "'s" { ADJECTIVE } KINDS [ filter ]
 filter      = "whose" PROPERTY comparison { "and whose" PROPERTY comparison }</pre>
-<h2 id="s12">12. Proposed: time, and doing things at once</h2>
-<blockquote><p><strong>Status: designed, partly built.</strong> <code>Whenever</code> (12.6) has been built, and is described in section <a href="#s9-5">9.5</a>. The compiler does not accept the other sentences in this section yet, and its examples are not run by the tests.</p></blockquote>
+<h2 id="s12">12. Time, and doing things at once</h2>
 <p>Other languages call these ideas "async" and "threading". EnglishScript does not use either word. It adds the two things English already says:</p>
 <ul>
 <li><strong>Waiting.</strong> Something takes time, and other work can go on during it.</li>
@@ -2117,7 +2665,7 @@ filter      = "whose" PROPERTY comparison { "and whose" PROPERTY comparison }</p
 <h3 id="s12-2">12.2 Waiting</h3>
 <pre class="form">Wait &lt;time&gt;.
 Wait until &lt;condition&gt;.</pre>
-<p><code>Wait &lt;time&gt;</code> pauses the work it is part of for that long. <code>Wait until</code> pauses until the condition holds; if it already holds, there is no pause. Other work carries on during either.</p>
+<p><code>Wait &lt;time&gt;</code> pauses the work it is part of for that long. <code>Wait until</code> pauses until the condition holds; if it already holds, there is no pause. Other work carries on during either. <code>Ask</code>, <code>Ask the model</code> and <code>Judge</code> also wait for their answers. A <code>Try within</code> or <code>Try while</code> can abandon work at a wait; see section <a href="#s8-5">8.5</a>.</p>
 <pre class="form">Say "The kettle is on."
 Wait 3 minutes.
 Say "Tea."</pre>
@@ -2143,6 +2691,9 @@ Robin returns.
 Both are home.</pre>
 <p>Nothing is handed back from a strand. A strand's results are the changes it made to things, which are simply there afterwards.</p>
 <p><code>Let</code> is refused directly inside <code>At the same time</code>, because the variable would belong to a strand that ends with that sentence.</p>
+<p><code>Meanwhile:</code> starts its block as a strand and carries on with the next sentence immediately. The program waits for remaining <code>Meanwhile</code> work before it ends; <code>End the program.</code> stops that work at its wait. A reaction or verb may start it, but it cannot appear in a <code>To work out</code> or inside a <code>Try</code> block. Unlike <code>At the same time</code>, it makes no promise that order does not matter.</p>
+<p><code>Whichever finishes first:</code> starts each sentence in its block as a strand. The first to finish without a problem wins, and the others are abandoned at their waits. Only the winner's held changes are applied; things said, asked or written by losing strands remain. If every strand fails, the last problem is raised. Strands may change the same things, but may not read what another strand changes. A strand that finishes without waiting wins before the next begins.</p>
+<p>A waiting <code>Try</code> in a program with strands holds its changes until it succeeds, so other strands cannot see changes that might be undone. Failed or abandoned changes are dropped; rules and reactions run when successful changes are applied. See section <a href="#s8-5">8.5</a>.</p>
 <h3 id="s12-4">12.4 For each, at the same time</h3>
 <pre class="form">For each [&lt;adjective&gt;]... &lt;kind&gt; [of &lt;thing&gt;] [whose &lt;property&gt; &lt;comparison&gt;] at the same time:</pre>
 <p>This is <code>For each</code> (section <a href="#s8-2">8.2</a>) with one strand per thing. The sentence after the block is reached when all of them have finished.</p>
@@ -2158,9 +2709,9 @@ Every 10 seconds until the rounds is 3:
   Say "All quiet."</pre>
 <h3 id="s12-6">12.6 Whenever</h3>
 <p><strong>Built.</strong> See section <a href="#s9-5">9.5</a>. It also takes a thing by name, and <code>becomes not</code>.</p>
-<p>What remains belongs to the rest of this section: with strands, a reaction is carried out at once, before any other strand continues, and a <code>Wait</code> inside a reaction is not yet designed.</p>
+<p>With strands, a reaction is carried out at once, before another strand continues. A reaction may start waiting work with <code>Meanwhile</code>.</p>
 <h3 id="s12-7">12.7 The rules that keep it strict</h3>
-<p><strong>1. Work changes hands only at a wait.</strong> Between one <code>Wait</code> and the next, a strand's sentences are carried out without interruption. No strand ever sees a change half made, and a <code>never</code> or <code>always</code> rule cannot be caught in between.</p>
+<p><strong>1. Work changes hands only at a wait.</strong> Between one wait and the next, a strand's sentences are carried out without interruption. No strand ever sees a change half made, and a <code>never</code> or <code>always</code> rule cannot be caught in between.</p>
 <p><strong>2. "At the same time" is a promise that order doesn't matter, and the compiler checks it.</strong> For each strand, the compiler works out what it reads and what it changes, following the verbs it uses. Two strands conflict when one changes something the other reads or changes. A strand's changes include everything they set off: the reactions to them (section <a href="#s9-5">9.5</a>), with what those change in turn, and the kept values (section <a href="#s9-5">9.5</a>) that are worked out again because of them. A conflict is refused before the program runs.</p>
 <pre class="form">At the same time:
   Add $5 to Gawain's purse.
@@ -2172,11 +2723,11 @@ Every 10 seconds until the rounds is 3:
   Add 1 to Smaug's age.
   Add 10 to Smaug's age.</pre>
 <p>Saying is not a conflict. Lines are said in the order they happen, which rule 5 fixes.</p>
-<p><strong>3. A wait that can never end is an error.</strong> If every strand is at a <code>Wait until</code>, and no <code>Wait &lt;time&gt;</code> or <code>Every</code> is pending, nothing can change. The program stops and lists what each strand was waiting for.</p>
+<p><strong>3. A wait that can never end is an error.</strong> If every strand is at a <code>Wait until</code>, and no <code>Wait &lt;time&gt;</code>, <code>Every</code> or unanswered question is pending, nothing can change. The program stops and lists what each strand was waiting for.</p>
 <p><strong>4. Each strand has its own view.</strong> <code>the &lt;noun&gt;</code> and pronouns work as they do elsewhere. A variable made inside a strand belongs to it.</p>
 <p><strong>5. The order of events is fixed.</strong> Strands begin in the order written. When several are ready to continue at the same moment, the one that has waited longest goes first, and if they have waited equally, the one written first. A program therefore says the same lines in the same order every time it runs.</p>
 <h3 id="s12-8">12.8 New words and grammar</h3>
-<p>No word would become reserved (section <a href="#s3">3</a>: the list is frozen). <code>Wait</code>, <code>Wait until</code>, <code>Every ... until</code> and <code>At the same time</code> are recognised at the start of a sentence, <code>at the same time</code> at the end of a <code>For each</code> heading, <code>time</code> only in brackets as a type, and the unit words only straight after a number written out.</p>
+<p>No word becomes reserved (section <a href="#s3">3</a>: the list is frozen). <code>Wait</code>, <code>Wait until</code>, <code>Every ... until</code>, <code>Meanwhile</code>, <code>Whichever finishes first</code> and <code>At the same time</code> are recognised at the start of a sentence, <code>at the same time</code> at the end of a <code>For each</code> heading, <code>time</code> only in brackets as a type, and the unit words only straight after a number written out.</p>
 <pre class="form">type         = ... | "time"
 value        = ... | NUMBER unit
 unit         = "second" | "seconds" | "minute" | "minutes" | "hour" | "hours"
@@ -2185,20 +2736,18 @@ action       = ... | wait
 wait         = "Wait" expression "." | "Wait until" condition "."
 
 block-opener = ...
-             | "At the same time" ":"
+             | "At the same time" ":" | "Meanwhile" ":" | "Whichever finishes first" ":"
+             | "Try" [ "within" expression ] [ "while" condition ] ":"
              | "For each" { ADJECTIVE } KIND [ "of" value ] [ filter ] "at the same time" ":"
              | "Every" expression "until" condition ":"</pre>
-<h3 id="s12-9">12.9 How it would run</h3>
+<h3 id="s12-9">12.9 How it runs</h3>
 <ul>
 <li>All strands run on one thread, taking turns at each <code>Wait</code> (in Python, <code>asyncio</code>).</li>
-<li>Tests and the tour would use a simulated clock, so <code>Wait 2 seconds</code> takes no real time and the order of events stays the same.</li>
-<li>Operating-system threads are not part of the design. Rules 1 and 2 are what would let strands run truly in parallel later, without changing the meaning of any program.</li>
+<li>Tests and replays use a simulated clock, so <code>Wait 2 seconds</code> takes no real time. Recordings number requests and keep the time of each answer or timeout, so a replay follows the same order and an abandoned answer cannot answer a later request. Older recordings without numbers or times are answered in order without time passing.</li>
+<li>Operating-system threads are not part of the design.</li>
 </ul>
 <h3 id="s12-10">12.10 Left for later</h3>
 <ul>
-<li><strong>Detached work</strong>: starting something and carrying on ("Meanwhile, ..."). It is natural English, but it raises the question of what happens to work still running at the end.</li>
-<li><strong>Time limits</strong>: "For at most 10 seconds: ...".</li>
-<li><strong>Racing</strong>: "Whichever finishes first: ...".</li>
 <li><strong>Stopping</strong> another strand.</li>
 <li><strong>Calendar time</strong>: times of day and "every Monday". Dates and the present moment are in section <a href="#s13-15">13.15</a>.</li>
 <li><strong>Reactions to a plain condition</strong>, not only to a thing becoming an adjective.</li>
@@ -2233,8 +2782,8 @@ block-opener = ...
 <tr><td>Irregular plurals, multi-word verbs, kinds that extend kinds</td><td>13.17</td></tr>
 <tr><td>Time and concurrency</td><td>12, with 13.18</td></tr>
 <tr><td>Copying the properties of a named kind</td><td>Proposed in section <a href="#s13-20">13.20</a></td></tr>
-<tr><td>Starting values for a kind's properties</td><td>Proposed in section <a href="#s13-21">13.21</a></td></tr>
-<tr><td>Fact tables with two typed key parts</td><td>Proposed in section <a href="#s13-22">13.22</a></td></tr>
+<tr><td>Starting values for a kind's properties</td><td>Built: section <a href="#s4-2">4.2</a></td></tr>
+<tr><td>Fact tables with keys of more than one part</td><td>Built: section <a href="#s4-7">4.7</a></td></tr>
 </tbody></table></div>
 <h3 id="s13-1">13.1 Nothing, and properties that may be absent</h3>
 <p><strong>Built.</strong> See "Nothing" in section <a href="#s2">2</a>.</p>
@@ -2407,7 +2956,7 @@ Say the number of grown people.      #&gt; 1
 For each person:
   If the person is a knight:
     Say "{the person} carries {the person's purse}."     #&gt; Gawain carries $300.</pre>
-<p><strong>A verb may be more than one word.</strong> Its name is every word after <code>To</code> up to the first <code>a</code>, <code>an</code>, preposition or colon. A verb is used by writing all of its words.</p>
+<p><strong>A verb may be more than one word.</strong> <strong>Built.</strong> See section <a href="#s9-1">9.1</a>. Its name is every word after <code>To</code> up to the first <code>a</code>, <code>an</code>, preposition or colon, and it may go on with <code>the</code> and plain words. A verb is used by writing all of its words.</p>
 <pre class="form">To pick up a treasure for a dragon:
   Set the treasure's owner to the dragon.
 
@@ -2449,15 +2998,8 @@ pick         = "the" ( "first" | "last" | SUPERLATIVE ) singular-group
              | "the" ( "first" | "last" ) value group
 group        = ... | group "in order of" PROPERTY | group "in reverse order of" PROPERTY</pre>
 <p><code>list-form</code>, <code>number-form</code> and <code>clock-form</code> are the forms in the tables of sections <a href="#s13-7">13.7</a>, <a href="#s13-10">13.10</a>, <a href="#s13-12">13.12</a> and <a href="#s13-15">13.15</a> that are not built yet.</p>
-<p>Sections 13.20 to 13.22 add these proposed forms. Their words are recognised in context.</p>
-<pre class="form">action       = ... | "Copy the" KIND "properties from" value "to" value "."
-definition   = ... | article KIND "starts with" initial { sep initial } "." | keyed-table
-initial      = PROPERTY "set to" literal
-keyed-table  = "The" NAME "give" NAME { sep NAME } "for each" key-part "and" key-part ":"
-               (indented rows: "For" NAME literal "and" NAME literal "," field-value { sep field-value } ".")
-key-part     = NAME "(" type ")"
-field-value  = "the" NAME "is" literal
-value        = ... | "the" TABLE "for" NAME value "and" NAME value</pre>
+<p>Section 13.20 adds this proposed form. Its words are recognised in context.</p>
+<pre class="form">action       = ... | "Copy the" KIND "properties from" value "to" value "."</pre>
 <h3 id="s13-20">13.20 Copying the properties of a named kind</h3>
 <p><strong>Proposed.</strong> In the Pokémon party, storing a teammate and restoring one copy the same 19 properties in opposite directions. Naming the kind gives both verbs one definition of what to copy.</p>
 <pre class="form">To store a member (teammate):
@@ -2468,27 +3010,9 @@ To restore a member (teammate):
 <p>The compiler takes the stored properties declared on <code>teammate</code>, in declaration order. For each one, both things must have a property of that name and type, and the destination must allow <code>Set</code>. A missing or incompatible property is a compile-time error that names the property and the affected kind. Combat's opponent and random seed belong only to the battle.</p>
 <p>The first version covers stored scalar values such as the member's species, health and remaining uses of each move. Each assignment behaves like the corresponding <code>Set</code> in section <a href="#s7-2">7.2</a>. A rule is checked and any reactions run before the next property is copied. A failed enclosing <code>Try</code> rolls back the changes as usual (section <a href="#s8-5">8.5</a>).</p>
 <h3 id="s13-21">13.21 Starting values for a kind's properties</h3>
-<p><strong>Proposed.</strong> A kind can give a stored property a starting value once, before any things of that kind are made. A <code>whose</code> clause can override it for one thing.</p>
-<pre class="form">A teammate has a species (text) and a health (number).
-A teammate starts with species set to "" and health set to 0.
-
-There is a teammate called First.
-There is a teammate called Second whose species is "Squirtle" and whose health is 7.
-Say First's health.       #&gt; 0
-Say Second's health.      #&gt; 7</pre>
-<p>Each starting value must be a literal of the property's declared type. Giving the same property two starting values is a compile-time error. Both named things (section <a href="#s4-2">4.2</a>) and things made while the program runs (section <a href="#s7-5">7.5</a>) use these values at creation. Each thing can then change independently. A required property without a starting value still needs a value when the thing is made.</p>
-<h3 id="s13-22">13.22 Fact tables with two typed key parts</h3>
-<p><strong>Proposed.</strong> A place and a slot together identify a wild encounter. Naming and typing both parts lets the compiler check the lookup.</p>
-<pre class="form">The wild encounters give species and level for each place (text) and slot (number):
-  For place "Route 1" and slot 3, the species is "Rattata" and the level is 3.
-  For place "Route 2" and slot 3, the species is "Pidgey" and the level is 4.
-
-Let the meeting be the wild encounters for place "Route 1" and slot 3.
-Say the meeting's species or else "none".       #&gt; Rattata
-Let the missing be the wild encounters for place "Route 1" and slot 11.
-Say the missing's species or else "none".       #&gt; none</pre>
-<p>Each row and lookup supplies both named key parts exactly once. The pair must match exactly, including capitalisation in text. An absent pair gives <code>nothing</code>, even when a lower-numbered slot exists. Section 4.7 describes the separate threshold form for finding the nearest qualifying row.</p>
-<p>A duplicate pair is a compile-time error that points to both rows. Passing <code>slot "3"</code> would point to <code>"3"</code> and say that <code>slot</code> needs a number. The value columns follow the existing fact-table rules in section <a href="#s4-7">4.7</a>.</p>
+<p><strong>Built.</strong> See "Starting values" in section <a href="#s4-2">4.2</a>. The English wording replaced <code>set to</code>: <code>A teammate starts with a species of "" and a health of 0.</code> A property's starting value is given once, in the file that describes the kind, before the first thing of the kind is made.</p>
+<h3 id="s13-22">13.22 Fact tables with keys of more than one part</h3>
+<p><strong>Built</strong>, in another form. See "Keys of more than one part" in section <a href="#s4-7">4.7</a>. The heading names what a table gives and what it is looked up by, and its keys are written with linking words, as a verb's roles are: <code>The wild encounters give a species (text) and a level (number) for a place (text) at a slot (number):</code>, with rows such as <code>"Route 1" at 3 gives "Rattata" and 3.</code> and lookups such as <code>the wild encounters for "Route 1" at 3</code>.</p>
 <h2 id="s14">14. Not defined yet</h2>
 <p>Sections 12 and 13 settle most of what used to be listed here. These remain open.</p>
 <p><strong>Programs</strong></p>
@@ -2496,14 +3020,13 @@ Say the missing's species or else "none".       #&gt; none</pre>
 <li>Chapters and books (section <a href="#s9-6">9.6</a>) reach only the chapters beside a file, and the books beside it or beside the program: there is no shelf of books shared by programs.</li>
 <li>Chance: a number or a thing picked at random.</li>
 <li>Rules that span several things, rules about worked-out properties or adjectives, and rules that read a variable that can change. Today a rule may read only values written out, variables made with <code>always</code>, and its own thing's stored properties (section <a href="#s4-5">4.5</a>), because it is checked only when that thing's stored properties change; a rule that read anything else could be broken without anyone noticing. Checking such rules would mean finding, after every change, every rule whose answer that change could alter.</li>
-<li>Fact-table keys beyond the existing text and threshold forms (section <a href="#s4-7">4.7</a>) and the proposed two-part keys (section <a href="#s13-22">13.22</a>). Value columns beyond number, money, percent and text literals also remain open.</li>
+<li>Fact-table keys beyond text, threshold and several-part keys (section <a href="#s4-7">4.7</a>), and a table with both a threshold and a second key. Value columns beyond number, money, percent, text and choice literals also remain open.</li>
 <li>Asking a model (section <a href="#s7-8">7.8</a>) for a thing of a kind, for a list of things or of choices, or for several values in one reply; a limit on how long a model may take; and handing a model a group of things, or a thing's adjectives and worked-out properties, other than by filling them into the question.</li>
 </ul>
 <p><strong>Values</strong></p>
 <ul>
 <li>Times of day, time zones, and calendar arithmetic such as "a month from now" or "every Monday".</li>
 <li>Measures built from other measures, such as speed, and conversion between measures, such as exchange rates.</li>
-<li>Searching and replacing inside text.</li>
 <li>Bit operations on whole numbers: and, or, exclusive-or and shifts. They can be built today from halving and <code>is divisible by</code>, as <code>examples/sha256.english</code> does, but there are no words for them.</li>
 <li>The code of a character, and the character for a code. <code>examples/sha256.english</code> looks each character up in a text holding the whole keyboard.</li>
 <li>Choosing how many decimal places a value is said with, beyond rounding it first.</li>

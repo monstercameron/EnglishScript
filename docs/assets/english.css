@@ -226,6 +226,21 @@ pre.form { margin: 1.1rem 0 1.4rem; padding: 0.8rem 1rem; background: var(--pane
 .es-option { font-style: normal; }
 .es-gauge { flex: 0 0 7rem; height: 0.55rem; border: 1px solid var(--ink); background: transparent; }
 .es-gauge-bar { height: 100%; width: 0; background: var(--accent); transition: width 0.35s ease; }
+.es-code {
+  flex: 1 1 100%; max-width: 100%; margin: 0.5rem 0 0.9rem; padding: 0.7rem 0;
+  overflow: auto; overscroll-behavior: contain; background: var(--panel); color: var(--ink);
+  border: 1px solid var(--rule); font: 0.82rem/1.55 var(--mono); font-variant-numeric: normal; tab-size: 2;
+}
+.es-code:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.es-code-body { display: block; min-width: max-content; padding-right: 1rem; white-space: pre; }
+.es-code-line { display: block; }
+.es-code-line::before {
+  content: attr(data-line); display: inline-block; width: 4em; padding-right: 1em;
+  text-align: right; color: var(--muted); user-select: none;
+}
+.es-code-string { color: var(--string); }
+.es-code-number { color: var(--focus); }
+.es-code-keyword { color: var(--accent); font-weight: 700; }
 
 /* ==== finish: scroll bars, grain, and motion ====
 

@@ -297,12 +297,8 @@ To draw a mark (text) at a left (number) by a top (number):
       Stroke at (the left + 1) by (the top + 5) with 3 over 1.
 
 To inscribe a wording (text) at a left (number) by a top (number):
-  Let the size be the length of the wording.
-  Let the position be 0.
   Let the column be the left.
-  Repeat the size times:
-    Add 1 to the position.
-    Let the mark be letter the position of the wording or else "".
+  For each mark in the letters of the wording:
     Draw the mark at the column by the top.
     Add 6 to the column.
 
@@ -344,7 +340,7 @@ To work out the caption remainder (text) for a wording (text):
   Let the second line be the caption line of the rest.
   The answer is the remaining words for the second line of the rest.
 
-To rosette at a left (number) by a top (number):
+To draw the rosette at a left (number) by a top (number):
   Fill Screen from (the left + 2) by the top with 4 over 7 as 3.
   Fill Screen from the left by (the top + 2) with 8 over 3 as 3.
   Fill Screen from (the left + 2) by (the top + 2) with 4 over 3 as 0.
@@ -359,10 +355,10 @@ To caption a wording (text):
   Trace Screen from 6 by 140 to 153 at 140 with 3.
   Trace Screen from 3 by 101 to 3 at 138 with 3.
   Trace Screen from 156 by 101 to 156 at 138 with 3.
-  Rosette at 0 by 96.
-  Rosette at 152 by 96.
-  Rosette at 0 by 137.
-  Rosette at 152 by 137.
+  Draw the rosette at 0 by 96.
+  Draw the rosette at 152 by 96.
+  Draw the rosette at 0 by 137.
+  Draw the rosette at 152 by 137.
   Let the first line be the caption line of the wording.
   Let the rest be the remaining words for the first line of the wording.
   Let the second line be the caption line of the rest.

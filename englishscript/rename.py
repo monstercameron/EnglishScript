@@ -237,12 +237,14 @@ WHAT = {
     "kind": "a kind", "plural": "the plural of a kind", "property": "a property", "adjective": "an adjective",
     "thing": "a thing", "verb": "a verb", "value": "a worked-out value", "variable": "a variable",
     "role": "a role", "loop": "the name of a loop's thing", "choices": "a set of choices", "choice": "a choice",
+    "pattern": "a pattern", "problem": "a kind of problem",
 }
 # What the compiler's table of names (englishscript.names) calls each of them.
 FROM_COMPILER = {
     "kind": "kind", "plural of a kind": "plural", "property": "property", "worked-out property": "property",
     "thing": "thing", "adjective": "adjective", "verb": "verb", "worked-out value": "value",
     "variable": "variable", "role": "role", "set of choices": "choices", "choice": "choice",
+    "pattern": "pattern", "kind of problem": "problem",
 }
 ONE_WORD = ("kind", "plural", "adjective", "verb")  # section 3: these are named with one word
 
@@ -335,6 +337,12 @@ class Reading:
         first = low(0)
         if first in ("a", "an") and top:
             kind = self._run(code, 1)
+            if kind is not None and low(kind[4]) == "looks" and low(kind[4] + 1) == "like":
+                self._add(line, kind, "pattern")
+                return
+            if kind is not None and [low(kind[4] + k) for k in range(5)] == ["is", "a", "kind", "of", "problem"]:
+                self._add(line, kind, "problem")
+                return
             if kind is None or kind[4] != 2:
                 return
             # "A person (plural people) has ...": a plural stated in brackets after the kind (section 4.1).
@@ -545,6 +553,8 @@ class Reading:
         for name in self.names:
             if name.what == "kind" and name.words[0] not in self.plurals:
                 found.setdefault((pluralize(name.text).lower(),), name)
+            elif name.what == "pattern":
+                found.setdefault(name.words[:-1] + (pluralize(name.words[-1]),), name)
         return found
 
     def shared(self):

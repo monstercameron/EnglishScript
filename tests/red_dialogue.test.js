@@ -23,7 +23,7 @@ function game() {
     createRedSaveCache: () => ({ read: async () => null, write: async () => true }),
     fetch: async (url, options) => { requests.push({ url, options }); return options?.method === 'POST' ? { ok: true, json: async () => ({ reply: 'A full reply from Oak.', perception: 'friendly' }) } : { ok: true, json: async () => ({ available: true, judge: 'jev' }) }; },
     setTimeout: () => 1, clearTimeout() {}, setInterval() {}, confirm: () => true };
-  sandbox.window = { addEventListener() {} };
+  sandbox.window = { addEventListener() {}, pageHost: { connect: () => ({ stop() {}, memory: () => '{}' }) } };
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync('docs/red/main.js', 'utf8'), sandbox);
   return { sandbox, el, messages, requests, storage, run: code => vm.runInContext(code, sandbox) };

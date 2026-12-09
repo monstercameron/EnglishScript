@@ -18,10 +18,7 @@ To work out the whole root (number) of a square (number):
   Let the floor be 0.
   Let the ceiling be the square + 1.
   While the ceiling - the floor is more than 1:
-    Let the middle be the floor + the ceiling.
-    If the middle is not divisible by 2:
-      Subtract 1 from the middle.
-    Divide the middle by 2.
+    Let the middle be ((the floor + the ceiling) / 2) rounded down.
     If the middle * the middle is at most the square:
       Set the floor to the middle.
     Otherwise:
@@ -50,7 +47,7 @@ For example, the heron root of 144 over 10 is more than 12 and the heron root of
 
 Let the root be the heron root of 2 over 6.
 Say "The square root of 2 is about {the root}."
-For example, the root * the root is more than 1.999999999999 and the root * the root is less than 2.000000000001.
+For example, the root * the root is between 1.999999999999 and 2.000000000001.
 
 # Thirty-one digits of it: the whole root of 2 followed by sixty noughts.
 Let the scale be 1.
@@ -62,4 +59,4 @@ For example, the whole root of (2 * the scale) is 1,414,213,562,373,095,048,801,
 # Machin's formula of 1706: pi is 16 arcs of 5, less 4 arcs of 239.
 Let pi be 16 * the arc of 5 over 12 - 4 * the arc of 239 over 12.
 Say "Pi is about {pi}."
-For example, pi is more than 3.14159265358979 and pi is less than 3.1415926535898.
+For example, pi is between 3.14159265358979 and 3.1415926535898.

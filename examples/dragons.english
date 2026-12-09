@@ -59,7 +59,7 @@ Say "-- Roll call --"
 For each dragon:
   Say "{its name}, aged {its age}, sits on {its hoard}."
 
-Say ""
+Say a blank line.
 Say "-- Tax season --"
 Send Robin against Smaug.
 Send Gawain against Norbert.
@@ -69,12 +69,12 @@ Say "Gawain rides home with {Gawain's purse}."
 For example, the hoard of Smaug is $10,800.
 For example, Gawain's purse is $1,499.
 
-Say ""
+Say a blank line.
 Say "-- A gift --"
 Give Goblet to Norbert.
 For example, Norbert is not poor.
 
-Say ""
+Say a blank line.
 Say "-- Four hundred years pass --"
 Repeat 400 times:
   For each dragon:
@@ -86,7 +86,7 @@ For each dragon:
   Otherwise:
     Say "{its name} is {its age}: still a youngster. Treasures: {the number of its treasures}, worth {its hoard}."
 
-Say ""
+Say a blank line.
 Say "Ancient dragons: {the number of ancient dragons} of {the number of dragons}."
 Say "Treasures worth more than $1,000: {the number of treasures whose worth is more than $1,000}."
 Say "All the treasure in the world: {the total worth of all treasures}."

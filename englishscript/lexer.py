@@ -79,7 +79,12 @@ RULES = {
                                  'thing of that kind, so that "the dragon" means a dragon either way.', "5.1"),
     "kind_names":("vocabulary", "Every kind has its own name and its own plural, shared with no other kind.", "4.1"),
     "taken":("vocabulary", "A name has one meaning: it cannot be given a second one while the first is in view.", "3"),
-    "described_once": ("vocabulary", "A kind is described once, in one sentence that lists all its properties.", "4.1"),
+    "described_once": ("vocabulary", 'A kind is described once with "has"; more properties are added with '
+                                     '"also has".', "4.1"),
+    "more_properties": ("vocabulary", 'A kind is given more properties ("also has") and starting values ("starts '
+                                      'with") in the file that describes it, before any thing of the kind is '
+                                      'made, and its properties are all described before its starting values.',
+                        "4.1"),
     "types": ("vocabulary", "A type is number, money, text, percent, yes or no, a list, or a kind already "
                             "described.", "2"),
     "library": ("vocabulary", 'A library is used with "Use the <name> library.", and its name is one word of '
@@ -111,6 +116,10 @@ RULES = {
                                'where the kind is described: "A person (plural people) has ..."', "4.1"),
     "kind_form":("grammar", 'A kind is described as "A <kind> has a <property> (<type>) and a <property> '
                              '(<type>)."', "4.1"),
+    "some_plural": ("grammar", '"some" is the article of a property with a plural name or a list: "some moves (list '
+                               'of text)"; a property with a singular name takes "a" or "an".', "4.1"),
+    "starts_form": ("grammar", 'Starting values are given as "A <kind> starts with a <property> of <value> and a '
+                               '<property> of <value>.", each value written out, once.', "4.2"),
     "thing_form": ("grammar", 'A thing is made as "There is a <kind> called <Name> whose <property> is '
                               '<value>."', "4.2"),
     "adjective_form": ("grammar", 'An adjective is defined as "A <kind> is <adjective> when <condition>." or '
@@ -208,9 +217,46 @@ RULES = {
                                 'choices separated by commas, with "or" before the last.', "4.6"),
     "choice": ("kinds", "A value of a set of choices is one of the choices listed where the set is described.",
                "4.6"),
+    "shared_choice": ("meaning", "A choice that several sets have is read as one of the set that its other side "
+                                 "says: a value it is compared with, the property or variable it is put in, or the "
+                                 "role it fills.", "4.6"),
+    "fact_column": ("grammar", 'A fact table column that holds choices names its set in brackets in the heading, as '
+                               'in "effect (effect)".', "4.7"),
+    "keyed_table": ("grammar", 'A fact table looked up by several keys is headed "The <table> give a <column> '
+                               '(<type>) for a <key> (<type>) <linking word> a <key> (<type>):", and its rows and '
+                               "lookups write the keys with the same linking words, in the same order.", "4.7"),
+    "must_succeed": ("grammar", '"or else fail because <text>" ends the whole value of "Let" or "Set", after a value '
+                                "that may be nothing.", "2"),
+    "adjective_roles": ("grammar", "An adjective that takes roles is followed by them, each after its linking word, "
+                                   "in the order of its definition; it is worked out each time, so it can't be "
+                                   "stored, watched or put in front of a kind.", "4.3"),
+    "next_choice": ("grammar", '"the next choice after <value>" and "the choice before <value>" step through the '
+                               "value's set of choices, and are nothing at its ends.", "4.6"),
+    "between": ("grammar", '"<value> is between <low> and <high>" counts both ends.', "6"),
+    "pattern_form": ("grammar", 'A pattern is described as "A <name> looks like <piece>, <piece> and <piece>.", '
+                                "each piece a quoted text, a piece of one character, a counted piece, \"perhaps\", "
+                                '"one of", "any text", "the start", "the end" or another pattern; "called the <name>" '
+                                "names the text a piece matched.", "5.8"),
+    "pattern_use": ("grammar", 'A pattern is used as "<text> matches a <pattern>", "contains a <pattern>", "the '
+                               '<pattern> in <text>", "the <patterns> in <text>" or "<text> with each <pattern> '
+                               'replaced by <text>".', "5.8"),
+    "verb_words": ("grammar", 'A verb is every word after "To" up to the first "a", "an", linking word or colon, '
+                              'and may go on with "the" and plain words that name what it does.', "9.1"),
+    "case_form": ("grammar", 'A case of "Depending on" or "Choose the answer by" writes one value for each subject, '
+                             'joined by "and", and may end with ", when <condition>".', "8.1"),
+    "blank_line": ("grammar", '"Say a blank line." is a whole sentence, and says an empty line.', "7.3"),
+    "rounded_whole": ("grammar", 'A number is rounded to a whole number with "rounded", "rounded up" or "rounded '
+                                 'down"; money and percentages say their step with "to the nearest".', "5.3"),
     "problem_kind": ("vocabulary", "A problem is a broken rule, a division by zero, a missing file, a refused "
                                    "removal, a removed thing, a bad count, a missing item, a bad number, a bad "
-                                   "reply, no model, a library problem or a failure.", "8.5"),
+                                   "reply, no model, a library problem, a timeout, an interruption or a failure, or a "
+                                   "kind of problem the program "
+                                   'names with "<kind> is a kind of problem."', "8.5"),
+    "problem_kind_form": ("grammar", 'A program names a kind of problem at the top level, as "A missing move is a '
+                                     'kind of problem.", and raises one with "Fail because of a missing move, saying '
+                                     '<text>."', "8.5"),
+    "these_lines": ("grammar", 'A text of several lines is written "these lines:", with one quoted text on each '
+                               "indented line, as the whole value of Let, Set, The answer is or use.", "5.6"),
     "model_form": ("grammar", 'A model is asked as "Ask the model <text> [about <value>] and let <name> (<type>) be '
                               'the reply."', "7.8"),
     "judge_form": ("grammar", 'A judgement is asked for as "Judge <text> about <value> and let <name> (percent) be '
@@ -244,6 +290,23 @@ RULES = {
     "depth": ("running", "A verb, a worked-out value or a reaction may set off itself, but not more than 200 "
                          "levels deep.", "9.1"),
     "library_run": ("running", "A library's own fault is the library's, not the program's.", "9.4"),
+    "conversion": ("kinds", 'A value is read as another type with "as": text as a number, money, a percent, yes or '
+                            "no, a choice or a pattern; a number as money and money as a number; a choice as a number "
+                            "and a number as a choice; and anything but a list as text.", "5.9"),
+    "time": ("kinds", 'A length of time is a number written out with "second", "seconds", "minute", "minutes", '
+                      '"hour" or "hours" after it.', "12.1"),
+    "wait_form": ("grammar", 'A wait is written "Wait <time>." or "Wait until <condition>.", and a timer "Every '
+                             '<time> until <condition>:".', "12.2"),
+    "strands": ("meaning", 'Strands started with "At the same time" or "Whichever finishes first" may not change what '
+                           "another of them reads or changes, and each keeps its own variables.", "12.7"),
+    "strand_place": ("meaning", '"Meanwhile", "At the same time" and the waits belong where time may pass: not in "To '
+                                'work out", a reaction, or, for "Meanwhile", a "Try" block.', "12.4"),
+    "try_within": ("grammar", 'A Try with a limit is written "Try within <time>:", "Try while <condition>:" or "Try '
+                              'within <time> while <condition>:".', "8.5"),
+    "timeout": ("running", 'A "Try within" is given up at its wait when its time is up.', "8.5"),
+    "interruption": ("running", 'A "Try while" is given up at its wait once its condition no longer holds.', "8.5"),
+    "stuck": ("running", "Every strand that waits for a condition needs something left that could make it hold.",
+              "12.7"),
 }
 
 
@@ -253,10 +316,12 @@ RULES = {
 PROBLEM_KINDS = {
     "rule_broken": "broken rule", "zero": "division by zero", "file": "missing file", "count": "bad count",
     "missing_item": "missing item", "rounding": "bad number", "fail": "failure", "removed": "removed thing",
-    "bad_reply": "bad reply", "no_model": "no model",
+    "bad_reply": "bad reply", "no_model": "no model", "timeout": "timeout", "interruption": "interruption",
 }
 PROBLEM_NAMES = ("broken rule", "division by zero", "missing file", "refused removal", "removed thing",
-                 "bad count", "missing item", "bad number", "bad reply", "no model", "library problem", "failure")
+                 "bad count", "missing item", "bad number", "bad reply", "no model", "library problem", "timeout",
+                 "interruption", "failure")
+PROBLEMS_SET_ASIDE = ("no web", "missing page", "refused request", "failed request")
 
 
 def classify(message, stage):
@@ -323,9 +388,10 @@ class EnglishError(Exception):
     """
 
     def __init__(self, message, line=None, col=None, width=1, hint=None, stage="compile", recoverable=False,
-                 teach=None, fix=None, category=None, problem=None):
+                 teach=None, fix=None, category=None, problem=None, own=None):
         super().__init__(message)
         self.problem = problem  # the kind of problem, for "the problem is a ...", when not told by `teach`
+        self.own = own
         self.message = message
         self.line = line
         self.col = col
@@ -596,6 +662,27 @@ def _strip_comment(raw):
     return raw
 
 
+def _straight_apostrophes(line):
+    if "’" not in line:
+        return line
+    chars, in_string, in_fill_in, i = list(line), False, False, 0
+    while i < len(chars):
+        ch = chars[i]
+        if ch == '"' and not in_fill_in:
+            in_string = not in_string
+        elif in_string and ch == "{" and not in_fill_in:
+            if line[i + 1:i + 2] == "{":
+                i += 1
+            else:
+                in_fill_in = True
+        elif ch == "}":
+            in_fill_in = False
+        elif ch == "’" and (in_fill_in or not in_string):
+            chars[i] = "'"
+        i += 1
+    return "".join(chars)
+
+
 def read_source(source, library=None, problems=None, unit=None):
     """Source text -> top-level Lines, each with its indented children.
 
@@ -616,8 +703,10 @@ def read_source(source, library=None, problems=None, unit=None):
 
     # Curly quotes are read as straight ones; a correction (EnglishError.fix) is made to the line
     # as written, so `raw` keeps them. Each is one character for one, so the columns agree.
+    # Inside a quoted text, a curly apostrophe stays as it was written.
     as_written = source.splitlines()
-    source = source.replace("“", '"').replace("”", '"').replace("’", "'")
+    source = "\n".join(_straight_apostrophes(line) for line in
+                       source.replace("“", '"').replace("”", '"').split("\n"))
     written = []  # (number, raw, text) of each line with a sentence on it
     for number, straight in enumerate(source.splitlines(), 1):
         text = _strip_comment(straight).rstrip()
@@ -779,7 +868,11 @@ def _check_blocks(lines, report=_raise, step=2):
             first = line.tokens[0] if line.tokens else None
             opens = first is not None and first.is_word(*OPENERS) and not line.tokens[1].is_word("example")
             colon = len(line.text) - 1
-            if not opens:
+            lines_ahead = len(line.tokens) > 2 and line.tokens[-3].is_word("these") and line.tokens[-2].is_word("lines")
+            if lines_ahead and not opens:
+                report(EnglishError('"these lines:" needs its lines under it, each a quoted text, indented.', line,
+                                    colon, 1, teach="these_lines"))
+            elif not opens:
                 report(EnglishError(
                     "This sentence does not open a block, so it ends with a period, not a colon.",
                     line, colon, 1, teach="no_colon", fix=swap(line, colon, colon + 1, "."),

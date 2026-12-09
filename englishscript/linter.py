@@ -37,7 +37,7 @@ import importlib
 import re
 from dataclasses import asdict, dataclass
 
-from .compiler import BORROWED, KEYWORDS, ROLE_WORDS, Compiler, pluralize
+from .compiler import BORROWED, KEYWORDS, PREPOSITIONS, ROLE_WORDS, Compiler, pluralize
 from .lexer import (
     CATEGORIES, NO_COLON, NO_PERIOD, RULES, EnglishError, _strip_comment, chapter_of, mark, read_source, swap,
 )
@@ -373,13 +373,18 @@ class Collector:
             if low[2] == "has":
                 # The kind, its plural, and each property: "a hoard (money)", "an owner (dragon)".
                 names = [(low[1],), (pluralize(low[1]),)]
-                names += [run_of_words(k + 1) for k in range(3, len(words)) if low[k] in ("a", "an")]
+                names += [run_of_words(k + 1) for k in range(3, len(words)) if low[k] in ("a", "an", "some")]
+                return [name for name in names if name]
+            if low[2:4] == ["also", "has"]:
+                names = [run_of_words(k + 1) for k in range(4, len(words)) if low[k] in ("a", "an", "some")]
                 return [name for name in names if name]
             if low[2] in ("is", "can"):
                 at = 3 if low[2] == "is" else 4  # "A knight is <adjective>", "A knight can be <adjective>"
                 adjective = low[at] if len(low) > at else None
                 return [(adjective,)] if adjective and adjective != "be" else []
             return []
+        if first == "the" and ("give" in low or "gives" in low) and "for" in low:
+            return [run_of_words(1, ("give", "gives"))]
         if first == "the" and "of" in low:
             return [run_of_words(1, ("of",))]
         if first == "there" and "called" in low:
@@ -387,7 +392,7 @@ class Collector:
         if first == "to" and len(low) > 1:
             if low[1:4] == ["work", "out", "the"]:
                 return [run_of_words(4, ROLE_WORDS)]
-            return [(low[1],)]
+            return [run_of_words(1, PREPOSITIONS | {"a", "an"})]
         if first == "let":
             start = 2 if len(low) > 1 and low[1] == "the" else 1
             return [run_of_words(start, ("be", "always"))]

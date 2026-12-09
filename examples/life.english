@@ -31,7 +31,7 @@ To work out the company (number) of a cell:
   For each other in alive cells:
     Let the rows apart be the other's row - the cell's row.
     Let the columns apart be the other's column - the cell's column.
-    If the rows apart is at least -1 and the rows apart is at most 1 and the columns apart is at least -1 and the columns apart is at most 1:
+    If the rows apart is between -1 and 1 and the columns apart is between -1 and 1:
       If the other is not the cell:
         Add 1 to the count.
   The answer is the count.
@@ -51,7 +51,7 @@ To tick:
     Otherwise:
       Now the cell is not alive.
 
-To show:
+To show the board:
   Set the down to 0.
   Repeat the size times:
     Add 1 to the down.
@@ -62,7 +62,7 @@ To show:
       Otherwise:
         Set the line to "{the line}. ".
     Say the line.
-  Say ""
+  Say a blank line.
 
 # A glider in the top corner.
 Wake 1 by 2.
@@ -72,11 +72,11 @@ Wake 3 by 2.
 Wake 3 by 3.
 
 Say "At the start:"
-Show.
+Show the board.
 Repeat 4 times:
   Tick.
 Say "After four ticks, the same shape, one step down and one across:"
-Show.
+Show the board.
 
 For example, the number of alive cells is 5.
 For example, the number of alive cells whose row is 4 is 3.

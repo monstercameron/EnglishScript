@@ -47,7 +47,7 @@ async function playingSong() {
   const scope = { AudioContext, setInterval: (callback) => { scheduler = callback; return 1; }, clearInterval() {} };
   vm.runInNewContext(readFileSync("docs/red/audio.js", "utf8"), scope);
   const audio = scope.createRedAudio();
-  audio.update({ music: "route", tempo: 120, melody, bass });
+  audio.hear({ sound: "music", music: "route", tempo: 120, melody, bass });
   await audio.unlock();
   return { audio, context: AudioContext.instance, schedule: scheduler };
 }

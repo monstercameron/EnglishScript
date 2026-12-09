@@ -39,7 +39,7 @@ To take a line (text):
 # -------------------------------------------------------- as the page opens
 
 Fetch.
-Favour Everything for "all".
+Favour Everything.
 
 # ------------------------------------------------ what happens from here on
 #
@@ -66,13 +66,13 @@ Whenever Restorer becomes pressed:
   Set Notice's wording to "".
 
 Whenever Everything becomes pressed:
-  Favour Everything for "all".
+  Favour Everything.
 
 Whenever Waiting becomes pressed:
-  Favour Waiting for "open".
+  Favour Waiting.
 
 Whenever Finished becomes pressed:
-  Favour Finished for "done".
+  Favour Finished.
 
 Whenever Finisher becomes pressed:
   For each open card:

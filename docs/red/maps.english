@@ -71,24 +71,24 @@ To work out the tile mark (text) at a column (number) by a row (number):
   Let the low digit be letter (the position + 2) of the marks or else "".
   The answer is "{the high digit}{the low digit}".
 
-The tile meanings are meaning, in that order:
-  "gym:3a" has "counter".
-  "pokecenter:18" has "counter".
-  "pokecenter:19" has "counter".
-  "pokecenter:1e" has "counter".
-  "gate:17" has "counter".
-  "gate:32" has "counter".
-  "overworld:2c" has "ground".
-  "overworld:39" has "lawn".
-  "overworld:37" has "ledge".
-  "overworld:36" has "ledge edge".
-  "overworld:27" has "west ledge".
-  "overworld:0d" has "east ledge".
-  "overworld:1d" has "east ledge edge".
+The tile meanings give a meaning (text) for a mark (text) on a blockset (text):
+  "3a" on "gym" gives "counter".
+  "18" on "pokecenter" gives "counter".
+  "19" on "pokecenter" gives "counter".
+  "1e" on "pokecenter" gives "counter".
+  "17" on "gate" gives "counter".
+  "32" on "gate" gives "counter".
+  "2c" on "overworld" gives "ground".
+  "39" on "overworld" gives "lawn".
+  "37" on "overworld" gives "ledge".
+  "36" on "overworld" gives "ledge edge".
+  "27" on "overworld" gives "west ledge".
+  "0d" on "overworld" gives "east ledge".
+  "1d" on "overworld" gives "east ledge edge".
 
 To work out the tile meaning (text) at a column (number) by a row (number):
   Let the mark be the tile mark at the column by the row.
-  Let the tile be the tile meanings for "{the map blockset}:{the mark}".
+  Let the tile be the tile meanings for the mark on the map blockset.
   The answer is the tile's meaning or else "".
 
 To work out the counter (yes or no) at a column (number) by a row (number):
@@ -96,15 +96,15 @@ To work out the counter (yes or no) at a column (number) by a row (number):
     The answer is yes.
   The answer is no.
 
-The ledge hops are across and down, in that order:
-  "south ground to ledge" has 0 and 1.
-  "south lawn to ledge edge" has 0 and 1.
-  "south lawn to ledge" has 0 and 1.
-  "west ground to west ledge" has -1 and 0.
-  "west lawn to west ledge" has -1 and 0.
-  "east ground to east ledge" has 1 and 0.
-  "east ground to east ledge edge" has 1 and 0.
-  "east lawn to east ledge" has 1 and 0.
+The ledge hops give an across (number) and a down (number) for a facing (text) from an origin (text) to a destination (text):
+  "south" from "ground" to "ledge" gives 0 and 1.
+  "south" from "lawn" to "ledge edge" gives 0 and 1.
+  "south" from "lawn" to "ledge" gives 0 and 1.
+  "west" from "ground" to "west ledge" gives -1 and 0.
+  "west" from "lawn" to "west ledge" gives -1 and 0.
+  "east" from "ground" to "east ledge" gives 1 and 0.
+  "east" from "ground" to "east ledge edge" gives 1 and 0.
+  "east" from "lawn" to "east ledge" gives 1 and 0.
 
 To work out the map tiles (text):
   Choose the answer by Journey's place:
@@ -143,10 +143,69 @@ To work out the terrain (text) at a column (number) by a row (number):
     The answer is "door".
   The answer is "floor".
 
-To work out the position key (text) at a column (number) by a row (number):
-  If the column is not (the column rounded to the nearest 1) or the row is not (the row rounded to the nearest 1):
-    The answer is "".
-  The answer is "{Journey's place}:{the column},{the row}".
+The people give an occupant (text) for a place (text) at a column (number) by a row (number):
+  "Home" at 5 by 4 gives "Mom".
+  "Oak's Lab" at 4 by 3 gives "Rival".
+  "Oak's Lab" at 5 by 2 gives "Oak".
+  "Oak's Lab" at 1 by 9 gives "Girl".
+  "Pallet Town" at 3 by 8 gives "Girl".
+  "Viridian City" at 17 by 9 gives "Girl".
+  "Forest South Gate" at 8 by 4 gives "Girl".
+  "Forest South Gate" at 2 by 4 gives "Girl".
+  "Viridian School" at 3 by 5 gives "Girl".
+  "Viridian House" at 1 by 4 gives "Girl".
+  "Oak's Lab" at 2 by 10 gives "Scientist".
+  "Oak's Lab" at 8 by 10 gives "Scientist".
+  "Oak's Lab" at 6 by 3 gives "Charmander".
+  "Oak's Lab" at 7 by 3 gives "Squirtle".
+  "Oak's Lab" at 8 by 3 gives "Bulbasaur".
+  "Viridian Mart" at 0 by 5 gives "Clerk".
+  "Pewter Mart" at 0 by 5 gives "Clerk".
+  "Viridian Center" at 3 by 1 gives "Nurse".
+  "Pewter Center" at 3 by 1 gives "Nurse".
+  "Viridian Forest" at 30 by 33 gives "Bug Catcher 1".
+  "Viridian Forest" at 30 by 19 gives "Bug Catcher 2".
+  "Viridian Forest" at 2 by 18 gives "Bug Catcher 3".
+  "Pewter Gym" at 4 by 1 gives "Brock".
+  "Pewter Gym" at 3 by 6 gives "Gym Trainer".
+  "Pewter Gym" at 7 by 10 gives "Gym Guide".
+  "Pallet Town" at 11 by 14 gives "Fisher".
+  "Viridian City" at 6 by 23 gives "Fisher".
+  "Route 1" at 5 by 24 gives "Youngster".
+  "Route 1" at 15 by 13 gives "Youngster".
+  "Viridian City" at 13 by 20 gives "Youngster".
+  "Viridian City" at 30 by 25 gives "Youngster".
+  "Viridian Mart" at 5 by 5 gives "Youngster".
+  "Viridian Forest" at 16 by 43 gives "Youngster".
+  "Viridian Forest" at 27 by 40 gives "Youngster".
+  "Pewter City" at 35 by 16 gives "Youngster".
+  "Pewter Mart" at 3 by 3 gives "Youngster".
+  "Pewter House" at 4 by 5 gives "Youngster".
+  "Viridian City" at 30 by 8 gives "Man".
+  "Viridian House" at 5 by 3 gives "Man".
+  "Pewter House" at 2 by 3 gives "Man".
+  "Nidoran House" at 1 by 2 gives "Man".
+  "Viridian City" at 18 by 9 gives "Old Man".
+  "Viridian City" at 17 by 5 gives "Old Man".
+  "Viridian Mart" at 3 by 3 gives "Customer".
+  "Viridian Center" at 10 by 5 gives "Gentleman".
+  "Pewter Center" at 11 by 7 gives "Gentleman".
+  "Viridian Center" at 4 by 3 gives "Visitor".
+  "Forest North Gate" at 3 by 2 gives "Visitor".
+  "Pewter City" at 8 by 15 gives "Visitor".
+  "Pewter City" at 17 by 25 gives "Visitor".
+  "Pewter City" at 27 by 17 gives "Visitor".
+  "Pewter City" at 26 by 25 gives "Visitor".
+  "Pewter Mart" at 5 by 5 gives "Visitor".
+  "Viridian Center" at 11 by 2 gives "Receptionist".
+  "Pewter Center" at 11 by 2 gives "Receptionist".
+  "Forest North Gate" at 2 by 5 gives "Gramps".
+  "Route 22 Gate" at 6 by 2 gives "Guard".
+  "Pewter Center" at 1 by 3 gives "Jigglypuff".
+  "Viridian School" at 4 by 1 gives "Teacher".
+  "Viridian House" at 5 by 5 gives "Speary".
+  "Nidoran House" at 4 by 5 gives "Nidoran".
+  "Nidoran House" at 3 by 5 gives "Boy".
 
 To work out the person (text) at a column (number) by a row (number):
   If Journey's place is "Route 22" and the column is 25 and the row is 5 and Journey's badge is 0 and Journey's route rival beaten is 0:
@@ -155,76 +214,47 @@ To work out the person (text) at a column (number) by a row (number):
     The answer is "Daisy".
   If Journey's place is "Blue's House" and the column is 6 and the row is 4 and Journey's daisy walking is 1:
     The answer is "Daisy".
-  Choose the answer by the position key at the column by the row:
-    For "Home:5,4", use "Mom".
-    For "Oak's Lab:4,3", use "Rival".
-    For "Oak's Lab:5,2", use "Oak".
-    For "Oak's Lab:1,9", "Pallet Town:3,8", "Viridian City:17,9", "Forest South Gate:8,4", "Forest South Gate:2,4", "Viridian School:3,5" or "Viridian House:1,4", use "Girl".
-    For "Oak's Lab:2,10" or "Oak's Lab:8,10", use "Scientist".
-    For "Oak's Lab:6,3", use "Charmander".
-    For "Oak's Lab:7,3", use "Squirtle".
-    For "Oak's Lab:8,3", use "Bulbasaur".
-    For "Viridian Mart:0,5" or "Pewter Mart:0,5", use "Clerk".
-    For "Viridian Center:3,1" or "Pewter Center:3,1", use "Nurse".
-    For "Viridian Forest:30,33", use "Bug Catcher 1".
-    For "Viridian Forest:30,19", use "Bug Catcher 2".
-    For "Viridian Forest:2,18", use "Bug Catcher 3".
-    For "Pewter Gym:4,1", use "Brock".
-    For "Pewter Gym:3,6", use "Gym Trainer".
-    For "Pewter Gym:7,10", use "Gym Guide".
-    For "Pallet Town:11,14" or "Viridian City:6,23", use "Fisher".
-    For "Route 1:5,24", "Route 1:15,13", "Viridian City:13,20", "Viridian City:30,25", "Viridian Mart:5,5", "Viridian Forest:16,43", "Viridian Forest:27,40", "Pewter City:35,16", "Pewter Mart:3,3" or "Pewter House:4,5", use "Youngster".
-    For "Viridian City:30,8", "Viridian House:5,3", "Pewter House:2,3" or "Nidoran House:1,2", use "Man".
-    For "Viridian City:18,9" or "Viridian City:17,5", use "Old Man".
-    For "Viridian Mart:3,3", use "Customer".
-    For "Viridian Center:10,5" or "Pewter Center:11,7", use "Gentleman".
-    For "Viridian Center:4,3", "Forest North Gate:3,2", "Pewter City:8,15", "Pewter City:17,25", "Pewter City:27,17", "Pewter City:26,25" or "Pewter Mart:5,5", use "Visitor".
-    For "Viridian Center:11,2" or "Pewter Center:11,2", use "Receptionist".
-    For "Forest North Gate:2,5", use "Gramps".
-    For "Route 22 Gate:6,2", use "Guard".
-    For "Pewter Center:1,3", use "Jigglypuff".
-    For "Viridian School:4,1", use "Teacher".
-    For "Viridian House:5,5", use "Speary".
-    For "Nidoran House:4,5", use "Nidoran".
-    For "Nidoran House:3,5", use "Boy".
-    Otherwise, use "".
+  Let the spot be the people for Journey's place at the column by the row.
+  The answer is the spot's occupant or else "".
+
+The sights give a sight (text) for a place (text) at a column (number) by a row (number):
+  "Home" at 3 by 1 gives "TEXT_REDSHOUSE1F_TV".
+  "Pallet Town" at 13 by 13 gives "TEXT_PALLETTOWN_OAKSLAB_SIGN".
+  "Pallet Town" at 7 by 9 gives "TEXT_PALLETTOWN_SIGN".
+  "Pallet Town" at 3 by 5 gives "TEXT_PALLETTOWN_PLAYERSHOUSE_SIGN".
+  "Pallet Town" at 11 by 5 gives "TEXT_PALLETTOWN_RIVALSHOUSE_SIGN".
+  "Route 1" at 9 by 27 gives "TEXT_ROUTE1_SIGN".
+  "Viridian City" at 17 by 17 gives "TEXT_VIRIDIANCITY_SIGN".
+  "Viridian City" at 19 by 1 gives "TEXT_VIRIDIANCITY_TRAINER_TIPS1".
+  "Viridian City" at 21 by 29 gives "TEXT_VIRIDIANCITY_TRAINER_TIPS2".
+  "Viridian City" at 30 by 19 gives "TEXT_VIRIDIANCITY_MART_SIGN".
+  "Viridian City" at 24 by 25 gives "TEXT_VIRIDIANCITY_POKECENTER_SIGN".
+  "Viridian City" at 27 by 7 gives "TEXT_VIRIDIANCITY_GYM_SIGN".
+  "Route 2" at 5 by 65 gives "TEXT_ROUTE2_SIGN".
+  "Route 2" at 11 by 11 gives "TEXT_ROUTE2_DIGLETTS_CAVE_SIGN".
+  "Route 2" at 13 by 54 gives "Moon Stone".
+  "Route 2" at 13 by 45 gives "HP Up".
+  "Viridian Forest" at 24 by 40 gives "TEXT_VIRIDIANFOREST_TRAINER_TIPS1".
+  "Viridian Forest" at 16 by 32 gives "TEXT_VIRIDIANFOREST_USE_ANTIDOTE_SIGN".
+  "Viridian Forest" at 26 by 17 gives "TEXT_VIRIDIANFOREST_TRAINER_TIPS2".
+  "Viridian Forest" at 4 by 24 gives "TEXT_VIRIDIANFOREST_TRAINER_TIPS3".
+  "Viridian Forest" at 18 by 45 gives "TEXT_VIRIDIANFOREST_TRAINER_TIPS4".
+  "Viridian Forest" at 2 by 1 gives "TEXT_VIRIDIANFOREST_LEAVING_SIGN".
+  "Viridian Forest" at 25 by 11 gives "Antidote".
+  "Viridian Forest" at 12 by 29 gives "Potion".
+  "Viridian Forest" at 1 by 31 gives "Poke Ball".
+  "Pewter City" at 19 by 29 gives "TEXT_PEWTERCITY_TRAINER_TIPS".
+  "Pewter City" at 33 by 19 gives "TEXT_PEWTERCITY_POLICE_NOTICE_SIGN".
+  "Pewter City" at 24 by 17 gives "TEXT_PEWTERCITY_MART_SIGN".
+  "Pewter City" at 14 by 25 gives "TEXT_PEWTERCITY_POKECENTER_SIGN".
+  "Pewter City" at 15 by 9 gives "TEXT_PEWTERCITY_MUSEUM_SIGN".
+  "Pewter City" at 11 by 17 gives "TEXT_PEWTERCITY_GYM_SIGN".
+  "Pewter City" at 25 by 23 gives "TEXT_PEWTERCITY_SIGN".
+  "Route 22" at 7 by 11 gives "TEXT_ROUTE22_POKEMON_LEAGUE_SIGN".
 
 To work out the feature (text) at a column (number) by a row (number):
-  Choose the answer by the position key at the column by the row:
-    For "Home:3,1", use "TEXT_REDSHOUSE1F_TV".
-    For "Pallet Town:13,13", use "TEXT_PALLETTOWN_OAKSLAB_SIGN".
-    For "Pallet Town:7,9", use "TEXT_PALLETTOWN_SIGN".
-    For "Pallet Town:3,5", use "TEXT_PALLETTOWN_PLAYERSHOUSE_SIGN".
-    For "Pallet Town:11,5", use "TEXT_PALLETTOWN_RIVALSHOUSE_SIGN".
-    For "Route 1:9,27", use "TEXT_ROUTE1_SIGN".
-    For "Viridian City:17,17", use "TEXT_VIRIDIANCITY_SIGN".
-    For "Viridian City:19,1", use "TEXT_VIRIDIANCITY_TRAINER_TIPS1".
-    For "Viridian City:21,29", use "TEXT_VIRIDIANCITY_TRAINER_TIPS2".
-    For "Viridian City:30,19", use "TEXT_VIRIDIANCITY_MART_SIGN".
-    For "Viridian City:24,25", use "TEXT_VIRIDIANCITY_POKECENTER_SIGN".
-    For "Viridian City:27,7", use "TEXT_VIRIDIANCITY_GYM_SIGN".
-    For "Route 2:5,65", use "TEXT_ROUTE2_SIGN".
-    For "Route 2:11,11", use "TEXT_ROUTE2_DIGLETTS_CAVE_SIGN".
-    For "Route 2:13,54", use "Moon Stone".
-    For "Route 2:13,45", use "HP Up".
-    For "Viridian Forest:24,40", use "TEXT_VIRIDIANFOREST_TRAINER_TIPS1".
-    For "Viridian Forest:16,32", use "TEXT_VIRIDIANFOREST_USE_ANTIDOTE_SIGN".
-    For "Viridian Forest:26,17", use "TEXT_VIRIDIANFOREST_TRAINER_TIPS2".
-    For "Viridian Forest:4,24", use "TEXT_VIRIDIANFOREST_TRAINER_TIPS3".
-    For "Viridian Forest:18,45", use "TEXT_VIRIDIANFOREST_TRAINER_TIPS4".
-    For "Viridian Forest:2,1", use "TEXT_VIRIDIANFOREST_LEAVING_SIGN".
-    For "Viridian Forest:25,11", use "Antidote".
-    For "Viridian Forest:12,29", use "Potion".
-    For "Viridian Forest:1,31", use "Poke Ball".
-    For "Pewter City:19,29", use "TEXT_PEWTERCITY_TRAINER_TIPS".
-    For "Pewter City:33,19", use "TEXT_PEWTERCITY_POLICE_NOTICE_SIGN".
-    For "Pewter City:24,17", use "TEXT_PEWTERCITY_MART_SIGN".
-    For "Pewter City:14,25", use "TEXT_PEWTERCITY_POKECENTER_SIGN".
-    For "Pewter City:15,9", use "TEXT_PEWTERCITY_MUSEUM_SIGN".
-    For "Pewter City:11,17", use "TEXT_PEWTERCITY_GYM_SIGN".
-    For "Pewter City:25,23", use "TEXT_PEWTERCITY_SIGN".
-    For "Route 22:7,11", use "TEXT_ROUTE22_POKEMON_LEAGUE_SIGN".
-    Otherwise, use "".
+  Let the spot be the sights for Journey's place at the column by the row.
+  The answer is the spot's sight or else "".
 
 To work out the forward column (number) by a distance (number):
   If Journey's facing is "west":
@@ -272,85 +302,84 @@ To work out the person ahead (text):
     The answer is the person at (the forward column by 2) by (the forward row by 2).
   The answer is "".
 
-The doorways are arrival place, arrival column and arrival row, in that order:
-  "Pallet Town:5,5" has "Home", 2 and 6.
-  "Home:2,7" has "Pallet Town", 5 and 6.
-  "Home:3,7" has "Pallet Town", 5 and 6.
-  "Home:7,1" has "Bedroom", 7 and 2.
-  "Bedroom:7,1" has "Home", 7 and 2.
-  "Pallet Town:12,11" has "Oak's Lab", 4 and 10.
-  "Oak's Lab:4,11" has "Pallet Town", 12 and 12.
-  "Oak's Lab:5,11" has "Pallet Town", 12 and 12.
-  "Viridian City:29,19" has "Viridian Mart", 3 and 6.
-  "Viridian Mart:3,7" has "Viridian City", 29 and 20.
-  "Viridian Mart:4,7" has "Viridian City", 29 and 20.
-  "Route 2:3,43" has "Forest South Gate", 4 and 6.
-  "Forest South Gate:4,7" has "Route 2", 3 and 44.
-  "Forest South Gate:5,7" has "Route 2", 3 and 44.
-  "Forest South Gate:4,0" has "Viridian Forest", 16 and 46.
-  "Forest South Gate:5,0" has "Viridian Forest", 17 and 46.
-  "Viridian Forest:15,47" has "Forest South Gate", 4 and 1.
-  "Viridian Forest:16,47" has "Forest South Gate", 4 and 1.
-  "Viridian Forest:17,47" has "Forest South Gate", 5 and 1.
-  "Viridian Forest:18,47" has "Forest South Gate", 5 and 1.
-  "Viridian Forest:1,0" has "Forest North Gate", 4 and 6.
-  "Viridian Forest:2,0" has "Forest North Gate", 5 and 6.
-  "Forest North Gate:4,7" has "Viridian Forest", 1 and 1.
-  "Forest North Gate:5,7" has "Viridian Forest", 1 and 1.
-  "Forest North Gate:4,0" has "Route 2", 3 and 10.
-  "Forest North Gate:5,0" has "Route 2", 3 and 10.
-  "Route 2:3,11" has "Forest North Gate", 4 and 1.
-  "Pewter City:16,17" has "Pewter Gym", 4 and 12.
-  "Pewter Gym:4,13" has "Pewter City", 16 and 18.
-  "Pewter Gym:5,13" has "Pewter City", 16 and 18.
-  "Viridian City:23,25" has "Viridian Center", 3 and 6.
-  "Viridian Center:3,7" has "Viridian City", 23 and 26.
-  "Viridian Center:4,7" has "Viridian City", 23 and 26.
-  "Pallet Town:13,5" has "Blue's House", 2 and 6.
-  "Blue's House:2,7" has "Pallet Town", 13 and 6.
-  "Blue's House:3,7" has "Pallet Town", 13 and 6.
-  "Viridian City:21,15" has "Viridian School", 2 and 6.
-  "Viridian School:2,7" has "Viridian City", 21 and 16.
-  "Viridian School:3,7" has "Viridian City", 21 and 16.
-  "Viridian City:21,9" has "Viridian House", 2 and 6.
-  "Viridian House:2,7" has "Viridian City", 21 and 10.
-  "Viridian House:3,7" has "Viridian City", 21 and 10.
-  "Pewter City:7,29" has "Pewter House", 2 and 6.
-  "Pewter House:2,7" has "Pewter City", 7 and 30.
-  "Pewter House:3,7" has "Pewter City", 7 and 30.
-  "Pewter City:29,13" has "Nidoran House", 2 and 6.
-  "Nidoran House:2,7" has "Pewter City", 29 and 14.
-  "Nidoran House:3,7" has "Pewter City", 29 and 14.
-  "Pewter City:13,25" has "Pewter Center", 3 and 6.
-  "Pewter Center:3,7" has "Pewter City", 13 and 26.
-  "Pewter Center:4,7" has "Pewter City", 13 and 26.
-  "Pewter City:23,17" has "Pewter Mart", 3 and 6.
-  "Pewter Mart:3,7" has "Pewter City", 23 and 18.
-  "Pewter Mart:4,7" has "Pewter City", 23 and 18.
-  "Route 22:8,5" has "Route 22 Gate", 4 and 6.
-  "Route 22 Gate:4,7" has "Route 22", 8 and 6.
-  "Route 22 Gate:5,7" has "Route 22", 8 and 6.
+The doorways give an arrival place (text), an arrival column (number) and an arrival row (number) for a place (text) at a column (number) by a row (number):
+  "Pallet Town" at 5 by 5 gives "Home", 2 and 6.
+  "Home" at 2 by 7 gives "Pallet Town", 5 and 6.
+  "Home" at 3 by 7 gives "Pallet Town", 5 and 6.
+  "Home" at 7 by 1 gives "Bedroom", 7 and 2.
+  "Bedroom" at 7 by 1 gives "Home", 7 and 2.
+  "Pallet Town" at 12 by 11 gives "Oak's Lab", 4 and 10.
+  "Oak's Lab" at 4 by 11 gives "Pallet Town", 12 and 12.
+  "Oak's Lab" at 5 by 11 gives "Pallet Town", 12 and 12.
+  "Viridian City" at 29 by 19 gives "Viridian Mart", 3 and 6.
+  "Viridian Mart" at 3 by 7 gives "Viridian City", 29 and 20.
+  "Viridian Mart" at 4 by 7 gives "Viridian City", 29 and 20.
+  "Route 2" at 3 by 43 gives "Forest South Gate", 4 and 6.
+  "Forest South Gate" at 4 by 7 gives "Route 2", 3 and 44.
+  "Forest South Gate" at 5 by 7 gives "Route 2", 3 and 44.
+  "Forest South Gate" at 4 by 0 gives "Viridian Forest", 16 and 46.
+  "Forest South Gate" at 5 by 0 gives "Viridian Forest", 17 and 46.
+  "Viridian Forest" at 15 by 47 gives "Forest South Gate", 4 and 1.
+  "Viridian Forest" at 16 by 47 gives "Forest South Gate", 4 and 1.
+  "Viridian Forest" at 17 by 47 gives "Forest South Gate", 5 and 1.
+  "Viridian Forest" at 18 by 47 gives "Forest South Gate", 5 and 1.
+  "Viridian Forest" at 1 by 0 gives "Forest North Gate", 4 and 6.
+  "Viridian Forest" at 2 by 0 gives "Forest North Gate", 5 and 6.
+  "Forest North Gate" at 4 by 7 gives "Viridian Forest", 1 and 1.
+  "Forest North Gate" at 5 by 7 gives "Viridian Forest", 1 and 1.
+  "Forest North Gate" at 4 by 0 gives "Route 2", 3 and 10.
+  "Forest North Gate" at 5 by 0 gives "Route 2", 3 and 10.
+  "Route 2" at 3 by 11 gives "Forest North Gate", 4 and 1.
+  "Pewter City" at 16 by 17 gives "Pewter Gym", 4 and 12.
+  "Pewter Gym" at 4 by 13 gives "Pewter City", 16 and 18.
+  "Pewter Gym" at 5 by 13 gives "Pewter City", 16 and 18.
+  "Viridian City" at 23 by 25 gives "Viridian Center", 3 and 6.
+  "Viridian Center" at 3 by 7 gives "Viridian City", 23 and 26.
+  "Viridian Center" at 4 by 7 gives "Viridian City", 23 and 26.
+  "Pallet Town" at 13 by 5 gives "Blue's House", 2 and 6.
+  "Blue's House" at 2 by 7 gives "Pallet Town", 13 and 6.
+  "Blue's House" at 3 by 7 gives "Pallet Town", 13 and 6.
+  "Viridian City" at 21 by 15 gives "Viridian School", 2 and 6.
+  "Viridian School" at 2 by 7 gives "Viridian City", 21 and 16.
+  "Viridian School" at 3 by 7 gives "Viridian City", 21 and 16.
+  "Viridian City" at 21 by 9 gives "Viridian House", 2 and 6.
+  "Viridian House" at 2 by 7 gives "Viridian City", 21 and 10.
+  "Viridian House" at 3 by 7 gives "Viridian City", 21 and 10.
+  "Pewter City" at 7 by 29 gives "Pewter House", 2 and 6.
+  "Pewter House" at 2 by 7 gives "Pewter City", 7 and 30.
+  "Pewter House" at 3 by 7 gives "Pewter City", 7 and 30.
+  "Pewter City" at 29 by 13 gives "Nidoran House", 2 and 6.
+  "Nidoran House" at 2 by 7 gives "Pewter City", 29 and 14.
+  "Nidoran House" at 3 by 7 gives "Pewter City", 29 and 14.
+  "Pewter City" at 13 by 25 gives "Pewter Center", 3 and 6.
+  "Pewter Center" at 3 by 7 gives "Pewter City", 13 and 26.
+  "Pewter Center" at 4 by 7 gives "Pewter City", 13 and 26.
+  "Pewter City" at 23 by 17 gives "Pewter Mart", 3 and 6.
+  "Pewter Mart" at 3 by 7 gives "Pewter City", 23 and 18.
+  "Pewter Mart" at 4 by 7 gives "Pewter City", 23 and 18.
+  "Route 22" at 8 by 5 gives "Route 22 Gate", 4 and 6.
+  "Route 22 Gate" at 4 by 7 gives "Route 22", 8 and 6.
+  "Route 22 Gate" at 5 by 7 gives "Route 22", 8 and 6.
 
 To cross:
-  Let the key be the position key at Journey's column by Journey's row.
-  Let the doorway be the doorways for the key.
+  Let the doorway be the doorways for Journey's place at Journey's column by Journey's row.
   If the doorway is nothing:
     Stop.
   Set Journey's place to the doorway's arrival place.
   Set Journey's column to the doorway's arrival column.
   Set Journey's row to the doorway's arrival row.
 
-The borders are neighbour and shift, in that order:
-  "Pallet Town:north" has "Route 1" and 0.
-  "Route 1:south" has "Pallet Town" and 0.
-  "Route 1:north" has "Viridian City" and 10.
-  "Viridian City:south" has "Route 1" and -10.
-  "Viridian City:north" has "Route 2" and -10.
-  "Route 2:south" has "Viridian City" and 10.
-  "Route 2:north" has "Pewter City" and 10.
-  "Pewter City:south" has "Route 2" and -10.
-  "Viridian City:west" has "Route 22" and -8.
-  "Route 22:east" has "Viridian City" and 8.
+The borders give a neighbour (text) and a shift (number) for a place (text) toward a direction (text):
+  "Pallet Town" toward "north" gives "Route 1" and 0.
+  "Route 1" toward "south" gives "Pallet Town" and 0.
+  "Route 1" toward "north" gives "Viridian City" and 10.
+  "Viridian City" toward "south" gives "Route 1" and -10.
+  "Viridian City" toward "north" gives "Route 2" and -10.
+  "Route 2" toward "south" gives "Viridian City" and 10.
+  "Route 2" toward "north" gives "Pewter City" and 10.
+  "Pewter City" toward "south" gives "Route 2" and -10.
+  "Viridian City" toward "west" gives "Route 22" and -8.
+  "Route 22" toward "east" gives "Viridian City" and 8.
 
 To work out the side crossed (text) at a column (number) by a row (number):
   If the row is less than 0:
@@ -365,7 +394,7 @@ To work out the side crossed (text) at a column (number) by a row (number):
 
 To depart at a column (number) by a row (number):
   Let the side be the side crossed at the column by the row.
-  Let the border be the borders for "{Journey's place}:{the side}".
+  Let the border be the borders for Journey's place toward the side.
   If the border is nothing:
     Stop.
   Let the old place be Journey's place.
@@ -394,27 +423,28 @@ To depart at a column (number) by a row (number):
 To travel a direction (text):
   Let the column be Journey's column.
   Let the row be Journey's row.
-  If the direction is "north" or the direction is "up":
-    Set Journey's facing to "north".
-    Subtract 1 from the row.
-  Otherwise if the direction is "south" or the direction is "down":
-    Set Journey's facing to "south".
-    Add 1 to the row.
-  Otherwise if the direction is "west" or the direction is "left":
-    Set Journey's facing to "west".
-    Subtract 1 from the column.
-  Otherwise if the direction is "east" or the direction is "right":
-    Set Journey's facing to "east".
-    Add 1 to the column.
-  Otherwise:
-    Stop.
+  Depending on the direction:
+    For "north" or "up":
+      Set Journey's facing to "north".
+      Subtract 1 from the row.
+    For "south" or "down":
+      Set Journey's facing to "south".
+      Add 1 to the row.
+    For "west" or "left":
+      Set Journey's facing to "west".
+      Subtract 1 from the column.
+    For "east" or "right":
+      Set Journey's facing to "east".
+      Add 1 to the column.
+    Otherwise:
+      Stop.
   If the side crossed at the column by the row is not "":
     Depart at the column by the row.
     Stop.
   If Journey's place is one of "Route 1" or "Route 22":
     Let the origin be the tile meaning at Journey's column by Journey's row.
     Let the destination be the tile meaning at the column by the row.
-    Let the hop be the ledge hops for "{Journey's facing} {the origin} to {the destination}".
+    Let the hop be the ledge hops for Journey's facing from the origin to the destination.
     If the hop is not nothing:
       Add the hop's across to the column.
       Add the hop's down to the row.

@@ -1,3 +1,4 @@
+import base64
 import importlib.util
 import json
 import sys
@@ -7,7 +8,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 from englishscript import compile_file
-from englishscript.libraries import page
 
 
 RED = Path(__file__).resolve().parents[1] / "docs" / "red"
@@ -24,17 +24,20 @@ class RedReplay(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.frames = []
         self.states = []
-        js = types.SimpleNamespace(redFrame=lambda width, height, pixels: self.frames.append(bytes(pixels)),
-                                   redState=lambda state: self.states.append(json.loads(state)))
+        js = types.SimpleNamespace(redPage=self.receive, redState=lambda state: self.states.append(json.loads(state)),
+                                   redSound=lambda commands: None)
         spec = importlib.util.spec_from_file_location("red_bridge", RED / "bridge.py")
         self.bridge = importlib.util.module_from_spec(spec)
         with patch.dict(sys.modules, {"js": js}):
             spec.loader.exec_module(self.bridge)
         self.program = compile_file(RED / "main.english")
 
+    def receive(self, patches):
+        self.frames += [base64.b64decode(patch[4]) for patch in json.loads(patches) if patch[0] == "frame"]
+
     async def start_world(self):
         await self.program.run_async(out=lambda text: None, on_world=self.bridge.remember)
-        page.sync(self.bridge.world)
+        self.bridge.show()
         self.frames.clear()
         self.states.clear()
 

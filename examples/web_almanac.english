@@ -33,7 +33,7 @@ Repeat 8 times:
 
 # Set the table out afresh for a year: take away every row but the first, and
 # write one for each feast.
-To show a year (number):
+To show the feasts for a year (number):
   For each row:
     If the row is not leading:
       For each cell whose row is the row:
@@ -52,10 +52,10 @@ To show a year (number):
 # As the page opens, the year is 2027.
 For each option whose wording is the roman of 2027:
   Now the option is picked.
-Show 2027.
+Show the feasts for 2027.
 
 Whenever an option becomes picked:
-  Show the reading of the option's wording.
+  Show the feasts for the reading of the option's wording.
 
 For example, the number of rows is 8.
 For example, the number of cells is 24.

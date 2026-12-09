@@ -1,9 +1,9 @@
-This chapter shares only landscape.
+This chapter shares only draw the landscape.
 
 Use the page library.
 Use the foundation, maps, scenery and pack chapters.
 
-To tree at a left (number) by a top (number):
+To draw the tree at a left (number) by a top (number):
   Fill Screen from the left by the top with 16 over 16 as 0.
   Fill Screen from (the left + 6) by (the top + 10) with 4 over 5 as 3.
   Fill Screen from (the left + 7) by (the top + 10) with 2 over 4 as 1.
@@ -18,7 +18,7 @@ To tree at a left (number) by a top (number):
   Fill Screen from (the left + 8) by (the top + 3) with 2 over 2 as 0.
   Fill Screen from (the left + 5) by (the top + 6) with 4 over 1 as 2.
 
-To meadow at a left (number) by a top (number):
+To draw the meadow at a left (number) by a top (number):
   Fill Screen from the left by the top with 16 over 16 as 0.
   Trace Screen from (the left + 2) by (the top + 2) to (the left + 4) at (the top + 5) with 3.
   Trace Screen from (the left + 6) by (the top + 2) to (the left + 4) at (the top + 5) with 3.
@@ -29,32 +29,32 @@ To meadow at a left (number) by a top (number):
   Trace Screen from (the left + 10) by (the top + 10) to (the left + 8) at (the top + 13) with 3.
   Trace Screen from (the left + 14) by (the top + 10) to (the left + 8) at (the top + 13) with 2.
 
-To paving at a left (number) by a top (number):
+To draw the paving at a left (number) by a top (number):
   Fill Screen from the left by the top with 16 over 16 as 0.
   Paint Screen at (the left + 2) by (the top + 3) with 1.
   Paint Screen at (the left + 10) by (the top + 8) with 1.
   Paint Screen at (the left + 5) by (the top + 13) with 1.
 
-To tiles at a left (number) by a top (number):
+To draw the tiles at a left (number) by a top (number):
   Fill Screen from the left by the top with 16 over 16 as 0.
   Fill Screen from the left by the top with 16 over 1 as 1.
   Fill Screen from the left by the top with 1 over 16 as 1.
   Fill Screen from (the left + 8) by the top with 1 over 16 as 1.
   Fill Screen from the left by (the top + 8) with 16 over 1 as 1.
 
-To water at a left (number) by a top (number):
+To draw the water at a left (number) by a top (number):
   Fill Screen from the left by the top with 16 over 16 as 1.
   Fill Screen from (the left + 2) by (the top + 3) with 5 over 1 as 0.
   Fill Screen from (the left + 8) by (the top + 6) with 5 over 1 as 0.
   Fill Screen from (the left + 1) by (the top + 11) with 5 over 1 as 0.
 
-To threshold at a left (number) by a top (number):
+To draw the threshold at a left (number) by a top (number):
   Fill Screen from the left by the top with 16 over 16 as 0.
   Fill Screen from (the left + 2) by (the top + 1) with 12 over 14 as 3.
   Fill Screen from (the left + 4) by (the top + 3) with 8 over 10 as 1.
   Paint Screen at (the left + 9) by (the top + 8) with 0.
 
-To masonry at a left (number) by a top (number):
+To draw the masonry at a left (number) by a top (number):
   Fill Screen from the left by the top with 16 over 16 as 2.
   Fill Screen from the left by the top with 16 over 2 as 3.
   Fill Screen from the left by (the top + 8) with 16 over 1 as 3.
@@ -62,7 +62,7 @@ To masonry at a left (number) by a top (number):
   Fill Screen from (the left + 3) by (the top + 8) with 1 over 8 as 3.
   Fill Screen from (the left + 11) by (the top + 8) with 1 over 8 as 3.
 
-To crosshatch at a left (number) by a top (number):
+To draw the crosshatch at a left (number) by a top (number):
   Fill Screen from the left by the top with 16 over 16 as 0.
   Let the block top be the top.
   Repeat 2 times:
@@ -80,19 +80,19 @@ To crosshatch at a left (number) by a top (number):
       Add 8 to the block left.
     Add 8 to the block top.
 
-To panel at a left (number) by a top (number):
+To draw the wall panel at a left (number) by a top (number):
   Fill Screen from the left by the top with 16 over 16 as 2.
   Fill Screen from the left by (the top + 4) with 16 over 3 as 3.
   Fill Screen from the left by (the top + 11) with 16 over 2 as 3.
 
-To cabinet at a left (number) by a top (number) with a shade (number):
+To draw the cabinet at a left (number) by a top (number) with a shade (number):
   Fill Screen from the left by the top with 16 over 16 as 3.
   Fill Screen from (the left + 2) by (the top + 2) with 12 over 10 as the shade.
   Fill Screen from (the left + 3) by (the top + 3) with 10 over 1 as 0.
   Fill Screen from (the left + 3) by (the top + 14) with 10 over 1 as 2.
 
-To television at a left (number) by a top (number):
-  Crosshatch at the left by the top.
+To draw the television at a left (number) by a top (number):
+  Draw the crosshatch at the left by the top.
   Fill Screen from (the left + 1) by (the top + 1) with 14 over 14 as 3.
   Fill Screen from (the left + 2) by (the top + 0) with 12 over 1 as 3.
   Fill Screen from (the left + 2) by (the top + 1) with 12 over 1 as 1.
@@ -105,7 +105,7 @@ To television at a left (number) by a top (number):
   Fill Screen from (the left + 4) by (the top + 8) with 2 over 1 as 0.
   Fill Screen from (the left + 1) by (the top + 15) with 14 over 1 as 3.
 
-To bed at a left (number) by a top (number):
+To draw the bed at a left (number) by a top (number):
   Fill Screen from (the left + 0) by (the top + 0) with 16 over 16 as 3.
   Fill Screen from (the left + 1) by (the top + 1) with 14 over 2 as 1.
   Fill Screen from (the left + 1) by (the top + 4) with 14 over 2 as 2.
@@ -114,8 +114,8 @@ To bed at a left (number) by a top (number):
   Fill Screen from (the left + 1) by (the top + 8) with 14 over 8 as 1.
   Fill Screen from (the left + 2) by (the top + 8) with 12 over 8 as 0.
 
-To plant at a left (number) by a top (number):
-  Crosshatch at the left by the top.
+To draw the plant at a left (number) by a top (number):
+  Draw the crosshatch at the left by the top.
   Let the foliage be a list of 0, 3, 2, 0, 6, 2, 8, 4, 13, 0, 15, 2, 15, 5, 12, 6, 15, 8, 13, 9, 15, 12, 14, 15, 10, 12, 9, 15, 7, 15, 6, 12, 4, 14, 4, 12, 2, 15, 0, 13, 1, 10, 0, 8, 3, 6.
   Shade Screen at the left by the top with the foliage as 3.
   Let the upper frond be a list of 2, 1, 5, 3, 7, 4, 7, 6, 5, 5, 3, 5, 1, 3.
@@ -131,8 +131,8 @@ To plant at a left (number) by a top (number):
   Let the right leaf be a list of 9, 8, 12, 9, 14, 13, 12, 12, 10, 10, 10, 13, 9, 11.
   Shade Screen at the left by the top with the right leaf as 2.
 
-To console at a left (number) by a top (number):
-  Crosshatch at the left by the top.
+To draw the console at a left (number) by a top (number):
+  Draw the crosshatch at the left by the top.
   Fill Screen from (the left + 1) by (the top + 2) with 9 over 7 as 3.
   Fill Screen from (the left + 2) by (the top + 1) with 7 over 9 as 3.
   Fill Screen from (the left + 2) by (the top + 2) with 7 over 6 as 2.
@@ -148,15 +148,15 @@ To console at a left (number) by a top (number):
   Shade Screen at the left by the top with the controller face as 0.
   Paint Screen at (the left + 12) by (the top + 11) with 2.
 
-To mattress at a left (number) by a top (number):
+To draw the mattress at a left (number) by a top (number):
   Fill Screen from (the left + 0) by (the top + 0) with 16 over 16 as 3.
   Fill Screen from (the left + 1) by (the top + 0) with 14 over 8 as 1.
   Fill Screen from (the left + 2) by (the top + 0) with 12 over 8 as 0.
   Fill Screen from (the left + 1) by (the top + 9) with 14 over 2 as 1.
   Fill Screen from (the left + 1) by (the top + 12) with 14 over 3 as 2.
 
-To flowerpot at a left (number) by a top (number):
-  Crosshatch at the left by the top.
+To draw the flowerpot at a left (number) by a top (number):
+  Draw the crosshatch at the left by the top.
   Let the pot outline be a list of 2, 6, 4, 4, 7, 3, 7, 0, 9, 0, 10, 3, 13, 5, 14, 7, 12, 13, 10, 15, 5, 15, 3, 13.
   Shade Screen at the left by the top with the pot outline as 3.
   Let the rounded lip be a list of 3, 6, 6, 4, 10, 4, 13, 6, 12, 9, 9, 11, 5, 10.
@@ -168,14 +168,14 @@ To flowerpot at a left (number) by a top (number):
   Trace Screen from (the left + 4) by (the top + 7) to (the left + 5) at (the top + 9) with 1.
   Trace Screen from (the left + 6) by (the top + 12) to (the left + 8) at (the top + 12) with 1.
 
-To stairs at a left (number) by a top (number):
+To draw the stairs at a left (number) by a top (number):
   Fill Screen from the left by the top with 16 over 16 as 3.
   Fill Screen from (the left + 2) by (the top + 2) with 12 over 2 as 1.
   Fill Screen from (the left + 2) by (the top + 5) with 12 over 2 as 1.
   Fill Screen from (the left + 2) by (the top + 8) with 12 over 2 as 1.
   Fill Screen from (the left + 2) by (the top + 11) with 12 over 2 as 1.
 
-To roof at a left (number) by a top (number):
+To draw the roof at a left (number) by a top (number):
   Fill Screen from the left by the top with 16 over 16 as 2.
   Fill Screen from the left by the top with 16 over 1 as 3.
   Fill Screen from (the left + 2) by (the top + 1) with 1 over 12 as 0.
@@ -185,39 +185,39 @@ To roof at a left (number) by a top (number):
   Fill Screen from the left by (the top + 13) with 16 over 2 as 3.
   Fill Screen from the left by (the top + 15) with 16 over 1 as 1.
 
-To window at a left (number) by a top (number):
-  Masonry at the left by the top.
+To draw the window at a left (number) by a top (number):
+  Draw the masonry at the left by the top.
   Fill Screen from (the left + 3) by (the top + 3) with 10 over 10 as 3.
   Fill Screen from (the left + 5) by (the top + 5) with 6 over 6 as 0.
   Fill Screen from (the left + 8) by (the top + 5) with 1 over 6 as 2.
 
-To signpost at a left (number) by a top (number):
-  Paving at the left by the top.
+To draw the signpost at a left (number) by a top (number):
+  Draw the paving at the left by the top.
   Fill Screen from (the left + 2) by (the top + 3) with 12 over 8 as 3.
   Fill Screen from (the left + 3) by (the top + 4) with 10 over 5 as 0.
   Fill Screen from (the left + 4) by (the top + 5) with 8 over 1 as 2.
   Fill Screen from (the left + 7) by (the top + 10) with 2 over 4 as 3.
 
-To fence at a left (number) by a top (number):
-  Paving at the left by the top.
+To draw the fence at a left (number) by a top (number):
+  Draw the paving at the left by the top.
   Fill Screen from the left by (the top + 4) with 16 over 3 as 3.
   Fill Screen from the left by (the top + 9) with 16 over 3 as 3.
   Fill Screen from (the left + 3) by (the top + 2) with 3 over 12 as 2.
   Fill Screen from (the left + 11) by (the top + 2) with 3 over 12 as 2.
 
-To ledge at a left (number) by a top (number):
-  Paving at the left by the top.
+To draw the ledge at a left (number) by a top (number):
+  Draw the paving at the left by the top.
   Fill Screen from the left by (the top + 6) with 16 over 3 as 3.
   Fill Screen from the left by (the top + 9) with 16 over 3 as 1.
   Fill Screen from the left by (the top + 12) with 16 over 2 as 3.
 
-To furnishing at a left (number) by a top (number) with a shade (number):
+To draw the furnishing at a left (number) by a top (number) with a shade (number):
   Fill Screen from the left by the top with 16 over 16 as 0.
   Fill Screen from (the left + 1) by (the top + 2) with 14 over 12 as 3.
   Fill Screen from (the left + 3) by (the top + 4) with 10 over 8 as the shade.
   Fill Screen from (the left + 5) by (the top + 6) with 6 over 2 as 0.
 
-To boulder at a left (number) by a top (number):
+To draw the boulder at a left (number) by a top (number):
   Fill Screen from the left by the top with 16 over 16 as 0.
   Fill Screen from (the left + 3) by (the top + 2) with 10 over 12 as 3.
   Fill Screen from (the left + 1) by (the top + 5) with 14 over 7 as 3.
@@ -226,7 +226,7 @@ To boulder at a left (number) by a top (number):
   Fill Screen from (the left + 9) by (the top + 6) with 2 over 4 as 2.
   Fill Screen from (the left + 2) by (the top + 10) with 9 over 1 as 2.
 
-To stonework at a left (number) by a top (number):
+To draw the stonework at a left (number) by a top (number):
   Fill Screen from the left by the top with 16 over 16 as 2.
   Fill Screen from the left by the top with 16 over 1 as 3.
   Fill Screen from (the left + 2) by (the top + 2) with 11 over 1 as 0.
@@ -236,8 +236,8 @@ To stonework at a left (number) by a top (number):
   Fill Screen from (the left + 3) by (the top + 11) with 10 over 1 as 1.
   Fill Screen from (the left + 7) by (the top + 12) with 1 over 3 as 3.
 
-To statue at a left (number) by a top (number):
-  Tiles at the left by the top.
+To draw the statue at a left (number) by a top (number):
+  Draw the tiles at the left by the top.
   Fill Screen from (the left + 3) by (the top + 12) with 10 over 3 as 3.
   Fill Screen from (the left + 4) by (the top + 6) with 8 over 6 as 3.
   Fill Screen from (the left + 5) by (the top + 2) with 6 over 6 as 3.
@@ -246,13 +246,13 @@ To statue at a left (number) by a top (number):
   Fill Screen from (the left + 4) by (the top + 4) with 6 over 3 as 1.
   Fill Screen from (the left + 5) by (the top + 8) with 4 over 3 as 2.
 
-To capsule at a left (number) by a top (number):
+To draw the poke ball at a left (number) by a top (number):
   Fill Screen from (the left + 4) by (the top + 5) with 8 over 7 as 3.
   Fill Screen from (the left + 5) by (the top + 6) with 6 over 2 as 2.
   Fill Screen from (the left + 5) by (the top + 9) with 6 over 2 as 0.
   Fill Screen from (the left + 7) by (the top + 8) with 2 over 2 as 0.
 
-To trainer at a left (number) by a top (number) with a shade (number):
+To draw the trainer at a left (number) by a top (number) with a shade (number):
   Let the outline be a list of 4, 1, 6, 0, 10, 0, 12, 2, 12, 4, 14, 6, 14, 8, 12, 10, 14, 11, 13, 13, 12, 13, 11, 15, 9, 15, 8, 14, 7, 14, 6, 15, 4, 15, 3, 13, 1, 12, 1, 10, 3, 9, 1, 8, 1, 6, 3, 4.
   Shade Screen at the left by the top with the outline as 3.
   Let the hair be a list of 3, 5, 4, 2, 6, 1, 9, 1, 11, 2, 12, 5, 10, 4, 8, 5, 7, 4, 5, 6.
@@ -266,7 +266,7 @@ To trainer at a left (number) by a top (number) with a shade (number):
   Fill Screen from (the left + 2) by (the top + 10) with 2 over 2 as 1.
   Fill Screen from (the left + 12) by (the top + 10) with 1 over 2 as 1.
 
-To profile at a left (number) by a top (number) toward a direction (text):
+To draw the profile at a left (number) by a top (number) toward a direction (text):
   Let the outline be a list of 4, 3, 6, 0, 10, 0, 12, 2, 12, 4, 13, 5, 13, 8, 12, 9, 12, 11, 12, 13, 11, 14, 10, 14, 10, 15, 6, 15, 5, 14, 5, 13, 6, 12, 6, 11, 4, 10, 3, 9, 3, 7, 4, 6, 3, 5.
   Shade Screen at the left by the top with the outline as 3.
   Let the cap be a list of 5, 2, 6, 1, 10, 1, 11, 2, 11, 5, 6, 5, 4, 4.
@@ -289,9 +289,9 @@ To profile at a left (number) by a top (number) toward a direction (text):
   Fill Screen from the satchel edge by (the top + 9) with 2 over 3 as 2.
   Fill Screen from (the left + 7) by (the top + 10) with 2 over 2 as 1.
 
-To player at a left (number) by a top (number) toward a direction (text):
+To draw the player at a left (number) by a top (number) toward a direction (text):
   If the direction is one of "west" or "east":
-    Profile at the left by the top toward the direction.
+    Draw the profile at the left by the top toward the direction.
     Stop.
   Let the outline be a list of 3, 3, 5, 0, 10, 0, 12, 2, 12, 4, 14, 5, 13, 6, 14, 7, 14, 8, 12, 9, 14, 10, 14, 12, 12, 13, 12, 14, 11, 15, 9, 15, 8, 14, 7, 14, 6, 15, 4, 15, 3, 14, 3, 13, 1, 12, 1, 10, 3, 9, 1, 8, 1, 6, 3, 5.
   Shade Screen at the left by the top with the outline as 3.
@@ -319,8 +319,8 @@ To player at a left (number) by a top (number) toward a direction (text):
     Fill Screen from (the left + 5) by (the top + 12) with 2 over 1 as 2.
     Fill Screen from (the left + 9) by (the top + 12) with 2 over 1 as 2.
 
-To resident at a left (number) by a top (number) for an identity (text):
-  Trainer at the left by the top with 1.
+To draw the person at a left (number) by a top (number) for an identity (text):
+  Draw the trainer at the left by the top with 1.
   If the identity is "Brock":
     Fill Screen from (the left + 4) by (the top + 1) with 8 over 2 as 3.
     Fill Screen from (the left + 5) by (the top + 2) with 6 over 1 as 2.
@@ -339,7 +339,7 @@ To resident at a left (number) by a top (number) for an identity (text):
     Fill Screen from (the left + 3) by (the top + 1) with 2 over 3 as 3.
     Fill Screen from (the left + 11) by (the top + 1) with 2 over 3 as 3.
 
-To landscape:
+To draw the landscape:
   Let the blockset be the map blockset.
   Let the indoors be whether (the blockset is not one of "overworld" or "forest").
   Let the player column be 4.
@@ -356,85 +356,83 @@ To landscape:
         If the column is less than 0 or the map row is less than 0 or the column is at least the map width or the map row is at least the map height:
           Fill Screen from the left by the top with 16 over 16 as 3.
         Otherwise:
-          Crosshatch at the left by the top.
+          Draw the crosshatch at the left by the top.
       Otherwise:
         Depending on the terrain at the column by the map row:
+          For "wall", when the indoors is yes:
+            Draw the masonry at the left by the top.
           For "wall":
-            If the indoors is yes:
-              Masonry at the left by the top.
-            Otherwise:
-              Tree at the left by the top.
+            Draw the tree at the left by the top.
+          For "floor", when the indoors is yes:
+            Draw the tiles at the left by the top.
           For "floor":
-            If the indoors is yes:
-              Tiles at the left by the top.
-            Otherwise:
-              Paving at the left by the top.
+            Draw the paving at the left by the top.
           For "grass":
-            Meadow at the left by the top.
+            Draw the meadow at the left by the top.
           For "door":
-            Threshold at the left by the top.
+            Draw the threshold at the left by the top.
       Depending on the landmark at the column by the map row:
         For "tree":
-          Tree at the left by the top.
+          Draw the tree at the left by the top.
         For "meadow":
-          Meadow at the left by the top.
+          Draw the meadow at the left by the top.
         For "roof":
-          Roof at the left by the top.
+          Draw the roof at the left by the top.
         For "window":
-          Window at the left by the top.
+          Draw the window at the left by the top.
         For "doorway":
-          Threshold at the left by the top.
+          Draw the threshold at the left by the top.
         For "signpost":
-          Signpost at the left by the top.
+          Draw the signpost at the left by the top.
         For "fence":
-          Fence at the left by the top.
+          Draw the fence at the left by the top.
         For "ledge":
-          Ledge at the left by the top.
+          Draw the ledge at the left by the top.
         For "water":
-          Water at the left by the top.
+          Draw the water at the left by the top.
         For "panel":
-          Panel at the left by the top.
+          Draw the wall panel at the left by the top.
         For "staircase":
-          Panel at the left by the top.
-          Stairs at the left by the top.
+          Draw the wall panel at the left by the top.
+          Draw the stairs at the left by the top.
         For "television":
-          Television at the left by the top.
+          Draw the television at the left by the top.
         For "dark cabinet":
-          Cabinet at the left by the top with 2.
+          Draw the cabinet at the left by the top with 2.
         For "light cabinet":
-          Cabinet at the left by the top with 1.
+          Draw the cabinet at the left by the top with 1.
         For "console":
-          Console at the left by the top.
+          Draw the console at the left by the top.
         For "mattress":
-          Mattress at the left by the top.
+          Draw the mattress at the left by the top.
         For "flowerpot":
-          Flowerpot at the left by the top.
+          Draw the flowerpot at the left by the top.
         For "bed":
-          Bed at the left by the top.
+          Draw the bed at the left by the top.
         For "plant":
-          Plant at the left by the top.
+          Draw the plant at the left by the top.
         For "stairs":
-          Stairs at the left by the top.
+          Draw the stairs at the left by the top.
         For "furnishing":
-          Furnishing at the left by the top with 1.
+          Draw the furnishing at the left by the top with 1.
           If Journey's place is "Pewter Gym":
-            Statue at the left by the top.
+            Draw the statue at the left by the top.
         For "boulder":
-          Boulder at the left by the top.
+          Draw the boulder at the left by the top.
           If Journey's place is "Pewter Gym":
-            Stonework at the left by the top.
+            Draw the stonework at the left by the top.
       Let the marker be the available feature at the column by the map row.
       If the marker is not "" and the marker is not "TEXT_REDSHOUSE1F_TV":
         If the first 5 letters of the marker is "TEXT_":
-          Signpost at the left by the top.
+          Draw the signpost at the left by the top.
         Otherwise:
-          Capsule at the left by the top.
+          Draw the poke ball at the left by the top.
       Let the resident be the person at the column by the map row.
       If the resident is not "":
         If the resident is one of "Charmander", "Squirtle" or "Bulbasaur":
-          Capsule at the left by the top.
+          Draw the poke ball at the left by the top.
         Otherwise:
-          Resident at the left by the top for the resident.
+          Draw the person at the left by the top for the resident.
       Add 1 to the view column.
     Add 1 to the view row.
-  Player at (the player column * 16) by (the player row * 16 - 4) toward Journey's facing.
+  Draw the player at (the player column * 16) by (the player row * 16 - 4) toward Journey's facing.

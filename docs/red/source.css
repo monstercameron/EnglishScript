@@ -8,20 +8,22 @@
   font: 2rem Georgia, serif;
   margin: 0 0 18px;
 }
-.source-tabs {
+#source-reader [hidden] { display: none; }
+.source-tabs .es-panel-body, .source-pages .es-panel-body {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
-  margin-bottom: 18px;
+  align-items: center;
 }
-.source-tabs button, .source-retry, .source-pages button {
+.source-tabs { margin-bottom: 18px; }
+.source-tabs .es-button, .source-pages .es-button {
   border: 1px solid #9aa99a;
   border-radius: 4px;
   background: #f2f3e9;
   color: #354437;
   padding: 8px 12px;
 }
-.source-tabs button[aria-selected=true] {
+.source-tabs .es-button[aria-pressed=true] {
   background: #374f42;
   color: #fff;
   border-color: #374f42;
@@ -34,7 +36,7 @@
   font-weight: 700;
   color: #4b5a4e;
 }
-.source-picker select {
+.source-picker .es-menu {
   min-width: 0;
   max-width: 100%;
   font: inherit;
@@ -44,30 +46,26 @@
   border-radius: 4px;
   padding: 8px;
 }
-.source-picker select:focus-visible, .source-view:focus-visible {
+.source-picker .es-menu:focus-visible, .source-view .es-code:focus-visible {
   outline: 3px solid #bd6a3f;
   outline-offset: 3px;
 }
-#source-current {
+#source-current .es-note {
   font-size: .85rem;
+  font-weight: 700;
   margin: 20px 0 8px;
   overflow-wrap: anywhere;
 }
-.source-status { font-size: .82rem; color: #586459; margin: 5px 0; }
-.source-status:empty { display: none; }
-.source-retry { margin: 4px 0 10px; }
+.source-status .es-note { font-size: .82rem; color: #586459; margin: 5px 0; }
+.source-status .es-note:empty { display: none; }
 .source-pages {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
   margin: 0 0 10px;
   color: #4b5a4e;
   font-size: .8rem;
 }
-.source-pages[hidden] { display: none; }
-.source-pages button:disabled { opacity: .5; cursor: default; }
-.source-view {
+.source-pages .es-note { margin: 0 4px; }
+.source-view > p { font-size: .82rem; color: #586459; }
+.source-view .es-code {
   max-height: 34rem;
   overflow: auto;
   overscroll-behavior: contain;
@@ -79,8 +77,8 @@
   font: .82rem/1.55 ui-monospace, SFMono-Regular, Consolas, monospace;
   tab-size: 2;
 }
-.source-view code { display: block; min-width: max-content; padding-right: 20px; white-space: pre; }
-.source-line::before {
+.es-code-body { display: block; min-width: max-content; padding-right: 20px; white-space: pre; }
+.es-code-line::before {
   content: attr(data-line);
   display: inline-block;
   width: 4em;
@@ -89,14 +87,14 @@
   color: #99aa9b;
   user-select: none;
 }
-.source-string { color: #d9c28b; }
-.source-number { color: #b6c9f3; }
-.source-keyword { color: #a9d9b6; font-weight: 700; }
+.es-code-string { color: #d9c28b; }
+.es-code-number { color: #b6c9f3; }
+.es-code-keyword { color: #a9d9b6; font-weight: 700; }
 @media (max-width: 600px) {
   #source-reader { margin-top: 42px; }
-  .source-tabs { gap: 5px; }
-  .source-tabs button { padding: 7px 9px; font-size: .8rem; }
+  .source-tabs .es-panel-body { gap: 5px; }
+  .source-tabs .es-button { padding: 7px 9px; font-size: .8rem; }
   .source-picker { align-items: flex-start; flex-direction: column; }
-  .source-picker select { width: 100%; }
-  .source-view { max-height: 26rem; font-size: .75rem; }
+  .source-picker .es-menu { width: 100%; }
+  .source-view .es-code { max-height: 26rem; font-size: .75rem; }
 }

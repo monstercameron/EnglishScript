@@ -10,7 +10,9 @@
 
 Use the page library.
 
-A counter has a title (text), a count (number), a face (note), a raiser (button) and a lowerer (button).
+A counter has a title (text) and a count (number).
+A counter also has a face (note), a raiser (button) and a lowerer (button).
+A counter starts with a count of 0.
 
 # A count never goes below nothing. Pressing "One fewer" at nought is refused
 # by this rule, and the page is left exactly as it was.
@@ -20,21 +22,21 @@ There is a heading called Banner whose wording is "Counters".
 There is a note called Sum whose wording is "Nothing counted yet.".
 
 # Build a counter: a panel of its own, with its note and its buttons inside.
-To build a title (text):
+To build the counter for a title (text):
   Let the frame be a new panel whose title is the title.
   Let the dial be a new note whose wording is "0" and whose panel is the frame.
   Let the upper be a new button whose label is "One more" and whose panel is the frame.
   Let the downer be a new button whose label is "One fewer" and whose panel is the frame.
-  There is a new counter whose title is the title and whose count is 0 and whose face is the dial and whose raiser is the upper and whose lowerer is the downer.
+  There is a new counter whose title is the title and whose face is the dial and whose raiser is the upper and whose lowerer is the downer.
 
 # Show a counter's count on its own note, and the sum of them all.
 To show a counter:
   Set the counter's face's wording to "{the counter's count}".
   Set Sum's wording to "{the total count of all counters} counted in all.".
 
-Build "Apples".
-Build "Pears".
-Build "Plums".
+Build the counter for "Apples".
+Build the counter for "Pears".
+Build the counter for "Plums".
 
 # One answer serves every counter there is, or will be: it finds the counter
 # that the pressed button belongs to.

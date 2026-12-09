@@ -26,16 +26,16 @@ Set Journey's mode to walk.
 Enlist "Bulbasaur".
 Set Combat's ally's health to 1.
 Set Stock's potions to 1.
-Inventory "start".
-Inventory "down".
-Inventory "a".
-Inventory "a".
-Inventory "a".
-Inventory "b".
-Inventory "down".
-Inventory "down".
-Inventory "a".
-Catalogue.
+Navigate the menus with "start".
+Navigate the menus with "down".
+Navigate the menus with "a".
+Navigate the menus with "a".
+Navigate the menus with "a".
+Navigate the menus with "b".
+Navigate the menus with "down".
+Navigate the menus with "down".
+Navigate the menus with "a".
+Draw the menu.
 ''', encoding="utf-8")
             world = compile_file(root / "main.english").run(out=lambda text="": None)
             stock = world.named["stock"].fields
@@ -53,9 +53,9 @@ Catalogue.
 Use the pack chapter.
 Set Journey's mode to shop.
 Set Journey's wallet to 300.
-Inventory "a".
-Inventory "a".
-Catalogue.
+Navigate the menus with "a".
+Navigate the menus with "a".
+Draw the menu.
 ''', encoding="utf-8")
             world = compile_file(root / "main.english").run(out=lambda text="": None)
             self.assertEqual(world.named["journey"].fields["wallet"], 0)
@@ -93,9 +93,9 @@ Enlist "Bulbasaur".
 Confront "Pidgey" at 5.
 Set Stock's potions to 1.
 Set Journey's mode to battle bag.
-Inventory "a".
+Navigate the menus with "a".
 Set Combat's ally's health to 1.
-Inventory "a".
+Navigate the menus with "a".
 ''', encoding="utf-8")
             world = compile_file(root / "main.english").run(out=lambda text="": None)
             self.assertEqual(world.named["stock"].fields["potions"], 0)
@@ -114,7 +114,7 @@ Enlist "Bulbasaur".
 Enlist "Pidgey".
 Confront "Pidgey" at 5.
 Set Journey's mode to battle party.
-Inventory "a".
+Navigate the menus with "a".
 ''', encoding="utf-8")
             world = compile_file(root / "main.english").run(out=lambda text="": None)
             self.assertEqual(world.named["team"].fields["selected"], 1)
@@ -131,11 +131,11 @@ Use the battle chapter.
 Use the pack chapter.
 Enlist "Bulbasaur".
 Set Journey's rival starter to "Charmander".
-Challenge "rival".
+Challenge rival.
 Set Stock's balls to 1.
 Set Stock's cursor to 1.
 Set Journey's mode to battle bag.
-Inventory "a".
+Navigate the menus with "a".
 ''', encoding="utf-8")
             world = compile_file(root / "main.english").run(out=lambda text="": None)
             self.assertEqual(world.named["stock"].fields["balls"], 1)

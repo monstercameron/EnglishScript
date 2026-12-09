@@ -39,21 +39,19 @@ To revive:
     Heal the member.
 
 To replace:
-  Set Team's result to "loss".
+  Set Team's result to loss.
   Let the slot be 1.
   For each candidate in Team's members:
     If Team's selected is not the slot and the candidate's health is more than 0:
       Send the slot.
-      Set Team's result to "replacement".
-      Stop repeating.
+      Set Team's result to replacement.
+      Set Combat's active to 1.
+      Set Combat's outcome to nothing.
+      Announce "Go! {Combat's ally's species}!".
+      Stop.
     Add 1 to the slot.
-  If Team's result is "replacement":
-    Set Combat's active to 1.
-    Set Combat's outcome to "".
-    Announce "Go! {Combat's ally's species}!".
-    Stop.
   Heal Combat's ally.
-  Set Combat's outcome to "loss".
+  Set Combat's outcome to loss.
 
 To recruit a fighter:
   Calm the fighter.
@@ -61,29 +59,27 @@ To recruit a fighter:
   Add the fighter to Team's members.
 
 To capture:
-  Set Team's result to "".
-  If Combat's active is 0 or Combat's challenger is not "wild":
-    Set Team's result to "trainer".
+  Set Team's result to nothing.
+  If Combat's active is 0 or Combat's challenger is not wild:
+    Set Team's result to trainer.
     Stop.
   If Team's count is at least 6:
-    Set Team's result to "full".
+    Set Team's result to full.
     Stop.
-  Let the catch rate be the catch rates for Combat's foe's species.
-  If the catch rate is nothing:
-    Fail because "No catch rate for {Combat's foe's species}.".
+  Let the catch rate be the catch rates for Combat's foe's species or else fail because "No catch rate for {Combat's foe's species}.".
   Roll.
   If Combat's seed is more than the catch rate's rate:
-    Set Team's result to "escaped".
+    Set Team's result to escaped.
     Stop.
-  Let the divisor be the larger of 1 and ((Combat's foe's health / 4) rounded down to the nearest 1).
-  Let the chance be (Combat's foe's maximum health * 255 / 12) rounded down to the nearest 1.
-  Set the chance to the smaller of 255 and ((the chance / the divisor) rounded down to the nearest 1).
+  Let the divisor be the larger of 1 and ((Combat's foe's health / 4) rounded down).
+  Let the chance be (Combat's foe's maximum health * 255 / 12) rounded down.
+  Set the chance to the smaller of 255 and ((the chance / the divisor) rounded down).
   Roll.
   If Combat's seed is more than the chance:
-    Set Team's result to "escaped".
+    Set Team's result to escaped.
     Stop.
   Recruit Combat's foe.
   Set Combat's active to 0.
-  Set Combat's outcome to "caught".
+  Set Combat's outcome to caught.
   Report "Caught {Combat's foe's species}!".
-  Set Team's result to "caught".
+  Set Team's result to caught.

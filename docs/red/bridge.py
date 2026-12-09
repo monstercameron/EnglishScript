@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 import unicodedata
 from fractions import Fraction
@@ -10,10 +11,14 @@ from englishscript import EnglishError, compile_file
 from englishscript.libraries import page
 
 world = None
+reader = None
 quiet = False
+outbox = []
+reader_outbox = []
 talk_session = 0
 talk_request = 0
 REPLY_LIMIT = 2000
+REQUESTS = ("opening", "asking", "replying", "paging", "closing")
 
 PAGE_MODES = {"opening": "opening", "title": "title", "main menu": "menu", "intro": "intro", "naming": "naming",
               "custom naming": "custom naming", "rival naming": "rival naming",
@@ -28,10 +33,11 @@ CONTRACT = {
     "controls": {"action": str, "rendering": "number"},
     "stock": {"save request": "number"},
     "speaker": {name: str for name in ("actor", "question", "response", "identity", "profile", "voice")},
-    "talk": {name: str for name in ("command", "phase", "actor", "question", "wording", "transcript", "page", "remainder")},
+    "talk": {"command": "request", **{name: str for name in ("phase", "actor", "question", "wording", "transcript", "page", "remainder")}},
+    "visit": {"stage": str, "version": str},
     "score": {**{name: str for name in ("music", "melody", "harmony", "bass", "percussion",
                                         "intro melody", "intro harmony", "intro bass", "intro percussion", "effect", "cry")},
-              **{name: "number" for name in ("tempo", "effect priority", "effect count", "cry count")}},
+              **{name: "number" for name in ("tempo", "effect priority")}},
 }
 
 
@@ -40,7 +46,7 @@ class ContractError(ValueError):
 
 
 def described(expected):
-    return "text" if expected is str else "a mode" if expected == "mode" else expected
+    return "text" if expected is str else f"a {expected}" if expected in ("mode", "request") else expected
 
 
 def fits(value, expected):
@@ -48,6 +54,8 @@ def fits(value, expected):
         return isinstance(value, str)
     if expected == "mode":
         return value in PAGE_MODES
+    if expected == "request":
+        return value is None or value in REQUESTS
     return isinstance(value, (int, float, Fraction)) and not isinstance(value, bool)
 
 
@@ -64,11 +72,6 @@ def validate_contract(current):
                 raise ContractError(f"Red bridge requires '{name}.{field}' to be {described(expected)}; got {type(value).__name__}.")
 
 
-def frame(serial, name, width, height, pixels):
-    if not quiet:
-        js.redFrame(int(width), int(height), pixels)
-
-
 def plain(value):
     return float(value) if isinstance(value, Fraction) else value
 
@@ -81,9 +84,8 @@ def plain_fields(entity):
 def state():
     values = plain_fields(world.named["journey"])
     values["mode"] = PAGE_MODES[values["mode"]]
-    score = plain_fields(world.named["score"])
-    score["effectCount"] = score.pop("effect count")
-    values.update(score)
+    values["stage"] = values.get("stage") or ""
+    values["music"] = world.named["score"].fields["music"]
     values["save request"] = plain(world.named["stock"].fields["save request"])
     speaker = world.named["speaker"].fields
     values["speaker"] = str(speaker["actor"])
@@ -100,20 +102,70 @@ def state():
 def remember(current):
     global world
     world = current
-    page.use_remote_canvas(world, frame)
+    page.use_remote_page(world, outbox.append)
+
+
+def deliver():
+    if outbox:
+        js.redPage("[" + ",".join(text[1:-1] for text in outbox) + "]")
+        outbox.clear()
+
+
+def show():
+    page.sync(world)
+    deliver()
+
+
+def deliver_reader():
+    if reader_outbox:
+        js.redReader("[" + ",".join(text[1:-1] for text in reader_outbox) + "]")
+        reader_outbox.clear()
+
+
+async def open_reader(folder="/work", memory="{}"):
+    def attach(current):
+        global reader
+        reader = current
+        page.use_remote_page(reader, reader_outbox.append, json.loads(memory))
+
+    os.chdir(folder)
+    program = compile_file(os.path.join(folder, "reader.english"))
+    await program.run_async(out=print, on_world=attach)
+    page.sync(reader)
+    deliver_reader()
+
+
+def answer_reader(event):
+    if reader is None or reader.ended:
+        return
+    page.remote_event(reader, event)
+    deliver_reader()
 
 
 async def model(question, context, shape, complaint):
     return ""
 
 
-async def start():
+def enter(stage, version="same", saving=False):
+    visit = world.named["visit"]
+
+    def update():
+        visit.fields["stage"] = stage
+        visit.fields["version"] = version
+        if saving:
+            visit.marks.add("saving")
+        else:
+            visit.marks.discard("saving")
+    world.event(update)
+
+
+async def start(stage="connecting", version="same"):
     try:
-        program = compile_file("/work/main.english")
+        program = compile_file("/work/panel.english")
         await program.run_async(out=print, model=model, on_world=remember)
         validate_contract(world)
-        page.sync(world)
-        state()
+        enter(stage, version)
+        publish()
         js.redReady()
     except EnglishError as error:
         js.redError(error.render())
@@ -177,9 +229,44 @@ def current_talk():
     return world.named["talk"].fields
 
 
+TRACKS = ("melody", "harmony", "bass", "percussion", "intro melody", "intro harmony", "intro bass", "intro percussion")
+SOUNDS = {
+    "starting": lambda score: {"sound": "music", "music": score["music"], "tempo": plain(score["tempo"]),
+                               **{part: score[part] for part in TRACKS}},
+    "ringing": lambda score: {"sound": "effect", "notes": score["effect"], "priority": plain(score["effect priority"])},
+    "crying": lambda score: {"sound": "cry", "notes": score["cry"]},
+}
+
+
+def sound():
+    score = world.named["score"]
+    heard = [describe(score.fields) for cue, describe in SOUNDS.items() if cue in score.marks]
+    score.marks.difference_update(SOUNDS)
+    if heard:
+        js.redSound(json.dumps(heard))
+
+
 def publish():
-    page.sync(world)
+    show()
     state()
+    sound()
+
+
+def play(saving, watching):
+    if world is None or world.ended:
+        return
+    enter("watching" if watching else "playing", world.named["visit"].fields["version"], saving)
+    show()
+
+
+def answer(event):
+    if world is None or world.ended:
+        return ""
+    before = world.named["visit"].fields["stage"]
+    page.remote_event(world, event)
+    deliver()
+    after = world.named["visit"].fields["stage"]
+    return after if before == "choosing" and after != before else ""
 
 
 def talk_open():
@@ -187,7 +274,7 @@ def talk_open():
     talk = current_talk()
     if talk is None or talk["phase"] != "closed":
         return
-    command("open")
+    command("opening")
     if talk["phase"] == "composing":
         talk_session += 1
         talk_request = 0
@@ -200,7 +287,7 @@ def talk_ask(session, request, question):
     if talk is None or talk["phase"] != "composing" or session != talk_session or request <= talk_request or not question.strip():
         return ""
     talk_request = request
-    command("ask", question=question[:200])
+    command("asking", question=question[:200])
     speaker = world.named["speaker"].fields
     result = {name: speaker[name] for name in ("identity", "profile", "voice", "question", "response")}
     result["person"] = speaker["actor"]
@@ -221,7 +308,7 @@ def talk_reply(session, request, response):
     if talk is None or talk["phase"] != "waiting" or session != talk_session or request != talk_request:
         return
     response = response[:REPLY_LIMIT]
-    command("reply", wording=display_text(response)[:REPLY_LIMIT], transcript=response)
+    command("replying", wording=display_text(response)[:REPLY_LIMIT], transcript=response)
     publish()
 
 
@@ -229,7 +316,7 @@ def talk_page(session):
     talk = current_talk()
     if talk is None or talk["phase"] != "answering" or session != talk_session:
         return
-    command("page")
+    command("paging")
     publish()
 
 
@@ -237,5 +324,5 @@ def talk_close(session):
     talk = current_talk()
     if talk is None or talk["phase"] == "closed" or session != talk_session:
         return
-    command("close")
+    command("closing")
     publish()

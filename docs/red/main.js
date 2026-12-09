@@ -1,14 +1,15 @@
-const canvas = document.querySelector('#screen');
-const context = canvas.getContext('2d');
+const game = document.querySelector('.game');
+const screen = document.querySelector('#screen');
 const screenWrap = document.querySelector('.screen-wrap');
+const sourceReader = document.querySelector('#source-reader');
 const bezel = screenWrap.parentElement;
 const resizeScreen = () => {
   const style = getComputedStyle(bezel);
   const available = bezel.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
   const scale = Math.max(1, Math.min(3, Math.floor(available / 160)));
   screenWrap.style.width = `${scale * 160}px`;
-  canvas.style.width = `${scale * 160}px`;
-  canvas.style.height = `${scale * 144}px`;
+  screen.style.width = `${scale * 160}px`;
+  screen.style.height = `${scale * 144}px`;
 };
 if (typeof ResizeObserver === 'function') new ResizeObserver(resizeScreen).observe(bezel);
 else { resizeScreen(); window.addEventListener('resize', resizeScreen); }
@@ -28,13 +29,6 @@ catch { featureUnavailable('Backup saves'); }
 try { if (typeof createRedAudio === 'function') audio = createRedAudio(); }
 catch { featureUnavailable('Sound'); }
 const soundButton = document.querySelector('#sound-toggle');
-const musicTitle = document.querySelector('#music-title');
-const trackNames = {
-  'intro duel': 'Opening duel', opening: 'Title theme', 'oak speech': 'Professor Oak',
-  pallet: 'Pallet Town', lab: 'Oak’s lab', route: 'Routes 1 & 2', 'route west': 'Route 22',
-  city: 'Viridian & Pewter City', center: 'Pokémon Center', forest: 'Viridian Forest', gym: 'Pokémon Gym',
-  wild: 'Wild Pokémon battle', trainer: 'Trainer battle', leader: 'Gym Leader battle',
-};
 let soundOn = false, mutedByPlayer = false, enablingSound = false;
 soundButton.disabled = !audio;
 async function enableSound() {
@@ -62,7 +56,7 @@ soundButton.addEventListener('click', () => {
   mutedByPlayer = false;
   enableSound();
 });
-let worker, generation = 0, ready = false, choosing = false, busy = false, queue = [], history = [], content, state = {}, image;
+let worker, host, reader, generation = 0, ready = false, busy = false, queue = [], history = [], content, state = {};
 let storageAvailable = true, lastSaveRequest = 0, manualPending = false, cosmeticTick = false;
 let conversationRevision = 0, liveAvailable = false, talkPending = false, capabilityRevision = 0;
 const livePreferenceKey = 'englishscript-red-live-companion';
@@ -88,6 +82,9 @@ async function downloadJson(url, seconds, options = {}) {
   catch (error) { throw downloadFailure(url, seconds, error, `${url} could not be read.`); }
 }
 
+function say(name, text) {
+  document.querySelector(`[data-slot="${name}"] > p`).textContent = text;
+}
 function warnAboutSaves(text) {
   const warning = document.querySelector('#save-warning');
   warning.textContent = text;
@@ -129,20 +126,6 @@ async function keepManualSave() {
   if (await manualCache.write(saved)) document.querySelector('#continue-save').disabled = false;
   else if (!stored) warnAboutSaves('Your SAVE could not be stored in this browser. Free some browser storage, then save again.');
 }
-function draw(frame) {
-  const pixels = new Uint8Array(frame.pixels);
-  if (frame.width !== 160 || frame.height !== 144 || pixels.length !== 160 * 144) throw new Error('The game sent an invalid frame.');
-  if (!image) image = context.createImageData(160, 144);
-  for (let i = 0; i < pixels.length; i++) {
-    const color = palette[pixels[i]];
-    if (!color) throw new Error('The game sent an invalid screen color.');
-    const offset = i * 4;
-    image.data[offset] = color[0]; image.data[offset + 1] = color[1]; image.data[offset + 2] = color[2]; image.data[offset + 3] = 255;
-  }
-  context.putImageData(image, 0, 0);
-  document.querySelector('#loading').textContent = '';
-  document.querySelector('#display-status').textContent = 'LIVE';
-}
 function display(next) {
   if (!watching && ready && Number(next['save request'] || 0) > lastSaveRequest) manualPending = true;
   lastSaveRequest = Number(next['save request'] || 0);
@@ -150,15 +133,6 @@ function display(next) {
   state = next;
   updateTalk(previousPhase);
   if (state.mode !== 'walk') stopHeldDirection();
-  const value = (name, fallback = '—') => state[name] === undefined || state[name] === '' ? fallback : String(state[name]);
-  document.querySelector('#location').textContent = value('place');
-  document.querySelector('#objective').textContent = value('objective');
-  document.querySelector('#starter').textContent = value('starter');
-  document.querySelector('#badge').textContent = Number(state.badge) ? 'Boulder Badge earned' : 'Not yet earned';
-  document.querySelector('#message').textContent = value('message', '');
-  canvas.setAttribute('aria-label', `Game screen. ${value('place', 'Opening')}. ${value('message', '')}`);
-  musicTitle.textContent = trackNames[state.music] || '';
-  if (audio) audio.update(state);
 }
 function reloadAdvice(message) {
   return (/reload/i.test(message) ? '' : 'Reload the page to try again. ') + 'Reloading keeps your saved progress.';
@@ -172,13 +146,15 @@ function fail(message, advice = reloadAdvice(message)) {
   if (audio) audio.setPaused(true);
   ready = false;
   document.querySelectorAll('[data-action]').forEach(button => button.disabled = true);
+  if (host) host.stop();
+  if (reader) reader.stop();
   if (worker) worker.terminate();
   worker = null;
-  document.querySelector('#display-status').textContent = 'STOPPED';
+  say('Display', 'STOPPED');
   document.querySelector('#watch-controls').hidden = true;
   document.querySelector('#talk-open').disabled = true;
-  document.querySelector('#connection').textContent = `${message} ${advice}`;
-  document.querySelector('#loading').textContent = 'The adventure could not continue.';
+  say('Connection', `${message} ${advice}`);
+  say('Curtain', 'The adventure could not continue.');
 }
 function failRestore(message) {
   const manualSaveExists = !document.querySelector('#continue-save').disabled;
@@ -187,27 +163,16 @@ function failRestore(message) {
     : 'Choose New adventure to start over.');
 }
 function offerChoice() {
-  choosing = true;
-  document.querySelector('#save-choice-text').textContent = (content === undefined
-    ? 'This save is from an older version of the game and may not match it.'
-    : 'The game has changed since this save was made.') + ' Continuing may put you somewhere unexpected or stop the game.';
   document.querySelector('#save-choice').hidden = false;
-  document.querySelector('#loading').textContent = '';
-  document.querySelector('#connection').textContent = 'Choose whether to continue your saved adventure.';
-  document.querySelector('#save-keep').focus();
+  document.querySelector('[data-name="Continuer"]').focus();
 }
 function closeChoice() {
-  choosing = false;
   document.querySelector('#save-choice').hidden = true;
 }
-function restoreWith(actions) {
-  if (!choosing || !worker) return;
+function resume(data) {
   closeChoice();
-  history = actions;
-  document.querySelector('#loading').textContent = history.length ? 'Continuing your adventure…' : 'Preparing your adventure…';
-  document.querySelector('#connection').textContent = history.length ? 'Restoring your adventure…' : 'Connecting to the game…';
-  worker.postMessage({ type: 'restore', history });
-  canvas.focus();
+  if (data.fresh) history = [];
+  screen.focus();
 }
 function begin(data) {
   ready = true;
@@ -216,7 +181,7 @@ function begin(data) {
     autosave();
     document.querySelectorAll('[data-action]').forEach(button => button.disabled = false);
   }
-  document.querySelector('#connection').textContent = storageAvailable ? 'Playing · progress saved in this browser' : 'Playing · browser save unavailable';
+  worker.postMessage({ type: 'playing', saving: storageAvailable, watching });
   const current = generation;
   if (watching) startShow(current).catch(error => { if (current === generation) fail(error.message); });
   pump();
@@ -240,15 +205,17 @@ function acknowledgeAction(data) {
   else pump();
 }
 const workerMessages = {
-  frame: draw,
   state: data => display(data.state),
+  sound: data => { if (audio) data.commands.forEach(audio.hear); },
   changed: offerChoice,
+  chosen: resume,
   'restore-failed': data => failRestore(data.message || 'the game stopped.'),
   ready: begin,
   'talk-asked': replyTo,
   'talk-ack': acknowledgeTalk,
   ack: acknowledgeAction,
   error: data => fail(data.message || 'The game stopped.'),
+  'reader-failed': () => featureUnavailable('Source reader'),
 };
 function startGame(resume, restored) {
   stopHeldDirection();
@@ -257,6 +224,8 @@ function startGame(resume, restored) {
   cancelConversation();
   closeChoice();
   const current = generation;
+  if (host) host.stop();
+  if (reader) reader.stop();
   if (worker) worker.terminate();
   ready = false; busy = false; queue = []; state = {}; lastSaveRequest = 0; manualPending = false; cosmeticTick = false;
   document.querySelector('#question').value = '';
@@ -267,12 +236,15 @@ function startGame(resume, restored) {
   history = saved ? [...saved.actions] : [];
   content = saved ? saved.content : undefined;
   if (!watching && (!resume || restored)) autosave();
-  document.querySelector('#loading').textContent = history.length ? 'Continuing your adventure…' : 'Preparing your adventure…';
-  document.querySelector('#connection').textContent = history.length ? 'Restoring your adventure…' : 'Connecting to the game…';
-  document.querySelector('#display-status').textContent = 'STARTING';
+  say('Curtain', history.length ? 'Continuing your adventure…' : 'Preparing your adventure…');
+  say('Connection', history.length ? 'Restoring your adventure…' : 'Connecting to the game…');
+  say('Display', 'STARTING');
   document.querySelectorAll('[data-action]').forEach(button => button.disabled = true);
   try {
+    if (!window.pageHost) throw new Error('page-host.js did not load');
     worker = new Worker(`worker.js${scriptVersion}`);
+    host = window.pageHost.connect(game, worker, { palette, onError: error => { if (current === generation) fail(error.message); } });
+    reader = window.pageHost.connect(sourceReader, worker, { channel: 'reader', onError: () => featureUnavailable('Source reader') });
     worker.onmessage = ({ data }) => {
       if (current !== generation || !Object.hasOwn(workerMessages, data.type)) return;
       try { workerMessages[data.type](data); }
@@ -280,7 +252,7 @@ function startGame(resume, restored) {
     };
     worker.onerror = () => { if (current === generation) fail('The game worker (worker.js) could not load or stopped unexpectedly. Check your connection.'); };
     worker.onmessageerror = () => { if (current === generation) fail('The game worker sent an unreadable message.'); };
-    worker.postMessage({ type: 'start', history, content, offersChoice: true });
+    worker.postMessage({ type: 'start', history, content, offersChoice: true, memory: reader.memory() });
   } catch (error) { fail(`The game worker could not start: ${error.message || 'unknown error'}.`); }
 }
 function pump() {
@@ -344,7 +316,7 @@ function updateTalk(previousPhase) {
     cancelConversation();
     document.querySelector('#talk-reply').textContent = '';
     document.querySelector('#talk-status').textContent = 'Stand next to a person, face them, and press Talk or Select.';
-    canvas.focus();
+    screen.focus();
   }
 }
 function stopHeldDirection() {
@@ -358,7 +330,7 @@ function repeatDirection() {
   heldTimer = setTimeout(repeatDirection, 125);
 }
 function isolatedTarget(target) {
-  return target instanceof Element && target.closest('button, a, input, textarea, select, summary, [contenteditable=true], [role=button], [role=checkbox], [role=radio], [role=slider], [role=menuitem]') && !target.closest('[data-action]');
+  return target instanceof Element && target.closest('button, a, input, textarea, select, summary, [contenteditable=true], [role=button], [role=checkbox], [role=radio], [role=slider], [role=menuitem], .es-code') && !target.closest('[data-action]');
 }
 document.querySelectorAll('[data-action]').forEach(button => button.addEventListener('click', () => input(button.dataset.action)));
 window.addEventListener('keydown', event => {
@@ -472,8 +444,6 @@ checkLiveCompanion();
 window.addEventListener('red-companion-settings', checkLiveCompanion);
 
 latestManualSave().then(saved => { if (saved?.actions.length) document.querySelector('#continue-save').disabled = false; });
-document.querySelector('#save-keep').addEventListener('click', () => restoreWith(history));
-document.querySelector('#save-fresh').addEventListener('click', () => restoreWith([]));
 document.querySelector('#talk-open').addEventListener('click', openTalk);
 document.querySelector('#talk-next').addEventListener('click', () => talkAction('page'));
 document.querySelector('#talk-close').addEventListener('click', () => talkAction('close'));
@@ -489,18 +459,17 @@ document.querySelector('#companion').addEventListener('submit', event => {
 document.querySelector('#continue-save').addEventListener('click', async () => {
   const saved = await latestManualSave();
   if (!saved?.actions.length || !confirm('Continue from your last in-game SAVE? Current progress will be replaced.')) return;
-  startGame(true, saved); canvas.focus();
+  startGame(true, saved); screen.focus();
 });
 document.querySelector('#restart').addEventListener('click', () => {
   if (!confirm('Start a new adventure? Your saved progress in this browser will be replaced.')) return;
-  startGame(false); canvas.focus();
+  startGame(false); screen.focus();
 });
 setInterval(() => {
   if (!watching && ready && !busy && !queue.length && ['opening', 'title'].includes(state.mode)) { queue.push('tick'); pump(); }
 }, 125);
 let recording = [], cursor = 0, paused = false, showTimer;
 async function startShow(current) {
-  document.querySelector('#connection').textContent = 'Loading the Boulder Badge run…';
   const loaded = await downloadJson('replay.json', 30, { cache: 'no-cache' });
   if (current !== generation) return;
   recording = loaded;
@@ -512,14 +481,13 @@ async function startShow(current) {
 }
 function showNext() {
   clearTimeout(showTimer);
-  const progress = document.querySelector('#connection');
   if (cursor === recording.length) {
     const won = state.badge === 1 && state.tm34 === 1 && state.mode === 'walk';
-    progress.textContent = won ? 'Run complete · Boulder Badge and TM34 earned' : 'Run ended before the reward.';
+    say('Connection', won ? 'Run complete · Boulder Badge and TM34 earned' : 'Run ended before the reward.');
     document.querySelector('#watch-toggle').hidden = true;
     return;
   }
-  progress.textContent = (paused ? 'Paused' : 'Watching the Boulder Badge run') + ' · ' + cursor.toLocaleString() + ' / ' + recording.length.toLocaleString();
+  say('Connection', (paused ? 'Paused' : 'Watching the Boulder Badge run') + ' · ' + cursor.toLocaleString() + ' / ' + recording.length.toLocaleString());
   if (paused || busy) return;
   const reading = ['intro', 'dialogue', 'naming', 'rival naming', 'starter'].includes(state.mode);
   const gymBattle = state.mode === 'battle' && state.music === 'leader';

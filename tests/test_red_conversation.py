@@ -1,3 +1,4 @@
+import base64
 import importlib.util
 import json
 import sys
@@ -7,7 +8,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 from englishscript import compile_file
-from englishscript.libraries import page
 
 RED = Path(__file__).resolve().parents[1] / "docs" / "red"
 
@@ -16,8 +16,8 @@ class RedConversation(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.frames = []
         self.states = []
-        js = types.SimpleNamespace(redFrame=lambda w, h, p: self.frames.append(bytes(p)),
-                                   redState=lambda s: self.states.append(json.loads(s)))
+        js = types.SimpleNamespace(redPage=self.receive, redState=lambda s: self.states.append(json.loads(s)),
+                                   redSound=lambda commands: None)
         spec = importlib.util.spec_from_file_location("conversation_bridge", RED / "bridge.py")
         self.bridge = importlib.util.module_from_spec(spec)
         with patch.dict(sys.modules, {"js": js}):
@@ -25,7 +25,10 @@ class RedConversation(unittest.IsolatedAsyncioTestCase):
         await compile_file(RED / "main.english").run_async(out=lambda _: None, on_world=self.bridge.remember)
         self.journey = self.bridge.world.named["journey"]
         self.journey.fields.update({"place": "Home", "column": 5, "row": 5, "facing": "north", "mode": "walk"})
-        page.sync(self.bridge.world)
+        self.bridge.show()
+
+    def receive(self, patches):
+        self.frames += [base64.b64decode(patch[4]) for patch in json.loads(patches) if patch[0] == "frame"]
 
     async def test_talk_is_paginated_on_canvas_without_changing_journey(self):
         before = dict(self.journey.fields)

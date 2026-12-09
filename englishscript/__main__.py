@@ -77,7 +77,8 @@ def main(argv=None):
                 where = f"{file}, line {line}" if file else f"line {line}"
                 because = f"   (because {cause})" if cause else ""
                 print(f"{'  ' * depth}[{where}] {sentence}{because}", file=sys.stderr, flush=True)
-        world = program.run(trace=trace, model=model, judge=judge, judges=judges)
+        replaying = bool(args.model) and "replay:" in args.model
+        world = program.run(trace=trace, model=model, judge=judge, judges=judges, simulated=replaying)
         sys.stdout.flush()
         if world.examples:
             noun = "example" if world.examples == 1 else "examples"

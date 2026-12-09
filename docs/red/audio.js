@@ -18,13 +18,10 @@
     let noiseBuffer;
     let waves;
     let timer;
-    let music = "";
+    let song = null;
     let tracks = [];
-    let effectCount = 0;
-    let cryCount = 0;
     let effectPriority = 0;
     let effectUntil = 0;
-    let latest = null;
     let muted = false;
     let paused = false;
     const musicNodes = new Set();
@@ -106,12 +103,11 @@
     function resetTracks() {
       stopNodes(musicNodes);
       tracks = [];
-      music = latest ? latest.music || "" : "";
-      if (!context || !latest || !music) return;
-      const unit = Math.max(40, Math.min(300, Number(latest.tempo) || 144)) / 1280;
+      if (!context || !song || !song.music) return;
+      const unit = Math.max(40, Math.min(300, Number(song.tempo) || 144)) / 1280;
       tracks = ["melody", "harmony", "bass", "percussion"].map((name, voice) => {
-        const intro = parseNotes(latest["intro " + name]);
-        const body = parseNotes(latest[name]);
+        const intro = parseNotes(song["intro " + name]);
+        const body = parseNotes(song[name]);
         return { notes: intro.length ? intro : body, body, intro: intro.length > 0, voice, unit, index: 0, time: context.currentTime + 0.03 };
       });
     }
@@ -146,42 +142,41 @@
       }
     }
 
-    function update(state) {
-      if (!state) return;
-      latest = state;
-      if (!context) return;
-      if ((state.music || "") !== music) resetTracks();
-      const count = Number(state.effectCount) || 0;
-      if (count !== effectCount) {
-        effectCount = count;
-        const priority = Math.max(1, Math.min(3, Number(state["effect priority"]) || 1));
-        if (!muted && !paused && context.state === "running" && (context.currentTime >= effectUntil || priority >= effectPriority)) {
-          stopNodes(effectNodes);
-          effectPriority = priority;
-          let start = context.currentTime + 0.02;
-          for (const item of parseNotes(state.effect).slice(0, 32)) {
-            if (start >= context.currentTime + 2) break;
-            const duration = Math.min(item.duration * 0.075, 1, context.currentTime + 2 - start);
-            note(item.note, start, duration, 4, effectNodes, item.glide);
-            start += duration;
-          }
-          effectUntil = start;
-        }
+    function sing(notes, nodes) {
+      let start = context.currentTime + 0.02;
+      for (const item of parseNotes(notes).slice(0, 32)) {
+        if (start >= context.currentTime + 2) break;
+        const duration = Math.min(item.duration * 0.075, 1, context.currentTime + 2 - start);
+        note(item.note, start, duration, 4, nodes, item.glide);
+        start += duration;
       }
-      const cries = Number(state["cry count"]) || 0;
-      if (cries !== cryCount) {
-        cryCount = cries;
+      return start;
+    }
+
+    function audible() {
+      return !muted && !paused && context.state === "running";
+    }
+
+    const commands = {
+      music: resetTracks,
+      effect(command) {
+        const priority = Math.max(1, Math.min(3, Number(command.priority) || 1));
+        if (!audible() || (context.currentTime < effectUntil && priority < effectPriority)) return;
+        stopNodes(effectNodes);
+        effectPriority = priority;
+        effectUntil = sing(command.notes, effectNodes);
+      },
+      cry(command) {
         stopNodes(cryNodes);
-        if (!muted && !paused && context.state === "running") {
-          let start = context.currentTime + 0.02;
-          for (const item of parseNotes(state.cry).slice(0, 32)) {
-            if (start >= context.currentTime + 2) break;
-            const duration = Math.min(item.duration * 0.075, 1, context.currentTime + 2 - start);
-            note(item.note, start, duration, 4, cryNodes, item.glide);
-            start += duration;
-          }
-        }
-      }
+        if (audible()) sing(command.notes, cryNodes);
+      },
+    };
+
+    function hear(command) {
+      if (!command || !Object.hasOwn(commands, command.sound)) return;
+      if (command.sound === "music") song = command;
+      if (!context) return;
+      commands[command.sound](command);
       schedule();
     }
 
@@ -190,9 +185,7 @@
       if (!prepare()) return Promise.resolve(false);
       return context.resume().then(() => {
         if (!timer) timer = scope.setInterval(schedule, 50);
-        if (latest && needsTracks) {
-          effectCount = Number(latest.effectCount) || 0;
-          cryCount = Number(latest["cry count"]) || 0;
+        if (song && needsTracks) {
           resetTracks();
           schedule();
         }
@@ -238,10 +231,7 @@
       if (context) context.close();
       context = null;
       tracks = [];
-      music = "";
-      latest = null;
-      effectCount = 0;
-      cryCount = 0;
+      song = null;
       effectPriority = 0;
       effectUntil = 0;
       output = null;
@@ -251,7 +241,7 @@
       paused = false;
     }
 
-    return { update, unlock, setMuted, setPaused, close };
+    return { hear, unlock, setMuted, setPaused, close };
   }
   scope.createRedAudio = createRedAudio;
 })(globalThis);

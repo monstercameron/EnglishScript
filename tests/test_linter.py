@@ -247,7 +247,7 @@ class NoFloods(unittest.TestCase):
         todo = (ROOT / "examples" / "todo.english").read_text(encoding="utf-8")
         for right, wrong in (
             ("Let the next position be 1.", "Let the next position be 1 +."),
-            ("To work out the rest (text) of", "To work out the rest (txt) of"),
+            ("To work out the choice (task, if any) from", "To work out the choice (tsk, if any) from"),
             ("A task can be done.", "A task can be done done."),
         ):
             with self.subTest(wrong):

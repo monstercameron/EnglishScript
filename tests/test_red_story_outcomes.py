@@ -18,8 +18,8 @@ class RedStoryOutcomes(unittest.TestCase):
                 shutil.copy(chapter, root / chapter.name)
             story = root / "story.english"
             story.write_text(story.read_text(encoding="utf-8").replace(
-                "This chapter shares only advance and resolve.",
-                "This chapter shares only advance, resolve, storybook, Story and choose."), encoding="utf-8")
+                "This chapter shares only follow the story and resolve.",
+                "This chapter shares only follow the story, resolve, storybook, Story and take the starter."), encoding="utf-8")
             (root / "test.english").write_text(
                 "Use the foundation chapter.\nUse the battle chapter.\nUse the story chapter.\n" + source,
                 encoding="utf-8")
@@ -29,8 +29,8 @@ class RedStoryOutcomes(unittest.TestCase):
     def finish_battle(self, challenger, outcome):
         return self.run_story(f'''Set Journey's place to "Pewter Gym".
 Set Journey's wallet to 1000.
-Set Story's challenger to "{challenger}".
-Set Combat's outcome to "{outcome}".
+Set Story's challenger to {challenger}.
+Set Combat's outcome to {outcome}.
 Resolve.
 ''')
 
@@ -42,7 +42,7 @@ Resolve.
                 self.assertEqual((journey["place"], journey["column"], journey["row"]), ("Home", 2, 6))
                 self.assertEqual(journey["wallet"], 500)
                 self.assertEqual(journey["badge"], 0)
-                self.assertEqual(story["challenger"], "")
+                self.assertIsNone(story["challenger"])
 
     def test_a_loss_leaves_the_forest_trainer_unbeaten(self):
         journey, story = self.finish_battle("forest two", "loss")
@@ -86,19 +86,19 @@ Resolve.
         self.assertEqual(story["scene"], "brock cash")
 
     def test_choosing_without_a_matching_starter_enlists_nothing(self):
-        journey, _ = self.run_story('''Set Journey's stage to "choose starter".
+        journey, _ = self.run_story('''Set Journey's stage to choose starter.
 Set Journey's mode to starter.
 Set Journey's selection to 7.
-Choose.
+Take the starter.
 ''')
         self.assertEqual(journey["starter"], "")
         self.assertEqual(journey["stage"], "choose starter")
         self.assertEqual(journey["mode"], "walk")
 
     def test_choosing_a_starter_enlists_its_pair(self):
-        journey, story = self.run_story('''Set Journey's stage to "choose starter".
+        journey, story = self.run_story('''Set Journey's stage to choose starter.
 Set Journey's selection to 1.
-Choose.
+Take the starter.
 ''')
         self.assertEqual((journey["starter"], journey["rival starter"]), ("Charmander", "Squirtle"))
         self.assertEqual(story["scene"], "starter chosen")

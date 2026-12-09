@@ -1,9 +1,9 @@
-This chapter shares only depict.
+This chapter shares only draw the starter front view.
 
 Use the page library.
 Use the foundation chapter.
 
-To drawbulbasaur at an x (number) by a y (number):
+To draw the bulbasaur at an x (number) by a y (number):
   Let the left be the x + 4.
   Let the top be the y + 3.
   Let the bulb silhouette be a list of 11, 16, 11, 13, 14, 10, 19, 8, 24, 7, 27, 4, 29, 6, 29, 11, 31, 13, 32, 13, 34, 16, 34, 22, 31, 25, 29, 26, 23, 24, 18, 21.
@@ -109,7 +109,7 @@ To drawbulbasaur at an x (number) by a y (number):
   Trace Screen from (the left + 17) by (the top + 30) to (the left + 19) at (the top + 31) with 2.
   Trace Screen from (the left + 16) by (the top + 34) to (the left + 21) at (the top + 34) with 3.
 
-To drawcharmander at an x (number) by a y (number):
+To draw the charmander at an x (number) by a y (number):
   Let the left be the x + 4.
   Let the top be the y + 3.
   Let the tail plume be a list of 23, 2, 27, 7, 31, 9, 35, 12, 38, 16, 38, 19, 36, 23, 32, 27, 28, 29, 26, 30, 27, 26, 31, 23, 32, 20, 30, 15, 28, 12, 27, 8.
@@ -155,7 +155,7 @@ To drawcharmander at an x (number) by a y (number):
   Let the smile be a list of 11, 16, 14, 15, 16, 13, 15, 16, 13, 17.
   Shade Screen at the left by the top with the smile as 3.
 
-To drawsquirtle at an x (number) by a y (number):
+To draw the squirtle at an x (number) by a y (number):
   Let the left be the x + 4.
   Let the top be the y + 3.
   Let the curled tail be a list of 21, 30, 25, 30, 27, 29, 29, 26, 31, 24, 33, 24, 35, 26, 37, 30, 34, 33, 31, 33, 28, 34, 27, 36, 25, 36, 23, 34, 21, 33.
@@ -273,12 +273,12 @@ To drawsquirtle at an x (number) by a y (number):
   Trace Screen from (the left + 22) by (the top + 31) to (the left + 22) at (the top + 33) with 3.
   Trace Screen from (the left + 32) by (the top + 30) to (the left + 33) at (the top + 31) with 3.
 
-To depict a species (text) at an x (number) by a y (number):
+To draw the starter front view for a species (text) at an x (number) by a y (number):
   If the species is "Bulbasaur":
-    Drawbulbasaur at the x by the y.
+    Draw the bulbasaur at the x by the y.
   If the species is "Charmander":
-    Drawcharmander at the x by the y.
+    Draw the charmander at the x by the y.
   If the species is "Squirtle":
-    Drawsquirtle at the x by the y.
+    Draw the squirtle at the x by the y.
 
 

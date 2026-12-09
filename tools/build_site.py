@@ -20,15 +20,19 @@ from __future__ import annotations
 
 import hashlib
 import html
+import importlib.util
 import io
 import json
+import py_compile
 import re
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PLAY = ROOT / "docs" / "play"
+PYODIDE_CACHE_TAG = "cpython-312"
 
 # The programs offered in the playground, in order: (file, title, note).
 EXAMPLES = [
@@ -149,13 +153,33 @@ def phrases_text():
     return json.dumps(rows, indent=1, ensure_ascii=False) + "\n"
 
 
-def package_files():
+def package_sources():
     """(name inside the zip, bytes) for every Python file of the package, in a fixed order."""
     package = ROOT / "englishscript"
     # The language server and the rename tool are for an editor. A browser has no use for them.
     files = sorted(path for path in package.rglob("*.py")
                    if "__pycache__" not in path.parts and path.name not in ("server.py", "rename.py"))
     return [(path.relative_to(ROOT).as_posix(), path.read_bytes().replace(b"\r\n", b"\n")) for path in files]
+
+
+def bytecode(name, source, folder):
+    path = Path(folder) / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(source)
+    cached = Path(importlib.util.cache_from_source(path))
+    py_compile.compile(path, cfile=cached, dfile=name, doraise=True,
+                       invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)
+    return cached.relative_to(folder).as_posix(), cached.read_bytes()
+
+
+def package_files():
+    """The package's sources and, so that Pyodide need not compile them on each load, their bytecode."""
+    if sys.implementation.cache_tag != PYODIDE_CACHE_TAG:
+        raise SystemExit(f"Pyodide runs {PYODIDE_CACHE_TAG}: build the bundle with that Python, "
+                         f"not {sys.implementation.cache_tag}.")
+    sources = package_sources()
+    with tempfile.TemporaryDirectory() as folder:
+        return sources + [bytecode(name, source, folder) for name, source in sources]
 
 
 def build_zip():
@@ -386,13 +410,13 @@ def red_chapters():
     return [unit.file for unit in program.compiler.chapters.values()]
 
 
-RED_HOST = ["main.js", "worker.js", "audio.js", "save-cache.js", "source.js", "keys.js",
+RED_HOST = ["main.js", "worker.js", "audio.js", "save-cache.js", "keys.js",
             "style.css", "source.css", "keys.css", "bridge.py"]
 
 
 def red_host_version():
     digest = hashlib.sha256()
-    for path in [ROOT / "docs" / "red" / name for name in RED_HOST] + [PLAY / "worker-start.js"]:
+    for path in [ROOT / "docs" / "red" / name for name in RED_HOST] + [PLAY / "worker-start.js", PLAY / "page-host.js"]:
         digest.update(path.read_bytes().replace(b"\r\n", b"\n"))
     return digest.hexdigest()[:12]
 
@@ -400,7 +424,7 @@ def red_host_version():
 def stamp_red_page():
     page = ROOT / "docs" / "red" / "index.html"
     text = page.read_text(encoding="utf-8")
-    stamped = re.sub(r'((?:src|href)="[\w-]+\.(?:js|css))(?:\?v=[0-9a-f]+)?"', rf'\1?v={red_host_version()}"', text)
+    stamped = re.sub(r'((?:src|href)="(?:\.\./play/)?[\w-]+\.(?:js|css))(?:\?v=[0-9a-f]+)?"', rf'\1?v={red_host_version()}"', text)
     page.write_text(stamped, encoding="utf-8", newline="\n")
 
 
@@ -410,7 +434,8 @@ def main():
     (ROOT / "docs" / "red" / "chapters.json").write_text(
         json.dumps(red_chapters(), indent=2) + "\n", encoding="utf-8")
     stamp_red_page()
-    (PLAY / "englishscript.zip").write_bytes(build_zip())
+    bundle = build_zip()
+    (PLAY / "englishscript.zip").write_bytes(bundle)
     (PLAY / "examples.json").write_text(examples_text(), encoding="utf-8", newline="\n")
     (PLAY / "phrases.json").write_text(phrases_text(), encoding="utf-8", newline="\n")
     (PLAY / "shelf.json").write_text(shelf_text(), encoding="utf-8", newline="\n")
@@ -418,8 +443,8 @@ def main():
     for name in COPIES:
         (PLAY / name).write_text(copy_text(name), encoding="utf-8", newline="\n")
         print(f"docs/play/{name}: a copy of examples/{name}")
-    files = package_files()
-    print(f"docs/play/englishscript.zip: {len(files)} files, {sum(len(data) for _, data in files):,} bytes of Python")
+    sources = package_sources()
+    print(f"docs/play/englishscript.zip: {len(sources)} modules with their bytecode, {len(bundle):,} bytes")
     print(f"docs/play/examples.json: {len(EXAMPLES)} programs")
     print(f"docs/play/phrases.json: {len(PHRASES)} ways to say things")
     printed = dict(PRINTED)

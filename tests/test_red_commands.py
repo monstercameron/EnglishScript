@@ -34,14 +34,14 @@ Use the battle chapter.
 Enlist "Bulbasaur".
 Confront "Pidgey" at 3.
 Say Orders's phase.
-Command "a".
+Navigate the battle menu with "a".
 Say Orders's phase.
-Command "right".
+Navigate the battle menu with "right".
 Say Combat's choice.
-Command "b".
+Navigate the battle menu with "b".
 Say Orders's phase.
-Command "a".
-Command "a".
+Navigate the battle menu with "a".
+Navigate the battle menu with "a".
 Say Orders's phase.
 Say Combat's turn.
 ''')
@@ -52,8 +52,8 @@ Say Combat's turn.
 Use the battle chapter.
 Enlist "Bulbasaur".
 Confront "Pidgey" at 3.
-Command "z".
-Command "enter".
+Navigate the battle menu with "z".
+Navigate the battle menu with "enter".
 Say Orders's phase.
 ''')
         self.assertEqual(output[0], "commands")
@@ -65,16 +65,16 @@ Enlist "Charmander".
 Confront "Pidgey" at 3.
 Set Combat's foe's health to 100.
 Set Combat's foe's speed to 0.
-Command "a".
-Command "a".
+Navigate the battle menu with "a".
+Navigate the battle menu with "a".
 Say Combat's message.
 Say whether (Combat is reporting).
-Command "down".
+Navigate the battle menu with "down".
 Say Orders's cursor.
-Command "a".
+Navigate the battle menu with "a".
 Say Combat's message.
 Say whether (Combat is reporting).
-Command "a".
+Navigate the battle menu with "a".
 Say Orders's phase.
 ''')
         self.assertEqual(output[:6], ["Charmander used Scratch!", "yes", "1", "Pidgey used Gust!", "no", "moves"])
@@ -86,21 +86,21 @@ Say Orders's phase.
                 shutil.copy(chapter, root / chapter.name)
             story = root / "story.english"
             source = story.read_text(encoding="utf-8")
-            story.write_text(source.replace("This chapter shares only advance and resolve.",
-                                            "This chapter shares only advance, resolve, storybook, Story and engage."),
+            story.write_text(source.replace("This chapter shares only follow the story and resolve.",
+                                            "This chapter shares only follow the story, resolve, storybook, Story and start the battle."),
                              encoding="utf-8")
             output = run("""Use the foundation, commands, battle and story chapters.
 Enlist "Bulbasaur".
 Set Journey's rival starter to "Charmander".
-Set Story's challenger to "rival".
-Engage.
-Command "right".
-Command "down".
-Command "a".
+Set Story's challenger to rival.
+Start the battle.
+Navigate the battle menu with "right".
+Navigate the battle menu with "down".
+Navigate the battle menu with "a".
 Say Combat's message.
-Set Combat's outcome to "escaped".
-Set Story's challenger to "rival".
-Engage.
+Set Combat's outcome to escaped.
+Set Story's challenger to rival.
+Start the battle.
 Say Orders's phase.
 Say Orders's cursor.
 """, folder=root)
@@ -111,9 +111,9 @@ Say Orders's cursor.
 Use the battle chapter.
 Enlist "Bulbasaur".
 Confront "Pidgey" at 3.
-Command "right".
-Command "down".
-Command "a".
+Navigate the battle menu with "right".
+Navigate the battle menu with "down".
+Navigate the battle menu with "a".
 Say Combat's outcome.
 Say Combat's message.
 ''')

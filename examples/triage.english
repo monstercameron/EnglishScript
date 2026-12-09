@@ -38,16 +38,17 @@ To work out the gist (text) of a note (text), ask the model "Say in one line wha
 To sort a letter:
   Judge "Which team should handle this letter?" about the letter and let the pick (team) be the verdict and the sureness (percent) be the likelihood.
   Judge "Is the customer upset, or in a hurry?" about the letter and let the heat (percent) be the chance.
-  # Sure enough to act: send it to the team.
-  If the sureness is at least 85%:
-    Set the letter's team to the pick.
-  # Not sure: send it, but hold it for a person to check.
-  Otherwise if the sureness is at least 50%:
-    Set the letter's team to the pick.
-    Now the letter is held.
-  # Unlikely to be right: a person decides.
-  Otherwise:
-    Now the letter is held.
+  Depending on the sureness:
+    # Sure enough to act: send it to the team.
+    For at least 85%:
+      Set the letter's team to the pick.
+    # Not sure: send it, but hold it for a person to check.
+    For at least 50%:
+      Set the letter's team to the pick.
+      Now the letter is held.
+    # Unlikely to be right: a person decides.
+    Otherwise:
+      Now the letter is held.
   If the heat is at least 70%:
     Now the letter is urgent.
 

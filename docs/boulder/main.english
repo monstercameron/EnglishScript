@@ -1,21 +1,27 @@
-Use the field and scene chapters.
+Use the page library.
+Use the field, scene and controls chapters.
 
 Prepare.
 
-Whenever Input becomes ready:
-  If Input's action is "left":
-    Move by -8 toward 0.
-  If Input's action is "right":
-    Move by 8 toward 0.
-  If Input's action is "up":
-    Move by 0 toward -8.
-  If Input's action is "down":
-    Move by 0 toward 8.
-  Set Input's action to "".
+Whenever Up becomes pressed:
+  Move by 0 toward -8.
 
-Ask the model "Give a short Field Lab calibration message." and let the message (text) be the reply.
+Whenever Left becomes pressed:
+  Move by -8 toward 0.
+
+Whenever Right becomes pressed:
+  Move by 8 toward 0.
+
+Whenever Down becomes pressed:
+  Move by 0 toward 8.
+
+Let the request be "Give a short Field Lab calibration message.".
+Set Connection's wording to "Waiting for reply".
+Set Activity's wording to "Practice request: {the request}".
+Ask the model the request and let the message (text) be the reply.
 If the message is "":
   Set Practice's field note to "No calibration message received.".
 Otherwise:
   Set Practice's field note to the message.
-
+Set Connection's wording to "Ready".
+Set Activity's wording to "Recorded offline practice response: {Practice's field note}".

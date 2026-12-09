@@ -17,8 +17,7 @@ class RedSoundEvents(unittest.TestCase):
                 shutil.copy(chapter, root / chapter.name)
             story = root / "story.english"
             story.write_text(story.read_text(encoding="utf-8").replace(
-                "This chapter shares only advance and resolve.",
-                "This chapter shares only advance, resolve, storybook, Story, finish and meet."), encoding="utf-8")
+                "This chapter shares only follow the story and resolve.\n", ""), encoding="utf-8")
             (root / "test.english").write_text("Use the foundation chapter.\n" + source, encoding="utf-8")
             return compile_file(root / "test.english").run(out=lambda text="": None)
 
@@ -47,10 +46,10 @@ Fight.
 
     def test_badge_and_tm_are_cued_when_received(self):
         world = self.run_scene('''Use the story chapter.
-Set Story's scene to "brock badge".
-Finish.
-Set Story's scene to "brock tm received".
-Finish.
+Set Story's scene to brock badge.
+Finish the dialogue.
+Set Story's scene to brock tm received.
+Finish the dialogue.
 ''')
         self.assertEqual(world.named["score"].fields["effect"], "72:1 76:1 79:1 84:2")
         self.assertEqual(world.named["score"].fields["effect count"], 2)
@@ -71,7 +70,7 @@ Examine.
     def test_nurse_and_parcel(self):
         world = self.run_scene('''Use the story chapter.
 Meet "Nurse".
-Set Journey's stage to "parcel".
+Set Journey's stage to parcel.
 Meet "Clerk".
 ''')
         self.assertEqual(world.named["score"].fields["effect"], "72:1 76:1 79:1 84:2")
@@ -95,7 +94,7 @@ Encounter "Route 22".
     def test_trainer_replacement_cry_preserves_faint_and_victory(self):
         world = self.run_scene('''Use the battle chapter.
 Enlist "Bulbasaur".
-Challenge "brock".
+Challenge brock.
 Set Combat's foe's health to 1.
 Set Combat's foe's speed to 0.
 Fight.
@@ -110,7 +109,7 @@ Fight.
     def test_final_victory_does_not_repeat_a_cry(self):
         world = self.run_scene('''Use the battle chapter.
 Enlist "Bulbasaur".
-Challenge "brock".
+Challenge brock.
 Set Combat's foe's health to 1.
 Set Combat's foe's speed to 0.
 Fight.

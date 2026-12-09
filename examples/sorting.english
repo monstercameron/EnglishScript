@@ -19,7 +19,7 @@ To swap a near (number) with a far (number):
 
 # Bubble sort: walk along the row swapping neighbours that are out of order,
 # and stop after a walk that swaps nothing.
-To sort:
+To sort the row:
   Let the size be the number of items in the row.
   Let unsorted (yes or no) be yes.
   While unsorted is yes:
@@ -37,8 +37,7 @@ To work out the finding (number, if any) of a wanted (number):
   Let the low be 1.
   Let the high be the number of items in the row.
   While the low is at most the high:
-    Let the middle be (the low + the high) rounded down to the nearest 2.
-    Divide the middle by 2.
+    Let the middle be ((the low + the high) / 2) rounded down.
     If the holding at the middle is the wanted:
       The answer is the middle.
     If the holding at the middle is less than the wanted:
@@ -48,13 +47,13 @@ To work out the finding (number, if any) of a wanted (number):
   The answer is nothing.
 
 Say "Before: {the row joined with the gap}"
-Sort.
+Sort the row.
 Say "After:  {the row joined with the gap}"
 Say "That took {the swaps} swaps."
 For example, the row joined with the gap is "3 7 18 25 42 61 77 93".
 For example, the swaps is 14.
-For example, (the first of the row) or else 0 is 3.
-For example, (the last of the row) or else 0 is 93.
+For example, the first of the row is 3.
+For example, the last of the row is 93.
 
 Let the found be the finding of 61.
 If the found is nothing:
@@ -62,5 +61,5 @@ If the found is nothing:
 Otherwise:
   Say "61 is in place {the found}."
 Say "And 50? {the finding of 50}."
-For example, (the finding of 61) or else 0 is 6.
+For example, the finding of 61 is 6.
 For example, the finding of 50 is nothing.

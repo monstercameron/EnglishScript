@@ -1,21 +1,37 @@
-This chapter shares only duel, Combat, fighter, roster, Team, count, reporting, decided, seeded, biding, enlist, heal, calm, recalculate, teach, challenge, confront, encounter, fight, respond, roll, announce, report, proceed, experience needed and capacity.
+This chapter shares only status, outcome, result, challenger, duel, Combat, fighter, roster, Team, count, reporting, decided, seeded, biding, enlist, heal, calm, recalculate, teach, challenge, confront, encounter, fight, respond, roll, announce, report, proceed, experience needed and capacity.
 
 Use the foundation, sound, cries, learnsets, encounters and matchups chapters.
 
-A fighter has a first form (text), a species (text), a level (number), an experience (number), a health (number), a maximum health (number), an attack (number), a defense (number), a special (number), a speed (number), a moves (list of text), a pp (list of numbers), a status (text), an attack stage (number), a defense stage (number), a speed stage (number), an accuracy stage (number), a bide turns (number) and a stored damage (number).
+A status is one of healthy, poisoned, burned or paralyzed.
+An outcome is one of win, loss, fainted, caught or escaped.
+A result is one of caught, escaped, full, trainer, replacement or loss.
+A challenger is one of wild, rival, route rival, gym trainer, forest one, forest two, forest three or brock.
+
+A fighter has a first form (text), a species (text), a level (number) and an experience (number).
+A fighter also has a health (number), a maximum health (number), an attack (number), a defense (number), a special (number) and a speed (number).
+A fighter also has some moves (list of text), some pp (list of numbers) and a status (status).
+A fighter also has an attack stage (number), a defense stage (number), a speed stage (number) and an accuracy stage (number).
+A fighter also has some bide turns (number) and a stored damage (number).
+A fighter starts with a first form of "", a species of "", a level of 0 and an experience of 0.
+A fighter starts with a health of 0, a maximum health of 1, an attack of 1, a defense of 1, a special of 1 and a speed of 1.
+A fighter starts with a status of healthy, an attack stage of 0, a defense stage of 0, a speed stage of 0 and an accuracy stage of 0.
+A fighter starts with some bide turns of 0 and a stored damage of 0.
 A fighter can be seeded.
 A fighter is biding when its bide turns is more than 0.
-Let the statuses always be a list of "", "poisoned", "burned" and "paralyzed".
-A fighter's status is always in the statuses.
-There is a fighter called Empty Ally whose first form is "", whose species is "", whose level is 0, whose experience is 0, whose health is 0, whose maximum health is 1, whose attack is 1, whose defense is 1, whose special is 1, whose speed is 1, whose status is "", whose attack stage is 0, whose defense stage is 0, whose speed stage is 0, whose accuracy stage is 0, whose bide turns is 0 and whose stored damage is 0.
-There is a fighter called Empty Foe whose first form is "", whose species is "", whose level is 0, whose experience is 0, whose health is 0, whose maximum health is 1, whose attack is 1, whose defense is 1, whose special is 1, whose speed is 1, whose status is "", whose attack stage is 0, whose defense stage is 0, whose speed stage is 0, whose accuracy stage is 0, whose bide turns is 0 and whose stored damage is 0.
+There is a fighter called Empty Ally.
+There is a fighter called Empty Foe.
 
 A side is one of ally or foe.
 
-A duel has an ally (fighter), a foe (fighter), a challenger (text), a trainer (text), a foe position (number), a trainer full heals (number), an active (number), an outcome (text), a message (text), a later lines (list of text), a choice (number), a turn (number) and a seed (number).
-There is a duel called Combat whose ally is Empty Ally, whose foe is Empty Foe, whose challenger is "", whose trainer is "", whose foe position is 0, whose trainer full heals is 0, whose active is 0, whose outcome is "", whose message is "", whose choice is 1, whose turn is 0 and whose seed is 47.
-A roster has a members (list of fighters), a selected (number), a result (text) and a notice (text).
-There is a roster called Team whose selected is 1 and whose result is "" and whose notice is "".
+A duel has an ally (fighter), a foe (fighter), a challenger (challenger) and a trainer (text).
+A duel also has a foe position (number), some trainer full heals (number), an active (number) and an outcome (outcome, if any).
+A duel also has a message (text), some later lines (list of text), a choice (number), a turn (number) and a seed (number).
+A duel starts with a challenger of wild, a trainer of "", a foe position of 0, some trainer full heals of 0 and an active of 0.
+A duel starts with a message of "", a choice of 1, a turn of 0 and a seed of 47.
+There is a duel called Combat whose ally is Empty Ally and whose foe is Empty Foe.
+
+A roster has some members (list of fighters), a selected (number), a result (result, if any) and a notice (text).
+There is a roster called Team whose selected is 1 and whose notice is "".
 The count of a roster is the number of items in its members.
 
 A duel is reporting when the number of items in its later lines is more than 0.
@@ -51,35 +67,37 @@ The base stats are health, attack, defense, special and speed, in that order:
   "Diglett" has 10, 55, 25, 45 and 95.
   "Sandshrew" has 50, 75, 85, 30 and 40.
 
-The species traits are experience yield and growth, in that order:
-  "Bulbasaur" has 64 and "medium slow".
-  "Ivysaur" has 141 and "medium slow".
-  "Charmander" has 65 and "medium slow".
-  "Charmeleon" has 142 and "medium slow".
-  "Squirtle" has 66 and "medium slow".
-  "Wartortle" has 143 and "medium slow".
-  "Caterpie" has 53 and "medium fast".
-  "Metapod" has 72 and "medium fast".
-  "Butterfree" has 160 and "medium fast".
-  "Pidgey" has 55 and "medium slow".
-  "Pidgeotto" has 113 and "medium slow".
-  "Pidgeot" has 172 and "medium slow".
-  "Rattata" has 57 and "medium fast".
-  "Raticate" has 116 and "medium fast".
-  "Nidoran F" has 59 and "medium slow".
-  "Nidorina" has 117 and "medium slow".
-  "Nidoran M" has 60 and "medium slow".
-  "Nidorino" has 118 and "medium slow".
-  "Weedle" has 52 and "medium fast".
-  "Kakuna" has 71 and "medium fast".
-  "Beedrill" has 159 and "medium fast".
-  "Pikachu" has 82 and "medium fast".
-  "Spearow" has 58 and "medium fast".
-  "Fearow" has 162 and "medium fast".
-  "Geodude" has 86 and "medium slow".
-  "Onix" has 108 and "medium fast".
-  "Diglett" has 81 and "medium fast".
-  "Sandshrew" has 93 and "medium fast".
+A growth is one of medium fast or medium slow.
+
+The species traits are experience yield and growth (growth), in that order:
+  "Bulbasaur" has 64 and medium slow.
+  "Ivysaur" has 141 and medium slow.
+  "Charmander" has 65 and medium slow.
+  "Charmeleon" has 142 and medium slow.
+  "Squirtle" has 66 and medium slow.
+  "Wartortle" has 143 and medium slow.
+  "Caterpie" has 53 and medium fast.
+  "Metapod" has 72 and medium fast.
+  "Butterfree" has 160 and medium fast.
+  "Pidgey" has 55 and medium slow.
+  "Pidgeotto" has 113 and medium slow.
+  "Pidgeot" has 172 and medium slow.
+  "Rattata" has 57 and medium fast.
+  "Raticate" has 116 and medium fast.
+  "Nidoran F" has 59 and medium slow.
+  "Nidorina" has 117 and medium slow.
+  "Nidoran M" has 60 and medium slow.
+  "Nidorino" has 118 and medium slow.
+  "Weedle" has 52 and medium fast.
+  "Kakuna" has 71 and medium fast.
+  "Beedrill" has 159 and medium fast.
+  "Pikachu" has 82 and medium fast.
+  "Spearow" has 58 and medium fast.
+  "Fearow" has 162 and medium fast.
+  "Geodude" has 86 and medium slow.
+  "Onix" has 108 and medium fast.
+  "Diglett" has 81 and medium fast.
+  "Sandshrew" has 93 and medium fast.
 
 The evolutions are species, in that order:
   "Bulbasaur" from 16 has "Ivysaur".
@@ -127,23 +145,23 @@ The battle moves are pp, power, type, accuracy, effect and chance, in that order
   "Thunder Wave" has 20, 0, "electric", 255, "paralyze" and 0.
   "Bide" has 10, 0, "normal", 255, "bide" and 0.
 
-The trainer teams are species, level, trainer and taught move, in that order:
-  "rival 1" has "rival starter", 5, "RIVAL" and "".
-  "route rival 1" has "Pidgey", 9, "RIVAL" and "".
-  "route rival 2" has "rival starter", 8, "RIVAL" and "".
-  "forest one 1" has "Weedle", 6, "BUG CATCHER" and "".
-  "forest one 2" has "Caterpie", 6, "BUG CATCHER" and "".
-  "forest two 1" has "Weedle", 7, "BUG CATCHER" and "".
-  "forest two 2" has "Kakuna", 7, "BUG CATCHER" and "".
-  "forest two 3" has "Weedle", 7, "BUG CATCHER" and "".
-  "forest three 1" has "Weedle", 9, "BUG CATCHER" and "".
-  "gym trainer 1" has "Diglett", 11, "JR.TRAINER" and "".
-  "gym trainer 2" has "Sandshrew", 11, "JR.TRAINER" and "".
-  "brock 1" has "Geodude", 12, "BROCK" and "".
-  "brock 2" has "Onix", 14, "BROCK" and "Bide".
+The trainer teams give a species (text), a level (number), a trainer (text) and a taught move (text) for a challenger (challenger) at a position (number):
+  rival at 1 gives "rival starter", 5, "RIVAL" and "".
+  route rival at 1 gives "Pidgey", 9, "RIVAL" and "".
+  route rival at 2 gives "rival starter", 8, "RIVAL" and "".
+  forest one at 1 gives "Weedle", 6, "BUG CATCHER" and "".
+  forest one at 2 gives "Caterpie", 6, "BUG CATCHER" and "".
+  forest two at 1 gives "Weedle", 7, "BUG CATCHER" and "".
+  forest two at 2 gives "Kakuna", 7, "BUG CATCHER" and "".
+  forest two at 3 gives "Weedle", 7, "BUG CATCHER" and "".
+  forest three at 1 gives "Weedle", 9, "BUG CATCHER" and "".
+  gym trainer at 1 gives "Diglett", 11, "JR.TRAINER" and "".
+  gym trainer at 2 gives "Sandshrew", 11, "JR.TRAINER" and "".
+  brock at 1 gives "Geodude", 12, "BROCK" and "".
+  brock at 2 gives "Onix", 14, "BROCK" and "Bide".
 
-The trainer supplies are full heals, in that order:
-  "brock" has 5.
+The trainer supplies give some full heals (number) for a challenger (challenger):
+  brock gives 5.
 
 The effect immunities are immune type, in that order:
   "poison" has "poison".
@@ -152,41 +170,37 @@ The effect immunities are immune type, in that order:
   "seed" has "grass".
 
 To work out the stat (number) from a base (number) at a level (number):
-  Let the result be (((the base + 8) * 2 * the level / 100) rounded down to the nearest 1) + 5.
+  Let the result be (((the base + 8) * 2 * the level / 100) rounded down) + 5.
   The answer is the result.
 
 To work out the health stat (number) from a base (number) at a level (number):
-  Let the result be (((the base + 8) * 2 * the level / 100) rounded down to the nearest 1) + the level + 10.
+  Let the result be (((the base + 8) * 2 * the level / 100) rounded down) + the level + 10.
   The answer is the result.
 
 To work out the experience needed (number) for a species (text) at a level (number):
-  Let the traits be the species traits for the species.
-  If the traits is nothing:
-    Fail because "No growth rate for {the species}.".
-  If the traits's growth is "medium slow":
-    The answer is ((6 * the level * the level * the level / 5) rounded down to the nearest 1) - 15 * the level * the level + 100 * the level - 140.
+  Let the traits be the species traits for the species or else fail because "No growth rate for {the species}.".
+  If the traits's growth is medium slow:
+    The answer is ((6 * the level * the level * the level / 5) rounded down) - 15 * the level * the level + 100 * the level - 140.
   The answer is the level * the level * the level.
 
 To work out the capacity (number) of a move (text):
-  Let the entry be the battle moves for the move.
-  If the entry is nothing:
-    Fail because "No PP capacity for {the move}.".
+  Let the entry be the battle moves for the move or else fail because "No PP capacity for {the move}.".
   The answer is the entry's pp.
 
-To work out the category (text) of a move (text):
-  Let the entry be the battle moves for the move.
-  If the entry is nothing:
-    Fail because "No battle data for {the move}.".
+A category is one of physical, special or status.
+
+To work out the category (category) of a move (text):
+  Let the entry be the battle moves for the move or else fail because "No battle data for {the move}.".
   If the entry's power is 0:
-    The answer is "status".
+    The answer is status.
   If the entry's type is one of "fire", "water", "grass", "electric", "psychic", "ice" or "dragon":
-    The answer is "special".
-  The answer is "physical".
+    The answer is special.
+  The answer is physical.
 
 To work out the adjusted (number) of a value (number) at a stage (number):
-  Let the result be (the value * (2 + the stage) / 2) rounded down to the nearest 1.
+  Let the result be (the value * (2 + the stage) / 2) rounded down.
   If the stage is less than 0:
-    Set the result to (the value * 2 / (2 - the stage)) rounded down to the nearest 1.
+    Set the result to (the value * 2 / (2 - the stage)) rounded down.
   The answer is the larger of 1 and the result.
 
 To work out the clamped stage (number) from a stage (number) by a change (number):
@@ -194,8 +208,8 @@ To work out the clamped stage (number) from a stage (number) by a change (number
 
 To work out the effective attack (number) of a fighter:
   Let the result be the adjusted of the fighter's attack at the fighter's attack stage.
-  If the fighter's status is "burned":
-    Set the result to the larger of 1 and ((the result / 2) rounded down to the nearest 1).
+  If the fighter's status is burned:
+    Set the result to the larger of 1 and ((the result / 2) rounded down).
   The answer is the result.
 
 To work out the effective defense (number) of a fighter:
@@ -203,33 +217,27 @@ To work out the effective defense (number) of a fighter:
 
 To work out the effective speed (number) of a fighter:
   Let the result be the adjusted of the fighter's speed at the fighter's speed stage.
-  If the fighter's status is "paralyzed":
-    Set the result to the larger of 1 and ((the result / 4) rounded down to the nearest 1).
+  If the fighter's status is paralyzed:
+    Set the result to the larger of 1 and ((the result / 4) rounded down).
   The answer is the result.
 
 To work out the hit chance (number) of a move (text) for an attacker (fighter):
-  Let the entry be the battle moves for the move.
-  If the entry is nothing:
-    Fail because "No battle data for {the move}.".
+  Let the entry be the battle moves for the move or else fail because "No battle data for {the move}.".
   The answer is the adjusted of the entry's accuracy at the attacker's accuracy stage.
 
 To work out the critical chance (number) of a fighter:
-  Let the profile be the base stats for the fighter's species.
-  If the profile is nothing:
-    Fail because "No base stats for {the fighter's species}.".
+  Let the profile be the base stats for the fighter's species or else fail because "No base stats for {the fighter's species}.".
   The answer is the profile's speed / 2.
 
 To work out the damage (number) from a level (number) with a power (number) by an attack (number) against a defense (number):
-  Let the step be (2 * the level / 5) rounded down to the nearest 1.
+  Let the step be (2 * the level / 5) rounded down.
   Set the step to the step + 2.
-  Set the step to (the step * the power * the attack / the defense) rounded down to the nearest 1.
-  Set the step to (the step / 50) rounded down to the nearest 1.
+  Set the step to (the step * the power * the attack / the defense) rounded down.
+  Set the step to (the step / 50) rounded down.
   The answer is the step + 2.
 
 To work out the base damage (number) of a move (text) from an attacker (fighter) against a defender (fighter) with a critical (yes or no):
-  Let the entry be the battle moves for the move.
-  If the entry is nothing:
-    Fail because "No battle data for {the move}.".
+  Let the entry be the battle moves for the move or else fail because "No battle data for {the move}.".
   Let the strike level be the attacker's level.
   Let the strength be the effective attack of the attacker.
   Let the guard be the effective defense of the defender.
@@ -237,24 +245,20 @@ To work out the base damage (number) of a move (text) from an attacker (fighter)
     Set the strike level to the attacker's level * 2.
     Set the strength to the attacker's attack.
     Set the guard to the defender's defense.
-  If the category of the move is "special":
+  If the category of the move is special:
     Set the strength to the attacker's special.
     Set the guard to the defender's special.
   Let the hit be the damage from the strike level with the entry's power by the strength against the guard.
   If the entry's type is in the types of the attacker's species:
-    Set the hit to (the hit * 3 / 2) rounded down to the nearest 1.
-  The answer is (the hit * (the effectiveness of the entry's type against the defender's species)) rounded down to the nearest 1.
+    Set the hit to (the hit * 3 / 2) rounded down.
+  The answer is (the hit * (the effectiveness of the entry's type against the defender's species)) rounded down.
 
 To work out the varied damage (number) from a hit (number) with a seed (number):
   Let the variation be 217 + the remainder of the seed divided by 39.
-  Let the result be (the hit * the variation / 255) rounded down to the nearest 1.
+  Let the result be (the hit * the variation / 255) rounded down.
   The answer is the larger of 1 and the result.
 
-To work out the immunity (yes or no) of a fighter to an effect (text):
-  Let the protection be the effect immunities for the effect.
-  If the protection is nothing:
-    The answer is no.
-  The answer is whether (the protection's immune type is in the types of the fighter's species).
+A fighter is immune to an effect (text) when the immune type of (the effect immunities for the effect) or else "" is in the types of its species.
 
 To work out the move picked (text) by a fighter with a roll (number):
   Let the count be the number of items in the fighter's moves.
@@ -268,19 +272,14 @@ To work out the move priority (number) of a move (text):
     The answer is 1.
   The answer is 0.
 
-To work out the ally strikes first (yes or no) with a move (text) against a counter move (text):
-  If the move priority of the move is not the move priority of the counter move:
-    The answer is whether (the move priority of the move is more than the move priority of the counter move).
-  The answer is whether (the effective speed of Combat's foe is not more than the effective speed of Combat's ally).
+A fighter is quicker with a move (text) against a counter move (text) when the move priority of the move is more than the move priority of the counter move or (the move priority of the move is the move priority of the counter move and the effective speed of the fighter is at least the effective speed of Combat's foe).
 
 To work out the experience reward (number):
-  Let the traits be the species traits for Combat's foe's species.
-  If the traits is nothing:
-    Fail because "No experience yield for {Combat's foe's species}.".
-  Let the reward be (the traits's experience yield * Combat's foe's level / 7) rounded down to the nearest 1.
-  If Combat's challenger is "wild":
+  Let the traits be the species traits for Combat's foe's species or else fail because "No experience yield for {Combat's foe's species}.".
+  Let the reward be (the traits's experience yield * Combat's foe's level / 7) rounded down.
+  If Combat's challenger is wild:
     The answer is the reward.
-  The answer is (the reward * 3 / 2) rounded down to the nearest 1.
+  The answer is (the reward * 3 / 2) rounded down.
 
 To clear a duel:
   Set the duel's message to "".
@@ -306,9 +305,7 @@ To roll:
   Set Combat's seed to the remainder of (Combat's seed * 109 + 89) divided by 256.
 
 To recalculate a fighter:
-  Let the profile be the base stats for the fighter's species.
-  If the profile is nothing:
-    Fail because "No base stats for {the fighter's species}.".
+  Let the profile be the base stats for the fighter's species or else fail because "No base stats for {the fighter's species}.".
   Set the fighter's maximum health to the health stat from the profile's health at the fighter's level.
   Set the fighter's attack to the stat from the profile's attack at the fighter's level.
   Set the fighter's defense to the stat from the profile's defense at the fighter's level.
@@ -330,7 +327,7 @@ To teach a fighter:
 
 To heal a fighter:
   Set the fighter's health to the fighter's maximum health.
-  Set the fighter's status to "".
+  Set the fighter's status to healthy.
   Let the full pp be an empty list of numbers.
   For each move in the fighter's moves:
     Add the capacity of the move to the full pp.
@@ -346,7 +343,7 @@ To calm a fighter:
   Now the fighter is not seeded.
 
 To raise a species (text) at a level (number) as a side (side):
-  Let the newcomer be a new fighter whose first form is the species, whose species is the species, whose level is the level, whose experience is 0, whose health is 0, whose maximum health is 1, whose attack is 1, whose defense is 1, whose special is 1, whose speed is 1, whose status is "", whose attack stage is 0, whose defense stage is 0, whose speed stage is 0, whose accuracy stage is 0, whose bide turns is 0 and whose stored damage is 0.
+  Let the newcomer be a new fighter whose first form is the species, whose species is the species and whose level is the level.
   Recalculate the newcomer.
   Teach the newcomer.
   Heal the newcomer.
@@ -364,7 +361,7 @@ To enlist a species (text):
   Add Combat's ally to Team's members.
   Set Team's selected to Team's count.
 
-To prepare for a challenger (text):
+To prepare for a challenger (challenger):
   Sound "encounter".
   Set Combat's challenger to the challenger.
   Set Combat's trainer to "".
@@ -372,22 +369,15 @@ To prepare for a challenger (text):
   Let the supplies be the trainer supplies for the challenger.
   Set Combat's trainer full heals to the supplies's full heals or else 0.
   Set Combat's active to 1.
-  Set Combat's outcome to "".
+  Set Combat's outcome to nothing.
   Set Combat's choice to 1.
   Set Combat's turn to 0.
   Calm Combat's ally.
   Clear Combat.
 
-To work out the reserve (yes or no):
-  If Combat's challenger is "wild":
-    The answer is no.
-  The answer is whether (the trainer teams for "{Combat's challenger} {Combat's foe position + 1}" is not nothing).
-
 To summon:
   Add 1 to Combat's foe position.
-  Let the member be the trainer teams for "{Combat's challenger} {Combat's foe position}".
-  If the member is nothing:
-    Fail because "No trainer team member {Combat's foe position} for {Combat's challenger}.".
+  Let the member be the trainer teams for Combat's challenger at Combat's foe position or else fail because "No trainer team member {Combat's foe position} for {Combat's challenger}.".
   Let the species be the member's species.
   If the species is "rival starter":
     Set the species to Journey's rival starter.
@@ -401,12 +391,12 @@ To summon:
   Announce "{Combat's trainer} sent out {Combat's foe's species}!".
   Cry Combat's foe's species.
 
-To challenge a challenger (text):
+To challenge a challenger (challenger):
   Prepare for the challenger.
   Summon.
 
 To confront a species (text) at a level (number):
-  Prepare for "wild".
+  Prepare for wild.
   Raise the species at the level as foe.
   Announce "A wild {Combat's foe's species} appeared!".
   Cry Combat's foe's species.
@@ -414,9 +404,7 @@ To confront a species (text) at a level (number):
 To encounter a place (text):
   Roll.
   Let the slot be the wild slot for Combat's seed.
-  Let the meeting be the wild encounters for "{the place} {the slot}" or else the wild encounters for the place.
-  If the meeting is nothing:
-    Fail because "No wild encounter for {the place} in slot {the slot}.".
+  Let the meeting be the wild encounters for the place at the slot or else the wild encounters for the place at 1 or else fail because "No wild encounter for {the place} in slot {the slot}.".
   Confront the meeting's species at the meeting's level.
 
 To wound a fighter by an amount (number):
@@ -427,13 +415,13 @@ To wound a fighter by an amount (number):
 To afflict a fighter with an effect (text):
   Depending on the effect:
     For "poison":
-      Set the fighter's status to "poisoned".
+      Set the fighter's status to poisoned.
       Announce "{the fighter's species} was poisoned!".
     For "burn":
-      Set the fighter's status to "burned".
+      Set the fighter's status to burned.
       Announce "{the fighter's species} was burned!".
     For "paralyze":
-      Set the fighter's status to "paralyzed".
+      Set the fighter's status to paralyzed.
       Announce "{the fighter's species} is paralyzed!".
 
 To bring about an effect (text) from an attacker (fighter) on a defender (fighter):
@@ -466,34 +454,23 @@ To bring about an effect (text) from an attacker (fighter) on a defender (fighte
       Set the attacker's stored damage to 0.
       Announce "{the attacker's species} began to Bide!".
 
-To work out the blocked (yes or no) of an effect (text) on a defender (fighter):
-  If the immunity of the defender to the effect is yes:
-    The answer is yes.
-  If the effect is one of "poison", "burn" or "paralyze":
-    The answer is whether (the defender's status is not "").
-  If the effect is "seed":
-    The answer is whether (the defender is seeded).
-  The answer is no.
+A fighter is protected from an effect (text) when it is immune to the effect or (the effect is one of "poison", "burn" or "paralyze" and its status is not healthy) or (the effect is "seed" and it is seeded).
 
 To complete a move (text) from an attacker (fighter) on a defender (fighter) with a hit (number):
-  Let the entry be the battle moves for the move.
-  If the entry is nothing:
-    Fail because "No battle data for {the move}.".
+  Let the entry be the battle moves for the move or else fail because "No battle data for {the move}.".
   If the entry's effect is "recoil":
-    Wound the attacker by the larger of 1 and ((the hit / 2) rounded down to the nearest 1).
+    Wound the attacker by the larger of 1 and ((the hit / 2) rounded down).
     Announce "{the attacker's species} is hit with recoil!".
   If the entry's chance is 0 or the defender's health is less than 1:
     Stop.
-  If the blocked of the entry's effect on the defender is yes:
+  If the defender is protected from the entry's effect:
     Stop.
   Roll.
   If Combat's seed is less than the entry's chance:
     Bring about the entry's effect from the attacker on the defender.
 
 To strike a defender (fighter) with a move (text) from an attacker (fighter):
-  Let the entry be the battle moves for the move.
-  If the entry is nothing:
-    Fail because "No battle data for {the move}.".
+  Let the entry be the battle moves for the move or else fail because "No battle data for {the move}.".
   Let the multiplier be the effectiveness of the entry's type against the defender's species.
   If the multiplier is 0:
     Announce "It doesn't affect {the defender's species}!".
@@ -513,17 +490,15 @@ To strike a defender (fighter) with a move (text) from an attacker (fighter):
   Complete the move from the attacker on the defender with the hit.
 
 To perform a move (text) from an attacker (fighter) against a defender (fighter):
-  Let the entry be the battle moves for the move.
-  If the entry is nothing:
-    Fail because "No battle data for {the move}.".
+  Let the entry be the battle moves for the move or else fail because "No battle data for {the move}.".
   Announce "{the attacker's species} used {the move}!".
   Roll.
   If Combat's seed is at least the hit chance of the move for the attacker:
     Announce "But it missed!".
     Stop.
-  If the category of the move is not "status":
+  If the category of the move is not status:
     Strike the defender with the move from the attacker.
-  Otherwise if the blocked of the entry's effect on the defender is yes:
+  Otherwise if the defender is protected from the entry's effect:
     Announce "But it failed!".
   Otherwise:
     Bring about the entry's effect from the attacker on the defender.
@@ -541,13 +516,13 @@ To bide for an attacker (fighter) against a defender (fighter):
   Set the attacker's stored damage to 0.
 
 To work out the ailment harm (number) of a fighter:
-  The answer is the larger of 1 and ((the fighter's maximum health / 16) rounded down to the nearest 1).
+  The answer is the larger of 1 and ((the fighter's maximum health / 16) rounded down).
 
 To harm a fighter:
-  If the fighter's status is "poisoned":
+  If the fighter's status is poisoned:
     Wound the fighter by the ailment harm of the fighter.
     Announce "{the fighter's species} was hurt by poison!".
-  If the fighter's status is "burned":
+  If the fighter's status is burned:
     Wound the fighter by the ailment harm of the fighter.
     Announce "{the fighter's species} was hurt by its burn!".
 
@@ -560,7 +535,7 @@ To sap a fighter for a seeder (fighter):
 To act with a move (text) from an attacker (fighter) against a defender (fighter):
   If the attacker is biding:
     Bide for the attacker against the defender.
-  Otherwise if the attacker's status is "paralyzed":
+  Otherwise if the attacker's status is paralyzed:
     Roll.
     If Combat's seed is less than 64:
       Announce "{the attacker's species} is fully paralyzed!".
@@ -574,9 +549,9 @@ To act with a move (text) from an attacker (fighter) against a defender (fighter
     Sap the attacker for the defender.
 
 To counter with a move (text):
-  If Combat's foe's status is not "" and Combat's trainer full heals is more than 0:
+  If Combat's foe's status is not healthy and Combat's trainer full heals is more than 0:
     Subtract 1 from Combat's trainer full heals.
-    Set Combat's foe's status to "".
+    Set Combat's foe's status to healthy.
     Announce "{Combat's trainer} used Full Heal on {Combat's foe's species}!".
     Stop.
   Act with the move from Combat's foe against Combat's ally.
@@ -602,7 +577,7 @@ To reward a fighter with an amount (number):
 
 To win:
   Set Combat's active to 0.
-  Set Combat's outcome to "win".
+  Set Combat's outcome to win.
   Sound "victory".
   Announce "You won the battle!".
 
@@ -611,7 +586,8 @@ To defeat a fighter:
   Announce "{the fighter's species} fainted!".
   If Combat's ally's health is more than 0:
     Reward Combat's ally with the experience reward.
-  If the reserve is yes:
+  Let the next member be the trainer teams for Combat's challenger at (Combat's foe position + 1).
+  If the next member is not nothing:
     Summon.
     Sound "faint".
   Otherwise:
@@ -620,7 +596,7 @@ To defeat a fighter:
 To faint a fighter:
   Set the fighter's health to 0.
   Set Combat's active to 0.
-  Set Combat's outcome to "fainted".
+  Set Combat's outcome to fainted.
   Announce "{the fighter's species} fainted!".
   Sound "faint".
 
@@ -644,7 +620,7 @@ To respond:
     Sound "hit".
 
 To clash with a move (text) against a counter move (text):
-  If the ally strikes first with the move against the counter move is yes:
+  If Combat's ally is quicker with the move against the counter move:
     Act with the move from Combat's ally against Combat's foe.
     If Combat is not decided:
       Counter with the counter move.

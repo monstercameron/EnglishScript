@@ -1,10 +1,14 @@
-This chapter shares only pack, Stock, inventory, catalogue, examine and available feature.
+This chapter shares only pack, Stock, navigate the menus, draw the menu, examine and available feature.
 
 Use the page library.
 Use the foundation, battle, party, maps, lettering, sound and town map chapters.
 
-A pack has a potions (number), a cursor (number), a notice (text), a save request (number), an antidotes (number), a balls (number), a moon stones (number), a hp ups (number), a found (list of text) and a shop item (number).
-There is a pack called Stock whose potions is 0 and whose cursor is 0 and whose notice is "" and whose save request is 0 and whose antidotes is 0 and whose balls is 0 and whose moon stones is 0 and whose hp ups is 0 and whose shop item is 0.
+A pack has some potions (number), a cursor (number), a notice (text) and a save request (number).
+A pack also has some antidotes (number), some balls (number), some moon stones (number) and some hp ups (number).
+A pack also has some found (list of text) and a shop item (number).
+A pack starts with some potions of 0, a cursor of 0, a notice of "" and a save request of 0.
+A pack starts with some antidotes of 0, some balls of 0, some moon stones of 0, some hp ups of 0 and a shop item of 0.
+There is a pack called Stock.
 
 The field finds are place and found message, in that order:
   "Potion" has "Viridian Forest" and "Found a POTION!".
@@ -115,10 +119,10 @@ To treat a fighter with a pack:
 To cure a fighter with a pack:
   If the pack's antidotes is less than 1:
     Set the pack's notice to "NO ANTIDOTES".
-  Otherwise if the fighter's status is not "poisoned":
+  Otherwise if the fighter's status is not poisoned:
     Set the pack's notice to "NO POISON TO CURE".
   Otherwise:
-    Set the fighter's status to "".
+    Set the fighter's status to healthy.
     Subtract 1 from the pack's antidotes.
     Set the pack's notice to "POISON CURED".
     Sound "heal".
@@ -133,16 +137,15 @@ To toss with a pack:
     Set the pack's notice to "USE IN BATTLE".
   Otherwise:
     Capture.
-    If Team's result is "caught" or Team's result is "escaped":
+    If Team's result is one of caught or escaped:
       Subtract 1 from the pack's balls.
       Set Journey's mode to battle.
-      If Team's result is "escaped":
+      If Team's result is escaped:
         Respond.
+    Otherwise if Team's result is full:
+      Set the pack's notice to "PARTY IS FULL".
     Otherwise:
-      If Team's result is "full":
-        Set the pack's notice to "PARTY IS FULL".
-      Otherwise:
-        Set the pack's notice to "TRAINER'S POKEMON".
+      Set the pack's notice to "TRAINER'S POKEMON".
 
 To check an adventure with a pack:
   If the adventure's parcel is 1:
@@ -161,26 +164,27 @@ To map a place (text) with a pack:
     Set the pack's notice to "".
 
 To unpack a pack:
-  If the pack's cursor is 0:
-    Treat Combat's ally with the pack.
-  Otherwise if the pack's cursor is 1:
-    Toss with the pack.
-  Otherwise if the pack's cursor is 2:
-    Cure Combat's ally with the pack.
-  Otherwise if the pack's cursor is 3:
-    Set the pack's notice to "MOON STONE".
-  Otherwise if the pack's cursor is 4:
-    Set the pack's notice to "HP UP".
-  Otherwise if the pack's cursor is 5:
-    Check Journey with the pack.
-  Otherwise if the pack's cursor is 6 and Journey's town map is 1:
-    Map Journey's place with the pack.
-  Otherwise:
-    If Journey's mode is battle bag:
-      Set Journey's mode to battle.
+  Depending on the pack's cursor:
+    For 0:
+      Treat Combat's ally with the pack.
+    For 1:
+      Toss with the pack.
+    For 2:
+      Cure Combat's ally with the pack.
+    For 3:
+      Set the pack's notice to "MOON STONE".
+    For 4:
+      Set the pack's notice to "HP UP".
+    For 5:
+      Check Journey with the pack.
+    For 6, when Journey's town map is 1:
+      Map Journey's place with the pack.
     Otherwise:
-      Set Journey's mode to field menu.
-      Set the pack's cursor to 1.
+      If Journey's mode is battle bag:
+        Set Journey's mode to battle.
+      Otherwise:
+        Set Journey's mode to field menu.
+        Set the pack's cursor to 1.
 
 To pause an adventure for a pack with a key (text):
   If the key is "start":
@@ -189,7 +193,7 @@ To pause an adventure for a pack with a key (text):
     Set the pack's notice to "".
 
 To close an adventure for a pack with a key (text):
-  If the key is "b" or the key is "a" or the key is "start":
+  If the key is one of "b", "a" or "start":
     Set the adventure's mode to field menu.
     Set the pack's cursor to the trainer entry.
 
@@ -219,7 +223,7 @@ To arrange a roster for a pack with a key (text):
       Respond.
 
 To scroll a pack with a key (text):
-  If the key is "b" or the key is "start":
+  If the key is one of "b" or "start":
     Set Journey's mode to walk.
     Stop.
   If the key is "up":
@@ -303,7 +307,7 @@ To shop a pack with a key (text):
     Otherwise:
       Set the pack's notice to "NOT ENOUGH MONEY".
 
-To inventory a key (text):
+To navigate the menus with a key (text):
   Depending on Journey's mode:
     For walk:
       Pause Journey for Stock with the key.
@@ -318,7 +322,7 @@ To inventory a key (text):
     For shop:
       Shop Stock with the key.
 
-To catalogue:
+To draw the menu:
   Fill Screen from 0 by 0 with 160 over 144 as 3.
   Fill Screen from 3 by 3 with 154 over 138 as 0.
   Depending on Journey's mode:

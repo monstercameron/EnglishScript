@@ -1,59 +1,61 @@
-This chapter shares only discussion, commanded, open, Talk, heed and portray.
+This chapter shares only discussion, commanded, open, Talk, heed and draw the talk box.
 
 Use the page library.
 Use the foundation, maps, people and lettering chapters.
 
 A stage is one of closed, composing, waiting or answering.
+A request is one of opening, asking, replying, paging or closing.
 
-A discussion has a command (text), a phase (stage), an actor (text), a question (text), a wording (text), a transcript (text), a page (text) and a remainder (text).
-A discussion is commanded when its command is not "".
+A discussion has a command (request, if any), a phase (stage), an actor (text) and a question (text).
+A discussion also has a wording (text), a transcript (text), a page (text) and a remainder (text).
+A discussion starts with a phase of closed, an actor of "" and a question of "".
+A discussion starts with a wording of "", a transcript of "", a page of "" and a remainder of "".
+A discussion is commanded when it has a command.
 A discussion is open when its phase is not closed.
-There is a discussion called Talk whose command is "" and whose phase is closed and whose actor is "" and whose question is "" and whose wording is "" and whose transcript is "" and whose page is "" and whose remainder is "".
+There is a discussion called Talk.
 
 To heed a discussion:
+  If the discussion has no command:
+    Stop.
   Let the command be the discussion's command.
-  Set the discussion's command to "".
-  If the command is "open":
-    If the discussion's phase is closed and Journey's mode is one of walk or dialogue:
+  Set the discussion's command to nothing.
+  Depending on the command and the discussion's phase:
+    For opening and closed, when Journey's mode is one of walk or dialogue:
       Let the nearby person be the person ahead.
       If the nearby person is not "":
         Set the discussion's actor to the nearby person.
         Set the discussion's phase to composing.
-    Stop.
-  If the command is "close":
-    Set the discussion's phase to closed.
-    Set the discussion's actor to "".
-    Set the discussion's question to "".
-    Set the discussion's wording to "".
-    Set the discussion's transcript to "".
-    Set the discussion's page to "".
-    Set the discussion's remainder to "".
-    Stop.
-  If the command is "ask" and the discussion's phase is composing:
-    Converse with the discussion's actor about the discussion's question.
-    Set the discussion's phase to waiting.
-    Stop.
-  If the command is "reply" and the discussion's phase is waiting:
-    Set the discussion's page to the discussion's wording.
-    Set the discussion's remainder to the caption remainder for the discussion's page.
-    Set the discussion's phase to answering.
-    Stop.
-  If the command is "page" and the discussion's phase is answering:
-    If the discussion's remainder is "":
+    For closing and anything:
+      Set the discussion's phase to closed.
+      Set the discussion's actor to "".
+      Set the discussion's question to "".
+      Set the discussion's wording to "".
+      Set the discussion's transcript to "".
+      Set the discussion's page to "".
+      Set the discussion's remainder to "".
+    For asking and composing:
+      Converse with the discussion's actor about the discussion's question.
+      Set the discussion's phase to waiting.
+    For replying and waiting:
+      Set the discussion's page to the discussion's wording.
+      Set the discussion's remainder to the caption remainder for the discussion's page.
+      Set the discussion's phase to answering.
+    For paging and answering, when the discussion's remainder is "":
       Set the discussion's phase to composing.
-    Otherwise:
+    For paging and answering:
       Set the discussion's page to the discussion's remainder.
       Set the discussion's remainder to the caption remainder for the discussion's page.
 
-To portray:
+To draw the talk box:
   Fill Screen from 0 by 80 with 160 over 16 as 3.
   Fill Screen from 2 by 82 with 156 over 14 as 0.
   Inscribe (the first 23 letters of Talk's actor) at 8 by 85.
-  If Talk's phase is composing:
-    Caption "What would you like to ask?".
-  Otherwise if Talk's phase is waiting:
-    Caption "Thinking...".
-  Otherwise:
-    Caption Talk's page.
+  Depending on Talk's phase:
+    For composing:
+      Caption "What would you like to ask?".
+    For waiting:
+      Caption "Thinking...".
+    Otherwise:
+      Caption Talk's page.
 
 

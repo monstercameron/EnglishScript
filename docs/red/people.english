@@ -3,32 +3,21 @@ This chapter shares only companion, Speaker and converse.
 Use the foundation chapter.
 
 A companion has an actor (text), a question (text), a response (text), an identity (text), a profile (text) and a voice (text).
-There is a companion called Speaker whose actor is "" and whose question is "" and whose response is "" and whose identity is "" and whose profile is "" and whose voice is "".
+A companion starts with an actor of "", a question of "", a response of "", an identity of "", a profile of "" and a voice of "".
+There is a companion called Speaker.
 
 Use the maps and characters chapters.
 
+A quotation looks like a quote mark, any text, and one of a quote mark or the end.
+A curly apostrophe looks like "’".
+A stray looks like a character other than one of the characters of "abcdefghijklmnopqrstuvwxyz'".
+A divider looks like a character other than one of the characters of "abcdefghijklmnopqrstuvwxyz".
+A placeholder looks like "[", some letters or spaces called the label, and "]".
+
 To work out the spoken words (text) of a question (text):
-  Let the wording be the question in lower case.
-  Let the spoken be "".
-  Let the quoted be no.
-  Let the position be 0.
-  Repeat the length of the wording times:
-    Add 1 to the position.
-    Let the mark be letter the position of the wording or else "".
-    If the mark is one of """", "“" or "”":
-      If the quoted is yes:
-        Set the quoted to no.
-      Otherwise:
-        Set the quoted to yes.
-      Set the spoken to "{the spoken} ".
-    Otherwise if the quoted is no:
-      If the mark is "’":
-        Set the mark to "'".
-      If "abcdefghijklmnopqrstuvwxyz'" contains the mark:
-        Set the spoken to "{the spoken}{the mark}".
-      Otherwise:
-        Set the spoken to "{the spoken} ".
-  The answer is the spoken.
+  Let the wording be the question in lower case with each quotation replaced by " ".
+  Set the wording to the wording with each curly apostrophe replaced by "'".
+  The answer is the wording with each stray replaced by " ".
 
 Let the intensifiers always be a list of "so", "really", "very", "truly", "too" and "extremely".
 Let the denials always be a list of "not", "never", "don't", "dont" and "no".
@@ -94,18 +83,8 @@ To work out the attitude (text) of a question (text):
   The answer is the mood.
 
 To work out the plain wording (text) of a question (text):
-  Let the wording be the question in lower case.
-  Let the plain be "".
-  Let the position be 0.
-  Repeat the length of the wording times:
-    Add 1 to the position.
-    Let the mark be letter the position of the wording or else " ".
-    If the mark is "é":
-      Set the mark to "e".
-    If "abcdefghijklmnopqrstuvwxyz" does not contain the mark:
-      Set the mark to " ".
-    Set the plain to "{the plain}{the mark}".
-  The answer is the plain.
+  Let the wording be the question in lower case with each "é" replaced by "e".
+  The answer is the wording with each divider replaced by " ".
 
 To work out the topic words (list of text) of a question (text):
   Let the topics (list of text) be the words of (the plain wording of the question).
@@ -182,24 +161,15 @@ To work out the fitting line (text) of a speaker (text) for a raised (list of te
         The answer is the line.
   The answer is "".
 
+To work out the filling (text) for a match (text) with a label (text):
+  Choose the answer by the label:
+    For "trainer", use Journey's trainer.
+    For "starter", use Journey's starter.
+    For "rival starter", use Journey's rival starter.
+    Otherwise, use the match.
+
 To work out the filled line (text) of a template (text):
-  Let the filled be "".
-  Let the rest be the template.
-  While the rest is not "":
-    Let the mark be letter 1 of the rest or else "".
-    Let the value be the mark.
-    If the rest starts with "[trainer]":
-      Set the mark to "[trainer]".
-      Set the value to Journey's trainer.
-    Otherwise if the rest starts with "[starter]":
-      Set the mark to "[starter]".
-      Set the value to Journey's starter.
-    Otherwise if the rest starts with "[rival starter]":
-      Set the mark to "[rival starter]".
-      Set the value to Journey's rival starter.
-    Set the filled to "{the filled}{the value}".
-    Set the rest to the last (the length of the rest - the length of the mark) letters of the rest.
-  The answer is the filled.
+  The answer is the template with each placeholder replaced by (the filling for the placeholder with the placeholder's label).
 
 Let the story requests always be a list of "your story", "about yourself", "who are you", "your past", "your background" and "tell me about you".
 

@@ -42,23 +42,15 @@ To work out the weight (number, if any) of a mark (text):
 # one is taken away instead, as the I in IV is.
 To work out the reading (number) of a line (text):
   Let the total be 0.
-  Let the spot be 0.
-  Let the size be the length of the line.
-  Repeat the size times:
-    Add 1 to the spot.
-    Let the mark be the first 1 letters of the last (the size - the spot + 1) letters of the line.
-    Let the here be the weight of the mark.
-    If the here is nothing:
-      Fail because "{the mark} is not a Roman numeral".
-    Let the after be 0.
-    If the spot is less than the size:
-      Let the following be the first 1 letters of the last (the size - the spot) letters of the line.
-      Set the after to the weight of the following or else 0.
-    If the here is less than the after:
-      Subtract the here from the total.
+  Let the previous be 0.
+  For each mark in the letters of the line:
+    Let the here be the weight of the mark or else fail because "{the mark} is not a Roman numeral".
+    If the previous is less than the here:
+      Subtract the previous from the total.
     Otherwise:
-      Add the here to the total.
-  The answer is the total.
+      Add the previous to the total.
+    Set the previous to the here.
+  The answer is the total + the previous.
 
 For example, the roman of 1994 is "MCMXCIV".
 For example, the reading of "MCMXCIV" is 1994.

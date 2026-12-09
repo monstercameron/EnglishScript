@@ -1,6 +1,6 @@
 """The page library: things that are elements of a web page.
 
-A program that says "Use the page library." gets fifteen kinds of thing. Each
+A program that says "Use the page library." gets sixteen kinds of thing. Each
 thing of one of those kinds *is* an element of the page:
 
     panel     a box that holds other elements, side by side where they fit
@@ -15,6 +15,8 @@ thing of one of those kinds *is* an element of the page:
     link      words that lead somewhere else
     table     rows of cells: a "row" belongs to a table, a "cell" to a row
     menu      a list to choose one of: an "option" belongs to a menu
+    code      lines of program text, its quoted texts, numbers and keywords
+              picked out
 
 The binding goes both ways and there is nothing else to call.
 
@@ -50,6 +52,13 @@ next time the page is opened.
 """
 from __future__ import annotations
 
+import base64
+import itertools
+import json
+import functools
+import math
+import re
+import weakref
 from fractions import Fraction
 
 from ..lexer import EnglishError
@@ -63,6 +72,7 @@ A heading can be hidden.
 
 A note has a wording (text) and a panel (panel, if any).
 A note can be hidden.
+A note can be quiet.
 
 A field has a wording (text), a hint (text, if any), and a panel (panel, if any).
 A field can be entered.
@@ -84,7 +94,9 @@ A card can be hidden.
 A gauge has a level (number), a limit (number), and a panel (panel, if any).
 A gauge can be hidden.
 
-A canvas has a width (number), a height (number), and a panel (panel, if any).
+A shade is one of white, light gray, dark gray or black.
+
+A canvas has a width (number), a height (number), a caption (text, if any), and a panel (panel, if any).
 A canvas can be hidden.
 A canvas's width is always divisible by 1.
 A canvas's height is always divisible by 1.
@@ -111,10 +123,15 @@ A menu can be hidden.
 An option has a wording (text) and a menu (menu).
 An option can be picked.
 
-To fill a canvas (canvas) from a left (number) by a top (number) with a width (number) over a height (number) as a shade (number) is done by the library.
-To paint a canvas (canvas) at a column (number) by a down (number) with a shade (number) is done by the library.
-To trace a canvas (canvas) from a start column (number) by a start row (number) to a finish column (number) at a finish row (number) with a shade (number) is done by the library.
-To shade a canvas (canvas) at a column (number) by a down (number) with a vertices (list of numbers) as a shade (number) is done by the library.
+A code has a wording (text), some keywords (list of text), a first line (number, if any), a caption (text, if any), and a panel (panel, if any).
+A code can be hidden.
+
+To fill a canvas (canvas) from a left (number) by a top (number) with a width (number) over a height (number) as a shade (shade) is done by the library.
+To paint a canvas (canvas) at a column (number) by a down (number) with a shade (shade) is done by the library.
+To trace a canvas (canvas) from a start column (number) by a start row (number) to a finish column (number) at a finish row (number) with a shade (shade) is done by the library.
+To shade a canvas (canvas) at a column (number) by a down (number) with a vertices (list of numbers) as a shade (shade) is done by the library.
+To move the pen to a left (number) by a top (number) is done by the library.
+To draw the row a pixels (text) on a canvas (canvas) at a left (number) by a top (number) is done by the library.
 To work out the pixel (number) of a canvas (canvas) at a column (number) by a down (number) is done by the library.
 
 To remember a line (text) under a key (text) is done by the library.
@@ -122,8 +139,9 @@ To work out the memory (text, if any) of a key (text) is done by the library.
 '''
 
 NAME = "page"
+NUMERIC_CHOICES = {"shade"}
 KINDS = ("panel", "heading", "note", "field", "button", "card", "gauge",
-         "picture", "link", "table", "row", "cell", "menu", "option", "canvas")
+         "picture", "link", "table", "row", "cell", "menu", "option", "canvas", "code")
 #: What each kind of element sits inside, by the property that says so. A kind
 #: not listed here sits in its panel, if it has one, and otherwise on the page.
 INSIDE = {"row": "table", "cell": "row", "option": "menu"}
@@ -229,6 +247,86 @@ class Paper:
         return Node(tag)
 
 
+class Far(Node):
+    paper = None
+    MEMBERS = ("className", "textContent", "value", "checked", "selected", "hidden")
+
+    def __setattr__(self, name, value):
+        Node.__setattr__(self, name, value)
+        if self.paper is not None and name in Far.MEMBERS:
+            self.paper.note("set", self.id, name, value)
+
+    def setAttribute(self, name, value):
+        Node.setAttribute(self, name, value)
+        self.paper.note("attr", self.id, name, str(value))
+
+    def removeAttribute(self, name):
+        Node.removeAttribute(self, name)
+        self.paper.note("unattr", self.id, name)
+
+    def appendChild(self, child):
+        Node.appendChild(self, child)
+        self.paper.note("put", self.id, child.id, None)
+        return child
+
+    def insertBefore(self, child, before):
+        Node.insertBefore(self, child, before)
+        self.paper.note("put", self.id, child.id, before.id)
+        return child
+
+    def removeChild(self, child):
+        Node.removeChild(self, child)
+        self.paper.note("remove", child.id)
+        return child
+
+
+class Remote:
+    def __init__(self, send, memory):
+        self.send = send
+        self.memory = memory
+        self.patches = []
+        self.nodes = weakref.WeakValueDictionary()
+        self.serials = itertools.count(ROOT + 1)
+        self.root = Far("main")
+        self.root.id = ROOT
+        self.root.paper = self
+
+    def createElement(self, tag):
+        node = Far(tag)
+        node.id = next(self.serials)
+        node.paper = self
+        self.nodes[node.id] = node
+        self.note("make", node.id, tag)
+        return node
+
+    def note(self, *patch):
+        self.patches.append(list(patch))
+
+    def leave(self, parent, node):
+        Node.removeChild(parent, node)
+        self.note("leave", node.id)
+
+    def frame(self, node, width, height, pixels):
+        self.note("frame", node.id, width, height, base64.b64encode(pixels).decode("ascii"))
+
+    def code(self, node, first, lines):
+        self.note("code", node.id, first, lines)
+
+    def keep(self, key, line):
+        self.memory[key] = line
+        self.note("keep", key, line)
+
+    def holds(self, node):
+        while node is not None and node is not self.root:
+            node = node.parent
+        return node is self.root
+
+    def flush(self):
+        if self.patches:
+            patches, self.patches = self.patches, []
+            self.send(json.dumps(patches, separators=(",", ":")))
+
+
 #: What the stand-in pages remember, by key, for as long as Python runs. A
 #: test (or a host) may put a dict of its own in ``STORE`` to see or seed it.
 STORE = {}
@@ -236,9 +334,47 @@ def use_remote_canvas(world, callback):
     if not callable(callback):
         raise TypeError("The canvas callback must be callable.")
     state = world.libraries[NAME]
-    if "backend" in state:
+    if "backend" in state or "remote_page" in state:
         raise RuntimeError("The page backend has already been selected for this world.")
     state["remote_canvas"] = callback
+
+
+def use_remote_page(world, send, memory=None):
+    if not callable(send):
+        raise TypeError("The page's send must be callable.")
+    state = world.libraries[NAME]
+    if "backend" in state or "remote_canvas" in state:
+        raise RuntimeError("The page backend has already been selected for this world.")
+    state["remote_page"] = Remote(send, {} if memory is None else memory)
+
+
+EVENTS = {
+    "pressed": ("es-button", "click", None),
+    "typed": ("es-field", "input", "value"),
+    "entered": ("es-field", "keydown", "value"),
+    "ticked": ("es-card-box", "change", "checked"),
+    "starred": ("es-card-star", "click", None),
+    "reworded": ("es-card-words", "blur", "textContent"),
+    "dismissed": ("es-card-cross", "click", None),
+    "picked": ("es-menu", "change", "value"),
+}
+
+
+def remote_event(world, text):
+    paper = _state(world)["backend"].remote_page
+    if paper is None:
+        raise RuntimeError("The remote page backend has not been selected for this world.")
+    event = json.loads(text)
+    if event.get("event") not in EVENTS:
+        raise ValueError(f"A page event cannot be {event.get('event')!r}.")
+    css, name, member = EVENTS[event["event"]]
+    node = paper.nodes.get(event.get("id"))
+    if node is not None and node.className == css and paper.holds(node):
+        if member is not None:
+            value = event.get("value", "")
+            object.__setattr__(node, member, bool(value) if member == "checked" else str(value))
+        node.fire(name, key="Enter")
+    sync(world)
 
 
 # -------------------------------------------------------------- the two backends
@@ -247,10 +383,15 @@ def use_remote_canvas(world, callback):
 class Backend:
     """Where the page is: a browser's document, or the stand-in."""
 
-    def __init__(self, remote_canvas=None):
+    def __init__(self, remote_canvas=None, remote_page=None):
         self.browser = False
         self.remote_canvas = remote_canvas
+        self.remote_page = remote_page
         self.proxies = []
+        if self.remote_page is not None:
+            self.document = remote_page
+            self.root = self.document.root
+            return
         if self.remote_canvas is not None:
             self.document = Paper()
             self.root = self.document.root
@@ -279,6 +420,9 @@ class Backend:
     def discard(self, parent, node):
         """Take an element off the page. In a browser it is marked as leaving
         first, so that the page's style sheet can show it go."""
+        if self.remote_page is not None:
+            self.remote_page.leave(parent, node)
+            return
         if not self.browser:
             parent.removeChild(node)
             return
@@ -346,6 +490,9 @@ class Backend:
             node.addEventListener(name, handler)
 
     def keep(self, key, line):
+        if self.remote_page is not None:
+            self.remote_page.keep(key, line)
+            return
         if not self.browser:
             STORE[key] = line
             return
@@ -356,6 +503,8 @@ class Backend:
                                stage="run", recoverable=True) from None
 
     def kept(self, key):
+        if self.remote_page is not None:
+            return self.remote_page.memory.get(key)
         if not self.browser:
             return STORE.get(key)
         try:
@@ -385,7 +534,7 @@ def _safe(address, pictures=False):
 def _state(world):
     state = world.libraries[NAME]
     if "backend" not in state:
-        state["backend"] = Backend(state.get("remote_canvas"))
+        state["backend"] = Backend(state.get("remote_canvas"), state.get("remote_page"))
         state["bound"] = {}  # a thing's serial -> its Binding
         state["order"] = {}  # ROOT or a panel's serial -> the bindings inside it, in order
         state["choices"] = set()  # ROOT or a panel's serial: where some button has been chosen
@@ -458,9 +607,7 @@ def _make(world, state, thing):
     elif kind == "heading":
         binding = Binding(thing, element("h1", "es-heading"), {})
     elif kind == "note":
-        node = element("p", "es-note")
-        node.setAttribute("role", "status")  # so that a change is spoken to a reader who cannot see it
-        binding = Binding(thing, node, {})
+        binding = Binding(thing, element("p", "es-note"), {})
     elif kind == "field":
         node = element("input", "es-field")
         node.setAttribute("type", "text")
@@ -554,7 +701,9 @@ def _make(world, state, thing):
         node.setAttribute("aria-valuemax", "100")
         binding = Binding(thing, node, {"bar": element("div", "es-gauge-bar", node)})
     elif kind == "canvas":
-        binding = Binding(thing, element("canvas", "es-canvas"), {})
+        node = element("canvas", "es-canvas")
+        node.setAttribute("role", "img")
+        binding = Binding(thing, node, {})
     elif kind == "picture":
         binding = Binding(thing, element("img", "es-picture"), {})
     elif kind == "link":
@@ -569,6 +718,10 @@ def _make(world, state, thing):
         binding = Binding(thing, element("tr", "es-row"), {})
     elif kind == "cell":
         binding = Binding(thing, element("td", "es-cell"), {})
+    elif kind == "code":
+        node = element("pre", "es-code")
+        node.setAttribute("tabindex", "0")
+        binding = Binding(thing, node, {"body": element("code", "es-code-body", node)})
     elif kind == "menu":
         node = element("select", "es-menu")
         # Until something is picked, the menu shows its hint, which cannot itself be picked.
@@ -614,7 +767,7 @@ def _share(thing):
     return int(max(Fraction(0), min(Fraction(100), level / limit * 100)))
 
 
-def _show(binding):
+def _show(binding, backend):
     """Tell the element whatever about its thing has changed."""
     thing, node, parts = binding.thing, binding.node, binding.parts
     fields, marks, kind = thing.fields, thing.marks, thing.kind
@@ -625,6 +778,9 @@ def _show(binding):
         binding.tell("titled", title is None, lambda value: setattr(parts["title"], "hidden", value))
     elif kind in ("heading", "note"):
         binding.tell("wording", fields["wording"], _text(node))
+        if kind == "note":
+            binding.tell("quiet", "quiet" in marks, lambda value: (
+                node.removeAttribute("role") if value else node.setAttribute("role", "status")))
     elif kind == "field":
         wording = fields["wording"]
         if str(node.value) != wording:  # never write back what was just typed: it moves the caret
@@ -661,7 +817,8 @@ def _show(binding):
             parts["star"].setAttribute("aria-label", f"Star: {wording}"),
             setattr(parts["star"], "textContent", "\u2605" if value else "\u2606")))
     elif kind == "canvas":
-        pass
+        binding.tell("caption", fields.get("caption") or "", lambda value: (
+            node.setAttribute("aria-label", value) if value else node.removeAttribute("aria-label")))
     elif kind == "picture":
         binding.tell("source", _safe(fields["source"], pictures=True), lambda value: node.setAttribute("src", value))
         binding.tell("caption", fields.get("caption") or "", lambda value: node.setAttribute("alt", value))
@@ -685,6 +842,12 @@ def _show(binding):
         binding.tell("hint", hint, lambda value: (
             setattr(parts["blank"], "textContent", value),
             node.setAttribute("aria-label", value) if value else node.removeAttribute("aria-label")))
+    elif kind == "code":
+        binding.tell("caption", fields.get("caption") or "", lambda value: (
+            node.setAttribute("aria-label", value) if value else node.removeAttribute("aria-label")))
+        first = _as_whole(fields.get("first line") or 1) or 1
+        binding.tell("lines", (fields["wording"], tuple(fields["keywords"]), first), lambda value: _write_code(
+            backend, parts["body"], value[2], _code_lines(value[0], value[1])))
     elif kind == "option":
         binding.tell("wording", fields["wording"], _text(node))
         picked = "picked" in marks
@@ -697,6 +860,56 @@ def _show(binding):
             node.setAttribute("aria-valuenow", value)))
         binding.tell("spoken", (fields["level"], fields["limit"]), lambda value: node.setAttribute(
             "aria-valuetext", f"{_plain(value[0])} of {_plain(value[1])}"))
+
+
+@functools.lru_cache(maxsize=16)
+def _highlighter(keywords):
+    phrases = sorted({" ".join(word.split()) for word in keywords if word.strip()}, key=len, reverse=True)
+    words = "|".join(r"\s+".join(map(re.escape, phrase.split())) for phrase in phrases)
+    pieces = [r'(?P<string>"(?:[^"\\]|\\.)*")', r"(?P<number>\b[0-9]+(?:\.[0-9]+)?\b)"]
+    if words:
+        pieces.append(rf"(?P<keyword>(?<!\w)(?:{words})(?!\w))")
+    return re.compile("|".join(pieces), re.IGNORECASE)
+
+
+def _code_lines(wording, keywords):
+    """Each line of a code's wording as its runs: [style, text], the style one of
+    text, string, number or keyword."""
+    pattern = _highlighter(keywords)
+    lines = []
+    for line in re.findall(r"[^\n]*\n|[^\n]+", wording) or [""]:
+        runs, at = [], 0
+        for match in pattern.finditer(line):
+            if match.start() > at:
+                runs.append(["text", line[at:match.start()]])
+            runs.append([match.lastgroup, match.group()])
+            at = match.end()
+        if at < len(line):
+            runs.append(["text", line[at:]])
+        lines.append(runs)
+    return lines
+
+
+def _write_code(backend, body, first, lines):
+    if backend.remote_page is not None:
+        backend.remote_page.code(body, first, lines)
+        return
+    if backend.browser:
+        body.textContent = ""
+    else:
+        for child in list(body.children):
+            body.removeChild(child)
+    new = backend.document.createElement
+    for index, runs in enumerate(lines):
+        line = new("span")
+        line.className = "es-code-line"
+        line.setAttribute("data-line", str(first + index))
+        for style, text in runs:
+            run = new("span")
+            run.className = f"es-code-{style}"
+            run.textContent = text
+            line.appendChild(run)
+        body.appendChild(line)
 
 
 def sync(world):
@@ -748,7 +961,7 @@ def sync(world):
     for thing in things:
         binding = bound[thing.serial]
         binding.choice = thing.kind == "button" and binding.home in state["choices"]
-        _show(binding)
+        _show(binding, backend)
     active = backend.active()
     for home, bindings in wanted.items():
         if home == ROOT:
@@ -795,6 +1008,8 @@ def sync(world):
     for serial in set(state["canvases"]) - present:
         del state["canvases"][serial]
     backend.attend(active)
+    if backend.remote_page is not None:
+        backend.remote_page.flush()
 
 
 def _act(world, change):
@@ -822,34 +1037,96 @@ def _settle(world):
 # ------------------------------------------------------- what the compiler calls
 
 
+def _as_whole(value):
+    if type(value) is int:
+        return value
+    if type(value) is not Fraction:
+        value = Fraction(value)
+    return value.numerator if value.denominator == 1 else None
+
+
 def _whole(value, name, least, most):
-    value = Fraction(value)
-    if value.denominator != 1 or not least <= value <= most:
+    number = _as_whole(value)
+    if number is None or not least <= number <= most:
         raise EnglishError(f"{name} has to be a whole number from {least} to {most}.",
                            stage="run", recoverable=True)
-    return int(value)
+    return number
 
+
+
+def _integer(value, name):
+    number = _as_whole(value)
+    if number is None:
+        raise EnglishError(f"{name} has to be a whole number.", stage="run", recoverable=True)
+    return number
+
+
+def _shade(value):
+    if isinstance(value, str):
+        names = {"white": 0, "light gray": 1, "dark gray": 2, "black": 3}
+        if value.lower() in names:
+            return names[value.lower()]
+        raise EnglishError("The shade has to be white, light gray, dark gray or black.",
+                           stage="run", recoverable=True)
+    return _whole(value, "The shade", 0, 3)
+
+
+def verb_move_the_pen(world, left, top):
+    x = _integer(left, "The left column")
+    y = _integer(top, "The top row")
+    _state(world)["pen"] = (x, y)
+
+
+def verb_draw_the_row(world, pixels, canvas, left, top):
+    state = _state(world)
+    entry = _canvas(state, canvas)
+    width, height = entry["size"]
+    pen_x, pen_y = state.get("pen", (0, 0))
+    x = pen_x + _integer(left, "The left column")
+    y = pen_y + _integer(top, "The top row")
+    legend = {character: shade for shade, characters in enumerate(("0wW", "1:lL", "2+dD", "3#bB"))
+              for character in characters}
+    for offset, character in enumerate(pixels):
+        if character in " .·":
+            continue
+        if character not in legend:
+            raise EnglishError(f"The row contains an unknown character {character!r}.",
+                               stage="run", recoverable=True)
+        column = x + offset
+        if 0 <= column < width and 0 <= y < height:
+            index = y * width + column
+            shade = legend[character]
+            if entry["pixels"][index] != shade:
+                entry["pixels"][index] = shade
+                entry["dirty"] = True
 
 def _canvas(state, canvas):
     from ..runtime import alive
     canvas = alive(canvas)
-    width = _whole(canvas.fields["width"], "The canvas width", 1, 1024)
-    height = _whole(canvas.fields["height"], "The canvas height", 1, 1024)
+    measured = canvas.fields["width"], canvas.fields["height"]
     entry = state["canvases"].get(canvas.serial)
+    if entry is not None and entry["measured"][0] is measured[0] and entry["measured"][1] is measured[1]:
+        return entry
+    width = _whole(measured[0], "The canvas width", 1, 1024)
+    height = _whole(measured[1], "The canvas height", 1, 1024)
     if entry is None or entry["size"] != (width, height):
         entry = {"size": (width, height), "pixels": bytearray(width * height), "dirty": True}
         state["canvases"][canvas.serial] = entry
+    entry["measured"] = measured
     return entry
 
 
 def verb_fill(world, canvas, left, top, width, height, shade):
-    entry = _canvas(_state(world), canvas)
+    state = _state(world)
+    entry = _canvas(state, canvas)
+    pen_x, pen_y = state.get("pen", (0, 0))
+    left, top = left + pen_x, top + pen_y
     canvas_width, canvas_height = entry["size"]
     x = _whole(left, "The left column", 0, canvas_width - 1)
     y = _whole(top, "The top row", 0, canvas_height - 1)
     width = _whole(width, "The fill width", 1, canvas_width - x)
     height = _whole(height, "The fill height", 1, canvas_height - y)
-    shade = _whole(shade, "The shade", 0, 3)
+    shade = _shade(shade)
     line = bytes([shade]) * width
     pixels = entry["pixels"]
     for row in range(y, y + height):
@@ -860,11 +1137,14 @@ def verb_fill(world, canvas, left, top, width, height, shade):
 
 
 def verb_paint(world, canvas, column, down, shade):
-    entry = _canvas(_state(world), canvas)
+    state = _state(world)
+    entry = _canvas(state, canvas)
+    pen_x, pen_y = state.get("pen", (0, 0))
+    column, down = column + pen_x, down + pen_y
     width, height = entry["size"]
     x = _whole(column, "The column", 0, width - 1)
     y = _whole(down, "The row", 0, height - 1)
-    shade = _whole(shade, "The shade", 0, 3)
+    shade = _shade(shade)
     index = y * width + x
     if entry["pixels"][index] != shade:
         entry["pixels"][index] = shade
@@ -872,13 +1152,17 @@ def verb_paint(world, canvas, column, down, shade):
 
 
 def verb_trace(world, canvas, start_column, start_row, finish_column, finish_row, shade):
-    entry = _canvas(_state(world), canvas)
+    state = _state(world)
+    entry = _canvas(state, canvas)
+    pen_x, pen_y = state.get("pen", (0, 0))
+    start_column, start_row = start_column + pen_x, start_row + pen_y
+    finish_column, finish_row = finish_column + pen_x, finish_row + pen_y
     width, height = entry["size"]
     x = _whole(start_column, "The start column", 0, width - 1)
     y = _whole(start_row, "The start row", 0, height - 1)
     end_x = _whole(finish_column, "The finish column", 0, width - 1)
     end_y = _whole(finish_row, "The finish row", 0, height - 1)
-    shade = _whole(shade, "The shade", 0, 3)
+    shade = _shade(shade)
     dx, dy = abs(end_x - x), -abs(end_y - y)
     step_x = 1 if x < end_x else -1
     step_y = 1 if y < end_y else -1
@@ -901,13 +1185,16 @@ def verb_trace(world, canvas, start_column, start_row, finish_column, finish_row
 
 
 def verb_shade(world, canvas, column, down, vertices, shade):
-    entry = _canvas(_state(world), canvas)
+    state = _state(world)
+    entry = _canvas(state, canvas)
+    pen_x, pen_y = state.get("pen", (0, 0))
+    column, down = column + pen_x, down + pen_y
     width, height = entry["size"]
     def integer(value, name):
-        value = Fraction(value)
-        if value.denominator != 1:
+        number = _as_whole(value)
+        if number is None:
             raise EnglishError(f"{name} has to be a whole number.", stage="run", recoverable=True)
-        return int(value)
+        return number
     x = integer(column, "The origin column")
     y = integer(down, "The origin row")
     if len(vertices) < 6 or len(vertices) % 2:
@@ -919,7 +1206,7 @@ def verb_shade(world, canvas, column, down, vertices, shade):
         py = y + integer(vertices[i + 1], "A vertex row")
         points.append((_whole(px, "A vertex column", 0, width - 1),
                        _whole(py, "A vertex row", 0, height - 1)))
-    shade = _whole(shade, "The shade", 0, 3)
+    shade = _shade(shade)
     edges = list(zip(points, points[1:] + points[:1]))
     pixels = entry["pixels"]
     def paint(px, py):
@@ -927,16 +1214,21 @@ def verb_shade(world, canvas, column, down, vertices, shade):
         if pixels[index] != shade:
             pixels[index] = shade
             entry["dirty"] = True
+    row = bytes([shade]) * width
+    scale = math.lcm(*(abs(y2 - y1) for (x1, y1), (x2, y2) in edges if y1 != y2))
     for py in range(min(p[1] for p in points), max(p[1] for p in points) + 1):
         crossings = []
         for (x1, y1), (x2, y2) in edges:
             if min(y1, y2) <= py < max(y1, y2):
-                crossings.append(Fraction(x1) + Fraction((py - y1) * (x2 - x1), y2 - y1))
+                rise = y2 - y1
+                crossings.append((x1 * rise + (py - y1) * (x2 - x1)) * (scale // rise))
         crossings.sort()
         for i in range(0, len(crossings) - 1, 2):
-            left, right = crossings[i:i + 2]
-            for px in range(-(-left.numerator // left.denominator), right.numerator // right.denominator + 1):
-                paint(px, py)
+            left, right = -(-crossings[i] // scale), crossings[i + 1] // scale
+            run = slice(py * width + left, py * width + right + 1)
+            if left <= right and pixels[run] != row[left:right + 1]:
+                pixels[run] = row[left:right + 1]
+                entry["dirty"] = True
     for start, end in edges:
         (px, py), (end_x, end_y) = sorted((start, end))
         dx, dy = abs(end_x - px), -abs(end_y - py)
@@ -973,6 +1265,8 @@ def _show_canvas(state, binding):
     backend = state["backend"]
     if backend.remote_canvas is not None:
         backend.remote_canvas(binding.thing.serial, binding.thing.name, width, height, bytes(pixels))
+    elif backend.remote_page is not None:
+        backend.remote_page.frame(binding.node, width, height, bytes(pixels))
     elif backend.browser:
         node = binding.node
         if binding.shown.get("canvas size") != (width, height):
@@ -1013,7 +1307,9 @@ def live(world):
 
 def finish(world):
     state = world.libraries.get(NAME) or {}
-    if state.get("live") and not state["backend"].browser and state["backend"].remote_canvas is None:
+    if state.get("remote_page") is not None:
+        state["remote_page"].flush()
+    elif state.get("live") and not state["backend"].browser and state["backend"].remote_canvas is None:
         world.out("")
         world.out("The page, as it stands (there is no browser here to show it):")
         for line in sketch(world).splitlines():
@@ -1072,6 +1368,8 @@ def sketch(world):
             lines.append(f"{pad}[{'x' if 'ticked' in marks else ' '}] {star}{fields['wording']}{tag}")
         elif kind == "menu":
             lines.append(pad + _menu(state, thing))
+        elif kind == "code":
+            lines.extend(pad + line for line in fields["wording"].splitlines() or [""])
         else:
             lines.append(pad + _inline(thing))
 

@@ -12,11 +12,11 @@ RED = Path(__file__).resolve().parents[1] / "docs" / "red"
 
 
 def fake_value(kind):
-    return "" if kind is str else "walk" if kind == "mode" else 0
+    return "" if kind is str else "walk" if kind == "mode" else None if kind == "request" else 0
 
 
 def fake_named(bridge):
-    return {name: types.SimpleNamespace(fields={field: fake_value(kind) for field, kind in fields.items()})
+    return {name: types.SimpleNamespace(fields={field: fake_value(kind) for field, kind in fields.items()}, marks=set())
             for name, fields in bridge.CONTRACT.items()}
 
 
@@ -30,7 +30,7 @@ class RedBridgeContract(unittest.IsolatedAsyncioTestCase):
 
     async def test_chapters_satisfy_contract(self):
         bridge = self.load_bridge(types.SimpleNamespace())
-        world = await compile_file(RED / "main.english").run_async(out=lambda _: None)
+        world = await compile_file(RED / "panel.english").run_async(out=lambda _: None)
         bridge.validate_contract(world)
 
     async def test_startup_reports_contract_failures(self):
@@ -44,7 +44,7 @@ class RedBridgeContract(unittest.IsolatedAsyncioTestCase):
             async def run_async(self, out, model, on_world):
                 on_world(world)
 
-        with patch.object(bridge, "compile_file", return_value=Program()), patch.object(bridge.page, "use_remote_canvas"):
+        with patch.object(bridge, "compile_file", return_value=Program()), patch.object(bridge.page, "use_remote_page"):
             del world.named["speaker"].fields["identity"]
             await bridge.start()
             self.assertEqual(errors.pop(), "Red bridge requires 'speaker.identity' (text).")
@@ -89,12 +89,34 @@ class RedBridgeContract(unittest.IsolatedAsyncioTestCase):
         with patch.object(bridge.page, "sync"):
             bridge.talk_reply(1, 1, "Oak says hello. " * 400)
         talk = world.named["talk"].fields
-        self.assertEqual(talk["command"], "reply")
+        self.assertEqual(talk["command"], "replying")
         self.assertEqual(len(talk["transcript"]), bridge.REPLY_LIMIT)
         self.assertLessEqual(len(talk["wording"]), bridge.REPLY_LIMIT)
         self.assertEqual(len(states[-1]["talkRawReply"]), bridge.REPLY_LIMIT)
-        self.assertEqual(states[-1]["effectCount"], 0)
-        self.assertNotIn("effect count", states[-1])
+        self.assertNotIn("melody", states[-1])
+        self.assertNotIn("effect", states[-1])
+
+    async def test_each_sound_is_sent_once_when_the_program_cues_it(self):
+        heard = []
+        js = types.SimpleNamespace(redPage=lambda patches: None, redState=lambda state: None, redReady=lambda: None,
+                                   redError=self.fail, redSound=lambda commands: heard.append(json.loads(commands)))
+        bridge = self.load_bridge(js)
+        program = compile_file(RED / "panel.english")
+        with patch.object(bridge, "compile_file", return_value=program):
+            await bridge.start()
+        self.assertEqual([[command["sound"] for command in commands] for commands in heard], [["music"]])
+        self.assertEqual(heard[0][0]["music"], "intro duel")
+        self.assertEqual(heard[0][0]["tempo"], 98)
+        heard.clear()
+        bridge.act("tick")
+        self.assertEqual(heard, [])
+        score = bridge.world.named["score"]
+        bridge.world.event(lambda: score.marks.update({"ringing", "crying"}))
+        bridge.publish()
+        self.assertEqual(heard, [[{"sound": "effect", "notes": score.fields["effect"], "priority": 0},
+                                  {"sound": "cry", "notes": score.fields["cry"]}]])
+        bridge.publish()
+        self.assertEqual(len(heard), 1)
 
 
 if __name__ == "__main__":

@@ -153,7 +153,7 @@ Say Speaker's response.
                          "BROCK: A badge is earned in battle. Face me when you're ready.")
 
     def test_companions_only_observe_progress(self):
-        setup = '''Set Journey's stage to "parcel".
+        setup = '''Set Journey's stage to parcel.
 Set Journey's objective to "Deliver it".
 Set Journey's parcel to 1.
 Set Journey's dex to 0.
@@ -174,7 +174,7 @@ Set Journey's mode to walk.'''
         placements = PLACEMENTS
         self.assertEqual(len(placements), 65)
         source = ["Use the foundation chapter.", "Use the maps chapter.", "Use the people chapter.",
-                  "Set Journey's stage to \"parcel\".", "Set Journey's objective to \"Deliver it\".",
+                  "Set Journey's stage to parcel.", "Set Journey's objective to \"Deliver it\".",
                   "Set Journey's parcel to 1.", "Set Journey's dex to 0.", "Set Journey's badge to 0.",
                   "Set Journey's mode to walk."]
         for place, column, row, name, walking in placements:

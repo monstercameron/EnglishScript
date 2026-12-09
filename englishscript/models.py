@@ -20,6 +20,10 @@ A listener is a pair of plain functions, either of which may be ``None``:
         {"type": "text" | "number" | "money" | "percent" | "yes or no" | "choice" | "list",
          "choices": [...] or None, "items": <item type of a list> or None, "optional": bool}
 
+    A reply typed by a pattern is still ``"text"``, and its shape has one more entry,
+    ``"pattern"``: the pattern's pieces as the program writes them, such as
+    ``"#" and 6 digits``. The program checks the reply against it.
+
     ``complaint`` is ``None`` the first time, and on a second asking says what
     was wrong with the last reply. The reply is returned as text, written the
     way the language writes values (``1,250``, ``$5``, ``12.5%``, ``yes``, one
@@ -89,8 +93,8 @@ import uuid
 import urllib.error
 import urllib.request
 
-from .lexer import EnglishError
-from .runtime import ImageState
+from .lexer import RULES, EnglishError
+from .runtime import Arrival, ImageState
 
 #: The Claude model asked when none is named.
 CLAUDE = "claude-opus-5-5"
@@ -130,7 +134,9 @@ def problem(message):
 def wanted(shape):
     """What kind of reply is wanted, in words a person or a model can follow."""
     kind = shape.get("type")
-    if kind == "choice":
+    if shape.get("pattern"):
+        form = "text that looks like this, and nothing else: " + shape["pattern"]
+    elif kind == "choice":
         form = "exactly one of these words: " + ", ".join(shape.get("choices") or [])
     elif kind == "list":
         form = f"a list, one item to a line, each item {_one(shape.get('items') or 'text')}"
@@ -282,60 +288,111 @@ class Transcript:
     Recording wraps another listener and writes down what it said. Replaying
     asks nobody: each question is answered by the next answer recorded for the
     same question about the same state.
+
+    In a program that waits (section 12 of SYNTAX.md), the run tells the
+    transcript the time on its clock (`clock`): a recording then numbers each
+    question and keeps the time its answer came, and a replay gives each answer
+    at that time (runtime.Arrival). Entries without numbers are answered in
+    order, with no time passing.
     """
 
     def __init__(self, path, inner=None):
         self.path = path
         self.inner = inner  # (model, judge) when recording, None when replaying
         self.kept = []
+        self.asked = 0  # questions asked so far, which numbers them
         if inner is None:
             try:
                 with open(path, encoding="utf-8") as handle:
-                    self.kept = [json.loads(line) for line in handle if line.strip()]
-            except OSError as error:
-                raise problem(f"I couldn't read the recorded answers in {path}: {error.strerror or error}.") from None
-            except ValueError:
-                raise problem(f"The recorded answers in {path} are not in the form this module writes.") from None
+                    lines = handle.read().splitlines()
+            except (OSError, UnicodeError) as error:
+                reason = error.strerror if isinstance(error, OSError) and error.strerror else "it isn't UTF-8 text"
+                raise problem(f"I couldn't read the recorded answers in {path}: {reason}.") from None
+            self.kept = [self._entry(path, number, line) for number, line in enumerate(lines, 1) if line.strip()]
+
+    @staticmethod
+    def _entry(path, number, line):
+        def refuse(why):
+            return problem(f"Line {number} of the recorded answers in {path} is not in the form this module "
+                           f"writes: {why}.")
+        try:
+            entry = json.loads(line.lstrip("\ufeff"))
+        except (ValueError, RecursionError):
+            raise refuse("it isn't one JSON object") from None
+        if not isinstance(entry, dict):
+            raise refuse("it isn't one JSON object")
+        if entry.get("kind") not in ("ask", "judge") or not isinstance(entry.get("question"), str):
+            raise refuse('it needs a "kind" of "ask" or "judge", and a "question"')
+        if "error" in entry:
+            error = entry["error"]
+            if not isinstance(error, dict) or not isinstance(error.get("message"), str):
+                raise refuse('its "error" needs a "message"')
+        elif "answer" not in entry:
+            raise refuse('it has neither an "answer" nor an "error"')
+        if "request" in entry and not isinstance(entry["request"], dict):
+            raise refuse('its "request" isn\'t a JSON object')
+        if "at" in entry and (not isinstance(entry["at"], (int, float)) or isinstance(entry["at"], bool)
+                              or not 0 <= entry["at"] < float("inf")):
+            raise refuse('its "at" isn\'t a time in seconds')
+        return entry
 
     def _write(self, entry):
         with open(self.path, "a", encoding="utf-8", newline="") as handle:
             handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
-    def _next(self, key):
+    def _next(self, key, number):
         for index, entry in enumerate(self.kept):
+            if "number" in entry and number is not None and entry["number"] != number:
+                continue
             # Legacy transcripts contain only kind, question, state and answer.
             if all(entry.get(k) == v for k, v in key.items() if k != "request" or k in entry):
                 self.kept.pop(index)
                 if "error" in entry:
-                    raise EnglishError(stage="run", **entry["error"])
-                return entry["answer"]
+                    error = entry["error"]
+                    teach = error.get("teach") if error.get("teach") in RULES else None
+                    raise EnglishError(error["message"], stage="run", recoverable=error.get("recoverable") is True,
+                                       hint=error.get("hint") if isinstance(error.get("hint"), str) else None,
+                                       teach=teach,
+                                       problem=error.get("problem") if isinstance(error.get("problem"), str) else None)
+                return entry["answer"], entry.get("at")
         raise problem(f'Nothing was recorded for the question "{key["question"]}".')
 
-    def _exchange(self, kind, question, state, request, listen):
+    def _exchange(self, kind, question, state, request, listen, clock):
         key = {"kind": kind, "question": question,
                "state": state.fingerprint() if isinstance(state, ImageState) else state, "request": request}
+        number = None
+        if clock is not None:
+            self.asked += 1
+            number = self.asked
         if self.inner is None:
-            return self._next(key)
+            answer, at = self._next(key, number)
+            return answer if at is None or clock is None else Arrival(answer, at)
+        timing = {} if clock is None else {"number": number}
         try:
             if listen is None:
                 raise EnglishError("No model is listening.", stage="run", recoverable=True, teach="no_model")
             answer = listen()
         except EnglishError as error:
-            self._write(dict(key, error={"message": error.message, "hint": error.hint, "teach": error.key,
-                                         "recoverable": error.recoverable, "problem": error.problem}))
+            if clock is not None:
+                timing["at"] = clock()
+            self._write(dict(key, **timing, error={"message": error.message, "hint": error.hint,
+                                                   "teach": error.key, "recoverable": error.recoverable,
+                                                   "problem": error.problem}))
             raise
-        self._write(dict(key, answer=answer))
+        if clock is not None:
+            timing["at"] = clock()
+        self._write(dict(key, **timing, answer=answer))
         return answer
 
-    def model(self, question, state, shape, complaint):
+    def model(self, question, state, shape, complaint, clock=None):
         writer = self.inner[0] if self.inner else None
         return self._exchange("ask", question, state, {"shape": shape, "complaint": complaint},
-                              (lambda: writer(question, state, shape, complaint)) if writer else None)
+                              (lambda: writer(question, state, shape, complaint)) if writer else None, clock)
 
-    def judge(self, question, state, choices, meanings):
-        return self._judgement(question, state, choices, meanings, False)
+    def judge(self, question, state, choices, meanings, clock=None):
+        return self._judgement(question, state, choices, meanings, False, clock)
 
-    def _judgement(self, question, state, choices, meanings, scale):
+    def _judgement(self, question, state, choices, meanings, scale, clock=None):
         request = {"choices": choices, "meanings": meanings, "scale": scale}
         judge = self.inner[1] if self.inner else None
         judges = getattr(self.inner, "judges", None)
@@ -344,13 +401,17 @@ class Transcript:
             listen = lambda: judges([dict(request, question=question, state=state)])[0]
         elif judge:
             listen = lambda: judge(question, state, choices, meanings)
-        return self._exchange("judge", question, state, request, listen)
+        return self._exchange("judge", question, state, request, listen, clock)
 
-    def judges(self, requests):
-        return [self._judgement(**request) for request in requests]
+    def judges(self, requests, clock=None):
+        answers = [self._judgement(**request, clock=clock) for request in requests]
+        times = [answer.at for answer in answers if isinstance(answer, Arrival)]
+        answers = [answer.reply if isinstance(answer, Arrival) else answer for answer in answers]
+        return Arrival(answers, max(times)) if times else answers
 
     # Commit each outcome before asking the next question, including across a failed Try.
     judges.sequential = True
+    model.timed = judge.timed = judges.timed = True
 
 
 # --------------------------------------------------------------------- Claude

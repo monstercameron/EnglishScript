@@ -53,4 +53,4 @@ Say "Thriving: {the number of thriving accounts} of {the number of accounts}."
 Say "The bank holds {the total balance of all accounts}."
 
 # $940 at 5% for ten years, to the cent.
-For example, Ada's balance is more than $1,531.16 and Ada's balance is less than $1,531.17.
+For example, Ada's balance is between $1,531.16 and $1,531.17.

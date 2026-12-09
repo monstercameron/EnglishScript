@@ -1,7 +1,18 @@
 Use the page library.
 
 A mode is one of opening, title, main menu, intro, naming, custom naming, rival naming, custom rival naming, walk, dialogue, starter, battle, battle party, battle bag, field menu, party, bag, trainer card, town map or shop.
-An adventure has a place (text), a column (number), a row (number), a facing (text), a mode (mode), a message (text), a stage (text), an objective (text), a starter (text), a rival starter (text), a trainer (text), a rival (text), a parcel (number), a dex (number), a badge (number), a tm34 (number), a town map (number), a blue house entered (number), a daisy walking (number), a route rival beaten (number), a wallet (number), a selection (number), an animation (number) and an opponent (text).
+A milestone is one of find oak, choose starter, rival battle, parcel, pokedex or boulder badge.
+An adventure has a mode (mode), a place (text), a trainer (text), a rival (text) and a facing (text).
+An adventure also has a wallet (number), a column (number), a row (number) and a message (text).
+An adventure also has a stage (milestone, if any), an objective (text), a starter (text) and a rival starter (text).
+An adventure also has a parcel (number), a dex (number), a badge (number), a tm34 (number) and a town map (number).
+An adventure also has a blue house entered (number), a daisy walking (number) and a route rival beaten (number).
+An adventure also has a selection (number), an animation (number) and an opponent (text).
+An adventure starts with a mode of opening, a trainer of "RED", a rival of "BLUE", a facing of "down" and a wallet of 3000.
+An adventure starts with a place of "", a message of "", an objective of "", a starter of "", a rival starter of "" and an opponent of "".
+An adventure starts with a column of 0, a row of 0, a selection of 0 and an animation of 0.
+An adventure starts with a parcel of 0, a dex of 0, a badge of 0, a tm34 of 0 and a town map of 0.
+An adventure starts with a blue house entered of 0, a daisy walking of 0 and a route rival beaten of 0.
 Let the progress values always be a list of 0 and 1.
 An adventure's parcel is always in the progress values.
 An adventure's dex is always in the progress values.
@@ -15,5 +26,5 @@ A controller has an action (text) and a rendering (number).
 A controller is ready when its action is not "".
 
 There is a canvas called Screen whose width is 160 and whose height is 144.
-There is an adventure called Journey whose mode is opening and whose place is "" and whose trainer is "RED" and whose rival is "BLUE" and whose facing is "down" and whose wallet is 3000 and whose column is 0 and whose row is 0 and whose message is "" and whose stage is "" and whose objective is "" and whose starter is "" and whose rival starter is "" and whose parcel is 0 and whose dex is 0 and whose badge is 0 and whose tm34 is 0 and whose town map is 0 and whose blue house entered is 0 and whose daisy walking is 0 and whose route rival beaten is 0 and whose selection is 0 and whose animation is 0 and whose opponent is "".
+There is an adventure called Journey.
 There is a controller called Controls whose action is "" and whose rendering is 1.

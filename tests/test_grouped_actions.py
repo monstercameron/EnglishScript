@@ -106,7 +106,7 @@ Say local.
                 compile_source(head + rows)
         with self.assertRaisesRegex(EnglishError, 'subject'):
             compile_source('A mood is one of sleepy or happy.\n' + head + '  For sleepy:\n    Say 1.\n')
-        with self.assertRaisesRegex(EnglishError, 'text or a set'):
+        with self.assertRaisesRegex(EnglishError, 'This is text, but the subject is a plain number'):
             compile_source('Depending on 1:\n  For "1":\n    Say 1.\n')
 
     def test_existing_verb_remains_available(self):
@@ -122,8 +122,11 @@ Depending on "hello".
         for head, indent in [("If 1 is 1:", "  "),
                              ('Depending on "A":\n  For "A":', "    ")]:
             source = head + '\n' + indent + 'Ask the model "Q" and let the t (text) be the reply.\n'
-            with self.subTest(head=head), self.assertRaisesRegex(EnglishError, 'Only a top-level model question'):
-                asyncio.run(compile_source(source).run_async(model=model))
+            source += indent + 'Say the t.\n'
+            output = []
+            with self.subTest(head=head):
+                asyncio.run(compile_source(source).run_async(out=output.append, model=model))
+                self.assertEqual(output, ['reply'])
 
 
 if __name__ == "__main__":

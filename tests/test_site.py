@@ -8,8 +8,11 @@ and the motion.
 """
 import json
 import re
+import subprocess
 import sys
+import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -184,6 +187,40 @@ class TheEngine(unittest.TestCase):
         bridge = re.search(r"const BRIDGE = `(.*?)`;", read("todo.html"), re.S).group(1)
         compile(bridge, "bridge", "exec")
         self.assertIn("def open_page(", bridge)
+
+
+class TheCompilerBundle(unittest.TestCase):
+    """docs/play/englishscript.zip: the package, and its bytecode for the Python Pyodide runs."""
+
+    def setUp(self):
+        with zipfile.ZipFile(DOCS / "play" / "englishscript.zip") as archive:
+            self.bundled = {name: archive.read(name) for name in archive.namelist()}
+
+    def test_every_pinned_pyodide_runs_the_python_the_bytecode_is_for(self):
+        for name in ("play/engine.js", "red/worker.js", "boulder/worker.js"):
+            self.assertEqual(re.findall(r"pyodide/v([\d.]+)/full/", read(name)), ["0.26.4"], name)
+        self.assertEqual(build_site.PYODIDE_CACHE_TAG, "cpython-312")
+
+    def test_every_module_has_its_bytecode_beside_it(self):
+        sources = [name for name in self.bundled if name.endswith(".py")]
+        self.assertIn("englishscript/compiler.py", sources)
+        for name in sources:
+            folder, module = name.rsplit("/", 1)
+            self.assertIn(f"{folder}/__pycache__/{module[:-3]}.cpython-312.pyc", self.bundled, name)
+
+    @unittest.skipUnless(sys.implementation.cache_tag == build_site.PYODIDE_CACHE_TAG, "bytecode is for Pyodide's Python")
+    def test_the_package_runs_from_its_bytecode_alone(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for name, data in self.bundled.items():
+                path = Path(folder) / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"raise ImportError('compiled from source')\n" if name.endswith(".py") else data)
+            ran = subprocess.run(
+                [sys.executable, "-I", "-B", "-c",
+                 "import sys; sys.path.insert(0, sys.argv[1]); import englishscript; "
+                 "englishscript.compile_source('Say \"hello\".').run()", folder],
+                capture_output=True, text=True)
+        self.assertEqual((ran.stderr, ran.stdout), ("", "hello\n"))
 
 
 class TheStyleSheet(unittest.TestCase):

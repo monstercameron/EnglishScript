@@ -2,9 +2,8 @@
 #
 #   python -m englishscript examples/sha256.english
 #
-# EnglishScript has no bit operators, no remainders, no rounding and no arrays.
-# This program builds all of them from what the language does have: exact whole
-# numbers of any size, halving, and "is divisible by".
+# EnglishScript has no bit operators and no arrays. This program builds both
+# from exact whole numbers of any size, halving, and "is divisible by".
 #
 #   - A number's lowest bit is whether it is divisible by 2. Halving it shifts
 #     every bit one place to the right; doubling shifts them to the left.
@@ -203,9 +202,9 @@ To work out the symbol (text) at a spot (number) of a line (text):
 # The number a keyboard character stands for (its ASCII code), or nothing.
 To work out the code (number, if any) of a mark (text):
   Let the spot be 0.
-  Repeat the length of the alphabet times:
+  For each letter in the letters of the alphabet:
     Add 1 to the spot.
-    If the symbol at the spot of the alphabet is the mark:
+    If the letter is the mark:
       The answer is the spot + 31.
   The answer is nothing.
 
@@ -220,7 +219,7 @@ To work out the reading (number) at a spot (number):
     The answer is the register's value.
   The answer is 0.
 
-To crunch:
+To crunch the block:
   # Stretch the block's 16 words into 64.
   Let t be 16.
   Repeat 48 times:
@@ -273,11 +272,9 @@ To hash a message (text):
   For each byte:
     Remove the byte.
   Let the spot be 0.
-  Repeat the length of the message times:
+  For each letter in the letters of the message:
     Add 1 to the spot.
-    Let the found be the code of the symbol at the spot of the message.
-    If the found is nothing:
-      Fail because "I can only hash plain keyboard characters, and the one in place {the spot} is not."
+    Let the found be the code of the letter or else fail because "I can only hash plain keyboard characters, and the one in place {the spot} is not.".
     There is a new byte whose place is the spot and whose value is the found.
 
   # Padding: a single 1 bit, zeros, then the length in bits as eight bytes.
@@ -308,7 +305,7 @@ To hash a message (text):
       Set the gathered to 0.
       Add 1 to the slot.
       If the slot is 16:
-        Crunch.
+        Crunch the block.
         Set the slot to 0.
 
   # The eight running values, written in hexadecimal, four bits at a time.

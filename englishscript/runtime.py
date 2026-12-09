@@ -1,11 +1,14 @@
 """What exists while a program runs: things, the world, variables, formatting."""
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import inspect
 import math
 import os
 import re
 import sys
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -193,6 +196,10 @@ class World:
         # change (see `changed_field`). Anything that changes things in another way (a
         # failed Try putting things back, an event, a library's verb) throws them away.
         self.indexes = {}
+        self.strands = None  # Strands, while a program that waits or does things at once runs
+        self.hold = None  # the held changes of the strand being carried out (HeldChanges), or None
+        self.awaiting = False  # may a question be waited for (_NeedAnswer) rather than asked at once?
+        self.given = {}  # answers waited for, kept for the sentence that is carried out again
 
     def new_serial(self):
         self.serials += 1
@@ -258,7 +265,16 @@ class World:
 
     def snapshot(self, env):
         """Everything a failed "Try" must put back. Returns a function that does it."""
-        return self._snapshot(env)[0]
+        restore = self._snapshot(env)[0]
+        hold = self.hold
+        if hold is None:
+            return restore
+        adds, sets = dict(hold.adds), set(hold.sets)
+
+        def put_back():
+            restore()
+            hold.adds, hold.sets = adds, sets
+        return put_back
 
     def _snapshot(self, env):
         """(restore, states): a function that puts everything back, and each
@@ -480,6 +496,8 @@ class World:
         finally:
             self.busy = False
             sys.setrecursionlimit(limit)
+        if self.strands is not None:
+            self.strands.went_on()
         return True
 
     def _check_rules(self, states):
@@ -491,6 +509,555 @@ class World:
                 if not rule.fn(self, thing):
                     raise EnglishError(f'That would break a rule: "{rule.text}"', stage="run", recoverable=True,
                                        hint=f"(It was {thing.name} that changed.)", teach="rule_broken")
+
+
+# ------------------------------------------------- time, and doing things at once
+#
+# Section 12. Work that may wait is carried out as a coroutine: a strand. A strand pauses only at
+# a wait, by awaiting a Pause, and Strands decides which strand goes on next, in a fixed order, on
+# a clock that is real or simulated. A sentence that needs an answer it hasn't got raises
+# _NeedAnswer; its strand waits for the answer, and then carries the sentence out again.
+
+
+class _NeedAnswer(Exception):
+    """A question the sentence being carried out has to wait for. `fetch()` is awaited by its
+    strand, and keeps the answer where the sentence finds it when it is carried out again."""
+
+    def __init__(self, fetch):
+        super().__init__()
+        self.fetch = fetch
+
+
+class Pause:
+    """What a strand awaits to wait: ("time", when), ("until", test), ("ask", call),
+    ("join", strands) or ("race", race)."""
+
+    __slots__ = ("wait",)
+
+    def __init__(self, wait):
+        self.wait = wait
+
+    def __await__(self):
+        return (yield self.wait)
+
+
+class Arrival:
+    """A reply that comes at a time on the run's clock, as a replayed recording gives it."""
+
+    __slots__ = ("reply", "at")
+
+    def __init__(self, reply, at):
+        self.reply = reply
+        self.at = at
+
+
+def said_time(seconds):
+    """'1 second', '90 seconds', '0.5 seconds'."""
+    return f"{_number(seconds)} second" + ("" if seconds == 1 else "s")
+
+
+class Limit:
+    """The limit of a "Try within" or a "Try while": its strand is given up at the wait it has
+    reached once the time is up or the condition no longer holds."""
+
+    __slots__ = ("deadline", "test", "seconds", "condition")
+
+    def __init__(self, deadline, test, seconds, condition):
+        self.deadline = deadline
+        self.test = test
+        self.seconds = seconds
+        self.condition = condition
+
+    def problem(self, interrupted):
+        if interrupted:
+            error = EnglishError(f'This stopped because "{self.condition}" no longer held.', stage="run",
+                                 recoverable=True, teach="interruption")
+        else:
+            error = EnglishError(f"This took longer than {said_time(self.seconds)}.", stage="run",
+                                 recoverable=True, teach="timeout")
+        error.owner = self
+        return error
+
+
+class HeldChanges:
+    """What a strand's waiting "Try" has changed and not yet applied. While the strand runs, its
+    changes are in the world; while it waits they are taken out (`leave`) and kept as what each
+    change did, then put back on the world as it is when the strand goes on (`enter`). An Add is
+    kept as the amount added, so another strand's change in between is not lost."""
+
+    def __init__(self, world):
+        self.world = world
+        self.adds = {}  # (thing, property) or ("var", slot) -> how much Add and Subtract changed it, in all
+        self.sets = set()  # those keys once something else has changed them too
+        self.kept = []
+        self.look()
+
+    def look(self):
+        """Note the world as other strands see it."""
+        world = self.world
+        self.things = {kind: list(items) for kind, items in world.things.items()}
+        self.states = [(thing, dict(thing.fields), set(thing.marks), thing.removed)
+                       for items in world.things.values() for thing in items]
+        self.vars = dict(world.globals.vars)
+
+    def added(self, key, amount):
+        self.adds[key] = self.adds.get(key, 0) + amount
+
+    def change(self, key, old, new):
+        if key not in self.sets and key in self.adds:
+            try:
+                if new - old == self.adds[key]:
+                    return ("add", self.adds[key])
+            except TypeError:
+                pass
+        self.sets.add(key)
+        return ("set", new)
+
+    def state(self):
+        """The changes made since the world was looked at: [(what, ...)], in a fixed order."""
+        world = self.world
+        known, changes = set(), []
+        for thing, fields, marks, removed in self.states:
+            known.add(id(thing))
+            for name, value in thing.fields.items():
+                old = fields.get(name)
+                if value is not old and value != old:
+                    changes.append(("field", thing, name) + self.change((thing, name), old, value))
+            if thing.marks != marks:
+                changes.append(("marks", thing, thing.marks - marks, marks - thing.marks))
+            if thing.removed and not removed:
+                changes.append(("removed", thing))
+        for items in world.things.values():
+            changes += [("new", thing) for thing in items if id(thing) not in known]
+        for slot, value in world.globals.vars.items():
+            old = self.vars.get(slot)
+            if slot not in self.vars or (value is not old and value != old):
+                changes.append(("var", slot) + self.change(("var", slot), old, value))
+        return changes
+
+    def apply(self, changes):
+        world = self.world
+        for change in changes:
+            what = change[0]
+            if what == "new":
+                world.things.setdefault(change[1].kind, []).append(change[1])
+            elif what == "field":
+                _, thing, name, how, value = change
+                thing.fields[name] = thing.fields[name] + value if how == "add" else value
+            elif what == "marks":
+                change[1].marks = (change[1].marks | change[2]) - change[3]
+            elif what == "removed":
+                thing = change[1]
+                if thing in world.things.get(thing.kind, ()):
+                    world.things[thing.kind].remove(thing)
+                thing.removed = True
+            else:
+                _, slot, how, value = change
+                world.globals.vars[slot] = world.globals.vars.get(slot, 0) + value if how == "add" else value
+        world.indexes = {}
+
+    def put_outside(self):
+        world = self.world
+        world.things = self.things
+        for thing, fields, marks, removed in self.states:
+            thing.fields, thing.marks, thing.removed = fields, marks, removed
+        world.globals.vars.clear()
+        world.globals.vars.update(self.vars)
+        world.indexes = {}
+
+    def leave(self):
+        self.kept = self.state()
+        self.put_outside()
+
+    def enter(self):
+        self.look()
+        self.apply(self.kept)
+        self.kept = []
+
+    def mark(self):
+        return self.state(), dict(self.adds), set(self.sets)
+
+    def rollback(self, mark):
+        changes, self.adds, self.sets = mark[0], dict(mark[1]), set(mark[2])
+        self.put_outside()
+        self.look()
+        self.apply(changes)
+
+    def commit(self):
+        """Apply the changes as one step: the rules are checked, and the reactions carried out. If a
+        rule would be broken, nothing is applied."""
+        world = self.world
+        changes = self.state()
+        self.put_outside()
+        before = world.noting() if world.reactions else None
+        restore, states = world._snapshot(world.globals)
+        self.apply(changes)
+        try:
+            world._check_rules(states)
+        except EnglishError:
+            restore()
+            raise
+        world.changed = True
+        if before is not None:
+            world.react(before)
+
+
+class Strand:
+    __slots__ = ("coro", "order", "since", "wait", "resume", "done", "failure", "hold", "limits", "alone")
+
+    def __init__(self, coro, order, now, alone):
+        self.coro = coro
+        self.order = order  # strands that begin together are begun, and go on, in the order written
+        self.since = now  # when it began to wait
+        self.wait = None  # what it waits for; None when it can go on
+        self.resume = None  # ("send", value) or ("throw", problem) when it goes on
+        self.done = False
+        self.failure = None
+        self.hold = None  # HeldChanges, inside a "Try" that holds its changes
+        self.limits = []  # the Limits of the "Try within" and "Try while" around where it is, outermost first
+        self.alone = alone  # does nothing wait for it to finish? Then a problem in it ends the program
+
+
+class Race:
+    """The strands of "Whichever finishes first"."""
+
+    __slots__ = ("strands", "winner", "failures")
+
+    def __init__(self):
+        self.strands = []
+        self.winner = None
+        self.failures = []
+
+
+class Strands:
+    """Every strand of a run, and the clock they share (section 12.9)."""
+
+    def __init__(self, world, simulated=False, keeps_going=False):
+        self.world = world
+        self.simulated = simulated
+        self.keeps_going = keeps_going  # does a library keep the program going after its last sentence?
+        self.started = time.monotonic()
+        self.clock = 0
+        self.strands = []
+        self.count = 0
+        self.current = None
+        self.loop = None  # the asyncio loop of an asynchronous run
+        self.pending = {}  # asyncio task -> the strand whose question it answers
+        self.wake = None
+        self.driving = False
+        self.shared = False  # may another strand run while one waits? Then a waiting "Try" holds its changes
+        self.failure = None  # what ended strands that went on after run_async returned
+
+    def now(self):
+        return self.clock if self.simulated else time.monotonic() - self.started
+
+    def begin(self, coro, alone=True):
+        strand = Strand(coro, self.count, self.now(), alone)
+        self.count += 1
+        self.strands.append(strand)
+        return strand
+
+    def went_on(self):
+        """Something came in from outside (World.event): strands it started may go on."""
+        if not self.strands:
+            return
+        if self.loop is None:
+            if not self.driving:
+                self.drive(idle=True)
+        elif not self.driving:
+            self.carry_on()
+        elif self.wake is not None and not self.wake.done():
+            self.wake.set_result(None)
+
+    def carry_on(self):
+        """Go on with the strands after run_async has returned, while the program is kept going."""
+        if self.loop is None or self.driving:
+            return
+        self.driving = True
+        task = self.loop.create_task(self.drive_async())
+        task.add_done_callback(self.carried_on)
+
+    def carried_on(self, task):
+        if not task.cancelled() and task.exception() is not None:
+            self.failure = task.exception()
+            self.world.ended = True
+            self.close()
+
+    # Holding changes ----------------------------------------------------------
+
+    def hold_begin(self):
+        strand = self.current
+        if strand.hold is None:
+            strand.hold = self.world.hold = HeldChanges(self.world)
+            return strand.hold, None
+        return strand.hold, strand.hold.mark()
+
+    def hold_end(self, hold, mark, kept):
+        if mark is not None:
+            if not kept:
+                hold.rollback(mark)
+            return
+        self.current.hold = self.world.hold = None
+        if kept:
+            hold.commit()
+        else:
+            hold.put_outside()
+
+    # Going on -------------------------------------------------------------------
+
+    def can_go(self, strand, now):
+        wait = strand.wait
+        if wait is None:
+            return True
+        if any(limit.deadline is not None and limit.deadline <= now for limit in strand.limits):
+            return True
+        kind = wait[0]
+        if kind == "time":
+            return wait[1] <= now
+        if kind == "until":
+            return self.holds(strand, wait[1])
+        if kind == "join":
+            return all(child.done for child in wait[1]) or any(child.failure is not None for child in wait[1])
+        if kind == "race":
+            race = wait[1]
+            return race.winner is not None or all(child.done for child in race.strands)
+        return False
+
+    def holds(self, strand, test):
+        hold = strand.hold
+        if hold is not None:
+            hold.enter()
+        try:
+            return bool(test())
+        except EnglishError as error:
+            strand.resume = ("throw", error)
+            return True
+        finally:
+            if hold is not None:
+                hold.leave()
+
+    def ready(self):
+        now, best = self.now(), None
+        for strand in self.strands:
+            if not strand.done and (best is None or (strand.since, strand.order) < (best.since, best.order)) \
+                    and self.can_go(strand, now):
+                best = strand
+        return best
+
+    def go_on(self, strand):
+        """Carry the strand on to its next wait, or to its end."""
+        world = self.world
+        how, value = strand.resume or ("send", None)
+        wait = strand.wait
+        if wait is not None and strand.limits:
+            given_up = self.given_up(strand)
+            if given_up is not None:
+                how, value = "throw", given_up
+        if wait is not None and how == "throw":
+            self.give_up(wait)
+        if wait is not None and wait[0] in ("join", "race") and how == "send":
+            value = wait[1]
+        strand.wait = strand.resume = None
+        self.current = strand
+        hold = strand.hold
+        if hold is not None:
+            hold.enter()
+        world.hold = hold
+        world.busy = True
+        try:
+            if how == "throw":
+                wait = strand.coro.throw(value)
+            else:
+                wait = strand.coro.send(value)
+        except StopIteration:
+            strand.done = True
+        except BaseException as error:  # noqa: BLE001 - kept for whoever waits for the strand
+            strand.done = True
+            strand.failure = error
+        finally:
+            world.busy = False
+            world.hold = None
+            self.current = None
+            if strand.hold is not None:
+                strand.hold.leave()
+        if strand.done:
+            self.strands.remove(strand)
+            if strand.failure is not None and strand.alone:
+                raise strand.failure
+        else:
+            self.paused(strand, wait)
+        if world.settlers or world.keepers:
+            world.busy = True
+            try:
+                world.settle()
+            finally:
+                world.busy = False
+
+    def give_up(self, wait):
+        """Abandon what a strand waits for: a question's answer is dropped if it comes, and the
+        strands it waits for are abandoned at their own waits."""
+        if wait[0] == "pending":
+            self.pending.pop(wait[1], None)
+        elif wait[0] in ("join", "race"):
+            for child in wait[1] if wait[0] == "join" else wait[1].strands:
+                self.abandon(child)
+
+    def abandon(self, strand):
+        if strand.done:
+            return
+        strand.done = True
+        if strand in self.strands:
+            self.strands.remove(strand)
+        if strand.wait is not None:
+            self.give_up(strand.wait)
+        strand.coro.close()
+
+    def given_up(self, strand):
+        """The problem of the outermost limit that has given the strand up, or None."""
+        now = self.now()
+        for limit in strand.limits:
+            if limit.test is not None:
+                try:
+                    held = limit.test()
+                except EnglishError as error:
+                    return error
+                if not held:
+                    return limit.problem(True)
+            if limit.deadline is not None and limit.deadline <= now:
+                return limit.problem(False)
+        return None
+
+    def paused(self, strand, wait):
+        strand.since = self.now()
+        strand.wait = wait
+        if wait[0] != "ask":
+            return
+        try:
+            reply = wait[1](self.now)
+        except BaseException as error:  # noqa: BLE001 - goes to the strand that asked
+            strand.wait, strand.resume = None, ("throw", error)
+            return
+        if isinstance(reply, Arrival):
+            strand.wait, strand.resume = ("time", max(reply.at, self.now())), ("send", reply.reply)
+        elif inspect.isawaitable(reply):
+            if self.loop is None:
+                reply.close() if inspect.iscoroutine(reply) else None
+                strand.wait, strand.resume = None, ("throw", EnglishError(
+                    "The listener answers only when waited for: run the program with run_async.", stage="run",
+                    teach="model_fault"))
+                return
+            task = self.task(reply)
+            self.pending[task] = strand
+            strand.wait = ("pending", task)
+        else:
+            strand.wait, strand.resume = None, ("send", reply)
+
+    def task(self, awaitable):
+        try:
+            task = asyncio.Task(awaitable, loop=self.loop, eager_start=True)
+        except TypeError:
+            task = asyncio.ensure_future(awaitable, loop=self.loop)
+        task.add_done_callback(lambda done: done.cancelled() or done.exception())
+        return task
+
+    def answered(self, task):
+        strand = self.pending.pop(task, None)
+        if strand is None or strand.done:
+            return
+        strand.wait = None
+        if task.cancelled():
+            strand.resume = ("throw", EnglishError("The question was cancelled.", stage="run", recoverable=True,
+                                                    teach="model_fault"))
+        elif task.exception() is not None:
+            strand.resume = ("throw", task.exception())
+        else:
+            strand.resume = ("send", task.result())
+
+    def next_due(self):
+        due = None
+        for strand in self.strands:
+            times = [limit.deadline for limit in strand.limits if limit.deadline is not None]
+            if strand.wait is not None and strand.wait[0] == "time":
+                times.append(strand.wait[1])
+            if strand.wait is not None and times:
+                soonest = min(times)
+                due = soonest if due is None else min(due, soonest)
+        return due
+
+    def stuck(self):
+        """Every strand waits for something that nothing left can bring (section 12.7, rule 3)."""
+        waiting = [strand.wait[2] for strand in self.strands if strand.wait is not None and strand.wait[0] == "until"]
+        listed = "\n".join(f"  line {line.number}: {line.text.strip()}" for line in waiting if line is not None)
+        raise EnglishError("Nothing is left that could change anything, and every strand is waiting.", stage="run",
+                           hint="Waiting:\n" + listed if listed else None, teach="stuck")
+
+    def close(self):
+        for strand in self.strands:
+            strand.coro.close()
+        self.strands = []
+        self.pending = {}
+
+    def drive(self, idle=False):
+        """Carry the strands on until every one has finished; with `idle`, until none can go on now."""
+        self.driving = True
+        try:
+            while self.strands:
+                if self.world.ended:
+                    self.close()
+                    return
+                strand = self.ready()
+                if strand is not None:
+                    self.go_on(strand)
+                    continue
+                if idle or self.keeps_going and self.next_due() is None:
+                    return
+                due = self.next_due()
+                if due is None:
+                    self.stuck()
+                if self.simulated:
+                    self.clock = max(self.clock, due)
+                else:
+                    time.sleep(max(0, due - self.now()))
+        finally:
+            self.driving = False
+
+    async def drive_async(self, idle=False, until=None):
+        """Carry the strands on, waiting for answers and for time to pass without holding up the
+        host. With `until`, return once that strand has finished, if a library keeps the program
+        going; otherwise once every strand has."""
+        self.driving = True
+        try:
+            while self.strands:
+                if self.world.ended:
+                    self.close()
+                    return
+                if until is not None and until.done and self.keeps_going:
+                    return
+                strand = self.ready()
+                if strand is not None:
+                    self.go_on(strand)
+                    continue
+                due = self.next_due()
+                if due is None and not self.pending:
+                    if not self.keeps_going:
+                        self.stuck()
+                    if until is not None and until.done:
+                        return
+                if due is not None and self.simulated and not self.pending:
+                    self.clock = max(self.clock, due)
+                    continue
+                self.wake = self.loop.create_future()
+                timeout = None if due is None or self.simulated else max(0, due - self.now())
+                finished, _ = await asyncio.wait(list(self.pending) + [self.wake], timeout=timeout,
+                                                 return_when=asyncio.FIRST_COMPLETED)
+                for task in finished:
+                    if task is not self.wake:
+                        self.answered(task)
+            if until is not None and until.failure is not None:
+                raise until.failure
+        finally:
+            self.driving = False
+            self.wake = None
 
 
 # ------------------------------------------------------------------ files
@@ -533,6 +1100,150 @@ def split_lines(text):
 # ------------------------------------------------------------- reading values
 
 _NUMBER = re.compile(r"-?(?:[1-9][0-9]{0,2}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?")  # digits 0 to 9 only
+
+
+class Found(str):
+    """What a pattern matched. Used as text, it is the text; its named parts are reached with 's."""
+    removed = False
+
+
+def found_in(text, match, parts):
+    """The Found for a match (start, end, the places of its parts) of a pattern whose named parts are
+    [(name, type)]. A part that matched nothing is nothing; a part "(number)" is read as a number."""
+    start, end, places = match
+    found = Found(text[start:end])
+    found.parts = {}
+    for k, (name, type_) in enumerate(parts):
+        a, b = places[2 * k], places[2 * k + 1]
+        part = None if a is None or b is None else text[a:b]
+        found.parts[name] = Fraction(int(part)) if part is not None and type_.startswith("number") else part
+    return found
+
+
+def pattern_match(program, text, pos=0, anchored=False, at_end=False, reached=None):
+    """The first match of a pattern in `text` from `pos`, as (start, end, the places of its parts),
+    or None. `anchored` makes it start at `pos`, `at_end` makes it end where the text ends.
+
+    The program is a list of steps made by the compiler (Compiler.pattern_program). It is run by a
+    machine that follows every way at once, one character at a time, never going back over the text,
+    and keeps the ways in the order the pattern prefers them: a match costs at most the text's length
+    times the program's. `reached` keeps what follow() works out, for a search that goes on."""
+    if program[0][0] == "text":
+        return text_match(program[0][1], text, pos, anchored, at_end)
+    size, found = len(text), None
+    if reached is None:
+        reached = {}
+    current, seen = [], set()
+    follow(program, reached, current, seen, 0, (pos,) + (None,) * program[-1][1], pos, size)
+    for i in range(pos, size + 1):
+        if found is None and not anchored and i > pos:
+            follow(program, reached, current, seen, 0, (i,) + (None,) * program[-1][1], i, size)
+        if not current and (anchored or found is not None):
+            break
+        following, seen = [], set()
+        char = text[i] if i < size else None
+        for at, places in current:
+            step = program[at]
+            kind = step[0]
+            if kind == "match":
+                if not at_end or i == size:
+                    found = (places[0], i, places[1:])
+                    break
+                continue
+            if char is not None and (char == step[1] if kind == "is" else step[1](char)):
+                follow(program, reached, following, seen, at + 1, places, i + 1, size)
+        current = following
+    return found
+
+
+def text_match(wanted, text, pos, anchored, at_end):
+    """pattern_match for a pattern that is one quoted text."""
+    if at_end:
+        start = len(text) - len(wanted)
+        fits = start >= pos and text.endswith(wanted) and (not anchored or start == pos)
+    else:
+        start = pos if anchored else text.find(wanted, pos)
+        fits = start >= 0 and text.startswith(wanted, start)
+    return (start, start + len(wanted), ()) if fits else None
+
+
+def follow(program, reached, threads, seen, at, places, i, size):
+    """Add to `threads` every step that reads a character, or matches, reachable from step `at`
+    without reading one, in the order the pattern prefers them, unless an earlier way reached it."""
+    key = (at, i == 0, i == size)
+    steps = reached.get(key)
+    if steps is None:
+        steps = reached[key] = reachable(program, *key)
+    for target, saves in steps:
+        if target in seen:
+            continue
+        seen.add(target)
+        if saves:
+            marked = list(places)
+            for part in saves:
+                marked[part + 1] = i
+            threads.append((target, tuple(marked)))
+        else:
+            threads.append((target, places))
+
+
+def reachable(program, at, at_start, at_end):
+    """[(step, the places it saves on the way)] for every step that reads a character, or matches,
+    reachable from step `at` without reading one, in the order the pattern prefers them."""
+    found, seen, stack = [], set(), [(at, ())]
+    while stack:
+        at, saves = stack.pop()
+        if at in seen:
+            continue
+        seen.add(at)
+        step = program[at]
+        kind = step[0]
+        if kind == "split":
+            stack.append((step[2], saves))
+            stack.append((step[1], saves))
+        elif kind == "jump":
+            stack.append((step[1], saves))
+        elif kind == "save":
+            stack.append((at + 1, saves + (step[1],)))
+        elif kind == "start":
+            if at_start:
+                stack.append((at + 1, saves))
+        elif kind == "end":
+            if at_end:
+                stack.append((at + 1, saves))
+        else:
+            found.append((at, saves))
+    return found
+
+
+def pattern_matches(program, text):
+    """Every match of a pattern in `text`, left to right, none overlapping."""
+    found, pos, reached = [], 0, {}
+    while pos <= len(text):
+        match = pattern_match(program, text, pos, reached=reached)
+        if match is None:
+            break
+        found.append(match)
+        pos = match[1] if match[1] > match[0] else match[1] + 1
+    return found
+
+
+def pattern_replaced(program, text, replacement):
+    """`text` with each match of a pattern replaced by replacement(match)."""
+    pieces, last = [], 0
+    for match in pattern_matches(program, text):
+        pieces.append(text[last:match[0]])
+        pieces.append(replacement(match))
+        last = match[1]
+    return "".join(pieces) + text[last:]
+
+
+def is_capital(char):
+    return char.isalpha() and char.isupper()
+
+
+def is_small(char):
+    return char.isalpha() and char.islower()
 
 
 def read_number(text):
@@ -622,7 +1333,9 @@ ITEM_PLURALS = {"number": "numbers", "money": "money", "text": "text", "percent"
 def expected(shape):
     """What a reply of `shape` has to be, in words: 'a number, such as 7 or 2.5'."""
     kind = shape["type"]
-    if kind == "choice":
+    if shape.get("pattern"):
+        said_as = "text that looks like " + shape["pattern"]
+    elif kind == "choice":
         words = shape["choices"]
         said_as = "one of " + ", ".join(words[:-1]) + " or " + words[-1]
     elif kind == "list":
@@ -669,6 +1382,16 @@ def read_model_reply(text, shape):
         return True, tuple(items)
     value = read_reply(text, kind)
     return (False, text) if value is None else (True, value)
+
+
+def read_match(text, optional, program, parts):
+    """A reply read as a pattern: (True, the match, or nothing for "nothing" when it may be), or
+    (False, the reply). The whole reply must match, once spaces and line breaks at its ends are gone."""
+    text = text.strip(" \t\r\n")
+    if optional and text.lower() == "nothing":
+        return True, None
+    match = pattern_match(program, text, 0, True, True)
+    return (False, text) if match is None else (True, found_in(text, match, parts))
 
 
 def chance_of(value):
@@ -739,6 +1462,8 @@ def fmt(value, type_):
         return _number(Fraction(value) * 100) + "%"
     if type_ in ("truth", "yes or no"):
         return "yes" if value else "no"
+    if type_ == "time":
+        return said_time(value)
     if isinstance(value, Thing):
         return value.name
     return str(value)

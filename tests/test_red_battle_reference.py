@@ -62,7 +62,7 @@ Fight.
         _, ally, _ = sides(world)
         self.assertEqual(ally["moves"], ("Tackle", "Growl"))
         self.assertEqual(ally["pp"], (35, 40))
-        self.assertEqual((ally["level"], ally["experience"], ally["status"]), (5, 135, ""))
+        self.assertEqual((ally["level"], ally["experience"], ally["status"]), (5, 135, "healthy"))
 
     def test_missing_wild_encounter_names_the_place_and_slot(self):
         with self.assertRaisesRegex(EnglishError, r"No wild encounter for Missing Meadow in slot \d+"):
@@ -96,7 +96,7 @@ Fight.
 
     def test_trainer_teams_come_from_one_table(self):
         world, output = run('''Enlist "Squirtle".
-Challenge "forest two".
+Challenge forest two.
 Say Combat's foe's species.
 Repeat 2 times:
   Set Combat's foe's health to 1.
@@ -115,13 +115,13 @@ Say Combat's outcome.
 
     def test_brock_has_geodude_then_onix_who_knows_bide(self):
         world, _ = run('''Enlist "Bulbasaur".
-Challenge "brock".
+Challenge brock.
 ''')
         _, _, foe = sides(world)
         self.assertEqual((foe["species"], foe["level"]), ("Geodude", 12))
         self.assertEqual(foe["moves"], ("Tackle", "Defense Curl"))
         world, _ = run('''Enlist "Bulbasaur".
-Challenge "brock".
+Challenge brock.
 Set Combat's foe's health to 1.
 Set Combat's foe's speed to 0.
 Set Combat's seed to 0.
@@ -135,11 +135,11 @@ Fight.
     def test_rival_sends_out_the_starter_story_chose(self):
         world, _ = run('''Enlist "Bulbasaur".
 Set Journey's rival starter to "Charmander".
-Challenge "rival".
+Challenge rival.
 ''')
         self.assertEqual(sides(world)[2]["species"], "Charmander")
         with self.assertRaisesRegex(EnglishError, "The rival has not chosen a starter yet"):
-            run('Enlist "Bulbasaur".\nChallenge "rival".\n')
+            run('Enlist "Bulbasaur".\nChallenge rival.\n')
 
     def test_opponent_chooses_from_its_move_set(self):
         _, output = run('''Enlist "Charmander".
@@ -156,7 +156,7 @@ Repeat 40 times:
         used = {line.split("|")[0] for line in output}
         self.assertEqual(used, {"Weedle used Poison Sting!", "Weedle used String Shot!"})
         self.assertTrue(any(line.endswith("|poisoned|0") for line in output))
-        self.assertTrue(any(line.endswith("||-1") for line in output))
+        self.assertTrue(any(line.endswith("|healthy|-1") for line in output))
 
     def test_opponent_thunder_wave_paralyzes_without_touching_stored_speed(self):
         _, output = run('''Enlist "Squirtle".
@@ -167,7 +167,7 @@ While the found is 0 and the seed is less than 256:
   Confront "Pikachu" at 9.
   Set Combat's seed to the seed.
   Respond.
-  If Combat's ally's status is "paralyzed":
+  If Combat's ally's status is paralyzed:
     Set the found to 1.
     Say Combat's ally's speed.
     Say Combat's message.
@@ -179,7 +179,7 @@ Say Combat's ally's status.
 ''')
         self.assertEqual(output[0], output[1])
         self.assertEqual(output[2], "Pikachu used Thunder Wave!")
-        self.assertEqual(output[3], "")
+        self.assertEqual(output[3], "healthy")
 
     def test_ground_types_cannot_be_paralyzed(self):
         world, output = run('''Enlist "Bulbasaur".
@@ -196,14 +196,14 @@ While the found is 0 and the seed is less than 256:
     Say Combat's ally's status.
   Add 1 to the seed.
 ''')
-        self.assertEqual(output, ["But it failed!", ""])
+        self.assertEqual(output, ["But it failed!", "healthy"])
 
     def test_player_poison_hurts_after_its_own_move(self):
         world, _ = run('''Enlist "Charmander".
 Confront "Pidgey" at 3.
 Set Combat's foe's health to 100.
 Set Combat's foe's speed to 0.
-Set Combat's ally's status to "poisoned".
+Set Combat's ally's status to poisoned.
 Fight.
 ''')
         combat, ally, _ = sides(world)
@@ -261,7 +261,7 @@ Fight.
 
     def test_double_knockout_sends_reinforcement_without_letting_it_act(self):
         world, _ = run('''Enlist "Bulbasaur".
-Challenge "brock".
+Challenge brock.
 Set item 1 of Combat's ally's pp to 0.
 Set item 2 of Combat's ally's pp to 0.
 Set Combat's foe's health to 1.
@@ -314,14 +314,14 @@ Repeat 12 times:
 
     def test_burn_and_paralysis_are_worked_out_not_stored(self):
         world, output = run('''Enlist "Pikachu".
-Set Combat's ally's status to "paralyzed".
+Set Combat's ally's status to paralyzed.
 Say Combat's ally's speed.
 Confront "Pidgey" at 3.
 Set Combat's foe's speed to 15.
 Set Combat's foe's health to 100.
 Fight.
 Say Combat's message.
-Set Combat's ally's status to "".
+Set Combat's ally's status to healthy.
 Say Combat's ally's speed.
 ''')
         self.assertEqual(output[0], output[2])
@@ -329,14 +329,14 @@ Say Combat's ally's speed.
 
     def test_brock_full_heal_spends_his_turn_and_keeps_bide(self):
         world, _ = run('''Enlist "Bulbasaur".
-Challenge "brock".
-Set Combat's foe's status to "poisoned".
+Challenge brock.
+Set Combat's foe's status to poisoned.
 Set Combat's foe's bide turns to 2.
 Set Combat's foe's stored damage to 4.
 Respond.
 ''')
         combat, ally, foe = sides(world)
-        self.assertEqual(foe["status"], "")
+        self.assertEqual(foe["status"], "healthy")
         self.assertEqual(combat["trainer full heals"], 4)
         self.assertEqual(combat["message"], "BROCK used Full Heal on Geodude!")
         self.assertEqual((foe["bide turns"], foe["stored damage"]), (2, 4))
@@ -344,15 +344,15 @@ Respond.
 
     def test_brock_has_five_heals_shared_across_his_team(self):
         world, _ = run('''Enlist "Bulbasaur".
-Challenge "brock".
+Challenge brock.
 Set Combat's trainer full heals to 1.
-Set Combat's foe's status to "poisoned".
+Set Combat's foe's status to poisoned.
 Respond.
 Set Combat's foe's health to 1.
 Set Combat's foe's speed to 0.
 Set Combat's seed to 0.
 Fight.
-Set Combat's foe's status to "poisoned".
+Set Combat's foe's status to poisoned.
 Respond.
 ''')
         combat, _, foe = sides(world)
@@ -373,7 +373,7 @@ Repeat 64 times:
   Heal Combat's ally.
   Add 1 to the seed.
 ''')
-        self.assertEqual(set(output), {""})
+        self.assertEqual(set(output), {"healthy"})
 
     def test_ember_can_burn_and_halves_worked_out_attack(self):
         _, output = run('''Enlist "Charmander".
@@ -390,7 +390,7 @@ While the found is 0 and the seed is less than 256:
   Set Combat's choice to 3.
   Set Combat's seed to the seed.
   Fight.
-  If Combat's foe's status is "burned":
+  If Combat's foe's status is burned:
     Set the found to 1.
     Say Combat's foe's attack.
   Heal Combat's ally.
@@ -401,7 +401,7 @@ Say the found.
 
     def test_bide_unleashes_twice_the_stored_damage(self):
         world, _ = run('''Enlist "Bulbasaur".
-Challenge "brock".
+Challenge brock.
 Set Combat's foe's bide turns to 1.
 Set Combat's foe's stored damage to 4.
 Respond.
@@ -413,7 +413,7 @@ Respond.
 
     def test_bide_fails_with_no_stored_damage(self):
         world, _ = run('''Enlist "Bulbasaur".
-Challenge "brock".
+Challenge brock.
 Set Combat's foe's bide turns to 1.
 Respond.
 ''')
@@ -423,7 +423,7 @@ Respond.
 
     def test_bide_cannot_reduce_health_below_zero(self):
         world, _ = run('''Enlist "Bulbasaur".
-Challenge "brock".
+Challenge brock.
 Set Combat's ally's health to 1.
 Set Combat's foe's bide turns to 1.
 Set Combat's foe's stored damage to 50.
@@ -437,7 +437,7 @@ Respond.
 Let the seed be 0.
 Let the found be 0.
 While the found is 0 and the seed is less than 256:
-  Challenge "brock".
+  Challenge brock.
   Set Combat's foe's health to 1.
   Set Combat's foe's speed to 0.
   Set Combat's seed to 0.

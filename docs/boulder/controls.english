@@ -1,0 +1,12 @@
+This chapter shares only Display, Up, Left, Right, Down, Connection and Activity.
+
+Use the page library.
+
+There is a note called Display whose wording is "Live".
+There is a panel called Pad.
+There is a button called Up whose label is "Move up" and whose panel is Pad.
+There is a button called Left whose label is "Move left" and whose panel is Pad.
+There is a button called Right whose label is "Move right" and whose panel is Pad.
+There is a button called Down whose label is "Move down" and whose panel is Pad.
+There is a note called Connection whose wording is "Ready".
+There is a note called Activity whose wording is "The field is ready to explore.".

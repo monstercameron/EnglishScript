@@ -40,39 +40,38 @@
       <div class="device">
         <div class="device-top"><strong>Boulder Badge</strong></div>
         <div class="screen-bezel">
-          <div class="screen-heading"><span>Field display</span><span id="display-status">Starting</span></div>
-          <div id="screen" class="screen" tabindex="-1" role="img" aria-label="Field display loading"><span class="loading">Preparing field…</span></div>
+          <div class="screen-heading"><span>Field display</span><div data-slot="Display"><p>Starting</p></div></div>
+          <div id="screen" class="screen" tabindex="-1" data-slot="Screen"><span class="loading">Preparing field…</span></div>
         </div>
         <div class="device-bottom">
           <div class="direction-pad" aria-label="Direction controls">
-            <button class="up" disabled data-action="up" aria-label="Move up">▲</button>
-            <button class="left" disabled data-action="left" aria-label="Move left">◀</button>
             <span class="pad-center" aria-hidden="true"></span>
-            <button class="right" disabled data-action="right" aria-label="Move right">▶</button>
-            <button class="down" disabled data-action="down" aria-label="Move down">▼</button>
+            <div data-slot="Pad"></div>
           </div>
           <div class="control-copy"><strong>Explore the field</strong><p>Use the arrow keys or the directional pad.</p><button id="restart" class="restart" type="button">Restart field</button></div>
         </div>
       </div>
       <aside class="field-notes" aria-label="Field notes">
-        <div class="notes-heading"><h2>Field notes</h2><span id="connection" role="status">Connecting</span></div>
+        <div class="notes-heading"><h2>Field notes</h2><div data-slot="Connection"><p>Connecting</p></div></div>
         <p class="notes-intro">This practice uses a recorded offline response. It arrives after five seconds; you can keep moving while you wait.</p>
-        <div class="activity" aria-live="polite" aria-atomic="true"><span class="activity-label">Latest activity</span><p id="activity">Preparing the field…</p></div>
+        <div class="activity"><span class="activity-label">Latest activity</span><div data-slot="Activity"><p>Preparing the field…</p></div></div>
       </aside>
     </section>
   </main>
   <script>
-    function fieldUnavailable(downloadFailed = false) {
-      document.getElementById('display-status').textContent = 'Stopped';
-      document.getElementById('connection').textContent = 'Stopped';
-      document.getElementById('activity').textContent = (downloadFailed ? 'The field could not load main.js.' : 'The field could not start.') + ' Reload the page to try again.';
-      document.querySelectorAll('[data-action], #restart').forEach(button => button.disabled = true);
+    function fieldUnavailable(failed = 'main.js') {
+      const say = (name, text) => document.querySelector(`[data-slot="${name}"]`).replaceChildren(Object.assign(document.createElement('p'), { textContent: text }));
+      say('Display', 'Stopped');
+      say('Connection', 'Stopped');
+      say('Activity', (failed ? `The field could not load ${failed}.` : 'The field could not start.') + ' Reload the page to try again.');
+      document.querySelectorAll('.lab button').forEach(button => button.disabled = true);
     }
     window.addEventListener('error', event => {
-      if (event.filename && /\/main\.js(?:[?#]|$)/.test(event.filename)) fieldUnavailable();
+      if (event.filename && /\/(?:main|page-host)\.js(?:[?#]|$)/.test(event.filename)) fieldUnavailable('');
     });
   </script>
-  <script src="main.js" defer onerror="fieldUnavailable(true)"></script>
+  <script src="../play/page-host.js" defer onerror="fieldUnavailable('page-host.js')"></script>
+  <script src="main.js" defer onerror="fieldUnavailable('main.js')"></script>
 </body>
 </html>
 

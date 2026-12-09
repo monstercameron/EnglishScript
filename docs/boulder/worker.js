@@ -2,7 +2,6 @@ const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/";
 let python;
 let act;
 let started = false;
-let accepting = false;
 let nextRequest = 0;
 const pending = new Map();
 
@@ -10,35 +9,15 @@ function report(error) {
   self.postMessage({ type: "error", message: String(error && error.message || error) });
 }
 
-self.boulderFrame = (width, height, pixels) => {
-  let view;
-  try {
-    view = typeof pixels.getBuffer === "function" ? pixels.getBuffer("u8") : null;
-    const source = view ? view.data : pixels;
-    const bytes = Uint8Array.from(source);
-    self.postMessage({ type: "frame", width, height, pixels: bytes.buffer }, [bytes.buffer]);
-  } finally {
-    if (view) view.release();
-    if (typeof pixels.destroy === "function") pixels.destroy();
-  }
-};
-self.boulderState = (state) => self.postMessage({ type: "state", ...JSON.parse(state) });
-self.boulderOutput = (text) => self.postMessage({ type: "output", text });
-self.boulderComplete = () => self.postMessage({ type: "complete" });
+self.boulderPage = (patches) => self.postMessage({ type: "page", patches });
 self.boulderError = (message) => self.postMessage({ type: "error", message });
-self.boulderReady = () => {
-  if (!accepting) {
-    accepting = true;
-    self.postMessage({ type: "ready" });
-  }
-};
 self.boulderRequest = (prompt) => new Promise((resolve) => {
   const id = ++nextRequest;
   pending.set(id, resolve);
   self.postMessage({ type: "request", id, prompt });
 });
 
-async function start() {
+async function start(memory) {
   if (started) return;
   started = true;
   try {
@@ -47,7 +26,7 @@ async function start() {
     throw new Error("Could not load startup helper worker-start.js. Check your connection and site files, then reload.");
   }
   python = await self.workerStart.python(PYODIDE);
-  const paths = ["main.english", "field.english", "scene.english", "bridge.py"];
+  const paths = ["main.english", "field.english", "scene.english", "controls.english", "bridge.py"];
   const [archive, ...texts] = await Promise.all([
     self.workerStart.download("../play/englishscript.zip", "compiler archive", "arrayBuffer"),
     ...paths.map((path) => self.workerStart.download(path, path === "bridge.py" ? "bridge" : "chapter", "text")),
@@ -64,7 +43,8 @@ async function start() {
   act = python.globals.get("act");
   const run = python.globals.get("start");
   try {
-    await run();
+    await run(memory);
+    self.postMessage({ type: "ready" });
   } catch (error) {
     throw new Error("Could not compile or start the Boulder chapters. Check the diagnostic below and reload after fixing the problem. " + String(error && error.message || error));
   } finally {
@@ -75,20 +55,18 @@ async function start() {
 self.onmessage = (event) => {
   const message = event.data || {};
   if (message.type === "start") {
-    start().catch(report);
+    start(String(message.memory || "{}")).catch(report);
   } else if (message.type === "reply") {
     const resolve = pending.get(message.id);
     if (resolve) {
       pending.delete(message.id);
       resolve(String(message.text ?? ""));
     }
-  } else if (message.type === "action" && accepting &&
-             ["up", "down", "left", "right"].includes(message.action)) {
+  } else if (message.type === "page" && act) {
     try {
-      act(message.action);
+      act(String(message.event));
     } catch (error) {
       report(error);
     }
   }
 };
-
