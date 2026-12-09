@@ -11,7 +11,9 @@ import sys
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import date as _Date, timedelta as _TimeDelta
 from fractions import Fraction
+import json as _json
 
 from .lexer import EnglishError
 
@@ -142,22 +144,24 @@ def read_line(prompt):
 class Reaction:
     """One "Whenever" sentence, once it has been reached."""
 
-    __slots__ = ("kind", "adjective", "test", "becomes", "thing", "run", "text", "local", "line", "word")
+    __slots__ = ("kind", "adjective", "test", "becomes", "thing", "run", "text", "local", "line", "word", "owner_id")
 
-    def __init__(self, kind, adjective, test, becomes, thing, run, text, local=False, line=None, word=None):
-        self.line = line  # the "Whenever" sentence, for the trace
-        self.word = word  # the adjective as written
-        self.local = local  # does the adjective read only its own thing's stored properties?
+    def __init__(self, kind, adjective, test, becomes, thing, run, text, local=False, line=None, word=None, owner_id=None):
+        self.line = line
+        self.word = word
+        self.local = local
         self.kind = kind
         self.adjective = adjective
-        self.test = test  # (world, thing) -> does it fit the adjective?
-        self.becomes = becomes  # True for "becomes", False for "becomes not"
-        self.thing = thing  # the lowercased name of the one thing watched, or None for every one of the kind
-        self.run = run  # (world, thing) -> None: carries out the block
-        self.text = text  # the sentence, for messages
+        self.test = test
+        self.becomes = becomes
+        self.thing = thing
+        self.run = run
+        self.text = text
+        self.owner_id = owner_id
 
     def watches(self):
-        return (self.kind, self.adjective, self.thing)
+        target = ("part", id(self.thing)) if isinstance(self.thing, Thing) else self.thing
+        return (self.kind, self.adjective, target)
 
 
 class World:
@@ -202,6 +206,20 @@ class World:
         self.hold = None  # the held changes of the strand being carried out (HeldChanges), or None
         self.awaiting = False  # may a question be waited for (_NeedAnswer) rather than asked at once?
         self.given = {}  # answers waited for, kept for the sentence that is carried out again
+        self.thing_parts = {}
+        self.kept_owners = {}
+        self.kept_order = {}
+        self.kept_lists = {}
+        self._building_component = []
+        self.reaction_strands = {}
+        self.on_async_error = None
+
+    def report_async_error(self, error):
+        message = getattr(error, "message", None) or str(error)
+        if self.on_async_error is not None:
+            self.on_async_error(error, message)
+        else:
+            self.out(f"That could not be done: {message}")
 
     def new_serial(self):
         self.serials += 1
@@ -323,9 +341,15 @@ class World:
             tables.append((env, dict(env.vars)))
             env = env.parent
         made = dict(self.made)
+        thing_parts = {k: list(v) for k, v in self.thing_parts.items()}
+        kept_owners = {k: list(v) for k, v in self.kept_owners.items()}
+        kept_order = dict(self.kept_order)
+        kept_lists = {k: dict(v) for k, v in self.kept_lists.items()}
+        keepers = list(self.keepers)
+        reactions = list(self.reactions)
 
         def restore():
-            self.indexes = {}  # built again when next needed
+            self.indexes = {}
             self.things = things
             for thing, fields, marks, removed in states:
                 thing.fields, thing.marks, thing.removed = fields, marks, removed
@@ -333,6 +357,12 @@ class World:
                 table.vars.clear()
                 table.vars.update(values)
             self.made = made
+            self.thing_parts = thing_parts
+            self.kept_owners = kept_owners
+            self.kept_order = kept_order
+            self.kept_lists = kept_lists
+            self.keepers = keepers
+            self.reactions = reactions
         return restore, states
 
     # Reactions ("Whenever") -------------------------------------------------
@@ -356,12 +386,18 @@ class World:
             if key in watched:
                 continue
             if focus is not None and reaction.local:
+                target = reaction.thing if isinstance(reaction.thing, Thing) else (
+                    self.named.get(reaction.thing) if reaction.thing is not None else None
+                )
                 if focus.removed or focus.kind != reaction.kind or (
-                        reaction.thing is not None and self.named.get(reaction.thing) is not focus):
-                    continue  # this sentence cannot change it
+                        reaction.thing is not None and target is not focus):
+                    continue
                 items = (focus,)
             elif reaction.thing is None:
                 items = self.things.get(reaction.kind, ())
+            elif isinstance(reaction.thing, Thing):
+                one = reaction.thing
+                items = () if one.removed else (one,)
             else:
                 one = self.named.get(reaction.thing)
                 items = () if one is None or one.removed else (one,)
@@ -733,19 +769,21 @@ class HeldChanges:
 
 
 class Strand:
-    __slots__ = ("coro", "order", "since", "wait", "resume", "done", "failure", "hold", "limits", "alone")
+    __slots__ = ("coro", "order", "since", "wait", "resume", "done", "failure", "hold", "limits", "alone", "detached", "owner_id")
 
-    def __init__(self, coro, order, now, alone):
+    def __init__(self, coro, order, now, alone, detached=False, owner_id=None):
         self.coro = coro
-        self.order = order  # strands that begin together are begun, and go on, in the order written
-        self.since = now  # when it began to wait
-        self.wait = None  # what it waits for; None when it can go on
-        self.resume = None  # ("send", value) or ("throw", problem) when it goes on
+        self.order = order
+        self.since = now
+        self.wait = None
+        self.resume = None
         self.done = False
         self.failure = None
-        self.hold = None  # HeldChanges, inside a "Try" that holds its changes
-        self.limits = []  # the Limits of the "Try within" and "Try while" around where it is, outermost first
-        self.alone = alone  # does nothing wait for it to finish? Then a problem in it ends the program
+        self.hold = None
+        self.limits = []
+        self.alone = alone
+        self.detached = detached
+        self.owner_id = owner_id
 
 
 class Race:
@@ -781,11 +819,16 @@ class Strands:
     def now(self):
         return self.clock if self.simulated else time.monotonic() - self.started
 
-    def begin(self, coro, alone=True):
-        strand = Strand(coro, self.count, self.now(), alone)
+    def begin(self, coro, alone=True, detached=False, owner_id=None):
+        strand = Strand(coro, self.count, self.now(), alone, detached=detached, owner_id=owner_id)
         self.count += 1
         self.strands.append(strand)
         return strand
+
+    def abandon_owned(self, owner_ids):
+        for strand in list(self.strands):
+            if strand.owner_id in owner_ids:
+                self.abandon(strand)
 
     def went_on(self):
         """Something came in from outside (World.event): strands it started may go on."""
@@ -807,9 +850,22 @@ class Strands:
         task = self.loop.create_task(self.drive_async())
         task.add_done_callback(self.carried_on)
 
+    def wake_async(self):
+        if self.wake is not None and not self.wake.done():
+            self.wake.set_result(None)
+        elif not self.driving and self.strands:
+            if self.loop is None:
+                try:
+                    self.loop = asyncio.get_running_loop()
+                except RuntimeError:
+                    return
+            self.carry_on()
+
     def carried_on(self, task):
         if not task.cancelled() and task.exception() is not None:
-            self.failure = task.exception()
+            err = task.exception()
+            self.failure = err
+            self.world.report_async_error(err)
             self.world.ended = True
             self.close()
 
@@ -912,8 +968,11 @@ class Strands:
                 strand.hold.leave()
         if strand.done:
             self.strands.remove(strand)
-            if strand.failure is not None and strand.alone:
-                raise strand.failure
+            if strand.failure is not None:
+                if strand.alone:
+                    raise strand.failure
+                if strand.detached:
+                    world.report_async_error(strand.failure)
         else:
             self.paused(strand, wait)
         if world.settlers or world.keepers:
@@ -929,7 +988,9 @@ class Strands:
         """Abandon what a strand waits for: a question's answer is dropped if it comes, and the
         strands it waits for are abandoned at their own waits."""
         if wait[0] == "pending":
-            self.pending.pop(wait[1], None)
+            task = self.pending.pop(wait[1], None)
+            if task is not None and hasattr(wait[1], "cancel"):
+                wait[1].cancel()
         elif wait[0] in ("join", "race"):
             for child in wait[1] if wait[0] == "join" else wait[1].strands:
                 self.abandon(child)
@@ -1492,10 +1553,24 @@ def fmt(value, type_):
         return _number(value)
     if type_ == "percent":
         return _number(Fraction(value) * 100) + "%"
-    if type_ in ("truth", "yes or no"):
+    if type_ in ("truth", "yes or no") or (not type_ and isinstance(value, bool)):
         return "yes" if value else "no"
+    if not type_ and isinstance(value, Fraction):
+        return _number(value)
     if type_ == "time":
         return said_time(value)
+    if type_ == "date" or isinstance(value, _Date):
+        return value.isoformat()
+    if isinstance(value, TaggedValue):
+        if not value.fields:
+            return value.tag
+        parts = [f"{k} is {fmt(v, '')}" for k, v in value.fields]
+        return f"{value.tag} ({', '.join(parts)})"
+    if isinstance(value, ESMap):
+        parts = [f"{fmt(k, '')}: {fmt(v, '')}" for k, v in value.pairs]
+        return "{" + ", ".join(parts) + "}"
+    if isinstance(value, ESSet):
+        return ", ".join(fmt(item, "") for item in value.items)
     if isinstance(value, Thing):
         return value.name
     return str(value)
@@ -1608,3 +1683,347 @@ def power(base, exponent):
     whole = base ** abs(exponent.numerator)  # then the root, then turned over if the power is negative
     root = _to_places(whole, exponent.denominator) if exponent > 0 else _to_places(1 / whole, exponent.denominator)
     return root
+
+
+def _hash_key(value):
+    if isinstance(value, Thing):
+        return ("thing", id(value))
+    return value
+
+
+class ESMap:
+    __slots__ = ("pairs", "_index")
+
+    def __init__(self, pairs=()):
+        seen = {}
+        ordered = []
+        for k, v in pairs:
+            hk = _hash_key(k)
+            if hk in seen:
+                idx = seen[hk]
+                ordered[idx] = (k, v)
+            else:
+                seen[hk] = len(ordered)
+                ordered.append((k, v))
+        self.pairs = tuple(ordered)
+        self._index = {hk: v for hk, (_, v) in zip(seen.keys(), ordered)}
+
+    def get(self, key):
+        return self._index.get(_hash_key(key), None)
+
+    def __contains__(self, key):
+        return _hash_key(key) in self._index
+
+    def __len__(self):
+        return len(self.pairs)
+
+    def keys(self):
+        return tuple(k for k, _ in self.pairs)
+
+    def values(self):
+        return tuple(v for _, v in self.pairs)
+
+    def with_entry(self, key, value):
+        return ESMap(self.pairs + ((key, value),))
+
+    def without_entry(self, key):
+        hk = _hash_key(key)
+        if hk not in self._index:
+            return self
+        return ESMap(tuple((k, v) for k, v in self.pairs if _hash_key(k) != hk))
+
+    def without_thing(self, thing):
+        changed = False
+        kept = []
+        for k, v in self.pairs:
+            if k is thing or v is thing:
+                changed = True
+                continue
+            kept.append((k, v))
+        return ESMap(tuple(kept)) if changed else self
+
+    def __eq__(self, other):
+        if not isinstance(other, ESMap):
+            return False
+        if len(self.pairs) != len(other.pairs):
+            return False
+        return self._index == other._index
+
+    def __repr__(self):
+        return f"ESMap({list(self.pairs)!r})"
+
+
+class ESSet:
+    __slots__ = ("items", "_seen")
+
+    def __init__(self, items=()):
+        seen = set()
+        ordered = []
+        for item in items:
+            hk = _hash_key(item)
+            if hk not in seen:
+                seen.add(hk)
+                ordered.append(item)
+        self.items = tuple(ordered)
+        self._seen = frozenset(seen)
+
+    def __contains__(self, item):
+        return _hash_key(item) in self._seen
+
+    def __len__(self):
+        return len(self.items)
+
+    def __iter__(self):
+        return iter(self.items)
+
+    def with_item(self, item):
+        if _hash_key(item) in self._seen:
+            return self
+        return ESSet(self.items + (item,))
+
+    def without_item(self, item):
+        hk = _hash_key(item)
+        if hk not in self._seen:
+            return self
+        return ESSet(tuple(x for x in self.items if _hash_key(x) != hk))
+
+    def without_thing(self, thing):
+        if _hash_key(thing) not in self._seen:
+            return self
+        return ESSet(tuple(x for x in self.items if x is not thing))
+
+    def __eq__(self, other):
+        if not isinstance(other, ESSet):
+            return False
+        return self._seen == other._seen
+
+    def __repr__(self):
+        return f"ESSet({list(self.items)!r})"
+
+
+class TaggedValue:
+    __slots__ = ("tag", "fields", "_map")
+
+    def __init__(self, tag, fields=()):
+        self.tag = str(tag)
+        self.fields = tuple(fields)
+        self._map = dict(self.fields)
+
+    def field(self, name):
+        return self._map[name]
+
+    def __eq__(self, other):
+        if isinstance(other, TaggedValue):
+            return self.tag == other.tag and self._map == other._map
+        if isinstance(other, str) and not self.fields:
+            return self.tag == other
+        return False
+
+    def __hash__(self):
+        if not self.fields:
+            return hash(self.tag)
+        return hash((self.tag, tuple((k, _hash_key(v)) for k, v in self.fields)))
+
+    def __str__(self):
+        return self.tag
+
+    def __repr__(self):
+        return f"TaggedValue({self.tag!r}, {list(self.fields)!r})"
+
+
+EMPTY_MAP = ESMap()
+EMPTY_SET = ESSet()
+
+_WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+
+def parse_date(text):
+    raw = str(text).strip()
+    if len(raw) != 10 or raw[4] != "-" or raw[7] != "-":
+        return None
+    try:
+        return _Date.fromisoformat(raw)
+    except ValueError:
+        return None
+
+
+def today_date(world=None):
+    if world is not None and getattr(world, "today_override", None) is not None:
+        return world.today_override
+    return _Date.today()
+
+
+def date_add_days(value, days):
+    frac = Fraction(days)
+    if frac.denominator != 1:
+        raise _problem("A date shifts by a whole number of days.", teach="types")
+    return value + _TimeDelta(days=int(frac))
+
+
+def date_diff_days(start, end):
+    return Fraction((end - start).days)
+
+
+def date_weekday(value):
+    return _WEEKDAYS[value.weekday()]
+
+
+def clamp_value(value, low, high, type_=""):
+    if low > high:
+        raise _problem(f"The lower bound ({fmt(low, type_)}) is more than the upper bound ({fmt(high, type_)}).", teach="rounding")
+    if value < low:
+        return low
+    if value > high:
+        return high
+    return value
+
+
+def unique_items(items):
+    seen = set()
+    out = []
+    for item in items:
+        hk = _hash_key(item)
+        if hk not in seen:
+            seen.add(hk)
+            out.append(item)
+    return tuple(out)
+
+
+def _to_json_obj(value, type_="", seen=None):
+    if value is None:
+        return None
+    base = type_.rstrip("?")
+    if base in ("yes or no", "truth") or isinstance(value, bool):
+        return bool(value)
+    if base in ("number", "money", "percent") or isinstance(value, (int, Fraction)):
+        frac = Fraction(value)
+        if base == "money":
+            return float(scaled(frac, 2)) / 100.0
+        return int(frac.numerator) if frac.denominator == 1 else float(frac)
+    if base == "date" or isinstance(value, _Date):
+        return value.isoformat()
+    if isinstance(value, TaggedValue):
+        if not value.fields:
+            return value.tag
+        return {"variant": value.tag, **{k: _to_json_obj(v, seen=seen) for k, v in value.fields}}
+    if isinstance(value, ESMap):
+        def json_key(k):
+            if isinstance(k, Thing):
+                return k.name
+            if isinstance(k, _Date):
+                return k.isoformat()
+            if isinstance(k, (int, Fraction)) and not isinstance(k, bool):
+                frac = Fraction(k)
+                return str(frac.numerator) if frac.denominator == 1 else str(float(frac))
+            return str(k)
+        return {json_key(k): _to_json_obj(v, seen=seen) for k, v in value.pairs}
+    if isinstance(value, ESSet):
+        return [_to_json_obj(item, seen=seen) for item in value.items]
+    if isinstance(value, tuple):
+        return [_to_json_obj(item, seen=seen) for item in value]
+    if isinstance(value, Thing):
+        active = set() if seen is None else seen
+        tid = id(value)
+        if tid in active:
+            raise _problem(f"{value.name} points back to itself, so it can't be turned into JSON.", teach="types")
+        active.add(tid)
+        try:
+            return {"name": value.name, **{k: _to_json_obj(v, seen=active) for k, v in value.fields.items()}}
+        finally:
+            active.discard(tid)
+    return str(value)
+
+
+def to_json_text(value, type_=""):
+    return _json.dumps(_to_json_obj(value, type_), ensure_ascii=False)
+
+
+def _from_json_typed(obj, spec):
+    kind = spec[0]
+    if kind == "opt":
+        if obj is None:
+            return None
+        return _from_json_typed(obj, spec[1])
+    if obj is None:
+        return _MISSING_JSON
+    if kind == "text":
+        return obj if isinstance(obj, str) else _MISSING_JSON
+    if kind == "yes or no":
+        return obj if isinstance(obj, bool) else _MISSING_JSON
+    if kind in ("number", "money", "percent"):
+        if isinstance(obj, bool) or not isinstance(obj, (int, float)):
+            return _MISSING_JSON
+        if isinstance(obj, float) and not math.isfinite(obj):
+            return _MISSING_JSON
+        return Fraction(str(obj))
+    if kind == "date":
+        if not isinstance(obj, str):
+            return _MISSING_JSON
+        parsed = parse_date(obj)
+        return parsed if parsed is not None else _MISSING_JSON
+    if kind == "choice":
+        allowed = spec[1]
+        if isinstance(obj, str) and obj in allowed:
+            return obj
+        return _MISSING_JSON
+    if kind == "list":
+        if not isinstance(obj, list):
+            return _MISSING_JSON
+        out = []
+        for item in obj:
+            val = _from_json_typed(item, spec[1])
+            if val is _MISSING_JSON:
+                return _MISSING_JSON
+            out.append(val)
+        return tuple(out)
+    if kind == "set":
+        if not isinstance(obj, list):
+            return _MISSING_JSON
+        out = []
+        for item in obj:
+            val = _from_json_typed(item, spec[1])
+            if val is _MISSING_JSON:
+                return _MISSING_JSON
+            out.append(val)
+        return ESSet(out)
+    if kind == "map":
+        if not isinstance(obj, dict):
+            return _MISSING_JSON
+        pairs = []
+        key_spec, val_spec = spec[1], spec[2]
+        for rk, rv in obj.items():
+            if key_spec[0] == "text":
+                k = rk
+            elif key_spec[0] in ("number", "money", "percent"):
+                try:
+                    k = Fraction(rk)
+                except ValueError:
+                    return _MISSING_JSON
+            elif key_spec[0] == "date":
+                k = parse_date(rk)
+                if k is None:
+                    return _MISSING_JSON
+            elif key_spec[0] == "choice":
+                if rk not in key_spec[1]:
+                    return _MISSING_JSON
+                k = rk
+            else:
+                return _MISSING_JSON
+            v = _from_json_typed(rv, val_spec)
+            if v is _MISSING_JSON:
+                return _MISSING_JSON
+            pairs.append((k, v))
+        return ESMap(pairs)
+    return _MISSING_JSON
+
+
+_MISSING_JSON = object()
+
+
+def from_json_text(text, spec):
+    try:
+        parsed = _json.loads(str(text))
+    except (ValueError, TypeError):
+        return None
+    result = _from_json_typed(parsed, spec)
+    return None if result is _MISSING_JSON else result

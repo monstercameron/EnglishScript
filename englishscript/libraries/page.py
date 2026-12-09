@@ -65,7 +65,8 @@ from ..lexer import EnglishError
 from . import _web_style as web_style
 
 SOURCE = '''
-A panel has a title (text, if any), a look (text, if any), an anchor (text, if any), and a panel (panel, if any).
+A panel has a title (text, if any), a look (text, if any), an anchor (text, if any), a pointer x (number), a pointer y (number), and a panel (panel, if any).
+A panel starts with a pointer x of 0 and a pointer y of 0.
 A panel can be hidden.
 A panel can be pressed.
 
@@ -169,8 +170,10 @@ A gauge can be hidden.
 
 A shade is one of white, light gray, dark gray or black.
 
-A canvas has a width (number), a height (number), a caption (text, if any), a look (text, if any), and a panel (panel, if any).
+A canvas has a width (number), a height (number), a caption (text, if any), a look (text, if any), a pointer x (number), a pointer y (number), and a panel (panel, if any).
+A canvas starts with a pointer x of 0 and a pointer y of 0.
 A canvas can be hidden.
+A canvas can be pressed.
 A canvas's width is always divisible by 1.
 A canvas's height is always divisible by 1.
 A canvas's width is never less than 1.
@@ -279,6 +282,7 @@ MOMENTARY = {
     "dialog": ("pressed", "dismissed"),
     "expander": ("pressed",),
     "row": ("pressed",),
+    "canvas": ("pressed",),
     "button": ("pressed",),
     "field": ("entered", "changed"),
     "editor": ("changed",),
@@ -402,6 +406,10 @@ class Happening:
         self.metaKey = bool(details.get("metaKey", False))
         self.altKey = bool(details.get("altKey", False))
         self.shiftKey = bool(details.get("shiftKey", False))
+        if "clientX" in details:
+            self.clientX = details["clientX"]
+        if "clientY" in details:
+            self.clientY = details["clientY"]
 
     def preventDefault(self):
         pass
@@ -1060,6 +1068,12 @@ def _state(world):
         state.setdefault("fonts", {})
         state.setdefault("looks", {})
         state.setdefault("watched_press", set())
+
+        def on_async_error(error, message):
+            state["problems"].append(message)
+            world.out(f"That could not be done: {message}")
+
+        world.on_async_error = on_async_error
     return state
 
 
@@ -1110,13 +1124,39 @@ def _watches_pressed(world, thing, kind):
         return True
     anc = set(world.ancestors(thing.kind))
     for reaction in getattr(world, "reactions", ()):
-        for target_kind, target_thing, adj, negated in getattr(reaction, "triggers", ()):
-            if adj == "pressed" and not negated:
-                if target_thing is thing:
-                    return True
-                if target_thing is None and target_kind in anc:
-                    return True
+        if reaction.adjective != "pressed" or not reaction.becomes:
+            continue
+        if reaction.thing is None:
+            if reaction.kind in anc:
+                return True
+        elif reaction.thing is thing:
+            return True
+        elif isinstance(reaction.thing, str) and world.named.get(reaction.thing) is thing:
+            return True
     return False
+
+
+def _bind_pointer_press(world, backend, thing, target_node):
+    def on_click(event):
+        px, py = Fraction(0), Fraction(0)
+        if event is not None and hasattr(event, "clientX"):
+            try:
+                ox, oy = 0.0, 0.0
+                if backend.browser and hasattr(target_node, "getBoundingClientRect"):
+                    rect = target_node.getBoundingClientRect()
+                    ox, oy = float(rect.left), float(rect.top)
+                px = Fraction(int(round(float(event.clientX) - ox)))
+                py = Fraction(int(round(float(event.clientY) - oy)))
+            except Exception:
+                pass
+        def change():
+            if "pointer x" in thing.fields:
+                thing.fields["pointer x"] = px
+            if "pointer y" in thing.fields:
+                thing.fields["pointer y"] = py
+            thing.marks.add("pressed")
+        _act(world, change)
+    backend.listen(target_node, "click", on_click)
 
 
 def _make(world, state, thing):
@@ -1140,12 +1180,14 @@ def _make(world, state, thing):
             "body": element("div", "es-panel-body", node),
         })
         if _watches_pressed(world, thing, kind):
-            backend.listen(node, "click", lambda event: _act(world, lambda: thing.marks.add("pressed")))
+            _bind_pointer_press(world, backend, thing, node)
+            binding.shown["_press_bound"] = True
     elif kind in LANDMARK_TAGS:
         node = element(LANDMARK_TAGS[kind], f"es-{kind}")
         binding = Binding(thing, node, {})
         if _watches_pressed(world, thing, kind):
-            backend.listen(node, "click", lambda event: _act(world, lambda: thing.marks.add("pressed")))
+            _bind_pointer_press(world, backend, thing, node)
+            binding.shown["_press_bound"] = True
     elif kind == "dialog":
         node = element("dialog", "es-dialog")
         binding = Binding(thing, node, {})
@@ -1372,6 +1414,9 @@ def _make(world, state, thing):
         node = element("canvas", "es-canvas")
         node.setAttribute("role", "img")
         binding = Binding(thing, node, {})
+        if _watches_pressed(world, thing, kind):
+            _bind_pointer_press(world, backend, thing, node)
+            binding.shown["_press_bound"] = True
     elif kind == "picture":
         binding = Binding(thing, element("img", "es-picture"), {})
     elif kind == "link":
@@ -1386,7 +1431,8 @@ def _make(world, state, thing):
         node = element("tr", "es-row")
         binding = Binding(thing, node, {})
         if _watches_pressed(world, thing, kind):
-            backend.listen(node, "click", lambda event: _act(world, lambda: thing.marks.add("pressed")))
+            _bind_pointer_press(world, backend, thing, node)
+            binding.shown["_press_bound"] = True
     elif kind == "cell":
         binding = Binding(thing, element("td", "es-cell"), {})
     elif kind == "code":
@@ -1472,7 +1518,7 @@ def _show(world, binding, backend, state):
     fields, marks, kind = thing.fields, thing.marks, binding.kind
     look = _look_class(fields.get("look"))
     layers = [web_style.layer_class(name) for name in (fields.get("\0layers") or ()) if name]
-    clickable = kind in ("panel", "header", "navigation", "sidebar", "article", "footer", "row") and _watches_pressed(world, thing, kind)
+    clickable = kind in ("panel", "header", "navigation", "sidebar", "article", "footer", "row", "canvas") and _watches_pressed(world, thing, kind)
     classes = [f"es-{kind}"]
     if look:
         classes.append(look)
@@ -1482,10 +1528,14 @@ def _show(world, binding, backend, state):
     css = " ".join(classes)
     binding.tell("className", css, lambda value: setattr(node, "className", value))
     if clickable:
-        binding.tell("clickable_role", True, lambda _: (
-            node.setAttribute("role", "button"),
-            node.setAttribute("tabindex", "0"),
-        ))
+        if kind != "canvas":
+            binding.tell("clickable_role", True, lambda _: (
+                node.setAttribute("role", "button"),
+                node.setAttribute("tabindex", "0"),
+            ))
+        if not binding.shown.get("_press_bound"):
+            _bind_pointer_press(world, backend, thing, node)
+            binding.shown["_press_bound"] = True
     kind_looks = world.globals.vars.get("\0page:kind_looks") or ()
     if kind_looks:
         chain = " ".join(web_style.slugify(k) for k in world.ancestors(thing.kind))
@@ -2381,7 +2431,11 @@ def sync(world):
         else:
             part = HOLDERS[bound[home].kind]
             parent = bound[home].node if part is None else bound[home].parts[part]
-        bindings.sort(key=lambda binding: (Fraction(binding.thing.fields.get("order") or 0), binding.thing.serial))
+        bindings.sort(key=lambda binding: (
+            Fraction(binding.thing.fields.get("order") or 0),
+            world.kept_order.get(binding.thing.serial, (binding.thing.serial, 0)),
+            binding.thing.serial,
+        ))
         now = [binding for binding in order.get(home, ())
                if binding.thing.serial in present and binding.home == home and binding.inside is parent]
         for index, binding in enumerate(bindings):
@@ -2432,6 +2486,8 @@ def _act(world, change):
         world.out(f"That could not be done: {message}")
     finally:
         _settle(world)
+        if world.strands is not None and world.strands.strands:
+            world.strands.wake_async()
 
 
 def _settle(world):

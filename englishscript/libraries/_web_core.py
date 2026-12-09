@@ -3,10 +3,14 @@ import ipaddress
 import json
 import re
 import socket
-import ssl
 import time
 from fractions import Fraction
 from urllib.parse import quote, urljoin, urlsplit
+
+try:
+    import ssl
+except ImportError:
+    ssl = None
 
 from ..lexer import EnglishError
 from ..runtime import Thing, read_reply
@@ -350,14 +354,17 @@ def resolve_and_check(host, port, policy):
     raise problem("no web", "The web is not open to this program.")
 
 
-class _PinnedHTTPS(http.client.HTTPSConnection):
-    def __init__(self, host, port, ip, timeout):
-        super().__init__(host, port, timeout=timeout, context=ssl.create_default_context())
-        self.ip = ip
+if ssl is not None and hasattr(http.client, "HTTPSConnection"):
+    class _PinnedHTTPS(http.client.HTTPSConnection):
+        def __init__(self, host, port, ip, timeout):
+            super().__init__(host, port, timeout=timeout, context=ssl.create_default_context())
+            self.ip = ip
 
-    def connect(self):
-        raw = socket.create_connection((self.ip, self.port), self.timeout)
-        self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
+        def connect(self):
+            raw = socket.create_connection((self.ip, self.port), self.timeout)
+            self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
+else:
+    _PinnedHTTPS = None
 
 
 def http_request(method, url, body=None, content_type=None, policy=None, timeout=30.0):

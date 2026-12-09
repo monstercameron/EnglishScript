@@ -3887,3 +3887,71 @@ While n is more than 0:
 
 - If every change keeps the rule, `--prove` and `--explain` report the rule as proved.
 - If a change can break it, `--prove` and `--lint` report a suggestion with a counterexample and, when a guard over a verb's inputs prevents it, the exact condition to add to `This verb works only when`.
+
+## 16. Application-scale types, components, and browser async
+
+### 16.1 Maps, sets, and dates
+
+Maps (`map from <K> to <V>`) and sets (`set of <PLURAL>`) are immutable, order-preserving values that roll back atomically inside `Try:` and automatically prune removed things. Map lookup returns `<V>, if any`. Dates (`date`) represent calendar days distinct from `time` durations.
+
+```englishscript
+Let the scores be an empty map from text to number.
+Set the entry for "Alice" in the scores to 10.
+Say the entry for "Alice" in the scores or else 0.    #> 10
+If "Alice" is in the scores:
+  Say the number of entries in the scores.             #> 1
+
+Let the tags be a set of "go", "js", and "go".
+Add "wasm" to the tags.
+Say (the tags in order) joined with ", ".              #> go, js, wasm
+
+Let launch be the date "2026-03-01".
+Let due be 10 days after launch.
+Say "{due} ({the days from launch to due} days)".      #> 2026-03-11 (10 days)
+```
+
+### 16.2 Tagged unions with payloads
+
+A choice set written as a block may attach typed payload properties to variants. Variant values are constructed with `whose`, and payload fields may only be read once narrowed by `Depending on`, `Choose the answer by`, or `If`:
+
+```englishscript
+A loadstate is one of:
+  idle.
+  ready with a count (number) and a summary (text).
+  failed with a reason (text).
+
+Let state (loadstate) be ready whose count is 3 and whose summary is "All clear".
+Depending on state:
+  For idle:
+    Say "Idle".
+  For ready:
+    Say "Ready ({state's count}): {state's summary}".  #> Ready (3): All clear
+  For failed:
+    Say "Failed: {state's reason}".
+```
+
+### 16.3 Qualified chapter aliases, catchless cleanup, inline conditionals, and JSON
+
+- **Chapter aliases:** `Use the <name> chapter as <Alias>.` imports a chapter under an explicit qualifier (`Alpha's total`, `Alpha's Crate`, `Alpha's double of x`, `In Alpha, bump by 3.`, `(Alpha's box)`), allowing multiple chapters to share identical internal names without collision.
+- **Cleanup without catching:** `Try:` may be followed directly by `Either way:` (with no `If that fails:`) to run cleanup on both normal exit and failure while letting failures propagate.
+- **Inline conditional:** `<then> if <condition>, otherwise <else>` short-circuits and refuses unbracketed nesting.
+- **Collections, clamping, and typed JSON:** `the smallest/largest/average/unique items of <list>`, `<value> clamped between <low> and <high>`, `<list-or-set> in [reverse] order [of <prop>]`, `the <prop> of each <kind> in <list>`, `the json of <value>`, and `<text> from json as <value-type>`.
+
+```englishscript
+Let nums be a list of 9, 2, 5, and 2.
+Say the smallest of nums.                              #> 2
+Say -3 clamped between 0 and 10.                       #> 0
+Let safe be "ok" if (the average of nums or else 0) is at least 4, otherwise "low".
+Say safe.                                              #> ok
+Let raw be the json of nums.
+Let parsed be raw from json as (list of numbers).
+If parsed is not nothing:
+  Say item 1 of parsed.                                #> 9
+```
+
+### 16.4 Encapsulated components, keyed lists, and debounced async reactions
+
+- **Reusable components (`Inside each <kind>:`):** Declares private per-instance parts, scoped `Keep` sentences, and scoped `Whenever` reactions that live inside each instance of `<kind>` without polluting global names. Removing the instance cascade-removes its private parts and cleans up its keepers, reactions, and in-flight async strands.
+- **Declarative keyed list rendering (`Keep a <widget> for each ...:`):** Inside an `Inside <holder>:` block, keeps one `<widget>` per live item in a collection, list, or set, with optional `in [reverse] order of <prop>`. Existing widgets update in place (preserving local component state), reorder cleanly, and cascade-remove when items leave or are removed.
+- **Millisecond timing and debounced/cancellable reactions:** Time units include `millisecond` / `milliseconds`. A `Whenever` reaction may add `, after <duration> of stillness` (debouncing) and/or `, stopping any earlier run` (cancelling in-flight async runs), and may use `Wait`, `Meanwhile`, and `Ask the web` directly. In single-HTML Pyodide apps, `Ask the web` uses browser `fetch()` (`pyodide.http.pyfetch`) asynchronously.
+

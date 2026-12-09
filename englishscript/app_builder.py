@@ -84,13 +84,23 @@ def _dry_run_metadata(program):
         saved_store = dict(page_lib.STORE)
         page_lib._HEADLESS_DEPTH += 1
         try:
-            if program.compiler.timed:
+            if program.compiler.timed or program.compiler.uses_web():
                 async def _probe():
                     w = await program.run_async(out=lambda *_: None, simulated=True)
                     if w.strands is not None:
                         w.strands.close()
                     return w
-                world = asyncio.run(_probe())
+                try:
+                    asyncio.get_running_loop()
+                    running = True
+                except RuntimeError:
+                    running = False
+                if running:
+                    import concurrent.futures
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                        world = pool.submit(asyncio.run, _probe()).result()
+                else:
+                    world = asyncio.run(_probe())
             else:
                 world = program.run(out=lambda *_: None)
         finally:
@@ -123,6 +133,7 @@ def build_app_html(
     pyodide_url=DEFAULT_PYODIDE_URL,
     runtime_zip=None,
     extra_files=None,
+    allow_hosts=None,
 ):
     program = compile_source(source, folder=folder, name=name)
     chapters = _collect_chapters(program, folder)
@@ -137,7 +148,8 @@ def build_app_html(
         "main": source.replace("\r\n", "\n"),
         "name": name or "app.english",
         "chapters": chapters,
-        "timed": bool(program.compiler.timed),
+        "timed": bool(program.compiler.timed or program.compiler.asks or program.compiler.uses_web()),
+        "allow_hosts": list(allow_hosts) if allow_hosts is not None else None,
     }
     payload_b64 = base64.b64encode(json.dumps(payload, ensure_ascii=False).encode("utf-8")).decode("ascii")
     zip_b64 = base64.b64encode(zip_bytes).decode("ascii")
@@ -234,18 +246,21 @@ async function boot() {{
   progress(85, "Compiling and verifying EnglishScript…");
   pyodide.globals.set("_es_main_name", payload.name);
   pyodide.globals.set("_es_timed", Boolean(payload.timed));
+  pyodide.globals.set("_es_allow_hosts", payload.allow_hosts || null);
   await pyodide.runPythonAsync(`
 import asyncio, os, sys
 sys.path.insert(0, "/site")
 os.chdir("/work")
 from englishscript import compile_file
-from englishscript.libraries import page as _es_page
+from englishscript.libraries import page as _es_page, web as _es_web
 
+_es_hosts = list(_es_allow_hosts) if _es_allow_hosts is not None else None
+_es_browser_web = _es_web.make_browser_handler(allow_hosts=_es_hosts)
 _es_program = compile_file("/work/" + _es_main_name)
-if _es_timed:
-    _es_world = await _es_program.run_async(out=lambda *_: None)
+if _es_timed or _es_program.compiler.timed or _es_program.compiler.uses_web():
+    _es_world = await _es_program.run_async(out=lambda *_: None, web=_es_browser_web)
 else:
-    _es_world = _es_program.run(out=lambda *_: None)
+    _es_world = _es_program.run(out=lambda *_: None, web=_es_browser_web)
 `);
   progress(100, "Ready.");
   splash.hidden = true;
@@ -258,10 +273,12 @@ boot().catch(err => showError(String(err && err.stack ? err.stack : err)));
 '''
 
 
-def build_app_file(source_path, output_path, *, pyodide_url=DEFAULT_PYODIDE_URL, extra_files=None):
+def build_app_file(source_path, output_path, *, pyodide_url=DEFAULT_PYODIDE_URL, extra_files=None, allow_hosts=None):
     src = Path(source_path).resolve()
     text = src.read_text(encoding="utf-8")
-    rendered = build_app_html(text, folder=src.parent, name=src.name, pyodide_url=pyodide_url, extra_files=extra_files)
+    rendered = build_app_html(
+        text, folder=src.parent, name=src.name, pyodide_url=pyodide_url, extra_files=extra_files, allow_hosts=allow_hosts,
+    )
     out = Path(output_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(rendered, encoding="utf-8", newline="\n")

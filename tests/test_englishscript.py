@@ -688,7 +688,7 @@ class NamedLoops(Base):
     def test_the_name_must_be_new(self):
         self.refuses(WORLD + "To greet a dragon:\n  For each dragon in dragons:\n    Say 1.", "mean two things")
         self.refuses(WORLD + "For each Smaug in dragons:\n  Say 1.", "mean two things")
-        self.refuses(WORLD + "For each x in 5:\n  Say 1.", "not a group of things or a list")
+        self.refuses(WORLD + "For each x in 5:\n  Say 1.", "not a group of things, a list or a set")
         self.refuses(WORLD + "For each x in dragon:\n  Say 1.", 'write "dragons"')
 
     def test_a_loop_can_go_through_a_list(self):
@@ -929,7 +929,7 @@ class Recovering(InTemporaryFolder, Base):
         self.assertEqual(run(source), ["1", "7"])
 
     def test_try_is_written_correctly(self):
-        self.refuses("Try:\n  Say 1.\nSay 2.", '"If that fails:" block straight after')
+        self.refuses("Try:\n  Say 1.\nSay 2.", '"If that fails:" or "Either way:" block straight after')
         self.refuses("If that fails:\n  Say 1.", 'straight after a "Try:"')
         self.refuses("Say the problem.", "only means something inside")
         self.refuses("Try.", "ends with a colon, not a period")
@@ -2561,8 +2561,10 @@ class Lists(Base):
 
     def test_written_lists_accept_only_supported_item_types(self):
         self.refuses("Let the flags be a list of yes and no.", "A list can hold")
-        self.refuses("A team is one of sales or support.\nLet the teams be a list of sales and support.",
-                     "A list can hold")
+        self.assertEqual(
+            run("A team is one of sales or support.\nLet the teams be a list of sales and support.\nSay the number of items in the teams."),
+            ["2"],
+        )
 
     def test_owned_groups_and_long_adjective_chains_in_list_positions(self):
         source = WORLD + (

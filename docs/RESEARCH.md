@@ -99,3 +99,37 @@ Research into **Lean 4** (interactive theorem proving and tactic ergonomics) and
 1. **Where is the expressiveness cliff?** Exact rational linear arithmetic + discrete equality + path exploration handles guardrails, financial conservation, policy gating, and decision tables cleanly without SMT dependencies. How far can plain-English proof obligations go (whole-number termination, bounded collections, relational properties across groups) before authors hit solver limits or need Lean/Z3 backends?
 2. **Proof-carrying AI edits:** When an AI agent edits an EnglishScript file under domain-expert promises, how much does the compiler's counterexample loop improve first-pass correctness compared to unit tests alone?
 3. **Readability under real scale:** Can real multi-chapter business and UI applications stay genuinely readable by non-programmers as promises, kinds, and reactions grow?
+
+---
+
+## Top Open-Source Proof Engines & Potential Backends
+
+Beyond the built-in pure-Python Simplex prover (`englishscript/prover.py`), three open-source proof engines anchor modern software verification (alongside **Rocq** [formerly Coq, LGPL 2.1] and **Isabelle/HOL** [BSD] among interactive theorem provers):
+
+| Engine | Category | License | Core Strengths | Counterexamples | Checkable Proofs | Python / WASM Story |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Z3** (Microsoft Research) | SMT Solver | MIT | Push-button compiler verification (Dafny, Verus, F\*); rich theories and tactics | Excellent | Fragile across combined theories | `z3-solver` (pip & npm WASM) |
+| **cvc5** (Stanford & Iowa) | SMT Solver | BSD-3 | Strings, sequences, nonlinear arithmetic, quantifiers, SyGuS | Strong | Excellent (Alethe / LFSC certificates) | `cvc5` (pip & Emscripten WASM) |
+| **Lean 4** (Lean FRO) | Proof Assistant & Language | Apache 2.0 | Dependent types, native `grind` / `omega` / `bv_decide`, `Mathlib`, AI proof loops, C codegen | Via `plausible` | Small auditable C++ kernel | Native CLI / PyPantograph / LeanInteract |
+
+### Using Lean 4 with EnglishScript: A Four-Tier Roadmap
+
+EnglishScript's prover already lowers source sentences into a typed symbolic IR (`SConst`, `SVar`, `SField`, `SBin`, `SCmp`, `SIf`, `PathState`). That IR maps cleanly onto **Lean 4** without sacrificing our zero-dependency in-browser prover:
+
+1. **Tier 1 — Escalation Backend & Auditable Certificates (`--emit-lean` / `--prover lean`):**
+   - Keep the built-in Simplex solver as the default for instant, zero-dependency browser/WASM checking and friendly counterexamples.
+   - Lower kinds (`structure`), choice sets (`inductive`), pure worked-out values/verbs (`def` over scaled `Int` / exact rationals), and `works only when` / `By the end` / `In every case` / `never` promises (`theorem`) into **core Lean 4 (`Init`)** discharged automatically by `by grind` and `by omega` — requiring **zero Mathlib download**.
+   - Unlocks nonlinear arithmetic, inductive properties over lists/collections, loop termination (`termination_by`), and independently verifiable `.lean` proof certificates.
+2. **Tier 2 — Proof-Carrying AI Agent Loop (`PyPantograph` / `LeanInteract`):**
+   - When `by grind` cannot close a complex invariant automatically, hand the open Lean goal over JSON REPL (`PyPantograph` or `LeanInteract`) to an AI proof agent (System 2) to synthesize tactics in a closed loop against Lean's kernel, while domain experts continue to read and edit only EnglishScript.
+3. **Tier 3 — Verification-Guided Development for EnglishScript Itself (AWS Cedar Playbook):**
+   - Formalize EnglishScript's core semantics and System 3 obligation checker as a compact executable Lean 4 model, prove prover soundness (a `[holds]` verdict can never be violated at runtime), and run differential fuzzing against `englishscript/runtime.py` and `englishscript/prover.py`.
+4. **Tier 4 — Verified Native Compilation (Long-Term):**
+   - Compile pure System 0 + System 3 EnglishScript modules lowered to Lean 4 via `lake build` into native binaries, eliding runtime rule checks wherever Lean proved them statically.
+
+| Practical Constraint | Engineering Trade-Off | Mitigation |
+| --- | --- | --- |
+| **Browser / Pyodide** | Lean 4 is a native C++ binary, not a lightweight WASM library | Keep pure-Python `prover.py` as default; expose Lean 4 as an opt-in CLI/CI backend |
+| **Mathlib Footprint** | Full `Mathlib` is multi-GB and heavy to build | Target core Lean 4 (`Init`) with integer-scaled money/numbers + `grind`/`omega` |
+| **Diagnostics UX** | Raw Lean tactic errors leak type-theory syntax | Map Lean outcomes back to EnglishScript source lines and keep Simplex for plain-English counterexamples |
+| **Imperative State** | EnglishScript uses mutable properties and `Whenever` reactions | Lower verbs plus their static `changes only` reaction closure into pure state-passing Lean functions |

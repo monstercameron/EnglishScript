@@ -1,0 +1,110 @@
+Use the page library.
+Use the web library.
+
+Title the page "EnglishScript Async & Components Demo".
+
+A loadstate is one of:
+    idle.
+    loading.
+    ready with a count (number) and a summary (text).
+    failed with a reason (text).
+
+A status has a server (text) and a version (number).
+
+A task has a title (text) and a priority (number).
+A task can be done.
+A task is open when it is not done.
+
+A taskrow is a kind of panel.
+A taskrow has a task (task), a caption (text), and a hits (number).
+A taskrow starts with a hits of 0.
+
+Inside each taskrow:
+    There is a note called Display whose wording is its caption.
+    There is a panel called Controls.
+    Inside Controls:
+        There is a button called Bump whose label is "Bump (0)".
+        There is a button called Drop whose label is "Remove".
+    Keep Display's wording as "{its caption} (bumps: {its hits})".
+    Keep Bump's label as "Bump ({its hits})".
+    Whenever Bump is pressed:
+        Add 1 to its hits.
+    Whenever Drop is pressed:
+        Remove its task.
+
+There is a heading called Banner whose wording is "Async, Fetch & Components in Pyodide".
+There is a note called ClockNote whose wording is "Ticks: 0".
+There is a note called DateNote whose wording is "Launch date: 2026-03-01".
+
+There is a panel called SearchBox whose title is "Debounced Async Search".
+Inside SearchBox:
+    There is a field called Query whose hint is "Type quickly to test debounce".
+    There is a note called SearchStatus whose wording is "State: idle".
+
+There is a panel called FetchBox whose title is "Live Browser Fetch".
+Inside FetchBox:
+    There is a button called PingServer whose label is "Fetch /status.json".
+    There is a note called FetchOut whose wording is "Not fetched yet".
+
+There is a panel called TaskBoard whose title is "Reusable Component List".
+Inside TaskBoard:
+    There is a field called NewTitle whose hint is "New task title".
+    There is a button called AddTask whose label is "Add Task".
+    There is a panel called TaskItems.
+    Inside TaskItems:
+        Keep a taskrow for each open task in order of priority:
+            task is the task.
+            caption is its title.
+
+Let launch be the date "2026-03-01".
+Let milestone be 14 days after launch.
+Set DateNote's wording to "Dates: {launch} to {milestone} ({the days from launch to milestone} days, {the weekday of launch})".
+
+Let ticks be 0.
+Let runs be 0.
+Let current state (loadstate) be idle.
+Let next priority be 3.
+
+To show the current state:
+    Depending on current state:
+        For idle:
+            Set SearchStatus's wording to "State: idle".
+        For loading:
+            Set SearchStatus's wording to "State: loading...".
+        For ready:
+            Set SearchStatus's wording to "State: ready ({current state's count}) - {current state's summary}".
+        For failed:
+            Set SearchStatus's wording to "State: failed ({current state's reason})".
+
+There is a task called Second whose title is "Ship Pyodide async" and whose priority is 2.
+There is a task called First whose title is "Verify components" and whose priority is 1.
+
+Whenever Query is changed, after 250 milliseconds of stillness, stopping any earlier run:
+    Set current state to loading.
+    Show the current state.
+    Wait 120 milliseconds.
+    Add 1 to runs.
+    Let term be Query's wording.
+    Let shown be "everything" if term is "", otherwise term.
+    Set current state to ready whose count is runs and whose summary is "matched {shown}".
+    Show the current state.
+
+Whenever PingServer is pressed, stopping any earlier run:
+    Set FetchOut's wording to "Fetching...".
+    Try:
+        Ask the web for "/status.json" and let the report (status) be the reply.
+        Set FetchOut's wording to "Server: {the report's server} v{the report's version}".
+    If that fails:
+        Set FetchOut's wording to "Fetch error: {the problem}".
+
+Whenever AddTask is pressed:
+    Let draft be NewTitle's wording.
+    If draft is not "":
+        There is a new task whose title is draft and whose priority is next priority.
+        Add 1 to next priority.
+        Set NewTitle's wording to "".
+
+Meanwhile:
+    Every 500 milliseconds until ticks is 10000:
+        Add 1 to ticks.
+        Set ClockNote's wording to "Ticks: {ticks}".

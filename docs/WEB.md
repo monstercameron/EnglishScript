@@ -130,3 +130,12 @@ To pair with a local Pyodide WASM folder instead of CDN:
 python -m englishscript examples/web_studio.english --build-app dist/app.html --pyodide ./pyodide/
 python -m http.server -d dist 8000
 ```
+
+---
+
+## 5. Components, Keyed Lists, and Live Pyodide Async
+
+- **Encapsulated Components (`Inside each <kind>:`):** Define reusable UI components as subkinds of `panel` with private named child controls, local `Keep` bindings, and local `Whenever` handlers. Removing a component automatically cascade-removes its internal parts, keepers, reactions, and in-flight async strands.
+- **Declarative Keyed Lists (`Keep a <widget> for each ... [in [reverse] order of <prop>]:`):** Render live collections, lists, or sets inside any `Inside <holder>:` container. Widgets are keyed by item identity, updated in place to preserve component state, sorted in DOM order, and cleaned up on removal.
+- **Non-blocking Pyodide Async & Browser `fetch()`:** Single-HTML apps boot via `Program.run_async(...)` wired to `pyodide.http.pyfetch`, enabling live `Meanwhile:` / `Every` timers, `Wait` with `millisecond`/`milliseconds`, debounced & cancellable reactions (`Whenever Query is changed, after 250 milliseconds of stillness, stopping any earlier run:`), pointer coordinates (`pointer x`, `pointer y`) on `panel` and `canvas`, and live `Ask the web` HTTP requests without blocking the UI thread. See `examples/web_async_demo.english`.
+
