@@ -350,6 +350,7 @@ class Objective:
     direction: str
     coeffs: dict[str, Fraction]
     const: Fraction = Fraction(0)
+    eval_fn: Callable[[dict[str, object]], Fraction] | None = None
 
 
 @dataclass(frozen=True)
@@ -401,6 +402,8 @@ def _check_relation(lhs: Fraction, op: str, rhs: Fraction) -> bool:
 
 
 def _eval_objective(objective: Objective, assignment: dict[str, object]) -> Fraction:
+    if objective.eval_fn is not None:
+        return _as_fraction(objective.eval_fn(assignment))
     total = _as_fraction(objective.const)
     for name, coeff in objective.coeffs.items():
         c = _as_fraction(coeff)
@@ -935,20 +938,67 @@ def solve_lp_mip(
             continue
         frac_var = first_fractional(cur_asg)
         if frac_var is None:
+            cand_asg = cur_asg
+            cand_obj = cur_obj
             if has_strict:
                 ok_strict = True
                 for coeffs, op, rhs in prepared:
-                    lhs = sum((c * cur_asg[k] for k, c in coeffs.items()), Fraction(0))
+                    lhs = sum((c * cand_asg[k] for k, c in coeffs.items()), Fraction(0))
                     if not _check_relation(lhs, op, rhs):
                         ok_strict = False
                         break
                 if not ok_strict:
-                    continue
+                    fixed_bounds = dict(cur_bounds)
+                    for iname in int_vars:
+                        iv = cur_asg[iname]
+                        fixed_bounds[iname] = (iv, iv)
+                    rem_p = max(0, max_pivots - pivots_used)
+                    s_st, s_asg, s_steps = _solve_strict_feasibility(var_order, fixed_bounds, prepared, rem_p)
+                    pivots_used += s_steps
+                    if s_st == "limit":
+                        hit_limit = True
+                        break
+                    if s_st != "feasible":
+                        excl_children: list[dict[str, tuple[Fraction | None, Fraction | None]]] = []
+                        prefix_bounds = dict(cur_bounds)
+                        for iname in int_vars:
+                            iv = cur_asg[iname]
+                            i_lo, i_hi = prefix_bounds[iname]
+                            if i_lo is None or iv - 1 >= i_lo:
+                                left_b = dict(prefix_bounds)
+                                left_b[iname] = (i_lo, iv - 1 if i_hi is None else min(i_hi, iv - 1))
+                                excl_children.append(left_b)
+                            if i_hi is None or iv + 1 <= i_hi:
+                                right_b = dict(prefix_bounds)
+                                right_b[iname] = (iv + 1 if i_lo is None else max(i_lo, iv + 1), i_hi)
+                                excl_children.append(right_b)
+                            prefix_bounds[iname] = (iv, iv)
+                        for child_bounds in excl_children:
+                            if nodes_explored >= max_bb_nodes or pivots_used >= max_pivots:
+                                hit_limit = True
+                                break
+                            c_st, c_asg, c_obj = eval_node(child_bounds, objective)
+                            if c_st == "limit":
+                                hit_limit = True
+                                break
+                            if c_st == "infeasible":
+                                continue
+                            if c_st == "unbounded":
+                                return SolveResult("unbounded", {}, (), pivots_used + nodes_explored)
+                            if not can_prune(c_obj):
+                                tie_counter += 1
+                                heapq.heappush(heap, (priority_key(c_obj, tie_counter), child_bounds, c_asg, c_obj))
+                        if hit_limit:
+                            break
+                        continue
+                    cand_asg = s_asg
+                    if objective is not None:
+                        cand_obj = _eval_objective(objective, cand_asg)
             if objective is None:
-                return SolveResult("feasible", dict(cur_asg), (), pivots_used + nodes_explored)
-            if cur_obj is not None and is_better(cur_obj, best_obj):
-                best_obj = cur_obj
-                best_assignment = cur_asg
+                return SolveResult("feasible", dict(cand_asg), (), pivots_used + nodes_explored)
+            if cand_obj is not None and is_better(cand_obj, best_obj):
+                best_obj = cand_obj
+                best_assignment = cand_asg
             continue
 
         val = cur_asg[frac_var]
@@ -1084,29 +1134,43 @@ def _augment_unweighted(u: int, adj: list[list[int]], seen: list[bool], match_r:
 def _propagate_all_different(
     domains: dict[str, list[object]],
     groups: list[tuple[str, ...]],
+    bounds: dict[str, tuple[Fraction | None, Fraction | None]] | None = None,
 ) -> bool:
     changed = True
     while changed:
         changed = False
         for group in groups:
+            if len(set(group)) < len(group):
+                return False
+            fixed_vals: list[tuple[str, object]] = []
             for name in group:
                 dom = domains.get(name)
-                if dom is None:
-                    continue
-                if not dom:
-                    return False
-                if len(dom) == 1:
-                    val = dom[0]
-                    for other in group:
-                        if other == name or other not in domains:
-                            continue
-                        odom = domains[other]
-                        filtered = [x for x in odom if not _same_candidate(x, val)]
-                        if len(filtered) != len(odom):
-                            if not filtered:
-                                return False
-                            domains[other] = filtered
-                            changed = True
+                if dom is not None:
+                    if not dom:
+                        return False
+                    if len(dom) == 1:
+                        fixed_vals.append((name, dom[0]))
+                elif bounds is not None and name in bounds:
+                    lo, hi = bounds[name]
+                    if lo is not None and hi is not None:
+                        if lo > hi:
+                            return False
+                        if lo == hi:
+                            fixed_vals.append((name, lo))
+            for idx_a, (na, va) in enumerate(fixed_vals):
+                for nb, vb in fixed_vals[idx_a + 1:]:
+                    if _same_candidate(va, vb):
+                        return False
+                for other in group:
+                    if other == na or other not in domains:
+                        continue
+                    odom = domains[other]
+                    filtered = [x for x in odom if not _same_candidate(x, va)]
+                    if len(filtered) != len(odom):
+                        if not filtered:
+                            return False
+                        domains[other] = filtered
+                        changed = True
             pair_map: dict[tuple[object, object], list[str]] = {}
             for name in group:
                 dom = domains.get(name)
@@ -1301,8 +1365,10 @@ def _objective_upper_bound(
     obj: Objective,
     bounds: dict[str, tuple[Fraction | None, Fraction | None]],
 ) -> Fraction | None:
-    total = _as_fraction(obj.const)
+    if obj.eval_fn is not None:
+        return None
     sign = Fraction(1) if obj.direction == "max" else Fraction(-1)
+    total = _as_fraction(obj.const) * sign
     for name, coeff in obj.coeffs.items():
         c = _as_fraction(coeff) * sign
         if c == 0:
@@ -1324,6 +1390,9 @@ def _is_pure_lp_mip(model: ConstraintModel, branch_scorer: object) -> bool:
         return False
     if model.all_different or model.predicates:
         return False
+    for obj in model.objectives:
+        if obj.eval_fn is not None:
+            return False
     for v in model.vars:
         if v.kind not in ("int", "rat"):
             return False
@@ -1440,16 +1509,29 @@ def solve_model(
             raise ValueError(f"Unsupported variable kind: {var.kind}")
 
     all_diff_groups: list[tuple[str, ...]] = []
+    extra_neq_linear: list[LinearConstraint] = []
+    rat_names = {v.name for v in rat_vars}
+    num_names_set = {v.name for v in numeric_vars}
     for group in model.all_different:
+        if len(set(group)) < len(group):
+            return SolveResult("infeasible", {}, (), 0)
         if len(group) == 1 and group[0] in assign_groups:
             slot_names = tuple(slot_name for _, slot_name in assign_groups[group[0]])
             if len(slot_names) > 1:
                 all_diff_groups.append(slot_names)
         else:
             all_diff_groups.append(group)
+            if any(g in rat_names for g in group):
+                for idx_a in range(len(group)):
+                    for idx_b in range(idx_a + 1, len(group)):
+                        ga, gb = group[idx_a], group[idx_b]
+                        if ga in num_names_set and gb in num_names_set:
+                            extra_neq_linear.append(
+                                LinearConstraint({ga: Fraction(1), gb: Fraction(-1)}, "!=", Fraction(0))
+                            )
 
     prepared_linear: list[tuple[dict[str, Fraction], str, Fraction]] = []
-    for c in model.linear:
+    for c in list(model.linear) + extra_neq_linear:
         tight = _tighten_int_constraint(c.coeffs, c.op, c.rhs, int_set)
         if tight is None:
             return SolveResult("infeasible", {}, (), 0)
@@ -1469,7 +1551,7 @@ def solve_model(
                 domains[name] = [Fraction(v) for v in range(int(lo), int(hi) + 1)]
                 large_int_vars.remove(name)
 
-    if all_diff_groups and not _propagate_all_different(domains, all_diff_groups):
+    if all_diff_groups and not _propagate_all_different(domains, all_diff_groups, bounds):
         return SolveResult("infeasible", {}, (), 0)
 
     def build_user_assignment(
@@ -1517,13 +1599,15 @@ def solve_model(
         cur_domains: dict[str, list[object]],
         cur_bounds: dict[str, tuple[Fraction | None, Fraction | None]],
     ) -> tuple[str, dict[str, Fraction]]:
+        nonlocal steps_used
         if not rat_vars:
             return "ok", {}
         tail_vars = [
             VarSpec(v.name, "rat", lo=cur_bounds[v.name][0], hi=cur_bounds[v.name][1])
             for v in rat_vars
         ]
-        tail_constraints: list[LinearConstraint] = []
+        eq_ineq_constraints: list[LinearConstraint] = []
+        neq_constraints: list[LinearConstraint] = []
         for coeffs, op, rhs in prepared_linear:
             rem_coeffs: dict[str, Fraction] = {}
             adj_rhs = rhs
@@ -1537,29 +1621,88 @@ def solve_model(
             if not rem_coeffs:
                 if not _check_relation(Fraction(0), op, adj_rhs):
                     return "infeasible", {}
+            elif op == "!=":
+                neq_constraints.append(LinearConstraint(rem_coeffs, "!=", adj_rhs))
             else:
-                tail_constraints.append(LinearConstraint(rem_coeffs, op, adj_rhs))
+                eq_ineq_constraints.append(LinearConstraint(rem_coeffs, op, adj_rhs))
         tail_objectives: list[Objective] = []
         for obj in model.objectives:
             rem_c = {k: _as_fraction(c) for k, c in obj.coeffs.items() if any(v.name == k for v in rat_vars)}
             if rem_c:
                 tail_objectives.append(Objective(obj.direction, rem_c, Fraction(0)))
-        sub_model = ConstraintModel(
-            vars=tail_vars,
-            linear=tail_constraints,
-            objectives=tail_objectives,
-        )
-        res = _solve_lexicographic_lp_mip(sub_model, max(1, max_steps - steps_used))
-        if res.status in ("optimal", "feasible"):
-            return "ok", {k: _as_fraction(v) for k, v in res.assignment.items()}
-        return res.status, {}
+
+        def _solve_tail_branch(
+            base_cs: list[LinearConstraint],
+            rem_neqs: list[LinearConstraint],
+        ) -> tuple[str, dict[str, Fraction], tuple[Fraction, ...] | None]:
+            nonlocal steps_used
+            if steps_used >= max_steps:
+                return "limit", {}, None
+            if not rem_neqs:
+                sub_model = ConstraintModel(
+                    vars=tail_vars,
+                    linear=base_cs,
+                    objectives=tail_objectives,
+                )
+                res = _solve_lexicographic_lp_mip(sub_model, max(1, max_steps - steps_used))
+                steps_used += res.steps_used
+                if res.status in ("optimal", "feasible"):
+                    asg = {k: _as_fraction(v) for k, v in res.assignment.items()}
+                    rk = _objective_rank(tail_objectives, tuple(_eval_objective(o, asg) for o in tail_objectives)) if tail_objectives else ()
+                    return "ok", asg, rk
+                return res.status, {}, None
+            first = rem_neqs[0]
+            rest = rem_neqs[1:]
+            best_b_asg: dict[str, Fraction] | None = None
+            best_b_rk: tuple[Fraction, ...] | None = None
+            any_limit = False
+            for split_op in ("<", ">"):
+                br_cs = base_cs + [LinearConstraint(first.coeffs, split_op, first.rhs)]
+                st_b, asg_b, rk_b = _solve_tail_branch(br_cs, rest)
+                if st_b == "unbounded":
+                    return "unbounded", {}, None
+                if st_b == "limit":
+                    any_limit = True
+                    continue
+                if st_b == "ok":
+                    if not tail_objectives:
+                        return "ok", asg_b, ()
+                    if best_b_rk is None or (rk_b is not None and rk_b > best_b_rk):
+                        best_b_rk = rk_b
+                        best_b_asg = asg_b
+            if best_b_asg is not None:
+                return "ok", best_b_asg, best_b_rk
+            if any_limit:
+                return "limit", {}, None
+            return "infeasible", {}, None
+
+        st_out, asg_out, _ = _solve_tail_branch(eq_ineq_constraints, neq_constraints)
+        return st_out, asg_out
 
     steps_used = 0
     guidance_calls = 0
     hit_limit = False
+    hit_unbounded = False
     best_assignment: dict[str, object] | None = None
     best_obj_vals: tuple[Fraction, ...] | None = None
     best_rank: tuple[Fraction, ...] | None = None
+
+    def _check_user_all_different(asg: dict[str, object]) -> bool:
+        for group in model.all_different:
+            if len(group) == 1 and group[0] in assign_groups:
+                mapping = asg.get(group[0])
+                if isinstance(mapping, dict):
+                    vals = list(mapping.values())
+                    for idx_a in range(len(vals)):
+                        for idx_b in range(idx_a + 1, len(vals)):
+                            if _same_candidate(vals[idx_a], vals[idx_b]):
+                                return False
+            else:
+                for idx_a in range(len(group)):
+                    for idx_b in range(idx_a + 1, len(group)):
+                        if _same_candidate(asg.get(group[idx_a]), asg.get(group[idx_b])):
+                            return False
+        return True
 
     def linear_relaxation_feasible(
         cur_bounds: dict[str, tuple[Fraction | None, Fraction | None]],
@@ -1579,7 +1722,7 @@ def solve_model(
         cur_bounds: dict[str, tuple[Fraction | None, Fraction | None]],
         depth: int,
     ) -> bool:
-        nonlocal steps_used, guidance_calls, hit_limit
+        nonlocal steps_used, guidance_calls, hit_limit, hit_unbounded
         nonlocal best_assignment, best_obj_vals, best_rank
 
         if steps_used >= max_steps:
@@ -1591,7 +1734,7 @@ def solve_model(
             if not _propagate_linear_bounds(cur_bounds, cur_domains, int_set, prepared_linear):
                 return False
         if all_diff_groups:
-            if not _propagate_all_different(cur_domains, all_diff_groups):
+            if not _propagate_all_different(cur_domains, all_diff_groups, cur_bounds):
                 return False
 
         if model.objectives and best_rank is not None:
@@ -1637,6 +1780,9 @@ def solve_model(
 
         if chosen_var is None:
             tail_st, rat_vals = solve_continuous_tail(cur_domains, cur_bounds)
+            if tail_st == "unbounded":
+                hit_unbounded = True
+                return True
             if tail_st == "limit":
                 hit_limit = True
                 return False
@@ -1647,6 +1793,8 @@ def solve_model(
                 lhs = sum((c * _as_fraction(asg[k]) for k, c in coeffs.items()), Fraction(0))
                 if not _check_relation(lhs, op, rhs):
                     return False
+            if model.all_different and not _check_user_all_different(asg):
+                return False
             for pred in model.predicates:
                 if not pred(asg):
                     return False
@@ -1717,6 +1865,8 @@ def solve_model(
 
     search(domains, bounds, 0)
 
+    if hit_unbounded:
+        return SolveResult("unbounded", {}, (), steps_used)
     if hit_limit:
         return SolveResult("limit", dict(best_assignment or {}), best_obj_vals or (), steps_used)
     if best_assignment is None:

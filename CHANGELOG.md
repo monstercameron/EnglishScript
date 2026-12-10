@@ -2,6 +2,11 @@
 
 All notable changes to EnglishScript are documented in this file.
 
+## 1.10.0 — `P4`: Unified Declarative Constraint Solving (`Find ... where: ... Maximize/Minimize/Prefer`)
+- Added unified `Find a | an <name> (<decision-type>) [and ...] [within <N> steps] where:` blocks with optional `Maximize <expr>.`, `Minimize <expr>.`, lexicographic `Prefer:` (`The smallest ...` / `The largest ...`), and `If none exists:` continuations.
+- Added bounded scalar (`whole number between`, `number between`, `<currency>/money between`, `percent between`, `time between`, bounded constrained value types, plain choice sets), finite assignment (`map from ... to ...`), and finite subset (`set of ... [from ...]`) decision variables solved deterministically by the exact-rational CP / `AllDifferent` / Simplex / Branch-and-Bound engine in `englishscript/solver.py`.
+- Added pure-rule enforcement inside `Find ... where:` (blocking imperative statements, external reads, AI/web/file effects directly and transitively through worked-out values, nonlinear decision-variable multiplication/division/powers, unbounded domains, and strict inequalities on continuous optimization ranges), recoverable `a search limit` step budgets, SPARK privacy (`P11`) and `E5` integrity propagation across bound values and `If none exists:` feasibility channels, and System 3 (`SFind`) constraint injection into `prover.py`.
+
 ## 1.9.0 — `E5`: Evidence-Aware Programming & Biba Integrity Lattice
 - Added `(verified evidence of <type>)` and `(verified evidence of <type>, if any)` verified-evidence type modifiers, readable anywhere `<type>` is expected while refusing direct `Set`, `and set`, `Keep`, or literal forgery, and enforcing underlying refinement constraints.
 - Added `Establish <target> using <evidence-expr> [, confirmed by <actor>].` with 3-level Biba integrity tracking (`opinion < unverified < verified`), implicit control-flow `pc_integrity` propagation across `If`/`Otherwise`, `Depending on`, loops, early exits, `Try:`/`If that fails:`, helper calls, reactions, and authenticated `, confirmed by <actor>` checks (requiring the active un-tainted `E9` actor and blocking model-tainted `I4` tools).

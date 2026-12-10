@@ -44,11 +44,12 @@ from fractions import Fraction
 from . import libraries
 from . import _policy_syntax as policy_syntax
 from . import _ai_syntax as ai_syntax
+from . import _find_syntax as find_syntax
 from .libraries import _web_syntax as web_syntax
 from .imports import import_parts
 from .prover import (
     SAbs, SAdj, SAnswer, SAsk, SAssign, SAtomic, SAugAssign, SBetween, SBin, SBool, SCall, SCmp, SCollLen, SCollUpdate,
-    SCond, SConst, SCreate, SFail, SField, SIf, SIn, SInColl, SIsKind, SIsNone, SIsWhole, SJudge, SListLit, SLoop,
+    SCond, SConst, SCreate, SFail, SField, SFind, SIf, SIn, SInColl, SIsKind, SIsNone, SIsWhole, SJudge, SListLit, SLoop,
     SLoopCtrl, SMapGet, SMapLit, SMinMax, SMustSucceed, SMutate, SNeg, SNoop, SNot, SOldField, SOldVar, SOpaque,
     SOrElse, SPromise, SQuant, SRecord, SRecordCopy, SRefinementCheck, SRemove, SReturn, SRound, SSeq, SSetAdj, SSetLit,
     SStrConcat, SStrFirstLast, SStrLen, SStrSlice, SStrTrim, STagged, STry, SUnknown, SVar, SWhether, SWorkout, Verifier,
@@ -217,7 +218,7 @@ IRREGULAR = {
 LOOP_LIMIT = 1_000_000
 CALL_LIMIT = 2_000
 SYNTAX_MAJOR = 1
-SYNTAX_MINOR = 9
+SYNTAX_MINOR = 10
 WHENEVER_LINE = re.compile(r"^[ ]*whenever\b", re.I | re.M)  # a "Whenever" in a library's SOURCE
 NONE = frozenset()
 CASE_TYPES = ("text", "number", "money", "percent")  # what a case may test, besides a set of choices
@@ -2256,6 +2257,10 @@ class Compiler:
         web_syntax.init_compiler_state(self)
         policy_syntax.init_policy_state(self)
         ai_syntax.init_ai_state(self)
+        self.in_find_where = 0
+        self.find_decision_slots = set()
+        self.find_where_checks = []
+        self.current_find_effects = None
         self.last_thing_adj_names = ()
         self.last_new_thing_sym = None
         self._boundary_override = None
@@ -3597,6 +3602,9 @@ class Compiler:
                 if ex.call_deps:
                     target.oracle_call_deps.update(ex.call_deps)
 
+    def _make_find_effects(self, boundary=None):
+        return Effects(boundary)
+
     def record_callable_ref(self, ref):
         if ref is None:
             return
@@ -3605,6 +3613,8 @@ class Compiler:
             owner.referenced_callables.append(ref)
         if self.current_reaction_effects is not None:
             self.current_reaction_effects.referenced_callables.append(ref)
+        if self.current_find_effects is not None:
+            self.current_find_effects.referenced_callables.append(ref)
 
     def record_verb_use(self, vexpr, args=(), line=None):
         targets = []
@@ -3613,6 +3623,8 @@ class Compiler:
             targets.append(owner)
         if self.current_reaction_effects is not None:
             targets.append(self.current_reaction_effects)
+        if self.current_find_effects is not None:
+            targets.append(self.current_find_effects)
         if not targets and not self.property_test_stack:
             return
         vb = getattr(vexpr, "verb_binding", None)
@@ -3699,6 +3711,8 @@ class Compiler:
             self.current_reaction_effects.direct_effects.setdefault(cat, ln)
             if unmocked:
                 self.current_reaction_effects.direct_unmocked_effects.setdefault(cat, ln)
+        if self.current_find_effects is not None:
+            self.current_find_effects.direct_effects.setdefault(cat, ln)
         for ab in self.atomic_stack:
             ab.direct_effects.setdefault(cat, ln)
         for pt in self.property_test_stack:
@@ -3717,6 +3731,8 @@ class Compiler:
             self.verb.direct_asks_user = ln
         if self.current_reaction_effects is not None and self.current_reaction_effects.direct_asks_user is None:
             self.current_reaction_effects.direct_asks_user = ln
+        if self.current_find_effects is not None and self.current_find_effects.direct_asks_user is None:
+            self.current_find_effects.direct_asks_user = ln
         for pt in self.property_test_stack:
             if pt.direct_asks_user is None:
                 pt.direct_asks_user = ln
@@ -3727,6 +3743,8 @@ class Compiler:
             self.verb.direct_waits = ln
         if self.current_reaction_effects is not None and self.current_reaction_effects.direct_waits is None:
             self.current_reaction_effects.direct_waits = ln
+        if self.current_find_effects is not None and self.current_find_effects.direct_waits is None:
+            self.current_find_effects.direct_waits = ln
         for ab in self.atomic_stack:
             if ab.direct_waits is None:
                 ab.direct_waits = ln
@@ -3742,6 +3760,8 @@ class Compiler:
             self.workout.direct_reads_external = ln
         if self.current_reaction_effects is not None and self.current_reaction_effects.direct_reads_external is None:
             self.current_reaction_effects.direct_reads_external = ln
+        if self.current_find_effects is not None and self.current_find_effects.direct_reads_external is None:
+            self.current_find_effects.direct_reads_external = ln
 
     def record_end_program(self, line=None):
         ln = line or self.line
@@ -3749,6 +3769,8 @@ class Compiler:
             self.verb.direct_ends = ln
         if self.current_reaction_effects is not None and self.current_reaction_effects.direct_ends is None:
             self.current_reaction_effects.direct_ends = ln
+        if self.current_find_effects is not None and self.current_find_effects.direct_ends is None:
+            self.current_find_effects.direct_ends = ln
         for ab in self.atomic_stack:
             if ab.direct_ends is None:
                 ab.direct_ends = ln
@@ -3764,6 +3786,8 @@ class Compiler:
             self.workout.called_workouts.append((w, ln))
         if self.current_reaction_effects is not None:
             self.current_reaction_effects.called_workouts.append((w, ln))
+        if self.current_find_effects is not None:
+            self.current_find_effects.called_workouts.append((w, ln))
         for ab in self.atomic_stack:
             ab.called_workouts.append((w, ln))
         if self.property_test_stack:
@@ -4493,6 +4517,17 @@ class Compiler:
                     if side.type != "number":
                         s.fail_span(f"A power is taken of plain numbers, but {side.text} is "
                                     f"{self.describe(side.type)}.", side.span, teach="arith")
+                if self.in_find_where > 0 and (
+                    find_syntax._sym_mentions_any(expr.sym, self.find_decision_slots)
+                    or find_syntax._sym_mentions_any(exponent.sym, self.find_decision_slots)
+                ):
+                    s.fail_span(
+                        '"Find ... where:" supports linear arithmetic and discrete choices; raising unknown decision values to a power is not supported here.',
+                        (expr.span[0], exponent.span[1]),
+                        teach="arith",
+                    )
+                if self.workout is not None and not (expr.literal and exponent.literal):
+                    self.workout.has_nonlinear_power = True
                 vf, ef = expr.fn, exponent.fn
                 new = Expr("number", lambda env, vf=vf, ef=ef: power(vf(env), ef(env)))
                 self.propagate_privacy(new, exponent)
@@ -7600,6 +7635,27 @@ class Compiler:
                                if plurals else "No kind has been described yet."), teach="unknown_kind")
                 owner = self.primary(s, dangling_ok=True)
                 if s.peek().kind != "POS":
+                    elem_t = None
+                    if is_list(owner.type):
+                        elem_t = base(item_type(owner.type))
+                    elif is_set(owner.type):
+                        elem_t = base(set_item_type(owner.type))
+                    if elem_t in self.kinds:
+                        ofn = owner.fn
+                        coll = Coll(
+                            elem_t,
+                            lambda env, ofn=ofn: list(ofn(env)),
+                            protected=self.is_value_protected(owner),
+                            protected_from=owner.protected_from or owner.text,
+                            role_deps=owner.role_deps,
+                            global_deps=owner.global_deps,
+                            call_deps=owner.call_deps,
+                            source_deps=owner.source_deps,
+                            integrity=owner.integrity,
+                            integrity_from=owner.integrity_from or owner.text,
+                            field_deps=owner.field_deps,
+                        )
+                        return coll
                     s.fail_span(
                         'This needs a group of things here, such as "all dragons" or "Smaug\'s treasures".',
                         owner.span, teach="number_agreement",
@@ -9926,6 +9982,17 @@ class Compiler:
             self.line = line
             Sentence(line).fail('"Either way" has to come straight after a "Try:" or its "If that fails:" block.',
                                 hint='Line it up with the "Try:" block.', teach="try")
+        if find_syntax.is_if_none_exists_line(line):
+            self.line = line
+            Sentence(line).fail('"If none exists:" has to come straight after a "Find ... where:" block.',
+                                hint='Line it up with the "Find ... where:" block.', teach="sentence_form")
+        if find_syntax.is_find_objective_line(line) and line.tokens[0].low not in self.procs:
+            self.line = line
+            Sentence(line).fail(f'"{line.tokens[0].text}" has to come straight after a "Find ... where:" block.',
+                                hint='Line it up with the "Find ... where:" block.', teach="sentence_form")
+        if find_syntax.find_chain_ahead(self, line):
+            i, step = find_syntax.find_chain(self, lines, i)
+            return i, self.located(line, step)
         if line.tokens[0].is_word("try"):
             i, step = self.try_chain(lines, i)
             return i, self.located(line, step)
@@ -10268,6 +10335,7 @@ class Compiler:
         self.check_atomic_blocks(linting=linting)
         self.check_privacy_graph(linting=linting)
         policy_syntax.check_integrity_graph(self, linting=linting)
+        find_syntax.check_find_purity_post(self, linting=linting)
         policy_syntax.finalize_lifecycles(self, linting=linting)
         self.check_needed_abilities(linting=linting)
         self.check_authority_scopes(linting=linting)
@@ -10338,6 +10406,11 @@ class Compiler:
             while i < len(lines) and self.is_if_fails(lines[i]):
                 i += 1
             if i < len(lines) and self.is_either_way(lines[i]):
+                i += 1
+        elif first.is_word("find"):
+            if i < len(lines) and find_syntax.is_find_objective_line(lines[i]):
+                i += 1
+            if i < len(lines) and find_syntax.is_if_none_exists_line(lines[i]):
                 i += 1
         return i
 
@@ -14420,6 +14493,8 @@ class Compiler:
             owner.uses_contract_dispatch = True
         if self.current_reaction_effects is not None:
             self.current_reaction_effects.uses_contract_dispatch = True
+        if self.current_find_effects is not None:
+            self.current_find_effects.uses_contract_dispatch = True
         for pt in self.property_test_stack:
             pt.uses_contract_dispatch = True
         if member.no_external_line is not None:
@@ -14709,6 +14784,8 @@ class Compiler:
             owner.uses_contract_dispatch = True
         if self.current_reaction_effects is not None:
             self.current_reaction_effects.uses_contract_dispatch = True
+        if self.current_find_effects is not None:
+            self.current_find_effects.uses_contract_dispatch = True
         pf = prov_expr.fn
         arg_fns = [a.fn for a in ordered]
 
