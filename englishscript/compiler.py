@@ -205,7 +205,7 @@ IRREGULAR = {
 LOOP_LIMIT = 1_000_000
 CALL_LIMIT = 2_000
 SYNTAX_MAJOR = 1
-SYNTAX_MINOR = 7
+SYNTAX_MINOR = 8
 WHENEVER_LINE = re.compile(r"^[ ]*whenever\b", re.I | re.M)  # a "Whenever" in a library's SOURCE
 NONE = frozenset()
 CASE_TYPES = ("text", "number", "money", "percent")  # what a case may test, besides a set of choices
@@ -1300,6 +1300,8 @@ class Refinement:
     pattern_ref: object = None
     bounds: object = None
     finite_values: object = None
+    length_bounds: object = None
+    length_values: object = None
     _prescanned: bool = False
 
 
@@ -1311,6 +1313,27 @@ class AtomicBlock:
     direct_ends: object = None
     called_procs: list = field(default_factory=list)
     called_workouts: list = field(default_factory=list)
+    mutated_kinds: set = field(default_factory=set)
+    touches_global: bool = False
+
+
+@dataclass
+class PropertyTestBlock:
+    line: object
+    outer_abilities: frozenset = frozenset()
+    outer_providers: dict = field(default_factory=dict)
+    direct_effects: dict = field(default_factory=dict)
+    direct_asks_user: object = None
+    direct_waits: object = None
+    direct_ends: object = None
+    called_procs: list = field(default_factory=list)
+    called_workouts: list = field(default_factory=list)
+    mocked_providers: list = field(default_factory=list)
+    referenced_callables: list = field(default_factory=list)
+    referenced_verb_bindings: list = field(default_factory=list)
+    used_providers: list = field(default_factory=list)
+    uses_opaque_verb: bool = False
+    uses_contract_dispatch: bool = False
     mutated_kinds: set = field(default_factory=set)
     touches_global: bool = False
 
@@ -1451,6 +1474,7 @@ class ContractMember:
     oracle_call_deps: set = field(default_factory=set)
     referenced_callables: list = field(default_factory=list)
     referenced_verb_bindings: list = field(default_factory=list)
+    used_providers: list = field(default_factory=list)
     uses_opaque_verb: bool = False
     uses_contract_dispatch: bool = False
 
@@ -1512,10 +1536,14 @@ class Proc:
     forbid_lines: dict = field(default_factory=dict)
     no_external_line: object = None
     direct_effects: dict = field(default_factory=dict)
+    direct_unmocked_effects: dict = field(default_factory=dict)
+    direct_asks_user: object = None
     direct_reads_external: object = None
     direct_waits: object = None
     direct_ends: object = None
     actual_effects: dict = field(default_factory=dict)
+    actual_unmocked_effects: dict = field(default_factory=dict)
+    actual_asks_user: object = None
     actual_reads_external: object = None
     actual_waits: object = None
     actual_ends: object = None
@@ -1533,6 +1561,7 @@ class Proc:
     oracle_call_deps: set = field(default_factory=set)
     referenced_callables: list = field(default_factory=list)
     referenced_verb_bindings: list = field(default_factory=list)
+    used_providers: list = field(default_factory=list)
     uses_opaque_verb: bool = False
     uses_contract_dispatch: bool = False
     needed_abilities: set = field(default_factory=set)
@@ -1587,8 +1616,10 @@ class Workout:
     never_fails_line: object = None
     sym_body: tuple = ()
     direct_effects: dict = field(default_factory=dict)
+    direct_unmocked_effects: dict = field(default_factory=dict)
     direct_reads_external: object = None
     actual_effects: dict = field(default_factory=dict)
+    actual_unmocked_effects: dict = field(default_factory=dict)
     actual_reads_external: object = None
     called_workouts: list = field(default_factory=list)
     disclosed_roles: set = field(default_factory=set)
@@ -1604,6 +1635,7 @@ class Workout:
     oracle_call_deps: set = field(default_factory=set)
     referenced_callables: list = field(default_factory=list)
     referenced_verb_bindings: list = field(default_factory=list)
+    used_providers: list = field(default_factory=list)
     uses_opaque_verb: bool = False
     uses_contract_dispatch: bool = False
     needed_abilities: set = field(default_factory=set)
@@ -1815,6 +1847,8 @@ class Effects:
         self.reads = []
         self.changes = []
         self.direct_effects = {}
+        self.direct_unmocked_effects = {}
+        self.direct_asks_user = None
         self.direct_reads_external = None
         self.direct_waits = None
         self.direct_ends = None
@@ -1827,6 +1861,7 @@ class Effects:
         self.oracle_call_deps = set()
         self.referenced_callables = []
         self.referenced_verb_bindings = []
+        self.used_providers = []
         self.uses_opaque_verb = False
         self.uses_contract_dispatch = False
 
@@ -2120,6 +2155,10 @@ class Compiler:
         self.call_edges = []
         self.atomic_stack = []
         self.atomic_blocks = []
+        self.property_tests = []
+        self.generated_example_counts = []
+        self.property_test_stack = []
+        self.property_test_blocks = []
         self.current_reaction_effects = None
         self.in_model_where = False
         self.in_pure_measure = False
@@ -3438,7 +3477,7 @@ class Compiler:
             targets.append(owner)
         if self.current_reaction_effects is not None:
             targets.append(self.current_reaction_effects)
-        if not targets:
+        if not targets and not self.property_test_stack:
             return
         pc_prot = policy_syntax.current_pc_protected(self)[0]
         pc_g, pc_r, pc_c = policy_syntax.current_pc_deps(self)
@@ -3479,7 +3518,7 @@ class Compiler:
             targets.append(owner)
         if self.current_reaction_effects is not None:
             targets.append(self.current_reaction_effects)
-        if not targets:
+        if not targets and not self.property_test_stack:
             return
         vb = getattr(vexpr, "verb_binding", None)
         vts = getattr(vexpr, "verb_targets", ())
@@ -3504,6 +3543,15 @@ class Compiler:
                             a.call_deps,
                         )
                     self.privacy_call_sites.append((target, vt, arg_info, line or self.line, None))
+        for pt in self.property_test_stack:
+            if vb is not None:
+                pt.referenced_verb_bindings.append((vb, frozenset(self._active_abilities())))
+            if is_op:
+                pt.uses_opaque_verb = True
+            else:
+                pt_ab = frozenset(self._active_abilities())
+                for vt in vts:
+                    pt.referenced_callables.append((vt, pt_ab))
 
     def check_store_privacy(self, s, expr, is_private, target_type, target_desc, span=None):
         policy_syntax.check_pc_mutation(self, s, is_private or self.type_contains_protected(target_type), target_desc, span=span or expr.span)
@@ -3542,14 +3590,41 @@ class Compiler:
 
     def record_effect(self, cat, line=None):
         ln = line or self.line
+        active = self._active_abilities()
+        unmocked = cat not in ("model", "judge") or cat not in active
         if self.verb is not None:
             self.verb.direct_effects.setdefault(cat, ln)
+            if unmocked:
+                self.verb.direct_unmocked_effects.setdefault(cat, ln)
         if self.workout is not None:
             self.workout.direct_effects.setdefault(cat, ln)
+            if unmocked:
+                self.workout.direct_unmocked_effects.setdefault(cat, ln)
         if self.current_reaction_effects is not None:
             self.current_reaction_effects.direct_effects.setdefault(cat, ln)
+            if unmocked:
+                self.current_reaction_effects.direct_unmocked_effects.setdefault(cat, ln)
         for ab in self.atomic_stack:
             ab.direct_effects.setdefault(cat, ln)
+        for pt in self.property_test_stack:
+            if cat in ("web", "files"):
+                pt.direct_effects.setdefault(cat, ln)
+            elif cat in ("model", "judge"):
+                if unmocked:
+                    pt.direct_effects.setdefault(cat, ln)
+                else:
+                    for pv in getattr(self, "handled_providers", {}).get(cat, ()):
+                        pt.mocked_providers.append((pv, frozenset(active), ln))
+
+    def record_ask_user(self, line=None):
+        ln = line or self.line
+        if self.verb is not None and self.verb.direct_asks_user is None:
+            self.verb.direct_asks_user = ln
+        if self.current_reaction_effects is not None and self.current_reaction_effects.direct_asks_user is None:
+            self.current_reaction_effects.direct_asks_user = ln
+        for pt in self.property_test_stack:
+            if pt.direct_asks_user is None:
+                pt.direct_asks_user = ln
 
     def record_wait(self, line=None):
         ln = line or self.line
@@ -3560,6 +3635,9 @@ class Compiler:
         for ab in self.atomic_stack:
             if ab.direct_waits is None:
                 ab.direct_waits = ln
+        for pt in self.property_test_stack:
+            if pt.direct_waits is None:
+                pt.direct_waits = ln
 
     def record_read_external(self, line=None):
         ln = line or self.line
@@ -3579,6 +3657,9 @@ class Compiler:
         for ab in self.atomic_stack:
             if ab.direct_ends is None:
                 ab.direct_ends = ln
+        for pt in self.property_test_stack:
+            if pt.direct_ends is None:
+                pt.direct_ends = ln
 
     def record_workout_call(self, w, line=None):
         ln = line or self.line
@@ -3590,6 +3671,10 @@ class Compiler:
             self.current_reaction_effects.called_workouts.append((w, ln))
         for ab in self.atomic_stack:
             ab.called_workouts.append((w, ln))
+        if self.property_test_stack:
+            pt_ab = frozenset(self._active_abilities())
+            for pt in self.property_test_stack:
+                pt.called_workouts.append((w, pt_ab, ln))
 
     def record_atomic_mutation(self, kind=None, is_global=False):
         for ab in self.atomic_stack:
@@ -3597,6 +3682,11 @@ class Compiler:
                 ab.mutated_kinds.add(kind)
             if is_global:
                 ab.touches_global = True
+        for pt in self.property_test_stack:
+            if kind is not None:
+                pt.mutated_kinds.add(kind)
+            if is_global:
+                pt.touches_global = True
 
     @contextmanager
     def fresh(self, verb=None, workout=None, chapter=False):
@@ -9854,6 +9944,7 @@ class Compiler:
         self.check_needed_abilities(linting=linting)
         self.check_authority_scopes(linting=linting)
         ai_syntax.check_i4_tools_post(self, linting=linting)
+        self.check_property_tests(linting=linting)
         self.check_shares(main)
         return steps
 
@@ -12649,10 +12740,14 @@ class Compiler:
         parent_ref = self.refinements[parent] if parent is not None else None
         parent_iv = parent_ref.bounds if parent_ref is not None else None
         parent_fv = parent_ref.finite_values if parent_ref is not None else None
+        parent_lb = parent_ref.length_bounds if parent_ref is not None else None
+        parent_lv = parent_ref.length_values if parent_ref is not None else None
         clause_check = None
         clause_sym = None
         clause_iv = None
         clause_fv = None
+        clause_lb = None
+        clause_lv = None
         if s.at_end():
             if not whole:
                 s.fail(f'A constrained value type based on {self.describe(base_type)} needs a rule after it.', teach="refinement")
@@ -12667,6 +12762,7 @@ class Compiler:
                     s.next()
                 clause_check = lambda v: len(v) > 0
                 clause_sym = lambda sv: SCmp(">", SStrLen(sv), SConst(Fraction(0), "number"))
+                clause_lb = (Fraction(1), True, None, True)
             elif s.at_words("whose", "length", "is"):
                 for _ in range(3):
                     s.next()
@@ -12677,8 +12773,11 @@ class Compiler:
                     comb_len = self._combine_interval((Fraction(0), True, None, True), l_iv)
                     if self._interval_empty(comb_len, whole=True):
                         s.fail("No text can satisfy that length rule.", teach="refinement")
-                if l_fv is not None and not any(v >= 0 and v.denominator == 1 for v in l_fv):
-                    s.fail("No text can satisfy that length rule.", teach="refinement")
+                    clause_lb = comb_len
+                if l_fv is not None:
+                    if not any(v >= 0 and v.denominator == 1 for v in l_fv):
+                        s.fail("No text can satisfy that length rule.", teach="refinement")
+                    clause_lv = tuple(v for v in l_fv if v >= 0 and v.denominator == 1)
                 clause_check = lambda v, lc=l_check: lc(Fraction(len(v)))
                 clause_sym = lambda sv, ls=l_sym: ls(SStrLen(sv))
             elif s.at_words("that", "is", "one", "of"):
@@ -12806,10 +12905,15 @@ class Compiler:
             key = f"{name} of {self.unit.title}"
             while key in self.refinements or key in self.kinds or key in self.choice_sets:
                 key += "'"
+        combined_lb = self._combine_interval(parent_lb, clause_lb)
+        combined_lv = parent_lv
+        if clause_lv is not None:
+            combined_lv = clause_lv if combined_lv is None else tuple(x for x in combined_lv if x in clause_lv)
         R = Refinement(
             name=key, word=name, plural=plural, base_type=base_type, parent=parent, whole=whole,
             check=full_check, sym_fn=full_sym, rule_text=rule_text, unit=self.unit, line=s.line,
             pattern_ref=pattern_ref, bounds=combined_iv, finite_values=combined_fv,
+            length_bounds=combined_lb, length_values=combined_lv,
         )
         self.refinements[key] = R
         self.refinement_names[name] = (key, False)
@@ -13878,6 +13982,8 @@ class Compiler:
             owner.uses_contract_dispatch = True
         if self.current_reaction_effects is not None:
             self.current_reaction_effects.uses_contract_dispatch = True
+        for pt in self.property_test_stack:
+            pt.uses_contract_dispatch = True
         if member.no_external_line is not None:
             return
         allowed = set(EFFECT_CATEGORIES)
@@ -19937,6 +20043,7 @@ class Compiler:
         qf = question.fn
         self.asking = True
         self.record_effect("user", s.line)
+        self.record_ask_user(s.line)
         again = {
             "number": "Please answer with a number, such as 7 or 2.5.",
             "money": "Please answer with an amount of money, such as $5 or $2.50.",
@@ -20778,6 +20885,9 @@ class Compiler:
         s.eat_punct(",")
         cond = self.condition(s)
         self.end(s)
+        if self.generated_example_counts:
+            for idx in range(len(self.generated_example_counts)):
+                self.generated_example_counts[idx] += 1
         fn, subject, line = cond.fn, cond.subject, s.line
 
         def step(env):
@@ -20800,8 +20910,213 @@ class Compiler:
         step.sym = SNoop(exprs=(cond.sym,) if cond.sym is not None else ())
         return step
 
+    def _check_generatable_type(self, s, ftype, tok, seen=None):
+        plain = base(ftype)
+        if seen is None:
+            seen = set()
+        if plain in seen:
+            return
+        if is_verb_type(plain):
+            s.fail(
+                'Generated cases cannot build a verb value; pick a data type, choice set, record, or kind instead.',
+                tok, teach="types",
+            )
+        if plain in self.contracts:
+            s.fail(
+                f'Generated cases cannot build "{self.contracts[plain].word}" values because it is a contract.',
+                tok, teach="types",
+            )
+        if plain == "\0thing":
+            s.fail(
+                'Generated cases need a specific kind instead of "thing".',
+                tok, teach="types",
+            )
+        if is_list(plain):
+            self._check_generatable_type(s, item_type(plain), tok, seen)
+            return
+        if is_set(plain):
+            self._check_generatable_type(s, set_item_type(plain), tok, seen)
+            return
+        if is_map(plain):
+            kt, vt = map_types(plain)
+            self._check_generatable_type(s, kt, tok, seen)
+            self._check_generatable_type(s, vt, tok, seen)
+            return
+        seen = seen | {plain}
+        if plain in self.refinements:
+            self._check_generatable_type(s, self.refinements[plain].base_type, tok, seen)
+        elif plain in self.choice_sets:
+            cs = self.choice_sets[plain]
+            for payload in (cs.payloads or {}).values():
+                for pf_type in (payload or {}).values():
+                    self._check_generatable_type(s, pf_type, tok, seen)
+        elif plain in self.kinds:
+            K = self.kinds[plain]
+            for pf_type in K.fields.values():
+                self._check_generatable_type(s, pf_type, tok, seen)
+
+    def for_generated_cases(self, s):
+        if self.workout is not None:
+            s.fail('"For ... generated cases" cannot appear inside a worked-out value.', s.toks[0], teach="working_out")
+        if self.atomic_stack:
+            s.fail('"For ... generated cases" cannot appear inside "Together as one change:".', s.toks[0], teach="atomic")
+        if self.current_reaction_effects is not None:
+            s.fail('"For ... generated cases" cannot appear inside a reaction or "Keep" rule.', s.toks[0], teach="loop_form")
+        count_tok = s.peek()
+        negative = False
+        if count_tok.is_punct("-"):
+            negative = True
+            s.next()
+        num_tok = s.peek()
+        count = None
+        if num_tok.kind == "NUMBER":
+            s.next()
+            val = -num_tok.value if negative else num_tok.value
+            if val.denominator == 1 and val >= 1:
+                count = int(val)
+        if count is None:
+            s.fail(
+                'Write a whole number of at least 1 after "For", such as "For 200 generated cases with ...".',
+                count_tok, teach="types",
+            )
+        if count > 100_000:
+            s.fail(
+                'Use at most 100,000 generated cases in one "For ... generated cases" block.',
+                count_tok, teach="types",
+            )
+        s.expect_word("generated", hint='For example: "For 200 generated cases with a q (quantity):"', teach="loop_form")
+        if not (s.eat_word("cases") or (count == 1 and s.eat_word("case"))):
+            s.expect_word("cases", hint='For example: "For 200 generated cases with a q (quantity):"', teach="loop_form")
+        s.expect_word("with", hint='For example: "For 200 generated cases with a q (quantity):"', teach="loop_form")
+        params_spec = []
+        seen_names = set()
+        while True:
+            if not (s.eat_word("a") or s.eat_word("an")):
+                s.fail(
+                    'Write "a" or "an" before each generated value name, such as "a qty (quantity)".',
+                    s.peek(), teach="loop_form",
+                )
+            ntoks = []
+            while s.peek().kind == "WORD" and s.peek().low not in KEYWORDS:
+                ntoks.append(s.next())
+            if not ntoks:
+                s.fail(
+                    'Name each generated value before its type in brackets, such as "a qty (quantity)".',
+                    s.peek(), teach="loop_form",
+                )
+            vname = " ".join(t.low for t in ntoks)
+            if vname in seen_names:
+                s.fail(
+                    f'"{vname}" is already listed in this "For ... generated cases" block.',
+                    ntoks[0], teach="taken",
+                )
+            if self.scope.find(vname) or vname in self.names or vname in self.workouts:
+                s.fail(
+                    f'"{vname}" already means something here, so "the {vname}" would mean two things.',
+                    ntoks[0], hint="Choose another name for the generated value.", teach="taken",
+                )
+            seen_names.add(vname)
+            if not s.eat_punct("("):
+                s.fail(
+                    'Put the type in brackets, such as "a qty (quantity)".',
+                    s.peek(), teach="types",
+                )
+            type_tok = s.peek()
+            ftype = self.read_type_spec(s, allow_opt=True)
+            if not s.eat_punct(")"):
+                s.fail(
+                    'Close the type bracket, such as "a qty (quantity)".',
+                    s.peek(), teach="types",
+                )
+            self._check_generatable_type(s, ftype, type_tok)
+            params_spec.append((vname, ftype, ntoks))
+            if s.peek().is_punct(","):
+                s.next()
+                s.eat_word("and")
+                continue
+            if s.eat_word("and"):
+                continue
+            break
+        self.end(s)
+        if not s.line.children:
+            s.fail(
+                'A "For ... generated cases" block needs indented sentences underneath it, including at least one "For example" check.',
+                s.toks[0], teach="example",
+            )
+        inner = Scope(self.scope)
+        normalized_params = []
+        for vname, ftype, ntoks in params_spec:
+            slot = vname
+            b = Binding(vname, ftype, focus=False, slot=slot)
+            if self.type_contains_protected(ftype):
+                b.protected = True
+                b.protected_from = self._protected_reason_for_type(ftype)
+            inner.names[vname] = b
+            normalized_params.append((vname, slot, ftype))
+        pt_block = PropertyTestBlock(
+            line=s.line,
+            outer_abilities=frozenset(self._active_abilities()),
+            outer_providers={k: tuple(v) for k, v in getattr(self, "handled_providers", {}).items()},
+        )
+        self.property_test_stack.append(pt_block)
+        self.generated_example_counts.append(0)
+        saved_loops = self.loops
+        self.loops = []
+        try:
+            body = self.block(s.line.children, inner)
+        finally:
+            self.loops = saved_loops
+            ex_count = self.generated_example_counts.pop()
+            self.property_test_stack.pop()
+        if ex_count == 0:
+            s.fail(
+                'A "For ... generated cases" block needs at least one "For example" check inside it.',
+                s.toks[0], teach="example",
+            )
+        self.property_test_blocks.append(pt_block)
+        self.property_tests.append({
+            "line": s.line,
+            "count": count,
+            "params": [(n, t) for n, _, t in normalized_params],
+        })
+        compiler_ref = self
+        line = s.line
+        unit = getattr(line, "unit", None)
+        file_name = unit.file if unit is not None and unit.kind == "chapter" else None
+
+        def step(env):
+            from .eval_challenge import run_property_test
+            world = env.world
+            spec = {
+                "line": line,
+                "count": count,
+                "params": normalized_params,
+                "steps": body,
+                "env": env,
+                "world": world,
+            }
+            seed = world.random_seed
+            res = run_property_test(compiler_ref, spec, seed=seed)
+            if world.testing is not None:
+                if res.passed:
+                    world.examples += 1
+                    summary = f"{line.text.strip()} (held across {res.count} generated cases, seed {res.seed} — not a universal proof)"
+                    world.testing.append(Example(file_name, line.number, summary, True, None))
+                else:
+                    world.testing.append(Example(file_name, line.number, line.text.strip(), False, res.message))
+            else:
+                if res.passed:
+                    world.examples += 1
+                else:
+                    raise EnglishError(res.message, stage="run", teach="example")
+
+        step.sym = SNoop()
+        return step
+
     def for_each(self, s):
         s.next()
+        if not s.at_word("each") and any(t.is_word("generated") for t in s.toks[s.i:]):
+            return self.for_generated_cases(s)
         if not s.at_word("each"):
             self.for_advice(s)
         s.expect_word("each", hint='For example: "For each dragon:"', teach="loop_form")
@@ -21375,6 +21690,10 @@ class Compiler:
             self.current_reaction_effects.called_procs.append((proc, s.line))
         for ab in self.atomic_stack:
             ab.called_procs.append((proc, s.line))
+        if self.property_test_stack:
+            pt_ab = frozenset(self._active_abilities())
+            for pt in self.property_test_stack:
+                pt.called_procs.append((proc, pt_ab, s.line))
         if proc.unit is not None and proc.unit.kind == "library":
             lname = proc.unit.name
             if lname == "web":
@@ -22030,6 +22349,7 @@ class Compiler:
         workouts = self._all_workouts()
         for w in workouts:
             w.actual_effects = {cat: (ln, ()) for cat, ln in w.direct_effects.items()}
+            w.actual_unmocked_effects = {cat: (ln, ()) for cat, ln in w.direct_unmocked_effects.items()}
             w.actual_reads_external = (w.direct_reads_external, ()) if w.direct_reads_external is not None else None
         changed = True
         while changed:
@@ -22040,11 +22360,17 @@ class Compiler:
                         if cat not in w.actual_effects:
                             w.actual_effects[cat] = (oln, (f"the {cw.name}",) + chain)
                             changed = True
+                    for cat, (oln, chain) in cw.actual_unmocked_effects.items():
+                        if cat not in w.actual_unmocked_effects:
+                            w.actual_unmocked_effects[cat] = (oln, (f"the {cw.name}",) + chain)
+                            changed = True
                     if w.actual_reads_external is None and cw.actual_reads_external is not None:
                         w.actual_reads_external = (cw.actual_reads_external[0], (f"the {cw.name}",) + cw.actual_reads_external[1])
                         changed = True
         for p in procs:
             p.actual_effects = {cat: (ln, ()) for cat, ln in p.direct_effects.items()}
+            p.actual_unmocked_effects = {cat: (ln, ()) for cat, ln in p.direct_unmocked_effects.items()}
+            p.actual_asks_user = (p.direct_asks_user, ()) if p.direct_asks_user is not None else None
             p.actual_waits = (p.direct_waits, ()) if p.direct_waits is not None else None
             p.actual_ends = (p.direct_ends, ()) if p.direct_ends is not None else None
             p.actual_reads_external = (p.direct_reads_external, ()) if p.direct_reads_external is not None else None
@@ -22052,22 +22378,31 @@ class Compiler:
                 for cat, (oln, chain) in cw.actual_effects.items():
                     if cat not in p.actual_effects:
                         p.actual_effects[cat] = (oln, (f"the {cw.name}",) + chain)
+                for cat, (oln, chain) in cw.actual_unmocked_effects.items():
+                    if cat not in p.actual_unmocked_effects:
+                        p.actual_unmocked_effects[cat] = (oln, (f"the {cw.name}",) + chain)
                 if p.actual_reads_external is None and cw.actual_reads_external is not None:
                     p.actual_reads_external = (cw.actual_reads_external[0], (f"the {cw.name}",) + cw.actual_reads_external[1])
         rx_effects = {}
+        rx_extra = {}
         for _, eff in self.reaction_effects:
             if id(eff) in rx_effects:
                 continue
             r_cats = {cat: (ln, ()) for cat, ln in eff.direct_effects.items()}
+            r_unmocked = {cat: (ln, ()) for cat, ln in eff.direct_unmocked_effects.items()}
+            r_asks = (eff.direct_asks_user, ()) if eff.direct_asks_user is not None else None
             r_waits = (eff.direct_waits, ()) if eff.direct_waits is not None else None
             r_ends = (eff.direct_ends, ()) if eff.direct_ends is not None else None
             r_reads_ext = (eff.direct_reads_external, ()) if getattr(eff, "direct_reads_external", None) is not None else None
             for cw, _ in eff.called_workouts:
                 for cat, (oln, chain) in cw.actual_effects.items():
                     r_cats.setdefault(cat, (oln, (f"the {cw.name}",) + chain))
+                for cat, (oln, chain) in cw.actual_unmocked_effects.items():
+                    r_unmocked.setdefault(cat, (oln, (f"the {cw.name}",) + chain))
                 if r_reads_ext is None and getattr(cw, "actual_reads_external", None) is not None:
                     r_reads_ext = (cw.actual_reads_external[0], (f"the {cw.name}",) + cw.actual_reads_external[1])
             rx_effects[id(eff)] = [r_cats, r_waits, r_ends, eff, r_reads_ext]
+            rx_extra[id(eff)] = [r_unmocked, r_asks]
         nonlocal_ids = {id(e) for e in self.nonlocal_reactions}
         changed = True
         while changed:
@@ -22077,6 +22412,13 @@ class Compiler:
                     if cat not in caller.actual_effects:
                         caller.actual_effects[cat] = (oln, (callee.verb.capitalize(),) + chain)
                         changed = True
+                for cat, (oln, chain) in callee.actual_unmocked_effects.items():
+                    if cat not in caller.actual_unmocked_effects:
+                        caller.actual_unmocked_effects[cat] = (oln, (callee.verb.capitalize(),) + chain)
+                        changed = True
+                if caller.actual_asks_user is None and callee.actual_asks_user is not None:
+                    caller.actual_asks_user = (callee.actual_asks_user[0], (callee.verb.capitalize(),) + callee.actual_asks_user[1])
+                    changed = True
                 if caller.actual_waits is None and callee.actual_waits is not None:
                     caller.actual_waits = (callee.actual_waits[0], (callee.verb.capitalize(),) + callee.actual_waits[1])
                     changed = True
@@ -22088,11 +22430,19 @@ class Compiler:
                     changed = True
             for rid, entry in rx_effects.items():
                 r_cats, r_waits, r_ends, eff, r_reads_ext = entry
+                r_unmocked, r_asks = rx_extra[rid]
                 for callee, _ in eff.called_procs:
                     for cat, (oln, chain) in callee.actual_effects.items():
                         if cat not in r_cats:
                             r_cats[cat] = (oln, (callee.verb.capitalize(),) + chain)
                             changed = True
+                    for cat, (oln, chain) in callee.actual_unmocked_effects.items():
+                        if cat not in r_unmocked:
+                            r_unmocked[cat] = (oln, (callee.verb.capitalize(),) + chain)
+                            changed = True
+                    if r_asks is None and callee.actual_asks_user is not None:
+                        rx_extra[rid][1] = r_asks = (callee.actual_asks_user[0], (callee.verb.capitalize(),) + callee.actual_asks_user[1])
+                        changed = True
                     if r_waits is None and callee.actual_waits is not None:
                         entry[1] = r_waits = (callee.actual_waits[0], (callee.verb.capitalize(),) + callee.actual_waits[1])
                         changed = True
@@ -22120,11 +22470,19 @@ class Compiler:
                     if not triggers:
                         continue
                     r_cats, r_waits, r_ends, _, r_reads_ext = rx_effects[id(eff)]
+                    r_unmocked, r_asks = rx_extra[id(eff)]
                     rlabel = f"a reaction on line {eff.line.number}" if getattr(eff, "line", None) else "a reaction"
                     for cat, (oln, chain) in r_cats.items():
                         if cat not in p.actual_effects:
                             p.actual_effects[cat] = (oln, (rlabel,) + chain)
                             changed = True
+                    for cat, (oln, chain) in r_unmocked.items():
+                        if cat not in p.actual_unmocked_effects:
+                            p.actual_unmocked_effects[cat] = (oln, (rlabel,) + chain)
+                            changed = True
+                    if p.actual_asks_user is None and r_asks is not None:
+                        p.actual_asks_user = (r_asks[0], (rlabel,) + r_asks[1])
+                        changed = True
                     if p.actual_waits is None and r_waits is not None:
                         p.actual_waits = (r_waits[0], (rlabel,) + r_waits[1])
                         changed = True
@@ -22135,6 +22493,7 @@ class Compiler:
                         p.actual_reads_external = (r_reads_ext[0], (rlabel,) + r_reads_ext[1])
                         changed = True
         self._rx_transitive = rx_effects
+        self._rx_extra = rx_extra
 
     def _format_effect_chain(self, action_desc, origin_line, chain):
         loc = f" on line {origin_line.number}" if origin_line is not None else ""
@@ -22272,6 +22631,287 @@ class Compiler:
                             f'Inside "Together as one change:", a change can trigger a reaction (line {eff.line.number}) that waits on line {r_waits[0].number}.',
                             ln, col, width, teach="atomic",
                         ))
+        if errors:
+            if linting and self.lint is not None:
+                for err in errors:
+                    self.lint.add(err, "error")
+            else:
+                raise errors[0]
+
+    def check_property_tests(self, linting=False):
+        if not self.property_test_blocks:
+            return
+        errors = []
+        rx_map = getattr(self, "_rx_transitive", {})
+        rx_extra = getattr(self, "_rx_extra", {})
+        nonlocal_ids = {id(e) for e in self.nonlocal_reactions}
+
+        def _err(ln, msg):
+            col = ln.indent
+            width = max(1, len(ln.text.strip()))
+            errors.append(EnglishError(msg, ln, col, width, teach="capability"))
+
+        def _check_callable(pt_ln, target, call_ab, label):
+            for cat in ("web", "files"):
+                if cat in getattr(target, "actual_effects", {}):
+                    oln, chain = target.actual_effects[cat]
+                    via = self._format_effect_chain(EFFECT_LABELS[cat], oln, chain)
+                    _err(pt_ln, f'Inside "For ... generated cases", {label} cannot be used because {via}.')
+            for cat in ("model", "judge"):
+                if cat in getattr(target, "actual_unmocked_effects", {}) and cat not in call_ab:
+                    oln, chain = target.actual_unmocked_effects[cat]
+                    via = self._format_effect_chain(EFFECT_LABELS[cat], oln, chain)
+                    _err(
+                        pt_ln,
+                        f'Inside "For ... generated cases", {label} cannot be used because {via} without a mocked provider ("Using ... as the {cat}:").',
+                    )
+            asks = getattr(target, "actual_asks_user", None)
+            if asks is not None:
+                oln, chain = asks
+                via = self._format_effect_chain("asks a person for input", oln, chain)
+                _err(pt_ln, f'Inside "For ... generated cases", {label} cannot be used because {via}.')
+            waits = getattr(target, "actual_waits", None)
+            if waits is not None:
+                oln, chain = waits
+                via = self._format_effect_chain("waits or runs concurrently", oln, chain)
+                _err(pt_ln, f'Inside "For ... generated cases", {label} cannot be used because {via}.')
+            ends = getattr(target, "actual_ends", None)
+            if ends is not None:
+                oln, chain = ends
+                via = self._format_effect_chain("ends the program", oln, chain)
+                _err(pt_ln, f'Inside "For ... generated cases", {label} cannot be used because {via}.')
+
+        def _iter_provider_callables(pv):
+            for v_entry in getattr(pv, "verbs", {}).values():
+                if isinstance(v_entry, (list, tuple)):
+                    for p in v_entry:
+                        yield p
+                elif v_entry is not None:
+                    yield v_entry
+            for w_entry in getattr(pv, "workouts", {}).values():
+                if w_entry is not None:
+                    yield w_entry
+
+        def _collect_changes(eff_obj, kinds_set):
+            hit_global = False
+            if eff_obj is None:
+                return False
+            for k, _, _ in getattr(eff_obj, "changes", ()):
+                if k[0] in ("field", "mark"):
+                    kinds_set.add(k[1])
+                elif k[0] in ("var", "things", "file", "library"):
+                    hit_global = True
+            return hit_global
+
+        for pt in self.property_test_blocks:
+            ln = pt.line
+            for cat, oln in pt.direct_effects.items():
+                if cat in ("model", "judge"):
+                    _err(
+                        ln,
+                        f'Inside "For ... generated cases", you cannot run a sentence that {EFFECT_LABELS[cat]} (line {oln.number}) without a mocked provider ("Using ... as the {cat}:").',
+                    )
+                else:
+                    _err(
+                        ln,
+                        f'Inside "For ... generated cases", you cannot run a sentence that {EFFECT_LABELS[cat]} (line {oln.number}).',
+                    )
+            if pt.direct_asks_user is not None:
+                _err(ln, f'Inside "For ... generated cases", you cannot ask a person for input (line {pt.direct_asks_user.number}).')
+            if pt.direct_waits is not None:
+                _err(ln, f'Inside "For ... generated cases", you cannot wait or run concurrently (line {pt.direct_waits.number}).')
+            if pt.direct_ends is not None:
+                _err(ln, f'Inside "For ... generated cases", you cannot end the program (line {pt.direct_ends.number}).')
+            if pt.uses_opaque_verb:
+                _err(ln, 'Inside "For ... generated cases", you cannot call a verb whose external effects cannot be checked.')
+            checked_providers = set()
+            provider_queue = list(pt.mocked_providers)
+            seen_prov_walk = set()
+            call_adj = {}
+            for c_caller, c_callee, _, _ in self.call_edges:
+                call_adj.setdefault(id(c_caller), []).append(c_callee)
+
+            kinds = set(pt.mutated_kinds)
+            touches_global = pt.touches_global or pt.uses_contract_dispatch
+
+            def _walk_providers_from(obj, call_ab):
+                nonlocal touches_global
+                stack = [obj]
+                while stack:
+                    cur = stack.pop()
+                    if cur is None or id(cur) in seen_prov_walk:
+                        continue
+                    seen_prov_walk.add(id(cur))
+                    if getattr(cur, "uses_contract_dispatch", False):
+                        touches_global = True
+                    if _collect_changes(getattr(cur, "effects", None), kinds):
+                        touches_global = True
+                    for pv in getattr(cur, "used_providers", ()):
+                        provider_queue.append((pv, call_ab, ln))
+                    for cat in ("model", "judge"):
+                        if cat in getattr(cur, "actual_unmocked_effects", {}) and cat in call_ab:
+                            for pv in pt.outer_providers.get(cat, ()):
+                                provider_queue.append((pv, call_ab, ln))
+                    for cw, _ in getattr(cur, "called_workouts", ()):
+                        stack.append(cw)
+                    for cp, _ in getattr(cur, "called_procs", ()):
+                        stack.append(cp)
+                    for callee in call_adj.get(id(cur), ()):
+                        stack.append(callee)
+                    for ref in getattr(cur, "referenced_callables", ()):
+                        stack.append(ref)
+
+            def _queue_used_providers(target, call_ab):
+                _walk_providers_from(target, call_ab)
+            for w, call_ab, _ in pt.called_workouts:
+                _check_callable(ln, w, call_ab, f'"the {w.name}"')
+                _queue_used_providers(w, call_ab)
+            for proc, call_ab, _ in pt.called_procs:
+                _check_callable(ln, proc, call_ab, f'"{proc.verb}"')
+                _queue_used_providers(proc, call_ab)
+            for vt, call_ab in pt.referenced_callables:
+                lbl = f'"{vt.verb}"' if isinstance(vt, Proc) else f'"the {vt.name}"'
+                _check_callable(ln, vt, call_ab, lbl)
+                _queue_used_providers(vt, call_ab)
+                if _collect_changes(getattr(vt, "effects", None), kinds):
+                    touches_global = True
+            seen_vb = set()
+            vb_queue = list(pt.referenced_verb_bindings)
+            while vb_queue:
+                vb, call_ab = vb_queue.pop()
+                if id(vb) in seen_vb:
+                    continue
+                seen_vb.add(id(vb))
+                if getattr(vb, "verb_opaque", False):
+                    _err(ln, 'Inside "For ... generated cases", you cannot call a verb whose external effects cannot be checked.')
+                for vt in getattr(vb, "verb_targets", ()):
+                    lbl = f'"{vt.verb}"' if isinstance(vt, Proc) else f'"the {vt.name}"'
+                    _check_callable(ln, vt, call_ab, lbl)
+                    _queue_used_providers(vt, call_ab)
+                    if _collect_changes(getattr(vt, "effects", None), kinds):
+                        touches_global = True
+                for svb in getattr(vb, "verb_source_bindings", ()):
+                    vb_queue.append((svb, call_ab))
+            for proc, _, _ in pt.called_procs:
+                if _collect_changes(getattr(proc, "effects", None), kinds):
+                    touches_global = True
+
+            def _check_eff_block(eff_obj, block_label, call_ab):
+                nonlocal touches_global
+                hit = False
+                for cat in ("web", "files"):
+                    if cat in eff_obj.direct_effects:
+                        oln = eff_obj.direct_effects[cat]
+                        _err(ln, f'Inside "For ... generated cases", {block_label} can run a sentence that {EFFECT_LABELS[cat]} on line {oln.number}.')
+                for cat in ("model", "judge"):
+                    if cat in eff_obj.direct_unmocked_effects:
+                        if cat not in call_ab:
+                            oln = eff_obj.direct_unmocked_effects[cat]
+                            _err(ln, f'Inside "For ... generated cases", {block_label} can run a sentence that {EFFECT_LABELS[cat]} on line {oln.number} without a mocked provider.')
+                        else:
+                            for pv in pt.outer_providers.get(cat, ()):
+                                provider_queue.append((pv, call_ab, ln))
+                if eff_obj.direct_asks_user is not None:
+                    _err(ln, f'Inside "For ... generated cases", {block_label} can ask a person for input on line {eff_obj.direct_asks_user.number}.')
+                if eff_obj.direct_waits is not None:
+                    _err(ln, f'Inside "For ... generated cases", {block_label} can wait on line {eff_obj.direct_waits.number}.')
+                if eff_obj.direct_ends is not None:
+                    _err(ln, f'Inside "For ... generated cases", {block_label} can end the program on line {eff_obj.direct_ends.number}.')
+                _walk_providers_from(eff_obj, call_ab)
+                if _collect_changes(eff_obj, kinds):
+                    touches_global = True
+                    hit = True
+                for sp, _ in eff_obj.called_procs:
+                    _check_callable(ln, sp, call_ab, f'{block_label} verb "{sp.verb}"')
+                    _queue_used_providers(sp, call_ab)
+                    if _collect_changes(getattr(sp, "effects", None), kinds):
+                        touches_global = True
+                        hit = True
+                for sw, _ in eff_obj.called_workouts:
+                    _check_callable(ln, sw, call_ab, f'{block_label} value "the {sw.name}"')
+                    _queue_used_providers(sw, call_ab)
+                return hit
+
+            triggered_rx = set()
+            keepers_checked = False
+            settled_checked = False
+            rx_changed = True
+            while rx_changed:
+                rx_changed = False
+                while provider_queue:
+                    pv, pv_ab, _ = provider_queue.pop()
+                    if id(pv) in checked_providers:
+                        continue
+                    checked_providers.add(id(pv))
+                    rx_changed = True
+                    for impl in _iter_provider_callables(pv):
+                        lbl = f'mocked provider "{pv.name}" ({impl.verb})' if isinstance(impl, Proc) else f'mocked provider "{pv.name}" (the {impl.name})'
+                        _check_callable(ln, impl, pv_ab - {"model", "judge"}, lbl)
+                        _walk_providers_from(impl, pv_ab - {"model", "judge"})
+                        if _collect_changes(getattr(impl, "effects", None), kinds):
+                            touches_global = True
+                if not keepers_checked and getattr(self, "keeper_effects", ()):
+                    keepers_checked = True
+                    rx_changed = True
+                    for keff in self.keeper_effects:
+                        _check_eff_block(keff, 'a "Keep" rule', pt.outer_abilities)
+                    for key in getattr(self, "keep_and_settled_changes", ()):
+                        if key[0] in ("field", "mark", "things"):
+                            kinds.add(key[1])
+                        elif key[0] in ("var", "file", "library"):
+                            touches_global = True
+                if not settled_checked and (kinds or touches_global or keepers_checked) and getattr(self, "settled_effects", ()):
+                    settled_checked = True
+                    rx_changed = True
+                    for seff in self.settled_effects:
+                        _check_eff_block(seff, "settling", pt.outer_abilities)
+                    for key in getattr(self, "keep_and_settled_changes", ()):
+                        if key[0] in ("field", "mark", "things"):
+                            kinds.add(key[1])
+                        elif key[0] in ("var", "file", "library"):
+                            touches_global = True
+                for reacting, eff in self.reaction_effects:
+                    if id(eff) in triggered_rx:
+                        continue
+                    triggers = (touches_global and id(eff) in nonlocal_ids) or any(
+                        reacting == k or self.is_subkind(k, reacting) or self.is_subkind(reacting, k)
+                        for k in kinds
+                    )
+                    if not triggers:
+                        continue
+                    triggered_rx.add(id(eff))
+                    rx_changed = True
+                    _walk_providers_from(eff, pt.outer_abilities)
+                    if _collect_changes(eff, kinds):
+                        touches_global = True
+                    for sp, _ in eff.called_procs:
+                        if _collect_changes(getattr(sp, "effects", None), kinds):
+                            touches_global = True
+                    if getattr(eff, "debounced", False):
+                        _err(ln, f'Inside "For ... generated cases", a change can trigger a delayed reaction (line {eff.line.number}).')
+                    entry = rx_map.get(id(eff))
+                    extra = rx_extra.get(id(eff))
+                    if entry is not None:
+                        r_cats, r_waits, r_ends, _, _ = entry
+                        r_unmocked, r_asks = extra if extra is not None else ({}, None)
+                        for cat in ("web", "files"):
+                            if cat in r_cats:
+                                oln, _ = r_cats[cat]
+                                _err(ln, f'Inside "For ... generated cases", a change can trigger a reaction (line {eff.line.number}) that {EFFECT_LABELS[cat]} on line {oln.number}.')
+                        for cat in ("model", "judge"):
+                            if cat in r_unmocked:
+                                if cat not in pt.outer_abilities:
+                                    oln, _ = r_unmocked[cat]
+                                    _err(ln, f'Inside "For ... generated cases", a change can trigger a reaction (line {eff.line.number}) that {EFFECT_LABELS[cat]} on line {oln.number} without a mocked provider.')
+                                else:
+                                    for pv in pt.outer_providers.get(cat, ()):
+                                        provider_queue.append((pv, pt.outer_abilities, ln))
+                        if r_asks is not None:
+                            _err(ln, f'Inside "For ... generated cases", a change can trigger a reaction (line {eff.line.number}) that asks a person for input on line {r_asks[0].number}.')
+                        if r_waits is not None:
+                            _err(ln, f'Inside "For ... generated cases", a change can trigger a reaction (line {eff.line.number}) that waits on line {r_waits[0].number}.')
+                        if r_ends is not None:
+                            _err(ln, f'Inside "For ... generated cases", a change can trigger a reaction (line {eff.line.number}) that ends the program on line {r_ends[0].number}.')
         if errors:
             if linting and self.lint is not None:
                 for err in errors:
@@ -23277,12 +23917,12 @@ class Program:
                     world.settle(step.line)
         return carry()
 
-    def test(self):
+    def test(self, seed=None):
         """Carry out the program with nothing said, nothing asked (as if input had
         ended at once), no model listening and no file written, and give back every "For example" it
         reached, in order, as runtime.Example: one that does not hold is noted, and
         the program goes on. A problem that stops the program is raised as usual."""
-        world = self.run(out=lambda text: None, ask=lambda question: None, testing=True, simulated=True)
+        world = self.run(out=lambda text: None, ask=lambda question: None, testing=True, simulated=True, seed=seed)
         return world.testing
 
     def call_libraries(self, world, hook, failed):

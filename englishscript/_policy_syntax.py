@@ -65,6 +65,7 @@ def init_policy_state(c):
     c.lifecycle_transitions = []
     c.lifecycle_narrow = {}
     c.handled_abilities = set()
+    c.handled_providers = {}
     c.authority_rules = {}
     c.authority_checks = []
     c.in_actor_scope = 0
@@ -566,7 +567,15 @@ def stmt_using(c, s):
         c.end(s)
         c.record_read_external(s.line)
         c.record_oracle_dep(path_expr)
-        body = c.block(s.line.children)
+        saved_abilities = set(c.handled_abilities)
+        saved_providers = dict(getattr(c, "handled_providers", {}))
+        c.handled_abilities.add(ab_name)
+        c.handled_providers[ab_name] = ()
+        try:
+            body = c.block(s.line.children)
+        finally:
+            c.handled_abilities = saved_abilities
+            c.handled_providers = saved_providers
         pfn = path_expr.fn
 
         def step(env):
@@ -616,11 +625,37 @@ def stmt_using(c, s):
                 teach="contract",
             )
     saved_abilities = set(c.handled_abilities)
+    saved_providers = dict(getattr(c, "handled_providers", {}))
     c.handled_abilities.add(ab_key)
+    prov_low = prov_expr.text.strip().casefold()
+    exact_prov = c.providers.get((prov_low, prov_expr.type))
+    if exact_prov is not None:
+        installed_provs = (exact_prov,)
+    else:
+        installed_provs = tuple(
+            pv for (_, ck), pv in c.providers.items() if ck == prov_expr.type
+        )
+    c.handled_providers[ab_key] = installed_provs
+    if ab_key in ("model", "judge"):
+        if c.verb is not None:
+            for pv in installed_provs:
+                c.verb.used_providers.append(pv)
+        if c.workout is not None:
+            for pv in installed_provs:
+                c.workout.used_providers.append(pv)
+        if c.current_reaction_effects is not None:
+            for pv in installed_provs:
+                c.current_reaction_effects.used_providers.append(pv)
+        if getattr(c, "property_test_stack", ()):
+            pt_ab = frozenset(c._active_abilities())
+            for pt in c.property_test_stack:
+                for pv in installed_provs:
+                    pt.mocked_providers.append((pv, pt_ab, s.line))
     try:
         body = c.block(s.line.children)
     finally:
         c.handled_abilities = saved_abilities
+        c.handled_providers = saved_providers
     pfn = prov_expr.fn
 
     def step(env):

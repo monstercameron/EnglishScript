@@ -13,6 +13,8 @@ from .compiler import (
     Compiler,
     Program,
     _Answer,
+    _SkipRound,
+    _StopLoop,
     _StopVerb,
     base,
     is_list,
@@ -157,6 +159,9 @@ def _is_currency(compiler, type_: str) -> bool:
 
 
 def _choice_initial_low(cs) -> str | None:
+    lc = getattr(cs, "lifecycle", None)
+    if lc is not None and getattr(lc, "initial", None) is not None:
+        return str(lc.initial).casefold()
     for attr in ("begins_as", "initial", "initial_state"):
         val = getattr(cs, attr, None)
         if val is not None:
@@ -444,12 +449,46 @@ def _generate_refinement(
         elif ref.base_type in ("number", "percent", "time") or _is_currency(compiler, ref.base_type):
             cand = _generate_numeric_in_bounds(compiler, ref.base_type, ref.whole, ref.bounds, rng, bi)
         elif ref.base_type == "text":
-            if bi == 0:
-                cand = "a"
-            elif bi == 1:
-                cand = "hello"
+            l_vals = getattr(ref, "length_values", None)
+            l_bounds = getattr(ref, "length_bounds", None)
+            if l_vals:
+                valid_lens = sorted({int(v) for v in l_vals if v >= 0 and Fraction(v).denominator == 1})
+                if not valid_lens:
+                    continue
+                if bi is not None and bi < len(valid_lens):
+                    length = valid_lens[bi]
+                else:
+                    length = rng.choice(valid_lens)
+            elif l_bounds is not None:
+                l_lo, l_lo_inc, l_hi, l_hi_inc = l_bounds
+                min_len = max(0, math.ceil(l_lo) if l_lo_inc else math.floor(l_lo) + 1) if l_lo is not None else 0
+                max_len = (math.floor(l_hi) if l_hi_inc else math.ceil(l_hi) - 1) if l_hi is not None else None
+                if max_len is not None and max_len < min_len:
+                    continue
+                cap = min(max_len, min_len + 32) if max_len is not None else min_len + 16
+                probes = [min_len]
+                if max_len is not None and max_len <= min_len + 256 and max_len not in probes:
+                    probes.append(max_len)
+                if min_len + 1 <= cap and (min_len + 1) not in probes:
+                    probes.append(min_len + 1)
+                if bi is not None and bi < len(probes):
+                    length = probes[bi]
+                else:
+                    length = rng.randint(min_len, max(min_len, cap))
             else:
-                length = rng.randint(1, 12)
+                if bi == 0:
+                    length = 0
+                elif bi == 1:
+                    length = 1
+                elif bi == 2:
+                    length = 5
+                else:
+                    length = rng.randint(0, 12)
+            if length == 0:
+                cand = ""
+            elif bi == 0 or bi == 1:
+                cand = "a" * length
+            else:
                 cand = "".join(rng.choice(_SAFE_TEXT_CHARS) for _ in range(length))
         else:
             cand = _generate_value_impl(
@@ -473,6 +512,35 @@ def _generate_refinement(
     )
 
 
+def _choice_payload_references(compiler, ftype: str, target: str, seen=None) -> bool:
+    plain = base(ftype)
+    if plain == target:
+        return True
+    if seen is None:
+        seen = set()
+    if plain in seen:
+        return False
+    seen = seen | {plain}
+    if is_list(plain):
+        return _choice_payload_references(compiler, item_type(plain), target, seen)
+    if is_set(plain):
+        return _choice_payload_references(compiler, set_item_type(plain), target, seen)
+    if is_map(plain):
+        kt, vt = map_types(plain)
+        return _choice_payload_references(compiler, kt, target, seen) or _choice_payload_references(compiler, vt, target, seen)
+    if plain in getattr(compiler, "kinds", {}):
+        return any(_choice_payload_references(compiler, ft, target, seen) for ft in compiler.kinds[plain].fields.values())
+    if plain in getattr(compiler, "choice_sets", {}):
+        cs = compiler.choice_sets[plain]
+        if cs.payloads:
+            return any(
+                _choice_payload_references(compiler, ft, target, seen)
+                for spec in cs.payloads.values()
+                for ft in (spec or {}).values()
+            )
+    return False
+
+
 def _generate_choice(
     compiler,
     cs,
@@ -492,7 +560,24 @@ def _generate_choice(
         else:
             order = [init_idx] + [i for i in order if i != init_idx]
 
-    if boundary_index is not None:
+    if depth >= 5 and cs.payloads:
+        non_cyclic = [
+            i for i in order
+            if not any(
+                not is_opt(ft) and _choice_payload_references(compiler, ft, cs.name)
+                for ft in (cs.payloads.get(cs.choices[i]) or {}).values()
+            )
+        ]
+        if non_cyclic:
+            order = non_cyclic
+        else:
+            raise EnglishError(
+                f'Could not generate a valid "{cs.word}" because its variants cycle without a stopping point.',
+                stage="run",
+                recoverable=True,
+            )
+
+    if boundary_index is not None and depth == 0:
         idx = order[boundary_index % len(order)]
     else:
         idx = rng.choice(order)
@@ -508,7 +593,7 @@ def _generate_choice(
                 ftype,
                 rng,
                 world,
-                boundary_index=boundary_index,
+                boundary_index=None,
                 max_retries=max_retries,
                 depth=depth + 1,
                 respect_initial=False,
@@ -527,26 +612,41 @@ def _generate_record(
     max_retries: int,
     depth: int,
 ):
+    if depth >= 5:
+        raise EnglishError(
+            f'Could not generate a valid "{kind_obj.word}" because its properties cycle without a stopping point.',
+            stage="run",
+            recoverable=True,
+        )
     check_world = _eval_world_for_checks(compiler, world)
     rules = _rules_for_kind(compiler, check_world, kind_obj.name)
-    for attempt in range(max_retries):
-        bi = boundary_index if attempt == 0 else None
-        pairs = []
-        for fname, ftype in kind_obj.fields.items():
-            if bi == 0 and fname in kind_obj.starts:
-                fval = kind_obj.starts[fname]
-            else:
-                fval = _generate_value_impl(
-                    compiler,
-                    ftype,
-                    rng,
-                    world,
-                    boundary_index=bi,
-                    max_retries=max_retries,
-                    depth=depth + 1,
-                    respect_initial=True,
-                )
-            pairs.append((fname, fval))
+    local_retries = max_retries if depth == 0 else min(max_retries, 6)
+    for attempt in range(local_retries):
+        restore_attempt = world._snapshot(None)[0] if world is not None else None
+        bi = boundary_index if attempt == 0 and depth == 0 else None
+        try:
+            pairs = []
+            for fname, ftype in kind_obj.fields.items():
+                if bi == 0 and fname in kind_obj.starts:
+                    fval = kind_obj.starts[fname]
+                else:
+                    fval = _generate_value_impl(
+                        compiler,
+                        ftype,
+                        rng,
+                        world,
+                        boundary_index=bi,
+                        max_retries=max_retries,
+                        depth=depth + 1,
+                        respect_initial=True,
+                    )
+                pairs.append((fname, fval))
+        except EnglishError as gen_err:
+            if restore_attempt is not None:
+                restore_attempt()
+            if "cycle without a stopping point" in gen_err.message:
+                raise
+            continue
         rec = RecordValue(kind_obj.name, tuple(pairs))
         if not rules:
             return rec
@@ -562,11 +662,57 @@ def _generate_record(
                 break
         if ok:
             return rec
+        if restore_attempt is not None:
+            restore_attempt()
     raise EnglishError(
         f'Could not generate a valid "{kind_obj.word}" satisfying its rules after {max_retries} attempts.',
         stage="run",
         recoverable=True,
     )
+
+
+def _unique_rules_for_kind(compiler, kind_name: str) -> list:
+    ancs = set(_kind_ancestors(compiler, kind_name))
+    return [ur for ur in getattr(compiler, "unique_rules", ()) if getattr(ur, "kind", None) in ancs]
+
+
+def _satisfies_unique_rules(compiler, check_world, kind_name: str, thing: Thing, exclude_serial: int | None = None) -> bool:
+    for ur in _unique_rules_for_kind(compiler, kind_name):
+        fname = ur.prop
+        val = thing.fields.get(fname)
+        if val is None:
+            continue
+        for existing in check_world.things.get(ur.kind, ()):
+            if existing.removed:
+                continue
+            if exclude_serial is not None and existing.serial == exclude_serial:
+                continue
+            if existing.fields.get(fname) == val:
+                return False
+    return True
+
+
+def _iter_things(val):
+    if isinstance(val, Thing):
+        yield val
+        for fv in val.fields.values():
+            yield from _iter_things(fv)
+    elif isinstance(val, RecordValue):
+        for _, fv in val.fields:
+            yield from _iter_things(fv)
+    elif isinstance(val, TaggedValue):
+        for _, fv in val.fields:
+            yield from _iter_things(fv)
+    elif isinstance(val, ESSet):
+        for item in val.items:
+            yield from _iter_things(item)
+    elif isinstance(val, ESMap):
+        for k, v in val.pairs:
+            yield from _iter_things(k)
+            yield from _iter_things(v)
+    elif isinstance(val, tuple):
+        for item in val:
+            yield from _iter_things(item)
 
 
 def _generate_kind_thing(
@@ -586,46 +732,50 @@ def _generate_kind_thing(
         if getattr(adj, "stored", False)
     ]
 
-    for attempt in range(max_retries):
+    local_retries = max_retries if depth == 0 else min(max_retries, 6)
+    for attempt in range(local_retries):
+        restore_attempt = world._snapshot(None)[0] if world is not None else None
         bi = boundary_index if attempt == 0 else (attempt if attempt < 4 else None)
-        fields = {}
-        for fname, ftype in kind_obj.fields.items():
-            plain_ft = base(ftype)
-            is_lifecycle_field = (
-                plain_ft in getattr(compiler, "choice_sets", {})
-                and _choice_initial_low(compiler.choice_sets[plain_ft]) is not None
-            )
-            if fname in kind_obj.starts and not is_lifecycle_field and (bi == 0 or attempt == 0 or rng.next_below(4) == 0):
-                fields[fname] = kind_obj.starts[fname]
-            elif depth >= 5 and plain_ft in getattr(compiler, "kinds", {}):
-                if is_opt(ftype):
-                    fields[fname] = None
-                else:
-                    existing = check_world.things.get(plain_ft, ())
-                    if existing:
-                        fields[fname] = existing[0]
-                    else:
-                        fields[fname] = _generate_value_impl(
-                            compiler,
-                            ftype,
-                            rng,
-                            world,
-                            boundary_index=0,
-                            max_retries=max_retries,
-                            depth=depth + 1,
-                            respect_initial=True,
-                        )
-            else:
-                fields[fname] = _generate_value_impl(
-                    compiler,
-                    ftype,
-                    rng,
-                    world,
-                    boundary_index=bi,
-                    max_retries=max_retries,
-                    depth=depth + 1,
-                    respect_initial=True,
+        try:
+            fields = {}
+            for fname, ftype in kind_obj.fields.items():
+                plain_ft = base(ftype)
+                is_lifecycle_field = (
+                    plain_ft in getattr(compiler, "choice_sets", {})
+                    and _choice_initial_low(compiler.choice_sets[plain_ft]) is not None
                 )
+                if fname in kind_obj.starts and not is_lifecycle_field and (bi == 0 or rng.next_below(6) == 0):
+                    fields[fname] = kind_obj.starts[fname]
+                elif depth >= 5 and plain_ft in getattr(compiler, "kinds", {}):
+                    if is_opt(ftype):
+                        fields[fname] = None
+                    else:
+                        existing = check_world.things.get(plain_ft, ())
+                        if existing and not _unique_rules_for_kind(compiler, plain_ft):
+                            fields[fname] = existing[0]
+                        else:
+                            raise EnglishError(
+                                f'Could not generate a valid "{kind_obj.word}" because its properties cycle without a stopping point.',
+                                stage="run",
+                                recoverable=True,
+                            )
+                else:
+                    fields[fname] = _generate_value_impl(
+                        compiler,
+                        ftype,
+                        rng,
+                        world,
+                        boundary_index=bi,
+                        max_retries=max_retries,
+                        depth=depth + 1,
+                        respect_initial=True,
+                    )
+        except EnglishError as gen_err:
+            if restore_attempt is not None:
+                restore_attempt()
+            if "cycle without a stopping point" in gen_err.message:
+                raise
+            continue
 
         marks = set()
         for adj in stored_adjs:
@@ -637,16 +787,17 @@ def _generate_kind_thing(
         serial = check_world.serials + 1
         thing = Thing(kind_obj.name, name, fields, marks, serial)
 
-        ok = True
-        with using_currencies(getattr(check_world, "currencies", _currencies_for(compiler))):
-            for rule in rules:
-                try:
-                    if not rule.fn(check_world, thing):
+        ok = _satisfies_unique_rules(compiler, check_world, kind_obj.name, thing)
+        if ok:
+            with using_currencies(getattr(check_world, "currencies", _currencies_for(compiler))):
+                for rule in rules:
+                    try:
+                        if not rule.fn(check_world, thing):
+                            ok = False
+                            break
+                    except Exception:
                         ok = False
                         break
-                except Exception:
-                    ok = False
-                    break
         if ok:
             if world is not None:
                 world.made[kind_obj.name] = count
@@ -655,7 +806,11 @@ def _generate_kind_thing(
                     world.things.setdefault(anc, []).append(thing)
                 if world.indexes:
                     world.added(thing)
+                if world.unique_rules:
+                    world.register_thing_unique(thing)
             return thing
+        if restore_attempt is not None:
+            restore_attempt()
 
     raise EnglishError(
         f'Could not generate a valid "{kind_obj.word}" satisfying its rules after {max_retries} attempts.',
@@ -937,8 +1092,12 @@ def _shrink_fraction(value: Fraction, target: Fraction, whole: bool, scale: int 
             if scale > 1:
                 units = int(raw_mid * scale)
                 nxt = Fraction(units, scale)
+            elif val.denominator == 1 and abs(diff) <= 1:
+                break
             else:
-                nxt = raw_mid
+                nxt = Fraction(int(raw_mid)) if abs(raw_mid - target) >= 1 else raw_mid
+                if nxt.denominator > max(val.denominator, 100):
+                    break
         if nxt == cur:
             break
         candidates.append(nxt)
@@ -950,8 +1109,11 @@ def _shrink_fraction(value: Fraction, target: Fraction, whole: bool, scale: int 
             delta = Fraction(int(delta))
         elif scale > 1:
             delta = Fraction(int(delta * scale), scale)
-        if delta != 0:
-            candidates.append(val - delta)
+        elif val.denominator == 1:
+            delta = Fraction(int(delta))
+        cand_d = val - delta
+        if delta != 0 and (whole or scale > 1 or cand_d.denominator <= max(val.denominator, 100)):
+            candidates.append(cand_d)
     if abs(diff_full) > 1:
         candidates.append(val - 1 if val > target else val + 1)
     if whole:
@@ -1018,7 +1180,9 @@ def shrink_value(compiler, type_: str, value):
     if type_ in refinements:
         ref = refinements[type_]
         check = ref.check
-        if ref.finite_values:
+        if ref.finite_values and not (
+            ref.base_type in ("number", "percent", "time") or _is_currency(compiler, ref.base_type)
+        ):
             for cand in ref.finite_values:
                 if cand == value:
                     break
@@ -1042,10 +1206,18 @@ def shrink_value(compiler, type_: str, value):
                     hi is None or (Fraction(0) <= hi if hi_inc else Fraction(0) < hi)
                 )
                 if not zero_ok:
+                    cand_lo = None
+                    cand_hi = None
                     if lo is not None:
-                        target = Fraction(math.ceil(lo) if lo_inc else math.floor(lo) + 1) if ref.whole else Fraction(lo)
-                    elif hi is not None:
-                        target = Fraction(math.floor(hi) if hi_inc else math.ceil(hi) - 1) if ref.whole else Fraction(hi)
+                        cand_lo = Fraction(math.ceil(lo) if lo_inc else math.floor(lo) + 1) if ref.whole else Fraction(lo)
+                    if hi is not None:
+                        cand_hi = Fraction(math.floor(hi) if hi_inc else math.ceil(hi) - 1) if ref.whole else Fraction(hi)
+                    if cand_lo is not None and cand_hi is not None:
+                        target = cand_hi if abs(cand_hi) < abs(cand_lo) else cand_lo
+                    elif cand_hi is not None:
+                        target = cand_hi
+                    elif cand_lo is not None:
+                        target = cand_lo
             scale = 1
             if _is_currency(compiler, ref.base_type):
                 scale = 10 ** _currency_decimals(compiler, ref.base_type)
@@ -1124,10 +1296,13 @@ def shrink_value(compiler, type_: str, value):
             display = _choice_display(cs, idx)
             if cs.payloads:
                 payload_spec = cs.payloads.get(cs.choices[idx]) or {}
-                pairs = tuple(
-                    (fname, generate_value_for_type(compiler, ftype, rng, boundary_index=0))
-                    for fname, ftype in payload_spec.items()
-                )
+                try:
+                    pairs = tuple(
+                        (fname, generate_value_for_type(compiler, ftype, rng, boundary_index=0))
+                        for fname, ftype in payload_spec.items()
+                    )
+                except EnglishError:
+                    continue
                 yield TaggedValue(display, pairs)
             else:
                 yield display
@@ -1159,8 +1334,11 @@ def shrink_value(compiler, type_: str, value):
                         yield cand
                     else:
                         probe = Thing(kind_obj.name, kind_obj.word, dict(cand.fields), set(), 0)
-                        if all(rule.fn(check_world, probe) for rule in rules):
-                            yield cand
+                        try:
+                            if all(rule.fn(check_world, probe) for rule in rules):
+                                yield cand
+                        except Exception:
+                            pass
             return
         if isinstance(value, Thing):
             for fname, ftype in kind_obj.fields.items():
@@ -1189,8 +1367,11 @@ def shrink_value(compiler, type_: str, value):
                 new_marks = set(value.marks) - {mark}
                 cand = Thing(value.kind, value.name, dict(value.fields), new_marks, value.serial)
                 with using_currencies(getattr(check_world, "currencies", _currencies_for(compiler))):
-                    if all(rule.fn(check_world, cand) for rule in rules):
-                        yield cand
+                    try:
+                        if all(rule.fn(check_world, cand) for rule in rules):
+                            yield cand
+                    except Exception:
+                        pass
             return
 
     if type_ in ("yes or no", "truth"):
@@ -1264,7 +1445,7 @@ def _format_case_value(compiler, type_: str, val) -> str:
         parts = []
         for fname, fval in val.fields.items():
             ftype = k_obj.fields.get(fname, "") if k_obj is not None else ""
-            parts.append(f"{fname}={fmt(fval, ftype)}")
+            parts.append(f"{fname}={_format_case_value(compiler, ftype, fval)}")
         return f"{kind_word}({', '.join(parts)})"
     if isinstance(val, RecordValue):
         k_obj = getattr(compiler, "kinds", {}).get(val.kind)
@@ -1272,13 +1453,32 @@ def _format_case_value(compiler, type_: str, val) -> str:
         parts = []
         for fname, fval in val.fields:
             ftype = k_obj.fields.get(fname, "") if k_obj is not None else ""
-            parts.append(f"{fname}={fmt(fval, ftype)}")
+            parts.append(f"{fname}={_format_case_value(compiler, ftype, fval)}")
         return f"{kind_word}({', '.join(parts)})"
+    if isinstance(val, TaggedValue):
+        cs = getattr(compiler, "choice_sets", {}).get(base(type_))
+        payload_spec = (cs.payloads.get(val.tag.casefold()) or {}) if cs is not None and cs.payloads else {}
+        if not val.fields:
+            return val.tag
+        parts = []
+        for fname, fval in val.fields:
+            ftype = payload_spec.get(fname, "")
+            parts.append(f"{fname}={_format_case_value(compiler, ftype, fval)}")
+        return f"{val.tag}({', '.join(parts)})"
+    if isinstance(val, ESSet):
+        elem_t = set_item_type(type_) if is_set(type_) else ""
+        return "{" + ", ".join(_format_case_value(compiler, elem_t, x) for x in val.items) + "}"
+    if isinstance(val, ESMap):
+        kt, vt = map_types(type_) if is_map(type_) else ("", "")
+        return "{" + ", ".join(
+            f"{_format_case_value(compiler, kt, k)}: {_format_case_value(compiler, vt, v)}"
+            for k, v in val.pairs
+        ) + "}"
     if isinstance(val, tuple):
         elem_t = item_type(type_) if is_list(type_) else ""
         return "[" + ", ".join(_format_case_value(compiler, elem_t, x) for x in val) + "]"
     ref = getattr(compiler, "refinements", {}).get(base(type_))
-    display_type = ref.base_type if ref is not None else type_
+    display_type = ref.base_type if ref is not None else base(type_)
     if display_type == "text" and isinstance(val, str):
         return json.dumps(val, ensure_ascii=False)
     return fmt(val, display_type)
@@ -1293,7 +1493,20 @@ def _clone_case_value_into_world(compiler, world: World, val):
             world.things.setdefault(anc, []).append(clone)
         if world.indexes:
             world.added(clone)
+        if world.unique_rules:
+            world.register_thing_unique(clone)
         return clone
+    if isinstance(val, RecordValue):
+        return RecordValue(val.kind, tuple((k, _clone_case_value_into_world(compiler, world, v)) for k, v in val.fields))
+    if isinstance(val, TaggedValue):
+        return TaggedValue(val.tag, tuple((k, _clone_case_value_into_world(compiler, world, v)) for k, v in val.fields))
+    if isinstance(val, ESSet):
+        return ESSet([_clone_case_value_into_world(compiler, world, x) for x in val.items])
+    if isinstance(val, ESMap):
+        return ESMap([
+            (_clone_case_value_into_world(compiler, world, k), _clone_case_value_into_world(compiler, world, v))
+            for k, v in val.pairs
+        ])
     if isinstance(val, tuple):
         return tuple(_clone_case_value_into_world(compiler, world, x) for x in val)
     return val
@@ -1301,7 +1514,17 @@ def _clone_case_value_into_world(compiler, world: World, val):
 
 def _snapshot_case_value(val):
     if isinstance(val, Thing):
-        return Thing(val.kind, val.name, dict(val.fields), set(val.marks), val.serial)
+        return Thing(val.kind, val.name, {k: _snapshot_case_value(v) for k, v in val.fields.items()}, set(val.marks), val.serial)
+    if isinstance(val, RecordValue):
+        return RecordValue(val.kind, tuple((k, _snapshot_case_value(v)) for k, v in val.fields))
+    if isinstance(val, TaggedValue):
+        return TaggedValue(val.tag, tuple((k, _snapshot_case_value(v)) for k, v in val.fields))
+    if isinstance(val, ESSet):
+        return ESSet([_snapshot_case_value(x) for x in val.items])
+    if isinstance(val, ESMap):
+        return ESMap([(_snapshot_case_value(k), _snapshot_case_value(v)) for k, v in val.pairs])
+    if isinstance(val, tuple):
+        return tuple(_snapshot_case_value(x) for x in val)
     return val
 
 
@@ -1350,14 +1573,34 @@ def run_property_test(program, spec, *, seed: int = 0) -> PropertyTestResult:
         world = _build_testing_world(program, compiler, seed)
     if parent_env is None:
         parent_env = world.globals
+    prev_testing = world.testing
+    prev_examples = world.examples
     if world.testing is None:
         world.testing = []
 
     currencies = getattr(world, "currencies", _currencies_for(compiler))
 
+    def _case_satisfies_unique(case_values: dict[str, object]) -> bool:
+        seen_unique = {}
+        for name, _, _ in params:
+            for thing in _iter_things(case_values[name]):
+                if not _satisfies_unique_rules(compiler, world, thing.kind, thing):
+                    return False
+                for ur in _unique_rules_for_kind(compiler, thing.kind):
+                    fval = thing.fields.get(ur.prop)
+                    if fval is None:
+                        continue
+                    key = (ur.kind, ur.prop)
+                    bucket = seen_unique.setdefault(key, set())
+                    if fval in bucket:
+                        return False
+                    bucket.add(fval)
+        return True
+
     def _run_case(case_values: dict[str, object], register_things: bool) -> tuple[bool, str | None]:
         restore, _ = world._snapshot(parent_env)
         testing_mark = len(world.testing)
+        examples_mark = world.examples
         try:
             with no_digit_limit(), using_currencies(currencies):
                 frame = Env(parent_env)
@@ -1372,7 +1615,7 @@ def run_property_test(program, spec, *, seed: int = 0) -> PropertyTestResult:
                     for step in steps:
                         world.changed = False
                         step(frame)
-                        if world.settlers or world.keepers:
+                        if world.settlers or world.keepers or world.pending_swaps:
                             world.settle(getattr(step, "line", None))
                 elif predicate is not None:
                     result = predicate(frame)
@@ -1385,7 +1628,9 @@ def run_property_test(program, spec, *, seed: int = 0) -> PropertyTestResult:
                         return False, detail
                 return True, None
         except _EndProgram:
-            return True, None
+            return False, "The program ended before checking all examples."
+        except (_StopVerb, _Answer, _StopLoop, _SkipRound):
+            return False, "Stopped before checking all examples."
         except EnglishError as error:
             detail = error.message
             if error.hint:
@@ -1393,91 +1638,98 @@ def run_property_test(program, spec, *, seed: int = 0) -> PropertyTestResult:
             return False, detail
         finally:
             del world.testing[testing_mark:]
+            world.examples = examples_mark
             restore()
 
     rng = SplitMix64Rng(seed)
-    for case_idx in range(count):
-        restore_gen, _ = world._snapshot(parent_env)
-        try:
-            generated = {}
-            bi = case_idx if case_idx < 8 else None
-            with no_digit_limit(), using_currencies(currencies):
-                for name, _, ftype in params:
-                    generated[name] = generate_value_for_type(
-                        compiler,
-                        ftype,
-                        rng,
-                        world,
-                        boundary_index=bi,
-                        max_retries=DEFAULT_MAX_RETRIES,
-                    )
-            snapshot_case = {name: _snapshot_case_value(val) for name, val in generated.items()}
-        except EnglishError as error:
+    try:
+        for case_idx in range(count):
+            restore_gen, _ = world._snapshot(parent_env)
+            try:
+                generated = {}
+                bi = case_idx if case_idx < 8 else None
+                with no_digit_limit(), using_currencies(currencies):
+                    for name, _, ftype in params:
+                        generated[name] = generate_value_for_type(
+                            compiler,
+                            ftype,
+                            rng,
+                            world,
+                            boundary_index=bi,
+                            max_retries=DEFAULT_MAX_RETRIES,
+                        )
+                snapshot_case = {name: _snapshot_case_value(val) for name, val in generated.items()}
+            except EnglishError as error:
+                restore_gen()
+                return PropertyTestResult(
+                    line=line_num,
+                    count=case_idx + 1,
+                    seed=seed,
+                    passed=False,
+                    shrunk_case=None,
+                    message=error.message,
+                )
             restore_gen()
-            return PropertyTestResult(
-                line=line_num,
-                count=case_idx + 1,
-                seed=seed,
-                passed=False,
-                shrunk_case=None,
-                message=error.message,
-            )
-        restore_gen()
 
-        held, reason = _run_case(snapshot_case, register_things=True)
-        if not held:
-            best_case = dict(snapshot_case)
-            best_reason = reason or "The checked condition did not hold."
-            shrink_steps = 0
-            improved = True
-            while improved and shrink_steps < MAX_SHRINK_STEPS:
-                improved = False
-                for name, _, ftype in params:
-                    if shrink_steps >= MAX_SHRINK_STEPS:
-                        break
-                    for candidate in shrink_value(compiler, ftype, best_case[name]):
+            held, reason = _run_case(snapshot_case, register_things=True)
+            if not held:
+                best_case = dict(snapshot_case)
+                best_reason = reason or "The checked condition did not hold."
+                shrink_steps = 0
+                improved = True
+                while improved and shrink_steps < MAX_SHRINK_STEPS:
+                    improved = False
+                    for name, _, ftype in params:
                         if shrink_steps >= MAX_SHRINK_STEPS:
                             break
-                        shrink_steps += 1
-                        trial = dict(best_case)
-                        trial[name] = candidate
-                        trial_held, trial_reason = _run_case(trial, register_things=True)
-                        if not trial_held:
-                            best_case = trial
-                            best_reason = trial_reason or best_reason
-                            improved = True
+                        for candidate in shrink_value(compiler, ftype, best_case[name]):
+                            if shrink_steps >= MAX_SHRINK_STEPS:
+                                break
+                            trial = dict(best_case)
+                            trial[name] = candidate
+                            if not _case_satisfies_unique(trial):
+                                continue
+                            shrink_steps += 1
+                            trial_held, trial_reason = _run_case(trial, register_things=True)
+                            if not trial_held:
+                                best_case = trial
+                                best_reason = trial_reason or best_reason
+                                improved = True
+                                break
+                        if improved:
                             break
-                    if improved:
-                        break
 
-            with using_currencies(currencies):
-                assigned = ", ".join(
-                    f"{name} = {_format_case_value(compiler, ftype, best_case[name])}"
-                    for name, _, ftype in params
+                with using_currencies(currencies):
+                    assigned = ", ".join(
+                        f"{name} = {_format_case_value(compiler, ftype, best_case[name])}"
+                        for name, _, ftype in params
+                    )
+                message = (
+                    f"line {line_num}: DOES NOT HOLD (after {case_idx + 1} generated cases, "
+                    f"seed {seed}; shrunk to minimal case):\n"
+                    f"    {assigned}\n"
+                    f"    {best_reason}"
                 )
-            message = (
-                f"line {line_num}: DOES NOT HOLD (after {case_idx + 1} generated cases, "
-                f"seed {seed}; shrunk to minimal case):\n"
-                f"    {assigned}\n"
-                f"    {best_reason}"
-            )
-            return PropertyTestResult(
-                line=line_num,
-                count=case_idx + 1,
-                seed=seed,
-                passed=False,
-                shrunk_case=best_case,
-                message=message,
-            )
+                return PropertyTestResult(
+                    line=line_num,
+                    count=case_idx + 1,
+                    seed=seed,
+                    passed=False,
+                    shrunk_case=best_case,
+                    message=message,
+                )
 
-    return PropertyTestResult(
-        line=line_num,
-        count=count,
-        seed=seed,
-        passed=True,
-        shrunk_case=None,
-        message=f"line {line_num}: held across {count} generated cases (seed {seed} — not a universal proof).",
-    )
+        return PropertyTestResult(
+            line=line_num,
+            count=count,
+            seed=seed,
+            passed=True,
+            shrunk_case=None,
+            message=f"line {line_num}: held across {count} generated cases (seed {seed} — not a universal proof).",
+        )
+    finally:
+        world.testing = prev_testing
+        world.examples = prev_examples
 
 
 def _compute_concept_hash(definition: str, examples: list[str], counterexamples: list[str], borderline: list[str]) -> str:

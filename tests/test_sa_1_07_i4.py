@@ -32,8 +32,9 @@ class ScriptedToolModel:
 
 class TestSA107I4ToolCalling(unittest.TestCase):
     def test_version_1_7_0_and_header(self):
-        self.assertEqual(englishscript.__version__, "1.7.0")
-        self.assertEqual(englishscript.SYNTAX_VERSION, "1.7.0")
+        ver = tuple(int(x) for x in englishscript.__version__.split("."))
+        self.assertGreaterEqual(ver, (1, 7, 0))
+        self.assertEqual(englishscript.SYNTAX_VERSION, englishscript.__version__)
         out, _ = run_src('EnglishScript 1.7.\nSay "ok".\n')
         self.assertEqual(out, ["ok"])
 

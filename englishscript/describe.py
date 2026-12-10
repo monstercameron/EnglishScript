@@ -546,8 +546,9 @@ def build_certificate(source, *, folder=None, name=None, eval_summary=None) -> G
     _scan_lines_for_empirical(parsed_lines, display_file, empirical, seen_emp)
 
     for ptest in getattr(compiler, "property_tests", ()):
-        f_name = _line_file(getattr(ptest, "line", None), display_file)
-        l_num = _line_number(getattr(ptest, "line", None)) or (ptest.get("line") if isinstance(ptest, dict) else None)
+        raw_line = ptest.get("line") if isinstance(ptest, dict) else getattr(ptest, "line", None)
+        f_name = _line_file(raw_line, display_file)
+        l_num = _line_number(raw_line)
         count = ptest.get("count") if isinstance(ptest, dict) else getattr(ptest, "count", None)
         empirical.append({
             "category": "property_test",

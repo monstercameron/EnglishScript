@@ -2,6 +2,12 @@
 
 All notable changes to EnglishScript are documented in this file.
 
+## 1.8.0 — `S13`: QuickCheck-Style Property-Based Testing (`SplitMix64` + Shrinking)
+- Added `For <count> generated cases with a | an <var> (<type>) ...:` blocks (`1 <= count <= 100,000`) with automatic generators derived from built-in types, constrained value types (bounds, whole numbers, patterns, finite sets), choice sets, `P6` initial lifecycle states, records, and entity kinds (respecting `Always`/`Never` and uniqueness rules).
+- Added deterministic `SplitMix64` seeding (`--test --seed <value>`, defaulting to `0` in `--test`) and greedy shrinking up to 256 steps inside `World._snapshot()` rollbacks, reporting shrunk counterexamples cleanly in `--test` and listing every property test under Empirical Properties in `GuaranteeCertificate`.
+- Refused non-positive/non-whole case counts, blocks without a `For example` check, ungeneratable types (verbs, contracts, bare `thing`), and external effects (`Ask the web`, file writes, `Ask` from person, waits, `End the program.`, and unmocked `Ask the model`/`Judge`, including transitively through verbs and reactions).
+- **Note — Open Issues Remaining (1-hour timebox cap reached during Round 4 Final Verification):** Rounds 1–3 findings were all fixed and covered by 12 passing tests in `tests/test_sa_1_08_s13.py`, while Round 4 verification hit the 1-hour cap with deep recursive choice/record shrink depth blowup noted in `docs/RESEARCH.md` §49 for follow-up hardening.
+
 ## 1.7.0 — `I4`: Typed System 0 Tool-Calling for Models
 - Added `Ask the model ... [where <cond>], allowing up to <K> calls [allowing changes under <actor>] to:` with typed System 0 tool blocks (`Work out the <name> ...` and `<Verb> ...`).
 - Enforced compile-time tool call bounds (`1..32`), read-only/effect-free defaults (blocking `web`, `files`, `model`, `judge`, private returns, and unpermitted mutations), sticky `model_tainted` enforcement under `E9` authority, runtime argument + `works only when` validation, structured tool-call dispatch preserving the JSON-serializable 4-arg listener contract and `Transcript` replay, and conservative `prover.py` havoc for mutating tools.

@@ -145,8 +145,12 @@ def main(argv=None):
         if args.check:
             print("Every sentence reads one way. Nothing was run.")
             return 0
+        seed_val = None
+        if args.seed is not None:
+            raw_s = args.seed.strip()
+            seed_val = int(raw_s) if (raw_s.isdigit() or (raw_s.startswith("-") and raw_s[1:].isdigit())) else args.seed
         if args.test:
-            return test_program(program, args.file)
+            return test_program(program, args.file, seed=seed_val)
         model = judge = judges = None
         if args.model:
             # Only now: the compiler itself depends on no model, nor on this module.
@@ -193,10 +197,6 @@ def main(argv=None):
                 )
                 web_handler = web_lib.make_handler(policy)
         replaying = bool(args.model) and "replay:" in args.model
-        seed_val = None
-        if args.seed is not None:
-            raw_s = args.seed.strip()
-            seed_val = int(raw_s) if (raw_s.isdigit() or (raw_s.startswith("-") and raw_s[1:].isdigit())) else args.seed
         world = program.run(
             trace=trace, model=model, judge=judge, judges=judges,
             simulated=replaying, web=web_handler,
@@ -216,10 +216,10 @@ def main(argv=None):
         return 130
 
 
-def test_program(program, filename):
+def test_program(program, filename, seed=None):
     """--test: report every example; 1 if one did not hold or the program stopped."""
     try:
-        results = program.test()
+        results = program.test(seed=seed)
     except EnglishError as error:
         print(error.render(filename), file=sys.stderr)
         return 1
@@ -230,9 +230,13 @@ def test_program(program, filename):
             print(f"{where}: holds: {example.sentence}")
         else:
             failed += 1
-            print(f"{where}: DOES NOT HOLD: {example.sentence}")
-            if example.fact:
-                print(f"    {example.fact}")
+            if example.fact and example.fact.startswith(f"line {example.line}: DOES NOT HOLD"):
+                prefix = f"{example.file}, " if example.file else ""
+                print(f"{prefix}{example.fact}")
+            else:
+                print(f"{where}: DOES NOT HOLD: {example.sentence}")
+                if example.fact:
+                    print(f"    {example.fact}")
     count = len(results)
     noun = "example" if count == 1 else "examples"
     print(f"\n{count} {noun}: {count - failed} held, {failed} did not.")
