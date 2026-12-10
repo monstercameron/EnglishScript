@@ -33,6 +33,7 @@ def main(argv=None):
     parser.add_argument("--test", action="store_true",
                         help="check every 'For example', saying nothing else, asking nothing and writing no file")
     parser.add_argument("--trace", action="store_true", help="say each sentence as it is carried out")
+    parser.add_argument("--seed", metavar="VALUE", help="seed for the random library (whole number or text)")
     parser.add_argument("--model", metavar="SPEC",
                         help="who answers 'Ask the model' and 'Judge' (see englishscript/models.py); "
                              "without it, nothing is listening. --test never connects one")
@@ -42,6 +43,20 @@ def main(argv=None):
                         help="send the bearer key from ENVVAR with requests to HOST")
     parser.add_argument("--build-app", metavar="HTML",
                         help="compile, prove and package the program into a single HTML file backed by Pyodide WASM")
+    parser.add_argument("--build-static", metavar="DIR",
+                        help="compile, prove and render a zero-JavaScript static site into DIR")
+    parser.add_argument("--build-web", metavar="DIR",
+                        help="compile, prove and emit a standalone HTML/CSS/JS web app into DIR")
+    parser.add_argument("--ai-proxy", metavar="URL",
+                        help="with --build-web: server endpoint URL for browser AI calls")
+    parser.add_argument("--certificate", action="store_true",
+                        help="emit a tiered Guarantee Certificate (Tier 1/2/3) for the program")
+    parser.add_argument("--format", default="markdown", metavar="FMT",
+                        help="output format (markdown, json, openapi, mcp-tools)")
+    parser.add_argument("--strict-guarantees", action="store_true",
+                        help="with --prove or --certificate: exit non-zero if any guarantee relies on an assumption or declassification")
+    parser.add_argument("--allow-assumptions", nargs="?", const="*", default=None, metavar="FILE",
+                        help="with --strict-guarantees: allow all assumptions, or only those listed in FILE")
     parser.add_argument("--pyodide", default=DEFAULT_PYODIDE_URL, metavar="URL_OR_PATH",
                         help="with --build-app: Pyodide WASM base URL or local directory path")
     raw_argv = list(sys.argv[1:] if argv is None else argv)
@@ -68,8 +83,52 @@ def main(argv=None):
     folder = os.path.dirname(args.file) or "."  # its chapters are beside it
     if args.lint:
         return lint_file(args.file, source, args.json, folder)
+    if args.certificate:
+        from .describe import build_certificate, render_certificate
+        rc = 0
+        if args.prove:
+            rc = prove_file(args.file, source, folder, args.write_case,
+                            strict_guarantees=args.strict_guarantees, allow_assumptions=args.allow_assumptions)
+        try:
+            results, _, comp = prove_source(source, folder, args.file)
+            cert = build_certificate(source, folder=folder, name=args.file)
+            print(render_certificate(cert, fmt=args.format))
+        except EnglishError as error:
+            print("\n" + error.render(args.file), file=sys.stderr)
+            return 1
+        bad_proofs = [r for r in results if r.rule_text is None and r.status in ("fails", "unknown")]
+        if bad_proofs:
+            for r in bad_proofs:
+                where = f"line {r.line.number}" if r.line is not None else args.file
+                print(f"{where}: {r.message}", file=sys.stderr)
+            rc = 1
+        if args.strict_guarantees and _strict_guarantee_violation(comp, cert.conditional, args.allow_assumptions):
+            print("Strict guarantees refused conditional claims or declassifications.", file=sys.stderr)
+            return 1
+        return rc
     if args.prove:
-        return prove_file(args.file, source, folder, args.write_case)
+        return prove_file(args.file, source, folder, args.write_case,
+                          strict_guarantees=args.strict_guarantees, allow_assumptions=args.allow_assumptions)
+    if args.build_static:
+        from .web_targets import build_static_site, write_build_artifact
+        try:
+            artifact = build_static_site(source, folder=folder, name=args.file)
+            written = write_build_artifact(artifact, args.build_static)
+        except EnglishError as error:
+            print("\n" + error.render(args.file), file=sys.stderr)
+            return 1
+        print(f"Built static site in {args.build_static} ({len(written)} files, {len(artifact.routes)} routes).")
+        return 0
+    if args.build_web:
+        from .web_targets import build_web_app, write_build_artifact
+        try:
+            artifact = build_web_app(source, folder=folder, name=args.file, ai_proxy=args.ai_proxy)
+            written = write_build_artifact(artifact, args.build_web)
+        except EnglishError as error:
+            print("\n" + error.render(args.file), file=sys.stderr)
+            return 1
+        print(f"Built web app in {args.build_web} ({len(written)} files).")
+        return 0
     if args.build_app:
         try:
             out_path = build_app_file(args.file, args.build_app, pyodide_url=args.pyodide)
@@ -134,10 +193,14 @@ def main(argv=None):
                 )
                 web_handler = web_lib.make_handler(policy)
         replaying = bool(args.model) and "replay:" in args.model
+        seed_val = None
+        if args.seed is not None:
+            raw_s = args.seed.strip()
+            seed_val = int(raw_s) if (raw_s.isdigit() or (raw_s.startswith("-") and raw_s[1:].isdigit())) else args.seed
         world = program.run(
             trace=trace, model=model, judge=judge, judges=judges,
             simulated=replaying, web=web_handler,
-            cli_args=program_args, blocked_env=blocked_env,
+            cli_args=program_args, blocked_env=blocked_env, seed=seed_val,
         )
         sys.stdout.flush()
         if world.examples:
@@ -176,9 +239,9 @@ def test_program(program, filename):
     return 1 if failed else 0
 
 
-def prove_file(filename, source, folder, write_case=None):
+def prove_file(filename, source, folder, write_case=None, *, strict_guarantees=False, allow_assumptions=False):
     try:
-        results, proved_rules, _ = prove_source(source, folder, filename)
+        results, proved_rules, compiler = prove_source(source, folder, filename)
     except EnglishError as error:
         print("\n" + error.render(filename), file=sys.stderr)
         return 1
@@ -255,7 +318,51 @@ def prove_file(filename, source, folder, write_case=None):
             rule_parts.append(f"{len(rule_warns)} {noun} may break")
         summary += " " + ", ".join(rule_parts) + "."
     print(("\n" if printed else "") + summary)
+    decls = getattr(compiler, "declassifications", ())
+    if decls:
+        print("\nDeclassification Ledger:")
+        for entry in decls:
+            print(f'  line {entry["line"]}: released "{entry["name"]}" because "{entry["reason"]}"')
+    has_conditional = any(getattr(r, "assumptions", ()) for r in promises)
+    if has_conditional:
+        print("\nAssumptions:")
+        assump_map = getattr(compiler, "assumptions", {})
+        for aname in sorted({a for r in promises for a in getattr(r, "assumptions", ())}):
+            adef = assump_map.get(aname)
+            detail = adef.prose if (adef and adef.prose) else (adef.cond_text if adef else "")
+            print(f'  - {aname}: {detail}')
+    if strict_guarantees and _strict_guarantee_violation(compiler, [r for r in promises if getattr(r, "assumptions", ())], allow_assumptions):
+        print("Strict guarantees refused conditional proofs or declassifications.", file=sys.stderr)
+        return 1
     return 1 if (failed or unknown) else 0
+
+
+def _strict_guarantee_violation(compiler, conditional_items, allow_assumptions):
+    decls = list(getattr(compiler, "declassifications", ()))
+    assump_names = set()
+    for item in conditional_items or ():
+        if isinstance(item, dict):
+            assump_names.update(item.get("assumptions") or ())
+        else:
+            assump_names.update(getattr(item, "assumptions", ()) or ())
+    if not assump_names and not decls:
+        return False
+    if allow_assumptions is None:
+        return True
+    if allow_assumptions == "*":
+        return False
+    try:
+        with open(allow_assumptions, encoding="utf-8") as handle:
+            allowed = {line.strip().lower() for line in handle if line.strip() and not line.strip().startswith("#")}
+    except OSError:
+        return True
+    for name in assump_names:
+        if name.lower() not in allowed:
+            return True
+    for d in decls:
+        if d.get("name", "").lower() not in allowed and d.get("reason", "").lower() not in allowed:
+            return True
+    return False
 
 
 def lint_file(filename, source, as_json, folder=None):

@@ -10,6 +10,7 @@ import re
 import sys
 import time
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import date as _Date, timedelta as _TimeDelta
 from fractions import Fraction
@@ -38,8 +39,59 @@ def no_digit_limit():
         sys.set_int_max_str_digits(saved)
 
 
-REACTION_LIMIT = 200  # how deeply reactions may set off further reactions
-RECURSION_LIMIT = 20_000  # Python frames allowed while English runs: each English call costs several
+REACTION_LIMIT = 200
+RECURSION_LIMIT = 20_000
+BUILTIN_CURRENCIES = {
+    "USD": ("$", 2),
+    "EUR": ("€", 2),
+    "GBP": ("£", 2),
+    "JPY": ("¥", 0),
+    "CAD": (None, 2),
+    "AUD": (None, 2),
+    "CHF": (None, 2),
+}
+_ACTIVE_CURRENCIES = ContextVar("_ACTIVE_CURRENCIES", default=BUILTIN_CURRENCIES)
+
+
+def active_currencies():
+    return _ACTIVE_CURRENCIES.get()
+
+
+@contextmanager
+def using_currencies(currencies):
+    if currencies is None:
+        yield
+        return
+    tok = _ACTIVE_CURRENCIES.set(currencies)
+    try:
+        yield
+    finally:
+        _ACTIVE_CURRENCIES.reset(tok)
+
+
+def is_currency_type(type_):
+    plain = type_.rstrip("?")
+    return plain == "money" or plain in active_currencies()
+
+
+def currency_code(type_):
+    plain = type_.rstrip("?")
+    return "USD" if plain == "money" else plain
+
+
+def _splitmix64_step(state):
+    state = (state + 0x9E3779B97F4A7C15) & 0xFFFFFFFFFFFFFFFF
+    z = state
+    z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & 0xFFFFFFFFFFFFFFFF
+    z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & 0xFFFFFFFFFFFFFFFF
+    z = (z ^ (z >> 31)) & 0xFFFFFFFFFFFFFFFF
+    return state, z
+
+
+def _seed_to_u64(seed):
+    if isinstance(seed, str):
+        return int.from_bytes(hashlib.sha256(seed.encode("utf-8")).digest()[:8], "big")
+    return int(seed) & 0xFFFFFFFFFFFFFFFF
 
 
 class _Signal(Exception):
@@ -88,6 +140,38 @@ class Thing:
 
     def __repr__(self):
         return f"<{self.kind} {self.name}>"
+
+
+class ProviderValue:
+    __slots__ = ("name", "contract", "verbs", "workouts")
+
+    def __init__(self, name, contract, verbs, workouts):
+        self.name = name
+        self.contract = contract
+        self.verbs = verbs
+        self.workouts = workouts
+
+    def __str__(self):
+        return self.name
+
+    def __repr__(self):
+        return f"<{self.contract} {self.name}>"
+
+
+class VerbValue:
+    __slots__ = ("name", "fn", "ret_type", "pure")
+
+    def __init__(self, name, fn, ret_type=None, pure=False):
+        self.name = name
+        self.fn = fn
+        self.ret_type = ret_type
+        self.pure = pure
+
+    def __str__(self):
+        return self.name
+
+    def __repr__(self):
+        return f"<verb {self.name}>"
 
 
 def join(items):
@@ -148,9 +232,9 @@ def read_line(prompt):
 class Reaction:
     """One "Whenever" sentence, once it has been reached."""
 
-    __slots__ = ("kind", "adjective", "test", "becomes", "thing", "run", "text", "local", "line", "word", "owner_id")
+    __slots__ = ("kind", "adjective", "test", "becomes", "thing", "run", "text", "local", "line", "word", "owner_id", "handler_snapshot")
 
-    def __init__(self, kind, adjective, test, becomes, thing, run, text, local=False, line=None, word=None, owner_id=None):
+    def __init__(self, kind, adjective, test, becomes, thing, run, text, local=False, line=None, word=None, owner_id=None, handler_snapshot=None):
         self.line = line
         self.word = word
         self.local = local
@@ -162,6 +246,7 @@ class Reaction:
         self.run = run
         self.text = text
         self.owner_id = owner_id
+        self.handler_snapshot = handler_snapshot
 
     def watches(self):
         target = ("part", id(self.thing)) if isinstance(self.thing, Thing) else self.thing
@@ -170,13 +255,17 @@ class Reaction:
 
 class World:
     def __init__(self, out=print, ask=None, model=None, judge=None, judges=None, web=None, *,
-                 err=None, cli_args=(), blocked_env=()):
+                 err=None, cli_args=(), blocked_env=(), seed=None, testing=False):
         self.out = out
         self.err = err if err is not None else (lambda text: print(text, file=sys.stderr))
         self.cli_args = tuple(str(a) for a in cli_args)
         self.blocked_env = frozenset(
             str(k).casefold() if sys.platform == "win32" else str(k) for k in blocked_env
         )
+        if seed is None:
+            seed = 0 if testing else int.from_bytes(os.urandom(8), "big")
+        self.random_seed = seed
+        self.rng_state = _seed_to_u64(seed)
         self.exit_status = 0
         self.ask = ask if ask is not None else read_line
         self.model = model
@@ -203,6 +292,8 @@ class World:
         self.changed = False  # has the turn being carried out changed anything?
         self.settling = False  # is a settled block being carried out?
         self.rules = {}
+        self.unique_rules = []
+        self.unique_index = {}
         self.superkinds = {}
         self.busy = False
         self.ended = False  # did the program end ("End the program.", or a problem)?
@@ -224,6 +315,120 @@ class World:
         self._building_component = []
         self.reaction_strands = {}
         self.on_async_error = None
+        self.handler_stacks = {}
+        self.actor_stack = []
+        self.authorizations = []
+        self.model_tainted = False
+        self.in_test_mode = bool(testing)
+        self.today_override = None
+        self.assumptions = {}
+        self.formal_assumptions = []
+        self.revisions = {}
+        self.pending_swaps = {}
+        self.code_epoch = 0
+        self.external_spend = {}
+        self.allowance_stack = []
+        self.confirmed_caches = {}
+        self.provenance_log = {}
+        self.trace_transcript = None
+
+    def active_handler(self, ability):
+        stack = self.handler_stacks.get(ability)
+        return stack[-1] if stack else None
+
+    def push_handler(self, ability, handler):
+        self.handler_stacks.setdefault(ability, []).append(handler)
+
+    def pop_handler(self, ability):
+        stack = self.handler_stacks.get(ability)
+        if stack:
+            stack.pop()
+
+    def snapshot_handlers(self):
+        return {k: list(v) for k, v in self.handler_stacks.items() if v}
+
+    def handler_identity(self, ability):
+        h = self.active_handler(ability)
+        if h is None:
+            return None
+        return getattr(h, "name", None) or id(h)
+
+    def check_formal_assumptions(self, line=None):
+        for name, check_fn, decl_line in self.formal_assumptions:
+            if not check_fn(self):
+                raise EnglishError(
+                    f'The formal assumption "{name}" no longer holds.',
+                    line or decl_line,
+                    stage="run",
+                    recoverable=True,
+                    teach="broken_assumption",
+                )
+
+    def _commit_pending_swaps(self):
+        if not self.pending_swaps:
+            return
+        for slot_id, rev_id in list(self.pending_swaps.items()):
+            slot = self.revisions.get(slot_id)
+            if slot is not None and rev_id in slot.revisions:
+                slot.active_rev = rev_id
+                self.code_epoch += 1
+                if self.trace_transcript is not None and hasattr(self.trace_transcript, "record_code_swap"):
+                    self.trace_transcript.record_code_swap(slot_id, rev_id, self.code_epoch)
+        self.pending_swaps.clear()
+
+    def current_auth_date(self):
+        if self.in_test_mode or (self.strands is not None and self.strands.simulated):
+            return today_date(self)
+        return _Date.today()
+
+    def grant_authorization(self, grantor, grantee, verb_name, limit=None, currency=None, until=None, line=None):
+        if self.model_tainted:
+            raise EnglishError(
+                "A model cannot grant or change authorizations.",
+                line, stage="run", recoverable=True, teach="unauthorized_action",
+            )
+        if self.actor_stack:
+            if any(frame is not grantor for frame in self.actor_stack):
+                active = self.actor_stack[-1]
+                aname = getattr(active, "name", str(active))
+                gname = getattr(grantor, "name", str(grantor))
+                raise EnglishError(
+                    f"{aname} cannot grant authorization on behalf of {gname}.",
+                    line, stage="run", recoverable=True, teach="unauthorized_action",
+                )
+        if limit is not None and limit < 0:
+            raise EnglishError(
+                "An authorization limit cannot be negative.",
+                line, stage="run", recoverable=True, teach="unauthorized_action",
+            )
+        self.authorizations.append({
+            "grantor": grantor,
+            "grantee": grantee,
+            "verb": verb_name,
+            "limit": limit,
+            "remaining": limit,
+            "currency": currency,
+            "until": until,
+            "revoked": False,
+        })
+
+    def revoke_authorization(self, grantor, grantee, verb_name, line=None):
+        if self.model_tainted:
+            raise EnglishError(
+                "A model cannot revoke authorizations.",
+                line, stage="run", recoverable=True, teach="unauthorized_action",
+            )
+        if self.actor_stack:
+            for active in self.actor_stack:
+                if active is not grantor and active is not grantee:
+                    aname = getattr(active, "name", str(active))
+                    raise EnglishError(
+                        f"{aname} is not allowed to revoke that authorization.",
+                        line, stage="run", recoverable=True, teach="unauthorized_action",
+                    )
+        for grant in self.authorizations:
+            if grant["grantor"] is grantor and grant["grantee"] is grantee and grant["verb"] == verb_name:
+                grant["revoked"] = True
 
     def report_async_error(self, error):
         message = getattr(error, "message", None) or str(error)
@@ -352,16 +557,31 @@ class World:
             tables.append((env, dict(env.vars)))
             env = env.parent
         made = dict(self.made)
+        named = dict(self.named)
         thing_parts = {k: list(v) for k, v in self.thing_parts.items()}
         kept_owners = {k: list(v) for k, v in self.kept_owners.items()}
         kept_order = dict(self.kept_order)
         kept_lists = {k: dict(v) for k, v in self.kept_lists.items()}
         keepers = list(self.keepers)
         reactions = list(self.reactions)
+        unique_rules = list(self.unique_rules)
+        unique_index = {k: dict(v) for k, v in self.unique_index.items()}
+        rng_state = self.rng_state
+        random_seed = self.random_seed
+        changed = self.changed
+        authorizations = [dict(g) for g in self.authorizations]
+        assumptions = dict(self.assumptions)
+        formal_assumptions = list(self.formal_assumptions)
+        rev_active = {k: v.active_rev for k, v in self.revisions.items()}
+        pending_swaps = dict(self.pending_swaps)
+        code_epoch = self.code_epoch
+        confirmed_caches = {k: dict(v) for k, v in self.confirmed_caches.items()}
+        provenance_log = dict(self.provenance_log)
 
         def restore():
             self.indexes = {}
             self.things = things
+            self.named = named
             for thing, fields, marks, removed in states:
                 thing.fields, thing.marks, thing.removed = fields, marks, removed
             for table, values in tables:
@@ -374,7 +594,158 @@ class World:
             self.kept_lists = kept_lists
             self.keepers = keepers
             self.reactions = reactions
+            self.unique_rules = unique_rules
+            self.unique_index = unique_index
+            self.rng_state = rng_state
+            self.random_seed = random_seed
+            self.changed = changed
+            self.authorizations = authorizations
+            self.assumptions = assumptions
+            self.formal_assumptions = formal_assumptions
+            for k, active_rev in rev_active.items():
+                if k in self.revisions:
+                    self.revisions[k].active_rev = active_rev
+            self.pending_swaps = pending_swaps
+            self.code_epoch = code_epoch
+            self.confirmed_caches = confirmed_caches
+            self.provenance_log = provenance_log
         return restore, states
+
+    def seed_random(self, seed):
+        self.random_seed = seed
+        self.rng_state = _seed_to_u64(seed)
+
+    def next_u64(self):
+        self.rng_state, z = _splitmix64_step(self.rng_state)
+        return z
+
+    def next_below(self, span):
+        if span <= 1:
+            return 0
+        limit = (1 << 64) - ((1 << 64) % span)
+        while True:
+            z = self.next_u64()
+            if z < limit:
+                return z % span
+
+    def draw_int(self, lo, hi):
+        if lo.denominator != 1 or hi.denominator != 1:
+            raise EnglishError(
+                'The ends of "Draw a whole number from ... to ..." must be whole numbers.',
+                stage="run", recoverable=True, teach="rounding",
+            )
+        lo_i, hi_i = int(lo), int(hi)
+        if lo_i > hi_i:
+            raise EnglishError(
+                f"The first number ({lo_i}) cannot be greater than the second ({hi_i}).",
+                stage="run", recoverable=True, teach="rounding",
+            )
+        return Fraction(lo_i + self.next_below(hi_i - lo_i + 1))
+
+    def draw_chance(self):
+        return Fraction(self.next_u64() >> 11, 1 << 53)
+
+    def pick_item(self, items):
+        if not items:
+            return None
+        return items[self.next_below(len(items))]
+
+    def shuffle_items(self, items):
+        arr = list(items)
+        for i in range(len(arr) - 1, 0, -1):
+            j = self.next_below(i + 1)
+            arr[i], arr[j] = arr[j], arr[i]
+        return tuple(arr)
+
+    def _thing_ancestors(self, kind):
+        out = []
+        cur = kind
+        while cur is not None:
+            out.append(cur)
+            cur = self.superkinds.get(cur)
+        return out
+
+    def add_unique_rule(self, kind, prop, rule_text, val_type):
+        self.unique_rules.append((kind, prop, rule_text, val_type))
+        idx = {}
+        seen = set()
+        for thing in self.things.get(kind, ()):
+            if thing.removed or id(thing) in seen:
+                continue
+            seen.add(id(thing))
+            val = thing.fields.get(prop)
+            if val is None:
+                continue
+            key = self._key(val)
+            other = idx.get(key)
+            if other is not None and other is not thing:
+                raise EnglishError(
+                    f'This breaks "{rule_text}": {other.name} and {thing.name} both have {prop} {fmt(val, val_type)}.',
+                    stage="run", recoverable=True, teach="rule_broken",
+                )
+            idx[key] = thing
+        self.unique_index[(kind, prop)] = idx
+
+    def register_thing_unique(self, thing):
+        ancs = set(self._thing_ancestors(thing.kind))
+        for rk, rp, rtext, vtype in self.unique_rules:
+            if rk not in ancs:
+                continue
+            val = thing.fields.get(rp)
+            if val is None:
+                continue
+            key = self._key(val)
+            idx = self.unique_index.setdefault((rk, rp), {})
+            other = idx.get(key)
+            if other is not None and other is not thing and not other.removed:
+                raise EnglishError(
+                    f'This breaks "{rtext}": {other.name} already has {rp} {fmt(val, vtype)}.',
+                    stage="run", recoverable=True, teach="rule_broken",
+                )
+        for rk, rp, _, _ in self.unique_rules:
+            if rk not in ancs:
+                continue
+            val = thing.fields.get(rp)
+            if val is not None:
+                self.unique_index.setdefault((rk, rp), {})[self._key(val)] = thing
+
+    def check_and_update_unique(self, thing, prop, old_val, new_val):
+        ancs = set(self._thing_ancestors(thing.kind))
+        matching = [(rk, rp, rtext, vtype) for rk, rp, rtext, vtype in self.unique_rules if rp == prop and rk in ancs]
+        if not matching:
+            return
+        if new_val is not None:
+            nkey = self._key(new_val)
+            for rk, rp, rtext, vtype in matching:
+                idx = self.unique_index.setdefault((rk, rp), {})
+                other = idx.get(nkey)
+                if other is not None and other is not thing and not other.removed:
+                    raise EnglishError(
+                        f'This breaks "{rtext}": {other.name} already has {rp} {fmt(new_val, vtype)}.',
+                        stage="run", recoverable=True, teach="rule_broken",
+                    )
+        okey = self._key(old_val) if old_val is not None else None
+        nkey = self._key(new_val) if new_val is not None else None
+        for rk, rp, _, _ in matching:
+            idx = self.unique_index.setdefault((rk, rp), {})
+            if okey is not None and idx.get(okey) is thing:
+                del idx[okey]
+            if nkey is not None:
+                idx[nkey] = thing
+
+    def unregister_thing_unique(self, thing):
+        ancs = set(self._thing_ancestors(thing.kind))
+        for rk, rp, _, _ in self.unique_rules:
+            if rk not in ancs:
+                continue
+            val = thing.fields.get(rp)
+            if val is None:
+                continue
+            idx = self.unique_index.get((rk, rp))
+            if idx is not None:
+                key = self._key(val)
+                if idx.get(key) is thing:
+                    del idx[key]
 
     # Reactions ("Whenever") -------------------------------------------------
 
@@ -479,7 +850,10 @@ class World:
         settling. A problem in it is a problem of the turn: it gets a trace line
         for the settled block and for the sentence that formed the turn.
         """
-        if not self.changed or self.settling:
+        if self.settling:
+            return
+        self._commit_pending_swaps()
+        if not self.changed:
             return
         self.changed = False
         self.settling = True
@@ -552,7 +926,7 @@ class World:
         sys.setrecursionlimit(max(limit, RECURSION_LIMIT))
         restore, states = self._snapshot(self.globals)
         try:
-            with no_digit_limit():
+            with no_digit_limit(), using_currencies(getattr(self, "currencies", None)):
                 before = self.noting() if self.reactions else None
                 change()
                 self.indexes = {}  # the change was made directly, so the indexes are built again
@@ -780,9 +1154,13 @@ class HeldChanges:
 
 
 class Strand:
-    __slots__ = ("coro", "order", "since", "wait", "resume", "done", "failure", "hold", "limits", "alone", "detached", "owner_id")
+    __slots__ = (
+        "coro", "order", "since", "wait", "resume", "done", "failure", "hold", "limits",
+        "alone", "detached", "owner_id", "handler_stacks", "actor_stack", "model_tainted", "allowance_stack",
+    )
 
-    def __init__(self, coro, order, now, alone, detached=False, owner_id=None):
+    def __init__(self, coro, order, now, alone, detached=False, owner_id=None,
+                 handler_stacks=None, actor_stack=None, model_tainted=False, allowance_stack=None):
         self.coro = coro
         self.order = order
         self.since = now
@@ -795,6 +1173,10 @@ class Strand:
         self.alone = alone
         self.detached = detached
         self.owner_id = owner_id
+        self.handler_stacks = handler_stacks if handler_stacks is not None else {}
+        self.actor_stack = list(actor_stack) if actor_stack is not None else []
+        self.model_tainted = bool(model_tainted)
+        self.allowance_stack = list(allowance_stack) if allowance_stack is not None else []
 
 
 class Race:
@@ -831,7 +1213,14 @@ class Strands:
         return self.clock if self.simulated else time.monotonic() - self.started
 
     def begin(self, coro, alone=True, detached=False, owner_id=None):
-        strand = Strand(coro, self.count, self.now(), alone, detached=detached, owner_id=owner_id)
+        world = self.world
+        strand = Strand(
+            coro, self.count, self.now(), alone, detached=detached, owner_id=owner_id,
+            handler_stacks=world.snapshot_handlers(),
+            actor_stack=world.actor_stack,
+            model_tainted=world.model_tainted,
+            allowance_stack=world.allowance_stack,
+        )
         self.count += 1
         self.strands.append(strand)
         return strand
@@ -959,6 +1348,14 @@ class Strands:
         hold = strand.hold
         if hold is not None:
             hold.enter()
+        saved_handlers = world.handler_stacks
+        saved_actors = world.actor_stack
+        saved_tainted = world.model_tainted
+        saved_allowances = world.allowance_stack
+        world.handler_stacks = strand.handler_stacks
+        world.actor_stack = strand.actor_stack
+        world.model_tainted = strand.model_tainted
+        world.allowance_stack = strand.allowance_stack
         world.hold = hold
         world.busy = True
         try:
@@ -972,6 +1369,14 @@ class Strands:
             strand.done = True
             strand.failure = error
         finally:
+            strand.handler_stacks = world.handler_stacks
+            strand.actor_stack = world.actor_stack
+            strand.model_tainted = world.model_tainted
+            strand.allowance_stack = world.allowance_stack
+            world.handler_stacks = saved_handlers
+            world.actor_stack = saved_actors
+            world.model_tainted = saved_tainted
+            world.allowance_stack = saved_allowances
             world.busy = False
             world.hold = None
             self.current = None
@@ -1373,11 +1778,16 @@ def read_reply(text, type_):
         if low in ("no", "n"):
             return False
         return None
-    if type_ == "money":
+    currencies = active_currencies()
+    if type_ == "money" or type_ in currencies:
+        code = "USD" if type_ == "money" else type_
+        sym = "$" if type_ == "money" else currencies[type_][0]
         negative = text.startswith("-")
         rest = text[1:].strip() if negative else text
-        if rest.startswith("$"):
-            rest = rest[1:]
+        if sym and rest.startswith(sym):
+            rest = rest[len(sym):].strip()
+        elif rest.endswith(" " + code):
+            rest = rest[:-(len(code) + 1)].strip()
         if rest.startswith("-"):
             return None
         value = read_number(rest)
@@ -1602,6 +2012,17 @@ def fmt(value, type_):
         sign = "-" if cents < 0 else ""
         dollars, rest = divmod(abs(cents), 100)
         return f"{sign}${dollars:,}" + (f".{rest:02d}" if rest else "")
+    currencies = active_currencies()
+    if type_ in currencies:
+        sym, dec = currencies[type_]
+        units = scaled(value, dec)
+        sign = "-" if units < 0 else ""
+        if dec == 0:
+            num_s = f"{abs(units):,}"
+        else:
+            whole, rest = divmod(abs(units), 10 ** dec)
+            num_s = f"{whole:,}" + (f".{rest:0{dec}d}" if rest else "")
+        return f"{sign}{sym}{num_s}" if sym else f"{sign}{num_s} {type_}"
     if type_ == "number":
         return _number(value)
     if type_ == "percent":
@@ -1943,9 +2364,21 @@ def parse_date(text):
 
 
 def today_date(world=None):
-    if world is not None and getattr(world, "today_override", None) is not None:
-        return world.today_override
+    if world is not None:
+        clk = world.active_handler("clock")
+        if clk is not None:
+            return clk
+        if getattr(world, "today_override", None) is not None:
+            return world.today_override
     return _Date.today()
+
+
+def tomorrow_date(world=None):
+    return today_date(world) + _TimeDelta(days=1)
+
+
+def yesterday_date(world=None):
+    return today_date(world) - _TimeDelta(days=1)
 
 
 def date_add_days(value, days):
@@ -1973,6 +2406,26 @@ def clamp_value(value, low, high, type_=""):
     return value
 
 
+def _field_values_equal(a, b):
+    if isinstance(a, Thing) or isinstance(b, Thing):
+        return a is b
+    if isinstance(a, tuple) and isinstance(b, tuple):
+        return len(a) == len(b) and all(_field_values_equal(x, y) for x, y in zip(a, b))
+    return a == b
+
+
+def same_values(a, b):
+    if isinstance(a, Thing) and isinstance(b, Thing):
+        a = alive(a)
+        b = alive(b)
+        if a.kind != b.kind or a.marks != b.marks or a.fields.keys() != b.fields.keys():
+            return False
+        return all(_field_values_equal(a.fields[k], b.fields[k]) for k in a.fields)
+    if isinstance(a, tuple) and isinstance(b, tuple):
+        return len(a) == len(b) and all(_field_values_equal(x, y) for x, y in zip(a, b))
+    return a == b
+
+
 def unique_items(items):
     seen = set()
     out = []
@@ -1993,13 +2446,19 @@ def _to_json_obj(value, type_="", seen=None, spec=None, defs=None):
         spec = spec[1]
         if isinstance(spec, tuple) and spec[0] == "ref" and defs is not None:
             spec = defs.get(spec[1])
+    if isinstance(spec, tuple) and spec[0] == "refined":
+        spec = spec[1]
     base = spec[0] if (isinstance(spec, tuple) and len(spec) == 1 and isinstance(spec[0], str)) else type_.rstrip("?")
     if base in ("yes or no", "truth") or isinstance(value, bool):
         return bool(value)
-    if base in ("number", "money", "percent") or isinstance(value, (int, Fraction)):
+    currencies = active_currencies()
+    if base in ("number", "money", "percent") or base in currencies or isinstance(value, (int, Fraction)):
         frac = Fraction(value)
         if base == "money":
             return float(scaled(frac, 2)) / 100.0
+        if base in currencies:
+            dec = currencies[base][1]
+            return int(scaled(frac, 0)) if dec == 0 else float(scaled(frac, dec)) / (10 ** dec)
         return int(frac.numerator) if frac.denominator == 1 else float(frac)
     if base == "date" or isinstance(value, _Date):
         return value.isoformat()
@@ -2074,6 +2533,11 @@ def _from_json_typed(obj, spec, defs=None, depth=0):
         if obj is None:
             return None
         return _from_json_typed(obj, spec[1], defs, depth)
+    if kind == "refined":
+        val = _from_json_typed(obj, spec[1], defs, depth)
+        if val is _MISSING_JSON:
+            return _MISSING_JSON
+        return val if spec[2](val) else _MISSING_JSON
     if obj is None:
         return _MISSING_JSON
     if kind == "text":
@@ -2094,17 +2558,10 @@ def _from_json_typed(obj, spec, defs=None, depth=0):
         if isinstance(obj, float) and not math.isfinite(obj):
             return _MISSING_JSON
         return Fraction(str(obj))
-    if kind == "money":
+    if kind == "money" or kind in active_currencies():
         if isinstance(obj, str):
-            raw = obj.strip()
-            if raw.startswith("$") or raw.startswith("-$"):
-                sign = -1 if raw.startswith("-") else 1
-                num = raw.lstrip("-").lstrip("$").replace(",", "").strip()
-                try:
-                    return sign * Fraction(num)
-                except ValueError:
-                    return _MISSING_JSON
-            return _MISSING_JSON
+            val = read_reply(obj, kind)
+            return val if val is not None else _MISSING_JSON
         if isinstance(obj, bool) or not isinstance(obj, (int, float)):
             return _MISSING_JSON
         if isinstance(obj, float) and not math.isfinite(obj):

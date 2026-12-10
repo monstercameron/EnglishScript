@@ -140,6 +140,8 @@ def wanted(shape):
         form = "exactly one of these words: " + ", ".join(shape.get("choices") or [])
     elif kind == "list":
         form = f"a list, one item to a line, each item {_one(shape.get('items') or 'text')}"
+    elif kind == "json":
+        form = "valid JSON matching this schema and nothing else: " + json.dumps(shape.get("schema") or {}, ensure_ascii=False)
     else:
         form = _one(kind)
     if shape.get("optional"):

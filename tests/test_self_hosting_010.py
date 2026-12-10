@@ -18,20 +18,22 @@ def run(source, **kwargs):
 
 class VersionAndHeader(unittest.TestCase):
     def test_semver_010_and_cli_version(self):
-        self.assertEqual(englishscript.__version__, "0.1.0")
-        self.assertEqual(englishscript.SYNTAX_VERSION, "0.1.0")
+        self.assertEqual(englishscript.__version__, englishscript.SYNTAX_VERSION)
+        self.assertTrue(englishscript.__version__.startswith("1."))
         proc = subprocess.run(
             [sys.executable, "-m", "englishscript", "--version"],
             capture_output=True, text=True, check=True,
         )
-        self.assertEqual(proc.stdout.strip(), "EnglishScript 0.1.0")
+        self.assertEqual(proc.stdout.strip(), f"EnglishScript {englishscript.__version__}")
 
     def test_version_header_exact_and_01_vs_010(self):
         self.assertEqual(run('EnglishScript 0.1.\nSay "ok".'), ["ok"])
+        self.assertEqual(run('EnglishScript 1.0.\nSay "ok".'), ["ok"])
+        self.assertEqual(run('EnglishScript 1.1.\nSay "ok".'), ["ok"])
         with self.assertRaises(EnglishError):
             compile_source('EnglishScript 0.10.\nSay "no".')
         with self.assertRaises(EnglishError):
-            compile_source('EnglishScript 1.0.\nSay "no".')
+            compile_source('EnglishScript 2.0.\nSay "no".')
         with self.assertRaises(EnglishError):
             compile_source('Say "first".\nEnglishScript 0.1.')
 

@@ -1,0 +1,21 @@
+EnglishScript 0.1.
+
+A mode is one of free, deep work or sleep.
+A route is one of deliver, hold or mute.
+
+A desk has a state (mode), a daily budget (number) and an interruptions used (number).
+A desk's interruptions used is never less than 0.
+A desk's interruptions used is never more than its daily budget.
+
+To decide route for a desk with an urgency (percent) against a junk risk (percent) by a vip flag (yes or no), giving (route):
+  This verb works only when the urgency is at least 0% and the urgency is at most 100%.
+  This verb works only when the junk risk is at least 0% and the junk risk is at most 100%.
+  This verb changes nothing.
+  By the end, the junk risk is less than 75% or the vip flag is yes or the answer is not deliver.
+  By the end, the desk's state is not sleep or the vip flag is yes or the urgency is at least 85% or the answer is not deliver.
+  Let score be the urgency * 0.7 - the junk risk * 0.3.
+  If score is at least 35%:
+    The answer is deliver.
+  If the junk risk is at least 60%:
+    The answer is mute.
+  The answer is hold.

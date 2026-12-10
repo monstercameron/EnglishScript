@@ -189,6 +189,8 @@ def _lint(source, folder=None, name=None, read=None, compiler=None):
     compiler.lint = collector
     steps = compiler.program(lines)
     if not any(p.kind == "error" for p in collector.problems):
+        compiler.check_conflicts(linting=True)
+    if not any(p.kind == "error" for p in collector.problems):
         compiler.check_promises(steps, linting=True)
     collector.never_used(compiler)
     return collector.result(), compiler
@@ -264,7 +266,8 @@ class Collector:
             return
         col = error.col if where is error.line else None
         fix = error.fix if where is error.line else None
-        self.record(kind, where.number, col, error.width, error.message, error.hint, chapter_file(where),
+        phys_num, _, phys_col, phys_w = where.physical_at(col, error.width)
+        self.record(kind, phys_num, phys_col, phys_w, error.message, error.hint, chapter_file(where),
                     error.key, error.category, fix)
 
     def record(self, kind, number, col, width, message, hint, file=None, teach=None, category=None, fix=None):
@@ -275,8 +278,9 @@ class Collector:
 
     def warn(self, line, col, width, message, hint=None, teach="unused", fix=None):
         if not line.library:
-            fix = {"line": line.number, "text": fix} if fix is not None else None
-            self.record("warning", line.number, col, width, message, hint, chapter_file(line), teach, None, fix)
+            phys_num, _, phys_col, phys_w = line.physical_at(col, width)
+            fix = {"line": phys_num, "text": fix} if fix is not None and not line.segments else None
+            self.record("warning", phys_num, phys_col, phys_w, message, hint, chapter_file(line), teach, None, fix)
 
     def capital(self, line):
         """Sentences start with a capital letter, and "a" or "an" goes with the sound

@@ -32,6 +32,11 @@ CATEGORIES = {
     "borrowed": ("From another language", "from another language"),
     "style": ("Style", "of style"),
     "promises": ("Promises", "of promises"),
+    "privacy": ("Privacy", "of privacy"),
+    "authority": ("Authority", "of authority"),
+    "evidence": ("Evidence", "of evidence"),
+    "accessibility": ("Accessibility", "of accessibility"),
+    "policy": ("Policy", "of policy"),
     "running": ("While running", "while running"),
 }
 
@@ -328,23 +333,54 @@ RULES = {
     "promise_precondition": ("promises", 'Every use of a verb or worked-out value that has "works only when" must '
                                          "show that its condition holds.", "15.2"),
     "promise_rule": ("promises", "A never or always rule should hold for every change to that property.", "15.3"),
+    "privacy": ("privacy", "A private or confidential value cannot be shared with a judge, a model, the web, a file, JSON, or a failure message.", "4.1"),
+    "permanent": ("meaning", "A permanent property is set when the thing is made and cannot be changed afterwards.", "4.1"),
+    "capability": ("promises", "A verb can use only the capabilities it allows, and cannot use any capability it forbids.", "15"),
+    "atomic": ("meaning", 'A "Together as one change:" block may change only the program\'s own state and cannot wait or produce external effects.', "8.5"),
+    "refinement": ("kinds", "A constrained value type names a base type together with a rule that every value of that type must obey.", "2"),
+    "contract": ("promises", "A provider that fulfills a contract must supply every required verb and worked-out value and keep every behavioral promise.", "15"),
+    "authority": ("authority", "An action governed by authority rules requires an authorized actor and respects every denial and spending limit.", "18.3"),
+    "evidence": ("evidence", "Verified evidence and real-world state cannot be established from an unconfirmed opinion or imagined value alone.", "18.3"),
+    "accessibility": ("accessibility", "Page looks and controls should meet contrast, labelling, and captioning rules.", "9.4"),
+    "policy": ("policy", "A policy block has one default rule and non-overlapping same-tier rules, and rewritable verbs keep pure sealed contracts.", "15"),
+    "unauthorized_action": ("running", "An actor can carry out an authority-guarded action only when permitted by the active rules and authorizations.", "18.3"),
+    "ungrounded_extraction": ("running", "An extracted value must appear word-for-word in its source text.", "7.8"),
+    "exhausted_allowance": ("running", "An action cannot spend more than its active allowance allows.", "15"),
+    "missing_solution": ("running", "A search succeeds only when values exist that satisfy every rule.", "15"),
+    "search_limit": ("running", "A search stops when it reaches its step or branch limit.", "15"),
+    "broken_assumption": ("running", "A formal assumption must hold when declared and whenever values it mentions change.", "15"),
+    "forbidden_policy": ("running", "A policy refuses any case matched by a Refuse rule.", "15"),
+    "unmet_quality": ("running", "A composed value must meet its quality threshold within its attempts.", "7.8"),
+    "ambiguous_obligation": ("running", "An obligation lookup must match one unique open obligation.", "15"),
+    "missing_obligation": ("running", "Discharging or waiving an obligation requires a matching open obligation.", "15"),
+    "scan_limit": ("running", "A semantic scan stops before exceeding its judged-item limit.", "7.8"),
+    "model_budget": ("running", "A model call stops when it reaches its tool-call limit.", "7.8"),
+    "unbounded_optimization": ("running", "An optimization must have a finite best value.", "15"),
 }
 
 
-# The kinds of problem a Try can recover from, as "the problem is a ..." names them
-# (section 8.5), by the rule of the problem. "removed" is told apart where it is raised:
-# "removed thing" for using one, "refused removal" for removing one that is still needed.
 PROBLEM_KINDS = {
     "rule_broken": "broken rule", "zero": "division by zero", "file": "missing file", "count": "bad count",
     "missing_item": "missing item", "missing_entry": "missing entry", "rounding": "bad number", "fail": "failure",
     "removed": "removed thing", "bad_reply": "bad reply", "no_model": "no model", "timeout": "timeout",
     "interruption": "interruption", "no_web": "no web", "missing_page": "missing page",
     "refused_request": "refused request", "failed_request": "failed request",
+    "unauthorized_action": "unauthorized action", "ungrounded_extraction": "ungrounded extraction",
+    "exhausted_allowance": "exhausted allowance", "missing_solution": "missing solution",
+    "search_limit": "search limit", "broken_assumption": "broken assumption",
+    "forbidden_policy": "forbidden policy action", "unmet_quality": "unmet quality goal",
+    "ambiguous_obligation": "ambiguous obligation", "missing_obligation": "missing obligation",
+    "scan_limit": "scan limit", "model_budget": "model budget",
+    "unbounded_optimization": "unbounded optimization",
 }
 PROBLEM_NAMES = ("broken rule", "division by zero", "missing file", "refused removal", "removed thing",
                  "bad count", "missing item", "missing entry", "bad number", "bad reply", "no model",
                  "library problem", "timeout", "interruption", "no web", "missing page", "refused request",
-                 "failed request", "failure")
+                 "failed request", "failure",
+                 "unauthorized action", "ungrounded extraction", "exhausted allowance", "missing solution",
+                 "search limit", "broken assumption", "forbidden policy action", "unmet quality goal",
+                 "ambiguous obligation", "missing obligation", "scan limit", "model budget",
+                 "unbounded optimization")
 PROBLEMS_SET_ASIDE = ()
 
 
@@ -457,15 +493,17 @@ class EnglishError(Exception):
     def render(self, filename=None, location=True):
         chapter = chapter_of(self.line)
         where, sentence = None, None
+        col, width = self.col, self.width
         if self.line is not None:
-            where = f"line {self.line.number}"
+            phys_num, phys_text, col, width = self.line.physical_at(self.col, self.width)
+            where = f"line {phys_num}"
             if self.line.library:
                 where = f"{where} of the {self.line.library} library"
             elif chapter is not None:
                 where = f"{chapter.file}, {where}"
             elif filename:
                 where = f"{filename}, {where}"
-            sentence = self.line.raw if self.line.raw is not None else self.line.text
+            sentence = phys_text
         notes = [f"(while doing {place(caller)}: {caller.text.strip()})" for caller in self.trace]
         if chapter is not None and chapter.used_at is not None:
             used = chapter.used_at
@@ -474,7 +512,7 @@ class EnglishError(Exception):
         fix = self.fix
         fixed = fix["text"] if fix is not None and self.line is not None and fix["line"] == self.line.number \
             and not isinstance(self.fix_text, tuple) else None
-        return mark(self.category, where if location else None, sentence, self.col, self.width, self.message,
+        return mark(self.category, where if location else None, sentence, col, width, self.message,
                     self.hint, self.rule, self.see, fixed, notes=notes)
 
 
@@ -535,15 +573,153 @@ class Line:
     unfinished: bool = False  # it had no period or colon
     stray: bool = False  # sentences are indented under it, but it doesn't open a block
     raw: str = None  # the line as written, comment included, for corrections
-    after: object = field(default=None, repr=False)  # the next line of the file, if any
-    question: bool = False  # it ended with "?" and reads as a question; the compiler explains
+    after: object = field(default=None, repr=False)
+    question: bool = False
+    end_number: int = 0
+    segments: list = field(default_factory=list, repr=False)
+
+    def physical_at(self, col, width=1):
+        default_text = self.raw if self.raw is not None else self.text
+        if not self.segments or col is None:
+            return self.number, default_text, col, width
+        for phys_num, phys_raw, j_start, j_end, phys_indent in self.segments:
+            if j_start <= col <= j_end:
+                phys_col = phys_indent + (col - j_start)
+                max_w = max(1, len(phys_raw) - phys_col)
+                return phys_num, phys_raw, phys_col, min(max(1, width or 1), max_w)
+        phys_num, phys_raw, j_start, j_end, phys_indent = self.segments[-1]
+        phys_col = min(len(phys_raw), phys_indent + max(0, col - j_start))
+        return phys_num, phys_raw, phys_col, max(1, width or 1)
+
+
+_RESERVED_S_WORDS = frozenset({
+    "its", "is", "as", "has", "yes", "less", "plus", "minus", "times",
+    "items", "becomes", "towards", "always",
+})
+
+_BLOCK_OPENER_SINGLE = frozenset({
+    "if", "otherwise", "repeat", "while", "try", "to", "whenever",
+    "inside", "meanwhile", "whichever", "every",
+    "using", "suppose", "consider", "possibility", "provided", "policy",
+    "imagine", "propose", "inputs", "examples", "counterexamples",
+})
+
+_BLOCK_OPENER_PAIR = frozenset({
+    ("for", "each"), ("depending", "on"), ("choose", "the"), ("together", "as"),
+    ("acting", "as"), ("within", "an"), ("at", "any"), ("compared", "with"),
+    ("match", "each"), ("accept", "when"), ("test", "cases"), ("borderline", "examples"),
+    ("in", "an"), ("if", "none"),
+})
+
+_BODY_SENTENCE_SINGLE = frozenset({
+    "say", "let", "set", "add", "subtract", "multiply", "divide",
+    "if", "otherwise", "repeat", "while", "try", "stop", "skip", "end",
+    "now", "remove", "ask", "judge", "write", "fail", "wait", "send",
+    "perform", "depending", "choose", "meanwhile", "whichever", "every",
+    "together", "using", "suppose", "consider", "provided", "imagine",
+    "propose", "release", "establish", "authorize", "revoke", "explain",
+    "recognize", "extract", "assess", "compare", "rank", "adapt",
+    "interpret", "confirm", "verify", "install", "restore", "compose",
+    "discharge", "waive", "escalate", "request", "save", "maximize", "minimize",
+})
+
+_BODY_SENTENCE_PAIR = frozenset({
+    ("for", "each"), ("for", "example"), ("the", "answer"), ("in", "every"),
+    ("this", "verb"), ("this", "value"), ("by", "the"), ("on", "success"),
+    ("on", "failure"), ("each", "time"), ("each", "recursive"),
+    ("there", "is"), ("at", "the"), ("acting", "as"), ("within", "an"),
+    ("record", "that"), ("carry", "out"), ("the", "proposal"), ("look", "up"),
+    ("only", "pair"), ("keep", "the"), ("accept", "when"), ("if", "none"),
+    ("guided", "by"), ("find", "a"), ("find", "an"), ("find", "whole"),
+})
+
+
+def _has_unclosed_quote(text):
+    in_string = False
+    for ch in text:
+        if ch == '"':
+            in_string = not in_string
+    return in_string
+
+
+def _paren_depth(text):
+    depth = 0
+    in_string = False
+    for ch in text:
+        if ch == '"':
+            in_string = not in_string
+        elif not in_string:
+            if ch in "([":
+                depth += 1
+            elif ch in ")]":
+                depth -= 1
+    return depth
+
+
+def _is_block_opener_start(text):
+    words = text.lstrip().split()
+    if not words:
+        return False
+    first = words[0].lower().rstrip(":.,")
+    second = words[1].lower().rstrip(":.,") if len(words) > 1 else ""
+    if first in _BLOCK_OPENER_SINGLE:
+        return True
+    if (first, second) in _BLOCK_OPENER_PAIR:
+        return True
+    if first == "prefer" and len(words) == 1 and words[0].rstrip().endswith(":"):
+        return True
+    if first == "at" and len(words) >= 2 and words[1].startswith('"'):
+        return True
+    if first == "at" and len(words) >= 4 and [w.lower().rstrip(":.,") for w in words[:4]] == ["at", "the", "same", "time"]:
+        return True
+    if first == "for" and len(words) >= 3 and second.replace(",", "").isdigit() and words[2].lower().rstrip(":.,") == "generated":
+        return True
+    if first == "find" and words[-1].lower().rstrip(":") == "where":
+        return True
+    return False
+
+
+def _looks_like_body_sentence(text):
+    stripped = text.lstrip()
+    if not stripped or not stripped[0].isupper():
+        return False
+    words = stripped.split()
+    first = words[0].lower().rstrip(":.,")
+    if first in _BODY_SENTENCE_SINGLE:
+        return True
+    if len(words) > 1:
+        second = words[1].lower().rstrip(":.,")
+        if (first, second) in _BODY_SENTENCE_PAIR:
+            return True
+    return False
+
+
+def _can_continue_onto(joined, base_indent, nxt_text, nxt_blank, nxt_tab):
+    if nxt_blank or nxt_tab:
+        return False
+    if _indent_of(nxt_text) <= base_indent:
+        return False
+    if _has_unclosed_quote(joined):
+        return False
+    if joined.endswith((".", ":")):
+        return False
+    if joined.endswith("?") and joined.lstrip().split()[0].lower() in QUESTION_WORDS:
+        return False
+    unclosed_paren = _paren_depth(joined) > 0
+    if not unclosed_paren and (joined.endswith('"') or _is_block_opener_start(joined)):
+        stripped_nxt = nxt_text.lstrip()
+        if _looks_like_body_sentence(nxt_text):
+            return False
+        if stripped_nxt and stripped_nxt[0].isupper() and stripped_nxt.endswith((".", ":", '"')):
+            return False
+    return True
 
 
 TOKEN_RE = re.compile(
     r"""
     (?P<STRING>"(?:[^"]|"")*")
-  | (?P<MONEY>\$[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?|\$[0-9]+(?:\.[0-9]+)?)
-  | (?P<PERCENT>[0-9]+(?:\.[0-9]+)?%)
+  | (?P<MONEY>[$€£¥][0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?|[$€£¥][0-9]+(?:\.[0-9]+)?)
+  | (?P<PERCENT>[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?%|[0-9]+(?:\.[0-9]+)?%)
   | (?P<NUMBER>[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?|[0-9]+(?:\.[0-9]+)?)
   | (?P<POS>'s\b)
   | (?P<WORD>[^\W\d_]\w*)
@@ -647,6 +823,13 @@ def tokenize(text, line, start, end, partial=None):
     while pos < end:
         m = TOKEN_RE.match(text, pos, end)
         if not m:
+            if (text[pos] == "'" and tokens and tokens[-1].kind == "WORD"
+                    and tokens[-1].end == pos and tokens[-1].low.endswith("s")
+                    and len(tokens[-1].text) >= 2 and tokens[-1].low not in _RESERVED_S_WORDS
+                    and (pos + 1 >= end or (not text[pos + 1].isalpha() and text[pos + 1] not in ("_", "'")))):
+                tokens.append(Token("POS", "'", pos))
+                pos += 1
+                continue
             if text[pos] == '"':
                 body = text.rstrip()
                 fix = swap(line, 0, len(body), body + '"') if end == len(text) else None
@@ -655,8 +838,7 @@ def tokenize(text, line, start, end, partial=None):
             message, hint, rule, at, width, fix = _symbol_advice(text, pos, line)
             raise EnglishError(message, line, at, width, hint, teach=rule, fix=fix)
         kind, raw = m.lastgroup, m.group()
-        if kind in ("NUMBER", "MONEY") and "," in raw and raw.lstrip("$").startswith("0"):
-            # "0,123": a comma marks thousands, so the first group can't be a lone 0.
+        if kind in ("NUMBER", "MONEY", "PERCENT") and "," in raw and raw.lstrip("$€£¥").startswith("0"):
             raise EnglishError(f'"{raw}" has a comma in the wrong place: a comma marks thousands, as in 1,000.',
                                line, pos, len(raw), "Write the number without the comma.", teach="number_form",
                                fix=swap(line, pos, pos + len(raw), raw.replace(",", "").lstrip("0") or "0")
@@ -668,9 +850,13 @@ def tokenize(text, line, start, end, partial=None):
             elif kind == "MONEY":
                 value = Fraction(raw[1:].replace(",", ""))
             elif kind == "PERCENT":
-                value = Fraction(raw[:-1]) / 100
+                value = Fraction(raw[:-1].replace(",", "")) / 100
             elif kind == "STRING":
-                value = raw[1:-1].replace('""', '"')  # "" inside quotes is one quote
+                if "\x00" in raw:
+                    nul_at = pos + raw.index("\x00")
+                    raise EnglishError('EnglishScript doesn\'t use "\\x00".', line, nul_at, 1,
+                                       "Take the NUL character out of the quoted text.", teach="marks")
+                value = raw[1:-1].replace('""', '"')
             tokens.append(Token(kind, raw, pos, value))
         pos = m.end()
     return tokens
@@ -731,16 +917,53 @@ def read_source(source, library=None, problems=None, unit=None):
     as_written = source.splitlines()
     source = "\n".join(_straight_apostrophes(line) for line in
                        source.replace("“", '"').replace("”", '"').split("\n"))
-    written = []  # (number, raw, text) of each line with a sentence on it
+    written = []
+    blank_since = False
     for number, straight in enumerate(source.splitlines(), 1):
+        if not straight.strip():
+            blank_since = True
+            continue
         text = _strip_comment(straight).rstrip()
         if text.strip():
             raw = as_written[number - 1] if number <= len(as_written) else straight
-            written.append((number, raw, text))
+            written.append((number, raw, text, blank_since))
+            blank_since = False
     lines = []
-    for k, (number, raw, text) in enumerate(written):
+    k = 0
+    while k < len(written):
+        number, raw, text, _ = written[k]
         indent = len(text) - len(text.lstrip())
-        line = Line(number, text, indent, library=library, unit=unit, raw=raw)
+        end_number = number
+        joined_any = False
+        segments = [(number, raw, indent, len(text), indent)]
+        if "\t" not in text[:indent]:
+            while k + 1 < len(written):
+                nxt_num, nxt_raw, nxt_text, nxt_blank = written[k + 1]
+                nxt_indent = _indent_of(nxt_text)
+                nxt_tab = "\t" in nxt_text[:nxt_indent]
+                if nxt_tab and _can_continue_onto(text, indent, nxt_text, nxt_blank, False):
+                    tab_line = Line(nxt_num, nxt_text, nxt_indent, library=library, unit=unit, raw=nxt_raw)
+                    report(EnglishError("This line is indented with a tab.", tab_line, 0, nxt_indent,
+                                        "Indent it with spaces instead.", teach="tabs"))
+                    j_start = len(text) + 1
+                    piece = nxt_text.lstrip()
+                    text = text + " " + piece
+                    segments.append((nxt_num, nxt_raw, j_start, len(text), nxt_indent))
+                    end_number = nxt_num
+                    joined_any = True
+                    k += 1
+                    continue
+                if not _can_continue_onto(text, indent, nxt_text, nxt_blank, nxt_tab):
+                    break
+                j_start = len(text) + 1
+                piece = nxt_text.lstrip()
+                text = text + " " + piece
+                segments.append((nxt_num, nxt_raw, j_start, len(text), nxt_indent))
+                end_number = nxt_num
+                joined_any = True
+                k += 1
+        line = Line(number, text, indent, library=library, unit=unit, raw=None if joined_any else raw,
+                    end_number=end_number, segments=segments if joined_any else [])
         if lines:
             lines[-1].after = line
         lines.append(line)
@@ -750,7 +973,7 @@ def read_source(source, library=None, problems=None, unit=None):
             line.broken = True
         words = text.split()
         if text.endswith("?") and words[0].lower() in QUESTION_WORDS:
-            line.question = True  # the compiler explains, once it knows the words
+            line.question = True
             text = text[:-1].rstrip() + "."
             line.text = text
         tokens = []
@@ -762,12 +985,14 @@ def read_source(source, library=None, problems=None, unit=None):
             line.terminator = ":" if text.endswith(":") else "."
             tokens.append(Token("END", "", len(text)))
             line.tokens = tokens
+            k += 1
             continue
         if _two_sentences(line, tokens, report):
             line.broken = True
             line.terminator = ":" if text.endswith(":") else "."
             tokens.append(Token("END", "", len(text)))
             line.tokens = tokens
+            k += 1
             continue
         last = tokens[-1]
         end_col = len(text)
@@ -775,19 +1000,19 @@ def read_source(source, library=None, problems=None, unit=None):
             line.terminator = last.text
             end_col = last.col
             tokens.pop()
-        elif last.kind != "STRING":  # a closing quote may end a sentence
-            # It opens a block if the next sentence is indented further.
+        elif last.kind != "STRING":
             opens = k + 1 < len(written) and _indent_of(written[k + 1][2]) > indent
             mark_ = ":" if opens else "."
             report(EnglishError(NO_COLON if opens else NO_PERIOD, line, len(text), 1, teach="colon" if opens else "period",
-                                fix=swap(line, len(text), len(text), mark_)))
-            line.unfinished = True  # read as if it ended properly; see below
+                                fix=None if joined_any else swap(line, len(text), len(text), mark_)))
+            line.unfinished = True
         if not tokens:
             report(EnglishError("This line has a period but no sentence.", line, indent, 1,
                                 "Write the sentence in front of the period, or take the line out.", teach="empty"))
             line.broken = True
         tokens.append(Token("END", "", end_col))
         line.tokens = tokens
+        k += 1
     # A sentence with no period or colon opens a block if the next one is indented further.
     for line, after in zip(lines, lines[1:]):
         if line.unfinished and after.indent > line.indent:
@@ -803,7 +1028,11 @@ QUESTION_WORDS = {
     "would", "shall", "may", "what", "who", "which", "how", "why", "where",
 }
 # Sentences that open a block, by their first word ("For example" is not one).
-OPENERS = ("if", "otherwise", "for", "repeat", "while", "try", "to", "whenever")
+OPENERS = (
+    "if", "otherwise", "for", "repeat", "while", "try", "to", "whenever", "together",
+    "using", "suppose", "consider", "possibility", "provided", "policy", "imagine", "propose",
+    "inputs", "examples", "counterexamples",
+)
 
 
 def _indent_of(text):
@@ -886,11 +1115,34 @@ def _nest(lines, report=_raise):
     return root
 
 
+def _line_is_opener(line):
+    toks = line.tokens
+    if not toks:
+        return False
+    first = toks[0]
+    if first.is_word(*OPENERS) and not (len(toks) > 1 and toks[1].is_word("example")):
+        return True
+    if len(toks) > 1 and (first.low, toks[1].low) in _BLOCK_OPENER_PAIR:
+        return True
+    if first.is_word("prefer") and len(toks) == 2:
+        return True
+    if first.is_word("at") and len(toks) >= 2 and toks[1].kind == "STRING":
+        return True
+    if first.is_word("find", "let") and len(toks) >= 3 and toks[-2].is_word("where"):
+        return True
+    if first.is_word("ask") and len(toks) >= 6:
+        words = [t.low for t in toks[:-1]]
+        if words[:6] == ["ask", "the", "model", "for", "a", "verified"]:
+            return True
+        if "allowing" in words and words[-1] == "to":
+            return True
+    return False
+
+
 def _check_blocks(lines, report=_raise, step=2):
     for line in lines:
         if line.terminator == ":" and not line.children and not line.broken:
-            first = line.tokens[0] if line.tokens else None
-            opens = first is not None and first.is_word(*OPENERS) and not line.tokens[1].is_word("example")
+            opens = _line_is_opener(line)
             colon = len(line.text) - 1
             lines_ahead = len(line.tokens) > 2 and line.tokens[-3].is_word("these") and line.tokens[-2].is_word("lines")
             if lines_ahead and not opens:

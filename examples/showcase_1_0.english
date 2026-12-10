@@ -1,0 +1,139 @@
+EnglishScript 1.0.
+Use the random library.
+
+A quantity is a whole number that is never negative.
+A discount is a percent between 0% and 100%.
+A positive amount is USD that is always positive.
+A euro price is EUR that is never negative.
+An email pattern looks like some letters or digits, "@", some letters or digits, ".", and at least 2 letters.
+An email address is text matching an email pattern.
+
+A bank account has a permanent account code (text),
+  a balance (USD),
+  and a private routing key (text).
+A bank account's balance is provably never less than $0.
+No two bank accounts may have the same account code.
+
+A customer has a permanent identifier (text),
+  a full title (text),
+  an email (email address),
+  a private password (text),
+  and an account (bank account).
+No two customers may have the same email.
+
+A product is a record with:
+  a sku (text).
+  a title (text).
+  a price (euro price).
+
+A recommendation is a record with:
+  a suggested discount (discount).
+  a pitch (text).
+
+A result of any value type is one of:
+  success with a value of that type.
+  failure with a reason (text).
+
+A page of any item type is a record with:
+  some entries (list of that type).
+  a page index (number).
+  a total count (number).
+
+A payment provider must know how to:
+  charge an amount (positive amount) from an account (bank account), giving (result of text).
+
+A payment provider must promise that:
+  For charge:
+    This verb produces no external effects.
+    This verb changes only the account's balance.
+    On failure, the account's balance stayed the same.
+
+Local Ledger is a payment provider:
+  To charge an amount (positive amount) from an account (bank account), giving (result of text):
+    This verb produces no external effects.
+    This verb changes only the account's balance.
+    On failure, the account's balance stayed the same.
+    Together as one change:
+      If the account's balance is less than the amount:
+        The answer is failure whose reason is "Not enough balance.".
+      Subtract the amount from the account's balance.
+      The answer is success whose value is "PAID-{the account's account code}".
+
+To work out the discounted price (USD) of a base (USD) with a cut (discount):
+  This value works only when the base is at least $0.
+  By the end, the answer is at least $0 and the answer is at most the base.
+  The answer is the base - (the cut of the base).
+
+To work out the loyalty steps (number) for a count (quantity):
+  Each recursive call uses a smaller count.
+  By the end, the answer is at least 0.
+  If the count is 0:
+    The answer is 0.
+  The answer is 1 + (the loyalty steps for (the count - 1)).
+
+To suggest the deal for a shopper (customer) on an item (product), giving (recommendation):
+  This verb may ask a model.
+  This verb uses no network.
+  This verb changes nothing.
+  By the end, the answer's suggested discount is between 0% and 25%.
+  Try up to 3 times, waiting 10 milliseconds between attempts:
+    Ask the model "Suggest a discount and short pitch for {the shopper's full title} buying {the item's title}."
+      about the item
+      and let drafted (recommendation) be the reply
+      where drafted's suggested discount is between 0% and 25%
+        and the length of drafted's pitch is at most 120.
+    The answer is drafted.
+  If that fails because of no model or a bad reply:
+    The answer is a recommendation whose suggested discount is 10% and whose pitch is "Standard member offer.".
+
+To check out a shopper (customer)
+  for an item (product)
+  at an exchange rate (number)
+  through a gateway (payment provider), giving (result of text):
+  This verb works only when the exchange rate is more than 0.
+  This verb may ask a model.
+  This verb uses no network.
+  Suggest the deal for the shopper on the item and let deal be the result.
+  Let base usd be the item's price converted to USD at the exchange rate.
+  Let final usd be the discounted price of base usd with (deal's suggested discount).
+  If final usd is more than $0:
+    In the gateway, charge final usd from (the shopper's account) and let outcome be the result.
+    The answer is outcome.
+  The answer is success whose value is "FREE".
+
+Seed randomness with 42.
+Draw a whole number from 1 to 100 and let lucky ticket be the result.
+In every case, lucky ticket is between 1 and 100.
+
+There is a bank account called Alice Vault
+  whose account code is "ACC-001",
+  whose balance is $250,
+  and whose routing key is "SECRET-999".
+There is a customer called Alice
+  whose identifier is "CUST-1",
+  whose full title is "Alice Chen",
+  whose email is "alice@example.com",
+  whose password is "hunter2",
+  and whose account is Alice Vault.
+
+Let catalog be a list of
+  (a product whose sku is "KB-1" and whose title is "Mechanical Keyboard" and whose price is 100 EUR)
+  and (a product whose sku is "MS-1" and whose title is "Wireless Mouse" and whose price is 40 EUR).
+Let premium be catalog where its price is at least 50 EUR.
+Let first page (page of product) be a page of product
+  whose entries are premium,
+  whose page index is 1,
+  and whose total count is the number of items in premium.
+
+In every case, every bank account's balance is at least $0.
+
+Let chosen item be item 1 of premium.
+If chosen item is nothing:
+  Fail because "Empty catalog.".
+Let tier points be the loyalty steps for (first page's total count).
+Check out Alice for chosen item at 1.1 through Local Ledger and let receipt be the result.
+Depending on receipt:
+  For success:
+    Say "Order confirmed: {receipt's value} (ticket #{lucky ticket}, tier {tier points}, balance {Alice Vault's balance})."
+  For failure:
+    Say "Order declined: {receipt's reason}."

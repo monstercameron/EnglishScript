@@ -1,0 +1,75 @@
+EnglishScript 0.1.
+
+Use the policy chapter.
+Use the formatting chapter as Display.
+Use the system library.
+
+There is a desk called Study whose state is deep work and whose daily budget is 3.
+
+Let vips be a set of "Mom", "Partner", and "Dr. Patel".
+Let sender counts be an empty map from text to number.
+Let audit log be an empty list of text.
+
+Let today be the date "2026-12-09".
+Let tomorrow be 1 day after today.
+
+Let inbox be an empty list of messages.
+Add (a message whose sender is "FlashDeals" and whose body is "URGENT! Claim your 90% off flash voucher before midnight!!!" and whose sent date is today and whose minute mark is 1045 and whose vip sender is no) to inbox.
+Add (a message whose sender is "Alex" and whose body is "Hey, want to grab ramen sometime this weekend?" and whose sent date is today and whose minute mark is 1050 and whose vip sender is no) to inbox.
+Add (a message whose sender is "Neighbor Sam" and whose body is "Your basement pipe is leaking water onto the driveway right now, please come home!" and whose sent date is today and whose minute mark is 1055 and whose vip sender is no) to inbox.
+Add (a message whose sender is "Mom" and whose body is "Landing at Terminal 2 in 20 minutes, can you pick me up?" and whose sent date is today and whose minute mark is 1060 and whose vip sender is yes) to inbox.
+Add (a message whose sender is "Newsletter Bot" and whose body is "Top 10 productivity hacks for December 2026" and whose sent date is today and whose minute mark is 1065 and whose vip sender is no) to inbox.
+
+Let sample note be a message whose sender is "Mom" and whose body is "On my way" and whose sent date is today and whose minute mark is 1060 and whose vip sender is yes.
+Redact sample note with "On my way" and let checked note be the result.
+In every case, checked note's vip sender is yes.
+In every case, Study's interruptions used is at most Study's daily budget.
+
+Verify batch conservation for 5.
+
+Say "=== Personal Focus Bouncer (EnglishScript 0.1.0) ==="
+Say "Date: {today} ({the weekday of today}) | Horizon: {the days from today to tomorrow} day | Mode: {Study's state} | Budget: {Study's daily budget}"
+Say a blank line.
+
+Let results be an empty list of verdicts.
+
+For each item at position in inbox:
+  Each time round, Study's interruptions used is at least 0 and Study's interruptions used is at most Study's daily budget.
+  Each time round, Study's held count is at least 0 and Study's muted count is at least 0.
+  Let vip match be whether (item's sender is in vips).
+  Let clean body be Display's clean preview of (item's body).
+  Redact item with clean body and let preview note be the result.
+  Let seen before be the entry for (item's sender) in sender counts or else 0.
+  Set the entry for (item's sender) in sender counts to seen before + 1.
+
+  Try:
+    Triage item on Study and let outcome be the result.
+    Add outcome to results.
+    Let stamp be Display's clock label of (item's minute mark).
+    Let stats be Display's token summary of (item's body).
+    Depending on outcome:
+      For interrupt:
+        Say "[{position}] {stamp} BREAK THROUGH | {preview note's sender} (VIP={vip match}): {preview note's body}"
+        Say "    Reason: {outcome's reason} | Signals: {stats}"
+      For digest:
+        Say "[{position}] {stamp} HOLD ({outcome's wait minutes}m) | {preview note's sender}: {outcome's headline}"
+        Say "    Auto-reply: {outcome's response draft}"
+      For silence:
+        Say "[{position}] {stamp} SILENCED | {preview note's sender}: {outcome's reason}"
+    If position is 1:
+      Say "    JSON export sample: {the json of outcome}"
+  Either way:
+    Add "processed #{position} from {preview note's sender}" to audit log.
+
+In every case, Study's interruptions used is at least 0 and Study's interruptions used is at most Study's daily budget.
+In every case, Study's held count is at least 0 and Study's muted count is at least 0.
+
+Let shielded be Study's held count + Study's muted count.
+Let total count be the number of items in inbox.
+Let ratio be Display's protection ratio of shielded from total count.
+
+Say a blank line.
+Say "=== Focus Summary ==="
+Say "Interruptions used: {Study's interruptions used} / {Study's daily budget} (remaining: {Study's remaining slots})"
+Say "Held for digest: {Study's held count} | Silenced: {Study's muted count} | Shielded ratio: {ratio}"
+Say "Audit trail entries: {the number of items in audit log} | Verdicts stored: {the number of items in results}"

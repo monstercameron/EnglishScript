@@ -1,0 +1,1214 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date as _Date
+from fractions import Fraction
+
+from .lexer import EnglishError
+from .runtime import ProviderValue, TaggedValue, Thing, alive, fmt, parse_date
+
+
+@dataclass
+class LifecycleSpec:
+    choice_set: str
+    initial: str = None
+    initial_line: object = None
+    edges: dict = field(default_factory=dict)
+    edge_lines: dict = field(default_factory=dict)
+    kind_shorthand: str = None
+    prop_name: str = None
+    terminal: frozenset = frozenset()
+
+
+@dataclass
+class AuthorityRule:
+    kind: str
+    verb_key: str
+    actor_kind: str = None
+    actor_kinds: tuple = ()
+    actor_name: str = None
+    cond_fn: object = None
+    cond_sym: object = None
+    cond_text: str = ""
+    line: object = None
+    text: str = ""
+    is_constitution: bool = False
+
+
+@dataclass
+class AssumptionDef:
+    name: str
+    line: object
+    prose: str = None
+    cond_fn: object = None
+    cond_sym: object = None
+    cond_text: str = ""
+    deps: frozenset = frozenset()
+
+
+def init_policy_state(c):
+    c.pc_protected_stack = []
+    c.pc_exit_protected = None
+    c.pc_source_deps_stack = []
+    c.try_saw_protected_stack = []
+    c.pc_protected_calls = []
+    c.pc_protected_priv_mutations = []
+    c.needed_ability_calls = []
+    c.declassifications = []
+    c.depends_only_rules = []
+    c.lifecycles = {}
+    c.kind_lifecycles = {}
+    c.lifecycle_transitions = []
+    c.lifecycle_narrow = {}
+    c.handled_abilities = set()
+    c.authority_rules = {}
+    c.authority_checks = []
+    c.in_actor_scope = 0
+    c.assumptions = {}
+    c.assumption_order = []
+    c.active_assumptions = frozenset()
+    c.rule_metadata = {}
+    c.adaptations = []
+    c.m9_assumptions = []
+    c.empirical_notes = []
+    c.pending_authority_rules = []
+
+
+def current_pc_protected(c):
+    if c.pc_protected_stack:
+        return True, c.pc_protected_stack[-1][0], c.pc_protected_stack[-1][1]
+    if c.pc_exit_protected is not None:
+        return True, c.pc_exit_protected[0], c.pc_exit_protected[1]
+    return False, None, None
+
+
+def push_pc_protected(c, source_desc, line_num):
+    c.pc_protected_stack.append((source_desc, line_num))
+
+
+def pop_pc_protected(c):
+    if c.pc_protected_stack:
+        c.pc_protected_stack.pop()
+
+
+def current_pc_source_deps(c):
+    if not c.pc_source_deps_stack:
+        return frozenset()
+    out = set()
+    for deps in c.pc_source_deps_stack:
+        out.update(deps)
+    return frozenset(out)
+
+
+def mark_try_protected(c, src, ln):
+    if c.try_saw_protected_stack:
+        c.try_saw_protected_stack[-1] = (src, ln)
+
+
+def _indef_article(word):
+    low = (word or "").strip().lower()
+    if low and low[0] in "aeiou":
+        return f"an {word}"
+    return f"a {word}"
+
+
+def check_pc_sink(c, s, sink_name, span=None):
+    active, src, ln = current_pc_protected(c)
+    if not active:
+        return
+    where = f" on line {ln}" if ln else ""
+    msg = (
+        f"Sending to {sink_name} runs only when the private check ({src}){where} holds, "
+        "which would reveal private information."
+    )
+    if span is not None:
+        s.fail_span(msg, span, teach="privacy")
+    s.fail(msg, s.toks[0], teach="privacy")
+
+
+def check_pc_mutation(c, s, is_private, target_desc, span=None, verb_word="Changing"):
+    if is_private:
+        return
+    active, src, ln = current_pc_protected(c)
+    if not active:
+        return
+    where = f" on line {ln}" if ln else ""
+    prefix = "" if target_desc.lower().startswith(("creating ", "removing ")) else f"{verb_word} "
+    lead = f"{prefix}{target_desc}"
+    lead = lead[0].upper() + lead[1:] if lead else lead
+    msg = (
+        f"{lead} runs only when the private check ({src}){where} holds, "
+        "which would reveal private information."
+    )
+    if span is not None:
+        s.fail_span(msg, span, teach="privacy")
+    s.fail(msg, s.toks[0], teach="privacy")
+
+
+def mark_binding_from_pc(c, binding):
+    active, src, ln = current_pc_protected(c)
+    if active and binding is not None:
+        binding.protected = True
+        if not binding.protected_from:
+            where = f" checked on line {ln}" if ln else ""
+            binding.protected_from = f"{src}{where}"
+
+
+def stmt_release(c, s):
+    if "release" in c.procs:
+        s.fail(
+            '"Release" could mean your verb "release" or releasing a local value as public.',
+            s.toks[0],
+            hint='Rename your verb "release" so each sentence reads one way.',
+            teach="ambiguous_name",
+        )
+    s.next()
+    c.needs_block(s, False)
+    s.eat_word("the")
+    toks = []
+    while not s.at_end() and not s.at_words("as", "public"):
+        toks.append(s.next())
+    if not toks:
+        s.fail('Write "Release <name> as public because \"<reason>\"."', s.peek(), teach="privacy")
+    vname = " ".join(t.low for t in toks)
+    binding = c.scope.find(vname)
+    if binding is None:
+        s.fail_span(f'I don\'t know a local value called "{vname}" to release.', (toks[0].col, toks[-1].end), teach="unknown_variable")
+    if binding.slot in c.globals.names and c.scope is not c.globals:
+        s.fail_span(
+            f'"{vname}" is a top-level variable; release only a local variable or copy it first.',
+            (toks[0].col, toks[-1].end),
+            teach="privacy",
+        )
+    if c.type_contains_protected(binding.type):
+        s.fail_span(
+            f'"{vname}" holds a type containing private or confidential fields and cannot be released as public. Copy only non-private fields first.',
+            (toks[0].col, toks[-1].end),
+            teach="privacy",
+        )
+    s.expect_word("as", teach="privacy")
+    s.expect_word("public", teach="privacy")
+    s.expect_word("because", hint='Write: Release <name> as public because "<reason>".', teach="privacy")
+    rtok = s.peek()
+    if rtok.kind != "STRING":
+        s.fail('Give a plain-English reason in quotes after "because".', rtok, teach="privacy")
+    s.next()
+    reason = rtok.value.strip()
+    if not reason:
+        s.fail('Give a non-empty plain-English reason after "because".', rtok, teach="privacy")
+    c.end(s)
+    binding.protected = False
+    binding.protected_from = None
+    binding.role_deps = frozenset()
+    binding.global_deps = frozenset()
+    c.declassifications.append({
+        "file": c.unit.file if c.unit else None,
+        "line": s.line.number,
+        "name": vname,
+        "reason": reason,
+    })
+
+    def step(env):
+        return None
+    from .prover import SNoop
+    step.sym = SNoop()
+    return step
+
+
+def release_ahead(s):
+    if not s.at_word("release"):
+        return False
+    words = [t.low for t in s.toks[:-1]]
+    for j in range(1, len(words) - 2):
+        if words[j] == "as" and words[j + 1] == "public":
+            return True
+    return False
+
+
+def depends_only_ahead(s):
+    words = [t.low for t in s.toks[:-1]]
+    for j in range(1, len(words) - 2):
+        if words[j] == "depends" and words[j + 1] == "only" and words[j + 2] == "on":
+            return True
+    return False
+
+
+def parse_depends_only(c, s, owner, is_workout):
+    c.needs_block(s, False)
+    target_kind = "answer"
+    target_desc = "the answer"
+    if s.at_words("the", "answer", "depends", "only", "on"):
+        for _ in range(5):
+            s.next()
+    else:
+        tgt_toks = []
+        while not s.at_end() and not s.at_words("depends", "only", "on"):
+            tgt_toks.append(s.next())
+        target_kind = "target"
+        target_desc = " ".join(t.text for t in tgt_toks)
+        for _ in range(3):
+            s.next()
+    allowed = set()
+    while not s.at_end():
+        start = s.i
+        s.eat_word("the")
+        part_toks = []
+        while not s.at_end() and not s.peek().is_punct(",") and not s.at_word("and"):
+            part_toks.append(s.next())
+        if not part_toks:
+            s.fail('List the allowed inputs after "depends only on".', s.peek(), teach="privacy")
+        norm = " ".join(t.low for t in part_toks).replace(" 's ", "'s ")
+        allowed.add(norm)
+        if s.eat_punct(","):
+            s.eat_word("and")
+            continue
+        if s.eat_word("and"):
+            continue
+        break
+    c.end(s)
+    if not hasattr(owner, "depends_only_on"):
+        owner.depends_only_on = []
+    owner.depends_only_on.append((target_kind, target_desc, frozenset(allowed), s.line))
+    c.depends_only_rules.append((owner, is_workout, target_kind, target_desc, frozenset(allowed), s.line))
+
+
+def lifecycle_decl_ahead(c, s):
+    if not s.at_word("a", "an"):
+        return False
+    words = [t.low for t in s.toks[:-1]]
+    for j in range(2, len(words) - 1):
+        if words[j] == "begins" and words[j + 1] == "as":
+            return True
+        if j + 2 < len(words) and words[j] == "may" and words[j + 1] == "move" and words[j + 2] == "from":
+            return True
+    return False
+
+
+def _ensure_kind_lifecycle_choice_set(c, s, K):
+    from .compiler import ChoiceSet, Adj
+    if K.name in c.kind_lifecycles:
+        return c.kind_lifecycles[K.name]
+    cs_name = f"\0life:{K.name}"
+    cs = ChoiceSet(cs_name, f"{K.word} state", [], unit=K.unit, line=s.line, displays=[])
+    c.choice_sets[cs_name] = cs
+    prop_name = "\0state"
+    K.fields[prop_name] = cs_name
+    spec = LifecycleSpec(choice_set=cs_name, kind_shorthand=K.name, prop_name=prop_name)
+    c.lifecycles[cs_name] = spec
+    c.kind_lifecycles[K.name] = spec
+    return spec
+
+
+def _register_kind_lifecycle_state(c, s, K, spec, state_word):
+    from .compiler import Adj
+    cs = c.choice_sets[spec.choice_set]
+    low = state_word.lower()
+    if low not in cs.choices:
+        cs.choices.append(low)
+        cs.displays.append(state_word)
+    if low not in K.adjectives:
+        def make_test(st_val):
+            return lambda world, thing, st_val=st_val: thing.fields.get(spec.prop_name) == st_val
+        adj = Adj(low, make_test(low), f"{K.word} lifecycle state {state_word}", stored=True, local=True,
+                  unit=K.unit, line=s.line, mark=f"\0lstate:{low}", owner_kind=K.name)
+        K.adjectives[low] = adj
+        c.adjective_names.add(low)
+
+
+def define_lifecycle_decl(c, s):
+    c.needs_block(s, False)
+    s.next()
+    subject_toks = []
+    while not s.at_end() and not s.at_words("begins", "as") and not s.at_words("may", "move", "from"):
+        subject_toks.append(s.next())
+    if not subject_toks:
+        s.fail('Name a choice set or kind before "begins as" or "may move from".', s.peek(), teach="sentence_form")
+    subj_name = " ".join(t.low for t in subject_toks)
+    cs = c.choice_names.get(subj_name)
+    K = None
+    if cs is None:
+        entry = c.nouns.get(subj_name)
+        if entry is not None and not entry[1]:
+            K = c.kinds.get(entry[0])
+    if cs is None and K is None:
+        s.fail_span(
+            f'I don\'t know a choice set or kind called "{subj_name}".',
+            (subject_toks[0].col, subject_toks[-1].end),
+            teach="unknown_kind",
+        )
+    if cs is not None:
+        spec = c.lifecycles.setdefault(cs.name, LifecycleSpec(choice_set=cs.name))
+    else:
+        spec = _ensure_kind_lifecycle_choice_set(c, s, K)
+        cs = c.choice_sets[spec.choice_set]
+
+    if s.at_words("begins", "as"):
+        s.next()
+        s.next()
+        vtoks = []
+        while not s.at_end():
+            vtoks.append(s.next())
+        if not vtoks:
+            s.fail('Name the starting state after "begins as".', s.peek(), teach="sentence_form")
+        vword = " ".join(t.text for t in vtoks)
+        vlow = vword.lower()
+        if K is not None:
+            _register_kind_lifecycle_state(c, s, K, spec, vword)
+            K.starts[spec.prop_name] = vword
+        elif vlow not in cs.choices:
+            s.fail_span(f'"{vword}" is not one of the choices of {cs.word}.', (vtoks[0].col, vtoks[-1].end), teach="choice")
+        if spec.initial is not None:
+            s.fail(f'A {cs.word if K is None else K.word} already begins as {spec.initial}.', s.toks[0], teach="taken")
+        spec.initial = vlow
+        spec.initial_line = s.line
+        cs.lifecycle = spec
+        c.has_promises = True
+        c.end(s)
+        return None
+
+    s.next()
+    s.next()
+    s.next()
+    sources = []
+    while not s.at_end() and not s.at_word("to"):
+        ptoks = []
+        while not s.at_end() and not s.at_word("to", "or") and not s.peek().is_punct(","):
+            ptoks.append(s.next())
+        if not ptoks:
+            s.fail('Name the starting state after "from".', s.peek(), teach="sentence_form")
+        sword = " ".join(t.text for t in ptoks)
+        slow = sword.lower()
+        if K is not None:
+            _register_kind_lifecycle_state(c, s, K, spec, sword)
+        elif slow not in cs.choices:
+            s.fail_span(f'"{sword}" is not one of the choices of {cs.word}.', (ptoks[0].col, ptoks[-1].end), teach="choice")
+        sources.append(slow)
+        if s.eat_punct(","):
+            s.eat_word("or")
+            continue
+        if s.eat_word("or"):
+            continue
+        break
+    s.expect_word("to", hint='Write: A <kind> may move from <state> to <state>.', teach="sentence_form")
+    dtoks = []
+    while not s.at_end():
+        dtoks.append(s.next())
+    if not dtoks:
+        s.fail('Name the target state after "to".', s.peek(), teach="sentence_form")
+    dword = " ".join(t.text for t in dtoks)
+    dlow = dword.lower()
+    if K is not None:
+        _register_kind_lifecycle_state(c, s, K, spec, dword)
+    elif dlow not in cs.choices:
+        s.fail_span(f'"{dword}" is not one of the choices of {cs.word}.', (dtoks[0].col, dtoks[-1].end), teach="choice")
+    c.end(s)
+    prev = spec.edges.get(dlow, frozenset())
+    spec.edges[dlow] = prev | frozenset(sources)
+    spec.edge_lines[dlow] = s.line
+    cs.lifecycle = spec
+    c.has_promises = True
+    return None
+
+
+def finalize_lifecycles(c, linting=False):
+    errors = []
+    for cs_name, spec in c.lifecycles.items():
+        cs = c.choice_sets[cs_name]
+        if spec.initial is None:
+            continue
+        adj = {ch: set() for ch in cs.choices}
+        for dst, srcs in spec.edges.items():
+            for src in srcs:
+                adj.setdefault(src, set()).add(dst)
+        seen = {spec.initial}
+        queue = [spec.initial]
+        while queue:
+            cur = queue.pop(0)
+            for nxt in adj.get(cur, ()):
+                if nxt not in seen:
+                    seen.add(nxt)
+                    queue.append(nxt)
+        spec.terminal = frozenset(ch for ch in cs.choices if not adj.get(ch))
+        for ch in cs.choices:
+            if ch not in seen:
+                label = c.kinds[spec.kind_shorthand].word if spec.kind_shorthand else cs.word
+                err = EnglishError(
+                    f'In {label}, "{ch}" can never be reached from its starting state "{spec.initial}".',
+                    spec.initial_line or cs.line,
+                    teach="promise_broken",
+                )
+                errors.append(err)
+    if errors:
+        if linting and c.lint is not None:
+            for e in errors:
+                c.lint.add(e, "error")
+        else:
+            raise errors[0]
+
+
+def verify_lifecycle_transition_runtime(spec, cs_word, old_val, new_val, line=None):
+    old_tag = old_val.tag.lower() if isinstance(old_val, TaggedValue) else str(old_val).lower()
+    new_tag = new_val.tag.lower() if isinstance(new_val, TaggedValue) else str(new_val).lower()
+    allowed = spec.edges.get(new_tag, frozenset())
+    if old_tag not in allowed:
+        art = _indef_article(cs_word)
+        lead = art[0].upper() + art[1:]
+        if allowed:
+            allowed_text = " or ".join(sorted(allowed))
+            msg = f"{lead} may move to {new_tag} only from {allowed_text}, not from {old_tag}."
+        else:
+            msg = f"{lead} may not move from {old_tag} to {new_tag}."
+        raise EnglishError(msg, line, stage="run", recoverable=True, teach="rule_broken")
+
+
+def using_ahead(s):
+    if not s.at_word("using") or s.line.terminator != ":":
+        return False
+    words = [t.low for t in s.toks[:-1]]
+    for j in range(1, len(words) - 2):
+        if words[j] == "as" and words[j + 1] == "the":
+            return True
+    return False
+
+
+def stmt_using(c, s):
+    c.needs_block(s, True)
+    s.next()
+    if s.at_words("the", "fixed", "date"):
+        for _ in range(3):
+            s.next()
+        dt_expr = c.expr(s)
+        c.need(s, dt_expr)
+        if dt_expr.type != "text":
+            s.fail_span('Write a quoted date after "Using the fixed date", such as "2026-06-15".', dt_expr.span, teach="fit")
+        s.expect_word("as", teach="sentence_form")
+        s.expect_word("the", teach="sentence_form")
+        s.expect_word("clock", teach="sentence_form")
+        c.end(s)
+        if dt_expr.literal:
+            parsed = parse_date(dt_expr.fn(None))
+            if parsed is None:
+                s.fail_span('Write a calendar date as "YYYY-MM-DD" after "Using the fixed date".', dt_expr.span, teach="types")
+        body = c.block(s.line.children)
+        dt_fn = dt_expr.fn
+
+        def step(env):
+            raw = dt_fn(env)
+            val = parse_date(raw)
+            if val is None:
+                raise EnglishError(f'"{raw}" is not a YYYY-MM-DD calendar date.', s.line, stage="run", recoverable=True, teach="types")
+            env.world.push_handler("clock", val)
+            try:
+                c.run_block(body, env)
+            finally:
+                env.world.pop_handler("clock")
+        from .compiler import may_wait, carry_out
+        from .runtime import Env
+        if may_wait(body):
+            async def waiting(env):
+                raw = dt_fn(env)
+                val = parse_date(raw)
+                if val is None:
+                    raise EnglishError(f'"{raw}" is not a YYYY-MM-DD calendar date.', s.line, stage="run", recoverable=True, teach="types")
+                env.world.push_handler("clock", val)
+                try:
+                    await carry_out(body, Env(env))
+                finally:
+                    env.world.pop_handler("clock")
+            step.waits = waiting
+        from .prover import SSeq
+        step.sym = SSeq(tuple(getattr(st, "sym", None) for st in body))
+        step.answers = c.answers(body)
+        step.leaves = c.leaves(body)
+        return step
+
+    if s.at_words("the", "replay"):
+        s.next()
+        s.next()
+        path_expr = c.expr(s)
+        c.need(s, path_expr)
+        if path_expr.type != "text":
+            s.fail_span('Write a quoted replay file path after "Using the replay".', path_expr.span, teach="fit")
+        s.expect_word("as", teach="sentence_form")
+        s.expect_word("the", teach="sentence_form")
+        ab_tok = s.next()
+        if not ab_tok.is_word("judge", "model"):
+            s.fail('A replay handler installs as "the judge" or "the model".', ab_tok, teach="sentence_form")
+        ab_name = ab_tok.low
+        c.end(s)
+        body = c.block(s.line.children)
+        pfn = path_expr.fn
+
+        def step(env):
+            from . import models as _models
+            path_text = pfn(env)
+            pair = _models.connect(f"replay:{path_text}")
+            handler_obj = pair[1] if ab_name == "judge" else pair[0]
+            env.world.push_handler(ab_name, (f"replay:{path_text}", handler_obj, getattr(pair, "judges", None)))
+            try:
+                c.run_block(body, env)
+            finally:
+                env.world.pop_handler(ab_name)
+        from .prover import SSeq
+        step.sym = SSeq(tuple(getattr(st, "sym", None) for st in body))
+        step.answers = c.answers(body)
+        step.leaves = c.leaves(body)
+        return step
+
+    prov_expr = c.expr(s)
+    c.need(s, prov_expr)
+    s.expect_word("as", hint='Write: Using <provider> as the <contract>:', teach="sentence_form")
+    s.expect_word("the", teach="sentence_form")
+    ab_toks = []
+    while not s.at_end():
+        ab_toks.append(s.next())
+    if not ab_toks:
+        s.fail('Name the contract or ability after "as the".', s.peek(), teach="sentence_form")
+    ab_word = " ".join(t.low for t in ab_toks)
+    c.end(s)
+    if ab_word in ("judge", "model", "web"):
+        if prov_expr.type not in c.contracts:
+            s.fail_span(
+                f'"{prov_expr.text}" must be a contract provider to be installed as the {ab_word}.',
+                prov_expr.span,
+                teach="contract",
+            )
+        ab_key = ab_word
+    else:
+        entry = c.contract_names.get(ab_word)
+        if entry is None:
+            s.fail_span(f'I don\'t know a contract called "{ab_word}".', (ab_toks[0].col, ab_toks[-1].end), teach="unknown")
+        ab_key = entry[0]
+        if prov_expr.type != ab_key:
+            s.fail_span(
+                f"{prov_expr.text} does not fulfill {ab_word}.",
+                prov_expr.span,
+                teach="contract",
+            )
+    saved_abilities = set(c.handled_abilities)
+    c.handled_abilities.add(ab_key)
+    try:
+        body = c.block(s.line.children)
+    finally:
+        c.handled_abilities = saved_abilities
+    pfn = prov_expr.fn
+
+    def step(env):
+        val = pfn(env)
+        env.world.push_handler(ab_key, val)
+        try:
+            c.run_block(body, env)
+        finally:
+            env.world.pop_handler(ab_key)
+    from .compiler import may_wait, carry_out
+    from .runtime import Env
+    if may_wait(body):
+        async def waiting(env):
+            val = pfn(env)
+            env.world.push_handler(ab_key, val)
+            try:
+                await carry_out(body, Env(env))
+            finally:
+                env.world.pop_handler(ab_key)
+        step.waits = waiting
+    from .prover import SSeq
+    step.sym = SSeq(tuple(getattr(st, "sym", None) for st in body))
+    step.answers = c.answers(body)
+    step.leaves = c.leaves(body)
+    return step
+
+
+def authority_rule_ahead(c, s):
+    if s.line.terminator != ".":
+        return False
+    words = [t.low for t in s.toks[:-1]]
+    if len(words) < 3:
+        return False
+    if words[0] == "nobody" and words[1] == "may":
+        return True
+    if words[0] == "no" and words[1] == "model" and words[2] == "may":
+        return True
+    if words[0] == "only" and "may" in words[2:]:
+        return True
+    if "may" in words[1:]:
+        idx = words.index("may")
+        if idx + 1 < len(words) and words[idx + 1] in ("move", "never", "be"):
+            return False
+        if words[0] == "this" and words[1] in ("verb", "value"):
+            return False
+        if words[0] in ("a", "an"):
+            sub_words = words[1:idx]
+            if "whose" in sub_words:
+                sub_words = sub_words[:sub_words.index("whose")]
+            cand = " ".join(sub_words)
+            if cand in c.nouns:
+                return True
+        else:
+            cand = " ".join(words[:idx])
+            if cand in c.names:
+                return True
+    return False
+
+
+def _match_verb_in_authority(c, s):
+    verbs = c.verbs_ahead(s)
+    if not verbs:
+        s.fail(f'I don\'t know a verb starting with "{s.peek().text}".', s.peek(), teach="unknown_verb")
+    vkey, count = verbs[0]
+    for _ in range(count):
+        s.next()
+    return c.procs[vkey]
+
+
+def define_authority_rule(c, s):
+    c.needs_block(s, False)
+    first = s.peek()
+    rule_kind = "allow"
+    actor_kind = None
+    actor_kinds = []
+    actor_name = None
+    if s.at_words("nobody", "may"):
+        s.next()
+        s.next()
+        rule_kind = "deny_all"
+    elif s.at_words("no", "model", "may"):
+        s.next()
+        s.next()
+        s.next()
+        rule_kind = "deny_model"
+    elif s.at_word("only"):
+        s.next()
+        rule_kind = "only"
+        while not s.at_end() and not s.at_word("may"):
+            s.eat_word("a", "an")
+            nm = c.match_noun(s, singular_only=True)
+            if nm is None:
+                s.fail('Expected an actor kind after "Only".', s.peek(), teach="unknown_kind")
+            for _ in range(nm[1]):
+                s.next()
+            actor_kinds.append(nm[2])
+            if s.eat_word("or"):
+                continue
+            break
+        s.expect_word("may", teach="authority")
+    elif s.at_word("a", "an"):
+        s.next()
+        nm = c.match_noun(s, singular_only=True)
+        if nm is None:
+            s.fail('Expected an actor kind before "may".', s.peek(), teach="unknown_kind")
+        for _ in range(nm[1]):
+            s.next()
+        actor_kind = nm[2]
+        whose_toks = []
+        if s.eat_word("whose"):
+            while not s.at_end() and not s.at_word("may"):
+                whose_toks.append(s.next())
+        s.expect_word("may", teach="authority")
+    else:
+        whose_toks = []
+        m = c.match_words(s, c.names)
+        if m is None:
+            s.fail('Expected an actor name before "may".', s.peek(), teach="unknown")
+        actor_name = m[0]
+        for _ in range(m[1]):
+            s.next()
+        s.expect_word("may", teach="authority")
+
+    if rule_kind in ("deny_all", "deny_model", "only"):
+        whose_toks = []
+
+    proc = _match_verb_in_authority(c, s)
+    from .compiler import Scope, Binding, Sentence
+    rscope = Scope(c.globals)
+    actor_slot = "\0auth_actor"
+    if actor_kind is not None:
+        ab = Binding(c.kinds[actor_kind].word, actor_kind, slot=actor_slot)
+        rscope.names[c.kinds[actor_kind].word] = ab
+        rscope.names[actor_slot] = ab
+    elif actor_kinds:
+        ab = Binding(c.kinds[actor_kinds[0]].word, actor_kinds[0], slot=actor_slot)
+        rscope.names[c.kinds[actor_kinds[0]].word] = ab
+        rscope.names[actor_slot] = ab
+
+    for p in proc.params:
+        rscope.names[p.name] = Binding(p.name, p.type, slot=p.name)
+
+    while not s.at_end() and not s.at_word("when"):
+        s.next()
+
+    cond_fn = None
+    cond_sym = None
+    cond_text = ""
+    if whose_toks and actor_kind is not None:
+        from .lexer import Token
+        aword = c.kinds[actor_kind].word
+        prefix = [Token("WORD", "the", whose_toks[0].col)]
+        for w in aword.split():
+            prefix.append(Token("WORD", w, whose_toks[0].col))
+        prefix.append(Token("POS", "'s", whose_toks[0].col))
+        wsub = Sentence(s.line, prefix + whose_toks + [s.toks[-1]])
+        saved_scope = c.scope
+        c.scope = rscope
+        try:
+            wcond = c.condition(wsub)
+            cond_fn = wcond.fn
+            cond_sym = wcond.sym
+            cond_text = " ".join(t.text for t in whose_toks)
+        finally:
+            c.scope = saved_scope
+    if s.eat_word("when"):
+        cstart = s.peek().col
+        saved_scope = c.scope
+        c.scope = rscope
+        try:
+            cond = c.condition(s)
+            if cond_fn is not None:
+                prev_fn = cond_fn
+                cond_fn = lambda env, f1=prev_fn, f2=cond.fn: f1(env) and f2(env)
+            else:
+                cond_fn = cond.fn
+            if cond_sym is not None and cond.sym is not None:
+                from .prover import SBool
+                cond_sym = SBool("and", (cond_sym, cond.sym))
+            elif cond_sym is None:
+                cond_sym = cond.sym
+            wtxt = s.line.text[cstart:s.prev_end(cstart)].strip()
+            cond_text = f"{cond_text} and {wtxt}" if cond_text else wtxt
+        finally:
+            c.scope = saved_scope
+    c.end(s)
+    if rule_kind == "deny_all":
+        c.has_promises = True
+    rule = AuthorityRule(
+        kind=rule_kind,
+        verb_key=proc.verb,
+        actor_kind=actor_kind,
+        actor_kinds=tuple(actor_kinds),
+        actor_name=actor_name,
+        cond_fn=cond_fn,
+        cond_sym=cond_sym,
+        cond_text=cond_text,
+        line=s.line,
+        text=s.line.text.strip(),
+        is_constitution=bool(getattr(c.unit, "is_constitution", False)),
+    )
+    c.authority_rules.setdefault(proc.verb, []).append(rule)
+    return None
+
+
+def acting_as_ahead(s):
+    return s.at_words("acting", "as") and s.line.terminator == ":"
+
+
+def stmt_acting_as(c, s):
+    c.needs_block(s, True)
+    s.next()
+    s.next()
+    actor_expr = c.expr(s)
+    c.need(s, actor_expr)
+    if actor_expr.type not in c.kinds or c.kinds[actor_expr.type].is_record:
+        s.fail_span('"Acting as" needs a thing representing an actor.', actor_expr.span, teach="authority")
+    if getattr(actor_expr, "integrity", None) == "opinion":
+        s.fail_span(
+            f'"{actor_expr.text}" comes from a model or judge opinion and cannot be used in "Acting as".',
+            actor_expr.span,
+            teach="evidence",
+        )
+    c.end(s)
+    c.in_actor_scope += 1
+    try:
+        body = c.block(s.line.children)
+    finally:
+        c.in_actor_scope -= 1
+    afn = actor_expr.fn
+
+    def step(env):
+        actor = alive(afn(env))
+        env.world.actor_stack.append(actor)
+        try:
+            c.run_block(body, env)
+        finally:
+            env.world.actor_stack.pop()
+    from .compiler import may_wait, carry_out
+    from .runtime import Env
+    if may_wait(body):
+        async def waiting(env):
+            actor = alive(afn(env))
+            env.world.actor_stack.append(actor)
+            try:
+                await carry_out(body, Env(env))
+            finally:
+                env.world.actor_stack.pop()
+        step.waits = waiting
+    from .prover import SSeq
+    step.sym = SSeq(tuple(getattr(st, "sym", None) for st in body))
+    step.answers = c.answers(body)
+    step.leaves = c.leaves(body)
+    return step
+
+
+def authorize_ahead(s):
+    return s.at_word("authorize") and "on" in [t.low for t in s.toks[1:-1]]
+
+
+def stmt_authorize(c, s):
+    if "authorize" in c.procs:
+        s.fail(
+            '"Authorize" could mean your verb "authorize" or an authority delegation.',
+            s.toks[0],
+            hint='Rename your verb "authorize" so each sentence reads one way.',
+            teach="ambiguous_name",
+        )
+    c.needs_block(s, False)
+    s.next()
+    grantee = c.expr(s)
+    c.need(s, grantee)
+    if grantee.type not in c.kinds or c.kinds[grantee.type].is_record:
+        s.fail_span('"Authorize" needs a thing representing an actor as the grantee.', grantee.span, teach="authority")
+    s.expect_word("on", teach="authority")
+    s.expect_word("behalf", teach="authority")
+    s.expect_word("of", teach="authority")
+    grantor = c.expr(s)
+    c.need(s, grantor)
+    if grantor.type not in c.kinds or c.kinds[grantor.type].is_record:
+        s.fail_span('"Authorize" needs a thing representing an actor as the grantor.', grantor.span, teach="authority")
+    s.expect_word("to", teach="authority")
+    proc = _match_verb_in_authority(c, s)
+    limit_expr = None
+    until_expr = None
+    if s.at_words("up", "to"):
+        s.next()
+        s.next()
+        limit_expr = c.expr(s)
+        c.need(s, limit_expr)
+        if not c.is_currency(limit_expr.type):
+            s.fail_span('A spending limit after "up to" must be money.', limit_expr.span, teach="fit")
+        if getattr(proc, "spends_expr", None) is None:
+            s.fail(
+                f'"{proc.verb}" has no "This verb spends ..." rule, so an authorization cannot place a money limit on it.',
+                s.toks[0],
+                teach="authority",
+            )
+        spend_cur = "USD" if proc.spends_type == "money" else proc.spends_type
+        lim_cur = "USD" if limit_expr.type == "money" else limit_expr.type
+        if spend_cur != lim_cur:
+            s.fail_span(
+                f'Authorization limit is in {lim_cur}, but "{proc.verb}" spends {spend_cur}.',
+                limit_expr.span,
+                teach="fit",
+            )
+    if s.eat_word("until"):
+        until_expr = c.expr(s)
+        c.need(s, until_expr)
+        if until_expr.type != "date":
+            s.fail_span('Write a date after "until" (such as "until tomorrow").', until_expr.span, teach="fit")
+    c.end(s)
+    g_fn, r_fn = grantor.fn, grantee.fn
+    l_fn = limit_expr.fn if limit_expr is not None else None
+    u_fn = until_expr.fn if until_expr is not None else None
+    cur_code = ("USD" if limit_expr.type == "money" else limit_expr.type) if limit_expr is not None else None
+    vname = proc.verb
+    line = s.line
+
+    def step(env):
+        grantor_obj = alive(g_fn(env))
+        grantee_obj = alive(r_fn(env))
+        if env.world.model_tainted:
+            raise EnglishError(
+                f'A model-driven call cannot authorize {grantee_obj.name} on behalf of {grantor_obj.name}.',
+                line, stage="run", recoverable=True, teach="unauthorized_action",
+            )
+        if env.world.actor_stack and grantor_obj not in env.world.actor_stack:
+            raise EnglishError(
+                f'{env.world.actor_stack[-1].name} cannot authorize {grantee_obj.name} on behalf of {grantor_obj.name}.',
+                line, stage="run", recoverable=True, teach="unauthorized_action",
+            )
+        env.world.grant_authorization(
+            grantor_obj,
+            grantee_obj,
+            vname,
+            limit=l_fn(env) if l_fn is not None else None,
+            currency=cur_code,
+            until=u_fn(env) if u_fn is not None else None,
+            line=line,
+        )
+    from .prover import SNoop
+    step.sym = SNoop()
+    return c.changing(step)
+
+
+def revoke_ahead(s):
+    return s.at_word("revoke") and "authorization" in [t.low for t in s.toks[1:-1]]
+
+
+def stmt_revoke(c, s):
+    if "revoke" in c.procs:
+        s.fail(
+            '"Revoke" could mean your verb "revoke" or revoking an authorization.',
+            s.toks[0],
+            hint='Rename your verb "revoke" so each sentence reads one way.',
+            teach="ambiguous_name",
+        )
+    c.needs_block(s, False)
+    s.next()
+    grantee_toks = []
+    while not s.at_end() and s.peek().kind != "POS":
+        grantee_toks.append(s.next())
+    if not grantee_toks or s.peek().kind != "POS":
+        s.fail('Write: Revoke <grantee>\'s authorization from <grantor> to <verb>.', s.peek(), teach="authority")
+    from .compiler import Sentence
+    sub = Sentence(s.line, grantee_toks + [s.toks[-1]])
+    grantee = c.expr(sub)
+    if grantee.type not in c.kinds or c.kinds[grantee.type].is_record:
+        s.fail_span('"Revoke" needs a thing representing an actor as the grantee.', grantee.span, teach="authority")
+    s.next()
+    s.expect_word("authorization", teach="authority")
+    s.expect_word("from", teach="authority")
+    grantor = c.expr(s)
+    c.need(s, grantor)
+    if grantor.type not in c.kinds or c.kinds[grantor.type].is_record:
+        s.fail_span('"Revoke" needs a thing representing an actor as the grantor.', grantor.span, teach="authority")
+    s.expect_word("to", teach="authority")
+    proc = _match_verb_in_authority(c, s)
+    c.end(s)
+    g_fn, r_fn, vname, line = grantor.fn, grantee.fn, proc.verb, s.line
+
+    def step(env):
+        env.world.revoke_authorization(alive(g_fn(env)), alive(r_fn(env)), vname, line=line)
+    from .prover import SNoop
+    step.sym = SNoop()
+    return c.changing(step)
+
+
+def evaluate_authority_for_call(world, proc, arg_map, rules, line):
+    if not rules:
+        return
+    if not world.actor_stack:
+        raise EnglishError(
+            f'"{proc.verb}" is governed by authority rules, and no actor is in effect here.',
+            line, stage="run", recoverable=True, teach="unauthorized_action",
+        )
+    from .runtime import Env
+
+    def rule_matches_cond(rule, actor):
+        if rule.cond_fn is None:
+            return True
+        renv = Env(world.globals, world)
+        renv.vars.update(arg_map)
+        renv.vars["\0auth_actor"] = actor
+        if rule.actor_kind is not None:
+            renv.vars[actor.kind] = actor
+            for anc in world.ancestors(actor.kind):
+                renv.vars[anc] = actor
+        if rule.actor_kinds:
+            for anc in world.ancestors(actor.kind):
+                renv.vars[anc] = actor
+        return bool(rule.cond_fn(renv))
+
+    def actor_has_direct(actor):
+        only_rules = [r for r in rules if r.kind == "only"]
+        allow_rules = [r for r in rules if r.kind == "allow"]
+        if only_rules:
+            ok_only = False
+            for r in only_rules:
+                if any(world.is_kind(actor, ak) for ak in r.actor_kinds) and rule_matches_cond(r, actor):
+                    ok_only = True
+                    break
+            if not ok_only:
+                return False
+            if not allow_rules:
+                return True
+        for r in allow_rules:
+            if r.actor_name is not None:
+                target = world.named.get(r.actor_name)
+                if actor is target and rule_matches_cond(r, actor):
+                    return True
+            elif r.actor_kind is not None:
+                if world.is_kind(actor, r.actor_kind) and rule_matches_cond(r, actor):
+                    return True
+        return False
+
+    spend_val = None
+    if getattr(proc, "spends_expr", None) is not None:
+        senv = Env(world.globals, world)
+        senv.vars.update(arg_map)
+        spend_val = proc.spends_expr.fn(senv)
+        if spend_val < 0:
+            raise EnglishError(
+                f"The spend amount ({fmt(spend_val, proc.spends_type)}) cannot be negative.",
+                line, stage="run", recoverable=True, teach="unauthorized_action",
+            )
+
+    grants_to_debit = []
+    auth_date = world.current_auth_date()
+    for frame_actor in world.actor_stack:
+        aname = getattr(frame_actor, "name", str(frame_actor))
+        for r in rules:
+            if r.kind == "deny_all" and rule_matches_cond(r, frame_actor):
+                raise EnglishError(
+                    f"{aname} is not allowed to {proc.verb}: {r.text}",
+                    line, stage="run", recoverable=True, teach="unauthorized_action",
+                )
+            if r.kind == "deny_model" and world.model_tainted and rule_matches_cond(r, frame_actor):
+                raise EnglishError(
+                    f"No model may {proc.verb}: {r.text}",
+                    line, stage="run", recoverable=True, teach="unauthorized_action",
+                )
+        if actor_has_direct(frame_actor):
+            continue
+        matched_grant = None
+        short_err = None
+        for grant in world.authorizations:
+            if grant["revoked"] or grant["grantee"] is not frame_actor or grant["verb"] != proc.verb:
+                continue
+            if grant["until"] is not None and auth_date > grant["until"]:
+                short_err = f"{aname}'s authorization from {grant['grantor'].name} to {proc.verb} has expired."
+                continue
+            if not actor_has_direct(grant["grantor"]):
+                continue
+            if grant["limit"] is not None and spend_val is not None:
+                if grant["remaining"] < spend_val:
+                    short_err = (
+                        f"{aname}'s authorization from {grant['grantor'].name} to {proc.verb} has only "
+                        f"{fmt(grant['remaining'], grant['currency'] or 'USD')} remaining, which is less than "
+                        f"{fmt(spend_val, proc.spends_type)}."
+                    )
+                    continue
+            matched_grant = grant
+            break
+        if matched_grant is None:
+            raise EnglishError(
+                short_err or f"{aname} is not allowed to {proc.verb}.",
+                line, stage="run", recoverable=True, teach="unauthorized_action",
+            )
+        if matched_grant["limit"] is not None and spend_val is not None:
+            grants_to_debit.append((matched_grant, spend_val))
+
+    for grant, amount in grants_to_debit:
+        grant["remaining"] -= amount
+
+
+def assumption_ahead(s):
+    return s.at_words("an", "assumption", "called")
+
+
+def define_assumption(c, s):
+    c.needs_block(s, False)
+    for _ in range(3):
+        s.next()
+    ntoks = []
+    while not s.at_end() and not s.at_word("is"):
+        ntoks.append(s.next())
+    if not ntoks:
+        s.fail('Give a name after "An assumption called".', s.peek(), teach="sentence_form")
+    aname = " ".join(t.low for t in ntoks)
+    if aname in c.assumptions:
+        s.fail_span(f'An assumption called "{aname}" is already declared.', (ntoks[0].col, ntoks[-1].end), teach="taken")
+    s.expect_word("is", teach="sentence_form")
+    if s.peek().kind == "STRING":
+        prose = s.next().value
+        c.end(s)
+        adef = AssumptionDef(name=aname, line=s.line, prose=prose)
+        c.assumptions[aname] = adef
+        c.assumption_order.append(aname)
+        return None
+    s.expect_word("that", hint='Write: An assumption called <name> is that <condition>.', teach="sentence_form")
+    cstart = s.peek().col
+    cond = c.condition(s)
+    ctext = s.line.text[cstart:s.prev_end(cstart)].strip()
+    c.end(s)
+    adef = AssumptionDef(name=aname, line=s.line, cond_fn=cond.fn, cond_sym=cond.sym, cond_text=ctext)
+    _check_assumption_contradiction(c, s, adef)
+    c.assumptions[aname] = adef
+    c.assumption_order.append(aname)
+    line = s.line
+
+    def step(env):
+        if not cond.fn(env):
+            raise EnglishError(
+                f'The formal assumption "{aname}" does not hold: {ctext}.',
+                line, stage="run", recoverable=True, teach="broken_assumption",
+            )
+        env.world.assumptions[aname] = ctext
+        env.world.formal_assumptions.append((aname, lambda w, fn=cond.fn: fn(w.globals), line))
+    from .prover import SNoop
+    step.sym = SNoop()
+    return step
+
+
+def _check_assumption_contradiction(c, s, new_adef):
+    if new_adef.cond_sym is None:
+        return
+    formal = [c.assumptions[n] for n in c.assumption_order if c.assumptions[n].cond_sym is not None]
+    if not formal:
+        return
+    from .prover import PathState, Verifier, _CantTell
+    verifier = Verifier(c, check_rules=False)
+    st = PathState()
+    verifier._preload_world(st)
+    states = [st]
+    for a in formal + [new_adef]:
+        nxt = []
+        for cur in states:
+            try:
+                nxt.extend(verifier._split_cond(a.cond_sym, True, cur))
+            except _CantTell:
+                return
+        states = nxt
+    if not states:
+        prior = formal[-1]
+        s.fail(
+            f'These assumptions contradict one another and can never all hold at once: "{prior.name}" (line {prior.line.number}) and "{new_adef.name}" (line {new_adef.line.number}).',
+            s.toks[0],
+            teach="promise_broken",
+        )
+
+
+def provided_ahead(s):
+    return s.at_word("provided") and s.line.terminator == ":"
+
+
+def stmt_provided(c, s):
+    c.needs_block(s, True)
+    s.next()
+    names = []
+    if s.at_words("these", "assumptions", "hold"):
+        for _ in range(3):
+            s.next()
+        names = list(c.assumption_order)
+    else:
+        while not s.at_end():
+            ptoks = []
+            while not s.at_end() and not s.peek().is_punct(",") and not s.at_word("and"):
+                ptoks.append(s.next())
+            if not ptoks:
+                s.fail('Name an assumption after "Provided".', s.peek(), teach="unknown")
+            aname = " ".join(t.low for t in ptoks)
+            if aname not in c.assumptions:
+                s.fail_span(
+                    f'I don\'t know an assumption called "{aname}". Declare it first with \'An assumption called {aname} is "...".\'',
+                    (ptoks[0].col, ptoks[-1].end),
+                    teach="unknown",
+                )
+            names.append(aname)
+            if s.eat_punct(","):
+                s.eat_word("and")
+                continue
+            if s.eat_word("and"):
+                continue
+            break
+    c.end(s)
+    prev = c.active_assumptions
+    c.active_assumptions = prev | frozenset(names)
+    try:
+        body = c.block(s.line.children)
+    finally:
+        c.active_assumptions = prev
+
+    def step(env):
+        c.run_block(body, env)
+    from .prover import SSeq
+    step.sym = SSeq(tuple(getattr(st, "sym", None) for st in body))
+    step.answers = c.answers(body)
+    step.leaves = c.leaves(body)
+    return step

@@ -1,331 +1,16 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import math
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 
+from .runtime import active_currencies, using_currencies
+from .solver import InfVal, ZERO_INF, LinTerm, SimplexSolver
 
-MAX_PATHS = 256
-MAX_UNKNOWNS = 64
+
+MAX_PATHS = 1024
+MAX_UNKNOWNS = 512
 _MISSING = object()
-
-
-class InfVal:
-    __slots__ = ("r", "d")
-
-    def __init__(self, r, d=Fraction(0)):
-        self.r = r if isinstance(r, Fraction) else Fraction(r)
-        self.d = d if isinstance(d, Fraction) else Fraction(d)
-
-    def __eq__(self, other):
-        return isinstance(other, InfVal) and self.r == other.r and self.d == other.d
-
-    def __lt__(self, other):
-        return self.r < other.r or (self.r == other.r and self.d < other.d)
-
-    def __le__(self, other):
-        return self.r < other.r or (self.r == other.r and self.d <= other.d)
-
-    def __gt__(self, other):
-        return self.r > other.r or (self.r == other.r and self.d > other.d)
-
-    def __ge__(self, other):
-        return self.r > other.r or (self.r == other.r and self.d >= other.d)
-
-    def __add__(self, other):
-        return InfVal(self.r + other.r, self.d + other.d)
-
-    def __sub__(self, other):
-        return InfVal(self.r - other.r, self.d - other.d)
-
-    def scale(self, k):
-        return InfVal(self.r * k, self.d * k)
-
-    def __repr__(self):
-        return f"InfVal({self.r}, {self.d})"
-
-
-ZERO_INF = InfVal(0, 0)
-
-
-class LinTerm:
-    __slots__ = ("const", "coeffs")
-
-    def __init__(self, const=Fraction(0), coeffs=None):
-        self.const = const if isinstance(const, Fraction) else Fraction(const)
-        self.coeffs = {k: v for k, v in (coeffs or {}).items() if v != 0}
-
-    @staticmethod
-    def var(vid):
-        return LinTerm(Fraction(0), {vid: Fraction(1)})
-
-    @staticmethod
-    def num(value):
-        return LinTerm(Fraction(value), {})
-
-    def is_const(self):
-        return not self.coeffs
-
-    def __add__(self, other):
-        coeffs = dict(self.coeffs)
-        for k, v in other.coeffs.items():
-            nv = coeffs.get(k, Fraction(0)) + v
-            if nv == 0:
-                coeffs.pop(k, None)
-            else:
-                coeffs[k] = nv
-        return LinTerm(self.const + other.const, coeffs)
-
-    def __sub__(self, other):
-        return self + other.scale(Fraction(-1))
-
-    def __neg__(self):
-        return self.scale(Fraction(-1))
-
-    def scale(self, k):
-        k = k if isinstance(k, Fraction) else Fraction(k)
-        if k == 0:
-            return LinTerm(Fraction(0), {})
-        return LinTerm(self.const * k, {v: c * k for v, c in self.coeffs.items()})
-
-    def eval(self, model):
-        total = self.const
-        for vid, coeff in self.coeffs.items():
-            total += coeff * model.get(vid, Fraction(0))
-        return total
-
-    def __repr__(self):
-        return f"LinTerm({self.const}, {self.coeffs})"
-
-
-class SimplexSolver:
-    def __init__(self):
-        self.nvars = 0
-        self.lo = []
-        self.hi = []
-        self.val = []
-        self.basic = {}
-        self.col_rows = {}
-        self.unsat = False
-
-    def new_var(self, lo=None, hi=None):
-        vid = self.nvars
-        self.nvars += 1
-        self.lo.append(lo)
-        self.hi.append(hi)
-        init = ZERO_INF
-        if lo is not None and init < lo:
-            init = lo
-        if hi is not None and init > hi:
-            init = hi
-        self.val.append(init)
-        self.col_rows[vid] = set()
-        if lo is not None and hi is not None and lo > hi:
-            self.unsat = True
-        return vid
-
-    def _update_nb(self, nb, new_val):
-        diff = new_val - self.val[nb]
-        if diff == ZERO_INF:
-            return
-        self.val[nb] = new_val
-        for b in self.col_rows[nb]:
-            coeff = self.basic[b][nb]
-            self.val[b] = self.val[b] + diff.scale(coeff)
-
-    def _pivot(self, b, nb):
-        row = self.basic.pop(b)
-        coeff = row.pop(nb)
-        for col in row:
-            self.col_rows[col].discard(b)
-        self.col_rows[nb].discard(b)
-
-        inv = Fraction(1, 1) / coeff
-        new_row = {b: inv}
-        for col, c in row.items():
-            new_row[col] = -c * inv
-        self.basic[nb] = new_row
-        for col in new_row:
-            self.col_rows[col].add(nb)
-
-        affected = list(self.col_rows[nb])
-        for other in affected:
-            if other == nb:
-                continue
-            orow = self.basic[other]
-            factor = orow.pop(nb)
-            self.col_rows[nb].discard(other)
-            for col, c in new_row.items():
-                nv = orow.get(col, Fraction(0)) + factor * c
-                if nv == 0:
-                    if col in orow:
-                        del orow[col]
-                        self.col_rows[col].discard(other)
-                else:
-                    orow[col] = nv
-                    self.col_rows[col].add(other)
-
-    def _pivot_and_update(self, b, nb, new_b_val):
-        coeff = self.basic[b][nb]
-        theta = (new_b_val - self.val[b]).scale(Fraction(1, 1) / coeff)
-        self.val[b] = new_b_val
-        self.val[nb] = self.val[nb] + theta
-        for other in list(self.col_rows[nb]):
-            if other != b:
-                self.val[other] = self.val[other] + theta.scale(self.basic[other][nb])
-        self._pivot(b, nb)
-
-    def tighten_lo(self, vid, bound):
-        if self.lo[vid] is not None and bound <= self.lo[vid]:
-            return
-        self.lo[vid] = bound
-        if self.hi[vid] is not None and self.lo[vid] > self.hi[vid]:
-            self.unsat = True
-            return
-        if vid not in self.basic and self.val[vid] < bound:
-            self._update_nb(vid, bound)
-
-    def tighten_hi(self, vid, bound):
-        if self.hi[vid] is not None and bound >= self.hi[vid]:
-            return
-        self.hi[vid] = bound
-        if self.lo[vid] is not None and self.lo[vid] > self.hi[vid]:
-            self.unsat = True
-            return
-        if vid not in self.basic and self.val[vid] > bound:
-            self._update_nb(vid, bound)
-
-    def add_constraint(self, term, op, rhs=Fraction(0)):
-        if self.unsat:
-            return
-        diff = term - (rhs if isinstance(rhs, LinTerm) else LinTerm.num(rhs))
-        if diff.is_const():
-            c = diff.const
-            ok = {
-                "<=": c <= 0,
-                "<": c < 0,
-                ">=": c >= 0,
-                ">": c > 0,
-                "==": c == 0,
-            }[op]
-            if not ok:
-                self.unsat = True
-            return
-        if len(diff.coeffs) == 1:
-            (vid, coeff), = diff.coeffs.items()
-            target = -diff.const / coeff
-            if coeff < 0:
-                op = {"<=": ">=", "<": ">", ">=": "<=", ">": "<", "==": "=="}[op]
-            if op == "<=":
-                self.tighten_hi(vid, InfVal(target, 0))
-            elif op == "<":
-                self.tighten_hi(vid, InfVal(target, -1))
-            elif op == ">=":
-                self.tighten_lo(vid, InfVal(target, 0))
-            elif op == ">":
-                self.tighten_lo(vid, InfVal(target, 1))
-            elif op == "==":
-                self.tighten_lo(vid, InfVal(target, 0))
-                self.tighten_hi(vid, InfVal(target, 0))
-            return
-
-        expanded = {}
-        for vid, coeff in diff.coeffs.items():
-            if vid in self.basic:
-                for nb, c in self.basic[vid].items():
-                    nv = expanded.get(nb, Fraction(0)) + coeff * c
-                    if nv == 0:
-                        expanded.pop(nb, None)
-                    else:
-                        expanded[nb] = nv
-            else:
-                nv = expanded.get(vid, Fraction(0)) + coeff
-                if nv == 0:
-                    expanded.pop(vid, None)
-                else:
-                    expanded[vid] = nv
-
-        slack = self.new_var()
-        self.basic[slack] = expanded
-        val = ZERO_INF
-        for nb, c in expanded.items():
-            self.col_rows[nb].add(slack)
-            val = val + self.val[nb].scale(c)
-        self.val[slack] = val
-        rhs_val = -diff.const
-        if op == "<=":
-            self.tighten_hi(slack, InfVal(rhs_val, 0))
-        elif op == "<":
-            self.tighten_hi(slack, InfVal(rhs_val, -1))
-        elif op == ">=":
-            self.tighten_lo(slack, InfVal(rhs_val, 0))
-        elif op == ">":
-            self.tighten_lo(slack, InfVal(rhs_val, 1))
-        elif op == "==":
-            self.tighten_lo(slack, InfVal(rhs_val, 0))
-            self.tighten_hi(slack, InfVal(rhs_val, 0))
-
-    def check(self, max_pivots=100000):
-        if self.unsat:
-            return False
-        for _ in range(max_pivots):
-            violating = None
-            need_up = False
-            for b in sorted(self.basic):
-                if self.lo[b] is not None and self.val[b] < self.lo[b]:
-                    violating = b
-                    need_up = True
-                    break
-                if self.hi[b] is not None and self.val[b] > self.hi[b]:
-                    violating = b
-                    need_up = False
-                    break
-            if violating is None:
-                return True
-            row = self.basic[violating]
-            chosen = None
-            for nb in sorted(row):
-                c = row[nb]
-                if need_up:
-                    can_move = (c > 0 and (self.hi[nb] is None or self.val[nb] < self.hi[nb])) or \
-                               (c < 0 and (self.lo[nb] is None or self.val[nb] > self.lo[nb]))
-                else:
-                    can_move = (c < 0 and (self.hi[nb] is None or self.val[nb] < self.hi[nb])) or \
-                               (c > 0 and (self.lo[nb] is None or self.val[nb] > self.lo[nb]))
-                if can_move:
-                    chosen = nb
-                    break
-            if chosen is None:
-                self.unsat = True
-                return False
-            target = self.lo[violating] if need_up else self.hi[violating]
-            self._pivot_and_update(violating, chosen, target)
-        return None
-
-    def model(self, count):
-        delta_max = None
-        for vid in range(self.nvars):
-            v = self.val[vid]
-            lo = self.lo[vid]
-            if lo is not None and v.r > lo.r and v.d < lo.d:
-                cand = (v.r - lo.r) / (lo.d - v.d)
-                if delta_max is None or cand < delta_max:
-                    delta_max = cand
-            hi = self.hi[vid]
-            if hi is not None and v.r < hi.r and v.d > hi.d:
-                cand = (hi.r - v.r) / (v.d - hi.d)
-                if delta_max is None or cand < delta_max:
-                    delta_max = cand
-        if delta_max is None:
-            delta = Fraction(1, 20)
-        else:
-            delta = None
-            for cand in (Fraction(1), Fraction(1, 2), Fraction(1, 10), Fraction(1, 20), Fraction(1, 100), Fraction(1, 1000)):
-                if cand < delta_max:
-                    delta = cand
-                    break
-            if delta is None:
-                delta = delta_max / 2
-        return {vid: self.val[vid].r + self.val[vid].d * delta for vid in range(count)}
 
 
 def pick_nice_value(lo, lo_strict, hi, hi_strict, current, preferred=()):
@@ -368,6 +53,70 @@ def pick_nice_value(lo, lo_strict, hi, hi_strict, current, preferred=()):
     return current
 
 
+def pick_nice_whole_value(lo, lo_strict, hi, hi_strict, current):
+    int_lo = None
+    if lo is not None:
+        int_lo = math.floor(lo) + 1 if lo_strict else math.ceil(lo)
+    int_hi = None
+    if hi is not None:
+        int_hi = math.ceil(hi) - 1 if hi_strict else math.floor(hi)
+    if int_lo is not None and int_hi is not None and int_lo > int_hi:
+        return current
+    for cand in (0, 1, -1, 10, 100):
+        if (int_lo is None or cand >= int_lo) and (int_hi is None or cand <= int_hi):
+            return Fraction(cand)
+    if int_lo is not None:
+        return Fraction(int_lo)
+    if int_hi is not None:
+        return Fraction(int_hi)
+    return Fraction(int(current)) if current.denominator == 1 else Fraction(math.floor(current))
+
+
+def _tighten_lin_for_wholes(term, op, rhs, whole_vids):
+    diff = term - (rhs if isinstance(rhs, LinTerm) else LinTerm.num(rhs))
+    if not diff.coeffs or not all(v in whole_vids for v in diff.coeffs):
+        return term, op, rhs
+    den_lcm = 1
+    for c in diff.coeffs.values():
+        den_lcm = math.lcm(den_lcm, c.denominator)
+    int_coeffs = {v: int(c * den_lcm) for v, c in diff.coeffs.items()}
+    coeff_gcd = 0
+    for ic in int_coeffs.values():
+        coeff_gcd = math.gcd(coeff_gcd, abs(ic))
+    if coeff_gcd == 0:
+        return term, op, rhs
+    scale = Fraction(den_lcm, coeff_gcd)
+    scaled = diff.scale(scale)
+    lin_part = LinTerm(Fraction(0), scaled.coeffs)
+    rhs_val = -scaled.const
+    if op == "==":
+        if rhs_val.denominator != 1:
+            return None
+        return lin_part, "==", rhs_val
+    if op == "<=":
+        return lin_part, "<=", Fraction(math.floor(rhs_val))
+    if op == "<":
+        return lin_part, "<=", Fraction(math.ceil(rhs_val) - 1)
+    if op == ">=":
+        return lin_part, ">=", Fraction(math.ceil(rhs_val))
+    if op == ">":
+        return lin_part, ">=", Fraction(math.floor(rhs_val) + 1)
+    return term, op, rhs
+
+
+@dataclass(frozen=True)
+class CollInfo:
+    kind: str
+    type_: str
+    len_term: object
+    known_in: tuple = ()
+    known_out: tuple = ()
+    entries: tuple = ()
+    exact_members: bool = False
+    exact_entries: bool = False
+    elem_cond: object = None
+
+
 def nice_label(name, use_the=True):
     if not name:
         return name
@@ -399,7 +148,9 @@ class PathState:
                  written_env=None, written_fields=None, known_judges=None,
                  thing_kinds=None, thing_labels=None, exact_things=None,
                  not_kinds=None, recent_vars=None, role_names=None, next_thing=0,
-                 var_types=None):
+                 var_types=None, colls=None, str_lens=None, whole_vids=None,
+                 not_whole_terms=None, deferred=None, approx_used=False,
+                 structural_parents=None, absent_unique=None):
         self.metas = list(metas) if metas is not None else []
         self.lin = list(lin) if lin is not None else []
         self.eqs = list(eqs) if eqs is not None else []
@@ -421,6 +172,14 @@ class PathState:
         self.role_names = list(role_names) if role_names is not None else []
         self.next_thing = next_thing
         self.var_types = dict(var_types) if var_types is not None else {}
+        self.colls = dict(colls) if colls is not None else {}
+        self.str_lens = dict(str_lens) if str_lens is not None else {}
+        self.whole_vids = set(whole_vids) if whole_vids is not None else set()
+        self.not_whole_terms = list(not_whole_terms) if not_whole_terms is not None else []
+        self.deferred = list(deferred) if deferred is not None else []
+        self.approx_used = bool(approx_used)
+        self.structural_parents = dict(structural_parents) if structural_parents is not None else {}
+        self.absent_unique = list(absent_unique) if absent_unique is not None else []
 
     def copy(self):
         return PathState(
@@ -429,11 +188,44 @@ class PathState:
             self.written_env, self.written_fields, self.known_judges,
             self.thing_kinds, self.thing_labels, self.exact_things,
             self.not_kinds, self.recent_vars, self.role_names, self.next_thing,
-            self.var_types,
+            self.var_types, self.colls, self.str_lens, self.whole_vids,
+            self.not_whole_terms, self.deferred, self.approx_used,
+            self.structural_parents, self.absent_unique,
         )
 
+    def _copy_from(self, other):
+        self.metas = other.metas
+        self.lin = other.lin
+        self.eqs = other.eqs
+        self.neqs = other.neqs
+        self.domains = other.domains
+        self.env = other.env
+        self.fields = other.fields
+        self.adjs = other.adjs
+        self.old_env = other.old_env
+        self.old_fields = other.old_fields
+        self.written_env = other.written_env
+        self.written_fields = other.written_fields
+        self.known_judges = other.known_judges
+        self.thing_kinds = other.thing_kinds
+        self.thing_labels = other.thing_labels
+        self.exact_things = other.exact_things
+        self.not_kinds = other.not_kinds
+        self.recent_vars = other.recent_vars
+        self.role_names = other.role_names
+        self.next_thing = other.next_thing
+        self.var_types = other.var_types
+        self.colls = other.colls
+        self.str_lens = other.str_lens
+        self.whole_vids = other.whole_vids
+        self.not_whole_terms = other.not_whole_terms
+        self.deferred = other.deferred
+        self.approx_used = other.approx_used
+        self.structural_parents = other.structural_parents
+        self.absent_unique = other.absent_unique
+
     def fresh_var(self, kind, type_, label, domain=(), source="", question="", subject="",
-                  choices=(), scale=False, is_likelihood=False):
+                  choices=(), scale=False, is_likelihood=False, whole=False):
         if len(self.metas) >= MAX_UNKNOWNS:
             raise _CantTell(f"there are more than {MAX_UNKNOWNS} unknown values to track at once")
         vid = len(self.metas)
@@ -441,6 +233,8 @@ class PathState:
                                   tuple(choices), scale, is_likelihood))
         if domain:
             self.domains[("sym", vid)] = set(domain)
+        if whole:
+            self.whole_vids.add(vid)
         return vid
 
     def add_lin(self, term, op, rhs=Fraction(0)):
@@ -448,6 +242,13 @@ class PathState:
 
     def add_eq(self, a, b):
         self.eqs.append((a, b))
+        if isinstance(a, tuple) and isinstance(b, tuple):
+            if a[0] == "sym" and a[1] in self.str_lens and b[0] == "lit" and isinstance(b[1], str):
+                self.add_lin(self.str_lens[a[1]], "==", Fraction(len(b[1])))
+            elif b[0] == "sym" and b[1] in self.str_lens and a[0] == "lit" and isinstance(a[1], str):
+                self.add_lin(self.str_lens[b[1]], "==", Fraction(len(a[1])))
+            elif a[0] == "sym" and b[0] == "sym" and a[1] in self.str_lens and b[1] in self.str_lens:
+                self.add_lin(self.str_lens[a[1]], "==", self.str_lens[b[1]])
 
     def add_neq(self, a, b):
         self.neqs.append((a, b))
@@ -457,6 +258,71 @@ class PathState:
         self.recent_vars.append((slot, label, type_))
         if len(self.recent_vars) > 8:
             self.recent_vars = self.recent_vars[-8:]
+
+    def all_whole_vids(self):
+        wholes = set(self.whole_vids)
+        changed = True
+        while changed:
+            changed = False
+            for term, op, rhs in self.lin:
+                if op != "==":
+                    continue
+                diff = term - (rhs if isinstance(rhs, LinTerm) else LinTerm.num(rhs))
+                if diff.const.denominator != 1:
+                    continue
+                non_whole = [v for v in diff.coeffs if v not in wholes]
+                if len(non_whole) == 1:
+                    v = non_whole[0]
+                    if abs(diff.coeffs[v]) == 1 and all(c.denominator == 1 for k, c in diff.coeffs.items() if k != v):
+                        wholes.add(v)
+                        changed = True
+        return wholes
+
+    def _solve_rat_constraints(self, extra_lin=(), wholes=None):
+        if wholes is None:
+            wholes = self.all_whole_vids()
+        solver = SimplexSolver()
+        rat_ids = {}
+        for meta in self.metas:
+            if meta.kind == "rat":
+                rat_ids[meta.vid] = solver.new_var()
+        for term, op, rhs in list(self.lin) + list(extra_lin):
+            tight = _tighten_lin_for_wholes(term, op, rhs, wholes)
+            if tight is None:
+                return False, None
+            t_term, t_op, t_rhs = tight
+            remapped = LinTerm(t_term.const, {rat_ids[k]: v for k, v in t_term.coeffs.items()})
+            if isinstance(t_rhs, LinTerm):
+                remapped_rhs = LinTerm(t_rhs.const, {rat_ids[k]: v for k, v in t_rhs.coeffs.items()})
+            else:
+                remapped_rhs = t_rhs
+            solver.add_constraint(remapped, t_op, remapped_rhs)
+        res = solver.check()
+        if res is False:
+            return False, None
+        if res is None:
+            raise _CantTell("the arithmetic took too many steps to decide")
+        raw = solver.model(len(rat_ids))
+        rat_model = {orig: raw[mapped] for orig, mapped in rat_ids.items()}
+        return True, rat_model
+
+    def _find_whole_model(self, wholes, extra_lin=(), depth=0):
+        ok, rat_model = self._solve_rat_constraints(extra_lin, wholes)
+        if not ok:
+            return False, None
+        rat_model = self._polish_model(rat_model, wholes, extra_lin)
+        bad_vid = next((v for v in wholes if v in rat_model and rat_model[v].denominator != 1), None)
+        if bad_vid is None or depth >= 8:
+            return True, rat_model
+        val = rat_model[bad_vid]
+        lo_branch = self._find_whole_model(
+            wholes, extra_lin + ((LinTerm.var(bad_vid), "<=", Fraction(math.floor(val))),), depth + 1
+        )
+        if lo_branch[0]:
+            return lo_branch
+        return self._find_whole_model(
+            wholes, extra_lin + ((LinTerm.var(bad_vid), ">=", Fraction(math.ceil(val))),), depth + 1
+        )
 
     def check_sat(self):
         parent = {}
@@ -528,26 +394,48 @@ class PathState:
         if discrete_model is None:
             return False, None
 
-        solver = SimplexSolver()
-        rat_ids = {}
-        for meta in self.metas:
-            if meta.kind == "rat":
-                rat_ids[meta.vid] = solver.new_var()
-        for term, op, rhs in self.lin:
-            remapped = LinTerm(term.const, {rat_ids[k]: v for k, v in term.coeffs.items()})
-            if isinstance(rhs, LinTerm):
-                remapped_rhs = LinTerm(rhs.const, {rat_ids[k]: v for k, v in rhs.coeffs.items()})
-            else:
-                remapped_rhs = rhs
-            solver.add_constraint(remapped, op, remapped_rhs)
-        res = solver.check()
-        if res is False:
+        wholes = self.all_whole_vids()
+        extra_str_lin = []
+        for root, lit in class_lit.items():
+            if isinstance(lit, str):
+                for m in classes.get(root, ()):
+                    if isinstance(m, tuple) and m[0] == "sym" and m[1] in self.str_lens:
+                        extra_str_lin.append((self.str_lens[m[1]], "==", Fraction(len(lit))))
+
+        ok, rat_model = self._find_whole_model(wholes, tuple(extra_str_lin))
+        if not ok:
             return False, None
-        if res is None:
-            raise _CantTell("the arithmetic took too many steps to decide")
-        raw = solver.model(len(rat_ids))
-        rat_model = {orig: raw[mapped] for orig, mapped in rat_ids.items()}
-        rat_model = self._polish_model(rat_model)
+
+        for nw_term in self.not_whole_terms:
+            if nw_term.const.denominator == 1 and all(v in wholes and c.denominator == 1 for v, c in nw_term.coeffs.items()):
+                return False, None
+            cur_val = nw_term.eval(rat_model)
+            if cur_val.denominator == 1:
+                ok_lt, m_lt = self._find_whole_model(wholes, tuple(extra_str_lin) + ((nw_term, "<", cur_val),))
+                if ok_lt and nw_term.eval(m_lt).denominator != 1:
+                    rat_model = m_lt
+                    continue
+                ok_gt, m_gt = self._find_whole_model(wholes, tuple(extra_str_lin) + ((nw_term, ">", cur_val),))
+                if ok_gt and nw_term.eval(m_gt).denominator != 1:
+                    rat_model = m_gt
+                    continue
+                if not ok_lt and not ok_gt:
+                    return False, None
+                lo_try = cur_val - Fraction(1, 2)
+                hi_try = cur_val + Fraction(1, 2)
+                ok_mid, m_mid = self._find_whole_model(wholes, tuple(extra_str_lin) + ((nw_term, "==", hi_try),))
+                if ok_mid:
+                    rat_model = m_mid
+                    continue
+                ok_mid2, m_mid2 = self._find_whole_model(wholes, tuple(extra_str_lin) + ((nw_term, "==", lo_try),))
+                if ok_mid2:
+                    rat_model = m_mid2
+                    continue
+                if ok_gt:
+                    rat_model = m_gt
+                elif ok_lt:
+                    rat_model = m_lt
+
         model = {}
         for meta in self.metas:
             if meta.kind == "rat":
@@ -603,14 +491,17 @@ class PathState:
                     out[key] = ""
         return out
 
-    def _polish_model(self, model):
+    def _polish_model(self, model, wholes=None, extra_lin=()):
+        if wholes is None:
+            wholes = self.whole_vids
         polished = dict(model)
+        all_lin = list(self.lin) + list(extra_lin)
         rat_metas = [m for m in self.metas if m.kind == "rat"]
         for meta in rat_metas:
             vid = meta.vid
             lo = hi = None
             lo_strict = hi_strict = False
-            for term, op, rhs in self.lin:
+            for term, op, rhs in all_lin:
                 diff = term - (rhs if isinstance(rhs, LinTerm) else LinTerm.num(rhs))
                 if vid not in diff.coeffs:
                     continue
@@ -628,9 +519,50 @@ class PathState:
                     strict = eff_op == ">"
                     if lo is None or bound > lo or (bound == lo and strict and not lo_strict):
                         lo, lo_strict = bound, strict
-            pref = (Fraction(0), Fraction(1, 2), Fraction(1)) if meta.type_ == "percent" else (Fraction(0), Fraction(1))
-            polished[vid] = pick_nice_value(lo, lo_strict, hi, hi_strict, polished[vid], preferred=pref)
+            if vid in wholes:
+                polished[vid] = pick_nice_whole_value(lo, lo_strict, hi, hi_strict, polished[vid])
+            else:
+                pref = (Fraction(0), Fraction(1, 2), Fraction(1)) if meta.type_ == "percent" else (Fraction(0), Fraction(1))
+                polished[vid] = pick_nice_value(lo, lo_strict, hi, hi_strict, polished[vid], preferred=pref)
         return polished
+
+    def canonical_key(self):
+        def _val_key(v):
+            if isinstance(v, tuple) and len(v) >= 2 and v[0] == "rat" and isinstance(v[1], LinTerm):
+                return ("rat", v[1].const, tuple(sorted(v[1].coeffs.items())))
+            if isinstance(v, tuple) and len(v) == 4 and v[0] == "tagged":
+                return ("tagged", v[1], _val_key(v[2]), v[3])
+            return v
+
+        def _term_key(t):
+            if isinstance(t, LinTerm):
+                return (t.const, tuple(sorted(t.coeffs.items())))
+            return t
+
+        def _coll_key(c):
+            return (
+                c.kind, c.type_, _term_key(c.len_term),
+                tuple(_val_key(x) for x in c.known_in),
+                tuple(_val_key(x) for x in c.known_out),
+                tuple((_val_key(k), _val_key(v)) for k, v in c.entries),
+                c.exact_members, c.exact_entries,
+            )
+
+        return (
+            tuple(sorted(((str(k), _val_key(v)) for k, v in self.env.items()), key=lambda x: x[0])),
+            tuple(sorted(((str(k), _val_key(v)) for k, v in self.fields.items()), key=lambda x: x[0])),
+            tuple(sorted(((str(k), _val_key(v)) for k, v in self.adjs.items()), key=lambda x: x[0])),
+            tuple(sorted(self.thing_kinds.items())),
+            tuple(sorted((k, frozenset(v)) for k, v in self.not_kinds.items())),
+            tuple(sorted((k, _coll_key(v)) for k, v in self.colls.items())),
+            tuple(sorted((k, _term_key(v)) for k, v in self.str_lens.items())),
+            frozenset(self.whole_vids),
+            frozenset((_term_key(t), op, _term_key(r)) for t, op, r in self.lin),
+            frozenset((_val_key(a), _val_key(b)) for a, b in self.eqs),
+            frozenset((_val_key(a), _val_key(b)) for a, b in self.neqs),
+            tuple(sorted(((str(k), frozenset(v)) for k, v in self.domains.items()), key=lambda x: x[0])),
+            tuple((id(d[0]), _val_key(d[5]), d[6]) for d in self.deferred),
+        )
 
 
 class _CantTell(Exception):
@@ -803,6 +735,7 @@ class SAssign:
     name: str = ""
     val_type: str = ""
     expr_text: str = ""
+    lifecycle_spec: object = None
 
 
 @dataclass(frozen=True)
@@ -837,6 +770,9 @@ class STry:
     handlers: tuple
     always_steps: tuple
     line: object
+    caught_names: tuple = ()
+    retry_count_sym: object = None
+    retry_wait_sym: object = None
 
 
 @dataclass(frozen=True)
@@ -850,6 +786,7 @@ class SLoop:
     loop_id: object = None
     count_expr: object = None
     inv_clauses: tuple = ()
+    decreases_exprs: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -877,6 +814,7 @@ class SAsk:
     prompt: str = ""
     cset: object = None
     optional: bool = False
+    where_sym: object = None
 
 
 @dataclass(frozen=True)
@@ -884,6 +822,7 @@ class SPromise:
     cond: object
     line: object
     text: str
+    assumptions: frozenset = frozenset()
 
 
 @dataclass(frozen=True)
@@ -911,6 +850,57 @@ class SFail:
 
 
 @dataclass(frozen=True)
+class SConvert:
+    amount: object
+    rate: object
+    target_type: str
+    line: object
+
+
+@dataclass(frozen=True)
+class SSeedRandom:
+    val: object
+    line: object
+
+
+@dataclass(frozen=True)
+class SDrawInt:
+    lo: object
+    hi: object
+    ret_slot: object
+    ret_name: object
+    ret_target: object
+    line: object
+    ret_type: str = "number"
+
+
+@dataclass(frozen=True)
+class SDrawChance:
+    ret_slot: object
+    ret_name: object
+    ret_target: object
+    line: object
+    ret_type: str = "percent"
+
+
+@dataclass(frozen=True)
+class SPick:
+    source: object
+    item_type: str
+    ret_slot: object
+    ret_name: object
+    ret_target: object
+    line: object
+    ret_type: str = ""
+
+
+@dataclass(frozen=True)
+class SShuffle:
+    target: object
+    line: object
+
+
+@dataclass(frozen=True)
 class SRecord:
     kind: str
     fields: tuple
@@ -921,6 +911,116 @@ class SRecordCopy:
     kind: str
     source: object
     updates: tuple
+
+
+@dataclass(frozen=True)
+class STagged:
+    choice_set: str
+    variant: str
+    fields: tuple
+
+
+@dataclass(frozen=True)
+class SCond:
+    cond: object
+    then_expr: object
+    else_expr: object
+    type_: str
+
+
+@dataclass(frozen=True)
+class SRound:
+    inner: object
+    how: str
+    type_: str
+
+
+@dataclass(frozen=True)
+class SMustSucceed:
+    inner: object
+    type_: str
+    line: object = None
+
+
+@dataclass(frozen=True)
+class SCollLen:
+    target: object
+
+
+@dataclass(frozen=True)
+class SListLit:
+    items: tuple
+    type_: str
+
+
+@dataclass(frozen=True)
+class SSetLit:
+    items: tuple
+    type_: str
+
+
+@dataclass(frozen=True)
+class SMapLit:
+    type_: str
+
+
+@dataclass(frozen=True)
+class SInColl:
+    needle: object
+    container: object
+
+
+@dataclass(frozen=True)
+class SMapGet:
+    mapping: object
+    key: object
+    val_type: str
+
+
+@dataclass(frozen=True)
+class SCollUpdate:
+    op: str
+    target: object
+    arg1: object
+    arg2: object
+    type_: str
+    line: object = None
+
+
+@dataclass(frozen=True)
+class SStrLen:
+    expr: object
+
+
+@dataclass(frozen=True)
+class SStrTrim:
+    expr: object
+
+
+@dataclass(frozen=True)
+class SStrSlice:
+    expr: object
+    start: object
+    end: object
+    line: object = None
+
+
+@dataclass(frozen=True)
+class SStrFirstLast:
+    which: str
+    count: object
+    expr: object
+    line: object = None
+
+
+@dataclass(frozen=True)
+class SStrConcat:
+    parts: tuple
+
+
+@dataclass(frozen=True)
+class SIsWhole:
+    target: object
 
 
 @dataclass(frozen=True)
@@ -965,6 +1065,119 @@ class SMutate:
     line: object = None
 
 
+@dataclass(frozen=True)
+class SRefinementCheck:
+    val_sym: object
+    ref_name: str
+    sym_fn: object
+    rule_text: str
+    ref_desc: str
+    expr_text: str
+    line: object
+    optional: bool = False
+
+
+@dataclass(frozen=True)
+class SAtomic:
+    body: tuple
+    line: object
+
+
+@dataclass(frozen=True)
+class SQuant:
+    quant: str
+    domain: str
+    kind_name: object = None
+    prop: object = None
+    adjs: tuple = ()
+    coll_sym: object = None
+    var_slot: object = None
+    body_cond: object = None
+    eq_prop: object = None
+    eq_expr: object = None
+    line: object = None
+
+
+@dataclass(frozen=True)
+class SFilter:
+    source: object
+    var_slot: str
+    cond: object
+    type_: str
+    line: object = None
+
+
+@dataclass(frozen=True)
+class SIndirectCall:
+    label: str
+    args: tuple
+    pure: bool
+    line: object
+    ret_slot: object = None
+    ret_name: object = None
+    ret_type: object = None
+    ret_target: object = None
+
+
+def rename_sym_roles(node, role_map):
+    if node is None or not role_map:
+        return node
+    if isinstance(node, SVar):
+        if node.slot in role_map:
+            new_slot = role_map[node.slot]
+            return SVar(new_slot, new_slot, node.type_)
+        return node
+    if isinstance(node, SOldVar):
+        if node.slot in role_map:
+            new_slot = role_map[node.slot]
+            return SOldVar(new_slot, new_slot, node.type_)
+        return node
+    if isinstance(node, SField):
+        return SField(rename_sym_roles(node.target, role_map), node.prop, node.type_)
+    if isinstance(node, SOldField):
+        return SOldField(rename_sym_roles(node.target, role_map), node.prop, node.type_)
+    if isinstance(node, SBin):
+        return SBin(node.op, rename_sym_roles(node.left, role_map), rename_sym_roles(node.right, role_map), node.type_)
+    if isinstance(node, SNeg):
+        return SNeg(rename_sym_roles(node.inner, role_map), node.type_)
+    if isinstance(node, SAbs):
+        return SAbs(rename_sym_roles(node.inner, role_map), node.type_)
+    if isinstance(node, SMinMax):
+        return SMinMax(node.op, rename_sym_roles(node.left, role_map), rename_sym_roles(node.right, role_map), node.type_)
+    if isinstance(node, SCmp):
+        return SCmp(node.op, rename_sym_roles(node.left, role_map), rename_sym_roles(node.right, role_map))
+    if isinstance(node, SBetween):
+        return SBetween(rename_sym_roles(node.val, role_map), rename_sym_roles(node.lo, role_map), rename_sym_roles(node.hi, role_map))
+    if isinstance(node, SBool):
+        return SBool(node.op, tuple(rename_sym_roles(p, role_map) for p in node.parts))
+    if isinstance(node, SNot):
+        return SNot(rename_sym_roles(node.inner, role_map))
+    if isinstance(node, SIsNone):
+        return SIsNone(rename_sym_roles(node.target, role_map))
+    if isinstance(node, SIsWhole):
+        return SIsWhole(rename_sym_roles(node.target, role_map))
+    if isinstance(node, SIsKind):
+        return SIsKind(rename_sym_roles(node.target, role_map), node.kind)
+    if isinstance(node, SAdj):
+        return SAdj(rename_sym_roles(node.target, role_map), node.adj)
+    if isinstance(node, SCollLen):
+        return SCollLen(rename_sym_roles(node.target, role_map))
+    if isinstance(node, SStrLen):
+        return SStrLen(rename_sym_roles(node.expr, role_map))
+    if isinstance(node, SIn):
+        return SIn(rename_sym_roles(node.val, role_map), tuple(rename_sym_roles(o, role_map) for o in node.options))
+    if isinstance(node, SInColl):
+        return SInColl(rename_sym_roles(node.needle, role_map), rename_sym_roles(node.container, role_map))
+    if isinstance(node, SQuant):
+        return SQuant(
+            node.quant, node.domain, node.kind_name, node.prop, node.adjs,
+            rename_sym_roles(node.coll_sym, role_map), node.var_slot,
+            rename_sym_roles(node.body_cond, role_map), node.eq_prop,
+            rename_sym_roles(node.eq_expr, role_map), node.line,
+        )
+    return node
+
+
 @dataclass
 class ProofResult:
     status: str
@@ -978,10 +1191,12 @@ class ProofResult:
     is_top_level: bool = False
     col: int = None
     width: int = None
+    assumptions: frozenset = frozenset()
+    declassifications: frozenset = frozenset()
 
 
 def sym_value(val, type_):
-    if type_ in ("number", "money", "percent") and isinstance(val, (int, Fraction)):
+    if (type_ in ("number", "money", "percent", "time") or type_ in active_currencies()) and isinstance(val, (int, Fraction)):
         return ("rat", LinTerm.num(val))
     if type_ == "yes or no" and isinstance(val, bool):
         return ("lit", val)
@@ -1003,6 +1218,11 @@ def _format_val(val, type_):
     if type_ == "money" and isinstance(val, Fraction):
         sign = "-" if val < 0 else ""
         return f"{sign}${_dec(abs(val))}"
+    currencies = active_currencies()
+    if type_ in currencies and isinstance(val, Fraction):
+        sym, _ = currencies[type_]
+        sign = "-" if val < 0 else ""
+        return f"{sign}{sym}{_dec(abs(val))}" if sym else f"{sign}{_dec(abs(val))} {type_}"
     if type_ == "number" and isinstance(val, Fraction):
         return _dec(val)
     return str(val)
@@ -1052,6 +1272,371 @@ class Verifier:
         self.in_top_level = False
         self.has_settled_or_keeps = bool(getattr(compiler, "has_keeps_or_settled", False))
         self.active_pre_checks = set()
+        self.fail_record = None
+        self.active_fail_bucket = None
+        self.active_dec = None
+        self.caught_all_depth = 0
+        self.caught_kinds_stack = []
+        self._tag_seq = 0
+        self._rec_seq = 0
+        self._coll_seq = 0
+        self._lifecycle_failed_lines = set()
+        self._authority_failed_lines = set()
+
+    def _is_failure_caught(self, kind=None):
+        if self.caught_all_depth > 0:
+            return True
+        if kind is not None:
+            return any(kind in s for s in self.caught_kinds_stack)
+        return False
+
+    def _record_failure(self, status, state, line, reason, cond=None, kind=None):
+        if self.fail_record is None or self._is_failure_caught(kind):
+            return
+        self.fail_record.append((status, state.copy() if state is not None else None, line, reason, cond))
+
+    def _is_whole_term(self, state, term):
+        if not isinstance(term, LinTerm):
+            return False
+        if term.const.denominator != 1:
+            return False
+        if not term.coeffs:
+            return True
+        wholes = state.all_whole_vids()
+        return all(c.denominator == 1 and v in wholes for v, c in term.coeffs.items())
+
+    @staticmethod
+    def _to_lin(val):
+        return val[1] if isinstance(val, tuple) and val[0] == "rat" else None
+
+    def _is_guaranteed_whole(self, state, val):
+        t = self._to_lin(val)
+        return t is not None and self._is_whole_term(state, t)
+
+    def _str_len_term(self, state, val):
+        if isinstance(val, tuple):
+            if val[0] == "lit" and isinstance(val[1], str):
+                return LinTerm.num(len(val[1]))
+            if val[0] == "sym":
+                vid = val[1]
+                if vid in state.str_lens:
+                    return state.str_lens[vid]
+                lbl = state.metas[vid].label if vid < len(state.metas) else "text"
+                lvid = state.fresh_var("rat", "number", f"the length of {lbl}", source="str_len", whole=True)
+                lterm = LinTerm.var(lvid)
+                state.add_lin(lterm, ">=", Fraction(0))
+                state.str_lens[vid] = lterm
+                for a, b in list(state.eqs):
+                    if a == val and isinstance(b, tuple) and b[0] == "lit" and isinstance(b[1], str):
+                        state.add_lin(lterm, "==", Fraction(len(b[1])))
+                    elif b == val and isinstance(a, tuple) and a[0] == "lit" and isinstance(a[1], str):
+                        state.add_lin(lterm, "==", Fraction(len(a[1])))
+                    elif a == val and isinstance(b, tuple) and b[0] == "sym" and b[1] in state.str_lens:
+                        state.add_lin(lterm, "==", state.str_lens[b[1]])
+                    elif b == val and isinstance(a, tuple) and a[0] == "sym" and a[1] in state.str_lens:
+                        state.add_lin(lterm, "==", state.str_lens[a[1]])
+                return lterm
+        raise _CantTell("taking the length of a value that isn't text")
+
+    def _alloc_coll(self, state, info):
+        self._coll_seq += 1
+        cid = f"coll#{self._coll_seq}"
+        state.colls[cid] = info
+        return ("coll", cid)
+
+    def _provably_holds_lin(self, state, term, op, rhs):
+        inv = {"<=": ">", "<": ">=", ">=": "<", ">": "<="}[op]
+        test = state.copy()
+        test.add_lin(term, inv, rhs)
+        return not test.check_sat()[0]
+
+    def _provably_eq_vals(self, state, a, b):
+        if a == b and isinstance(a, tuple) and a[0] in ("lit", "sym", "thing", "coll", "tagged"):
+            return True
+        if isinstance(a, tuple) and isinstance(b, tuple) and a[0] == "rat" and b[0] == "rat":
+            diff = a[1] - b[1]
+            if diff.is_const():
+                return diff.const == 0
+            st1 = state.copy()
+            st1.add_lin(a[1], "<", b[1])
+            if st1.check_sat()[0]:
+                return False
+            st2 = state.copy()
+            st2.add_lin(a[1], ">", b[1])
+            return not st2.check_sat()[0]
+        try:
+            return len(self._split_val_cmp(state.copy(), "!=", a, b, None)) == 0
+        except _CantTell:
+            return False
+
+    def _provably_neq_vals(self, state, a, b):
+        if isinstance(a, tuple) and isinstance(b, tuple):
+            if a[0] == "lit" and b[0] == "lit":
+                return a[1] != b[1]
+            if a[0] == "rat" and b[0] == "rat":
+                diff = a[1] - b[1]
+                if diff.is_const():
+                    return diff.const != 0
+                st = state.copy()
+                st.add_lin(a[1], "==", b[1])
+                return not st.check_sat()[0]
+        try:
+            return len(self._split_val_cmp(state.copy(), "==", a, b, None)) == 0
+        except _CantTell:
+            return False
+
+    def _term_bounds(self, state, term):
+        if term.is_const():
+            return term.const, False, term.const, False
+        var_lo = {}
+        var_hi = {}
+        for lterm, op, rhs in state.lin:
+            diff = lterm - (rhs if isinstance(rhs, LinTerm) else LinTerm.num(rhs))
+            if len(diff.coeffs) != 1:
+                continue
+            (vid, coeff), = diff.coeffs.items()
+            bound = -diff.const / coeff
+            eff_op = op
+            if coeff < 0:
+                eff_op = {"<=": ">=", "<": ">", ">=": "<=", ">": "<", "==": "=="}[op]
+            if eff_op in (">=", ">", "=="):
+                strict = eff_op == ">"
+                cur = var_lo.get(vid)
+                if cur is None or bound > cur[0] or (bound == cur[0] and strict and not cur[1]):
+                    var_lo[vid] = (bound, strict)
+            if eff_op in ("<=", "<", "=="):
+                strict = eff_op == "<"
+                cur = var_hi.get(vid)
+                if cur is None or bound < cur[0] or (bound == cur[0] and strict and not cur[1]):
+                    var_hi[vid] = (bound, strict)
+        lo, lo_s = term.const, False
+        hi, hi_s = term.const, False
+        lo_ok = True
+        hi_ok = True
+        for vid, coeff in term.coeffs.items():
+            if coeff > 0:
+                b_lo = var_lo.get(vid)
+                b_hi = var_hi.get(vid)
+            else:
+                b_lo = var_hi.get(vid)
+                b_hi = var_lo.get(vid)
+            if b_lo is None:
+                lo_ok = False
+            elif lo_ok:
+                lo = lo + coeff * b_lo[0]
+                lo_s = lo_s or b_lo[1]
+            if b_hi is None:
+                hi_ok = False
+            elif hi_ok:
+                hi = hi + coeff * b_hi[0]
+                hi_s = hi_s or b_hi[1]
+        if not lo_ok:
+            lo, lo_s = None, False
+        if not hi_ok:
+            hi, hi_s = None, False
+        for probe in (Fraction(0), Fraction(1)):
+            if lo is None or probe > lo or (probe == lo and not lo_s):
+                if self._provably_holds_lin(state, term, ">", probe):
+                    lo, lo_s = probe, True
+                elif (lo is None or probe > lo) and self._provably_holds_lin(state, term, ">=", probe):
+                    lo, lo_s = probe, False
+            if hi is None or probe < hi or (probe == hi and not hi_s):
+                if self._provably_holds_lin(state, term, "<", probe):
+                    hi, hi_s = probe, True
+                elif (hi is None or probe < hi) and self._provably_holds_lin(state, term, "<=", probe):
+                    hi, hi_s = probe, False
+        return lo, lo_s, hi, hi_s
+
+    @staticmethod
+    def _is_structural_subpart(state, child_val, parent_val):
+        if not (isinstance(child_val, tuple) and isinstance(parent_val, tuple)):
+            return False
+        if child_val[0] not in ("tagged", "thing") or parent_val[0] not in ("tagged", "thing"):
+            return False
+        cur = child_val[1]
+        target = parent_val[1]
+        seen = set()
+        while cur in state.structural_parents and cur not in seen:
+            seen.add(cur)
+            cur = state.structural_parents[cur]
+            if cur == target:
+                return True
+        return False
+
+    def _is_mutually_recursive(self, owner):
+        graph = {}
+        for caller, callee, _, _ in getattr(self.compiler, "call_edges", ()):
+            if caller is not None and callee is not None:
+                graph.setdefault(id(caller), set()).add(id(callee))
+        for p in getattr(self.compiler, "all_procs", lambda: ())():
+            for cw, _ in getattr(p, "called_workouts", ()):
+                graph.setdefault(id(p), set()).add(id(cw))
+        for w in getattr(self.compiler, "workouts", {}).values():
+            for cw, _ in getattr(w, "called_workouts", ()):
+                graph.setdefault(id(w), set()).add(id(cw))
+        oid = id(owner)
+        first_hop = [n for n in graph.get(oid, ()) if n != oid]
+        visited = set(first_hop)
+        queue = list(first_hop)
+        while queue:
+            cur = queue.pop(0)
+            if cur == oid:
+                return True
+            for nxt in graph.get(cur, ()):
+                if nxt == oid:
+                    return True
+                if nxt not in visited:
+                    visited.add(nxt)
+                    queue.append(nxt)
+        return False
+
+    def _check_recursive_call(self, callee, arg_vals, cst, call_line):
+        if self.active_dec is None:
+            return
+        owner, dec_line, dec_sym, dec_role, entry_info, records = self.active_dec
+        if getattr(callee, "is_contract_stub", False):
+            records.append(("unknown", call_line, "an indirect call through a contract could call back recursively"))
+            return
+        if callee is not owner:
+            return
+        if dec_role is not None:
+            ridx = next((i for i, p in enumerate(owner.params) if p.name == dec_role), None)
+            if ridx is None or ridx >= len(arg_vals):
+                records.append(("unknown", call_line, "the recursive argument could not be matched"))
+                return
+            entry_val = cst.old_env.get(dec_role)
+            if entry_val is None:
+                entry_val = entry_info.get("role_val")
+            if self._is_structural_subpart(cst, arg_vals[ridx], entry_val):
+                records.append(("holds", call_line, "holds"))
+            else:
+                records.append(("fails", call_line, f'the recursive call on line {call_line.number} does not pass a smaller part of "{dec_role}"', cst.copy()))
+            return
+        entry_term = entry_info.get("term")
+        if entry_term is None or dec_sym is None:
+            records.append(("unknown", call_line, "the termination measure could not be followed"))
+            return
+        tmp = cst.copy()
+        for param, aval in zip(owner.params, arg_vals):
+            tmp.env[param.name] = aval
+        try:
+            call_pairs = self._eval_expr_branches(dec_sym, tmp)
+        except _CantTell as cant:
+            records.append(("unknown", call_line, cant.reason))
+            return
+        for c_st, c_val in call_pairs:
+            if not (isinstance(c_val, tuple) and c_val[0] == "rat"):
+                records.append(("unknown", call_line, "the termination measure is not a number"))
+                return
+            call_term = c_val[1]
+            neg_st = c_st.copy()
+            neg_st.add_lin(entry_term, "<", Fraction(0))
+            if neg_st.check_sat()[0]:
+                records.append(("fails", call_line, f"the measure can be negative at the recursive call on line {call_line.number}", neg_st))
+                return
+            both_whole = self._is_whole_term(c_st, entry_term) and self._is_whole_term(c_st, call_term)
+            bad_st = c_st.copy()
+            if both_whole:
+                bad_st.add_lin(call_term, ">=", entry_term)
+            else:
+                bad_st.add_lin(call_term, ">", entry_term - LinTerm.num(Fraction(1)))
+            if bad_st.check_sat()[0]:
+                if bad_st.approx_used:
+                    records.append(("unknown", call_line, "the measure involves a product I cannot bound tightly enough"))
+                else:
+                    records.append(("fails", call_line, f"the recursive call on line {call_line.number} does not make the measure strictly smaller", bad_st))
+                return
+        records.append(("holds", call_line, "holds"))
+
+    def _check_uniqueness_rules(self, state, tid, kind_name, prop, new_val, line, old_val=None, is_create=False, pre_state=None, fail_bucket=None):
+        rules = getattr(self.compiler, "unique_rules", ())
+        if not rules or kind_name is None:
+            return
+        matching = [r for r in rules if r.prop == prop and self._is_subkind(kind_name, r.kind)]
+        if not matching:
+            return
+        for rule in matching:
+            key = (rule.kind, rule.prop, rule.text)
+            if isinstance(new_val, tuple) and new_val == ("lit", None):
+                self.rule_checked[key] = True
+                continue
+            if not is_create and old_val is not None and self._provably_eq_vals(state, old_val, new_val):
+                self.rule_checked[key] = True
+                continue
+            if isinstance(new_val, tuple) and new_val[0] == "unknown":
+                self._mark_unique_result(rule, "unknown", line, f'I can\'t tell whether this keeps "{rule.text}"', pre_state, fail_bucket)
+                continue
+            proved_absent = False
+            for ak, ap, aval in state.absent_unique:
+                if ap == rule.prop and self._is_subkind(rule.kind, ak) and self._provably_eq_vals(state, aval, new_val):
+                    proved_absent = True
+                    break
+            if proved_absent:
+                self.rule_checked[key] = True
+                continue
+            collision = None
+            all_distinct = True
+            for otid, ok in state.thing_kinds.items():
+                if otid == tid:
+                    continue
+                if not (self._is_subkind(ok, rule.kind) or (otid not in state.exact_things and self._is_subkind(rule.kind, ok))):
+                    continue
+                oval = state.fields.get((otid, rule.prop))
+                if oval is None:
+                    if self.in_top_level:
+                        continue
+                    all_distinct = False
+                    continue
+                if oval == ("lit", None):
+                    continue
+                if self._provably_eq_vals(state, oval, new_val):
+                    collision = otid
+                    break
+                if not self._provably_neq_vals(state, oval, new_val):
+                    all_distinct = False
+            if collision is not None:
+                other_lbl = self._thing_label(state, collision)
+                msg = f'This breaks "{rule.text}": {other_lbl} already has that {rule.prop}.'
+                self._mark_unique_result(rule, "fails", line, msg, pre_state, fail_bucket)
+                continue
+            if all_distinct and self.in_top_level:
+                self.rule_checked[key] = True
+                continue
+            msg = f'I can\'t tell whether another {rule.kind} already has that {rule.prop} ("{rule.text}").'
+            self._mark_unique_result(rule, "unknown", line, msg, pre_state, fail_bucket)
+
+    def _mark_unique_result(self, rule, status, line, msg, pre_state, fail_bucket):
+        key = (rule.kind, rule.prop, rule.text)
+        self.rule_checked[key] = True
+        if status == "fails":
+            self.rule_broken[key] = True
+        if fail_bucket is not None and pre_state is not None:
+            fail_bucket.append(pre_state.copy())
+        if self.fail_record is not None and pre_state is not None:
+            self._record_failure(status, pre_state, line, msg, kind="broken rule")
+        if status == "fails" or getattr(rule, "provably", False):
+            self.results.append(ProofResult(
+                status, line, msg,
+                hint=f'Check "there is no {rule.kind} whose {rule.prop} is ..." or "no {rule.kind}\'s {rule.prop} is ..." before setting it.',
+                rule_text=rule.text,
+                teach="promise_rule",
+                is_top_level=self.in_top_level,
+            ))
+
+    def _could_equal_vals(self, state, a, b):
+        return not self._provably_neq_vals(state, a, b)
+
+    def _dedup_states(self, states):
+        if len(states) <= 1:
+            return states
+        seen = set()
+        out = []
+        for st in states:
+            key = st.canonical_key()
+            if key not in seen:
+                seen.add(key)
+                out.append(st)
+        return out
 
     def _kind_rules(self, kind_key):
         rules = []
@@ -1076,11 +1661,51 @@ class Verifier:
             return state.thing_labels[tid]
         return tid
 
+    def _apply_refinement_to_val(self, state, ref, val, label):
+        if ref.whole and isinstance(val, tuple) and val[0] == "rat" and len(val[1].coeffs) == 1 and val[1].const == 0:
+            vid, coeff = next(iter(val[1].coeffs.items()))
+            if coeff == 1:
+                state.whole_vids.add(vid)
+        if ref.sym_fn is None:
+            return
+        slot = "\0ref_tmp"
+        saved = state.env.get(slot, _MISSING)
+        saved_type = state.var_types.get(slot, _MISSING)
+        state.env[slot] = val
+        state.var_types[slot] = ref.base_type
+        try:
+            cond = ref.sym_fn(SVar(slot, label, ref.base_type))
+            if cond is not None:
+                branches = self._split_cond(cond, True, state)
+                if len(branches) == 1:
+                    state._copy_from(branches[0])
+        except _CantTell:
+            pass
+        finally:
+            if saved is _MISSING:
+                state.env.pop(slot, None)
+            else:
+                state.env[slot] = saved
+            if saved_type is _MISSING:
+                state.var_types.pop(slot, None)
+            else:
+                state.var_types[slot] = saved_type
+
     def _make_unknown_for_type(self, state, type_, label, source="", question="", subject="",
                                choices=(), scale=False, is_likelihood=False):
         opt = type_.endswith("?")
         plain = type_[:-1] if opt else type_
-        if plain in ("number", "money", "percent"):
+        refs = getattr(self.compiler, "refinements", None)
+        if refs and plain in refs:
+            ref = refs[plain]
+            base_t = (ref.base_type + "?") if opt else ref.base_type
+            val = self._make_unknown_for_type(
+                state, base_t, label, source=source, question=question, subject=subject,
+                choices=choices, scale=scale, is_likelihood=is_likelihood,
+            )
+            self._apply_refinement_to_val(state, ref, val, label)
+            return val
+        if plain in ("number", "money", "percent", "time") or plain in self.compiler.currencies:
             if opt:
                 raise _CantTell(f'"{label}" may be nothing')
             vid = state.fresh_var("rat", plain, label, source=source, question=question, subject=subject,
@@ -1091,14 +1716,29 @@ class Verifier:
             vid = state.fresh_var("bool", plain, label, domain=dom, source=source, question=question, subject=subject)
             return ("sym", vid)
         if plain in self.compiler.choice_sets:
-            cdisplays = tuple(self.compiler.choice_sets[plain].displays)
+            cset = self.compiler.choice_sets[plain]
+            cdisplays = tuple(cset.displays)
             dom = cdisplays + (None,) if opt else cdisplays
             vid = state.fresh_var("choice", plain, label, domain=dom, source=source, question=question,
                                   subject=subject, choices=cdisplays, scale=scale)
+            if getattr(cset, "payloads", None) and any(cset.payloads.values()):
+                self._tag_seq += 1
+                tid = f"tag#{self._tag_seq}"
+                state.thing_labels[tid] = label
+                return ("tagged", tid, ("sym", vid), plain)
             return ("sym", vid)
         if plain == "text":
             vid = state.fresh_var("text", plain, label, source=source, question=question, subject=subject)
             return ("sym", vid)
+        if plain.startswith("list of ") or plain.startswith("set of ") or plain.startswith("map from "):
+            if opt:
+                raise _CantTell(f'"{label}" may be nothing')
+            ckind = "list" if plain.startswith("list of ") else ("set" if plain.startswith("set of ") else "map")
+            noun = "entries" if ckind == "map" else "items"
+            lvid = state.fresh_var("rat", "number", f"the number of {noun} in {label}", source=source or "var", whole=True)
+            lterm = LinTerm.var(lvid)
+            state.add_lin(lterm, ">=", Fraction(0))
+            return self._alloc_coll(state, CollInfo(ckind, plain, lterm))
         if plain in self.compiler.kinds:
             if opt:
                 raise _CantTell(f'"{label}" may be nothing')
@@ -1107,6 +1747,9 @@ class Verifier:
             state.thing_kinds[tid] = plain
             state.thing_labels[tid] = label
             return ("thing", tid)
+        if plain in self.compiler.contracts or plain.startswith("\0verb:"):
+            vid = state.fresh_var("opaque", plain, label, source=source)
+            return ("sym", vid)
         raise _CantTell(f'"{label}" is {plain}, which promises don\'t cover yet')
 
     def _check_nested_workouts(self, expr, state):
@@ -1115,6 +1758,11 @@ class Verifier:
         if isinstance(expr, SWorkout):
             for arg in expr.args:
                 self._check_nested_workouts(arg, state)
+            if self.fail_record is not None and getattr(expr.workout, "never_fails_line", None) is None:
+                self._record_failure(
+                    "fails", state, expr.line,
+                    f'"the {expr.workout.name}" does not promise that it never fails',
+                )
             try:
                 arg_vals = [self._eval_one_val(a, state) for a in expr.args]
             except _CantTell as cant:
@@ -1137,8 +1785,9 @@ class Verifier:
         elif isinstance(expr, (SBin, SCmp, SMinMax, SOrElse)):
             self._check_nested_workouts(expr.left, state)
             self._check_nested_workouts(expr.right, state)
-        elif isinstance(expr, (SNeg, SAbs, SNot, SIsNone)):
-            self._check_nested_workouts(getattr(expr, "inner", getattr(expr, "target", None)), state)
+        elif isinstance(expr, (SNeg, SAbs, SNot, SIsNone, SIsKind, SIsWhole, SCollLen, SStrLen, SStrTrim, SRound, SMustSucceed)):
+            sub = getattr(expr, "inner", getattr(expr, "target", getattr(expr, "expr", None)))
+            self._check_nested_workouts(sub, state)
         elif isinstance(expr, SField):
             self._check_nested_workouts(expr.target, state)
         elif isinstance(expr, SWhether):
@@ -1154,6 +1803,44 @@ class Verifier:
             self._check_nested_workouts(expr.val, state)
             for o in expr.options:
                 self._check_nested_workouts(o, state)
+        elif isinstance(expr, SCond):
+            self._check_nested_workouts(expr.cond, state)
+            self._check_nested_workouts(expr.then_expr, state)
+            self._check_nested_workouts(expr.else_expr, state)
+        elif isinstance(expr, STagged):
+            for _, fsym, _ in expr.fields:
+                self._check_nested_workouts(fsym, state)
+        elif isinstance(expr, (SListLit, SSetLit)):
+            for it in expr.items:
+                self._check_nested_workouts(it, state)
+        elif isinstance(expr, SInColl):
+            self._check_nested_workouts(expr.needle, state)
+            self._check_nested_workouts(expr.container, state)
+        elif isinstance(expr, SMapGet):
+            self._check_nested_workouts(expr.mapping, state)
+            self._check_nested_workouts(expr.key, state)
+        elif isinstance(expr, SCollUpdate):
+            self._check_nested_workouts(expr.target, state)
+            self._check_nested_workouts(expr.arg1, state)
+            self._check_nested_workouts(expr.arg2, state)
+        elif isinstance(expr, SStrSlice):
+            self._check_nested_workouts(expr.expr, state)
+            self._check_nested_workouts(expr.start, state)
+            self._check_nested_workouts(expr.end, state)
+        elif isinstance(expr, SStrFirstLast):
+            self._check_nested_workouts(expr.count, state)
+            self._check_nested_workouts(expr.expr, state)
+        elif isinstance(expr, SStrConcat):
+            for psym, _ in expr.parts:
+                self._check_nested_workouts(psym, state)
+
+    def _check_expr_failures(self, expr, state, line=None):
+        if self.fail_record is None or expr is None:
+            return
+        try:
+            self._eval_expr_branches(expr, state.copy())
+        except _CantTell:
+            self._check_nested_workouts(expr, state)
 
     def _eval_one_val(self, expr, state, answer_val=None):
         pairs = self._eval_expr_branches(expr, state, answer_val)
@@ -1162,18 +1849,7 @@ class Verifier:
         if len(pairs) > 1:
             raise _CantTell("this value splits into several cases here")
         st, val = pairs[0]
-        state.metas = st.metas
-        state.lin = st.lin
-        state.eqs = st.eqs
-        state.neqs = st.neqs
-        state.domains = st.domains
-        state.fields = st.fields
-        state.old_fields = st.old_fields
-        state.env = st.env
-        state.old_env = st.old_env
-        state.thing_kinds = st.thing_kinds
-        state.thing_labels = st.thing_labels
-        state.next_thing = st.next_thing
+        state._copy_from(st)
         return val
 
     def _eval_expr_branches(self, expr, state, answer_val=None):
@@ -1186,27 +1862,284 @@ class Verifier:
             if expr.type_ in self.compiler.kinds and isinstance(expr.value, str):
                 return [(state, ("thing", expr.value))]
             return [(state, sym_value(expr.value, expr.type_))]
-        if isinstance(expr, SRecord):
-            self._rec_seq = getattr(self, "_rec_seq", 0) + 1
-            tid = f"rec#{self._rec_seq}"
-            state.thing_kinds[tid] = expr.kind
-            state.thing_labels[tid] = f"a {self.compiler.kinds[expr.kind].word}" if expr.kind in self.compiler.kinds else expr.kind
-            state.exact_things.add(tid)
+        if isinstance(expr, STagged):
+            combos = [(state, ())]
             for fname, fsym, ftype in expr.fields:
-                if fsym is None:
-                    fval = ("unknown", f'a value of "{fname}" can\'t be followed here')
+                nxt = []
+                for cst, acc in combos:
+                    if fsym is None:
+                        nxt.append((cst, acc + ((fname, ("unknown", f'a value of "{fname}" can\'t be followed here')),)))
+                    else:
+                        try:
+                            for nst, fval in self._eval_expr_branches(fsym, cst, answer_val):
+                                nxt.append((nst, acc + ((fname, fval),)))
+                        except _CantTell as cant:
+                            self._check_nested_workouts(fsym, cst)
+                            nxt.append((cst.copy(), acc + ((fname, ("unknown", cant.reason)),)))
+                combos = nxt
+            out = []
+            for cst, fvals in combos:
+                nst = cst.copy()
+                self._tag_seq += 1
+                tid = f"tag#{self._tag_seq}"
+                nst.thing_labels[tid] = expr.variant
+                for fname, fval in fvals:
+                    nst.fields[(tid, fname)] = fval
+                out.append((nst, ("tagged", tid, ("lit", expr.variant), expr.choice_set)))
+            return out
+        if isinstance(expr, SCond):
+            out = []
+            for tst in self._split_cond(expr.cond, True, state.copy(), answer_val):
+                out.extend(self._eval_expr_branches(expr.then_expr, tst, answer_val))
+            for fst in self._split_cond(expr.cond, False, state.copy(), answer_val):
+                out.extend(self._eval_expr_branches(expr.else_expr, fst, answer_val))
+            return out
+        if isinstance(expr, SRound):
+            out = []
+            for st, v in self._eval_expr_branches(expr.inner, state, answer_val):
+                if v[0] != "rat":
+                    raise _CantTell("rounding a value that isn't a number")
+                t = v[1]
+                if t.is_const():
+                    c = t.const
+                    if expr.how == "down":
+                        r = Fraction(math.floor(c))
+                    elif expr.how == "up":
+                        r = Fraction(math.ceil(c))
+                    else:
+                        r = Fraction(math.floor(c + Fraction(1, 2)))
+                    out.append((st, ("rat", LinTerm.num(r))))
+                    continue
+                if self._is_whole_term(st, t):
+                    out.append((st, v))
+                    continue
+                nst = st.copy()
+                rvid = nst.fresh_var("rat", expr.type_, "rounded value", source="round", whole=True)
+                rt = LinTerm.var(rvid)
+                if expr.how == "down":
+                    nst.add_lin(rt, "<=", t)
+                    nst.add_lin(rt, ">", t - LinTerm.num(1))
+                elif expr.how == "up":
+                    nst.add_lin(rt, ">=", t)
+                    nst.add_lin(rt, "<", t + LinTerm.num(1))
                 else:
-                    try:
-                        fval = self._eval_one_val(fsym, state, answer_val)
-                    except _CantTell as cant:
-                        fval = ("unknown", cant.reason)
-                state.fields[(tid, fname)] = fval
-            return [(state, ("thing", tid))]
+                    nst.add_lin(rt, ">=", t - LinTerm.num(Fraction(1, 2)))
+                    nst.add_lin(rt, "<=", t + LinTerm.num(Fraction(1, 2)))
+                if nst.check_sat()[0]:
+                    out.append((nst, ("rat", rt)))
+            return out
+        if isinstance(expr, SMustSucceed):
+            out = []
+            for st, v in self._eval_expr_branches(expr.inner, state, answer_val):
+                if v == ("lit", None):
+                    self._record_failure(
+                        "fails", st, expr.line,
+                        '"or else fail because" can fail when the value is nothing',
+                        kind="failure",
+                    )
+                    continue
+                if v[0] in ("rat", "thing", "coll") or (v[0] == "lit" and v[1] is not None):
+                    out.append((st, v))
+                    continue
+                if v[0] == "tagged":
+                    is_none = st.copy()
+                    is_none.add_eq(v[2], ("lit", None))
+                    if is_none.check_sat()[0]:
+                        self._record_failure(
+                            "fails", is_none, expr.line,
+                            '"or else fail because" can fail when the value is nothing',
+                            kind="failure",
+                        )
+                    not_none = st.copy()
+                    not_none.add_neq(v[2], ("lit", None))
+                    if not_none.check_sat()[0]:
+                        out.append((not_none, v))
+                    continue
+                is_none = st.copy()
+                is_none.add_eq(v, ("lit", None))
+                if is_none.check_sat()[0]:
+                    self._record_failure(
+                        "fails", is_none, expr.line,
+                        '"or else fail because" can fail when the value is nothing',
+                        kind="failure",
+                    )
+                not_none = st.copy()
+                not_none.add_neq(v, ("lit", None))
+                if not_none.check_sat()[0]:
+                    out.append((not_none, v))
+            return out
+        if isinstance(expr, SListLit):
+            combos = [(state, ())]
+            for it in expr.items:
+                nxt = []
+                for cst, acc in combos:
+                    if it is None:
+                        nxt.append((cst, acc + (("unknown", "item can't be followed"),)))
+                    else:
+                        try:
+                            for nst, val in self._eval_expr_branches(it, cst, answer_val):
+                                nxt.append((nst, acc + (val,)))
+                        except _CantTell as cant:
+                            self._check_nested_workouts(it, cst)
+                            nxt.append((cst.copy(), acc + (("unknown", cant.reason),)))
+                combos = nxt
+            out = []
+            for cst, vals in combos:
+                nst = cst.copy()
+                known_in = tuple(v for v in vals if not (isinstance(v, tuple) and v[0] == "unknown"))
+                exact = len(known_in) == len(vals)
+                info = CollInfo("list", expr.type_, LinTerm.num(len(vals)), known_in, (), (), exact_members=exact)
+                out.append((nst, self._alloc_coll(nst, info)))
+            return out
+        if isinstance(expr, SSetLit):
+            if not expr.items:
+                nst = state.copy()
+                info = CollInfo("set", expr.type_, LinTerm.num(0), (), (), (), exact_members=True)
+                return [(nst, self._alloc_coll(nst, info))]
+            combos = [(state, ())]
+            for it in expr.items:
+                nxt = []
+                for cst, acc in combos:
+                    if it is None:
+                        nxt.append((cst, acc + (("unknown", "item can't be followed"),)))
+                    else:
+                        try:
+                            for nst, val in self._eval_expr_branches(it, cst, answer_val):
+                                nxt.append((nst, acc + (val,)))
+                        except _CantTell as cant:
+                            self._check_nested_workouts(it, cst)
+                            nxt.append((cst.copy(), acc + (("unknown", cant.reason),)))
+                combos = nxt
+            out = []
+            for cst, vals in combos:
+                nst = cst.copy()
+                known_in = tuple(v for v in vals if not (isinstance(v, tuple) and v[0] == "unknown"))
+                exact = len(known_in) == len(vals)
+                all_const = exact and all(
+                    (v[0] == "lit") or (v[0] == "rat" and v[1].is_const())
+                    for v in known_in
+                )
+                if all_const:
+                    seen_keys = []
+                    dedup_vals = []
+                    for v in known_in:
+                        k = ("lit", v[1]) if v[0] == "lit" else ("rat", v[1].const)
+                        if k not in seen_keys:
+                            seen_keys.append(k)
+                            dedup_vals.append(v)
+                    info = CollInfo("set", expr.type_, LinTerm.num(len(dedup_vals)), tuple(dedup_vals), (), (), exact_members=True)
+                else:
+                    lvid = nst.fresh_var("rat", "number", "the number of items in the set", source="coll", whole=True)
+                    lterm = LinTerm.var(lvid)
+                    nst.add_lin(lterm, ">=", Fraction(1))
+                    nst.add_lin(lterm, "<=", Fraction(len(vals)))
+                    info = CollInfo("set", expr.type_, lterm, known_in, (), (), exact_members=exact)
+                out.append((nst, self._alloc_coll(nst, info)))
+            return out
+        if isinstance(expr, SMapLit):
+            nst = state.copy()
+            info = CollInfo("map", expr.type_, LinTerm.num(0), (), (), (), exact_members=True, exact_entries=True)
+            return [(nst, self._alloc_coll(nst, info))]
+        if isinstance(expr, SCollLen):
+            out = []
+            for st, val in self._eval_expr_branches(expr.target, state, answer_val):
+                if not (isinstance(val, tuple) and val[0] == "coll" and val[1] in st.colls):
+                    raise _CantTell("counting a collection I can't follow yet")
+                out.append((st, ("rat", st.colls[val[1]].len_term)))
+            return out
+        if isinstance(expr, SMapGet):
+            return self._eval_map_get(expr, state, answer_val)
+        if isinstance(expr, SCollUpdate):
+            return self._eval_coll_update(expr, state, answer_val)
+        if isinstance(expr, SStrLen):
+            out = []
+            for st, val in self._eval_expr_branches(expr.expr, state, answer_val):
+                nst = st.copy()
+                lterm = self._str_len_term(nst, val)
+                out.append((nst, ("rat", lterm)))
+            return out
+        if isinstance(expr, SStrTrim):
+            out = []
+            for st, val in self._eval_expr_branches(expr.expr, state, answer_val):
+                if val[0] == "lit" and isinstance(val[1], str):
+                    out.append((st, ("lit", val[1].strip())))
+                    continue
+                nst = st.copy()
+                orig_len = self._str_len_term(nst, val)
+                vid = nst.fresh_var("text", "text", "trimmed text", source="str_op")
+                lvid = nst.fresh_var("rat", "number", "the length of trimmed text", source="str_len", whole=True)
+                lterm = LinTerm.var(lvid)
+                nst.add_lin(lterm, ">=", Fraction(0))
+                nst.add_lin(lterm, "<=", orig_len)
+                nst.str_lens[vid] = lterm
+                out.append((nst, ("sym", vid)))
+            return out
+        if isinstance(expr, SFilter):
+            out = []
+            for st, src_val in self._eval_expr_branches(expr.source, state, answer_val):
+                nst = st.copy()
+                ck = "set" if expr.type_.startswith("set of ") else "list"
+                lvid = nst.fresh_var("rat", "number", "the number of items in the filtered collection", source="coll", whole=True)
+                lterm = LinTerm.var(lvid)
+                nst.add_lin(lterm, ">=", Fraction(0))
+                if isinstance(src_val, tuple) and src_val[0] == "coll" and src_val[1] in nst.colls:
+                    nst.add_lin(lterm, "<=", nst.colls[src_val[1]].len_term)
+                ec = (expr.var_slot, expr.cond) if expr.cond is not None else None
+                cv = self._alloc_coll(nst, CollInfo(ck, expr.type_, lterm, elem_cond=ec))
+                out.append((nst, cv))
+            return out
+        if isinstance(expr, SConvert):
+            out = []
+            for st, rval in self._eval_expr_branches(expr.rate, state, answer_val):
+                rt = self._to_lin(rval)
+                if rt is not None:
+                    bad = st.copy()
+                    bad.add_lin(rt, "<=", Fraction(0))
+                    if bad.check_sat()[0]:
+                        self._record_failure("fails", bad, expr.line,
+                                             "an exchange rate may be 0 or less", kind="bad number")
+                else:
+                    self._record_failure("unknown", st, expr.line,
+                                         "an exchange rate could not be proved positive", kind="bad number")
+            return self._eval_expr_branches(SBin("*", expr.amount, expr.rate, expr.target_type), state, answer_val)
+        if isinstance(expr, SStrSlice):
+            return self._eval_str_slice(expr, state, answer_val)
+        if isinstance(expr, SStrFirstLast):
+            return self._eval_str_first_last(expr, state, answer_val)
+        if isinstance(expr, SStrConcat):
+            return self._eval_str_concat(expr, state, answer_val)
+        if isinstance(expr, SRecord):
+            combos = [(state, ())]
+            for fname, fsym, ftype in expr.fields:
+                nxt = []
+                for cst, acc in combos:
+                    if fsym is None:
+                        nxt.append((cst, acc + ((fname, ("unknown", f'a value of "{fname}" can\'t be followed here')),)))
+                    else:
+                        try:
+                            for nst, fval in self._eval_expr_branches(fsym, cst, answer_val):
+                                nxt.append((nst, acc + ((fname, fval),)))
+                        except _CantTell as cant:
+                            self._check_nested_workouts(fsym, cst)
+                            nxt.append((cst.copy(), acc + ((fname, ("unknown", cant.reason)),)))
+                combos = nxt
+            out = []
+            for cst, fvals in combos:
+                nst = cst.copy()
+                self._rec_seq += 1
+                tid = f"rec#{self._rec_seq}"
+                nst.thing_kinds[tid] = expr.kind
+                nst.thing_labels[tid] = f"a {self.compiler.kinds[expr.kind].word}" if expr.kind in self.compiler.kinds else expr.kind
+                nst.exact_things.add(tid)
+                for fname, fval in fvals:
+                    nst.fields[(tid, fname)] = fval
+                out.append((nst, ("thing", tid)))
+            return out
         if isinstance(expr, SRecordCopy):
             out = []
             for st, base_val in self._eval_expr_branches(expr.source, state, answer_val):
                 nst = st.copy()
-                self._rec_seq = getattr(self, "_rec_seq", 0) + 1
+                self._rec_seq += 1
                 tid = f"rec#{self._rec_seq}"
                 nst.thing_kinds[tid] = expr.kind
                 nst.thing_labels[tid] = f"a copy of {self.compiler.kinds[expr.kind].word}" if expr.kind in self.compiler.kinds else f"a copy of {expr.kind}"
@@ -1242,6 +2175,8 @@ class Verifier:
         if isinstance(expr, SAnswer):
             if answer_val is None:
                 raise _CantTell('"the answer" has no value here')
+            if isinstance(answer_val, tuple) and answer_val[0] == "unknown":
+                raise _CantTell(answer_val[1])
             return [(state, answer_val)]
         if isinstance(expr, SVar):
             if expr.slot in state.env:
@@ -1270,17 +2205,39 @@ class Verifier:
         if isinstance(expr, SField):
             out = []
             for st, target in self._eval_expr_branches(expr.target, state, answer_val):
+                if isinstance(target, tuple) and target[0] == "tagged":
+                    tid = target[1]
+                    key = (tid, expr.prop)
+                    if key in st.fields:
+                        val = st.fields[key]
+                        if isinstance(val, tuple) and val[0] == "unknown":
+                            raise _CantTell(val[1])
+                        if isinstance(val, tuple) and val[0] in ("tagged", "thing"):
+                            st.structural_parents[val[1]] = tid
+                        out.append((st, val))
+                        continue
+                    label = f"{self._thing_label(st, tid)}'s {expr.prop}"
+                    val = self._make_unknown_for_type(st, expr.type_, label, source="field")
+                    if isinstance(val, tuple) and val[0] in ("tagged", "thing"):
+                        st.structural_parents[val[1]] = tid
+                    st.fields[key] = val
+                    st.old_fields.setdefault(key, val)
+                    out.append((st, val))
+                    continue
                 if not (isinstance(target, tuple) and target[0] == "thing"):
                     raise _CantTell(f'the owner of "{expr.prop}" could not be followed')
                 tid = target[1]
                 key = (tid, expr.prop)
+                kind_key = st.thing_kinds.get(tid)
+                K_rec = self.compiler.kinds.get(kind_key) if kind_key is not None else None
                 if key in st.fields:
                     val = st.fields[key]
                     if isinstance(val, tuple) and val[0] == "unknown":
                         raise _CantTell(val[1])
+                    if K_rec is not None and K_rec.is_record and isinstance(val, tuple) and val[0] in ("tagged", "thing"):
+                        st.structural_parents[val[1]] = tid
                     out.append((st, val))
                     continue
-                kind_key = st.thing_kinds.get(tid)
                 if kind_key is not None and kind_key in self.compiler.kinds:
                     K = self.compiler.kinds[kind_key]
                     wprop = K.props.get(expr.prop)
@@ -1307,6 +2264,8 @@ class Verifier:
                     raise _CantTell(f'{self._thing_label(st, tid)}\'s {expr.prop} was changed in a way I can\'t follow yet')
                 label = f"{self._thing_label(st, tid)}'s {expr.prop}"
                 val = self._make_unknown_for_type(st, expr.type_, label, source="field")
+                if K_rec is not None and K_rec.is_record and isinstance(val, tuple) and val[0] in ("tagged", "thing"):
+                    st.structural_parents[val[1]] = tid
                 st.fields[key] = val
                 st.old_fields.setdefault(key, val)
                 self._assume_rules_for_thing(st, tid, only_prop=expr.prop)
@@ -1359,14 +2318,95 @@ class Verifier:
                         elif rt.is_const():
                             out.append((st2, ("rat", lt.scale(rt.const))))
                         else:
-                            raise _CantTell("multiplying two unknown values together")
+                            la, la_s, ua, ua_s = self._term_bounds(st2, lt)
+                            lb, lb_s, ub, ub_s = self._term_bounds(st2, rt)
+                            added_constraints = []
+                            if la is not None and la >= 0 and ua is not None and ua <= 1 and lb is not None and lb >= 0:
+                                added_constraints.append((">=", Fraction(0)))
+                                added_constraints.append(("<=", rt))
+                            if lb is not None and lb >= 0 and ub is not None and ub <= 1 and la is not None and la >= 0:
+                                added_constraints.append((">=", Fraction(0)))
+                                added_constraints.append(("<=", lt))
+                            if la is not None and la >= 1 and lb is not None and lb >= 0:
+                                added_constraints.append((">=", rt))
+                            if lb is not None and lb >= 1 and la is not None and la >= 0:
+                                added_constraints.append((">=", lt))
+                            if la is not None and lb is not None and (la > 0 or (la == 0 and la_s)) and (lb > 0 or (lb == 0 and lb_s)):
+                                added_constraints.append((">", Fraction(0)))
+                            elif la is not None and la >= 0 and lb is not None and lb >= 0:
+                                added_constraints.append((">=", Fraction(0)))
+                            elif ua is not None and ua <= 0 and ub is not None and ub <= 0:
+                                added_constraints.append((">=", Fraction(0)))
+                            elif (ua is not None and ua <= 0 and lb is not None and lb >= 0) or (ub is not None and ub <= 0 and la is not None and la >= 0):
+                                added_constraints.append(("<=", Fraction(0)))
+                            if la is not None and ua is not None and lb is not None and ub is not None:
+                                corners = (la * lb, la * ub, ua * lb, ua * ub)
+                                added_constraints.append((">=", min(corners)))
+                                added_constraints.append(("<=", max(corners)))
+                            if not added_constraints:
+                                raise _CantTell("multiplying two unknown values together")
+                            nst = st2.copy()
+                            is_w = self._is_whole_term(nst, lt) and self._is_whole_term(nst, rt)
+                            pvid = nst.fresh_var("rat", expr.type_, "product", source="mul", whole=is_w)
+                            pterm = LinTerm.var(pvid)
+                            for cop, crhs in added_constraints:
+                                nst.add_lin(pterm, cop, crhs)
+                            nst.approx_used = True
+                            out.append((nst, ("rat", pterm)))
                     elif expr.op == "/":
+                        if self.fail_record is not None or self.active_fail_bucket is not None:
+                            zst = st2.copy()
+                            zst.add_lin(rt, "==", Fraction(0))
+                            if zst.check_sat()[0]:
+                                if self.fail_record is not None:
+                                    self._record_failure(
+                                        "fails", zst, None, "it can divide by zero",
+                                        SCmp("==", expr.right, SConst(Fraction(0), "number")),
+                                        kind="division by zero",
+                                    )
+                                if self.active_fail_bucket is not None:
+                                    self.active_fail_bucket.append(zst.copy())
                         if rt.is_const():
                             if rt.const == 0:
                                 raise _CantTell("division by zero")
                             out.append((st2, ("rat", lt.scale(Fraction(1, 1) / rt.const))))
                         else:
                             raise _CantTell("dividing by an unknown value")
+                    elif expr.op == "%":
+                        if self.fail_record is not None or self.active_fail_bucket is not None:
+                            zst = st2.copy()
+                            zst.add_lin(rt, "==", Fraction(0))
+                            if zst.check_sat()[0]:
+                                if self.fail_record is not None:
+                                    self._record_failure(
+                                        "fails", zst, None, "it can divide by zero",
+                                        SCmp("==", expr.right, SConst(Fraction(0), "number")),
+                                        kind="division by zero",
+                                    )
+                                if self.active_fail_bucket is not None:
+                                    self.active_fail_bucket.append(zst.copy())
+                        if lt.is_const() and rt.is_const():
+                            if rt.const == 0:
+                                raise _CantTell("division by zero")
+                            out.append((st2, ("rat", LinTerm.num(lt.const % rt.const))))
+                        elif rt.is_const() and rt.const > 0:
+                            nst = st2.copy()
+                            is_w = self._is_whole_term(nst, lt) and rt.const.denominator == 1
+                            rvid = nst.fresh_var("rat", expr.type_, "remainder", source="rem", whole=is_w)
+                            rterm = LinTerm.var(rvid)
+                            nst.add_lin(rterm, ">=", Fraction(0))
+                            nst.add_lin(rterm, "<", rt.const)
+                            out.append((nst, ("rat", rterm)))
+                        elif self._provably_holds_lin(st2, rt, ">", Fraction(0)):
+                            nst = st2.copy()
+                            is_w = self._is_whole_term(nst, lt) and self._is_whole_term(nst, rt)
+                            rvid = nst.fresh_var("rat", expr.type_, "remainder", source="rem", whole=is_w)
+                            rterm = LinTerm.var(rvid)
+                            nst.add_lin(rterm, ">=", Fraction(0))
+                            nst.add_lin(rterm, "<", rt)
+                            out.append((nst, ("rat", rterm)))
+                        else:
+                            raise _CantTell("taking a remainder with an unknown divisor")
             return out
         if isinstance(expr, SAbs):
             out = []
@@ -1416,8 +2456,17 @@ class Verifier:
             for st, lv in self._eval_expr_branches(expr.left, state, answer_val):
                 if lv == ("lit", None):
                     out.extend(self._eval_expr_branches(expr.right, st, answer_val))
-                elif lv[0] in ("rat", "thing") or (lv[0] == "lit" and lv[1] is not None):
+                elif lv[0] in ("rat", "thing", "coll") or (lv[0] == "lit" and lv[1] is not None):
                     out.append((st, lv))
+                elif lv[0] == "tagged":
+                    is_none = st.copy()
+                    is_none.add_eq(lv[2], ("lit", None))
+                    if is_none.check_sat()[0]:
+                        out.extend(self._eval_expr_branches(expr.right, is_none, answer_val))
+                    not_none = st.copy()
+                    not_none.add_neq(lv[2], ("lit", None))
+                    if not_none.check_sat()[0]:
+                        out.append((not_none, lv))
                 else:
                     is_none = st.copy()
                     is_none.add_eq(lv, ("lit", None))
@@ -1439,38 +2488,532 @@ class Verifier:
                 arg_combos = nxt
             out = []
             for st, arg_vals in arg_combos:
+                self._check_recursive_call(w, arg_vals, st, expr.line)
+                if self.fail_record is not None and getattr(w, "never_fails_line", None) is None:
+                    self._record_failure(
+                        "fails", st, expr.line,
+                        f'"the {w.name}" does not promise that it never fails',
+                    )
+                if self.active_fail_bucket is not None and getattr(w, "never_fails_line", None) is None:
+                    fst = st.copy()
+                    if getattr(w, "fail_line", None) is not None and getattr(w, "fail_sym", None) is not None and not isinstance(w.fail_sym, SUnknown):
+                        for fbranch in self._apply_post_clauses(w.fail_sym, getattr(w, "fail_clauses", ()), st, fst, w.params, arg_vals, None):
+                            self.active_fail_bucket.append(fbranch)
+                    else:
+                        self.active_fail_bucket.append(fst)
                 if w.pre_line is not None:
                     self._check_call_precondition(f"the {w.name}", w.params, arg_vals, w.pre_sym, w.pre_line,
                                                   st, expr.line, pre_clauses=getattr(w, "pre_clauses", ()))
                 res = self._make_unknown_for_type(st, w.type, f"the {w.name}", source="workout")
-                if w.post_line is not None:
-                    if w.post_sym is None or isinstance(w.post_sym, SUnknown):
-                        out.append((st, res))
-                        continue
-                    saved = {p.name: st.env.get(p.name, _MISSING) for p in w.params}
-                    for param, aval in zip(w.params, arg_vals):
-                        st.env[param.name] = aval
-                    try:
-                        branches = self._split_cond(w.post_sym, True, st, answer_val=res)
-                    except _CantTell:
-                        branches = [st]
-                    finally:
-                        for pname, old_v in saved.items():
-                            if old_v is _MISSING:
-                                st.env.pop(pname, None)
-                            else:
-                                st.env[pname] = old_v
+                if w.post_line is not None and w.post_sym is not None and not isinstance(w.post_sym, SUnknown):
+                    branches = self._apply_post_clauses(
+                        w.post_sym, getattr(w, "post_clauses", ()), st, st, w.params, arg_vals, res,
+                    )
                     for bst in branches:
-                        for pname, old_v in saved.items():
-                            if old_v is _MISSING:
-                                bst.env.pop(pname, None)
-                            else:
-                                bst.env[pname] = old_v
                         out.append((bst, res))
                 else:
                     out.append((st, res))
             return out
         raise _CantTell("I can't follow this value yet")
+
+    def _eval_map_get(self, expr, state, answer_val):
+        out = []
+        for st1, mval in self._eval_expr_branches(expr.mapping, state, answer_val):
+            if not (isinstance(mval, tuple) and mval[0] == "coll" and mval[1] in st1.colls):
+                raise _CantTell("reading from a map I can't follow yet")
+            cid = mval[1]
+            info = st1.colls[cid]
+            for st2, kval in self._eval_expr_branches(expr.key, st1, answer_val):
+                found_exact = False
+                for ek, ev in reversed(info.entries):
+                    if self._provably_eq_vals(st2, kval, ek):
+                        if isinstance(ev, tuple) and ev[0] == "unknown":
+                            raise _CantTell(ev[1])
+                        out.append((st2, ev))
+                        found_exact = True
+                        break
+                if found_exact:
+                    continue
+                if any(self._provably_eq_vals(st2, kval, ok) for ok in info.known_out):
+                    out.append((st2, ("lit", None)))
+                    continue
+                if self._provably_holds_lin(st2, info.len_term, "<=", Fraction(0)):
+                    out.append((st2, ("lit", None)))
+                    continue
+                if info.exact_entries:
+                    rem = [st2]
+                    for ek, ev in reversed(info.entries):
+                        nxt_rem = []
+                        for rs in rem:
+                            for eq_st in self._split_val_cmp(rs.copy(), "==", kval, ek, answer_val):
+                                if isinstance(ev, tuple) and ev[0] == "unknown":
+                                    raise _CantTell(ev[1])
+                                out.append((eq_st, ev))
+                            nxt_rem.extend(self._split_val_cmp(rs.copy(), "!=", kval, ek, answer_val))
+                        rem = nxt_rem
+                    for rs in rem:
+                        out.append((rs, ("lit", None)))
+                    continue
+                rem = [st2]
+                for ek, ev in reversed(info.entries):
+                    if self._could_equal_vals(st2, kval, ek):
+                        nxt_rem = []
+                        for rs in rem:
+                            for eq_st in self._split_val_cmp(rs.copy(), "==", kval, ek, answer_val):
+                                if isinstance(ev, tuple) and ev[0] == "unknown":
+                                    raise _CantTell(ev[1])
+                                out.append((eq_st, ev))
+                            nxt_rem.extend(self._split_val_cmp(rs.copy(), "!=", kval, ek, answer_val))
+                        rem = nxt_rem
+                plain_vt = expr.val_type[:-1] if expr.val_type.endswith("?") else expr.val_type
+                for rs in rem:
+                    absent = rs.copy()
+                    absent.colls[cid] = replace(info, known_out=info.known_out + (kval,))
+                    if absent.check_sat()[0]:
+                        out.append((absent, ("lit", None)))
+                    present = rs.copy()
+                    present.add_lin(info.len_term, ">=", Fraction(1))
+                    if present.check_sat()[0]:
+                        fresh_v = self._make_unknown_for_type(present, plain_vt, "the map entry", source="var")
+                        present.colls[cid] = replace(
+                            info,
+                            known_in=info.known_in + (kval,),
+                            entries=info.entries + ((kval, fresh_v),),
+                        )
+                        out.append((present, fresh_v))
+        return out
+
+    def _eval_coll_update(self, expr, state, answer_val):
+        out = []
+        for st1, cval in self._eval_expr_branches(expr.target, state, answer_val):
+            if not (isinstance(cval, tuple) and cval[0] == "coll" and cval[1] in st1.colls):
+                raise _CantTell("updating a collection I can't follow yet")
+            info = st1.colls[cval[1]]
+            arg1_pairs = [(st1, None)]
+            if expr.arg1 is not None:
+                try:
+                    arg1_pairs = self._eval_expr_branches(expr.arg1, st1, answer_val)
+                except _CantTell as cant:
+                    self._check_nested_workouts(expr.arg1, st1)
+                    arg1_pairs = [(st1.copy(), ("unknown", cant.reason))]
+            for st2, a1 in arg1_pairs:
+                arg2_pairs = [(st2, None)]
+                if expr.arg2 is not None:
+                    try:
+                        arg2_pairs = self._eval_expr_branches(expr.arg2, st2, answer_val)
+                    except _CantTell as cant:
+                        self._check_nested_workouts(expr.arg2, st2)
+                        arg2_pairs = [(st2.copy(), ("unknown", cant.reason))]
+                for st3, a2 in arg2_pairs:
+                    nst = st3.copy()
+                    a1_unk = isinstance(a1, tuple) and a1[0] == "unknown"
+                    a2_unk = isinstance(a2, tuple) and a2[0] == "unknown"
+                    if expr.op == "list_add":
+                        new_len = info.len_term + LinTerm.num(1)
+                        new_in = info.known_in + (() if a1_unk or a1 is None else (a1,))
+                        new_out = () if a1_unk else tuple(v for v in info.known_out if not self._could_equal_vals(nst, v, a1))
+                        new_info = CollInfo("list", expr.type_, new_len, new_in, new_out, (), exact_members=info.exact_members and not a1_unk)
+                        out.append((nst, self._alloc_coll(nst, new_info)))
+                    elif expr.op == "list_remove_end":
+                        if self.fail_record is not None:
+                            emp = nst.copy()
+                            emp.add_lin(info.len_term, "<=", Fraction(0))
+                            if emp.check_sat()[0]:
+                                self._record_failure(
+                                    "fails", emp, expr.line,
+                                    "the list can be empty when removing an item",
+                                    kind="missing item",
+                                )
+                        nst.add_lin(info.len_term, ">=", Fraction(1))
+                        if not nst.check_sat()[0]:
+                            continue
+                        new_len = info.len_term - LinTerm.num(1)
+                        is_empty = self._provably_holds_lin(nst, new_len, "<=", Fraction(0))
+                        new_info = CollInfo("list", expr.type_, new_len, (), info.known_out, (), exact_members=is_empty)
+                        out.append((nst, self._alloc_coll(nst, new_info)))
+                    elif expr.op == "list_remove_at":
+                        if a1_unk or a1 is None or a1[0] != "rat":
+                            self._record_failure("unknown", nst, expr.line, "I can't tell whether the item position is in range", kind="missing item")
+                            nst.add_lin(info.len_term, ">=", Fraction(1))
+                            if not nst.check_sat()[0]:
+                                continue
+                            new_len = info.len_term - LinTerm.num(1)
+                            new_info = CollInfo("list", expr.type_, new_len, (), info.known_out, ())
+                            out.append((nst, self._alloc_coll(nst, new_info)))
+                            continue
+                        idx_t = a1[1]
+                        if self.fail_record is not None:
+                            self._check_list_index_failure(nst, idx_t, info.len_term, expr.line)
+                        nst.add_lin(idx_t, ">=", Fraction(1))
+                        nst.add_lin(idx_t, "<=", info.len_term)
+                        if not nst.check_sat()[0]:
+                            continue
+                        new_len = info.len_term - LinTerm.num(1)
+                        is_empty = self._provably_holds_lin(nst, new_len, "<=", Fraction(0))
+                        new_info = CollInfo("list", expr.type_, new_len, (), info.known_out, (), exact_members=is_empty)
+                        out.append((nst, self._alloc_coll(nst, new_info)))
+                    elif expr.op == "list_set_at":
+                        if a1_unk or a1 is None or a1[0] != "rat":
+                            self._record_failure("unknown", nst, expr.line, "I can't tell whether the item position is in range", kind="missing item")
+                        else:
+                            if self.fail_record is not None:
+                                self._check_list_index_failure(nst, a1[1], info.len_term, expr.line)
+                            nst.add_lin(a1[1], ">=", Fraction(1))
+                            nst.add_lin(a1[1], "<=", info.len_term)
+                            if not nst.check_sat()[0]:
+                                continue
+                        new_in = () if a2_unk or a2 is None else (a2,)
+                        new_out = () if a2_unk else tuple(v for v in info.known_out if not self._could_equal_vals(nst, v, a2))
+                        new_info = CollInfo("list", expr.type_, info.len_term, new_in, new_out, ())
+                        out.append((nst, self._alloc_coll(nst, new_info)))
+                    elif expr.op == "list_remove_val":
+                        definitely_in = (not a1_unk and a1 is not None
+                                         and any(self._provably_eq_vals(nst, a1, m) for m in info.known_in))
+                        definitely_out = (not a1_unk and a1 is not None and (
+                            any(self._provably_eq_vals(nst, a1, m) for m in info.known_out)
+                            or self._provably_holds_lin(nst, info.len_term, "<=", Fraction(0))
+                            or (info.exact_members and all(self._provably_neq_vals(nst, a1, m) for m in info.known_in))
+                        ))
+                        if definitely_in:
+                            new_len = info.len_term - LinTerm.num(1)
+                        elif definitely_out:
+                            new_len = info.len_term
+                        else:
+                            lvid = nst.fresh_var("rat", "number", "the number of items in the list", source="coll", whole=True)
+                            new_len = LinTerm.var(lvid)
+                            nst.add_lin(new_len, ">=", Fraction(0))
+                            nst.add_lin(new_len, ">=", info.len_term - LinTerm.num(1))
+                            nst.add_lin(new_len, "<=", info.len_term)
+                        new_info = CollInfo("list", expr.type_, new_len, (), info.known_out, ())
+                        out.append((nst, self._alloc_coll(nst, new_info)))
+                    elif expr.op == "set_add":
+                        definitely_in = (not a1_unk and a1 is not None
+                                         and any(self._provably_eq_vals(nst, a1, m) for m in info.known_in))
+                        definitely_out = (not a1_unk and a1 is not None and (
+                            any(self._provably_eq_vals(nst, a1, m) for m in info.known_out)
+                            or self._provably_holds_lin(nst, info.len_term, "<=", Fraction(0))
+                            or (info.exact_members and all(self._provably_neq_vals(nst, a1, m) for m in info.known_in))
+                        ))
+                        if definitely_in:
+                            new_len = info.len_term
+                        elif definitely_out:
+                            new_len = info.len_term + LinTerm.num(1)
+                        else:
+                            lvid = nst.fresh_var("rat", "number", "the number of items in the set", source="coll", whole=True)
+                            new_len = LinTerm.var(lvid)
+                            nst.add_lin(new_len, ">=", info.len_term)
+                            nst.add_lin(new_len, "<=", info.len_term + LinTerm.num(1))
+                        new_in = info.known_in + (() if a1_unk or a1 is None else (a1,))
+                        new_out = () if a1_unk else tuple(v for v in info.known_out if not self._could_equal_vals(nst, v, a1))
+                        new_info = CollInfo("set", expr.type_, new_len, new_in, new_out, (), exact_members=info.exact_members and not a1_unk)
+                        out.append((nst, self._alloc_coll(nst, new_info)))
+                    elif expr.op == "set_remove":
+                        definitely_in = (not a1_unk and a1 is not None
+                                         and any(self._provably_eq_vals(nst, a1, m) for m in info.known_in))
+                        definitely_out = (not a1_unk and a1 is not None and (
+                            any(self._provably_eq_vals(nst, a1, m) for m in info.known_out)
+                            or self._provably_holds_lin(nst, info.len_term, "<=", Fraction(0))
+                            or (info.exact_members and all(self._provably_neq_vals(nst, a1, m) for m in info.known_in))
+                        ))
+                        if definitely_in:
+                            new_len = info.len_term - LinTerm.num(1)
+                        elif definitely_out:
+                            new_len = info.len_term
+                        else:
+                            lvid = nst.fresh_var("rat", "number", "the number of items in the set", source="coll", whole=True)
+                            new_len = LinTerm.var(lvid)
+                            nst.add_lin(new_len, ">=", Fraction(0))
+                            nst.add_lin(new_len, ">=", info.len_term - LinTerm.num(1))
+                            nst.add_lin(new_len, "<=", info.len_term)
+                        new_in = () if a1_unk else tuple(v for v in info.known_in if not self._could_equal_vals(nst, v, a1))
+                        new_out = info.known_out + (() if a1_unk or a1 is None else (a1,))
+                        new_info = CollInfo("set", expr.type_, new_len, new_in, new_out, (), exact_members=info.exact_members and not a1_unk)
+                        out.append((nst, self._alloc_coll(nst, new_info)))
+                    elif expr.op == "map_set":
+                        definitely_in = (not a1_unk and a1 is not None
+                                         and any(self._provably_eq_vals(nst, a1, m) for m in info.known_in))
+                        definitely_out = (not a1_unk and a1 is not None and (
+                            any(self._provably_eq_vals(nst, a1, m) for m in info.known_out)
+                            or self._provably_holds_lin(nst, info.len_term, "<=", Fraction(0))
+                            or (info.exact_members and all(self._provably_neq_vals(nst, a1, m) for m in info.known_in))
+                        ))
+                        if definitely_in:
+                            new_len = info.len_term
+                        elif definitely_out:
+                            new_len = info.len_term + LinTerm.num(1)
+                        else:
+                            lvid = nst.fresh_var("rat", "number", "the number of entries in the map", source="coll", whole=True)
+                            new_len = LinTerm.var(lvid)
+                            nst.add_lin(new_len, ">=", info.len_term)
+                            nst.add_lin(new_len, "<=", info.len_term + LinTerm.num(1))
+                        if a1_unk or a1 is None:
+                            new_entries = ()
+                            new_in = info.known_in
+                            new_out = ()
+                        else:
+                            kept_entries = tuple(
+                                (ek, ev) for ek, ev in info.entries if not self._could_equal_vals(nst, ek, a1)
+                            )
+                            new_entries = kept_entries + ((a1, a2),)
+                            new_in = info.known_in + (a1,)
+                            new_out = tuple(v for v in info.known_out if not self._could_equal_vals(nst, v, a1))
+                        new_info = CollInfo(
+                            "map", expr.type_, new_len, new_in, new_out, new_entries,
+                            exact_members=info.exact_members and not a1_unk,
+                            exact_entries=info.exact_entries and not a1_unk,
+                        )
+                        out.append((nst, self._alloc_coll(nst, new_info)))
+                    elif expr.op == "map_remove":
+                        definitely_in = (not a1_unk and a1 is not None
+                                         and any(self._provably_eq_vals(nst, a1, m) for m in info.known_in))
+                        definitely_out = (not a1_unk and a1 is not None and (
+                            any(self._provably_eq_vals(nst, a1, m) for m in info.known_out)
+                            or self._provably_holds_lin(nst, info.len_term, "<=", Fraction(0))
+                            or (info.exact_members and all(self._provably_neq_vals(nst, a1, m) for m in info.known_in))
+                        ))
+                        if definitely_in:
+                            new_len = info.len_term - LinTerm.num(1)
+                        elif definitely_out:
+                            new_len = info.len_term
+                        else:
+                            lvid = nst.fresh_var("rat", "number", "the number of entries in the map", source="coll", whole=True)
+                            new_len = LinTerm.var(lvid)
+                            nst.add_lin(new_len, ">=", Fraction(0))
+                            nst.add_lin(new_len, ">=", info.len_term - LinTerm.num(1))
+                            nst.add_lin(new_len, "<=", info.len_term)
+                        if a1_unk or a1 is None:
+                            new_entries = ()
+                            new_in = ()
+                            new_out = info.known_out
+                        else:
+                            new_entries = tuple((ek, ev) for ek, ev in info.entries if not self._could_equal_vals(nst, ek, a1))
+                            new_in = tuple(v for v in info.known_in if not self._could_equal_vals(nst, v, a1))
+                            new_out = info.known_out + (a1,)
+                        new_info = CollInfo(
+                            "map", expr.type_, new_len, new_in, new_out, new_entries,
+                            exact_members=info.exact_members and not a1_unk,
+                            exact_entries=info.exact_entries and not a1_unk,
+                        )
+                        out.append((nst, self._alloc_coll(nst, new_info)))
+        return out
+
+    def _check_list_index_failure(self, state, idx_t, len_term, line):
+        lo_bad = state.copy()
+        lo_bad.add_lin(idx_t, "<", Fraction(1))
+        if lo_bad.check_sat()[0]:
+            self._record_failure("fails", lo_bad, line, "the item position can be less than 1", kind="missing item")
+            return
+        hi_bad = state.copy()
+        hi_bad.add_lin(idx_t, ">", len_term)
+        if hi_bad.check_sat()[0]:
+            self._record_failure("fails", hi_bad, line, "the item position can be past the end of the list", kind="missing item")
+            return
+        if not self._is_whole_term(state, idx_t):
+            nw = state.copy()
+            nw.not_whole_terms.append(idx_t)
+            if nw.check_sat()[0]:
+                self._record_failure("fails", nw, line, "the item position might not be a whole number", kind="missing item")
+
+    def _eval_str_slice(self, expr, state, answer_val):
+        out = []
+        for st1, tv in self._eval_expr_branches(expr.expr, state, answer_val):
+            for st2, sv in self._eval_expr_branches(expr.start, st1, answer_val):
+                for st3, ev in self._eval_expr_branches(expr.end, st2, answer_val):
+                    if sv[0] != "rat" or ev[0] != "rat":
+                        raise _CantTell("slicing text with positions that aren't numbers")
+                    st_t, en_t = sv[1], ev[1]
+                    if self.fail_record is not None:
+                        s_bad = st3.copy()
+                        s_bad.add_lin(st_t, "<", Fraction(1))
+                        if s_bad.check_sat()[0]:
+                            self._record_failure("fails", s_bad, expr.line, "the start position can be less than 1", kind="bad count")
+                        e_bad = st3.copy()
+                        e_bad.add_lin(en_t, "<", Fraction(0))
+                        if e_bad.check_sat()[0]:
+                            self._record_failure("fails", e_bad, expr.line, "the end position can be negative", kind="bad count")
+                        if not self._is_whole_term(st3, st_t):
+                            nw = st3.copy()
+                            nw.not_whole_terms.append(st_t)
+                            if nw.check_sat()[0]:
+                                self._record_failure("fails", nw, expr.line, "the start position might not be a whole number", kind="bad count")
+                        if not self._is_whole_term(st3, en_t):
+                            nw = st3.copy()
+                            nw.not_whole_terms.append(en_t)
+                            if nw.check_sat()[0]:
+                                self._record_failure("fails", nw, expr.line, "the end position might not be a whole number", kind="bad count")
+                    if (tv[0] == "lit" and isinstance(tv[1], str)
+                            and st_t.is_const() and en_t.is_const()
+                            and st_t.const.denominator == 1 and st_t.const >= 1
+                            and en_t.const.denominator == 1 and en_t.const >= 0):
+                        a, b = int(st_t.const), int(en_t.const)
+                        out.append((st3, ("lit", "" if b < a else tv[1][a - 1:b])))
+                        continue
+                    if self._provably_holds_lin(st3, en_t, "<", st_t):
+                        nst = st3.copy()
+                        orig_len = self._str_len_term(nst, tv)
+                        vid = nst.fresh_var("text", "text", "sliced text", source="str_op")
+                        lvid = nst.fresh_var("rat", "number", "the length of sliced text", source="str_len", whole=True)
+                        lterm = LinTerm.var(lvid)
+                        nst.add_lin(lterm, "==", Fraction(0))
+                        nst.str_lens[vid] = lterm
+                        out.append((nst, ("sym", vid)))
+                        continue
+                    if self._provably_holds_lin(st3, st_t, ">=", Fraction(1)):
+                        em = st3.copy()
+                        em.add_lin(en_t, "<", st_t)
+                        if em.check_sat()[0]:
+                            vid = em.fresh_var("text", "text", "sliced text", source="str_op")
+                            lvid = em.fresh_var("rat", "number", "the length of sliced text", source="str_len", whole=True)
+                            lterm = LinTerm.var(lvid)
+                            em.add_lin(lterm, "==", Fraction(0))
+                            em.str_lens[vid] = lterm
+                            out.append((em, ("sym", vid)))
+                        ne = st3.copy()
+                        ne.add_lin(en_t, ">=", st_t)
+                        if ne.check_sat()[0]:
+                            orig_len = self._str_len_term(ne, tv)
+                            vid = ne.fresh_var("text", "text", "sliced text", source="str_op")
+                            lvid = ne.fresh_var("rat", "number", "the length of sliced text", source="str_len", whole=True)
+                            lterm = LinTerm.var(lvid)
+                            ne.add_lin(lterm, ">=", Fraction(0))
+                            ne.add_lin(lterm, "<=", orig_len)
+                            span = en_t - st_t + LinTerm.num(1)
+                            ne.add_lin(lterm, "<=", span)
+                            if self._provably_holds_lin(ne, en_t, "<=", orig_len):
+                                ne.add_lin(lterm, "==", span)
+                            elif self._provably_holds_lin(ne, st_t, "<=", Fraction(1)) and self._provably_holds_lin(ne, orig_len, "<=", en_t):
+                                ne.add_lin(lterm, "==", orig_len)
+                            else:
+                                ne.approx_used = True
+                            ne.str_lens[vid] = lterm
+                            out.append((ne, ("sym", vid)))
+                        continue
+                    nst = st3.copy()
+                    orig_len = self._str_len_term(nst, tv)
+                    vid = nst.fresh_var("text", "text", "sliced text", source="str_op")
+                    lvid = nst.fresh_var("rat", "number", "the length of sliced text", source="str_len", whole=True)
+                    lterm = LinTerm.var(lvid)
+                    nst.add_lin(lterm, ">=", Fraction(0))
+                    nst.add_lin(lterm, "<=", orig_len)
+                    nst.approx_used = True
+                    nst.str_lens[vid] = lterm
+                    out.append((nst, ("sym", vid)))
+        return out
+
+    def _eval_str_first_last(self, expr, state, answer_val):
+        out = []
+        for st1, cv in self._eval_expr_branches(expr.count, state, answer_val):
+            for st2, tv in self._eval_expr_branches(expr.expr, st1, answer_val):
+                if cv[0] != "rat":
+                    raise _CantTell("counting letters with a value that isn't a number")
+                ct = cv[1]
+                if self.fail_record is not None:
+                    neg = st2.copy()
+                    neg.add_lin(ct, "<", Fraction(0))
+                    if neg.check_sat()[0]:
+                        self._record_failure("fails", neg, expr.line, "the letter count can be negative", kind="bad count")
+                    if not self._is_whole_term(st2, ct):
+                        nw = st2.copy()
+                        nw.not_whole_terms.append(ct)
+                        if nw.check_sat()[0]:
+                            self._record_failure("fails", nw, expr.line, "the letter count might not be a whole number", kind="bad count")
+                if tv[0] == "lit" and isinstance(tv[1], str) and ct.is_const() and ct.const.denominator == 1 and ct.const >= 0:
+                    n = int(ct.const)
+                    res = tv[1][:n] if expr.which == "first" else (tv[1] if n >= len(tv[1]) else tv[1][len(tv[1]) - n:])
+                    out.append((st2, ("lit", res)))
+                    continue
+                nst = st2.copy()
+                orig_len = self._str_len_term(nst, tv)
+                vid = nst.fresh_var("text", "text", "part of text", source="str_op")
+                lvid = nst.fresh_var("rat", "number", "the length of part of text", source="str_len", whole=True)
+                lterm = LinTerm.var(lvid)
+                nst.add_lin(lterm, ">=", Fraction(0))
+                nst.add_lin(lterm, "<=", orig_len)
+                if self._provably_holds_lin(nst, ct, ">=", Fraction(0)):
+                    nst.add_lin(lterm, "<=", ct)
+                    if self._provably_holds_lin(nst, ct, "<=", orig_len):
+                        nst.add_lin(lterm, "==", ct)
+                    elif self._provably_holds_lin(nst, orig_len, "<=", ct):
+                        nst.add_lin(lterm, "==", orig_len)
+                nst.str_lens[vid] = lterm
+                out.append((nst, ("sym", vid)))
+        return out
+
+    def _part_formatted_len(self, state, pval, ptype):
+        if ptype == "text":
+            if pval is None or (isinstance(pval, tuple) and pval[0] == "unknown"):
+                lvid = state.fresh_var("rat", "number", "text part length", source="str_len", whole=True)
+                lt = LinTerm.var(lvid)
+                state.add_lin(lt, ">=", Fraction(0))
+                return lt
+            return self._str_len_term(state, pval)
+        if isinstance(pval, tuple):
+            if pval[0] == "lit":
+                if ptype == "yes or no":
+                    return LinTerm.num(3 if pval[1] else 2)
+                if isinstance(pval[1], str):
+                    return LinTerm.num(len(pval[1]))
+            if pval[0] == "rat" and pval[1].is_const() and ptype == "number":
+                from .runtime import fmt
+                return LinTerm.num(len(fmt(pval[1].const, "number")))
+            if pval[0] == "rat" and ptype == "number" and self._is_whole_term(state, pval[1]):
+                t = pval[1]
+                if self._provably_holds_lin(state, t, ">=", Fraction(0)) and self._provably_holds_lin(state, t, "<=", Fraction(9)):
+                    return LinTerm.num(1)
+                if self._provably_holds_lin(state, t, ">=", Fraction(10)) and self._provably_holds_lin(state, t, "<=", Fraction(99)):
+                    return LinTerm.num(2)
+                if self._provably_holds_lin(state, t, ">=", Fraction(100)) and self._provably_holds_lin(state, t, "<=", Fraction(999)):
+                    return LinTerm.num(3)
+        if ptype == "yes or no":
+            lvid = state.fresh_var("rat", "number", "yes or no length", source="str_len", whole=True)
+            lt = LinTerm.var(lvid)
+            state.add_lin(lt, ">=", Fraction(2))
+            state.add_lin(lt, "<=", Fraction(3))
+            return lt
+        plain_t = ptype[:-1] if ptype.endswith("?") else ptype
+        if plain_t in self.compiler.choice_sets:
+            lens = [len(d) for d in self.compiler.choice_sets[plain_t].displays]
+            if lens and min(lens) == max(lens):
+                return LinTerm.num(lens[0])
+            if lens:
+                lvid = state.fresh_var("rat", "number", "choice length", source="str_len", whole=True)
+                lt = LinTerm.var(lvid)
+                state.add_lin(lt, ">=", Fraction(min(lens)))
+                state.add_lin(lt, "<=", Fraction(max(lens)))
+                return lt
+        lvid = state.fresh_var("rat", "number", "part length", source="str_len", whole=True)
+        lt = LinTerm.var(lvid)
+        state.add_lin(lt, ">=", Fraction(1))
+        return lt
+
+    def _eval_str_concat(self, expr, state, answer_val):
+        combos = [(state, ())]
+        for psym, ptype in expr.parts:
+            nxt = []
+            for cst, acc in combos:
+                if psym is None:
+                    nxt.append((cst, acc + ((None, ptype),)))
+                else:
+                    try:
+                        for nst, pval in self._eval_expr_branches(psym, cst, answer_val):
+                            nxt.append((nst, acc + ((pval, ptype),)))
+                    except _CantTell as cant:
+                        self._check_nested_workouts(psym, cst)
+                        nxt.append((cst.copy(), acc + ((("unknown", cant.reason), ptype),)))
+            combos = nxt
+        out = []
+        for cst, pvals in combos:
+            if all(isinstance(pv, tuple) and pv[0] == "lit" and isinstance(pv[1], str) and pt == "text" for pv, pt in pvals):
+                out.append((cst, ("lit", "".join(pv[1] for pv, _ in pvals))))
+                continue
+            nst = cst.copy()
+            total = LinTerm.num(0)
+            for pv, pt in pvals:
+                total = total + self._part_formatted_len(nst, pv, pt)
+            vid = nst.fresh_var("text", "text", "combined text", source="str_op")
+            nst.str_lens[vid] = total
+            out.append((nst, ("sym", vid)))
+        return out
 
     def _assume_rules_for_thing(self, state, tid, only_prop=None):
         kind_key = state.thing_kinds.get(tid)
@@ -1491,13 +3034,7 @@ class Verifier:
                 branches = self._split_cond(rule.sym, True, state)
                 if len(branches) == 1:
                     b = branches[0]
-                    state.metas = b.metas
-                    state.lin = b.lin
-                    state.eqs = b.eqs
-                    state.neqs = b.neqs
-                    state.domains = b.domains
-                    state.fields = b.fields
-                    state.old_fields = b.old_fields
+                    state._copy_from(b)
             except _CantTell:
                 pass
             finally:
@@ -1545,7 +3082,79 @@ class Verifier:
             parts = tuple(SCmp("==", cond.val, opt) for opt in cond.options)
             return self._split_cond(SBool("or", parts), truth, state, answer_val)
         if isinstance(cond, SIsNone):
+            tgt = cond.target
+            if isinstance(tgt, SField) and tgt.type_.endswith("?"):
+                out = []
+                for st, owner_val in self._eval_expr_branches(tgt.target, state, answer_val):
+                    if owner_val[0] == "thing":
+                        tid = owner_val[1]
+                        key = (tid, tgt.prop)
+                        if key not in st.fields or (isinstance(st.fields.get(key), tuple) and st.fields[key][0] == "unknown"):
+                            nst = st.copy()
+                            if truth:
+                                nst.fields[key] = ("lit", None)
+                            else:
+                                plain = tgt.type_[:-1]
+                                label = f"{self._thing_label(nst, tid)}'s {tgt.prop}"
+                                val = self._make_unknown_for_type(nst, plain, label, source="field")
+                                nst.fields[key] = val
+                                if val[0] == "thing":
+                                    self._assume_rules_for_thing(nst, val[1])
+                            if nst.check_sat()[0]:
+                                out.append(nst)
+                            continue
+                    out.extend(self._split_cond(SCmp("==", tgt, SConst(None, "nothing")), truth, st, answer_val))
+                return out
+            if isinstance(tgt, SVar) and tgt.type_.endswith("?") and (tgt.slot not in state.env or (isinstance(state.env.get(tgt.slot), tuple) and state.env[tgt.slot][0] == "unknown")):
+                nst = state.copy()
+                if truth:
+                    nst.env[tgt.slot] = ("lit", None)
+                else:
+                    plain = tgt.type_[:-1]
+                    val = self._make_unknown_for_type(nst, plain, nice_label(tgt.name), source="var")
+                    nst.env[tgt.slot] = val
+                    if val[0] == "thing":
+                        self._assume_rules_for_thing(nst, val[1])
+                return [nst] if nst.check_sat()[0] else []
             return self._split_cond(SCmp("==", cond.target, SConst(None, "nothing")), truth, state, answer_val)
+        if isinstance(cond, SIsWhole):
+            out = []
+            for st, val in self._eval_expr_branches(cond.target, state, answer_val):
+                if val[0] != "rat":
+                    raise _CantTell("checking whether a non-number is a whole number")
+                term = val[1]
+                if self._is_whole_term(st, term):
+                    if truth:
+                        out.append(st)
+                    continue
+                if term.is_const():
+                    if not truth:
+                        out.append(st)
+                    continue
+                if truth:
+                    nst = st.copy()
+                    if len(term.coeffs) == 1 and term.const.denominator == 1:
+                        (vid, coeff), = term.coeffs.items()
+                        if abs(coeff) == 1:
+                            nst.whole_vids.add(vid)
+                        else:
+                            wvid = nst.fresh_var("rat", "number", "whole number", source="whole", whole=True)
+                            nst.add_lin(term, "==", LinTerm.var(wvid))
+                    else:
+                        wvid = nst.fresh_var("rat", "number", "whole number", source="whole", whole=True)
+                        nst.add_lin(term, "==", LinTerm.var(wvid))
+                    if nst.check_sat()[0]:
+                        out.append(nst)
+                else:
+                    nst = st.copy()
+                    nst.not_whole_terms.append(term)
+                    if nst.check_sat()[0]:
+                        out.append(nst)
+            return out
+        if isinstance(cond, SInColl):
+            return self._split_in_coll(cond, truth, state, answer_val)
+        if isinstance(cond, SQuant):
+            return self._split_quant(cond, truth, state, answer_val)
         if isinstance(cond, SIsKind):
             out = []
             for st, val in self._eval_expr_branches(cond.target, state, answer_val):
@@ -1586,6 +3195,27 @@ class Verifier:
                 tid = target[1]
                 kind_key = st.thing_kinds.get(tid) or cond.kind
                 K = self.compiler.kinds.get(kind_key)
+                klife = getattr(self.compiler, "kind_lifecycles", {}).get(kind_key)
+                if klife is not None and cond.adj in self.compiler.choice_sets[klife.choice_set].choices:
+                    cs = self.compiler.choice_sets[klife.choice_set]
+                    disp = dict(zip(cs.choices, cs.displays))[cond.adj]
+                    fkey = (tid, klife.prop_name)
+                    if fkey not in st.fields:
+                        st.fields[fkey] = self._make_unknown_for_type(
+                            st, klife.choice_set, f"{self._thing_label(st, tid)}'s state", source="field"
+                        )
+                    cur_v = st.fields[fkey]
+                    if isinstance(cur_v, tuple) and cur_v[0] == "unknown":
+                        raise _CantTell(cur_v[1])
+                    nst = st.copy()
+                    if truth:
+                        nst.add_eq(cur_v, ("lit", disp))
+                    else:
+                        nst.add_neq(cur_v, ("lit", disp))
+                    sat, _ = nst.check_sat()
+                    if sat:
+                        out.append(nst)
+                    continue
                 adj_obj = K.adjectives.get(cond.adj) if K is not None else None
                 if adj_obj is not None and not adj_obj.stored:
                     if getattr(adj_obj, "sym", None) is None:
@@ -1624,6 +3254,436 @@ class Verifier:
             return self._split_cmp(cond, truth, state, answer_val)
         raise _CantTell("I can't follow this condition yet")
 
+    def _split_quant(self, cond, truth, state, answer_val):
+        if cond.domain == "coll":
+            out = []
+            for st, cv in self._eval_expr_branches(cond.coll_sym, state, answer_val):
+                if not (isinstance(cv, tuple) and cv[0] == "coll" and cv[1] in st.colls):
+                    raise _CantTell("quantifying over a collection I can't follow yet")
+                info = st.colls[cv[1]]
+                if self._provably_holds_lin(st, info.len_term, "<=", Fraction(0)):
+                    holds = cond.quant in ("every", "no")
+                    if holds == truth:
+                        out.append(st)
+                    continue
+                if info.exact_members:
+                    items = info.known_in
+                    if cond.quant == "every":
+                        if truth:
+                            cur = [st]
+                            for it in items:
+                                nxt = []
+                                for s0 in cur:
+                                    s1 = s0.copy()
+                                    saved = s1.env.get(cond.var_slot, _MISSING)
+                                    s1.env[cond.var_slot] = it
+                                    for s2 in self._split_cond(cond.body_cond, True, s1, answer_val):
+                                        if saved is _MISSING:
+                                            s2.env.pop(cond.var_slot, None)
+                                        else:
+                                            s2.env[cond.var_slot] = saved
+                                        nxt.append(s2)
+                                cur = nxt
+                            out.extend(cur)
+                        else:
+                            for it in items:
+                                s1 = st.copy()
+                                saved = s1.env.get(cond.var_slot, _MISSING)
+                                s1.env[cond.var_slot] = it
+                                for s2 in self._split_cond(cond.body_cond, False, s1, answer_val):
+                                    if saved is _MISSING:
+                                        s2.env.pop(cond.var_slot, None)
+                                    else:
+                                        s2.env[cond.var_slot] = saved
+                                    out.append(s2)
+                    elif cond.quant == "no":
+                        neg = SNot(cond.body_cond)
+                        sub = SQuant("every", "coll", coll_sym=cond.coll_sym, var_slot=cond.var_slot, body_cond=neg, line=cond.line)
+                        out.extend(self._split_quant(sub, truth, st, answer_val))
+                    else:
+                        if truth:
+                            for it in items:
+                                s1 = st.copy()
+                                saved = s1.env.get(cond.var_slot, _MISSING)
+                                s1.env[cond.var_slot] = it
+                                for s2 in self._split_cond(cond.body_cond, True, s1, answer_val):
+                                    if saved is _MISSING:
+                                        s2.env.pop(cond.var_slot, None)
+                                    else:
+                                        s2.env[cond.var_slot] = saved
+                                    out.append(s2)
+                        else:
+                            cur = [st]
+                            for it in items:
+                                nxt = []
+                                for s0 in cur:
+                                    s1 = s0.copy()
+                                    saved = s1.env.get(cond.var_slot, _MISSING)
+                                    s1.env[cond.var_slot] = it
+                                    for s2 in self._split_cond(cond.body_cond, False, s1, answer_val):
+                                        if saved is _MISSING:
+                                            s2.env.pop(cond.var_slot, None)
+                                        else:
+                                            s2.env[cond.var_slot] = saved
+                                        nxt.append(s2)
+                                cur = nxt
+                            out.extend(cur)
+                    continue
+                elem_t = None
+                if info.type_.startswith("list of "):
+                    elem_t = info.type_[len("list of "):]
+                elif info.type_.startswith("set of "):
+                    elem_t = info.type_[len("set of "):]
+                if cond.quant in ("every", "no") and elem_t:
+                    probe = st.copy()
+                    try:
+                        fv = self._make_unknown_for_type(probe, elem_t, "an item", source="var")
+                        if fv[0] == "thing":
+                            self._assume_rules_for_thing(probe, fv[1])
+                        probe_states = [probe]
+                        if info.elem_cond is not None:
+                            ec_slot, ec_cond = info.elem_cond
+                            probe.env[ec_slot] = fv
+                            probe_states = self._split_cond(ec_cond, True, probe, answer_val)
+                        target_c = cond.body_cond if cond.quant == "every" else SNot(cond.body_cond)
+                        all_hold = True
+                        for ps in probe_states:
+                            ps.env[cond.var_slot] = fv
+                            if self._split_cond(target_c, False, ps, answer_val):
+                                all_hold = False
+                                break
+                        if all_hold:
+                            if truth:
+                                out.append(st)
+                            continue
+                    except _CantTell:
+                        pass
+                raise _CantTell("I can't follow every item in that collection yet")
+            return self._dedup_states(out)
+        if cond.domain in ("kind", "exists"):
+            want_absent = (cond.quant == "no" and truth) or (cond.quant == "some" and not truth)
+            if want_absent and cond.eq_prop is not None and cond.eq_expr is not None:
+                out = []
+                for st, eq_val in self._eval_expr_branches(cond.eq_expr, state, answer_val):
+                    nst = st.copy()
+                    nst.absent_unique.append((cond.kind_name, cond.eq_prop, eq_val))
+                    for tid, k in list(nst.thing_kinds.items()):
+                        if self._is_subkind(k, cond.kind_name):
+                            oval = nst.fields.get((tid, cond.eq_prop))
+                            if oval is not None and self._provably_eq_vals(nst, oval, eq_val):
+                                nst = None
+                                break
+                    if nst is not None:
+                        out.append(nst)
+                return out
+            if cond.quant in ("every", "no") and cond.body_cond is not None:
+                target_c = cond.body_cond if cond.quant == "every" else SNot(cond.body_cond)
+                probe = state.copy()
+                try:
+                    fv = self._make_unknown_for_type(probe, cond.kind_name, f"a {cond.kind_name}", source="var")
+                    if fv[0] == "thing":
+                        self._assume_rules_for_thing(probe, fv[1])
+                        for adj_name in cond.adjs:
+                            probe.adjs[(fv[1], adj_name)] = ("lit", True)
+                    probe.env[cond.var_slot] = fv
+                    bad = self._split_cond(target_c, False, probe, answer_val)
+                    if not bad:
+                        return [state] if truth else []
+                except _CantTell:
+                    pass
+                known_tids = [tid for tid, k in state.thing_kinds.items() if self._is_subkind(k, cond.kind_name)]
+                for tid in known_tids:
+                    if cond.adjs and not all(state.adjs.get((tid, a)) == ("lit", True) for a in cond.adjs):
+                        continue
+                    s1 = state.copy()
+                    s1.env[cond.var_slot] = ("thing", tid)
+                    try:
+                        viol = self._split_cond(target_c, False, s1, answer_val)
+                        sat = self._split_cond(target_c, True, s1.copy(), answer_val)
+                    except _CantTell:
+                        continue
+                    if viol and not sat:
+                        return [] if truth else [state]
+                if self.in_top_level:
+                    if not known_tids:
+                        return [state] if truth else []
+                    if truth:
+                        cur = [state]
+                        for tid in known_tids:
+                            if cond.adjs and not all(state.adjs.get((tid, a)) == ("lit", True) for a in cond.adjs):
+                                continue
+                            nxt = []
+                            for s0 in cur:
+                                s1 = s0.copy()
+                                saved = s1.env.get(cond.var_slot, _MISSING)
+                                s1.env[cond.var_slot] = ("thing", tid)
+                                for s2 in self._split_cond(target_c, True, s1, answer_val):
+                                    if saved is _MISSING:
+                                        s2.env.pop(cond.var_slot, None)
+                                    else:
+                                        s2.env[cond.var_slot] = saved
+                                    nxt.append(s2)
+                            cur = nxt
+                        return self._dedup_states(cur)
+                    out = []
+                    for tid in known_tids:
+                        if cond.adjs and not all(state.adjs.get((tid, a)) == ("lit", True) for a in cond.adjs):
+                            continue
+                        s1 = state.copy()
+                        saved = s1.env.get(cond.var_slot, _MISSING)
+                        s1.env[cond.var_slot] = ("thing", tid)
+                        for s2 in self._split_cond(target_c, False, s1, answer_val):
+                            if saved is _MISSING:
+                                s2.env.pop(cond.var_slot, None)
+                            else:
+                                s2.env[cond.var_slot] = saved
+                            out.append(s2)
+                    return self._dedup_states(out)
+                return [state] if (cond.eq_prop is not None and not truth) else self._cant_tell_quant()
+            if cond.quant == "some":
+                known_tids = [tid for tid, k in state.thing_kinds.items() if self._is_subkind(k, cond.kind_name)]
+                for tid in known_tids:
+                    if cond.adjs and not all(state.adjs.get((tid, a)) == ("lit", True) for a in cond.adjs):
+                        continue
+                    if cond.body_cond is None:
+                        return [state] if truth else []
+                    s1 = state.copy()
+                    s1.env[cond.var_slot] = ("thing", tid)
+                    try:
+                        sat = self._split_cond(cond.body_cond, True, s1, answer_val)
+                        viol = self._split_cond(cond.body_cond, False, s1.copy(), answer_val)
+                    except _CantTell:
+                        continue
+                    if sat and not viol:
+                        return [state] if truth else []
+                if self.in_top_level:
+                    if not known_tids:
+                        return [] if truth else [state]
+                    if truth:
+                        out = []
+                        for tid in known_tids:
+                            if cond.adjs and not all(state.adjs.get((tid, a)) == ("lit", True) for a in cond.adjs):
+                                continue
+                            s1 = state.copy()
+                            saved = s1.env.get(cond.var_slot, _MISSING)
+                            s1.env[cond.var_slot] = ("thing", tid)
+                            for s2 in self._split_cond(cond.body_cond, True, s1, answer_val):
+                                if saved is _MISSING:
+                                    s2.env.pop(cond.var_slot, None)
+                                else:
+                                    s2.env[cond.var_slot] = saved
+                                out.append(s2)
+                        return self._dedup_states(out)
+                    cur = [state]
+                    for tid in known_tids:
+                        if cond.adjs and not all(state.adjs.get((tid, a)) == ("lit", True) for a in cond.adjs):
+                            continue
+                        nxt = []
+                        for s0 in cur:
+                            s1 = s0.copy()
+                            saved = s1.env.get(cond.var_slot, _MISSING)
+                            s1.env[cond.var_slot] = ("thing", tid)
+                            for s2 in self._split_cond(cond.body_cond, False, s1, answer_val):
+                                if saved is _MISSING:
+                                    s2.env.pop(cond.var_slot, None)
+                                else:
+                                    s2.env[cond.var_slot] = saved
+                                nxt.append(s2)
+                        cur = nxt
+                    return self._dedup_states(cur)
+                if not truth:
+                    return [state]
+                if cond.eq_prop is not None:
+                    return [state]
+                raise _CantTell("I can't tell whether such a thing exists in every world")
+        raise _CantTell("I can't follow this quantified condition yet")
+
+    @staticmethod
+    def _cant_tell_quant():
+        raise _CantTell("I can't tell whether this holds for every thing in the world")
+
+    def _split_in_coll(self, cond, truth, state, answer_val):
+        out = []
+        for st1, nv in self._eval_expr_branches(cond.needle, state, answer_val):
+            for st2, cv in self._eval_expr_branches(cond.container, st1, answer_val):
+                if not (isinstance(cv, tuple) and cv[0] == "coll" and cv[1] in st2.colls):
+                    raise _CantTell("checking membership in a collection I can't follow yet")
+                cid = cv[1]
+                info = st2.colls[cid]
+                if any(self._provably_eq_vals(st2, nv, m) for m in info.known_in):
+                    if truth:
+                        out.append(st2)
+                    continue
+                if (any(self._provably_eq_vals(st2, nv, m) for m in info.known_out)
+                        or self._provably_holds_lin(st2, info.len_term, "<=", Fraction(0))
+                        or (info.exact_members and all(self._provably_neq_vals(st2, nv, m) for m in info.known_in))):
+                    if not truth:
+                        out.append(st2)
+                    continue
+                if info.exact_members:
+                    if truth:
+                        rem = [st2]
+                        for m in info.known_in:
+                            nxt_rem = []
+                            for rs in rem:
+                                out.extend(self._split_val_cmp(rs.copy(), "==", nv, m, answer_val))
+                                nxt_rem.extend(self._split_val_cmp(rs.copy(), "!=", nv, m, answer_val))
+                            rem = nxt_rem
+                    else:
+                        cur = [st2]
+                        for m in info.known_in:
+                            nxt = []
+                            for rs in cur:
+                                nxt.extend(self._split_val_cmp(rs.copy(), "!=", nv, m, answer_val))
+                            cur = nxt
+                        out.extend(cur)
+                    continue
+                if truth:
+                    nst = st2.copy()
+                    nst.add_lin(info.len_term, ">=", Fraction(1))
+                    nst.colls[cid] = replace(info, known_in=info.known_in + (nv,))
+                    if nst.check_sat()[0]:
+                        out.append(nst)
+                else:
+                    cur = [st2]
+                    for m in info.known_in:
+                        nxt = []
+                        for rs in cur:
+                            nxt.extend(self._split_val_cmp(rs.copy(), "!=", nv, m, answer_val))
+                        cur = nxt
+                    for rs in cur:
+                        rs.colls[cid] = replace(info, known_out=info.known_out + (nv,))
+                        out.append(rs)
+        return out
+
+    def _split_val_cmp(self, st2, op, lv, rv, answer_val):
+        out = []
+        if lv == ("lit", None) and rv[0] in ("rat", "thing", "coll"):
+            if op == "!=":
+                out.append(st2)
+            return out
+        if rv == ("lit", None) and lv[0] in ("rat", "thing", "coll"):
+            if op == "!=":
+                out.append(st2)
+            return out
+        if lv[0] == "tagged" and rv[0] == "lit":
+            return self._split_val_cmp(st2, op, lv[2], rv, answer_val)
+        if rv[0] == "tagged" and lv[0] == "lit":
+            return self._split_val_cmp(st2, op, lv, rv[2], answer_val)
+        if lv[0] == "tagged" and rv[0] == "sym":
+            return self._split_val_cmp(st2, op, lv[2], rv, answer_val)
+        if rv[0] == "tagged" and lv[0] == "sym":
+            return self._split_val_cmp(st2, op, lv, rv[2], answer_val)
+        if lv[0] == "tagged" and rv[0] == "tagged":
+            if op not in ("==", "!="):
+                raise _CantTell("comparing values that aren't numbers")
+            if lv[1] == rv[1]:
+                if op == "==":
+                    out.append(st2)
+                return out
+            if lv[2][0] == "lit" and rv[2][0] == "lit" and lv[2][1] != rv[2][1]:
+                if op == "!=":
+                    out.append(st2)
+                return out
+            cset = self.compiler.choice_sets.get(lv[3])
+            if lv[2][0] == "lit" and rv[2][0] == "lit" and lv[2][1] == rv[2][1] and cset is not None:
+                pfields = cset.payloads.get(lv[2][1].lower(), {})
+                if not pfields:
+                    if op == "==":
+                        out.append(st2)
+                    return out
+                if op == "==":
+                    cur = [st2]
+                    for fname, ftype in pfields.items():
+                        nxt = []
+                        for cs in cur:
+                            lf = cs.fields.get((lv[1], fname))
+                            rf = cs.fields.get((rv[1], fname))
+                            if lf is None or rf is None:
+                                raise _CantTell("comparing two tagged values")
+                            nxt.extend(self._split_val_cmp(cs, "==", lf, rf, answer_val))
+                        cur = nxt
+                    return cur
+                for fname, ftype in pfields.items():
+                    lf = st2.fields.get((lv[1], fname))
+                    rf = st2.fields.get((rv[1], fname))
+                    if lf is None or rf is None:
+                        raise _CantTell("comparing two tagged values")
+                    out.extend(self._split_val_cmp(st2.copy(), "!=", lf, rf, answer_val))
+                return out
+            if op == "!=":
+                diff_tag = self._split_val_cmp(st2.copy(), "!=", lv[2], rv[2], answer_val)
+                if diff_tag:
+                    return diff_tag
+            raise _CantTell("comparing two tagged values")
+        if lv[0] == "rat" and rv[0] == "rat":
+            if op == "!=":
+                for sub_op in ("<", ">"):
+                    st = st2.copy()
+                    st.add_lin(lv[1], sub_op, rv[1])
+                    if st.check_sat()[0]:
+                        out.append(st)
+            else:
+                st = st2.copy()
+                st.add_lin(lv[1], op, rv[1])
+                if st.check_sat()[0]:
+                    out.append(st)
+            return out
+        if op not in ("==", "!="):
+            raise _CantTell("comparing values that aren't numbers")
+        if lv[0] == "thing" and rv[0] == "thing":
+            lk = st2.thing_kinds.get(lv[1])
+            rk = st2.thing_kinds.get(rv[1])
+            K_l = self.compiler.kinds.get(lk) if lk else None
+            K_r = self.compiler.kinds.get(rk) if rk else None
+            is_rec = ((K_l is not None and K_l.is_record) or (K_r is not None and K_r.is_record)
+                      or lv[1].startswith("rec#") or rv[1].startswith("rec#"))
+            if is_rec:
+                if lv[1] == rv[1]:
+                    if op == "==":
+                        out.append(st2)
+                elif K_l is not None and K_l is K_r and K_l.fields:
+                    for fname, ftype in K_l.fields.items():
+                        fk = self.compiler.kinds.get(ftype[:-1] if ftype.endswith("?") else ftype)
+                        if fk is not None and fk.is_record:
+                            raise _CantTell("comparing records that hold other records")
+                    if op == "==":
+                        cur = [st2]
+                        for fname, ftype in K_l.fields.items():
+                            nxt = []
+                            for cs in cur:
+                                lf = SField(SConst(lv[1], lk), fname, ftype)
+                                rf = SField(SConst(rv[1], rk), fname, ftype)
+                                nxt.extend(self._split_cmp(SCmp("==", lf, rf), True, cs, answer_val))
+                            cur = nxt
+                        out.extend(cur)
+                    else:
+                        for fname, ftype in K_l.fields.items():
+                            lf = SField(SConst(lv[1], lk), fname, ftype)
+                            rf = SField(SConst(rv[1], rk), fname, ftype)
+                            out.extend(self._split_cmp(SCmp("!=", lf, rf), True, st2.copy(), answer_val))
+                else:
+                    raise _CantTell("comparing two records")
+            elif lv[1].startswith("thing#") or rv[1].startswith("thing#"):
+                if lv[1] == rv[1]:
+                    if op == "==":
+                        out.append(st2)
+                else:
+                    raise _CantTell("comparing two things that might be the same thing")
+            else:
+                holds = lv[1] == rv[1]
+                if (op == "==" and holds) or (op == "!=" and not holds):
+                    out.append(st2)
+            return out
+        st = st2.copy()
+        if op == "==":
+            st.add_eq(lv, rv)
+        else:
+            st.add_neq(lv, rv)
+        if st.check_sat()[0]:
+            out.append(st)
+        return out
+
     def _split_cmp(self, cond, truth, state, answer_val):
         op = cond.op
         if not truth:
@@ -1631,80 +3691,7 @@ class Verifier:
         out = []
         for st1, lv in self._eval_expr_branches(cond.left, state, answer_val):
             for st2, rv in self._eval_expr_branches(cond.right, st1, answer_val):
-                if lv == ("lit", None) and rv[0] in ("rat", "thing"):
-                    if op == "!=":
-                        out.append(st2)
-                    continue
-                if rv == ("lit", None) and lv[0] in ("rat", "thing"):
-                    if op == "!=":
-                        out.append(st2)
-                    continue
-                if lv[0] == "rat" and rv[0] == "rat":
-                    if op == "!=":
-                        for sub_op in ("<", ">"):
-                            st = st2.copy()
-                            st.add_lin(lv[1], sub_op, rv[1])
-                            if st.check_sat()[0]:
-                                out.append(st)
-                    else:
-                        st = st2.copy()
-                        st.add_lin(lv[1], op, rv[1])
-                        if st.check_sat()[0]:
-                            out.append(st)
-                    continue
-                if op not in ("==", "!="):
-                    raise _CantTell("comparing values that aren't numbers")
-                if lv[0] == "thing" and rv[0] == "thing":
-                    lk = st2.thing_kinds.get(lv[1])
-                    rk = st2.thing_kinds.get(rv[1])
-                    K_l = self.compiler.kinds.get(lk) if lk else None
-                    K_r = self.compiler.kinds.get(rk) if rk else None
-                    is_rec = ((K_l is not None and K_l.is_record) or (K_r is not None and K_r.is_record)
-                              or lv[1].startswith("rec#") or rv[1].startswith("rec#"))
-                    if is_rec:
-                        if lv[1] == rv[1]:
-                            if op == "==":
-                                out.append(st2)
-                        elif K_l is not None and K_l is K_r and K_l.fields:
-                            for fname, ftype in K_l.fields.items():
-                                fk = self.compiler.kinds.get(ftype[:-1] if ftype.endswith("?") else ftype)
-                                if fk is not None and fk.is_record:
-                                    raise _CantTell("comparing records that hold other records")
-                            if op == "==":
-                                cur = [st2]
-                                for fname, ftype in K_l.fields.items():
-                                    nxt = []
-                                    for cs in cur:
-                                        lf = SField(SConst(lv[1], lk), fname, ftype)
-                                        rf = SField(SConst(rv[1], rk), fname, ftype)
-                                        nxt.extend(self._split_cmp(SCmp("==", lf, rf), True, cs, answer_val))
-                                    cur = nxt
-                                out.extend(cur)
-                            else:
-                                for fname, ftype in K_l.fields.items():
-                                    lf = SField(SConst(lv[1], lk), fname, ftype)
-                                    rf = SField(SConst(rv[1], rk), fname, ftype)
-                                    out.extend(self._split_cmp(SCmp("!=", lf, rf), True, st2.copy(), answer_val))
-                        else:
-                            raise _CantTell("comparing two records")
-                    elif lv[1].startswith("thing#") or rv[1].startswith("thing#"):
-                        if lv[1] == rv[1]:
-                            if op == "==":
-                                out.append(st2)
-                        else:
-                            raise _CantTell("comparing two things that might be the same thing")
-                    else:
-                        holds = lv[1] == rv[1]
-                        if (op == "==" and holds) or (op == "!=" and not holds):
-                            out.append(st2)
-                    continue
-                st = st2.copy()
-                if op == "==":
-                    st.add_eq(lv, rv)
-                else:
-                    st.add_neq(lv, rv)
-                if st.check_sat()[0]:
-                    out.append(st)
+                out.extend(self._split_val_cmp(st2, op, lv, rv, answer_val))
         return out
 
     def _collect_expr_vids(self, val):
@@ -1713,6 +3700,8 @@ class Verifier:
                 return set(val[1].coeffs.keys())
             if val[0] == "sym":
                 return {val[1]}
+            if val[0] == "tagged":
+                return self._collect_expr_vids(val[2])
         return set()
 
     def _collect_cond_refs(self, cond):
@@ -1731,8 +3720,8 @@ class Verifier:
             elif isinstance(node, (SBin, SCmp, SMinMax, SOrElse)):
                 walk(node.left)
                 walk(node.right)
-            elif isinstance(node, (SNeg, SAbs, SNot, SIsNone, SIsKind)):
-                walk(getattr(node, "inner", getattr(node, "target", None)))
+            elif isinstance(node, (SNeg, SAbs, SNot, SIsNone, SIsKind, SIsWhole, SCollLen, SStrLen, SStrTrim, SRound, SMustSucceed)):
+                walk(getattr(node, "inner", getattr(node, "target", getattr(node, "expr", None))))
             elif isinstance(node, SBetween):
                 walk(node.val)
                 walk(node.lo)
@@ -1742,6 +3731,26 @@ class Verifier:
                     walk(p)
             elif isinstance(node, SIn):
                 walk(node.val)
+            elif isinstance(node, SInColl):
+                walk(node.needle)
+                walk(node.container)
+            elif isinstance(node, SMapGet):
+                walk(node.mapping)
+                walk(node.key)
+            elif isinstance(node, SStrSlice):
+                walk(node.expr)
+                walk(node.start)
+                walk(node.end)
+            elif isinstance(node, SStrFirstLast):
+                walk(node.count)
+                walk(node.expr)
+            elif isinstance(node, SStrConcat):
+                for psym, _ in node.parts:
+                    walk(psym)
+            elif isinstance(node, SCond):
+                walk(node.cond)
+                walk(node.then_expr)
+                walk(node.else_expr)
 
         walk(cond)
         return refs
@@ -1754,6 +3763,8 @@ class Verifier:
                 return _format_val(val[1], type_)
             if val[0] == "sym":
                 return _format_val(model.get(val[1]), type_)
+            if val[0] == "tagged":
+                return self._eval_concrete_val(val[2], model, type_)
         return None
 
     def _consequence_clauses(self, state, model, cond, answer_val=None, extra_conseq=(), by_end=False):
@@ -1800,12 +3811,14 @@ class Verifier:
             elif kind == "field":
                 try:
                     tpairs = self._eval_expr_branches(target, state.copy(), answer_val)
-                    tid = tpairs[0][1][1] if len(tpairs) == 1 and isinstance(tpairs[0][1], tuple) and tpairs[0][1][0] == "thing" else None
+                    tid = tpairs[0][1][1] if len(tpairs) == 1 and isinstance(tpairs[0][1], tuple) and tpairs[0][1][0] in ("thing", "tagged") else None
                     pairs = self._eval_expr_branches(SField(target, label, type_), state.copy(), answer_val)
                     if len(pairs) == 1:
                         _, fv = pairs[0]
                         if isinstance(fv, tuple) and fv[0] != "unknown":
-                            if tid is not None:
+                            if isinstance(target, SAnswer):
+                                flabel = f"the answer's {label}"
+                            elif tid is not None:
                                 flabel = f"{self._thing_label(state, tid)}'s {label}"
                             elif isinstance(target, SVar):
                                 flabel = f"{nice_label(target.name)}'s {label}"
@@ -1813,8 +3826,12 @@ class Verifier:
                                 flabel = f"{self._thing_label(state, target.value)}'s {label}"
                             else:
                                 flabel = label
-                            same_as_input = (fv[0] == "rat" and len(fv[1].coeffs) == 1 and fv[1].const == 0
-                                             and state.metas[next(iter(fv[1].coeffs))].label == flabel)
+                            old_fv = state.old_fields.get((tid, label)) if tid is not None else None
+                            same_as_input = (
+                                fv[0] == "rat" and len(fv[1].coeffs) == 1 and fv[1].const == 0
+                                and state.metas[next(iter(fv[1].coeffs))].label == flabel
+                                and (old_fv is None or fv == old_fv)
+                            )
                             if same_as_input:
                                 if by_end and tid is not None and (tid, label) in state.written_fields:
                                     add(flabel, self._eval_concrete_val(fv, model, type_), "stays")
@@ -1909,10 +3926,10 @@ class Verifier:
         if not raw_inputs and not filter_inputs:
             raw_inputs = [m for m in state.metas if m.source in ("role", "field", "ask", "model", "var", "adj")
                           and m.vid in model]
-        latest_by_label = {}
+        earliest_by_label = {}
         for m in raw_inputs:
-            latest_by_label[m.label] = m
-        inputs = list(latest_by_label.values())
+            earliest_by_label.setdefault(m.label, m)
+        inputs = list(earliest_by_label.values())
         aliases = self._alias_clauses(state)
         raw_conseq = self._consequence_clauses(state, model, cond, answer_val, extra_conseq, by_end=by_end)
         conseq_labels = {label for label, _, _ in raw_conseq}
@@ -1968,6 +3985,415 @@ class Verifier:
             return f"{header} Here {_join_english(conseq)}."
         return header
 
+    def _flatten_conjunction(self, cond):
+        if isinstance(cond, SBool) and cond.op == "and":
+            out = []
+            for p in cond.parts:
+                out.extend(self._flatten_conjunction(p))
+            return out
+        return [cond]
+
+    def _is_disjunctive_cond(self, cond):
+        if isinstance(cond, SBool) and cond.op == "or":
+            return True
+        if isinstance(cond, SIn) and len(cond.options) > 1:
+            return True
+        if isinstance(cond, SCmp) and cond.op == "!=":
+            return True
+        if isinstance(cond, SNot):
+            inner = cond.inner
+            if isinstance(inner, SBool) and inner.op == "and":
+                return True
+            if isinstance(inner, SBetween):
+                return True
+        return False
+
+    def _snapshot_for_clause(self, clause, sub, answer_val):
+        env_snap = {}
+        fields_snap = {}
+        old_env_snap = {}
+        old_fields_snap = {}
+        keys = set()
+
+        def note_val(v):
+            if isinstance(v, tuple):
+                if v[0] == "rat":
+                    keys.update(("vid", vid) for vid in v[1].coeffs)
+                elif v[0] == "sym":
+                    keys.add(("vid", v[1]))
+                elif v[0] == "thing":
+                    keys.add(("tid", v[1]))
+                elif v[0] == "tagged":
+                    keys.add(("tid", v[1]))
+                    note_val(v[2])
+                elif v[0] == "coll":
+                    keys.add(("cid", v[1]))
+                    if v[1] in sub.colls:
+                        keys.update(("vid", vid) for vid in sub.colls[v[1]].len_term.coeffs)
+
+        if answer_val is not None:
+            note_val(answer_val)
+
+        def walk(node):
+            if node is None:
+                return
+            if isinstance(node, SVar):
+                if node.slot in sub.env:
+                    env_snap[node.slot] = sub.env[node.slot]
+                    note_val(sub.env[node.slot])
+            elif isinstance(node, SOldVar):
+                if node.slot in sub.old_env:
+                    old_env_snap[node.slot] = sub.old_env[node.slot]
+                    note_val(sub.old_env[node.slot])
+            elif isinstance(node, SField):
+                walk(node.target)
+                tid = None
+                if isinstance(node.target, SVar) and node.target.slot in sub.env:
+                    tv = sub.env[node.target.slot]
+                    if isinstance(tv, tuple) and tv[0] in ("thing", "tagged"):
+                        tid = tv[1]
+                elif isinstance(node.target, SConst) and isinstance(node.target.value, str):
+                    tid = node.target.value
+                elif isinstance(node.target, SAnswer) and isinstance(answer_val, tuple) and answer_val[0] in ("thing", "tagged"):
+                    tid = answer_val[1]
+                if tid is not None:
+                    keys.add(("tid", tid))
+                    if (tid, node.prop) in sub.fields:
+                        fields_snap[(tid, node.prop)] = sub.fields[(tid, node.prop)]
+                        note_val(sub.fields[(tid, node.prop)])
+            elif isinstance(node, SOldField):
+                walk(node.target)
+                tid = None
+                if isinstance(node.target, SVar) and node.target.slot in sub.env:
+                    tv = sub.env[node.target.slot]
+                    if isinstance(tv, tuple) and tv[0] in ("thing", "tagged"):
+                        tid = tv[1]
+                elif isinstance(node.target, SConst) and isinstance(node.target.value, str):
+                    tid = node.target.value
+                if tid is not None:
+                    keys.add(("tid", tid))
+                    if (tid, node.prop) in sub.old_fields:
+                        old_fields_snap[(tid, node.prop)] = sub.old_fields[(tid, node.prop)]
+                        note_val(sub.old_fields[(tid, node.prop)])
+            elif isinstance(node, (SBin, SCmp, SMinMax, SOrElse)):
+                walk(node.left)
+                walk(node.right)
+            elif isinstance(node, (SNeg, SAbs, SNot, SIsNone, SIsKind, SIsWhole, SCollLen, SStrLen, SStrTrim, SRound, SMustSucceed)):
+                walk(getattr(node, "inner", getattr(node, "target", getattr(node, "expr", None))))
+            elif isinstance(node, SBetween):
+                walk(node.val)
+                walk(node.lo)
+                walk(node.hi)
+            elif isinstance(node, SBool):
+                for p in node.parts:
+                    walk(p)
+            elif isinstance(node, SIn):
+                walk(node.val)
+            elif isinstance(node, SInColl):
+                walk(node.needle)
+                walk(node.container)
+            elif isinstance(node, SMapGet):
+                walk(node.mapping)
+                walk(node.key)
+            elif isinstance(node, SCond):
+                walk(node.cond)
+                walk(node.then_expr)
+                walk(node.else_expr)
+
+        walk(clause)
+        return (clause, env_snap, fields_snap, old_env_snap, old_fields_snap, answer_val, frozenset(keys))
+
+    def _eval_deferred_entry(self, st, entry):
+        clause, env_snap, fields_snap, old_env_snap, old_fields_snap, ans_val, _ = entry
+        sub = st.copy()
+        orig_env = dict(sub.env)
+        orig_fields = dict(sub.fields)
+        orig_old_env = dict(sub.old_env)
+        orig_old_fields = dict(sub.old_fields)
+        sub.env.update(env_snap)
+        sub.fields.update(fields_snap)
+        sub.old_env.update(old_env_snap)
+        sub.old_fields.update(old_fields_snap)
+        try:
+            branches = self._split_cond(clause, True, sub, answer_val=ans_val)
+        except _CantTell:
+            return [st]
+        out = []
+        for bst in branches:
+            new_fields = {
+                k: v for k, v in bst.fields.items()
+                if k not in orig_fields and (str(k[0]).startswith("tag#") or str(k[0]).startswith("rec#"))
+            }
+            bst.env = dict(orig_env)
+            bst.fields = dict(orig_fields)
+            bst.fields.update(new_fields)
+            bst.old_env = dict(orig_old_env)
+            bst.old_fields = dict(orig_old_fields)
+            out.append(bst)
+        return out
+
+    def _try_unit_resolve_clause(self, st, entry):
+        clause, env_snap, fields_snap, old_env_snap, old_fields_snap, ans_val, _ = entry
+        if isinstance(clause, SBool) and clause.op == "or" and len(clause.parts) == 2 and isinstance(clause.parts[0], SNot):
+            ante = clause.parts[0].inner
+            conseq = clause.parts[1]
+            sub = st.copy()
+            sub.env.update(env_snap)
+            sub.fields.update(fields_snap)
+            sub.old_env.update(old_env_snap)
+            sub.old_fields.update(old_fields_snap)
+            try:
+                if not self._split_cond(ante, True, sub.copy(), answer_val=ans_val):
+                    return True, [st]
+                if not self._split_cond(ante, False, sub.copy(), answer_val=ans_val):
+                    return True, self._eval_deferred_entry(st, (conseq, env_snap, fields_snap, old_env_snap, old_fields_snap, ans_val, entry[6]))
+            except _CantTell:
+                return True, [st]
+            return False, None
+        return False, None
+
+    def _apply_post_clauses(self, post_sym, post_clauses, cst, nst, params, arg_vals, ret_val):
+        raw_clauses = []
+        if post_clauses:
+            for c_sym, _ in post_clauses:
+                if c_sym is not None and not isinstance(c_sym, SUnknown):
+                    raw_clauses.extend(self._flatten_conjunction(c_sym))
+        elif post_sym is not None and not isinstance(post_sym, SUnknown):
+            raw_clauses.extend(self._flatten_conjunction(post_sym))
+        if not raw_clauses:
+            return [nst]
+
+        eager = [c for c in raw_clauses if not self._is_disjunctive_cond(c)]
+        disj = [c for c in raw_clauses if self._is_disjunctive_cond(c)]
+
+        sub = nst.copy()
+        saved_env = dict(sub.env)
+        sub.old_env = dict(cst.env)
+        sub.old_fields = dict(cst.fields)
+        for param, aval in zip(params, arg_vals):
+            sub.env[param.name] = aval
+
+        cur = [sub]
+        for clause in eager:
+            nxt = []
+            for st in cur:
+                try:
+                    nxt.extend(self._split_cond(clause, True, st, answer_val=ret_val))
+                except _CantTell:
+                    nxt.append(st)
+            cur = nxt
+            if not cur:
+                return []
+
+        for clause in disj:
+            nxt = []
+            for st in cur:
+                entry = self._snapshot_for_clause(clause, st, ret_val)
+                resolved, res_states = self._try_unit_resolve_clause(st, entry)
+                if resolved:
+                    nxt.extend(res_states)
+                else:
+                    st.deferred.append(entry)
+                    nxt.append(st)
+            cur = nxt
+            if not cur:
+                return []
+
+        out = []
+        for ps in cur:
+            for param in params:
+                if param.name in saved_env:
+                    ps.env[param.name] = saved_env[param.name]
+                else:
+                    ps.env.pop(param.name, None)
+            merged_old_env = dict(nst.old_env)
+            merged_old_env.update(cst.old_env)
+            merged_old_fields = dict(nst.old_fields)
+            merged_old_fields.update(cst.old_fields)
+            ps.old_env = merged_old_env
+            ps.old_fields = merged_old_fields
+            out.append(ps)
+        return self._dedup_states(out)
+
+    def _propagate_deferred(self, states):
+        out = []
+        for st in states:
+            if not st.deferred:
+                out.append(st)
+                continue
+            cur = [st]
+            changed = True
+            while changed and cur:
+                changed = False
+                nxt = []
+                for s in cur:
+                    if not s.deferred:
+                        nxt.append(s)
+                        continue
+                    kept = []
+                    sub_cur = [s]
+                    for entry in s.deferred:
+                        new_sub = []
+                        still_deferred = False
+                        for cs in sub_cur:
+                            resolved, res_states = self._try_unit_resolve_clause(cs, entry)
+                            if resolved:
+                                changed = True
+                                new_sub.extend(res_states)
+                            else:
+                                still_deferred = True
+                                new_sub.append(cs)
+                        sub_cur = new_sub
+                        if still_deferred:
+                            kept.append(entry)
+                        if not sub_cur:
+                            break
+                    for cs in sub_cur:
+                        cs.deferred = list(kept)
+                        nxt.append(cs)
+                cur = nxt
+            out.extend(cur)
+        return out
+
+    def _state_focus_keys(self, state, cond, answer_val):
+        keys = set()
+        if answer_val is not None:
+            for vid in self._collect_expr_vids(answer_val):
+                keys.add(("vid", vid))
+            if isinstance(answer_val, tuple) and answer_val[0] in ("thing", "tagged"):
+                keys.add(("tid", answer_val[1]))
+            elif isinstance(answer_val, tuple) and answer_val[0] == "coll":
+                keys.add(("cid", answer_val[1]))
+        if cond is not None:
+            for kind, target, label, type_ in self._collect_cond_refs(cond):
+                if kind == "var" and target in state.env:
+                    v = state.env[target]
+                    for vid in self._collect_expr_vids(v):
+                        keys.add(("vid", vid))
+                    if isinstance(v, tuple) and v[0] in ("thing", "tagged"):
+                        keys.add(("tid", v[1]))
+                    elif isinstance(v, tuple) and v[0] == "coll":
+                        keys.add(("cid", v[1]))
+                elif kind == "field":
+                    try:
+                        tpairs = self._eval_expr_branches(target, state.copy(), answer_val)
+                        for _, tv in tpairs:
+                            if isinstance(tv, tuple) and tv[0] in ("thing", "tagged"):
+                                keys.add(("tid", tv[1]))
+                                fv = state.fields.get((tv[1], label))
+                                if fv is not None:
+                                    for vid in self._collect_expr_vids(fv):
+                                        keys.add(("vid", vid))
+                    except _CantTell:
+                        pass
+        adj_graph = {}
+
+        def link(group):
+            g = list(group)
+            for a in g:
+                adj_graph.setdefault(a, set()).update(g)
+
+        for term, _, rhs in state.lin:
+            g = {("vid", v) for v in term.coeffs}
+            if isinstance(rhs, LinTerm):
+                g.update(("vid", v) for v in rhs.coeffs)
+            link(g)
+        for a, b in state.eqs + state.neqs:
+            g = {("vid", v) for v in (self._collect_expr_vids(a) | self._collect_expr_vids(b))}
+            link(g)
+        for (tid, _), fv in state.fields.items():
+            g = {("tid", tid)} | {("vid", v) for v in self._collect_expr_vids(fv)}
+            if isinstance(fv, tuple) and fv[0] in ("thing", "tagged"):
+                g.add(("tid", fv[1]))
+            link(g)
+        for cid, cinfo in state.colls.items():
+            g = {("cid", cid)} | {("vid", v) for v in cinfo.len_term.coeffs}
+            link(g)
+        for vid, lterm in state.str_lens.items():
+            g = {("vid", vid)} | {("vid", v) for v in lterm.coeffs}
+            link(g)
+
+        frontier = list(keys)
+        while frontier:
+            cur = frontier.pop()
+            for nb in adj_graph.get(cur, ()):
+                if nb not in keys:
+                    keys.add(nb)
+                    frontier.append(nb)
+        return keys
+
+    def _refine_with_deferred(self, bad, cond, answer_val):
+        if not bad.deferred:
+            ok, _ = bad.check_sat()
+            return [bad] if ok else []
+        remaining = list(bad.deferred)
+        base = bad.copy()
+        base.deferred = []
+        focus = self._state_focus_keys(base, cond, answer_val)
+        changed = True
+        connected = []
+        disconnected = []
+        while changed:
+            changed = False
+            nxt_rem = []
+            for entry in remaining:
+                ekeys = entry[6]
+                if not ekeys or (ekeys & focus):
+                    connected.append(entry)
+                    if ekeys - focus:
+                        focus |= ekeys
+                        changed = True
+                else:
+                    nxt_rem.append(entry)
+            remaining = nxt_rem
+        disconnected = remaining
+
+        cur = [base]
+        pending = list(connected)
+        while pending and cur:
+            progressed = False
+            rest = []
+            for entry in pending:
+                if not cur:
+                    break
+                all_unit = True
+                nxt = []
+                for s in cur:
+                    resolved, res_states = self._try_unit_resolve_clause(s, entry)
+                    if resolved:
+                        nxt.extend(res_states)
+                    else:
+                        all_unit = False
+                        break
+                if all_unit:
+                    cur = nxt
+                    progressed = True
+                else:
+                    rest.append(entry)
+            if not cur:
+                return []
+            if not progressed:
+                entry = rest.pop(0)
+                nxt = []
+                for s in cur:
+                    nxt.extend(self._eval_deferred_entry(s, entry))
+                    if len(nxt) > self.path_budget:
+                        raise _CantTell(f"there are more than {MAX_PATHS} paths through the sentences before this promise")
+                cur = nxt
+            pending = rest
+        if not cur:
+            return []
+        for entry in disconnected:
+            nxt = []
+            for s in cur:
+                branches = self._eval_deferred_entry(s, entry)
+                if branches:
+                    nxt.append(branches[0])
+            cur = nxt
+            if not cur:
+                return []
+        return cur
+
     def _check_cond_holds(self, cond, states, line, desc, hint=None, answer_fn=None,
                           teach=None, extra_conseq_fn=None, extra_vids_fn=None, filter_inputs=False):
         if cond is None or isinstance(cond, SUnknown):
@@ -1999,14 +4425,40 @@ class Verifier:
                 )
             for bad in failing:
                 ok, model = bad.check_sat()
-                if ok:
-                    ce, transcript = self._format_counterexample(bad, model)
-                    extra_c = extra_conseq_fn(bad, model) if extra_conseq_fn is not None else ()
-                    extra_v = extra_vids_fn(bad) if extra_vids_fn is not None else None
-                    msg = desc(bad, model, ce, ans, extra_c, extra_v)
-                    used_hint = hint if hint is not None else self._alias_hint(bad)
-                    return ProofResult("fails", line, msg, hint=used_hint, counterexample=ce,
-                                       transcript=transcript, teach=teach, is_top_level=self.in_top_level)
+                if not ok:
+                    continue
+                if bad.deferred:
+                    try:
+                        refined = self._refine_with_deferred(bad, cond, ans)
+                    except _CantTell as cant:
+                        return ProofResult(
+                            "unknown", line,
+                            f"I can't tell whether this holds in every case: {cant.reason}.",
+                            hint=hint or 'Check one case while running with "For example, ..." instead, or add a condition to help.',
+                            teach="promise_unknown",
+                            is_top_level=self.in_top_level,
+                        )
+                    if not refined:
+                        continue
+                    bad = refined[0]
+                    ok, model = bad.check_sat()
+                    if not ok:
+                        continue
+                if bad.approx_used:
+                    return ProofResult(
+                        "unknown", line,
+                        "I can't tell whether this holds in every case: it involves a product whose bounds are too loose.",
+                        hint=hint or 'Check one case while running with "For example, ..." instead.',
+                        teach="promise_unknown",
+                        is_top_level=self.in_top_level,
+                    )
+                ce, transcript = self._format_counterexample(bad, model)
+                extra_c = extra_conseq_fn(bad, model) if extra_conseq_fn is not None else ()
+                extra_v = extra_vids_fn(bad) if extra_vids_fn is not None else None
+                msg = desc(bad, model, ce, ans, extra_c, extra_v)
+                used_hint = hint if hint is not None else self._alias_hint(bad)
+                return ProofResult("fails", line, msg, hint=used_hint, counterexample=ce,
+                                   transcript=transcript, teach=teach, is_top_level=self.in_top_level)
         return ProofResult("holds", line, "holds", is_top_level=self.in_top_level)
 
     def _format_counterexample(self, state, model):
@@ -2074,6 +4526,11 @@ class Verifier:
                 )
                 if res.status != "holds":
                     self.results.append(res)
+                    if self.fail_record is not None:
+                        self._record_failure(
+                            res.status, sub, call_line,
+                            f'"{name}" needs its "works only when" condition to hold before it runs',
+                        )
                     break
         finally:
             self.active_pre_checks.discard(check_key)
@@ -2260,16 +4717,21 @@ class Verifier:
                 self._record_unreachable_promises(st.body)
 
     def _exec_steps(self, steps, states, return_bucket=None, loop_stack=(), fail_bucket=None):
-        cur = states
-        for idx, step in enumerate(steps):
-            if not cur:
-                self._record_unreachable_promises(steps[idx:])
-                break
-            if len(cur) > self.path_budget:
-                raise _CantTell(f"there are more than {MAX_PATHS} paths through the sentences before this promise",
-                                getattr(step, "line", None))
-            cur = self._exec_one(step, cur, return_bucket, loop_stack, fail_bucket)
-        return cur
+        saved_fb = self.active_fail_bucket
+        self.active_fail_bucket = fail_bucket
+        try:
+            cur = states
+            for idx, step in enumerate(steps):
+                if not cur:
+                    self._record_unreachable_promises(steps[idx:])
+                    break
+                if len(cur) > self.path_budget:
+                    raise _CantTell(f"there are more than {MAX_PATHS} paths through the sentences before this promise",
+                                    getattr(step, "line", None))
+                cur = self._exec_one(step, cur, return_bucket, loop_stack, fail_bucket)
+            return cur
+        finally:
+            self.active_fail_bucket = saved_fb
 
     def _exec_one(self, step, states, return_bucket, loop_stack, fail_bucket=None):
         if step is None:
@@ -2278,6 +4740,7 @@ class Verifier:
             for ex in step.exprs:
                 for st in states:
                     self._check_nested_workouts(ex, st)
+                    self._check_expr_failures(ex, st)
             return states
         if isinstance(step, SMutate):
             out = []
@@ -2292,6 +4755,9 @@ class Verifier:
                     nst.env[step.target] = ("unknown", "it was changed in a way I can't follow yet")
                 elif step.kind == "field" and step.prop is not None:
                     for tid, k in list(nst.thing_kinds.items()):
+                        K = self.compiler.kinds.get(k)
+                        if K is not None and step.prop in getattr(K, "permanent_fields", ()):
+                            continue
                         if step.thing_kind is None or self._is_subkind(k, step.thing_kind) or self._is_subkind(step.thing_kind, k):
                             fkey = (tid, step.prop)
                             if fkey in nst.fields and fkey not in nst.old_fields and fkey not in nst.written_fields:
@@ -2302,14 +4768,115 @@ class Verifier:
                 self._after_mutation_reactions(nst, kind_key=step.thing_kind, is_global=True)
                 out.append(nst)
             return out
+        if isinstance(step, SRefinementCheck):
+            out = []
+            for st in states:
+                if step.val_sym is None or step.sym_fn is None:
+                    if self.fail_record is not None and not self._is_failure_caught("broken rule"):
+                        self._record_failure(
+                            "unknown", st, step.line,
+                            f'I can\'t tell whether {step.expr_text} fits {step.ref_desc}: {step.rule_text}',
+                            kind="broken rule",
+                        )
+                    if fail_bucket is not None:
+                        fail_bucket.append(st.copy())
+                    out.append(st)
+                    continue
+                cond = step.sym_fn(step.val_sym)
+                if cond is None:
+                    if self.fail_record is not None and not self._is_failure_caught("broken rule"):
+                        self._record_failure(
+                            "unknown", st, step.line,
+                            f'I can\'t tell whether {step.expr_text} fits {step.ref_desc}: {step.rule_text}',
+                            kind="broken rule",
+                        )
+                    if fail_bucket is not None:
+                        fail_bucket.append(st.copy())
+                    out.append(st)
+                    continue
+                if step.optional:
+                    cond = SBool("or", (SIsNone(step.val_sym), cond))
+                try:
+                    bad_branches = self._split_cond(cond, False, st.copy())
+                except _CantTell as cant:
+                    if self.fail_record is not None and not self._is_failure_caught("broken rule"):
+                        self._record_failure(
+                            "unknown", st, step.line,
+                            f'I can\'t tell whether {step.expr_text} fits {step.ref_desc}: {cant.reason}',
+                            kind="broken rule",
+                        )
+                    if fail_bucket is not None:
+                        fail_bucket.append(st.copy())
+                    out.append(st)
+                    continue
+                if bad_branches:
+                    if self.fail_record is not None and not self._is_failure_caught("broken rule"):
+                        self._record_failure(
+                            "fails", bad_branches[0], step.line,
+                            f'{step.expr_text} can break {step.ref_desc}: {step.rule_text}',
+                            kind="broken rule", cond=cond,
+                        )
+                    if fail_bucket is not None:
+                        fail_bucket.extend(bad_branches)
+                    try:
+                        good = self._split_cond(cond, True, st.copy())
+                        out.extend(good)
+                    except _CantTell:
+                        out.append(st)
+                else:
+                    out.append(st)
+            return out
+        if isinstance(step, SAtomic):
+            out = []
+            for st in states:
+                pre = st.copy()
+                local_fails = []
+                ok = self._exec_steps(step.body, [st], return_bucket, loop_stack, fail_bucket=local_fails)
+                if local_fails and fail_bucket is not None:
+                    fail_bucket.append(pre)
+                out.extend(ok)
+            return out
         if isinstance(step, SSeq):
             return self._exec_steps(step.steps, states, return_bucket, loop_stack, fail_bucket)
         if isinstance(step, SPromise):
-            res = self._check_cond_holds(
-                step.cond, states, step.line,
-                lambda st, m, ce, ans, ec, ev: self._describe_failure(st, m, step.cond),
-                teach="promise_broken",
-            )
+            check_states = states
+            broken_assumption = None
+            if step.assumptions:
+                assump_map = getattr(self.compiler, "assumptions", {})
+                filtered = []
+                for st in states:
+                    cur_list = [st.copy()]
+                    for aname in sorted(step.assumptions):
+                        adef = assump_map.get(aname)
+                        if adef is not None and adef.cond_sym is not None:
+                            nxt = []
+                            for cst in cur_list:
+                                try:
+                                    sat_t = self._split_cond(adef.cond_sym, True, cst.copy())
+                                    if not sat_t and broken_assumption is None:
+                                        broken_assumption = aname
+                                    nxt.extend(sat_t)
+                                except _CantTell:
+                                    nxt.append(cst)
+                            cur_list = nxt
+                    filtered.extend(cur_list)
+                check_states = filtered
+            if broken_assumption is not None and states and not check_states:
+                res = ProofResult(
+                    "fails", step.line,
+                    f'The formal assumption "{broken_assumption}" is contradicted by earlier changes here, so this promise cannot rely on it.',
+                    teach="promise_broken",
+                    is_top_level=self.in_top_level,
+                    assumptions=frozenset(step.assumptions),
+                )
+            else:
+                res = self._check_cond_holds(
+                    step.cond, check_states, step.line,
+                    lambda st, m, ce, ans, ec, ev: self._describe_failure(st, m, step.cond),
+                    teach="promise_broken",
+                )
+                if step.assumptions:
+                    res.assumptions = frozenset(step.assumptions)
             self.results.append(res)
             out = []
             for st in states:
@@ -2383,6 +4950,8 @@ class Verifier:
                                                         pass
                                             self._assume_rules_for_thing(tst, tid, only_prop=step.prop)
                                 fkey = (tid, step.prop)
+                                pre_tst = tst.copy()
+                                old_val = tst.fields.get(fkey)
                                 if fkey not in tst.old_fields and fkey not in tst.written_fields:
                                     if fkey in tst.fields:
                                         tst.old_fields[fkey] = tst.fields[fkey]
@@ -2390,17 +4959,47 @@ class Verifier:
                                         try:
                                             init_v = self._make_unknown_for_type(tst, step.val_type, f"{self._thing_label(tst, tid)}'s {step.prop}", source="field")
                                             tst.old_fields[fkey] = init_v
+                                            pre_tst.old_fields[fkey] = init_v
+                                            pre_tst.fields[fkey] = init_v
+                                            old_val = init_v
                                         except _CantTell:
                                             pass
+                                if self.check_rules:
+                                    self._check_uniqueness_rules(
+                                        tst, tid, kind_key, step.prop, val, step.line,
+                                        old_val=old_val, is_create=False, pre_state=pre_tst, fail_bucket=fail_bucket,
+                                    )
+                                life_spec = step.lifecycle_spec
+                                if life_spec is None and step.val_type:
+                                    plain_vt = step.val_type[:-1] if step.val_type.endswith("?") else step.val_type
+                                    life_spec = getattr(self.compiler, "lifecycles", {}).get(plain_vt)
+                                if life_spec is not None:
+                                    self._check_lifecycle_transition(pre_tst, tid, step.prop, old_val, val, life_spec, step.line, fail_bucket=fail_bucket)
                                 tst.written_fields.add(fkey)
                                 tst.fields[fkey] = val
+                                tst.absent_unique = [
+                                    (ak, ap, av) for ak, ap, av in tst.absent_unique
+                                    if not (ap == step.prop and kind_key is not None and self._is_subkind(kind_key, ak))
+                                ]
                                 self._invalidate_unaliased_field(tst, tid, kind_key, step.prop)
                                 self._evict_thing_judges(tst, tid)
                                 if self.check_rules:
                                     if isinstance(val, tuple) and val[0] == "unknown":
                                         self._mark_rules_unknown_for_prop(kind_key, step.prop)
+                                        if self.fail_record is not None and kind_key is not None:
+                                            for rule in self._kind_rules(kind_key):
+                                                rprops = getattr(rule, "props", ()) or ((rule.prop,) if getattr(rule, "prop", None) else ())
+                                                if step.prop in rprops:
+                                                    self._record_failure(
+                                                        "unknown", tst, step.line,
+                                                        f'I can\'t tell whether it can break "{rule.text.rstrip(".")}"',
+                                                        kind="broken rule",
+                                                    )
+                                        if fail_bucket is not None and kind_key is not None and self._kind_rules(kind_key):
+                                            fail_bucket.append(pre_tst)
                                     else:
-                                        self._check_mutation_rules(tst, tid, step.prop, step.line, step.expr_text)
+                                        self._check_mutation_rules(tst, tid, step.prop, step.line, step.expr_text,
+                                                                   pre_state=pre_tst, fail_bucket=fail_bucket)
                                 self._after_mutation_reactions(tst, kind_key=kind_key)
                             out.append(tst)
                         continue
@@ -2428,6 +5027,8 @@ class Verifier:
                 for st in remaining:
                     taken.extend(self._split_cond(cond, True, st.copy()))
                     not_taken.extend(self._split_cond(cond, False, st.copy()))
+                taken = self._propagate_deferred(taken)
+                not_taken = self._propagate_deferred(not_taken)
                 if taken:
                     done.extend(self._exec_steps(body, taken, return_bucket, loop_stack, fail_bucket))
                 else:
@@ -2439,8 +5040,10 @@ class Verifier:
                 done.extend(self._exec_steps(step.else_steps, remaining, return_bucket, loop_stack, fail_bucket))
             else:
                 self._record_unreachable_promises(step.else_steps)
-            return done
+            return self._dedup_states(done)
         if isinstance(step, SJudge):
+            if self.fail_record is not None and states:
+                self._record_failure("fails", states[0], step.line, "asking a judge can fail")
             out = []
             for st in states:
                 nst = st.copy()
@@ -2509,6 +5112,9 @@ class Verifier:
                     out.append(nst)
             return out
         if isinstance(step, SAsk):
+            if self.fail_record is not None and states:
+                msg = "asking a model can fail" if step.source == "model" else "asking for a reply can fail"
+                self._record_failure("fails", states[0], step.line, msg)
             out = []
             for st in states:
                 nst = st.copy()
@@ -2518,11 +5124,19 @@ class Verifier:
                     nst.env[step.slot] = self._make_unknown_for_type(nst, t, nice_label(step.name), source=step.source)
                 except _CantTell as cant:
                     nst.env[step.slot] = ("unknown", cant.reason)
+                if step.where_sym is not None:
+                    wcond = SBool("or", (SIsNone(SVar(step.slot, step.name, t)), step.where_sym)) if step.optional else step.where_sym
+                    try:
+                        out.extend(self._split_cond(wcond, True, nst))
+                        continue
+                    except _CantTell:
+                        pass
                 out.append(nst)
             return out
         if isinstance(step, SCreate):
             out = []
             for st in states:
+                pre_st = st.copy()
                 nst = st.copy()
                 tid = step.thing_key if step.thing_key is not None else f"new#{nst.next_thing}"
                 if step.thing_key is None:
@@ -2543,20 +5157,42 @@ class Verifier:
                     except _CantTell as cant:
                         self._check_nested_workouts(fexpr, nst)
                         nst.fields[(tid, prop)] = ("unknown", cant.reason)
+                if K is not None and getattr(self.compiler, "lifecycles", None):
+                    for prop, _ in step.fields:
+                        ftype = K.fields.get(prop, "")
+                        opt_f = ftype.endswith("?")
+                        plain_ft = ftype[:-1] if opt_f else ftype
+                        life_spec = self.compiler.lifecycles.get(plain_ft)
+                        if life_spec is not None and life_spec.initial is not None:
+                            self._check_lifecycle_initial(nst, nst.fields.get((tid, prop)), life_spec, opt_f, step.line, fail_bucket=fail_bucket)
                 if step.slot is not None:
                     nst.env[step.slot] = ("thing", tid)
                     nst.var_types[step.slot] = step.kind
                 if self.check_rules:
                     for prop, _ in step.fields:
                         val = nst.fields.get((tid, prop))
+                        self._check_uniqueness_rules(
+                            nst, tid, step.kind, prop, val, step.line,
+                            is_create=True, pre_state=pre_st, fail_bucket=fail_bucket,
+                        )
                         if isinstance(val, tuple) and val[0] == "unknown":
                             self._mark_rules_unknown_for_prop(step.kind, prop)
                         else:
-                            self._check_mutation_rules(nst, tid, prop, step.line)
+                            self._check_mutation_rules(nst, tid, prop, step.line, pre_state=pre_st, fail_bucket=fail_bucket)
+                nst.absent_unique = [
+                    (ak, ap, av) for ak, ap, av in nst.absent_unique
+                    if not self._is_subkind(step.kind, ak)
+                ]
                 self._after_mutation_reactions(nst, kind_key=step.kind)
                 out.append(nst)
             return out
         if isinstance(step, SRemove):
+            if self.fail_record is not None and states:
+                self._record_failure(
+                    "fails", states[0], step.line,
+                    "removing a thing can fail if another thing still refers to it",
+                    kind="refused removal",
+                )
             out = []
             for st in states:
                 nst = st.copy()
@@ -2569,6 +5205,10 @@ class Verifier:
                     tid = tval[1]
                     for fkey, fval in list(nst.fields.items()):
                         if fval == ("thing", tid):
+                            ok_kind = nst.thing_kinds.get(fkey[0])
+                            oK = self.compiler.kinds.get(ok_kind) if ok_kind else None
+                            if oK is not None and fkey[1] in getattr(oK, "permanent_fields", ()):
+                                continue
                             if fkey not in nst.old_fields and fkey not in nst.written_fields:
                                 nst.old_fields[fkey] = fval
                             nst.written_fields.add(fkey)
@@ -2581,7 +5221,10 @@ class Verifier:
                         K = self.compiler.kinds.get(ok)
                         if K is None:
                             continue
+                        perm = getattr(K, "permanent_fields", ())
                         for prop, ftype in K.fields.items():
+                            if prop in perm:
+                                continue
                             bt = ftype[:-1] if ftype.endswith("?") else ftype
                             if bt in self.compiler.kinds and (rem_kind is None or self._is_subkind(rem_kind, bt) or self._is_subkind(bt, rem_kind)):
                                 fkey = (otid, prop)
@@ -2596,20 +5239,74 @@ class Verifier:
                 out.append(nst)
             return out
         if isinstance(step, STry):
+            if step.retry_count_sym is not None:
+                for st in states:
+                    try:
+                        cval = self._eval_one_val(step.retry_count_sym, st)
+                    except _CantTell:
+                        if fail_bucket is not None:
+                            fail_bucket.append(st.copy())
+                        self._record_failure("unknown", st, step.line, "retry count could not be checked", kind="bad count")
+                        continue
+                    ok_whole = self._is_guaranteed_whole(st, cval)
+                    bad_lt = st.copy()
+                    lt_t = self._to_lin(cval)
+                    if lt_t is not None:
+                        bad_lt.add_lin(lt_t, "<", Fraction(1))
+                        can_lt = bad_lt.check_sat()[0]
+                    else:
+                        can_lt = True
+                    if not ok_whole or can_lt:
+                        if fail_bucket is not None:
+                            fail_bucket.append(bad_lt if can_lt else st.copy())
+                        self._record_failure("fails", bad_lt if can_lt else st, step.line,
+                                             'retry count may be less than 1 or not a whole number', kind="bad count")
+            if step.retry_wait_sym is not None:
+                for st in states:
+                    try:
+                        wval = self._eval_one_val(step.retry_wait_sym, st)
+                    except _CantTell:
+                        if fail_bucket is not None:
+                            fail_bucket.append(st.copy())
+                        self._record_failure("unknown", st, step.line, "retry wait could not be checked", kind="bad number")
+                        continue
+                    wt = self._to_lin(wval)
+                    if wt is not None:
+                        bad_w = st.copy()
+                        bad_w.add_lin(wt, "<", Fraction(0))
+                        if bad_w.check_sat()[0]:
+                            if fail_bucket is not None:
+                                fail_bucket.append(bad_w)
+                            self._record_failure("fails", bad_w, step.line,
+                                                 "wait between attempts may be negative", kind="bad number")
             saved = [st.copy() for st in states]
             local_returns = [] if step.always_steps else return_bucket
             local_loops = tuple({"id": ctx["id"], "skips": [], "stops": []} for ctx in loop_stack) if step.always_steps else loop_stack
             body_fails = []
-            ok_out = self._exec_steps(step.body, states, local_returns, local_loops, fail_bucket=body_fails)
+            has_catch_all = any(tests is None for tests, _ in step.handlers)
+            specific_caught = set()
+            for cnames in getattr(step, "caught_names", ()):
+                if cnames is not None:
+                    specific_caught.update(cnames)
+            if has_catch_all:
+                self.caught_all_depth += 1
+            elif specific_caught:
+                self.caught_kinds_stack.append(specific_caught)
+            try:
+                ok_out = self._exec_steps(step.body, states, local_returns, local_loops, fail_bucket=body_fails)
+            finally:
+                if has_catch_all:
+                    self.caught_all_depth -= 1
+                elif specific_caught:
+                    self.caught_kinds_stack.pop()
             fail_out = []
             handler_fails = []
-            has_catch_all = any(tests is None for tests, _ in step.handlers)
             for _, hbody in step.handlers:
                 fail_out.extend(self._exec_steps(hbody, [st.copy() for st in saved], local_returns, local_loops, fail_bucket=handler_fails))
             escaping_fails = list(handler_fails)
             if not has_catch_all:
                 escaping_fails.extend(st.copy() for st in saved)
-            combined = ok_out + fail_out
+            combined = self._dedup_states(ok_out + fail_out)
             if step.always_steps:
                 combined = self._exec_steps(step.always_steps, combined, return_bucket, loop_stack, fail_bucket)
                 for ret_st, ret_val in local_returns:
@@ -2632,14 +5329,21 @@ class Verifier:
             if return_bucket is not None:
                 for st in states:
                     if step.expr is not None:
-                        for nst, val in self._eval_expr_branches(step.expr, st):
-                            return_bucket.append((nst, val))
+                        try:
+                            for nst, val in self._eval_expr_branches(step.expr, st):
+                                return_bucket.append((nst, val))
+                        except _CantTell as cant:
+                            self._check_nested_workouts(step.expr, st)
+                            return_bucket.append((st.copy(), ("unknown", cant.reason)))
                     else:
                         return_bucket.append((st, None))
             return []
         if isinstance(step, SFail):
-            if step.kind != "end" and fail_bucket is not None:
-                fail_bucket.extend(st.copy() for st in states)
+            if step.kind != "end":
+                if self.fail_record is not None and states:
+                    self._record_failure("fails", states[0], step.line, "it can fail here", kind="failure")
+                if fail_bucket is not None:
+                    fail_bucket.extend(st.copy() for st in states)
             return []
         if isinstance(step, SLoopCtrl):
             for ctx in reversed(loop_stack):
@@ -2653,11 +5357,180 @@ class Verifier:
         if isinstance(step, SLoop):
             return self._exec_loop(step, states, return_bucket, loop_stack, fail_bucket)
         if isinstance(step, SCall):
-            return self._exec_call(step, states)
+            self._check_authority_denials(step, states)
+            return self._exec_call(step, states, fail_bucket=fail_bucket)
+        if isinstance(step, SSeedRandom):
+            out = []
+            for st in states:
+                try:
+                    val = self._eval_one_val(step.val, st)
+                except _CantTell:
+                    if fail_bucket is not None:
+                        fail_bucket.append(st.copy())
+                    self._record_failure("unknown", st, step.line, "random seed could not be checked", kind="bad number")
+                    out.append(st)
+                    continue
+                lt = self._to_lin(val)
+                if lt is None or not self._is_guaranteed_whole(st, val):
+                    if fail_bucket is not None:
+                        fail_bucket.append(st.copy())
+                    self._record_failure("fails", st, step.line, "a numeric random seed must be a whole number", kind="bad number")
+                    if lt is not None and lt.is_const() and lt.const.denominator != 1:
+                        continue
+                out.append(st)
+            return out
+        if isinstance(step, SDrawInt):
+            out = []
+            for st in states:
+                try:
+                    lo_v = self._eval_one_val(step.lo, st)
+                    hi_v = self._eval_one_val(step.hi, st)
+                except _CantTell:
+                    if fail_bucket is not None:
+                        fail_bucket.append(st.copy())
+                    self._record_failure("unknown", st, step.line, "random draw bounds could not be checked", kind="bad number")
+                    nst = st.copy()
+                    vid = nst.fresh_var("rat", "number", nice_label(step.ret_name or "result"), source="var", whole=True)
+                    out.extend(self._bind_call_result(nst, step, ("rat", LinTerm.var(vid))))
+                    continue
+                ok_whole = self._is_guaranteed_whole(st, lo_v) and self._is_guaranteed_whole(st, hi_v)
+                lo_t, hi_t = self._to_lin(lo_v), self._to_lin(hi_v)
+                can_gt = True
+                bad_st = st.copy()
+                if lo_t is not None and hi_t is not None:
+                    bad_st.add_lin(lo_t - hi_t, ">", Fraction(0))
+                    can_gt = bad_st.check_sat()[0]
+                if not ok_whole or can_gt:
+                    if fail_bucket is not None:
+                        fail_bucket.append(bad_st if can_gt else st.copy())
+                    self._record_failure("fails", bad_st if can_gt else st, step.line,
+                                         "random draw bounds may be out of order or not whole numbers", kind="bad number")
+                nst = st.copy()
+                if lo_t is not None and hi_t is not None:
+                    nst.add_lin(lo_t - hi_t, "<=", Fraction(0))
+                    if not nst.check_sat()[0]:
+                        continue
+                vid = nst.fresh_var("rat", "number", nice_label(step.ret_name or "result"), source="var", whole=True)
+                vterm = LinTerm.var(vid)
+                if lo_t is not None:
+                    nst.add_lin(vterm - lo_t, ">=", Fraction(0))
+                if hi_t is not None:
+                    nst.add_lin(vterm - hi_t, "<=", Fraction(0))
+                out.extend(self._bind_call_result(nst, step, ("rat", vterm)))
+            return out
+        if isinstance(step, SDrawChance):
+            out = []
+            for st in states:
+                nst = st.copy()
+                vid = nst.fresh_var("rat", "percent", nice_label(step.ret_name or "result"), source="var")
+                vterm = LinTerm.var(vid)
+                nst.add_lin(vterm, ">=", Fraction(0))
+                nst.add_lin(vterm, "<=", Fraction(1))
+                out.extend(self._bind_call_result(nst, step, ("rat", vterm)))
+            return out
+        if isinstance(step, SPick):
+            out = []
+            for st in states:
+                nst = st.copy()
+                src_v = None
+                try:
+                    src_v = self._eval_one_val(step.source, nst)
+                except _CantTell:
+                    src_v = None
+                res_v = ("unknown", "random pick")
+                if isinstance(src_v, tuple) and src_v[0] == "coll" and src_v[1] in nst.colls:
+                    info = nst.colls[src_v[1]]
+                    chk_pos = nst.copy()
+                    chk_pos.add_lin(info.len_term, ">", Fraction(0))
+                    chk_zero = nst.copy()
+                    chk_zero.add_lin(info.len_term, "==", Fraction(0))
+                    can_pos = chk_pos.check_sat()[0]
+                    can_zero = chk_zero.check_sat()[0]
+                    if can_zero and not can_pos:
+                        res_v = ("lit", None)
+                    elif can_pos and not can_zero:
+                        try:
+                            res_v = self._make_unknown_for_type(nst, step.item_type, nice_label(step.ret_name or "result"), source="var")
+                        except _CantTell as cant:
+                            res_v = ("unknown", cant.reason)
+                    else:
+                        try:
+                            res_v = self._make_unknown_for_type(nst, step.item_type + "?", nice_label(step.ret_name or "result"), source="var")
+                        except _CantTell as cant:
+                            res_v = ("unknown", cant.reason)
+                out.extend(self._bind_call_result(nst, step, res_v))
+            return out
+        if isinstance(step, SShuffle):
+            out = []
+            for st in states:
+                nst = st.copy()
+                if step.target is not None:
+                    kind = step.target[0]
+                    if kind == "var":
+                        slot = step.target[1]
+                        old_v = nst.env.get(slot)
+                        if isinstance(old_v, tuple) and old_v[0] == "coll" and old_v[1] in nst.colls:
+                            info = nst.colls[old_v[1]]
+                            new_v = self._alloc_coll(nst, CollInfo("list", info.type_, info.len_term, elem_cond=info.elem_cond))
+                            if slot in nst.env and slot not in nst.old_env and slot not in nst.written_env:
+                                nst.old_env[slot] = nst.env[slot]
+                            nst.written_env.add(slot)
+                            nst.env[slot] = new_v
+                    elif kind == "field":
+                        owner_sym, prop, _ = step.target[1], step.target[2], step.target[3]
+                        try:
+                            ov = self._eval_one_val(owner_sym, nst)
+                        except _CantTell:
+                            ov = None
+                        if isinstance(ov, tuple) and ov[0] == "thing":
+                            key = (ov[1], prop)
+                            old_v = nst.fields.get(key)
+                            if isinstance(old_v, tuple) and old_v[0] == "coll" and old_v[1] in nst.colls:
+                                info = nst.colls[old_v[1]]
+                                new_v = self._alloc_coll(nst, CollInfo("list", info.type_, info.len_term, elem_cond=info.elem_cond))
+                                if key in nst.fields and key not in nst.old_fields and key not in nst.written_fields:
+                                    nst.old_fields[key] = nst.fields[key]
+                                nst.written_fields.add(key)
+                                nst.fields[key] = new_v
+                out.append(nst)
+            return out
+        if isinstance(step, SIndirectCall):
+            if self.active_dec is not None:
+                self.active_dec[5].append(("unknown", step.line, f'performing "{step.label}" could call back recursively'))
+            out = []
+            for st in states:
+                for a in step.args:
+                    self._check_nested_workouts(a, st)
+                if self.fail_record is not None:
+                    self._record_failure("fails", st, step.line, f'"{step.label}" does not promise that it never fails')
+                nst = st.copy()
+                if not step.pure:
+                    nst = self._havoc(
+                        nst, set(nst.env), {"*"}, {"*"},
+                        unknown_reason=f'performing "{step.label}" may change the world',
+                    )
+                    nst.absent_unique = []
+                if fail_bucket is not None:
+                    fail_bucket.append(nst.copy())
+                ret_val = None
+                if step.ret_type is not None:
+                    try:
+                        ret_val = self._make_unknown_for_type(
+                            nst, step.ret_type,
+                            nice_label(step.ret_name) if step.ret_name else f'the result of "{step.label}"',
+                            source="call",
+                        )
+                    except _CantTell as cant:
+                        ret_val = ("unknown", cant.reason)
+                out.extend(self._bind_call_result(nst, step, ret_val))
+            return self._dedup_states(out)
         if isinstance(step, SOpaque):
             for ex in step.exprs:
                 for st in states:
                     self._check_nested_workouts(ex, st)
+                    self._check_expr_failures(ex, st)
+            if self.fail_record is not None and states:
+                self._record_failure("unknown", states[0], step.line, f"I can't tell whether {step.reason} can fail")
             raise _CantTell(step.reason, step.line)
         return states
 
@@ -2700,6 +5573,8 @@ class Verifier:
                             kinds_mod.add(st.thing_kind)
                 elif isinstance(st, SSeq):
                     walk(st.steps)
+                elif isinstance(st, SAtomic):
+                    walk(st.body)
                 elif isinstance(st, (SAssign, SAugAssign)):
                     if st.target_kind == "var":
                         vars_mod.add(st.target)
@@ -2848,6 +5723,10 @@ class Verifier:
                     return "text"
             if old[0] == "thing":
                 return state.thing_kinds.get(old[1])
+            if old[0] == "tagged":
+                return old[3]
+            if old[0] == "coll" and old[1] in state.colls:
+                return state.colls[old[1]].type_
         return None
 
     def _slot_label(self, state, slot):
@@ -2880,7 +5759,10 @@ class Verifier:
             K = self.compiler.kinds.get(k)
             if K is None:
                 continue
+            perm = getattr(K, "permanent_fields", ())
             for prop in list(K.fields):
+                if prop in perm:
+                    continue
                 if prop in fields_mod or "*" in fields_mod:
                     key = (tid, prop)
                     if key not in nst.old_fields and key not in nst.written_fields:
@@ -2951,6 +5833,8 @@ class Verifier:
                         outer_ctrls.append((st.kind, st.loop_id))
                 elif isinstance(st, SSeq):
                     walk(st.steps)
+                elif isinstance(st, SAtomic):
+                    walk(st.body)
                 elif isinstance(st, SIf):
                     for c, b in st.branches:
                         if self._expr_has_pre_workout(c):
@@ -2963,7 +5847,7 @@ class Verifier:
                         walk(h)
                     walk(st.always_steps)
                 elif isinstance(st, SLoop):
-                    if st.inv_line is not None:
+                    if st.inv_line is not None or st.decreases_exprs:
                         has_promise = True
                     if self._expr_has_pre_workout(st.cond) or self._expr_has_pre_workout(st.count_expr):
                         has_pre_call = True
@@ -2981,8 +5865,9 @@ class Verifier:
             return any(self._expr_has_pre_workout(s) for s in expr.nested)
         if isinstance(expr, (SBin, SCmp, SMinMax, SOrElse)):
             return self._expr_has_pre_workout(expr.left) or self._expr_has_pre_workout(expr.right)
-        if isinstance(expr, (SNeg, SAbs, SNot, SIsNone, SIsKind)):
-            return self._expr_has_pre_workout(getattr(expr, "inner", getattr(expr, "target", None)))
+        if isinstance(expr, (SNeg, SAbs, SNot, SIsNone, SIsKind, SIsWhole, SCollLen, SStrLen, SStrTrim, SRound, SMustSucceed)):
+            sub = getattr(expr, "inner", getattr(expr, "target", getattr(expr, "expr", None)))
+            return self._expr_has_pre_workout(sub)
         if isinstance(expr, SField):
             return self._expr_has_pre_workout(expr.target)
         if isinstance(expr, SWhether):
@@ -2991,26 +5876,105 @@ class Verifier:
             return any(self._expr_has_pre_workout(x) for x in (expr.val, expr.lo, expr.hi))
         if isinstance(expr, SBool):
             return any(self._expr_has_pre_workout(p) for p in expr.parts)
+        if isinstance(expr, SCond):
+            return any(self._expr_has_pre_workout(x) for x in (expr.cond, expr.then_expr, expr.else_expr))
+        if isinstance(expr, STagged):
+            return any(self._expr_has_pre_workout(f) for _, f, _ in expr.fields)
+        if isinstance(expr, (SListLit, SSetLit)):
+            return any(self._expr_has_pre_workout(it) for it in expr.items)
+        if isinstance(expr, SInColl):
+            return self._expr_has_pre_workout(expr.needle) or self._expr_has_pre_workout(expr.container)
+        if isinstance(expr, SMapGet):
+            return self._expr_has_pre_workout(expr.mapping) or self._expr_has_pre_workout(expr.key)
+        if isinstance(expr, SCollUpdate):
+            return any(self._expr_has_pre_workout(x) for x in (expr.target, expr.arg1, expr.arg2))
+        if isinstance(expr, SFilter):
+            return self._expr_has_pre_workout(expr.source)
+        if isinstance(expr, SStrSlice):
+            return any(self._expr_has_pre_workout(x) for x in (expr.expr, expr.start, expr.end))
+        if isinstance(expr, SStrFirstLast):
+            return self._expr_has_pre_workout(expr.count) or self._expr_has_pre_workout(expr.expr)
+        if isinstance(expr, SStrConcat):
+            return any(self._expr_has_pre_workout(p) for p, _ in expr.parts)
         return False
+
+    def _mark_unique_unknown_for_loop(self, line, steps, fields_mod, has_opaque):
+        rules = getattr(self.compiler, "unique_rules", ())
+        if not rules:
+            return
+        created_kinds = set()
+        has_call = False
+
+        def walk(seq):
+            nonlocal has_call
+            for st in seq:
+                if isinstance(st, SCreate):
+                    created_kinds.add(st.kind)
+                elif isinstance(st, SCall):
+                    has_call = True
+                elif isinstance(st, SSeq):
+                    walk(st.steps)
+                elif isinstance(st, SAtomic):
+                    walk(st.body)
+                elif isinstance(st, SIf):
+                    for _, b in st.branches:
+                        walk(b)
+                    walk(st.else_steps)
+                elif isinstance(st, STry):
+                    walk(st.body)
+                    for _, h in st.handlers:
+                        walk(h)
+                    walk(st.always_steps)
+                elif isinstance(st, SLoop):
+                    walk(st.body)
+
+        walk(steps)
+        for rule in rules:
+            affected = (
+                has_opaque
+                or has_call
+                or "*" in fields_mod
+                or rule.prop in fields_mod
+                or any(self._is_subkind(ck, rule.kind) for ck in created_kinds)
+            )
+            if not affected:
+                continue
+            key = (rule.kind, rule.prop, rule.text)
+            self.rule_checked[key] = False
+            if getattr(rule, "provably", False):
+                self.results.append(ProofResult(
+                    "unknown", line,
+                    f'I can\'t prove "{rule.text}" across this loop without checking every round.',
+                    hint='Add an "Each time round" promise or guard every creation and change inside the loop.',
+                    rule_text=rule.text, teach="promise_rule", is_top_level=self.in_top_level,
+                ))
 
     def _exec_loop(self, step, states, return_bucket, loop_stack, fail_bucket=None):
         if step.count_expr is not None:
             for st in states:
                 self._check_nested_workouts(step.count_expr, st)
         vars_mod, fields_mod, adjs_mod, has_opaque = self._modified_in(step.body)
-        if step.inv_line is None:
+        dec_list = getattr(step, "decreases_exprs", ())
+        if step.inv_line is None and not dec_list:
             if step.cond is not None:
                 for st in states:
                     self._check_nested_workouts(step.cond, st)
             reason = f'it is changed by the loop on line {step.line.number}, which has no "Each time round" promise'
             outer_ids = [ctx["id"] for ctx in loop_stack]
             has_promise, has_return, has_pre_call, has_rule_mut, outer_ctrls = self._scan_unproved_loop(step.body, outer_ids)
-            if has_rule_mut and self.check_rules:
-                if has_opaque:
-                    self._mark_rules_unknown_for_prop(None, "*")
-                else:
-                    for prop in fields_mod:
-                        self._mark_rules_unknown_for_prop(None, prop)
+            if self.check_rules:
+                if has_rule_mut:
+                    if has_opaque:
+                        self._mark_rules_unknown_for_prop(None, "*")
+                    else:
+                        for prop in fields_mod:
+                            self._mark_rules_unknown_for_prop(None, prop)
+                self._mark_unique_unknown_for_loop(step.line, step.body, fields_mod, has_opaque)
+            if self.fail_record is not None and states:
+                self._record_failure(
+                    "unknown", states[0], step.line,
+                    'a loop without an "Each time round" promise was not checked for failures',
+                )
             if has_promise or has_pre_call or outer_ctrls or (has_return and return_bucket is not None):
                 self.results.append(ProofResult(
                     "unknown", step.line,
@@ -3024,6 +5988,8 @@ class Verifier:
                 fields_mod = set(fields_mod) | {"*"}
                 adjs_mod = set(adjs_mod) | {"*"}
             out = [self._havoc(st, vars_mod, fields_mod, adjs_mod, unknown_reason=reason) for st in states]
+            for st in out:
+                st.absent_unique = []
             for ctrl_kind, ctrl_id in outer_ctrls:
                 for ctx in reversed(loop_stack):
                     if ctx["id"] == ctrl_id:
@@ -3037,7 +6003,7 @@ class Verifier:
                     return_bucket.append((st, ("unknown", reason)))
             return out
 
-        clauses = step.inv_clauses if step.inv_clauses else ((step.invariant, step.inv_line),)
+        clauses = step.inv_clauses if step.inv_clauses else (((step.invariant, step.inv_line),) if step.inv_line is not None else ())
         bad_clauses = []
         for c_sym, c_line in clauses:
             if c_sym is None or isinstance(c_sym, SUnknown):
@@ -3051,6 +6017,11 @@ class Verifier:
                 ))
                 bad_clauses.append(c_line)
         if bad_clauses:
+            if self.fail_record is not None and states:
+                self._record_failure(
+                    "unknown", states[0], step.line,
+                    'a loop whose "Each time round" promise could not be followed was not checked for failures',
+                )
             return [self._havoc(st, vars_mod, fields_mod, adjs_mod, unknown_reason="an \"Each time round\" promise could not be followed") for st in states]
 
         entry_ok = {}
@@ -3072,11 +6043,61 @@ class Verifier:
         inductive = []
         for st in states:
             hav = self._havoc(st, vars_mod, fields_mod, adjs_mod)
-            for inv_st in self._split_cond(step.invariant, True, hav):
+            hav.absent_unique = []
+            inv_states = self._split_cond(step.invariant, True, hav) if step.invariant is not None else [hav]
+            for inv_st in inv_states:
                 if step.kind == "while" and step.cond is not None:
                     inductive.extend(self._split_cond(step.cond, True, inv_st))
                 else:
                     inductive.append(inv_st)
+
+        dec_meta = []
+        for d_idx, (d_expr, d_line) in enumerate(dec_list):
+            if d_expr is None or isinstance(d_expr, SUnknown):
+                reason = d_expr.reason if isinstance(d_expr, SUnknown) else "I can't follow this value yet"
+                self.results.append(ProofResult(
+                    "unknown", d_line,
+                    f"I can't tell whether this gets smaller each round: {reason}.",
+                    hint='Write "Each time round, <value> gets smaller." using arithmetic I can follow.',
+                    teach="promise_unknown",
+                    is_top_level=self.in_top_level,
+                ))
+                dec_meta.append((d_idx, d_expr, d_line, False))
+                continue
+            nonneg_cond = SCmp(">=", d_expr, SConst(Fraction(0), "number"))
+            nn_res = self._check_cond_holds(
+                nonneg_cond, inductive, d_line,
+                lambda st, m, ce, ans, ec, ev, cs=nonneg_cond: self._describe_failure(
+                    st, m, cs, "This measure can be negative while the loop runs."
+                ),
+                teach="promise_broken",
+            )
+            if nn_res.status != "holds":
+                self.results.append(nn_res)
+                dec_meta.append((d_idx, d_expr, d_line, False))
+                continue
+            snap_ok = True
+            snap_inductive = []
+            slot_key = ("__dec__", id(d_line), d_idx)
+            for ist in inductive:
+                try:
+                    for nst, val in self._eval_expr_branches(d_expr, ist.copy()):
+                        nst.env[slot_key] = val
+                        snap_inductive.append(nst)
+                except _CantTell as cant:
+                    self.results.append(ProofResult(
+                        "unknown", d_line,
+                        f"I can't tell whether this gets smaller each round: {cant.reason}.",
+                        teach="promise_unknown",
+                        is_top_level=self.in_top_level,
+                    ))
+                    snap_ok = False
+                    break
+            if snap_ok:
+                inductive = snap_inductive
+                dec_meta.append((d_idx, d_expr, d_line, True))
+            else:
+                dec_meta.append((d_idx, d_expr, d_line, False))
 
         ctx = {"id": step.loop_id, "skips": [], "stops": []}
         body_end = self._exec_steps(step.body, inductive, return_bucket, loop_stack + (ctx,), fail_bucket)
@@ -3090,16 +6111,48 @@ class Verifier:
             if entry_ok[id(c_line)]:
                 self.results.append(pres_res)
 
+        if dec_meta:
+            continuing = []
+            if step.kind == "while" and step.cond is not None:
+                for cst in check_end:
+                    try:
+                        continuing.extend(self._split_cond(step.cond, True, cst.copy()))
+                    except _CantTell:
+                        continuing.append(cst)
+            else:
+                continuing = check_end
+            for d_idx, d_expr, d_line, active in dec_meta:
+                if not active:
+                    continue
+                slot_key = ("__dec__", id(d_line), d_idx)
+                dec_cond = SCmp(
+                    "<=", d_expr,
+                    SBin("-", SVar(slot_key, "previous value", "number"), SConst(Fraction(1), "number"), "number"),
+                )
+                dec_res = self._check_cond_holds(
+                    dec_cond, continuing, d_line,
+                    lambda st, m, ce, ans, ec, ev, cs=dec_cond: self._describe_failure(
+                        st, m, cs, "This doesn't get smaller by at least 1 on every round."
+                    ),
+                    teach="promise_broken",
+                )
+                self.results.append(dec_res)
+            for st_list in (ctx["stops"],):
+                for s in st_list:
+                    for d_idx, _, d_line, _ in dec_meta:
+                        s.env.pop(("__dec__", id(d_line), d_idx), None)
+
         after = []
         for st in states:
             hav = self._havoc(st, vars_mod, fields_mod, adjs_mod)
-            for inv_st in self._split_cond(step.invariant, True, hav):
+            inv_states = self._split_cond(step.invariant, True, hav) if step.invariant is not None else [hav]
+            for inv_st in inv_states:
                 if step.kind == "while" and step.cond is not None:
                     after.extend(self._split_cond(step.cond, False, inv_st))
                 else:
                     after.append(inv_st)
         after.extend(ctx["stops"])
-        return after
+        return self._dedup_states(after)
 
     def _contains_obligation(self, steps):
         for st in steps:
@@ -3119,13 +6172,16 @@ class Verifier:
                 return True
             if isinstance(st, SSeq) and self._contains_obligation(st.steps):
                 return True
+            if isinstance(st, SAtomic) and self._contains_obligation(st.body):
+                return True
             if isinstance(st, SIf):
                 if any(self._expr_has_pre_workout(c) or self._contains_obligation(b) for c, b in st.branches) or self._contains_obligation(st.else_steps):
                     return True
             if isinstance(st, STry):
                 if self._contains_obligation(st.body) or any(self._contains_obligation(h) for _, h in st.handlers) or self._contains_obligation(st.always_steps):
                     return True
-            if isinstance(st, SLoop) and (st.inv_line is not None or self._expr_has_pre_workout(st.cond)
+            if isinstance(st, SLoop) and (st.inv_line is not None or bool(getattr(st, "decreases_exprs", ()))
+                                          or self._expr_has_pre_workout(st.cond)
                                           or self._expr_has_pre_workout(st.count_expr) or self._contains_obligation(st.body)):
                 return True
         return False
@@ -3163,7 +6219,7 @@ class Verifier:
                         except _CantTell:
                             pass
 
-    def _exec_call(self, step, states):
+    def _exec_call(self, step, states, fail_bucket=None):
         proc = step.proc
         out = []
         for st in states:
@@ -3175,12 +6231,20 @@ class Verifier:
                         nxt.append((nst, acc + (val,)))
                 arg_combos = nxt
             for cst, arg_vals in arg_combos:
+                self._check_recursive_call(proc, arg_vals, cst, step.line)
+                if self.fail_record is not None and getattr(proc, "never_fails_line", None) is None:
+                    self._record_failure(
+                        "fails", cst, step.line,
+                        f'"{proc.verb}" does not promise that it never fails',
+                    )
                 arg_map = {param.name: aval for param, aval in zip(proc.params, arg_vals)}
                 if proc.pre_line is not None:
                     self._check_call_precondition(proc.verb, proc.params, arg_vals, proc.pre_sym, proc.pre_line,
                                                   cst, step.line, pre_clauses=getattr(proc, "pre_clauses", ()))
                 if proc.post_line is not None and proc.post_sym is not None:
                     self._materialize_for_post(cst, proc.post_sym, arg_map)
+                if getattr(proc, "fail_line", None) is not None and getattr(proc, "fail_sym", None) is not None:
+                    self._materialize_for_post(cst, proc.fail_sym, arg_map)
                 nst = cst.copy()
                 touched_kinds = set()
                 touched_global = False
@@ -3232,18 +6296,39 @@ class Verifier:
                     for k, _, _ in whole.changes:
                         if k[0] in ("field", "mark"):
                             touched_kinds.add(k[1])
-                        elif k[0] in ("var", "things", "file", "library"):
+                        elif k[0] in ("var", "things", "file", "library", "contract"):
                             touched_global = True
-                    has_library = any(k[0] == "library" for k, _, _ in whole.changes)
+                    has_library = any(k[0] in ("library", "contract") for k, _, _ in whole.changes)
                     things_kinds = [k[1] for k, _, _ in whole.changes if k[0] == "things"]
                     if has_library:
                         vars_mod = set(vars_mod) | set(nst.env)
                         fields_mod = set(fields_mod) | {"*"}
                         adjs_mod = set(adjs_mod) | {"*"}
                     nst = self._havoc(nst, vars_mod, fields_mod, adjs_mod,
-                                      unknown_reason=f'"{proc.verb}" uses a library' if has_library else None)
+                                      unknown_reason=f'"{proc.verb}" uses a library or unconstrained contract' if has_library else None)
                     for tk in things_kinds:
                         self._mark_unknown_effect(nst, ("things", tk), f'"{proc.verb}" creates or removes things')
+                if proc.changes_only is not None:
+                    co_fields = {(t[1], t[2]) for t in proc.changes_only if t[0] == "field"}
+                    nst.absent_unique = [
+                        (ak, ap, av) for ak, ap, av in nst.absent_unique
+                        if not any(fp == ap and (self._is_subkind(fk, ak) or self._is_subkind(ak, fk)) for fk, fp in co_fields)
+                    ]
+                elif proc.effects is not None:
+                    whole_au = self.compiler.with_reactions(proc.effects)
+                    au_has_lib = any(k[0] in ("library", "contract") for k, _, _ in whole_au.changes)
+                    if au_has_lib:
+                        nst.absent_unique = []
+                    else:
+                        au_things = [k[1] for k, _, _ in whole_au.changes if k[0] == "things"]
+                        au_fields = [(k[1], k[2]) for k, _, _ in whole_au.changes if k[0] == "field"]
+                        nst.absent_unique = [
+                            (ak, ap, av) for ak, ap, av in nst.absent_unique
+                            if not any(self._is_subkind(tk, ak) or self._is_subkind(ak, tk) for tk in au_things)
+                            and not any((fp == "*" or fp == ap) and (self._is_subkind(fk, ak) or self._is_subkind(ak, fk)) for fk, fp in au_fields)
+                        ]
+                else:
+                    nst.absent_unique = []
                 if touched_kinds or touched_global:
                     for tk in touched_kinds:
                         self._after_mutation_reactions(nst, kind_key=tk, is_global=touched_global)
@@ -3251,6 +6336,13 @@ class Verifier:
                         self._after_mutation_reactions(nst, is_global=True)
                 elif self.in_top_level and self.has_settled_or_keeps and proc.changes_only is None:
                     self._after_mutation_reactions(nst, is_global=False)
+                if fail_bucket is not None and getattr(proc, "never_fails_line", None) is None:
+                    fst = nst.copy()
+                    if getattr(proc, "fail_line", None) is not None and getattr(proc, "fail_sym", None) is not None and not isinstance(proc.fail_sym, SUnknown):
+                        for fbranch in self._apply_post_clauses(proc.fail_sym, getattr(proc, "fail_clauses", ()), cst, fst, proc.params, arg_vals, None):
+                            fail_bucket.append(fbranch)
+                    else:
+                        fail_bucket.append(fst)
                 ret_val = None
                 if getattr(proc, "return_type", None) is not None:
                     try:
@@ -3262,29 +6354,14 @@ class Verifier:
                     except _CantTell as cant:
                         ret_val = ("unknown", cant.reason)
                 if proc.post_line is not None and proc.post_sym is not None and not isinstance(proc.post_sym, SUnknown):
-                    sub = nst.copy()
-                    saved_env = dict(sub.env)
-                    sub.old_env = dict(cst.env)
-                    sub.old_fields = dict(cst.fields)
-                    for param, aval in zip(proc.params, arg_vals):
-                        sub.env[param.name] = aval
-                    post_states = self._split_cond(proc.post_sym, True, sub, answer_val=ret_val)
+                    post_states = self._apply_post_clauses(
+                        proc.post_sym, getattr(proc, "post_clauses", ()), cst, nst, proc.params, arg_vals, ret_val,
+                    )
                     for ps in post_states:
-                        for param in proc.params:
-                            if param.name in saved_env:
-                                ps.env[param.name] = saved_env[param.name]
-                            else:
-                                ps.env.pop(param.name, None)
-                        merged_old_env = dict(nst.old_env)
-                        merged_old_env.update(cst.old_env)
-                        merged_old_fields = dict(nst.old_fields)
-                        merged_old_fields.update(cst.old_fields)
-                        ps.old_env = merged_old_env
-                        ps.old_fields = merged_old_fields
                         out.extend(self._bind_call_result(ps, step, ret_val))
                 else:
                     out.extend(self._bind_call_result(nst, step, ret_val))
-        return out
+        return self._dedup_states(out)
 
     def _bind_call_result(self, st, step, ret_val):
         if ret_val is None:
@@ -3400,7 +6477,7 @@ class Verifier:
             return [st]
         return [st]
 
-    def _mark_rules_unknown_for_prop(self, kind_key, prop):
+    def _mark_rules_unknown_for_prop(self, kind_key, prop, line=None):
         for k, K in self.compiler.kinds.items():
             if kind_key is not None and not (self._is_subkind(kind_key, k) or self._is_subkind(k, kind_key)):
                 continue
@@ -3408,6 +6485,13 @@ class Verifier:
                 rprops = getattr(rule, "props", ()) or ((rule.prop,) if getattr(rule, "prop", None) else ())
                 if prop in rprops or prop == "*":
                     self.rule_checked[rule.text] = False
+                    if getattr(rule, "provably", False) and not any(r.rule_text == rule.text for r in self.results):
+                        self.results.append(ProofResult(
+                            "unknown", line or rule.line,
+                            f'I can\'t prove "{rule.text.rstrip(".")}" for every change.',
+                            hint="Guard every change to this property with a condition that makes the rule provable.",
+                            rule_text=rule.text, teach="promise_unknown",
+                        ))
 
     def _rule_guard_hint(self, rule, tid, prop, expr_text, state):
         base_hint = "It is checked while running, and a Try can catch it."
@@ -3424,7 +6508,7 @@ class Verifier:
                 return f'{base_hint} To make sure it never happens, add to "works only when": {parts[0].strip()} is at least {parts[1].strip()}.'
         return f'{base_hint} To make sure it never happens, guard {label} in "works only when" or an "If" sentence.'
 
-    def _check_mutation_rules(self, state, tid, prop, line, expr_text=""):
+    def _check_mutation_rules(self, state, tid, prop, line, expr_text="", pre_state=None, fail_bucket=None):
         kind_key = state.thing_kinds.get(tid)
         if kind_key is None:
             return
@@ -3434,6 +6518,15 @@ class Verifier:
                 continue
             if getattr(rule, "sym", None) is None:
                 self.rule_checked[rule.text] = False
+                if fail_bucket is not None and pre_state is not None:
+                    fail_bucket.append(pre_state.copy())
+                if getattr(rule, "provably", False):
+                    self.results.append(ProofResult(
+                        "unknown", line or rule.line,
+                        f'I can\'t prove "{rule.text.rstrip(".")}" here.',
+                        hint="Write a provable rule over numbers, money, percentages, choices, or text.",
+                        rule_text=rule.text, teach="promise_unknown",
+                    ))
                 continue
             self.rule_checked.setdefault(rule.text, True)
             owner_slot = getattr(rule, "owner_kind", None) or kind_key
@@ -3469,19 +6562,301 @@ class Verifier:
                 self.rule_broken[rule.text] = True
                 res.rule_text = rule.text
                 self.results.append(res)
+                if fail_bucket is not None and pre_state is not None:
+                    fail_bucket.append(pre_state.copy())
+                if self.fail_record is not None and not self._is_failure_caught("broken rule"):
+                    self.fail_record.append(("fails_res", res, line, f'it can break "{rule_clean}"', rule.sym))
             elif res.status == "unknown":
                 self.rule_checked[rule.text] = False
+                if fail_bucket is not None and pre_state is not None:
+                    fail_bucket.append(pre_state.copy())
+                if getattr(rule, "provably", False):
+                    res.rule_text = rule.text
+                    self.results.append(res)
+                self._record_failure("unknown", sub, line, f'I can\'t tell whether it can break "{rule_clean}"', kind="broken rule")
+
+    def _referenced_named_slots(self, owner):
+        named_slots = {e.slot for _, e in self.compiler.names.every()}
+        if not named_slots:
+            return set()
+        found = set()
+        visited_procs = set()
+
+        def walk_expr(node):
+            if node is None:
+                return
+            if isinstance(node, SConst) and isinstance(node.value, str) and node.value in named_slots:
+                found.add(node.value)
+            elif isinstance(node, SField):
+                walk_expr(node.target)
+            elif isinstance(node, SOldField):
+                walk_expr(node.target)
+            elif isinstance(node, (SBin, SCmp, SMinMax, SOrElse)):
+                walk_expr(node.left)
+                walk_expr(node.right)
+            elif isinstance(node, (SNeg, SAbs, SNot, SIsNone, SIsKind, SIsWhole, SCollLen, SStrLen, SStrTrim, SRound, SMustSucceed)):
+                walk_expr(getattr(node, "inner", getattr(node, "target", getattr(node, "expr", None))))
+            elif isinstance(node, SWhether):
+                walk_expr(node.cond)
+            elif isinstance(node, SBetween):
+                walk_expr(node.val)
+                walk_expr(node.lo)
+                walk_expr(node.hi)
+            elif isinstance(node, SBool):
+                for p in node.parts:
+                    walk_expr(p)
+            elif isinstance(node, SIn):
+                walk_expr(node.val)
+                for o in node.options:
+                    walk_expr(o)
+            elif isinstance(node, SCond):
+                walk_expr(node.cond)
+                walk_expr(node.then_expr)
+                walk_expr(node.else_expr)
+            elif isinstance(node, (SRecord, STagged)):
+                for _, f, _ in node.fields:
+                    walk_expr(f)
+            elif isinstance(node, SRecordCopy):
+                walk_expr(node.source)
+                for _, f, _ in node.updates:
+                    walk_expr(f)
+            elif isinstance(node, (SListLit, SSetLit)):
+                for it in node.items:
+                    walk_expr(it)
+            elif isinstance(node, SInColl):
+                walk_expr(node.needle)
+                walk_expr(node.container)
+            elif isinstance(node, SMapGet):
+                walk_expr(node.mapping)
+                walk_expr(node.key)
+            elif isinstance(node, SCollUpdate):
+                walk_expr(node.target)
+                walk_expr(node.arg1)
+                walk_expr(node.arg2)
+            elif isinstance(node, SStrSlice):
+                walk_expr(node.expr)
+                walk_expr(node.start)
+                walk_expr(node.end)
+            elif isinstance(node, SStrFirstLast):
+                walk_expr(node.count)
+                walk_expr(node.expr)
+            elif isinstance(node, SStrConcat):
+                for p, _ in node.parts:
+                    walk_expr(p)
+            elif isinstance(node, SWorkout):
+                for a in node.args:
+                    walk_expr(a)
+                if id(node.workout) not in visited_procs:
+                    visited_procs.add(id(node.workout))
+                    walk_expr(node.workout.pre_sym)
+                    walk_expr(node.workout.post_sym)
+            elif isinstance(node, SUnknown):
+                for s in node.nested:
+                    walk_expr(s)
+
+        def walk_steps(steps):
+            for st in steps:
+                if st is None:
+                    continue
+                if isinstance(st, SSeq):
+                    walk_steps(st.steps)
+                elif isinstance(st, SAtomic):
+                    walk_steps(st.body)
+                elif isinstance(st, SRefinementCheck):
+                    walk_expr(st.val_sym)
+                elif isinstance(st, SPromise):
+                    walk_expr(st.cond)
+                elif isinstance(st, SAssign):
+                    walk_expr(st.target if st.target_kind == "field" else None)
+                    walk_expr(st.expr)
+                elif isinstance(st, SSetAdj):
+                    walk_expr(st.target)
+                elif isinstance(st, SIf):
+                    for c, b in st.branches:
+                        walk_expr(c)
+                        walk_steps(b)
+                    walk_steps(st.else_steps)
+                elif isinstance(st, STry):
+                    walk_steps(st.body)
+                    for _, h in st.handlers:
+                        walk_steps(h)
+                    walk_steps(st.always_steps)
+                elif isinstance(st, SLoop):
+                    walk_expr(st.cond)
+                    walk_expr(st.count_expr)
+                    walk_expr(st.invariant)
+                    for d_e, _ in getattr(st, "decreases_exprs", ()):
+                        walk_expr(d_e)
+                    walk_steps(st.body)
+                elif isinstance(st, SReturn):
+                    walk_expr(st.expr)
+                elif isinstance(st, SCall):
+                    for a in st.args:
+                        walk_expr(a)
+                    if st.ret_target is not None and st.ret_target[0] == "field":
+                        walk_expr(st.ret_target[1])
+                    if id(st.proc) not in visited_procs:
+                        visited_procs.add(id(st.proc))
+                        walk_expr(st.proc.pre_sym)
+                        walk_expr(st.proc.post_sym)
+                elif isinstance(st, (SNoop, SMutate, SOpaque)):
+                    for e in st.exprs:
+                        walk_expr(e)
+                elif isinstance(st, SCreate):
+                    for _, e in st.fields:
+                        walk_expr(e)
+                elif isinstance(st, SRemove):
+                    walk_expr(st.target)
+                elif isinstance(st, SJudge):
+                    walk_expr(st.question_expr)
+                    walk_expr(st.subject_expr)
+
+        visited_procs.add(id(owner))
+        walk_expr(owner.pre_sym)
+        walk_expr(owner.post_sym)
+        walk_steps(owner.sym_body)
+        return found
+
+    def _finalize_never_fails(self, owner_label, nf_line):
+        if not self.fail_record:
+            return ProofResult("holds", nf_line, "holds")
+        cap_owner = owner_label[0].upper() + owner_label[1:] if owner_label else owner_label
+        hint = 'Guard it with an "If" sentence, "works only when", or catch it with "Try: ... If that fails:".'
+        first_unknown = None
+        for entry in self.fail_record:
+            status = entry[0]
+            if status == "fails_res":
+                _, res, fail_line, reason, _ = entry
+                where_str = f" (line {fail_line.number})" if fail_line is not None else ""
+                return ProofResult(
+                    "fails", nf_line,
+                    f"{cap_owner} can fail{where_str}: {reason}. {res.message}",
+                    hint=hint, counterexample=res.counterexample, transcript=res.transcript,
+                    teach="promise_broken",
+                )
+            if status == "fails":
+                _, bad_st, fail_line, reason, fail_cond = entry
+                if bad_st is not None:
+                    if bad_st.deferred:
+                        try:
+                            refined = self._refine_with_deferred(bad_st, fail_cond, None)
+                        except _CantTell as cant:
+                            if first_unknown is None:
+                                first_unknown = (fail_line, cant.reason)
+                            continue
+                        if not refined:
+                            continue
+                        bad_st = refined[0]
+                    ok, model = bad_st.check_sat()
+                    if not ok:
+                        continue
+                    ce, transcript = self._format_counterexample(bad_st, model)
+                    where_str = f" (line {fail_line.number})" if fail_line is not None else ""
+                    header = f"{cap_owner} can fail{where_str}: {reason}."
+                    msg = self._describe_failure(bad_st, model, fail_cond, header=header, filter_inputs=True)
+                    return ProofResult(
+                        "fails", nf_line, msg, hint=hint, counterexample=ce, transcript=transcript,
+                        teach="promise_broken",
+                    )
+                where_str = f" (line {fail_line.number})" if fail_line is not None else ""
+                return ProofResult("fails", nf_line, f"{cap_owner} can fail{where_str}: {reason}.", hint=hint, teach="promise_broken")
+            if status == "unknown" and first_unknown is None:
+                first_unknown = (entry[2], entry[3])
+        if first_unknown is not None:
+            fail_line, reason = first_unknown
+            where_str = f" (line {fail_line.number})" if fail_line is not None else ""
+            return ProofResult(
+                "unknown", nf_line,
+                f"I can't tell whether {owner_label} never fails{where_str}: {reason}.",
+                hint=hint, teach="promise_unknown",
+            )
+        return ProofResult("holds", nf_line, "holds")
+
+    def _setup_decreases(self, owner, base_states):
+        dec_line = getattr(owner, "decreases_line", None)
+        if dec_line is None:
+            return None
+        dec_sym = getattr(owner, "decreases_sym", None)
+        dec_role = getattr(owner, "decreases_role", None)
+        entry_info = {}
+        if dec_role is not None:
+            if base_states:
+                entry_info["role_val"] = base_states[0].env.get(dec_role)
+        elif dec_sym is not None and base_states:
+            try:
+                pairs = self._eval_expr_branches(dec_sym, base_states[0].copy())
+                if len(pairs) == 1 and isinstance(pairs[0][1], tuple) and pairs[0][1][0] == "rat":
+                    entry_info["term"] = pairs[0][1][1]
+            except _CantTell:
+                pass
+        records = []
+        if self._is_mutually_recursive(owner):
+            records.append(("unknown", dec_line, "mutual recursion between verbs or worked-out values cannot be proved to terminate yet"))
+        return (owner, dec_line, dec_sym, dec_role, entry_info, records)
+
+    def _finalize_decreases(self, owner_label):
+        if self.active_dec is None:
+            return None
+        _, dec_line, _, _, _, records = self.active_dec
+        for rec in records:
+            if rec[0] == "fails":
+                bad_st = rec[3] if len(rec) > 3 else None
+                ce = None
+                transcript = None
+                if bad_st is not None:
+                    ok, model = bad_st.check_sat()
+                    if ok:
+                        ce, transcript = self._format_counterexample(bad_st, model)
+                return ProofResult(
+                    "fails", dec_line,
+                    f"Termination is not guaranteed in {owner_label}: {rec[2]}.",
+                    hint="Guard the recursive call so the measure is at least 0 and strictly smaller on every recursive call.",
+                    counterexample=ce, transcript=transcript, teach="promise_broken",
+                )
+        for rec in records:
+            if rec[0] == "unknown":
+                return ProofResult(
+                    "unknown", dec_line,
+                    f"I can't tell whether {owner_label} always terminates: {rec[2]}.",
+                    teach="promise_unknown",
+                )
+        return ProofResult("holds", dec_line, "holds")
+
+    def _verify_fail_clauses(self, owner, fail_states):
+        if getattr(owner, "fail_line", None) is None:
+            return
+        clauses = getattr(owner, "fail_clauses", ()) or ((owner.fail_sym, owner.fail_line),)
+        if not fail_states:
+            for _, c_line in clauses:
+                self.results.append(ProofResult("holds", c_line, "holds (never fails)"))
+            return
+        for c_sym, c_line in clauses:
+            res = self._check_cond_holds(
+                c_sym, fail_states, c_line,
+                lambda st, m, ce, ans, ec, ev, cs=c_sym: self._describe_failure(st, m, cs, "This doesn't hold on failure in every case.", by_end=True),
+                teach="promise_broken",
+            )
+            self.results.append(res)
 
     def verify_procedure(self, proc):
+        nf_line = getattr(proc, "never_fails_line", None)
+        fl_line = getattr(proc, "fail_line", None)
+        dec_line = getattr(proc, "decreases_line", None)
         has_obligation = (proc.pre_line is not None or proc.post_line is not None
+                          or nf_line is not None or fl_line is not None or dec_line is not None
                           or self._contains_obligation(proc.sym_body) or self.check_rules)
         if not has_obligation:
             return
         self.active_proc = proc
         self.in_top_level = False
+        self.fail_record = [] if nf_line is not None else None
+        self.active_dec = None
+        self.caught_all_depth = 0
+        self.caught_kinds_stack = []
         try:
             pre_clauses = getattr(proc, "pre_clauses", ())
-            base_states = self._init_role_states(proc.params, proc.pre_sym, proc.pre_line, pre_clauses=pre_clauses)
+            ref_named = self._referenced_named_slots(proc)
+            base_states = self._init_role_states(proc.params, proc.pre_sym, proc.pre_line, pre_clauses=pre_clauses, ref_named=ref_named)
             if proc.pre_line is not None:
                 sat_base = [st for st in base_states if st.check_sat()[0]]
                 if not sat_base:
@@ -3498,12 +6873,35 @@ class Verifier:
                 st.old_fields = dict(st.fields)
                 st.written_env = set()
                 st.written_fields = set()
+            self.active_dec = self._setup_decreases(proc, base_states)
             returns = []
+            fail_states = [] if fl_line is not None else None
             try:
-                end_states = self._exec_steps(proc.sym_body, base_states, return_bucket=returns)
+                end_states = self._exec_steps(proc.sym_body, base_states, return_bucket=returns, fail_bucket=fail_states)
             except _CantTell as cant:
                 if self.check_rules:
                     self._mark_rules_unknown_for_prop(None, "*")
+                if nf_line is not None:
+                    if self.fail_record and any(e[0] in ("fails", "fails_res") for e in self.fail_record):
+                        self.results.append(self._finalize_never_fails(f'"{proc.verb}"', nf_line))
+                    else:
+                        self.results.append(ProofResult(
+                            "unknown", nf_line,
+                            f'I can\'t tell whether "{proc.verb}" never fails: {cant.reason}.',
+                            teach="promise_unknown",
+                        ))
+                if dec_line is not None:
+                    self.results.append(ProofResult(
+                        "unknown", dec_line,
+                        f'I can\'t tell whether "{proc.verb}" always terminates: {cant.reason}.',
+                        teach="promise_unknown",
+                    ))
+                if fl_line is not None:
+                    self.results.append(ProofResult(
+                        "unknown", fl_line,
+                        f'I can\'t tell whether "{proc.verb}" keeps its failure promise: {cant.reason}.',
+                        teach="promise_unknown",
+                    ))
                 err_line = proc.post_line or cant.line or proc.line
                 if proc.post_line is not None or self._contains_obligation(proc.sym_body):
                     self.results.append(ProofResult(
@@ -3513,6 +6911,13 @@ class Verifier:
                         teach="promise_unknown",
                     ))
                 return
+            if nf_line is not None:
+                self.results.append(self._finalize_never_fails(f'"{proc.verb}"', nf_line))
+            if dec_line is not None:
+                dres = self._finalize_decreases(f'"{proc.verb}"')
+                if dres is not None:
+                    self.results.append(dres)
+            self._verify_fail_clauses(proc, fail_states)
             all_exits = end_states + [st for st, _ in returns]
             if proc.post_line is not None:
                 clauses = getattr(proc, "post_clauses", ()) or ((proc.post_sym, proc.post_line),)
@@ -3542,17 +6947,30 @@ class Verifier:
                         self.results.append(res)
         finally:
             self.active_proc = None
+            self.fail_record = None
+            self.active_dec = None
+            self.caught_all_depth = 0
+            self.caught_kinds_stack = []
 
     def verify_workout(self, workout):
+        nf_line = getattr(workout, "never_fails_line", None)
+        fl_line = getattr(workout, "fail_line", None)
+        dec_line = getattr(workout, "decreases_line", None)
         has_obligation = (workout.pre_line is not None or workout.post_line is not None
+                          or nf_line is not None or fl_line is not None or dec_line is not None
                           or self._contains_obligation(workout.sym_body))
         if not has_obligation:
             return
         self.active_proc = workout
         self.in_top_level = False
+        self.fail_record = [] if nf_line is not None else None
+        self.active_dec = None
+        self.caught_all_depth = 0
+        self.caught_kinds_stack = []
         try:
             pre_clauses = getattr(workout, "pre_clauses", ())
-            base_states = self._init_role_states(workout.params, workout.pre_sym, workout.pre_line, pre_clauses=pre_clauses)
+            ref_named = self._referenced_named_slots(workout)
+            base_states = self._init_role_states(workout.params, workout.pre_sym, workout.pre_line, pre_clauses=pre_clauses, ref_named=ref_named)
             if workout.pre_line is not None:
                 sat_base = [st for st in base_states if st.check_sat()[0]]
                 if not sat_base:
@@ -3564,10 +6982,38 @@ class Verifier:
                     ))
                     return
                 base_states = sat_base
+            for st in base_states:
+                st.old_env = dict(st.env)
+                st.old_fields = dict(st.fields)
+                st.written_env = set()
+                st.written_fields = set()
+            self.active_dec = self._setup_decreases(workout, base_states)
             returns = []
+            fail_states = [] if fl_line is not None else None
             try:
-                self._exec_steps(workout.sym_body, base_states, return_bucket=returns)
+                self._exec_steps(workout.sym_body, base_states, return_bucket=returns, fail_bucket=fail_states)
             except _CantTell as cant:
+                if nf_line is not None:
+                    if self.fail_record and any(e[0] in ("fails", "fails_res") for e in self.fail_record):
+                        self.results.append(self._finalize_never_fails(f'"the {workout.name}"', nf_line))
+                    else:
+                        self.results.append(ProofResult(
+                            "unknown", nf_line,
+                            f'I can\'t tell whether "the {workout.name}" never fails: {cant.reason}.',
+                            teach="promise_unknown",
+                        ))
+                if dec_line is not None:
+                    self.results.append(ProofResult(
+                        "unknown", dec_line,
+                        f'I can\'t tell whether "the {workout.name}" always terminates: {cant.reason}.',
+                        teach="promise_unknown",
+                    ))
+                if fl_line is not None:
+                    self.results.append(ProofResult(
+                        "unknown", fl_line,
+                        f'I can\'t tell whether "the {workout.name}" keeps its failure promise: {cant.reason}.',
+                        teach="promise_unknown",
+                    ))
                 err_line = workout.post_line or cant.line or workout.line
                 if workout.post_line is not None or self._contains_obligation(workout.sym_body):
                     self.results.append(ProofResult(
@@ -3577,6 +7023,13 @@ class Verifier:
                         teach="promise_unknown",
                     ))
                 return
+            if nf_line is not None:
+                self.results.append(self._finalize_never_fails(f'"the {workout.name}"', nf_line))
+            if dec_line is not None:
+                dres = self._finalize_decreases(f'"the {workout.name}"')
+                if dres is not None:
+                    self.results.append(dres)
+            self._verify_fail_clauses(workout, fail_states)
             if workout.post_line is not None:
                 clauses = getattr(workout, "post_clauses", ()) or ((workout.post_sym, workout.post_line),)
                 for c_sym, c_line in clauses:
@@ -3594,8 +7047,114 @@ class Verifier:
                     self.results.append(failed_res if failed_res is not None else ProofResult("holds", c_line, "holds"))
         finally:
             self.active_proc = None
+            self.fail_record = None
+            self.active_dec = None
+            self.caught_all_depth = 0
+            self.caught_kinds_stack = []
 
-    def _preload_world(self, st):
+    def verify_contract_member(self, provider_name, contract_name, member, impl, role_map, impl_line):
+        c_pre_clauses = tuple((rename_sym_roles(cs, role_map), cl) for cs, cl in member.pre_clauses)
+        c_pre_sym = rename_sym_roles(member.pre_sym, role_map) if member.pre_sym is not None else None
+        c_post_clauses = tuple((rename_sym_roles(cs, role_map), cl) for cs, cl in member.post_clauses)
+        c_fail_clauses = tuple((rename_sym_roles(cs, role_map), cl) for cs, cl in member.fail_clauses)
+        need_nf = member.never_fails_line is not None
+        if not (c_post_clauses or c_fail_clauses or need_nf or impl.pre_line is not None):
+            return []
+        out_res = []
+        self.active_proc = impl
+        self.in_top_level = False
+        self.fail_record = [] if need_nf else None
+        self.active_dec = None
+        self.caught_all_depth = 0
+        self.caught_kinds_stack = []
+        try:
+            ref_named = self._referenced_named_slots(impl)
+            base_states = self._init_role_states(impl.params, c_pre_sym, member.pre_line, pre_clauses=c_pre_clauses, ref_named=ref_named)
+            base_states = [st for st in base_states if st.check_sat()[0]]
+            if not base_states:
+                return []
+            if impl.pre_line is not None:
+                iclauses = getattr(impl, "pre_clauses", ()) or ((impl.pre_sym, impl.pre_line),)
+                for cs, _ in iclauses:
+                    res = self._check_cond_holds(
+                        cs, base_states, impl.pre_line,
+                        lambda st, m, ce, ans, ec, ev, c=cs: self._describe_failure(
+                            st, m, c, f'{provider_name} does not fulfill {contract_name}: "{member.name}" demands a stricter precondition than the contract.'
+                        ),
+                        teach="promise_broken",
+                    )
+                    if res.status != "holds":
+                        out_res.append(res)
+            if not (c_post_clauses or c_fail_clauses or need_nf):
+                return out_res
+            for st in base_states:
+                st.old_env = dict(st.env)
+                st.old_fields = dict(st.fields)
+                st.written_env = set()
+                st.written_fields = set()
+            returns = []
+            fail_states = [] if c_fail_clauses else None
+            try:
+                end_states = self._exec_steps(impl.sym_body, base_states, return_bucket=returns, fail_bucket=fail_states)
+            except _CantTell as cant:
+                out_res.append(ProofResult(
+                    "unknown", impl_line,
+                    f'{provider_name} could not be proved to fulfill {contract_name} on "{member.name}": {cant.reason}.',
+                    teach="promise_unknown",
+                ))
+                return out_res
+            if need_nf:
+                nf_res = self._finalize_never_fails(f'"{member.name}" in {provider_name}', impl_line)
+                if nf_res.status != "holds":
+                    nf_res.message = f'{provider_name} does not fulfill {contract_name}: {nf_res.message}'
+                    out_res.append(nf_res)
+            if c_fail_clauses and fail_states:
+                for cs, _ in c_fail_clauses:
+                    res = self._check_cond_holds(
+                        cs, fail_states, impl_line,
+                        lambda st, m, ce, ans, ec, ev, c=cs: self._describe_failure(
+                            st, m, c, f'{provider_name} does not fulfill {contract_name} on failure of "{member.name}".', by_end=True
+                        ),
+                        teach="promise_broken",
+                    )
+                    if res.status != "holds":
+                        out_res.append(res)
+            if c_post_clauses:
+                is_ret = getattr(impl, "return_type", None) is not None or hasattr(impl, "type")
+                all_exits = end_states + [st for st, _ in returns]
+                for cs, _ in c_post_clauses:
+                    if is_ret:
+                        for st, ans in returns:
+                            res = self._check_cond_holds(
+                                cs, [st], impl_line,
+                                lambda s, m, ce, a, ec, ev, c=cs: self._describe_failure(
+                                    s, m, c, f'{provider_name} does not fulfill {contract_name} on "{member.name}".', answer_val=a, by_end=True
+                                ),
+                                answer_fn=lambda _s, a=ans: a,
+                                teach="promise_broken",
+                            )
+                            if res.status != "holds":
+                                out_res.append(res)
+                                break
+                    else:
+                        res = self._check_cond_holds(
+                            cs, all_exits, impl_line,
+                            lambda st, m, ce, ans, ec, ev, c=cs: self._describe_failure(
+                                st, m, c, f'{provider_name} does not fulfill {contract_name} on "{member.name}".', by_end=True
+                            ),
+                            teach="promise_broken",
+                        )
+                        if res.status != "holds":
+                            out_res.append(res)
+            return out_res
+        finally:
+            self.active_proc = None
+            self.fail_record = None
+            self.active_dec = None
+            self.caught_all_depth = 0
+            self.caught_kinds_stack = []
+
+    def _preload_world(self, st, only_named=None):
         for slot, expr_sym in getattr(self.compiler, "fixed_syms", {}).items():
             try:
                 st.env[slot] = self._eval_one_val(expr_sym, st)
@@ -3603,14 +7162,16 @@ class Verifier:
                 pass
         for _, entry in self.compiler.names.every():
             slot = entry.slot
+            if only_named is not None and slot not in only_named:
+                continue
             st.thing_kinds[slot] = entry[1]
             st.thing_labels[slot] = entry[0]
             st.exact_things.add(slot)
             st.fields[(slot, "name")] = ("lit", entry[0])
 
-    def _init_role_states(self, params, pre_sym, pre_line, pre_clauses=()):
+    def _init_role_states(self, params, pre_sym, pre_line, pre_clauses=(), ref_named=None):
         st = PathState()
-        self._preload_world(st)
+        self._preload_world(st, only_named=ref_named)
         st.role_names = [p.name for p in params]
         thing_params = []
         for param in params:
@@ -3656,7 +7217,7 @@ class Verifier:
                 except _CantTell:
                     filtered.append(cur)
             states = filtered
-        return states
+        return self._dedup_states(states)
 
     def _verify_reactions_and_keeps(self):
         for shared_kind, sym_body, line in getattr(self.compiler, "reactions_sym", ()):
@@ -3725,7 +7286,292 @@ class Verifier:
                 except _CantTell:
                     self._mark_rules_unknown_for_prop(kind_name, fname)
 
+    def _check_lifecycle_transition(self, pre_st, tid, prop, old_val, new_val, spec, line, fail_bucket=None):
+        lkey = (id(line), getattr(line, "number", 0))
+        if lkey in self._lifecycle_failed_lines:
+            return
+        cs = self.compiler.choice_sets.get(spec.choice_set)
+        if cs is None:
+            return
+        label_word = self.compiler.kinds[spec.kind_shorthand].word if spec.kind_shorthand else cs.word
+        disp_map = dict(zip(cs.choices, cs.displays))
+        old_tag = old_val[2] if isinstance(old_val, tuple) and old_val[0] == "tagged" else old_val
+        new_tag = new_val[2] if isinstance(new_val, tuple) and new_val[0] == "tagged" else new_val
+        if old_tag is None:
+            try:
+                old_tag = self._make_unknown_for_type(
+                    pre_st, spec.choice_set, f"{self._thing_label(pre_st, tid)}'s {prop}", source="field"
+                )
+                if isinstance(old_tag, tuple) and old_tag[0] == "tagged":
+                    old_tag = old_tag[2]
+            except _CantTell:
+                old_tag = ("unknown", "previous state is unknown")
+        if (isinstance(old_tag, tuple) and old_tag[0] == "unknown") or (isinstance(new_tag, tuple) and new_tag[0] == "unknown"):
+            self._lifecycle_failed_lines.add(lkey)
+            self.results.append(ProofResult(
+                "fails", line,
+                f"Cannot verify that this move on {label_word} obeys its allowed lifecycle transitions.",
+                hint=f'Check the current state of {label_word} before moving it.',
+                teach="promise_broken",
+                is_top_level=self.in_top_level,
+            ))
+            return
+        for dst_low in cs.choices:
+            dst_disp = disp_map[dst_low]
+            c_st = pre_st.copy()
+            c_st.add_eq(new_tag, ("lit", dst_disp))
+            sat_dst, _ = c_st.check_sat()
+            if not sat_dst:
+                continue
+            allowed = spec.edges.get(dst_low, frozenset())
+            for src_low in allowed:
+                if src_low in disp_map:
+                    c_st.add_neq(old_tag, ("lit", disp_map[src_low]))
+            sat_bad, model = c_st.check_sat()
+            if sat_bad:
+                bad_old = None
+                if isinstance(old_tag, tuple) and old_tag[0] == "lit":
+                    bad_old = str(old_tag[1])
+                elif isinstance(old_tag, tuple) and old_tag[0] == "sym" and model is not None:
+                    bad_old = str(model.get(old_tag[1], ""))
+                if not bad_old:
+                    bad_old = next((disp_map[c] for c in cs.choices if c not in allowed), "another state")
+                art_lead = ("An " if label_word and label_word[0].lower() in "aeiou" else "A ") + label_word
+                if allowed:
+                    allowed_text = _join_english([disp_map[a] for a in sorted(allowed) if a in disp_map])
+                    msg = f"{art_lead} may move to {dst_disp} only from {allowed_text}, not from {bad_old}."
+                else:
+                    msg = f"{art_lead} may not move from {bad_old} to {dst_disp}."
+                self._lifecycle_failed_lines.add(lkey)
+                self.results.append(ProofResult(
+                    "fails", line, msg,
+                    hint=f'Check the current state before moving {label_word} to {dst_disp}.',
+                    teach="promise_broken",
+                    is_top_level=self.in_top_level,
+                ))
+                if fail_bucket is not None:
+                    fail_bucket.append(c_st)
+                return
+
+    def _check_lifecycle_initial(self, st, val, spec, is_optional, line, fail_bucket=None):
+        lkey = ("init", id(line), getattr(line, "number", 0))
+        if lkey in self._lifecycle_failed_lines:
+            return
+        cs = self.compiler.choice_sets.get(spec.choice_set)
+        if cs is None or spec.initial is None:
+            return
+        disp_map = dict(zip(cs.choices, cs.displays))
+        init_disp = disp_map.get(spec.initial, spec.initial)
+        label_word = self.compiler.kinds[spec.kind_shorthand].word if spec.kind_shorthand else cs.word
+        art_lead = ("An " if label_word and label_word[0].lower() in "aeiou" else "A ") + label_word
+        tag = val[2] if isinstance(val, tuple) and val[0] == "tagged" else val
+        if tag is None:
+            return
+        if is_optional and isinstance(tag, tuple) and tag[0] == "lit" and tag[1] is None:
+            return
+        if isinstance(tag, tuple) and tag[0] == "unknown":
+            self._lifecycle_failed_lines.add(lkey)
+            self.results.append(ProofResult(
+                "fails", line,
+                f"Cannot verify that this initial state for {label_word} is {init_disp}.",
+                teach="promise_broken",
+                is_top_level=self.in_top_level,
+            ))
+            return
+        c_st = st.copy()
+        c_st.add_neq(tag, ("lit", init_disp))
+        if is_optional:
+            c_st.add_neq(tag, ("lit", None))
+        sat, model = c_st.check_sat()
+        if sat:
+            bad_v = None
+            if isinstance(tag, tuple) and tag[0] == "lit":
+                bad_v = str(tag[1])
+            elif isinstance(tag, tuple) and tag[0] == "sym" and model is not None:
+                bad_v = str(model.get(tag[1], ""))
+            if not bad_v:
+                bad_v = next((disp_map[c] for c in cs.choices if c != spec.initial), "another state")
+            self._lifecycle_failed_lines.add(lkey)
+            self.results.append(ProofResult(
+                "fails", line,
+                f"{art_lead} must begin as {init_disp}, not {bad_v}.",
+                teach="promise_broken",
+                is_top_level=self.in_top_level,
+            ))
+            if fail_bucket is not None:
+                fail_bucket.append(c_st)
+
+    def _check_authority_denials(self, step, states):
+        rules = getattr(self.compiler, "authority_rules", {}).get(step.proc.verb, ())
+        if not rules:
+            return
+        lkey = (id(step.line), getattr(step.line, "number", 0))
+        if lkey in self._authority_failed_lines:
+            return
+        for r in rules:
+            if r.kind != "deny_all":
+                continue
+            if r.cond_sym is None:
+                self._authority_failed_lines.add(lkey)
+                self.results.append(ProofResult(
+                    "fails", step.line,
+                    f'"{step.proc.verb}" is forbidden by "{r.text}".',
+                    teach="unauthorized_action",
+                    is_top_level=self.in_top_level,
+                ))
+                return
+            for st in states:
+                bst = st.copy()
+                try:
+                    arg_vals = [self._eval_one_val(a, bst) for a in step.args]
+                except _CantTell:
+                    continue
+                for p, av in zip(step.proc.params, arg_vals):
+                    bst.env[p.name] = av
+                try:
+                    hits = self._split_cond(r.cond_sym, True, bst)
+                except _CantTell:
+                    hits = []
+                if hits:
+                    self._authority_failed_lines.add(lkey)
+                    self.results.append(ProofResult(
+                        "fails", step.line,
+                        f'"{step.proc.verb}" can run when forbidden by "{r.text}".',
+                        teach="unauthorized_action",
+                        is_top_level=self.in_top_level,
+                    ))
+                    return
+
+    def check_relational_depends_only(self, owner, forbidden_sources):
+        if getattr(owner, "sym_body", None) is None or not owner.sym_body:
+            return False
+        param_names = {p.name for p in owner.params}
+        for src in forbidden_sources:
+            head = src.split("'s ", 1)[0]
+            if head not in param_names:
+                return False
+
+        def expr_disallowed(ex):
+            if ex is None:
+                return False
+            if isinstance(ex, (SUnknown, SOpaque, SWorkout, SAsk, SJudge, SIndirectCall)):
+                return True
+            if hasattr(ex, "__dataclass_fields__"):
+                for fn in ex.__dataclass_fields__:
+                    if fn in ("line", "proc", "workout"):
+                        continue
+                    v = getattr(ex, fn)
+                    if isinstance(v, (tuple, list)):
+                        if any(expr_disallowed(x) for x in v):
+                            return True
+                    elif hasattr(v, "__dataclass_fields__"):
+                        if expr_disallowed(v):
+                            return True
+            return False
+
+        def has_disallowed(node):
+            if node is None:
+                return True
+            if isinstance(node, (SLoop, SOpaque, SUnknown, SAsk, SJudge, SIndirectCall, STry, SCall)):
+                return True
+            if isinstance(node, SSeq):
+                return any(has_disallowed(s) for s in node.steps)
+            if isinstance(node, SIf):
+                if any(expr_disallowed(c) for c, _ in node.branches):
+                    return True
+                return any(has_disallowed(s) for _, bs in node.branches for s in bs) or any(has_disallowed(s) for s in node.else_steps)
+            if isinstance(node, SAssign):
+                return expr_disallowed(node.expr) or expr_disallowed(node.target)
+            if isinstance(node, SReturn):
+                return expr_disallowed(node.expr)
+            return expr_disallowed(node)
+        if any(has_disallowed(st) for st in owner.sym_body):
+            return False
+        st = PathState()
+        self._preload_world(st)
+        role_a = {}
+        role_b = {}
+        for p in owner.params:
+            base_t = p.type[:-1] if p.type.endswith("?") else p.type
+            try:
+                va = self._make_unknown_for_type(st, p.type, f"{p.name} (first)", source="role")
+            except _CantTell:
+                return False
+            role_a[p.name] = va
+            if p.name in forbidden_sources:
+                try:
+                    vb = self._make_unknown_for_type(st, p.type, f"{p.name} (second)", source="role")
+                except _CantTell:
+                    return False
+                role_b[p.name] = vb
+            elif base_t in self.compiler.kinds:
+                K = self.compiler.kinds[base_t]
+                tid_a = va[1]
+                tid_b = f"thing#{st.next_thing}"
+                st.next_thing += 1
+                st.thing_kinds[tid_b] = base_t
+                st.thing_labels[tid_b] = f"{p.name} (second)"
+                role_b[p.name] = ("thing", tid_b)
+                for fname, ftype in K.fields.items():
+                    key_str = f"{p.name}'s {fname}"
+                    try:
+                        fa = self._make_unknown_for_type(st, ftype, f"{p.name}'s {fname} (first)", source="field")
+                    except _CantTell:
+                        return False
+                    st.fields[(tid_a, fname)] = fa
+                    if key_str in forbidden_sources:
+                        try:
+                            fb = self._make_unknown_for_type(st, ftype, f"{p.name}'s {fname} (second)", source="field")
+                        except _CantTell:
+                            return False
+                        st.fields[(tid_b, fname)] = fb
+                    else:
+                        st.fields[(tid_b, fname)] = fa
+            else:
+                role_b[p.name] = va
+        saved_check = self.check_rules
+        self.check_rules = False
+        try:
+            st1 = st.copy()
+            st1.env.update(role_a)
+            ret1, fail1 = [], []
+            self._exec_steps(owner.sym_body, [st1], return_bucket=ret1, fail_bucket=fail1)
+            if fail1 or not ret1:
+                return False
+            for r_st1, val1 in ret1:
+                st2 = r_st1.copy()
+                st2.env.update(role_b)
+                ret2, fail2 = [], []
+                self._exec_steps(owner.sym_body, [st2], return_bucket=ret2, fail_bucket=fail2)
+                if fail2 or not ret2:
+                    return False
+                for r_st2, val2 in ret2:
+                    diff = r_st2.copy()
+                    lt1, lt2 = self._to_lin(val1), self._to_lin(val2)
+                    if lt1 is not None and lt2 is not None:
+                        d_lt = diff.copy()
+                        d_lt.add_lin(lt1 - lt2, "<", Fraction(0))
+                        if d_lt.check_sat()[0]:
+                            return False
+                        d_gt = diff.copy()
+                        d_gt.add_lin(lt1 - lt2, ">", Fraction(0))
+                        if d_gt.check_sat()[0]:
+                            return False
+                    else:
+                        diff.add_neq(val1, val2)
+                        if diff.check_sat()[0]:
+                            return False
+            return True
+        except _CantTell:
+            return False
+        finally:
+            self.check_rules = saved_check
+
     def verify_program(self, top_steps):
+        with using_currencies(self.compiler.currencies):
+            return self._verify_program_inner(top_steps)
+
+    def _verify_program_inner(self, top_steps):
         self.in_top_level = True
         self.active_proc = None
         st = PathState()
@@ -3753,4 +7599,10 @@ class Verifier:
             if w.unit is not None and not w.line.library:
                 self.verify_workout(w)
         self._verify_reactions_and_keeps()
+        for pname, cname, member, impl, role_map, impl_line in getattr(self.compiler, "contract_verifications", ()):
+            if getattr(impl, "sym_body", None):
+                self.verify_procedure(impl) if hasattr(impl, "verb") else self.verify_workout(impl)
+            cres = self.verify_contract_member(pname, cname, member, impl, role_map, impl_line)
+            for r in cres:
+                self.results.append(r)
         return self.results

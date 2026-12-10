@@ -1,0 +1,32 @@
+# Changelog
+
+All notable changes to EnglishScript are documented in this file.
+
+## 1.6.0 — `E15`: Explicit Assumptions & Guarantee Certificates
+- Added formal assumptions (`An assumption called <name> is that <condition>.`), prose assumptions (`An assumption called <name> is "<prose>".`), and scoped `Provided <name>:` / `Provided these assumptions hold:` blocks.
+- Added static contradiction detection across formal assumptions, runtime assumption re-checking on mutation, `GuaranteeCertificate` generation (`englishscript/describe.py`), and CLI `--certificate`, `--format`, `--strict-guarantees`, and `--allow-assumptions`.
+
+## 1.5.0 — `W5`: Three-Tier Web Compilation Targets
+- Added `englishscript/web_targets.py` with Target 1 zero-JavaScript static site compilation (`build_static_site` / `--build-static`) and Target 2 standalone HTML/CSS/JS compilation (`build_web_app` / `--build-web` / `--ai-proxy`).
+- Enforced compile-time + System 3 proof gating across all web targets and prevented browser apps from embedding model keys.
+
+## 1.4.0 — `E9`: Authority-Oriented Programming & Budgeted AI Delegation
+- Added top-level authority rules (`Only <kind> may <verb>.`, `<actor> may <verb> [when <cond>].`, `Nobody may <verb>.`, `No model may <verb>.`), `This verb needs an actor.`, `This verb spends <expr>.`, `Acting as <actor>:`, `Authorize <grantee> on behalf of <grantor> to <verb> [up to <money>] [until <date>].`, and `Revoke <grantee>'s authorization from <grantor> to <verb>.`.
+- Enforced compile-time actor-scope requirements, monotonic attenuation on nested `Acting as` blocks, sticky model taint, real-time grant expiry outside `--test`, and static `Nobody may` refusal in System 3.
+- Added `tomorrow` and `yesterday` built-in calendar date values.
+
+## 1.3.0 — `P2`: Tail-Resumptive Scoped Effect Handlers
+- Added `This verb/value needs <a/an contract>.`, `Using <provider> as the <contract>:`, `Using the fixed date "<YYYY-MM-DD>" as the clock:`, `Using the replay "<path>" as the judge/model:`, `In the <contract>, <verb ...>`, and ambient contract verb resolution.
+- Added compile-time missing-ability diagnostics, handler-stack snapshotting across `Whenever` reactions and `Strands`, and handler-scoped model/judge caching.
+
+## 1.2.0 — `P6`: First-Class Entity Lifecycles
+- Added choice-set and kind-shorthand lifecycle declarations (`A <kind/choice> begins as <state>.` and `A <kind/choice> may move from <states> to <state>.`), automatic initial-state defaults, unreachable-state refusal, and `Whenever a <kind>'s <prop> becomes <state>:`.
+- Added mandatory System 3 transition verification across static and dynamic assignments plus runtime transition guards and refusal of `Now <thing> is not <state>.` on lifecycle states.
+
+## 1.1.0 — `P11`: SPARK Information-Flow & Non-Interference
+- Added path-condition (`pc`) taint tracking across `If`, `While`, `Repeat`, `For each`, `Depending on`, `Choose the answer by`, early exits (`Stop`, `Stop repeating`, `Skip`), and `Try:`/`If that fails:` covert channels.
+- Added `The answer depends only on ...` / `<target> depends only on ...` dependency contracts with pure loop-free 2-run relational self-composition in `prover.py` and pure-stdlib `englishscript/solver.py`.
+- Added audited local declassification (`Release <name> as public because "<reason>".`) with a Declassification Ledger in `--prove`.
+
+## 1.0.0 — Initial Stable Release
+- Full System 0/1/2/3 EnglishScript compiler, symbolic prover, linter, web/page libraries, Pyodide app builder, and 1.0.0 feature test suite.

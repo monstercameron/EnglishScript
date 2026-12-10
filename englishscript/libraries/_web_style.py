@@ -155,7 +155,7 @@ def validate_dynamic_color(value, palette_tokens=None):
     if palette_tokens and low in palette_tokens:
         return f"var({token_var(low)})"
     raise EnglishError(
-        f'"{text}" is not a valid color or palette token.',
+        f'"{text}" is not a known color or palette shade.',
         stage="run",
         recoverable=True,
         hint='Use a palette color name, "white", "black", "transparent", or a quoted hex color like "#2563eb".',
@@ -167,7 +167,7 @@ def build_font_stack(families, generic=None):
     for fam in families:
         safe = validate_font_family(fam)
         if not safe:
-            raise ValueError(f"Invalid font family: {fam}")
+            raise ValueError(f"Unsupported font family: {fam}")
         parts.append(f'"{safe}"' if " " in safe else safe)
     if generic:
         parts.append(GENERIC_FONTS[generic])

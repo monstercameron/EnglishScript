@@ -1,0 +1,44 @@
+EnglishScript 0.1.
+This chapter shares only clean preview, clock label, protection ratio and token summary.
+
+To work out the clean preview (text) of a raw (text):
+  Let clean be the raw trimmed.
+  If the length of clean is at most 64:
+    The answer is clean.
+  Let head be letters 1 to 61 of clean.
+  The answer is "{head}...".
+
+To work out the clock label (text) of a minutes (number):
+  Let clamped be (the minutes clamped between 0 and 1439) rounded down.
+  Let hours be (clamped / 60) rounded down.
+  Let mins be clamped - hours * 60.
+  Let hpad be "0{hours}" if hours is less than 10, otherwise "{hours}".
+  Let mpad be "0{mins}" if mins is less than 10, otherwise "{mins}".
+  The answer is "{hpad}:{mpad}".
+
+To work out the protection ratio (text) of a shielded (number) from a total (number):
+  If the total is at most 0:
+    The answer is "0/1".
+  Let factor be the greatest common divisor of the shielded and the total.
+  If factor is at most 0:
+    The answer is "{the shielded}/{the total}".
+  Let ratio be (the shielded / factor) / (the total / factor).
+  The answer is "{the numerator of ratio}/{the denominator of ratio}".
+
+To work out the token summary (text) of a raw (text):
+  Let clean be the raw trimmed.
+  If the length of clean is 0:
+    The answer is "0 words (0 capitalized, 0 numeric)".
+  Let parts be clean split by " ".
+  Let words count be 0.
+  Let digits count be 0.
+  Let caps count be 0.
+  For each piece at idx in parts:
+    If the length of piece is more than 0:
+      Add 1 to words count.
+      Let first char be letters 1 to 1 of piece.
+      If first char is a digit:
+        Add 1 to digits count.
+      Otherwise if first char is a capital letter:
+        Add 1 to caps count.
+  The answer is "{words count} words ({caps count} capitalized, {digits count} numeric)".

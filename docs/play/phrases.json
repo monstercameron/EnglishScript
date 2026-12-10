@@ -110,6 +110,36 @@
   "note": "Also: split by, trimmed, the position of ... in ..., the character for, numerator, denominator, and greatest common divisor."
  },
  {
+  "want": "Constrain a value type (1.0)",
+  "sentences": "A discount is a percent between 0% and 100%.\nA quantity is a whole number that is never negative.\nLet deal cut (discount) be 15%.\nSay \"{deal cut} off.\"",
+  "note": "Checked at compile time, runtime, JSON, and Ask the model, and assumed automatically by System 3."
+ },
+ {
+  "want": "Define a generic record or choice (1.0)",
+  "sentences": "A box of any item type is a record with a content of that type.\nLet parcel box (box of text) be a box of text whose content is \"books\".\nSay parcel box's content.",
+  "note": "Also works for generic tagged unions: A result of any value type is one of: success with a value of that type. failure with a reason (text)."
+ },
+ {
+  "want": "Require a behavioral contract (1.0)",
+  "sentences": "A pricing rule must know how to:\n  work out the fee (USD) for a base (USD).\nFlat Fee is a pricing rule:\n  To work out the fee (USD) for a base (USD):\n    The answer is $2.\nSay Flat Fee's fee for $20.",
+  "note": "Add must promise that: to verify effects, frames, and System 3 postconditions on every conforming provider."
+ },
+ {
+  "want": "Protect private data and group atomic changes (1.0)",
+  "sentences": "A vault has a permanent label (text), a balance (USD) and a private key (text).\nThere is a vault called Main Vault whose label is \"V-1\" and whose balance is $50 and whose key is \"SECRET\".\nTogether as one change:\n  Subtract $10 from Main Vault's balance.\nSay \"{Main Vault's label}: {Main Vault's balance}.\"",
+  "note": "Private/confidential fields cannot leak to models, web, files, or JSON; atomic blocks roll back cleanly on failure."
+ },
+ {
+  "want": "Convert currencies and check every item (1.0)",
+  "sentences": "Let euro tag be €20.\nLet dollar tag be euro tag converted to USD at 1.1.\nLet fees be a list of $5 and $12.\nIf every fee in fees is at least $1:\n  Say \"{euro tag} = {dollar tag}.\"",
+  "note": "Strict currency isolation (USD, EUR, GBP, JPY, custom); add Use the random library. at the top for seeded replayable randomness."
+ },
+ {
+  "want": "Retry a flaky step (1.0)",
+  "sentences": "Try up to 3 times:\n  Say \"Attempt succeeded.\"\nIf that fails:\n  Say \"All attempts failed.\"",
+  "note": "Add waiting 1 second between attempts: for paced retries with full state rollback between attempts."
+ },
+ {
   "want": "Test your program",
   "sentences": "For example, Rex's age is 4.",
   "note": "If it is not true when the program gets here, the program stops and says so."

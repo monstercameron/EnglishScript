@@ -4,7 +4,7 @@ Every numbered example below runs live in your browser with the real compiler �
 
 - **[Open Live Async, Fetch & Components App](async_demo.html)** — live debounced search with automatic cancellation, browser `fetch` via Pyodide, background clock ticks, dates, tagged unions, and keyed components in one standalone HTML file.
 - **[Open EnglishScript Studio](studio.html)** — complete expense tracker with palettes, looks, modal dialogs, hash routing, and System 3 proofs.
-- **[Open the Playground](playground.html)** — load `Maps, sets, tagged unions & JSON`, `Release calendar (dates & ordering)`, `Reusable components & keyed lists`, or `Async, fetch & components in Pyodide` from the menu and click **Run** or **Mount page**.
+- **[Open the Playground](playground.html)** — load `EnglishScript 1.0 showcase`, `Maps, sets, tagged unions & JSON`, `Release calendar (dates & ordering)`, `Reusable components & keyed lists`, or `Async, fetch & components in Pyodide` from the menu and click **Run**, **Prove**, or **Mount page**.
 
 ## 1. Typed Maps and Sets
 
@@ -275,4 +275,81 @@ Eval: 50, gcd(24, 36) = 12.
 ```
 
 Try the full 120-line recursive-descent **[Mini Expression Compiler](playground.html#mini_compiler)** or the **[Four Systems 0.1.0 Guardrail](playground.html#four_systems)** directly in the playground, or read **[Section 17 of the grammar](reference.html#s17)**.
+
+## 8. EnglishScript 1.0.0 — Refinements, Generics, Contracts, Privacy, Multi-Currency & Seeded Randomness
+
+EnglishScript **1.0.0** consolidates the natural-English grammar and closes the loop across all four systems with zero new reserved words:
+
+- **Natural English grammar:** multi-line indented sentences, multi-word kinds (`bank account`, `purchase order`), targeted phrase-boundary disambiguation, plural possessives (`Orders' cursor`), and unified exhaustive pattern matching with inline conditional narrowing.
+- **Refinement types, immutability & privacy:** constrained value types (`A discount is a percent between 0% and 100%.`), `permanent` entity properties, explicit `is the same ... as` vs. `has the same values as`, `private` / `confidential` static dataflow protection, `Together as one change:` atomic blocks, and `provably never` / `provably always` mandatory compile-time invariants.
+- **Generics, behavioral contracts & transforms:** parameterized records and tagged unions (`result of any value type`, `page of any item type`), behavioral contracts (`must know how to:` / `must promise that:`), declarative `where` filtering, and effect-bounded first-class verbs (`transformed by`, `kept by`).
+- **Four-system boundaries & infrastructure:** explicit verb capability declarations (`This verb may ask a model.`, `This verb uses no network.`), `Ask the model ... where ...` validation, `On success` / `On failure` contracts, recursive termination (`Each recursive call uses a smaller ...`), world and collection quantification (`every`, `no`, `at least one`) + `No two ... may have the same ...` uniqueness, `Try up to <n> times` retries, isolated multi-currency money (`USD`, `EUR`, `GBP`, `JPY`, custom currencies + `converted to ... at ...`), and seeded replayable randomness (`Use the random library.`).
+
+```englishscript-run
+EnglishScript 1.0.
+Use the random library.
+
+A discount is a percent between 0% and 100%.
+A positive amount is USD that is always positive.
+A euro price is EUR that is never negative.
+
+A bank account has a permanent account code (text),
+  a balance (USD),
+  and a private routing key (text).
+A bank account's balance is provably never less than $0.
+
+A result of any value type is one of:
+  success with a value of that type.
+  failure with a reason (text).
+
+A payment provider must know how to:
+  charge an amount (positive amount) from an account (bank account), giving (result of text).
+
+A payment provider must promise that:
+  For charge:
+    This verb produces no external effects.
+    This verb changes only the account's balance.
+    On failure, the account's balance stayed the same.
+
+Local Ledger is a payment provider:
+  To charge an amount (positive amount) from an account (bank account), giving (result of text):
+    This verb produces no external effects.
+    This verb changes only the account's balance.
+    On failure, the account's balance stayed the same.
+    Together as one change:
+      If the account's balance is less than the amount:
+        The answer is failure whose reason is "Not enough balance.".
+      Subtract the amount from the account's balance.
+      The answer is success whose value is "PAID-{the account's account code}".
+
+Seed randomness with 42.
+Draw a whole number from 1 to 100 and let ticket be the result.
+
+There is a bank account called Ada Vault
+  whose account code is "ACC-01",
+  whose balance is $200,
+  and whose routing key is "SECRET-99".
+
+Let item price (euro price) be €100.
+Let cut (discount) be 10%.
+Let base usd be item price converted to USD at 1.1.
+Let final usd be base usd - (cut of base usd).
+
+Try up to 3 times:
+  If final usd is more than $0:
+    In Local Ledger, charge final usd from Ada Vault and let receipt be the result.
+    Depending on receipt:
+      For success:
+        Say "Confirmed: {receipt's value} for {final usd} (ticket #{ticket}, left {Ada Vault's balance})."
+      For failure:
+        Say "Declined: {receipt's reason}"
+If that fails:
+  Say "Retry failed: {the problem}"
+```
+
+```output
+Confirmed: PAID-ACC-01 for $99 (ticket #14, left $101).
+```
+
+Load **`EnglishScript 1.0 showcase`** in [the playground](playground.html#showcase_1_0) and press **Run** or **Prove** to explore the full 1.0.0 checkout program, or see live 1.0.0 verification demos in [Proofs](proofs.html).
 

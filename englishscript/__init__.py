@@ -3,8 +3,8 @@ from .compiler import KEYWORDS, Program, compile_file, compile_source, prove_sou
 from .lexer import CATEGORIES, RULES, EnglishError
 from .linter import Problem, lint, names
 
-__version__ = "0.1.0"
-SYNTAX_VERSION = "0.1.0"
+__version__ = "1.6.0"
+SYNTAX_VERSION = "1.6.0"
 
 # The heading word of each category of mistake, as a mark shows it: {"spelling": "Spelling", ...}
 CATEGORY_HEADINGS = {category: heading for category, (heading, _) in CATEGORIES.items()}
@@ -15,7 +15,7 @@ __all__ = ["compile_source", "compile_file", "prove_source", "build_app_html", "
            "__version__", "SYNTAX_VERSION"]
 
 
-def run_source(source, out=print, ask=None, folder=None, name=None, model=None, judge=None, judges=None):
+def run_source(source, out=print, ask=None, folder=None, name=None, model=None, judge=None, judges=None, seed=None):
     """Compile and run a program. Returns the finished World.
 
     `ask` answers the program's questions (see Program.run); by default the
@@ -23,7 +23,7 @@ def run_source(source, out=print, ask=None, folder=None, name=None, model=None, 
     model" and "Judge" (Program.run); by default nothing is listening.
     `folder` and `name` are as for compile_source.
     """
-    return compile_source(source, folder, name).run(out, ask, model=model, judge=judge, judges=judges)
+    return compile_source(source, folder, name).run(out, ask, model=model, judge=judge, judges=judges, seed=seed)
 
 
 def explain(source, folder=None, name=None):

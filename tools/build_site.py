@@ -77,6 +77,8 @@ EXAMPLES = [
      "A complete lexer, mutually recursive descent parser, recursive AST evaluator, and Python emitter written in EnglishScript 0.1.0."),
     ("four_systems", "Four systems together (0.1.0)",
      "Immutable value records, System 1 Judge, System 2 Ask the model, returning verbs, and System 3 compile-time proofs in one file."),
+    ("showcase_1_0", "EnglishScript 1.0 showcase",
+     "Refinement types, multi-word kinds, generics, behavioral contracts, privacy, atomic blocks, retries, multi-currency, seeded randomness, and System 3 proofs in EnglishScript 1.0.0."),
 ]
 
 
@@ -170,6 +172,24 @@ PHRASES = [
     ("Slice text and inspect characters",
      'Let greeting be letters 1 to 5 of "Hello, world".\nLet code be the character code of "A".\nIf "9" is a digit and " " is a space:\n  Say "{greeting} ({code})."',
      "Also: split by, trimmed, the position of ... in ..., the character for, numerator, denominator, and greatest common divisor."),
+    ("Constrain a value type (1.0)",
+     'A discount is a percent between 0% and 100%.\nA quantity is a whole number that is never negative.\nLet deal cut (discount) be 15%.\nSay "{deal cut} off."',
+     "Checked at compile time, runtime, JSON, and Ask the model, and assumed automatically by System 3."),
+    ("Define a generic record or choice (1.0)",
+     'A box of any item type is a record with a content of that type.\nLet parcel box (box of text) be a box of text whose content is "books".\nSay parcel box\'s content.',
+     "Also works for generic tagged unions: A result of any value type is one of: success with a value of that type. failure with a reason (text)."),
+    ("Require a behavioral contract (1.0)",
+     'A pricing rule must know how to:\n  work out the fee (USD) for a base (USD).\nFlat Fee is a pricing rule:\n  To work out the fee (USD) for a base (USD):\n    The answer is $2.\nSay Flat Fee\'s fee for $20.',
+     "Add must promise that: to verify effects, frames, and System 3 postconditions on every conforming provider."),
+    ("Protect private data and group atomic changes (1.0)",
+     'A vault has a permanent label (text), a balance (USD) and a private key (text).\nThere is a vault called Main Vault whose label is "V-1" and whose balance is $50 and whose key is "SECRET".\nTogether as one change:\n  Subtract $10 from Main Vault\'s balance.\nSay "{Main Vault\'s label}: {Main Vault\'s balance}."',
+     "Private/confidential fields cannot leak to models, web, files, or JSON; atomic blocks roll back cleanly on failure."),
+    ("Convert currencies and check every item (1.0)",
+     'Let euro tag be €20.\nLet dollar tag be euro tag converted to USD at 1.1.\nLet fees be a list of $5 and $12.\nIf every fee in fees is at least $1:\n  Say "{euro tag} = {dollar tag}."',
+     "Strict currency isolation (USD, EUR, GBP, JPY, custom); add Use the random library. at the top for seeded replayable randomness."),
+    ("Retry a flaky step (1.0)",
+     'Try up to 3 times:\n  Say "Attempt succeeded."\nIf that fails:\n  Say "All attempts failed."',
+     "Add waiting 1 second between attempts: for paced retries with full state rollback between attempts."),
     ("Test your program",
      "For example, Rex's age is 4.",
      "If it is not true when the program gets here, the program stops and says so."),
@@ -274,6 +294,7 @@ SITE_DOCS = (
     "docs/CONCERNS.md",
     "docs/RESEARCH.md",
     "docs/PROOFS.md",
+    "docs/V1_DESIGN.md",
 )
 
 SPA_REDIRECTS = (

@@ -1,6 +1,6 @@
-# EnglishScript 0.1.0 syntax
+# EnglishScript 1.0.0 syntax
 
-This document describes every sentence the EnglishScript 0.1.0 compiler accepts. Sections 1 to 11 and 15 to 17 describe the language as implemented in `englishscript/`. Sections 12 and 13 are proposed extensions that have been designed but not built; the parts of them that have since been built are described in sections 2 to 9, 16, and 17, and sections 12 and 13 say which they are. Section 14 lists what has not been defined yet.
+This document describes every sentence the EnglishScript 1.0.0 compiler accepts. Sections 1 to 11 and 15 to 18 describe the language as implemented in `englishscript/`. Sections 12 and 13 are proposed extensions that have been designed but not built; the parts of them that have since been built are described in sections 2 to 9, and 16 to 18, and sections 12 and 13 say which they are. Section 14 lists what has not been defined yet.
 
 The examples are checked by the test suite:
 
@@ -31,7 +31,7 @@ There is a knight called Robin whose purse is $20 and whose courage is 2.
 
 ## 1. Layout
 
-- **One sentence per line.** A sentence ends with a period.
+- **One sentence per line, or wrapped with indented continuations.** A sentence ends with a period. A long sentence that does not end with `.` or `:` may wrap onto further lines indented more deeply than its first line (section 18.1).
 - **A colon opens a block.** The sentences that belong to it are indented further, with spaces. Tabs are refused. Any depth of indent works, but sentences in the same block must line up.
 - **A closing quote may end a sentence**, so `Say "Hello."` needs no second period. That is the one exception to the period, and it stays: a sentence whose last word is a text ends at its closing quotation mark, and the examples in this document write no period after it.
 - **`#` starts a comment** that runs to the end of the line. Blank lines are ignored.
@@ -354,8 +354,8 @@ A word is letters, digits and underscores, starting with a letter. A **letter** 
 
 | What is named | Length |
 |---|---|
-| Kind, adjective | one word |
-| Verb, pattern, property, variable, thing | one or more words |
+| Adjective | one word |
+| Kind, verb, pattern, property, variable, thing | one or more words |
 
 Three rules apply to every name:
 
@@ -365,13 +365,13 @@ Three rules apply to every name:
 
 A name of several words is found by its words, up to twelve of them: a name of more than twelve words can be made, but never found again, so it is of no use.
 
-A name of several words is read **longest first, with no going back**: where the words of a sentence could start a longer name or a shorter one, the longer one is taken, and if the sentence then cannot go on, it is refused rather than read again with the shorter name. So with variables `the word` and `the word starts`, `If the word starts with "a":` reads `the word starts`, and is refused because `with` cannot follow it.
+A name of several words is read **longest first**, except at known built-in phrase boundaries such as `starts with`, `in order of`, `is in` and `joined with`: when a longer name consumes the start of such a phrase and cannot continue, EnglishScript tries the shorter name so the built-in phrase reads cleanly. If both readings would form a complete valid sentence, it is refused with both readings.
 
-```refused
+```englishscript
 Let the word be "apple"
 Let the word starts be 1.
 If the word starts with "a":
-  Say 1.
+  Say the word starts.   #> 1
 ```
 
 | Group | Reserved words |
@@ -3698,21 +3698,18 @@ Sections 12 and 13 settle most of what used to be listed here. These remain open
 
 **Programs**
 - Chapters and books (section 9.6) reach only the chapters beside a file, and the books beside it or beside the program: there is no shelf of books shared by programs.
-- Chance: a number or a thing picked at random.
-- Rules that span several things, rules about worked-out properties or adjectives, and rules that read a variable that can change. Today a rule may read only values written out, variables made with `always`, and its own thing's stored properties (section 4.5), because it is checked only when that thing's stored properties change; a rule that read anything else could be broken without anyone noticing. Checking such rules would mean finding, after every change, every rule whose answer that change could alter.
-- Fact-table keys beyond text, threshold and several-part keys (section 4.7), and a table with both a threshold and a second key. Value columns beyond number, money, percent, text and choice literals also remain open.
-- Asking a model (section 7.8) for a thing of a kind, for a list of things or of choices, or for several values in one reply; a limit on how long a model may take; and handing a model a group of things, or a thing's adjectives and worked-out properties, other than by filling them into the question.
+- General rules that span several things beyond uniqueness (section 18.4), rules about worked-out properties or adjectives, and rules that read a variable that can change. Today a rule may read only values written out, variables made with `always`, and its own thing's stored properties (section 4.5), because it is checked only when that thing's stored properties change; a rule that read anything else could be broken without anyone noticing.
+- Fact-table keys beyond text, threshold and several-part keys (section 4.7), and a table with both a threshold and a second key. Value columns beyond number, money, currencies, percent, text and choice literals also remain open.
+- Asking a model (section 7.8) for a thing of a kind, or for a list of things; a limit on how long a model may take; and handing a model a group of things, or a thing's adjectives and worked-out properties, other than by filling them into the question.
 
 **Values**
 - Times of day, time zones, and calendar arithmetic such as "a month from now" or "every Monday".
-- Measures built from other measures, such as speed, and conversion between measures, such as exchange rates.
+- Physical measures and compound measures built from other measures, such as speed (multi-currency money and exchange-rate conversion are built in section 18.6).
 - Bit operations on whole numbers: and, or, exclusive-or and shifts. They can be built today from halving and `is divisible by`, as `examples/sha256.english` does, but there are no words for them.
-- The code of a character, and the character for a code. `examples/sha256.english` looks each character up in a text holding the whole keyboard.
 - Choosing how many decimal places a value is said with, beyond rounding it first.
-- Properties that can never change after a thing is created.
 
 **Doing things at once** (from section 12.10)
-- Detached work, time limits, racing, and stopping another strand.
+- Stopping another named strand explicitly (detached work with `Meanwhile`, time limits with `Try within`, racing with `Whichever finishes first`, and cancelling earlier reaction runs with `, stopping any earlier run` are built).
 - Reactions to a plain condition, not only to a thing becoming an adjective.
 
 **Layout**
@@ -3959,8 +3956,8 @@ If parsed is not nothing:
 
 ### 17.1 Version header and command-line programs
 
-- **Optional version header:** A file may begin on line 1 with `EnglishScript 0.1.` (before `This chapter shares ...` and `Use ...`). During `0.x`, the compiler matches `major.minor` exactly and refuses leading zeros or mismatched versions.
-- **CLI version and arguments:** `python -m englishscript --version` prints `EnglishScript 0.1.0`. Arguments after `--` are passed to `the command line arguments` in the `system` library.
+- **Optional version header:** A file may begin on line 1 with `EnglishScript 1.0.` (or `EnglishScript 0.1.` for backward-compatible 0.1 chapters), before `This chapter shares ...` and `Use ...`. Leading zeros and unsupported version numbers are refused (see section 18.6).
+- **CLI version and arguments:** `python -m englishscript --version` prints `EnglishScript 1.0.0`. Arguments after `--` are passed to `the command line arguments` in the `system` library.
 - **Error output and exit status:** `Say <value> to the error stream.` writes to standard error. `End the program.` or `End the program with status <number>.` stops cleanly with a whole-number status from 0 to 255.
 
 ```refused
@@ -4094,4 +4091,298 @@ In EnglishScript 0.1.0, all four systems interoperate cleanly over value records
 - **System 1 (`Judge`) & System 2 (`Ask the model`):** `about <value>` accepts records, tagged unions, dates, maps, sets, and lists in addition to text and things; `Ask the model` accepts any pure value type as a reply using JSON schema validation.
 - **System 3 (`--prove`):** Symbolically tracks record construction (`a <record> whose ...`), immutable updates (`a copy of ... whose ...`), structural value equality (`is` / `is not`), and returning-verb `By the end, the answer ...` contracts — including rule checks and reactions on `and set <target> to the result.`.
 
+## 18. EnglishScript 1.0.0 — Grammar, boundaries, composition, and infrastructure
 
+EnglishScript 1.0.0 adds twenty-one features across natural English grammar, safety boundaries, System 3 verification, large-scale composition, and practical infrastructure, while keeping the reserved-word list frozen (zero new reserved words) and remaining backward-compatible with `EnglishScript 0.1.` chapters. See [docs/V1_DESIGN.md](V1_DESIGN.md) for the complete specification.
+
+### 18.1 Multi-line sentences, multi-word kinds, possessives, and unified matching
+
+- **Multi-line sentences:** A sentence that does not end with `.` or `:` may wrap onto following lines indented more deeply than its first line. A blank line ends continuation; quote-ended single-line sentences (`Say "Hello."`) still need no trailing period; tokens keep their physical line and column for diagnostics.
+- **Multi-word kinds:** Kinds, value records, choice sets, constrained types, generic templates, and behavioral contracts may have multi-word names (up to twelve non-reserved words). Automatic pluralization pluralizes only the final word (`bank account` → `bank accounts`), and irregular plurals use `(plural <multi-word plural>)`.
+- **Targeted phrase-boundary disambiguation:** When a longer variable or property name starts with a shorter name standing immediately before a built-in phrase boundary (such as `starts with`, `in order of`, `is in`, `joined with`, `where`, `converted to`, or `has the same values as`), the compiler tries the shorter reading if the longer one cannot continue, and refuses if both readings form complete valid sentences (section 3).
+- **Possessives and `whose` ergonomics:** Any non-reserved word ending in `s` may take a trailing apostrophe (`Orders' cursor`, `James' balance`) equivalent to `'s`. Plural and collection properties accept `some` and `whose <prop> are <expr>`, and record or variant `whose` lists accept commas, `and`, and Oxford commas (`, and whose`).
+- **Unified pattern matching and inline conditional narrowing:** `Depending on` and `Choose the answer by` share one case engine supporting choice sets, payload tagged unions, `yes or no`, numbers, currencies, percentages, dates, text, patterns, multiple subjects, `anything`, and `, when <cond>` guards with single-variant payload narrowing active inside the guard. Exhaustive discrete or continuous branches count as always leaving in returning verbs and `To work out`. Inline conditionals (`<then> if <cond>, otherwise <else>`) parse `<cond>` first so payload variants, `if any` values, and subkinds narrow automatically in `<then>` and `<else>`.
+
+```englishscript
+A bank account has an account holder (text)
+  and a balance (money).
+
+There is a bank account called James
+  whose account holder is "James Cole",
+  and whose balance is $120.
+
+A parcel state is one of:
+  waiting.
+  shipped with a tracking code (text) and a weight (number).
+
+To work out the shipping label (text) for a parcel (parcel state):
+  Choose the answer by the parcel:
+    For shipped, when the parcel's weight is at least 10, use "Heavy: {the parcel's tracking code}".
+    For shipped, use "Standard: {the parcel's tracking code}".
+    For waiting, use "Pending".
+
+Let box (parcel state) be shipped
+  whose tracking code is "TRK-7",
+  and whose weight is 12.
+
+Let summary be box's tracking code if box is shipped, otherwise "none".
+Say "{James' account holder}: {James' balance}".       #> James Cole: $120
+Say "{the shipping label for box} ({summary})".        #> Heavy: TRK-7 (TRK-7)
+```
+
+### 18.2 Constrained value types, permanent properties, and identity vs. value equality
+
+- **Constrained value types (refinement types):** Name a base value type (`whole number`, `number`, `money`, `<currency>`, `percent`, `text`, `date`, `time`, or an existing constrained type) together with a rule every value of that type must obey:
+  - Numeric: `between <lo> and <hi>`, `that is at least/at most/more than/greater than/less than <v>`, `that is divisible by <v>`, `that is always positive`, `that is never negative`, `that is never zero`, `that is never less than/more than <v>`, `that is one of ...`, or boolean combinations.
+  - Text: `matching a | an <pattern>`, `that is never empty`, `whose length is ...`, `that is one of ...`.
+  - Date: `between <d1> and <d2>`, `that comes before/after <d>`, `that is at least/at most <d>`.
+  - Literals violating a rule and trivially unsatisfiable definitions are refused at compile time. Runtime entries check the rule and raise recoverable `a broken rule` on failure. Safe conversion uses `<value> as a | an <type>` (returning `<type>, if any`) and `<value> can be read as a | an <type>`. Collections are invariant in their element type so a `list of ages` cannot be mutated as a `list of numbers`. System 3 assumes every live value of a constrained type satisfies its rule.
+- **Permanent properties (`permanent`):** Marking an entity property `permanent` in `has` or `also has` forbids changing it after creation (refused on `Set`, `Add`, `Remove ... from`, `Keep`, and `Copy` destinations). A `permanent` `if any` property pointing at another thing refuses `Remove` on that target so it is never silently cleared. Value record fields are already immutable, so writing `permanent` on a record field is refused.
+- **Identity vs. value equality:** `<a_thing> is [not] the same <kind|thing> as <b_thing>` checks whether two things are the exact same object in the world. `<a> has [not / does not have] the same values as <b>` compares structural values (for things, comparing every stored property and stored adjective while ignoring `name` and `serial`).
+
+```englishscript
+An entry age is a whole number between 0 and 150.
+A discount rate is a percent between 0% and 100%.
+
+A club badge has a permanent code (text) and a holder age (entry age).
+There is a club badge called Badge One whose code is "B-1" and whose holder age is 30.
+There is a club badge called Badge Two whose code is "B-1" and whose holder age is 30.
+
+Let parsed be 42 as an entry age.
+Let rejected be 200 as an entry age.
+Say "{parsed}, {rejected}".                            #> 42, nothing
+If Badge One is not the same club badge as Badge Two and Badge One has the same values as Badge Two:
+  Say "Distinct badges, matching values.".             #> Distinct badges, matching values.
+```
+
+Refused because `200` violates `entry age`:
+
+```refused
+An entry age is a whole number between 0 and 150.
+Let bad age (entry age) be 200.
+```
+
+Refused because a `permanent` property cannot be changed after creation:
+
+```refused
+A club badge has a permanent code (text).
+There is a club badge called Badge One whose code is "B-1".
+Set Badge One's code to "B-2".
+```
+
+### 18.3 Mandatory proofs, capabilities, model constraints, privacy, and atomic blocks
+
+- **Mandatory compile-time invariants (`provably never` / `provably always`):** Writing `A <kind>'s <property> is provably never <comparison>.` or `provably always <comparison>.` (in the file that defines `<kind>`, before any thing of `<kind>` is created or mutated) requires System 3 to prove that every creation and mutation keeps the rule. Either a counterexample or `"I can't tell"` fails compilation. Runtime checks remain active as defense-in-depth.
+- **Capability and effect declarations:** At the head of a verb block, declare an allow-list (`This verb may ask a judge.`, `This verb may ask a model.`, `This verb may contact the web.`, `This verb may write files.`, `This verb may talk to the user.`) and/or explicit denials (`This verb uses no network.`, `This verb asks no judge.`, `This verb asks no model.`, `This verb asks no judge or model.`, `This verb writes no files.`, `This verb produces no external effects.`). When any `This verb may ...` line is present, only the listed categories are permitted. Violations are caught statically across the full call graph and triggered `Whenever` reactions.
+- **Constrained model generation (`where`):** `Ask the model <question> [about <state>] and let [the] <name> (<type>) be the reply where <condition>.` checks `<condition>` deterministically in System 0 (retrying up to 2 more times with a plain-English complaint on mismatch, or raising `a bad reply`), refuses protected data inside `<condition>`, and assumes `<condition>` in System 3 immediately afterwards.
+- **Data disclosure boundaries (`private` / `confidential`):** Marking a stored property, record field, or tagged-union payload `private` or `confidential` (exact synonyms) tracks protected values statically through expressions, local variables, loops, verbs, and worked-out values. Non-private properties on the same thing remain readable (`customer's full title`), while protected values are statically refused at external disclosure sinks (`Judge`, `Ask the model`, `Ask the web`, `Send`, file writes, `the json of`, `Fail because`, and non-private storage).
+- **Atomic blocks (`Together as one change:`):** Snapshots mutable world state (things, properties, adjectives, collections, uniqueness indices, component parts, variables, and PRNG state) on entry and atomically rolls back every change if any recoverable problem arises inside the block, whether or not an enclosing `Try:` catches it. External effects, waiting, and concurrency are statically refused inside `Together as one change:` (directly or transitively).
+
+```englishscript
+A vault has a permanent label (text), a balance (money) and a private secret key (text).
+A vault's balance is provably never less than $0.
+
+To move an amount (money) from a source (vault) to a dest (vault):
+  This verb works only when the amount is more than $0.
+  This verb works only when the source is not the same vault as the dest.
+  This verb produces no external effects.
+  Together as one change:
+    If the source's balance is less than the amount:
+      Fail because "Not enough funds.".
+    Subtract the amount from the source's balance.
+    Add the amount to the dest's balance.
+
+There is a vault called North whose label is "N" and whose balance is $100 and whose secret key is "K-9".
+There is a vault called South whose label is "S" and whose balance is $25 and whose secret key is "K-4".
+Move $40 from North to South.
+Try:
+  Move $90 from North to South.
+If that fails:
+  Say "{North's label}={North's balance}, {South's label}={South's balance}".   #> N=$60, S=$65
+```
+
+Refused because `provably never` fails when a mutation can break the rule:
+
+```refused
+A vault has a balance (money).
+A vault's balance is provably never less than $0.
+To drain a vault:
+  Subtract $10 from the vault's balance.
+```
+
+Refused because `private` data cannot be serialized with `the json of` or sent to a model or web sink:
+
+```refused
+A member has a title (text) and a private password (text).
+There is a member called Ada whose title is "Ada" and whose password is "secret".
+Say the json of (Ada's password).
+```
+
+Refused because `This verb produces no external effects.` forbids talking to the user:
+
+```refused
+To stay quiet:
+  This verb produces no external effects.
+  Say "noisy".
+```
+
+### 18.4 Deep System 3 verification: outcomes, termination, quantification, uniqueness, and prover upgrades
+
+EnglishScript 1.0.0 expands System 3 (`--prove`) with six prover upgrades and four contract families:
+
+- **Conditional promises and tagged unions:** `if <cond>, <cond>` may be used inside `In every case`, `This verb works only when`, `By the end`, `On success`, `On failure`, and `Each time round`, with tagged-union payload narrowing inside the consequent (`By the end, if the answer is digest, the answer's wait minutes is between 5 and 180.`).
+- **Symbolic collections and strings:** System 3 tracks list, map, and set sizes, updates, membership, and `Remove`, as well as exact string lengths across `trimmed`, `letters <a> to <b> of`, and formatted text. Path deduplication and deferred implication clauses keep multi-branch proofs tractable.
+- **Whole numbers and loop termination:** `<number> is [not] a whole number` tests exact integrality at runtime and enables integer tightening in System 3. Inside a loop, `Each time round, <expression> gets smaller.` proves termination by verifying `<expression> >= 0` on every entry and `<expression>_after <= <expression>_before - 1` across every path continuing the loop.
+- **Totality contracts:** `This verb never fails.` and `This value never fails.` prove that no reachable path raises an uncaught recoverable problem (such as division by zero, a broken rule or refinement, out-of-bounds list removal, or an uncaught `Judge` / `Ask the model` / callee failure).
+- **Outcome-specific contracts and bilinear bounds:** `On success, <condition>.` (equivalent to `By the end, <condition>.`) and `On failure, <condition>.` verify normal and failure exits separately, compose modularly across callers, and model `Together as one change:` rollbacks. System 3 also proves sound sign, interval-corner, and percentage-scaling products (such as `base - (cut of base)`).
+- **Recursive termination:** At the head of a verb or `To work out`, `Each recursive call uses a smaller <expression>.` proves termination for numeric measures (`M >= 0` and `M_call <= M - 1`) or structural sub-parts of immutable recursive records and choice sets, and enables inductive `By the end` reasoning at recursive call sites.
+- **Quantification and world uniqueness:** Quantified conditions (`every`, `no`, `at least one`, `the <prop> of every/no/at least one ...`, `there is a/no ...`, `for every/no/at least one <word> in <list-or-set>, <cond>`) work everywhere a condition is allowed. Top-level uniqueness rules (`No two <plural> may have the same <property>.` and compile-time mandatory `Provably, no two <plural> may have the same <property>.`) enforce uniqueness across live instances and subkinds (ignoring `nothing` for `if any` properties).
+
+```englishscript
+A quantity is a whole number that is never negative.
+A discount is a percent between 0% and 100%.
+
+A ticket has a permanent code (text) and a seat (number).
+Provably, no two tickets may have the same code.
+
+To work out the discounted price (money) of a base (money) with a cut (discount):
+  This value works only when the base is at least $0.
+  This value never fails.
+  By the end, the answer is at least $0 and the answer is at most the base.
+  The answer is the base - (the cut of the base).
+
+To work out the step count (number) for a left (quantity):
+  This value never fails.
+  Each recursive call uses a smaller left.
+  By the end, the answer is at least 0.
+  If the left is 0:
+    The answer is 0.
+  The answer is 1 + (the step count for (the left - 1)).
+
+To countdown from a start (quantity), giving (number):
+  This verb never fails.
+  Let remaining be the start.
+  Let steps be 0.
+  While remaining is more than 0:
+    Each time round, remaining is a whole number and remaining is at least 0.
+    Each time round, remaining gets smaller.
+    Subtract 1 from remaining.
+    Add 1 to steps.
+  The answer is steps.
+
+There is a ticket called First Ticket whose code is "T-1" and whose seat is 1.
+There is a ticket called Second Ticket whose code is "T-2" and whose seat is 2.
+In every case, every ticket's seat is at least 1.
+Countdown from 4 and let ran be the result.
+Say "{the discounted price of $80 with 25%}, {the step count for 3}, {ran}".   #> $60, 3, 4
+```
+
+Refused because `This verb never fails.` catches a possible division by zero:
+
+```refused
+To split a total (number) by a divisor (number), giving (number):
+  This verb never fails.
+  The answer is the total / the divisor.
+```
+
+Refused because `Provably, no two ...` rejects duplicate codes at compile time:
+
+```refused
+A pass has a code (text).
+Provably, no two passes may have the same code.
+There is a pass called Pass A whose code is "X-1".
+There is a pass called Pass B whose code is "X-1".
+```
+
+### 18.5 Parameterized types, behavioral contracts, declarative filtering, and first-class verbs
+
+- **Parameterized generic records and choice sets:** Define templates with `A <name> of any <param> type is a record with:` or `is one of:` (and `of any <p1> type and any <p2> type` for multiple placeholders). Single-placeholder templates may refer to the placeholder as `(that type)` or `a <field> of that type`. Instantiate with `(result of text)`, `(page of product)`, `(pair of text and number)`, or nested `(result of (page of product))` and `(result of (text, if any))`.
+- **Behavioral contracts:** Declare required abilities with `A <contract> must know how to:` and optional behavioral promises (preconditions, effects, frame, totality, postconditions) with `A <contract> must promise that:` (before any provider implements or uses `<contract>`). Implement inline (`<Name> is a <contract>:`) or via a chapter alias (`<Alias> is a <contract>.`), and invoke through `In <provider>, ...` or `<provider>'s <value>`. Conformance statically checks signatures, effects, frames, precondition weakening, totality, and postconditions.
+- **Declarative filtering (`where`):** Filter groups, lists, and sets with `all <plural> where <cond>`, `<coll> where <cond>` (binding `it`/`its`), or `<coll> where each <word> <cond>` (binding `<word>`). Unbracketed `where` stands as the whole value of `Let`, `Set`, `The answer is`, `For each`, or inside `(...)`.
+- **Effect-safe first-class verbs and transforms:** Form first-class values with `the verb <name>` or `the worked-out value <name>`, typed as `(verb taking (<t1>) [, (<t2>)]... [, giving (<ret>)] [<effect-bound>])` or `(pure verb taking ..., giving (<ret>))`. Run with `Perform <fn> [with ...]`, evaluate pure verbs inline with `the result of <fn> [with ...]`, and transform or filter collections with `<list> transformed by <pure-verb>` and `<list-or-set> kept by <pure-predicate>`.
+
+```englishscript
+A result of any value type is one of:
+  success with a value of that type.
+  failure with a reason (text).
+
+A fee engine must know how to:
+  work out the fee (money) for an amount (money).
+
+A fee engine must promise that:
+  For the fee:
+    This value works only when the amount is at least $0.
+    This value never fails.
+    By the end, the answer is at least $0.
+
+Flat Fee is a fee engine:
+  To work out the fee (money) for an amount (money):
+    This value works only when the amount is at least $0.
+    This value never fails.
+    By the end, the answer is at least $0.
+    The answer is $2.
+
+To work out the doubled (number) of a value (number):
+  The answer is the value * 2.
+
+To work out the big check (yes or no) of a value (number):
+  The answer is whether the value is at least 10.
+
+To apply engine for an engine (fee engine) on an amount (money), giving (result of money):
+  If the amount is less than $0:
+    The answer is failure whose reason is "Negative amount.".
+  The answer is success whose value is the amount + (the engine's fee for the amount).
+
+Let nums be a list of 3, 6, and 8.
+Let scaled be nums transformed by (the worked-out value doubled).
+Let large be scaled where each item is at least 10.
+Let large again be scaled kept by (the worked-out value big check).
+Let large summary be large joined with ", ".
+Let large again summary be large again joined with ", ".
+Apply engine for Flat Fee on $20 and let outcome be the result.
+Depending on outcome:
+  For success:
+    Say "{outcome's value} | {large summary} | {large again summary}".   #> $22 | 12, 16 | 12, 16
+  For failure:
+    Say outcome's reason.
+```
+
+### 18.6 Retries, multi-currency money, seeded randomness, and version 1.0.0 headers
+
+- **Retries (`Try up to <n> times`):** `Try up to <count> times[, waiting <duration> between attempts]:` retries only when a recoverable problem matches an attached `If that fails` clause (or any recoverable problem with a catch-all `If that fails:` or catchless `Either way:`), rolling back world state before each retry and running `Either way:` once after all attempts finish.
+- **Multi-currency money:** Built-in ISO 4217 currency types are `USD` (`$`, exact alias for `money`), `EUR` (`€`), `GBP` (`£`), `JPY` (`¥`, 0 decimal places), `CAD`, `AUD`, and `CHF`. Programs may declare custom currencies at the top level with `<CODE> [(written "<symbol>")] [with <n> decimal places] is a currency.` Different currencies never mix silently; convert explicitly with `<amount> converted to <currency> at <rate>` (requiring `<rate> > 0`, raising `a bad number` if a dynamic rate is not positive).
+- **Seeded, replayable randomness (`Use the random library.`):** Pure cross-platform 64-bit SplitMix64 randomness with `Seed randomness with <whole number>.`, `Seed randomness from <text>.`, `Draw a whole number from <lo> to <hi> and let <x> be the result.`, `Draw a chance and let <p> be the result.`, `Pick from <list> and let <item> be the result.`, and `Shuffle <list>.` (and CLI `--seed <value>`). PRNG state rolls back on failed `Try:` and `Together as one change:`, counts as world mutation (refused in `To work out` and pure verbs), has zero external effects, and gives exact System 3 bounds (`lo <= roll <= hi`, `0% <= luck <= 100%`, preserved list length on `Shuffle`).
+- **Version `1.0.0` header and compatibility:** `python -m englishscript --version` prints `EnglishScript 1.0.0`. Files may start on line 1 with `EnglishScript 1.0.` (canonical 1.0 header) or `EnglishScript 0.1.` (backward-compatible), and a `1.0` program may freely `Use` `0.1` chapters.
+
+```englishscript
+Use the random library.
+
+BRL (written "R$") is a currency.
+
+Let tally be 0.
+Try up to 3 times:
+  Add 10 to tally.
+  Fail because "Temporary glitch.".
+If that fails:
+  Say "Gave up with tally={tally}".                    #> Gave up with tally=0
+
+Let euro price be €50.
+Let usd price be euro price converted to USD at 1.1.
+Let brazil price be R$20 + 5 BRL.
+
+Seed randomness with 42.
+Draw a whole number from 1 to 6 and let first roll be the result.
+Seed randomness with 42.
+Draw a whole number from 1 to 6 and let replay roll be the result.
+In every case, first roll is between 1 and 6.
+
+Say "{usd price} | {brazil price}".                    #> $55 | R$25
+If first roll is replay roll:
+  Say "deterministic".                                 #> deterministic
+```
+
+Refused because different currencies cannot be added without explicit conversion:
+
+```refused
+Say $10 + €10.
+```

@@ -1,0 +1,160 @@
+EnglishScript 0.1.
+This chapter shares only mode, channel, route, message, brief, assessment, verdict, desk, remaining slots, full, protected, clamp delay, decide route, admit interruption, redact, assess, prepare digest, verify batch conservation and triage.
+
+A mode is one of free, deep work or sleep.
+
+A channel is one of emergency, personal, logistics, promo or spam.
+For a channel, emergency means "an urgent real-world safety, medical, travel, or lockout crisis needing immediate action".
+For a channel, personal means "a genuine message from a friend, partner, or family member".
+For a channel, logistics means "a delivery update, appointment reminder, or routine scheduling note".
+For a channel, promo means "a marketing offer, newsletter, discount, or automated sales email".
+For a channel, spam means "unsolicited junk, phishing, or a fake urgency scam".
+
+A route is one of deliver, hold or mute.
+
+A message is a record with:
+  a sender (text).
+  a body (text).
+  a sent date (date).
+  a minute mark (number).
+  a vip sender (yes or no).
+
+A brief is a record with a headline (text), a response draft (text) and a suggested delay (number).
+
+An assessment is a record with an urgency (percent), a junk risk (percent), a picked channel (channel) and a confidence (percent).
+
+A verdict is one of:
+  interrupt with a reason (text).
+  digest with a headline (text), a response draft (text) and a wait minutes (number).
+  silence with a reason (text).
+
+A desk has a state (mode), a daily budget (number), an interruptions used (number), a held count (number) and a muted count (number).
+A desk also has a quiet start (number) and a quiet finish (number).
+A desk starts with a state of deep work, a daily budget of 3, an interruptions used of 0, a held count of 0, a muted count of 0, a quiet start of 1320 and a quiet finish of 420.
+
+A desk's interruptions used is never less than 0.
+A desk's interruptions used is never more than its daily budget.
+A desk's daily budget is never less than 0.
+
+The remaining slots of a desk is its daily budget - its interruptions used.
+A desk is full when its interruptions used is at least its daily budget.
+A desk is protected when its state is deep work or its state is sleep.
+
+To work out the clamp delay (number) of a proposed (number):
+  By the end, the answer is between 5 and 180.
+  If the proposed is less than 5:
+    The answer is 5.
+  If the proposed is more than 180:
+    The answer is 180.
+  The answer is the proposed.
+
+To redact a note (message) with a cleaned body (text), giving (message):
+  This verb changes nothing.
+  By the end, the answer's vip sender is the note's vip sender.
+  By the end, the answer's minute mark is the note's minute mark.
+  The answer is a copy of the note whose body is the cleaned body.
+
+To admit interruption on a desk:
+  This verb works only when the desk's interruptions used is at least 0.
+  This verb works only when the desk's interruptions used + 1 is at most the desk's daily budget.
+  This verb changes only the desk's interruptions used.
+  By the end, the desk's interruptions used is the desk's interruptions used as it was + 1.
+  Add 1 to the desk's interruptions used.
+
+To decide route for a desk with an urgency (percent) against a junk risk (percent) by a vip flag (yes or no), giving (route):
+  This verb works only when the urgency is at least 0% and the urgency is at most 100%.
+  This verb works only when the junk risk is at least 0% and the junk risk is at most 100%.
+  This verb changes nothing.
+  By the end, the junk risk is less than 75% or the vip flag is yes or the answer is not deliver.
+  By the end, the desk's state is free or the vip flag is yes or the urgency is at least 85% or the answer is not deliver.
+  By the end, the desk's interruptions used + 1 is at most the desk's daily budget or the answer is not deliver.
+  By the end, the urgency is less than 30% or the junk risk is at least 75% or the answer is not mute.
+  If the junk risk is at least 75% and the vip flag is no:
+    The answer is mute.
+  If the desk's interruptions used + 1 is more than the desk's daily budget:
+    If the junk risk is at least 50% and the urgency is less than 30% and the vip flag is no:
+      The answer is mute.
+    The answer is hold.
+  If the vip flag is yes:
+    If the urgency is at least 50% or the desk's state is free:
+      The answer is deliver.
+    The answer is hold.
+  If the desk's state is free:
+    If the junk risk is at least 50% and the urgency is less than 30%:
+      The answer is mute.
+    The answer is deliver.
+  If the urgency is at least 85%:
+    The answer is deliver.
+  If the junk risk is at least 50% and the urgency is less than 30%:
+    The answer is mute.
+  The answer is hold.
+
+To prepare digest for a note (message) on a desk, giving (verdict):
+  This verb changes only the desk's held count.
+  By the end, the desk's held count is the desk's held count as it was + 1.
+  Add 1 to the desk's held count.
+  Let headline be "Message from {the note's sender}".
+  Let response draft be "In {the desk's state} right now - I will get back to you soon.".
+  Let raw delay be 45.
+  Try:
+    Ask the model "Write a concise JSON brief for this held notification: a short headline (under 10 words), a polite one-sentence auto-reply response draft explaining the recipient is busy, and a suggested delay in minutes." about the note and let drafted (brief) be the reply.
+    Set headline to drafted's headline.
+    Set response draft to drafted's response draft.
+    Set raw delay to drafted's suggested delay.
+  If that fails:
+    Set raw delay to 45.
+  Let safe delay be the clamp delay of raw delay.
+  In every case, safe delay is between 5 and 180.
+  The answer is digest whose headline is headline and whose response draft is response draft and whose wait minutes is safe delay.
+
+To verify batch conservation for a total (number):
+  This verb works only when the total is at least 0.
+  This verb changes nothing.
+  Let processed be 0.
+  Let delivered be 0.
+  Let held be 0.
+  Let muted be 0.
+  While processed + 1 is at most the total:
+    Each time round, processed is at least 0 and processed is at most the total.
+    Each time round, delivered is at least 0 and held is at least 0 and muted is at least 0.
+    Each time round, delivered + held + muted is processed.
+    Add 1 to held.
+    Add 1 to processed.
+  In every case, delivered + held + muted is processed.
+  In every case, delivered + held + muted is at most the total.
+
+To assess a note (message), giving (assessment):
+  This verb changes nothing.
+  By the end, the answer's urgency is at least 0% and the answer's urgency is at most 100%.
+  By the end, the answer's junk risk is at least 0% and the answer's junk risk is at most 100%.
+  Try:
+    Judge "Does this message describe a genuine real-world emergency or time-critical problem requiring immediate interruption?" about the note and let the u (percent) be the chance.
+    Judge "Is this message unsolicited spam, promotional junk, or a phishing attempt?" about the note and let the sp (percent) be the chance.
+    Judge "Which category best fits this message?" about the note and let the ch (channel) be the verdict and the conf (percent) be the likelihood.
+    The answer is an assessment whose urgency is the u and whose junk risk is the sp and whose picked channel is the ch and whose confidence is the conf.
+  If that fails:
+    The answer is an assessment whose urgency is 0% and whose junk risk is 0% and whose picked channel is personal and whose confidence is 0%.
+
+To triage a note (message) on a desk, giving (verdict):
+  This verb works only when the desk's interruptions used is at least 0 and the desk's interruptions used is at most the desk's daily budget.
+  This verb works only when the desk's held count is at least 0 and the desk's muted count is at least 0.
+  This verb changes only the desk's interruptions used, the desk's held count and the desk's muted count.
+  By the end, the desk's interruptions used is at least 0 and the desk's interruptions used is at most the desk's daily budget.
+  By the end, the desk's held count is at least 0 and the desk's muted count is at least 0.
+  Assess the note and let scores be the result.
+  Decide route for the desk with (scores's urgency) against (scores's junk risk) by (the note's vip sender) and let chosen be the result.
+  Depending on chosen:
+    For deliver:
+      If the desk's interruptions used is at least 0 and the desk's interruptions used + 1 is at most the desk's daily budget:
+        Admit interruption on the desk.
+        Let non vip why be "Delivered in free mode ({scores's picked channel}, {scores's confidence} sure)" if the desk's state is free, otherwise "Urgent {scores's picked channel} ({scores's urgency} urgent, {scores's confidence} sure)".
+        Let why be "VIP priority ({scores's picked channel}, {scores's urgency} urgent)" if the note's vip sender is yes, otherwise non vip why.
+        The answer is interrupt whose reason is why.
+      Add 1 to the desk's held count.
+      The answer is digest whose headline is "Budget reached: {the note's sender}" and whose response draft is "In focus mode right now - will reply shortly." and whose wait minutes is 30.
+    For mute:
+      Add 1 to the desk's muted count.
+      The answer is silence whose reason is "Filtered as {scores's picked channel} ({scores's junk risk} spam risk)".
+    For hold:
+      Prepare digest for the note on the desk and let outcome be the result.
+      The answer is outcome.

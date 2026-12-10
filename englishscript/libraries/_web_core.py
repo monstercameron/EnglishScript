@@ -320,9 +320,9 @@ def validate_address(url, policy):
         parsed = urlsplit(url)
         host, port = parsed.hostname, parsed.port
     except ValueError:
-        raise problem("failed request", "The address is invalid.") from None
+        raise problem("failed request", "The address is not well-formed.") from None
     if not host or parsed.username is not None or parsed.password is not None or parsed.scheme not in ("http", "https"):
-        raise problem("failed request", "The address is invalid.")
+        raise problem("failed request", "The address is not well-formed.")
     if parsed.scheme == "http" and (host not in ("localhost", "127.0.0.1", "::1") or host not in policy.allowed_hosts):
         raise problem("no web", "The web is not open to this program.")
     return parsed

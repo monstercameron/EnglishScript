@@ -1,0 +1,2760 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from fractions import Fraction
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+
+from .compiler import (
+    Compiler,
+    _Answer,
+    base,
+    compile_source,
+    is_list,
+    is_map,
+    is_opt,
+    is_set,
+    is_verb_type,
+    item_type,
+    map_types,
+    prove_source,
+)
+from .imports import import_parts
+from .lexer import EnglishError, chapter_of, read_source
+from .prover import (
+    LinTerm,
+    SAbs,
+    SAssign,
+    SAsk,
+    SAtomic,
+    SAugAssign,
+    SBetween,
+    SBin,
+    SBool,
+    SCall,
+    SCmp,
+    SCollUpdate,
+    SCond,
+    SConst,
+    SCreate,
+    SField,
+    SFilter,
+    SIf,
+    SIsNone,
+    SJudge,
+    SLoop,
+    SMapGet,
+    SMinMax,
+    SMustSucceed,
+    SMutate,
+    SNeg,
+    SNoop,
+    SNot,
+    SOpaque,
+    SOrElse,
+    SQuant,
+    SRemove,
+    SReturn,
+    SSeq,
+    SSetAdj,
+    STry,
+    SUnknown,
+    SVar,
+    SWorkout,
+    Verifier,
+    _CantTell,
+    _format_val,
+)
+from .runtime import (
+    Env,
+    Thing,
+    World,
+    _seed_to_u64,
+    _splitmix64_step,
+    is_currency_type,
+    no_digit_limit,
+    using_currencies,
+)
+
+
+@dataclass(frozen=True)
+class GuaranteeCertificate:
+    file: str
+    ast_sha256: str
+    unconditional: list[dict]
+    conditional: list[dict]
+    empirical: list[dict]
+    declassifications: list[dict]
+
+
+def _normalize_piece(piece):
+    kind = piece.kind
+    if kind == "WORD":
+        return f"W:{piece.low}"
+    if kind == "STRING":
+        return f"S:{json.dumps(piece.value, ensure_ascii=False)}"
+    if kind == "NUMBER":
+        return f"N:{piece.value}"
+    if kind == "MONEY":
+        prefix = piece.text[:1]
+        return f"M:{prefix}{piece.value}"
+    if kind == "PERCENT":
+        return f"P:{piece.value}"
+    if kind == "POS":
+        return "POS:'s"
+    if kind == "PUNCT":
+        return f"U:{piece.text}"
+    if kind == "END":
+        return "END"
+    return f"{kind}:{piece.text}"
+
+
+def _serialize_lines(lines, out):
+    for line in lines:
+        parts = [_normalize_piece(tok) for tok in line.tokens if tok.kind != "END"]
+        out.append("L:" + "|".join(parts) + "|T:" + (line.terminator or "."))
+        if line.children:
+            out.append("INDENT")
+            _serialize_lines(line.children, out)
+            out.append("DEDENT")
+
+
+def _discover_chapter_sources(lines, base_folder, main_folder, visited, collected):
+    for line in lines:
+        toks = line.tokens
+        if len(toks) >= 3 and toks[0].is_word("use") and toks[1].is_word("the"):
+            parsed = import_parts(toks[2:])
+            if parsed is not None:
+                kind, groups, book, _, err = parsed
+                if err is None and kind in ("chapter", "chapters"):
+                    book_words = [t.low for t in book]
+                    target_folder = base_folder
+                    if book_words and base_folder is not None:
+                        near = base_folder / "_".join(book_words)
+                        far = main_folder / "_".join(book_words) if main_folder is not None else near
+                        if far.is_dir() and not near.is_dir():
+                            target_folder = main_folder
+                    if target_folder is not None:
+                        for group in groups:
+                            words = [t.low for t in group]
+                            if not words:
+                                continue
+                            path = Compiler.chapter_file(target_folder, words, book_words)
+                            key = os.path.normcase(os.path.abspath(path))
+                            if key in visited or not path.is_file():
+                                continue
+                            visited.add(key)
+                            try:
+                                text = path.read_text(encoding="utf-8")
+                            except OSError:
+                                continue
+                            rel = (
+                                os.path.relpath(path, main_folder).replace(os.sep, "/")
+                                if main_folder is not None
+                                else path.name
+                            )
+                            ch_lines = read_source(text)
+                            collected.append((rel, ch_lines))
+                            _discover_chapter_sources(ch_lines, path.parent, main_folder, visited, collected)
+        if line.children:
+            _discover_chapter_sources(line.children, base_folder, main_folder, visited, collected)
+
+
+def compute_ast_sha256(source, *, folder=None, name=None, program=None) -> str:
+    main_lines = read_source(source)
+    chunks = ["FILE:<main>"]
+    _serialize_lines(main_lines, chunks)
+    compiler = getattr(program, "compiler", program) if program is not None else None
+    if compiler is not None and hasattr(compiler, "chapters"):
+        seen_paths = set()
+        main_path = getattr(getattr(compiler, "main", None), "path", None)
+        if main_path is not None:
+            seen_paths.add(os.path.normcase(os.path.abspath(main_path)))
+        ordered_units = []
+        for key, unit in compiler.chapters.items():
+            if unit is getattr(compiler, "main", None):
+                continue
+            norm_key = os.path.normcase(os.path.abspath(key))
+            if norm_key in seen_paths:
+                continue
+            seen_paths.add(norm_key)
+            ordered_units.append((key, unit))
+        for extra in getattr(compiler, "constitutions", ()):
+            u_path = getattr(extra, "path", None)
+            if u_path is not None:
+                norm_key = os.path.normcase(os.path.abspath(u_path))
+                if norm_key not in seen_paths:
+                    seen_paths.add(norm_key)
+                    ordered_units.append((str(u_path), extra))
+        for key, unit in ordered_units:
+            label = getattr(unit, "file", None) or getattr(unit, "name", None) or Path(key).name
+            ch_text = getattr(unit, "source", None)
+            if ch_text is None:
+                try:
+                    ch_text = compiler.chapter_text(Path(key))
+                except OSError:
+                    continue
+            ch_lines = read_source(ch_text)
+            chunks.append(f"FILE:{label}")
+            _serialize_lines(ch_lines, chunks)
+    else:
+        base_folder = Path(folder) if folder is not None else None
+        visited = set()
+        if base_folder is not None and name:
+            visited.add(os.path.normcase(os.path.abspath(base_folder / Path(name).name)))
+        collected = []
+        _discover_chapter_sources(main_lines, base_folder, base_folder, visited, collected)
+        for label, ch_lines in collected:
+            chunks.append(f"FILE:{label}")
+            _serialize_lines(ch_lines, chunks)
+    payload = "\n".join(chunks).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _line_file(line, default_file):
+    if line is None:
+        return default_file
+    ch = chapter_of(line)
+    if ch is not None and ch.file:
+        return ch.file
+    unit_file = getattr(getattr(line, "unit", None), "file", None)
+    return unit_file or default_file
+
+
+def _line_number(line):
+    return getattr(line, "number", None) if line is not None else None
+
+
+def _line_text(line):
+    if line is None:
+        return ""
+    return (getattr(line, "text", "") or "").strip()
+
+
+def _normalize_declassification(entry, default_file):
+    if isinstance(entry, dict):
+        return {
+            "file": entry.get("file") or default_file,
+            "line": entry.get("line"),
+            "name": entry.get("name", ""),
+            "reason": entry.get("reason", ""),
+        }
+    if isinstance(entry, tuple) and len(entry) >= 4:
+        return {
+            "file": entry[0] or default_file,
+            "line": entry[1],
+            "name": entry[2],
+            "reason": entry[3],
+        }
+    return {
+        "file": getattr(entry, "file", None) or default_file,
+        "line": getattr(entry, "line", None),
+        "name": getattr(entry, "name", ""),
+        "reason": getattr(entry, "reason", ""),
+    }
+
+
+def _collect_steps_recursive(steps, visit):
+    if not steps:
+        return
+    for step in steps:
+        if step is None:
+            continue
+        visit(step)
+        if isinstance(step, SSeq):
+            _collect_steps_recursive(step.steps, visit)
+        elif isinstance(step, SAtomic):
+            _collect_steps_recursive(step.body, visit)
+        elif isinstance(step, SIf):
+            for _, body in step.branches:
+                _collect_steps_recursive(body, visit)
+            _collect_steps_recursive(step.else_steps, visit)
+        elif isinstance(step, STry):
+            _collect_steps_recursive(step.body, visit)
+            for _, hbody in step.handlers:
+                _collect_steps_recursive(hbody, visit)
+            _collect_steps_recursive(step.always_steps, visit)
+        elif isinstance(step, SLoop):
+            _collect_steps_recursive(step.body, visit)
+
+
+def _walk_expr(expr, visit):
+    if expr is None:
+        return
+    visit(expr)
+    if isinstance(expr, (SBin, SCmp, SMinMax, SOrElse)):
+        _walk_expr(expr.left, visit)
+        _walk_expr(expr.right, visit)
+    elif isinstance(expr, SBetween):
+        _walk_expr(expr.val, visit)
+        _walk_expr(expr.lo, visit)
+        _walk_expr(expr.hi, visit)
+    elif isinstance(expr, (SNot, SAbs, SNeg, SMustSucceed)):
+        _walk_expr(expr.inner, visit)
+    elif isinstance(expr, SBool):
+        for p in expr.parts:
+            _walk_expr(p, visit)
+    elif isinstance(expr, (SField, SIsNone)):
+        _walk_expr(expr.target, visit)
+    elif isinstance(expr, SCond):
+        _walk_expr(expr.cond, visit)
+        _walk_expr(expr.then_expr, visit)
+        _walk_expr(expr.else_expr, visit)
+    elif isinstance(expr, SWorkout):
+        for arg in expr.args:
+            _walk_expr(arg, visit)
+    elif isinstance(expr, SMapGet):
+        _walk_expr(expr.mapping, visit)
+        _walk_expr(expr.key, visit)
+    elif isinstance(expr, SFilter):
+        _walk_expr(expr.source, visit)
+        _walk_expr(expr.cond, visit)
+    elif isinstance(expr, SQuant):
+        _walk_expr(expr.coll_sym, visit)
+        _walk_expr(expr.body_cond, visit)
+        _walk_expr(expr.eq_expr, visit)
+    elif isinstance(expr, SUnknown):
+        for n in expr.nested:
+            _walk_expr(n, visit)
+
+
+def _compile_full_steps(source, folder=None, name=None):
+    with no_digit_limit():
+        compiler = Compiler(folder, name)
+        lines = read_source(source, unit=compiler.main)
+        steps = compiler.program(lines)
+    compiler.check_conflicts()
+    results = compiler.check_promises(steps, linting=True, check_rules=True)
+    return steps, results, compiler.proved_rules, compiler, lines
+
+
+def _scan_lines_for_empirical(lines, default_file, empirical, seen_keys):
+    for line in lines:
+        toks = line.tokens
+        if len(toks) >= 2:
+            if toks[0].is_word("judge"):
+                key = ("judge", _line_file(line, default_file), line.number)
+                if key not in seen_keys:
+                    seen_keys.add(key)
+                    empirical.append({
+                        "category": "judge",
+                        "file": key[1],
+                        "line": line.number,
+                        "claim": _line_text(line),
+                        "detail": "Model judgement is empirical and never guaranteed universally.",
+                    })
+            elif toks[0].is_word("ask") and toks[1].is_word("the") and len(toks) >= 3:
+                if toks[2].is_word("model"):
+                    key = ("model", _line_file(line, default_file), line.number)
+                    if key not in seen_keys:
+                        seen_keys.add(key)
+                        empirical.append({
+                            "category": "model",
+                            "file": key[1],
+                            "line": line.number,
+                            "claim": _line_text(line),
+                            "detail": "Model reply is empirical and validated only on each run.",
+                        })
+                elif toks[2].is_word("web"):
+                    key = ("web", _line_file(line, default_file), line.number)
+                    if key not in seen_keys:
+                        seen_keys.add(key)
+                        empirical.append({
+                            "category": "web",
+                            "file": key[1],
+                            "line": line.number,
+                            "claim": _line_text(line),
+                            "detail": "External web call depends on live network responses.",
+                        })
+        if line.children:
+            _scan_lines_for_empirical(line.children, default_file, empirical, seen_keys)
+
+
+def _is_real_type(type_):
+    if not isinstance(type_, str):
+        return False
+    plain = base(type_)
+    return plain == "real" or plain.startswith("real ")
+
+
+def build_certificate(source, *, folder=None, name=None, eval_summary=None) -> GuaranteeCertificate:
+    results, proved_rules, compiler = prove_source(source, folder=folder, name=name)
+    display_file = name or getattr(compiler.main, "file", None) or "<program>"
+    digest = compute_ast_sha256(source, folder=folder, name=name, program=compiler)
+    raw_decls = getattr(compiler, "declassifications", ())
+    declassifications = [_normalize_declassification(d, display_file) for d in raw_decls]
+    unconditional = []
+    conditional = []
+    empirical = []
+    seen_emp = set()
+
+    for res in results:
+        if res.status != "holds":
+            continue
+        assumptions = sorted(str(a) for a in getattr(res, "assumptions", ()) or ())
+        res_decls = sorted(str(d) for d in getattr(res, "declassifications", ()) or ())
+        adaptations = sorted(str(a) for a in getattr(res, "adaptations", ()) or ())
+        m9_assumptions = sorted(str(m) for m in getattr(res, "m9_assumptions", ()) or ())
+        uses_real = bool(getattr(res, "uses_real", False))
+        is_emp = bool(getattr(res, "empirical", False))
+        f_name = _line_file(res.line, display_file)
+        l_num = _line_number(res.line)
+        claim = res.rule_text or _line_text(res.line) or res.message
+        if uses_real or is_emp:
+            key = ("numerical" if uses_real else "empirical", f_name, l_num, claim)
+            if key not in seen_emp:
+                seen_emp.add(key)
+                empirical.append({
+                    "category": "numerical" if uses_real else "empirical",
+                    "file": f_name,
+                    "line": l_num,
+                    "claim": claim,
+                    "detail": "Approximate real arithmetic tolerance check.",
+                })
+        elif assumptions or res_decls or adaptations or m9_assumptions:
+            conditional.append({
+                "kind": "rule" if res.rule_text else "promise",
+                "status": "holds",
+                "file": f_name,
+                "line": l_num,
+                "claim": claim,
+                "assumptions": assumptions,
+                "declassifications": res_decls,
+                "adaptations": adaptations,
+                "m9_assumptions": m9_assumptions,
+            })
+        else:
+            unconditional.append({
+                "kind": "rule" if res.rule_text else "promise",
+                "status": "holds",
+                "file": f_name,
+                "line": l_num,
+                "claim": claim,
+                "detail": res.message,
+            })
+
+    proved_set = set(proved_rules or ())
+    recorded_rule_texts = {item["claim"] for item in unconditional + conditional}
+    for K in compiler.kinds.values():
+        if K.name == "\0thing":
+            continue
+        for rule in K.rules:
+            if rule.text in proved_set and rule.text not in recorded_rule_texts:
+                recorded_rule_texts.add(rule.text)
+                rule_assumptions = sorted(str(a) for a in getattr(rule, "assumptions", ()) or ())
+                rule_decls = sorted(str(d) for d in getattr(rule, "declassifications", ()) or ())
+                rule_adapt = sorted(str(a) for a in getattr(rule, "adaptations", ()) or ())
+                rule_m9 = sorted(str(m) for m in getattr(rule, "m9_assumptions", ()) or ())
+                f_name = _line_file(rule.line, display_file)
+                l_num = _line_number(rule.line)
+                if getattr(rule, "uses_real", False):
+                    key = ("numerical", f_name, l_num, rule.text)
+                    if key not in seen_emp:
+                        seen_emp.add(key)
+                        empirical.append({
+                            "category": "numerical",
+                            "file": f_name,
+                            "line": l_num,
+                            "claim": rule.text,
+                            "detail": "Rule uses approximate real arithmetic.",
+                        })
+                elif rule_assumptions or rule_decls or rule_adapt or rule_m9:
+                    conditional.append({
+                        "kind": "rule",
+                        "status": "holds",
+                        "file": f_name,
+                        "line": l_num,
+                        "claim": rule.text,
+                        "assumptions": rule_assumptions,
+                        "declassifications": rule_decls,
+                        "adaptations": rule_adapt,
+                        "m9_assumptions": rule_m9,
+                    })
+                else:
+                    unconditional.append({
+                        "kind": "rule",
+                        "status": "holds",
+                        "file": f_name,
+                        "line": l_num,
+                        "claim": rule.text,
+                        "detail": "Rule proved for every change.",
+                    })
+
+    def record_step(step):
+        if isinstance(step, SJudge):
+            f_name = _line_file(step.line, display_file)
+            l_num = _line_number(step.line)
+            key = ("judge", f_name, l_num)
+            if key not in seen_emp:
+                seen_emp.add(key)
+                empirical.append({
+                    "category": "judge",
+                    "file": f_name,
+                    "line": l_num,
+                    "claim": _line_text(step.line) or step.question_text,
+                    "detail": "Model judgement is empirical and never guaranteed universally.",
+                })
+        elif isinstance(step, SAsk) and step.source in ("model", "web"):
+            f_name = _line_file(step.line, display_file)
+            l_num = _line_number(step.line)
+            key = (step.source, f_name, l_num)
+            if key not in seen_emp:
+                seen_emp.add(key)
+                empirical.append({
+                    "category": step.source,
+                    "file": f_name,
+                    "line": l_num,
+                    "claim": _line_text(step.line) or step.prompt or step.name,
+                    "detail": (
+                        "Model reply is empirical and validated only on each run."
+                        if step.source == "model"
+                        else "External web call depends on live network responses."
+                    ),
+                })
+
+    seen_procs = set()
+    for _, proc in compiler.procs.every():
+        for shape in proc.shapes:
+            if id(shape) not in seen_procs and shape.unit is not None and not getattr(shape.line, "library", None):
+                seen_procs.add(id(shape))
+                _collect_steps_recursive(shape.sym_body, record_step)
+    for _, w in compiler.workouts.every():
+        if w.unit is not None and not getattr(w.line, "library", None):
+            if w.asks:
+                f_name = _line_file(w.line, display_file)
+                l_num = _line_number(w.line)
+                key = ("model", f_name, l_num)
+                if key not in seen_emp:
+                    seen_emp.add(key)
+                    empirical.append({
+                        "category": "model",
+                        "file": f_name,
+                        "line": l_num,
+                        "claim": f"the {w.name}",
+                        "detail": "Worked-out value asks a model and is empirical.",
+                    })
+            _collect_steps_recursive(w.sym_body, record_step)
+    for _, sym_body, _ in getattr(compiler, "reactions_sym", ()):
+        _collect_steps_recursive(sym_body, record_step)
+    for sym_body, _ in getattr(compiler, "settled_sym", ()):
+        _collect_steps_recursive(sym_body, record_step)
+
+    parsed_lines = read_source(source, unit=compiler.main)
+    _scan_lines_for_empirical(parsed_lines, display_file, empirical, seen_emp)
+
+    for ptest in getattr(compiler, "property_tests", ()):
+        f_name = _line_file(getattr(ptest, "line", None), display_file)
+        l_num = _line_number(getattr(ptest, "line", None)) or (ptest.get("line") if isinstance(ptest, dict) else None)
+        count = ptest.get("count") if isinstance(ptest, dict) else getattr(ptest, "count", None)
+        empirical.append({
+            "category": "property_test",
+            "file": f_name,
+            "line": l_num,
+            "claim": f"Generated property check ({count} cases)" if count else "Generated property check",
+            "detail": "Sampled cases test examples and do not constitute a universal proof.",
+        })
+
+    for goal in getattr(compiler, "should_goals", ()):
+        if isinstance(goal, dict):
+            empirical.append({
+                "category": "quality_goal",
+                "file": goal.get("file") or display_file,
+                "line": goal.get("line"),
+                "claim": goal.get("text") or goal.get("claim", ""),
+                "detail": "Soft quality goal is evaluated empirically.",
+            })
+        else:
+            empirical.append({
+                "category": "quality_goal",
+                "file": _line_file(getattr(goal, "line", None), display_file),
+                "line": _line_number(getattr(goal, "line", None)),
+                "claim": getattr(goal, "text", str(goal)),
+                "detail": "Soft quality goal is evaluated empirically.",
+            })
+
+    for item in getattr(compiler, "dynamic_a11y", ()) or getattr(compiler, "dynamic_contrast", ()):
+        if isinstance(item, dict):
+            empirical.append({
+                "category": "accessibility",
+                "file": item.get("file") or display_file,
+                "line": item.get("line"),
+                "claim": item.get("claim") or item.get("text", "Dynamic contrast check"),
+                "detail": item.get("detail") or "Dynamic color contrast checked on actual theme values.",
+            })
+        else:
+            empirical.append({
+                "category": "accessibility",
+                "file": display_file,
+                "line": None,
+                "claim": str(item),
+                "detail": "Dynamic color contrast checked on actual theme values.",
+            })
+
+    for b in compiler.globals.names.values():
+        if _is_real_type(b.type):
+            key = ("numerical_type", b.name)
+            if key not in seen_emp:
+                seen_emp.add(key)
+                empirical.append({
+                    "category": "numerical",
+                    "file": display_file,
+                    "line": _line_number(getattr(b, "line", None)),
+                    "claim": f'"{b.name}" uses approximate real arithmetic',
+                    "detail": "Approximate real values carry finite floating precision.",
+                })
+
+    if eval_summary is not None:
+        if isinstance(eval_summary, dict):
+            empirical.append({
+                "category": "eval",
+                "file": display_file,
+                "line": None,
+                "claim": eval_summary.get("summary") or "Held-out concept evaluation",
+                "detail": json.dumps(eval_summary, ensure_ascii=False, sort_keys=True),
+            })
+        elif hasattr(eval_summary, "concepts"):
+            concepts = list(getattr(eval_summary, "concepts", ()))
+            passed = bool(getattr(eval_summary, "passed", False))
+            empirical.append({
+                "category": "eval",
+                "file": display_file,
+                "line": None,
+                "claim": f"Held-out concept evaluation ({len(concepts)} concepts, {'passed' if passed else 'failed'})",
+                "detail": json.dumps({"passed": passed, "concepts": concepts}, ensure_ascii=False),
+            })
+        elif isinstance(eval_summary, list):
+            for entry in eval_summary:
+                empirical.append({
+                    "category": "eval",
+                    "file": display_file,
+                    "line": None,
+                    "claim": entry.get("claim", "Held-out concept evaluation") if isinstance(entry, dict) else str(entry),
+                    "detail": json.dumps(entry, ensure_ascii=False) if isinstance(entry, dict) else str(entry),
+                })
+
+    return GuaranteeCertificate(
+        file=display_file,
+        ast_sha256=digest,
+        unconditional=unconditional,
+        conditional=conditional,
+        empirical=empirical,
+        declassifications=declassifications,
+    )
+
+
+def render_certificate(cert: GuaranteeCertificate, *, fmt: str = "markdown") -> str:
+    if fmt == "json":
+        payload = {
+            "file": cert.file,
+            "ast_sha256": cert.ast_sha256,
+            "unconditional": cert.unconditional,
+            "conditional": cert.conditional,
+            "empirical": cert.empirical,
+            "declassifications": cert.declassifications,
+        }
+        return json.dumps(payload, indent=2, ensure_ascii=False)
+    if fmt != "markdown":
+        raise EnglishError("Choose one of: markdown, json.", teach="sentence_form")
+
+    out = [
+        "# Guarantee Certificate",
+        "",
+        f"- File: `{cert.file}`",
+        f"- Program digest (SHA-256): `{cert.ast_sha256}`",
+        "",
+        "## Unconditional Guarantees",
+        "",
+    ]
+    if not cert.unconditional:
+        out.append("_None._")
+    else:
+        for item in cert.unconditional:
+            loc = f"line {item['line']}" if item.get("line") is not None else "program"
+            out.append(f"- [{item.get('kind', 'promise')}] ({loc}) {item.get('claim', '')}")
+
+    out.extend(["", "## Conditional Guarantees", ""])
+    if not cert.conditional:
+        out.append("_None._")
+    else:
+        for item in cert.conditional:
+            loc = f"line {item['line']}" if item.get("line") is not None else "program"
+            deps = []
+            if item.get("assumptions"):
+                deps.append("assumptions: " + ", ".join(item["assumptions"]))
+            if item.get("declassifications"):
+                deps.append("releases: " + ", ".join(item["declassifications"]))
+            if item.get("adaptations"):
+                deps.append("adaptations: " + ", ".join(item["adaptations"]))
+            if item.get("m9_assumptions"):
+                deps.append("distributions: " + ", ".join(item["m9_assumptions"]))
+            suffix = f" ({'; '.join(deps)})" if deps else ""
+            out.append(f"- [{item.get('kind', 'promise')}] ({loc}) {item.get('claim', '')}{suffix}")
+
+    out.extend(["", "## Empirical Properties", ""])
+    if not cert.empirical:
+        out.append("_None._")
+    else:
+        for item in cert.empirical:
+            loc = f"line {item['line']}" if item.get("line") is not None else "program"
+            out.append(f"- [{item.get('category', 'empirical')}] ({loc}) {item.get('claim', '')} — {item.get('detail', '')}")
+
+    out.extend(["", "## Declassification Ledger", ""])
+    if not cert.declassifications:
+        out.append("_None._")
+    else:
+        for d in cert.declassifications:
+            loc = f"{d.get('file', cert.file)}, line {d['line']}" if d.get("line") is not None else d.get("file", cert.file)
+            out.append(f'- `{d.get("name", "")}` ({loc}): "{d.get("reason", "")}"')
+
+    return "\n".join(out) + "\n"
+
+
+def _slugify(text):
+    slug = re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")
+    return slug or "action"
+
+
+def _json_safe(value):
+    if isinstance(value, Fraction):
+        return int(value) if value.denominator == 1 else float(value)
+    if isinstance(value, (int, float, bool, str)) or value is None:
+        return value
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(v) for v in value]
+    if isinstance(value, set):
+        return sorted(_json_safe(v) for v in value)
+    if isinstance(value, dict):
+        return {str(k): _json_safe(v) for k, v in value.items()}
+    return str(value)
+
+
+def _kind_ancestors(compiler, kind_key):
+    chain = []
+    cur = kind_key
+    seen = set()
+    while cur is not None and cur not in seen:
+        seen.add(cur)
+        chain.append(cur)
+        K = compiler.kinds.get(cur)
+        cur = K.parent if K is not None else None
+    return chain
+
+
+def _role_view_for(compiler, actor_key, kind_key):
+    views = getattr(compiler, "role_views", None)
+    if not views:
+        return None
+    for a_key in _kind_ancestors(compiler, actor_key):
+        K_a = compiler.kinds.get(a_key)
+        names = [a_key] + ([K_a.word.lower()] if K_a is not None else [])
+        for aname in names:
+            if (aname, kind_key) in views:
+                return views[(aname, kind_key)]
+            K_k = compiler.kinds.get(kind_key)
+            if K_k is not None and (aname, K_k.word.lower()) in views:
+                return views[(aname, K_k.word.lower())]
+    return None
+
+
+def _type_to_json_schema(compiler, type_, *, for_public_response=False, seen_kinds=None, actor_key=None):
+    if seen_kinds is None:
+        seen_kinds = frozenset()
+    if type_ is None:
+        return {"type": "object"}
+    if is_opt(type_):
+        inner = _type_to_json_schema(
+            compiler, base(type_), for_public_response=for_public_response, seen_kinds=seen_kinds, actor_key=actor_key
+        )
+        return {"anyOf": [inner, {"type": "null"}]}
+    if is_list(type_):
+        return {
+            "type": "array",
+            "items": _type_to_json_schema(
+                compiler, item_type(type_), for_public_response=for_public_response, seen_kinds=seen_kinds, actor_key=actor_key
+            ),
+        }
+    if is_set(type_):
+        return {
+            "type": "array",
+            "uniqueItems": True,
+            "items": _type_to_json_schema(
+                compiler, item_type(type_), for_public_response=for_public_response, seen_kinds=seen_kinds, actor_key=actor_key
+            ),
+        }
+    if is_map(type_):
+        _, vtype = map_types(type_)
+        return {
+            "type": "object",
+            "additionalProperties": _type_to_json_schema(
+                compiler, vtype, for_public_response=for_public_response, seen_kinds=seen_kinds, actor_key=actor_key
+            ),
+        }
+    if type_ == "text":
+        return {"type": "string"}
+    if type_ == "number":
+        return {"type": "number"}
+    if _is_real_type(type_):
+        return {"type": "number", "x-approximate": True}
+    if type_ == "percent":
+        return {"type": "number", "x-unit": "percent"}
+    if type_ == "time":
+        return {"type": "number", "x-unit": "seconds"}
+    if type_ == "date":
+        return {"type": "string", "format": "date"}
+    if type_ == "yes or no":
+        return {"type": "boolean"}
+    if type_ == "money" or type_ in compiler.currencies:
+        code = "USD" if type_ == "money" else type_
+        return {"type": "number", "x-currency": code}
+    if is_verb_type(type_):
+        return {"type": "string", "description": compiler.type_text(type_)}
+    if type_ in compiler.refinements:
+        ref = compiler.refinements[type_]
+        schema = _type_to_json_schema(
+            compiler, ref.base_type, for_public_response=for_public_response, seen_kinds=seen_kinds, actor_key=actor_key
+        )
+        if ref.whole and schema.get("type") == "number":
+            schema["type"] = "integer"
+        if ref.bounds is not None:
+            lo, lo_inc, hi, hi_inc = ref.bounds if len(ref.bounds) == 4 else (ref.bounds[0], True, ref.bounds[1], True)
+            if lo is not None:
+                schema["minimum" if lo_inc else "exclusiveMinimum"] = _json_safe(lo)
+            if hi is not None:
+                schema["maximum" if hi_inc else "exclusiveMaximum"] = _json_safe(hi)
+        if ref.finite_values:
+            schema["enum"] = [_json_safe(v) for v in ref.finite_values]
+        if ref.rule_text:
+            schema["description"] = ref.rule_text
+        return schema
+    if type_ in compiler.choice_sets:
+        cs = compiler.choice_sets[type_]
+        choices = list(cs.displays or cs.choices)
+        if not cs.payloads:
+            return {"type": "string", "enum": choices}
+        variants = []
+        for choice_low, display in zip(cs.choices, choices):
+            pfields = cs.payloads.get(choice_low, {})
+            priv = cs.private_fields.get(choice_low, set())
+            props = {"variant": {"type": "string", "enum": [display]}}
+            req = ["variant"]
+            for fname, ftype in pfields.items():
+                is_priv = fname in priv
+                if is_priv and for_public_response:
+                    continue
+                fschema = _type_to_json_schema(
+                    compiler, ftype, for_public_response=for_public_response, seen_kinds=seen_kinds, actor_key=actor_key
+                )
+                if is_priv:
+                    fschema["disclosed"] = False
+                props[fname] = fschema
+                if not is_opt(ftype):
+                    req.append(fname)
+            variants.append({"type": "object", "properties": props, "required": req})
+        return {"oneOf": variants}
+    if type_ in compiler.kinds:
+        K = compiler.kinds[type_]
+        if type_ in seen_kinds:
+            return {"type": "object", "title": K.word}
+        next_seen = seen_kinds | {type_}
+        view = _role_view_for(compiler, actor_key, type_) if actor_key is not None else None
+        allowed_fields = set(getattr(view, "shows", ())) if view is not None and getattr(view, "shows", None) is not None else None
+        hidden_fields = set(getattr(view, "never_reveal", ())) if view is not None else set()
+        props = {}
+        req = []
+        for fname, ftype in K.fields.items():
+            is_priv = fname in K.private_fields or fname in hidden_fields
+            if allowed_fields is not None and fname not in allowed_fields:
+                continue
+            if is_priv and for_public_response:
+                continue
+            fschema = _type_to_json_schema(
+                compiler, ftype, for_public_response=for_public_response, seen_kinds=next_seen, actor_key=actor_key
+            )
+            if is_priv:
+                fschema["disclosed"] = False
+            props[fname] = fschema
+            if not is_opt(ftype) and fname not in K.starts:
+                req.append(fname)
+        out = {"type": "object", "title": K.word, "properties": props}
+        if req:
+            out["required"] = req
+        return out
+    return {"type": "string", "description": str(type_)}
+
+
+def _extract_clause_texts(clauses, fallback_line):
+    texts = []
+    for item in clauses or ():
+        line = item[1] if isinstance(item, tuple) and len(item) >= 2 else None
+        txt = _line_text(line)
+        if txt:
+            texts.append(txt)
+    if not texts and fallback_line is not None:
+        txt = _line_text(fallback_line)
+        if txt:
+            texts.append(txt)
+    return texts
+
+
+def _extract_authority_for_verb(compiler, verb_name):
+    rules = getattr(compiler, "authority_rules", ()) or ()
+    matched = []
+    for r in rules:
+        r_verb = r.get("verb") if isinstance(r, dict) else getattr(r, "verb", None)
+        if r_verb is not None and r_verb.lower() == verb_name.lower():
+            matched.append(r)
+    return matched
+
+
+def _actor_allowed_for_verb(compiler, actor_key, proc):
+    verb_rules = _extract_authority_for_verb(compiler, proc.verb)
+    if not verb_rules and not getattr(proc, "needs_actor", False):
+        return True
+    if not verb_rules and getattr(proc, "needs_actor", False):
+        return False
+    ancestors = set()
+    for ak in _kind_ancestors(compiler, actor_key):
+        ancestors.add(ak.lower())
+        K = compiler.kinds.get(ak)
+        if K is not None:
+            ancestors.add(K.word.lower())
+    allowed = False
+    for r in verb_rules:
+        kind = r.get("kind") if isinstance(r, dict) else getattr(r, "kind", "")
+        has_cond = bool(r.get("cond") if isinstance(r, dict) else getattr(r, "cond", None))
+        actors = r.get("actors") if isinstance(r, dict) else getattr(r, "actors", ())
+        if isinstance(actors, str):
+            actors = (actors,)
+        actor_lows = {str(a).lower() for a in (actors or ())}
+        if kind == "nobody" and not has_cond:
+            return False
+        if kind in ("may", "only"):
+            if ancestors & actor_lows:
+                allowed = True
+    return allowed
+
+
+def _item_guarantee_tier(item_line, cert, has_empirical=False):
+    if has_empirical:
+        return "empirical"
+    lnum = _line_number(item_line)
+    if lnum is None:
+        return "unchecked"
+    for c in cert.conditional:
+        if c.get("line") == lnum:
+            return "conditional"
+    for u in cert.unconditional:
+        if u.get("line") == lnum:
+            return "unconditional"
+    return "unchecked"
+
+
+def _format_changes_only(changes_only):
+    if changes_only is None:
+        return None
+    out = []
+    for entry in changes_only:
+        if isinstance(entry, tuple):
+            out.append(" ".join(str(x) for x in entry if x is not None))
+        else:
+            out.append(str(entry))
+    return out
+
+
+def _describe_model(source, folder=None, name=None, actor=None):
+    results, proved_rules, compiler = prove_source(source, folder=folder, name=name)
+    cert = build_certificate(source, folder=folder, name=name)
+    actor_key = None
+    actor_word = None
+    if actor is not None:
+        want = actor.strip().lower()
+        for k_key, K in compiler.kinds.items():
+            if k_key == "\0thing":
+                continue
+            if K.word.lower() == want or k_key.lower() == want:
+                actor_key = k_key
+                actor_word = K.word
+                break
+        if actor_key is None:
+            raise EnglishError(f'This program has no actor kind called "{actor}".', teach="unknown_kind")
+
+    kinds_info = []
+    for k_key, K in compiler.kinds.items():
+        if k_key == "\0thing" or getattr(K.line, "library", None):
+            continue
+        view = _role_view_for(compiler, actor_key, k_key) if actor_key is not None else None
+        allowed_fields = set(getattr(view, "shows", ())) if view is not None and getattr(view, "shows", None) is not None else None
+        hidden_fields = set(getattr(view, "never_reveal", ())) if view is not None else set()
+        fields_info = []
+        for fname, ftype in K.fields.items():
+            if allowed_fields is not None and fname not in allowed_fields:
+                continue
+            is_priv = fname in K.private_fields or fname in hidden_fields
+            fentry = {
+                "name": fname,
+                "type": compiler.type_text(ftype),
+                "private": is_priv,
+                "disclosed": not is_priv,
+                "permanent": fname in K.permanent_fields,
+                "schema": _type_to_json_schema(compiler, ftype, for_public_response=False, actor_key=actor_key),
+            }
+            if is_priv:
+                fentry["schema"]["disclosed"] = False
+            elif fname in K.starts:
+                start_val = K.starts[fname]
+                if not callable(start_val):
+                    fentry["default"] = _json_safe(start_val)
+            fields_info.append(fentry)
+        props_info = []
+        for pname, prop in K.props.every():
+            if getattr(prop.unit, "kind", None) == "library":
+                continue
+            is_priv = bool(prop.protected) or pname in hidden_fields
+            props_info.append({
+                "name": pname,
+                "type": compiler.type_text(prop.type),
+                "private": is_priv,
+                "disclosed": not is_priv,
+            })
+        adjs_info = [
+            {"name": aname, "stored": bool(adj.stored)}
+            for aname, adj in K.adjectives.every()
+            if not getattr(adj.line, "library", None)
+        ]
+        rules_info = [
+            {"text": r.text, "provably": bool(r.provably), "line": _line_number(r.line)}
+            for r in K.rules
+            if not getattr(r.line, "library", None)
+        ]
+        lifecycle = getattr(K, "lifecycle", None)
+        kentry = {
+            "name": K.word,
+            "plural": K.plural,
+            "parent": compiler.kinds[K.parent].word if K.parent in compiler.kinds else None,
+            "is_record": bool(K.is_record),
+            "fields": fields_info,
+            "computed_properties": props_info,
+            "adjectives": adjs_info,
+            "rules": rules_info,
+        }
+        if lifecycle is not None:
+            kentry["lifecycle"] = _json_safe(lifecycle)
+        kinds_info.append(kentry)
+
+    choice_sets_info = []
+    for cs in compiler.choice_sets.values():
+        if getattr(cs.line, "library", None):
+            continue
+        cs_entry = {
+            "name": cs.word,
+            "choices": list(cs.displays or cs.choices),
+            "has_payloads": bool(cs.payloads),
+        }
+        lifecycle = getattr(cs, "lifecycle", None)
+        if lifecycle is not None:
+            cs_entry["lifecycle"] = _json_safe(lifecycle)
+        choice_sets_info.append(cs_entry)
+
+    refinements_info = []
+    for ref in compiler.refinements.values():
+        if getattr(ref.line, "library", None):
+            continue
+        refinements_info.append({
+            "name": ref.word,
+            "base_type": compiler.type_text(ref.base_type),
+            "whole": bool(ref.whole),
+            "rule": ref.rule_text,
+            "bounds": _json_safe(ref.bounds) if ref.bounds is not None else None,
+        })
+
+    verbs_info = []
+    seen_procs = set()
+    for _, proc in compiler.procs.every():
+        for shape in proc.shapes:
+            if id(shape) in seen_procs or shape.unit is None or getattr(shape.line, "library", None):
+                continue
+            seen_procs.add(id(shape))
+            if actor_key is not None and not _actor_allowed_for_verb(compiler, actor_key, shape):
+                continue
+            params_info = []
+            for p in shape.params:
+                params_info.append({
+                    "name": p.name,
+                    "prep": p.prep,
+                    "type": compiler.type_text(p.type),
+                    "required": not is_opt(p.type),
+                    "schema": _type_to_json_schema(compiler, p.type, for_public_response=False, actor_key=actor_key),
+                })
+            auth = _extract_authority_for_verb(compiler, shape.verb)
+            has_ai = any(e in (shape.actual_effects or {}) for e in ("model", "judge", "web"))
+            tier = _item_guarantee_tier(shape.post_line or shape.never_fails_line or shape.line, cert, has_empirical=has_ai)
+            if tier == "unchecked" and (shape.post_line or shape.never_fails_line):
+                for r in results:
+                    if r.status == "holds" and r.line in (shape.post_line, shape.never_fails_line):
+                        tier = "unconditional"
+                        break
+            verbs_info.append({
+                "verb": shape.verb,
+                "usage": shape.usage(),
+                "line": _line_number(shape.line),
+                "params": params_info,
+                "return_type": compiler.type_text(shape.return_type) if shape.return_type else None,
+                "return_schema": (
+                    _type_to_json_schema(compiler, shape.return_type, for_public_response=True, actor_key=actor_key)
+                    if shape.return_type and not shape.returns_protected
+                    else None
+                ),
+                "returns_protected": bool(shape.returns_protected),
+                "preconditions": _extract_clause_texts(shape.pre_clauses, shape.pre_line),
+                "postconditions": _extract_clause_texts(shape.post_clauses, shape.post_line),
+                "changes_only": _format_changes_only(shape.changes_only),
+                "never_fails": shape.never_fails_line is not None,
+                "may_effects": sorted(shape.may_effects) if shape.may_effects else [],
+                "forbid_effects": sorted(shape.forbid_effects) if shape.forbid_effects else [],
+                "actual_effects": sorted((shape.actual_effects or {}).keys()),
+                "needs_actor": bool(getattr(shape, "needs_actor", False)),
+                "authority": [_json_safe(a) for a in auth],
+                "guarantee_tier": tier,
+            })
+
+    workouts_info = []
+    for _, w in compiler.workouts.every():
+        if w.unit is None or getattr(w.line, "library", None):
+            continue
+        params_info = []
+        for p in w.params:
+            params_info.append({
+                "name": p.name,
+                "prep": p.prep,
+                "type": compiler.type_text(p.type),
+                "required": not is_opt(p.type),
+                "schema": _type_to_json_schema(compiler, p.type, for_public_response=False, actor_key=actor_key),
+            })
+        has_ai = bool(w.asks) or any(e in (w.actual_effects or {}) for e in ("model", "judge", "web"))
+        tier = _item_guarantee_tier(w.post_line or w.never_fails_line or w.line, cert, has_empirical=has_ai)
+        if tier == "unchecked" and (w.post_line or w.never_fails_line):
+            for r in results:
+                if r.status == "holds" and r.line in (w.post_line, w.never_fails_line):
+                    tier = "unconditional"
+                    break
+        workouts_info.append({
+            "name": w.name,
+            "usage": w.usage(),
+            "line": _line_number(w.line),
+            "params": params_info,
+            "return_type": compiler.type_text(w.type),
+            "return_schema": (
+                _type_to_json_schema(compiler, w.type, for_public_response=True, actor_key=actor_key)
+                if not w.returns_protected
+                else None
+            ),
+            "returns_protected": bool(w.returns_protected),
+            "preconditions": _extract_clause_texts(w.pre_clauses, w.pre_line),
+            "postconditions": _extract_clause_texts(w.post_clauses, w.post_line),
+            "never_fails": w.never_fails_line is not None,
+            "asks_model": bool(w.asks),
+            "guarantee_tier": tier,
+        })
+
+    info = {
+        "file": cert.file,
+        "ast_sha256": cert.ast_sha256,
+        "actor": actor_word,
+        "kinds": kinds_info,
+        "choice_sets": choice_sets_info,
+        "refinements": refinements_info,
+        "verbs": verbs_info,
+        "workouts": workouts_info,
+        "guarantees": {
+            "unconditional": len(cert.unconditional),
+            "conditional": len(cert.conditional),
+            "empirical": len(cert.empirical),
+            "declassifications": len(cert.declassifications),
+        },
+    }
+    return info, compiler, cert, actor_key
+
+
+def _render_describe_markdown(info):
+    out = [
+        f"# Program Description: `{info['file']}`",
+        "",
+        f"- Program digest (SHA-256): `{info['ast_sha256']}`",
+    ]
+    if info["actor"]:
+        out.append(f"- Filtered for actor: `{info['actor']}`")
+    g = info["guarantees"]
+    out.append(
+        f"- Guarantees: {g['unconditional']} unconditional, {g['conditional']} conditional, "
+        f"{g['empirical']} empirical, {g['declassifications']} releases"
+    )
+    out.extend(["", "## Kinds", ""])
+    if not info["kinds"]:
+        out.append("_None._")
+    else:
+        for k in info["kinds"]:
+            parent_s = f" (kind of {k['parent']})" if k["parent"] else ""
+            out.append(f"### {k['name']}{parent_s}")
+            for f in k["fields"]:
+                priv_s = " [not disclosed]" if not f["disclosed"] else ""
+                out.append(f"- `{f['name']}` ({f['type']}){priv_s}")
+            for r in k["rules"]:
+                out.append(f"- Rule: {r['text']}")
+            out.append("")
+
+    out.extend(["## Verbs", ""])
+    if not info["verbs"]:
+        out.append("_None._")
+    else:
+        for v in info["verbs"]:
+            out.append(f"### `{v['usage']}`")
+            out.append(f"- Guarantee tier: {v['guarantee_tier']}")
+            if v["preconditions"]:
+                out.append("- Preconditions: " + "; ".join(v["preconditions"]))
+            if v["postconditions"]:
+                out.append("- Postconditions: " + "; ".join(v["postconditions"]))
+            if v["changes_only"] is not None:
+                out.append("- Changes only: " + (", ".join(v["changes_only"]) or "nothing"))
+            if v["never_fails"]:
+                out.append("- Never fails: yes")
+            if v["actual_effects"]:
+                out.append("- Effects: " + ", ".join(v["actual_effects"]))
+            out.append("")
+
+    out.extend(["## Worked-Out Values", ""])
+    if not info["workouts"]:
+        out.append("_None._")
+    else:
+        for w in info["workouts"]:
+            out.append(f"### `{w['usage']}` -> `{w['return_type']}`")
+            out.append(f"- Guarantee tier: {w['guarantee_tier']}")
+            if w["preconditions"]:
+                out.append("- Preconditions: " + "; ".join(w["preconditions"]))
+            if w["postconditions"]:
+                out.append("- Postconditions: " + "; ".join(w["postconditions"]))
+            if w["never_fails"]:
+                out.append("- Never fails: yes")
+            out.append("")
+
+    return "\n".join(out).rstrip() + "\n"
+
+
+def _render_describe_openapi(info, compiler, actor_key):
+    schemas = {}
+    for k_key, K in compiler.kinds.items():
+        if k_key == "\0thing" or getattr(K.line, "library", None):
+            continue
+        schemas[K.word] = _type_to_json_schema(compiler, k_key, for_public_response=True, actor_key=actor_key)
+    for cs in compiler.choice_sets.values():
+        if getattr(cs.line, "library", None):
+            continue
+        schemas[cs.word] = _type_to_json_schema(compiler, cs.name, for_public_response=True, actor_key=actor_key)
+    for ref in compiler.refinements.values():
+        if getattr(ref.line, "library", None):
+            continue
+        schemas[ref.word] = _type_to_json_schema(compiler, ref.name, for_public_response=True, actor_key=actor_key)
+
+    paths = {}
+    for v in info["verbs"]:
+        op_id = f"verb_{_slugify(v['verb'])}"
+        path_key = f"/verbs/{_slugify(v['verb'])}"
+        if path_key in paths:
+            suffix = "_".join(_slugify(p["name"]) for p in v["params"]) or str(v["line"] or "alt")
+            path_key = f"{path_key}_{suffix}"
+            op_id = f"{op_id}_{suffix}"
+        req_props = {}
+        req_names = []
+        for p in v["params"]:
+            req_props[p["name"]] = p["schema"]
+            if p["required"]:
+                req_names.append(p["name"])
+        resp_schema = (
+            v["return_schema"]
+            if v["return_schema"] is not None
+            else ({"type": "object", "properties": {"disclosed": {"type": "boolean", "enum": [False]}}}
+                  if v["returns_protected"]
+                  else {"type": "object", "properties": {"ok": {"type": "boolean"}}})
+        )
+        paths[path_key] = {
+            "post": {
+                "operationId": op_id,
+                "summary": v["usage"],
+                "x-guarantee-tier": v["guarantee_tier"],
+                "x-never-fails": v["never_fails"],
+                "requestBody": {
+                    "required": bool(req_names),
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": req_props,
+                                "required": req_names,
+                            }
+                        }
+                    },
+                },
+                "responses": {
+                    "200": {
+                        "description": "Completed action",
+                        "content": {"application/json": {"schema": resp_schema}},
+                    }
+                },
+            }
+        }
+    for w in info["workouts"]:
+        op_id = f"value_{_slugify(w['name'])}"
+        path_key = f"/values/{_slugify(w['name'])}"
+        req_props = {}
+        req_names = []
+        for p in w["params"]:
+            req_props[p["name"]] = p["schema"]
+            if p["required"]:
+                req_names.append(p["name"])
+        resp_schema = (
+            {"type": "object", "properties": {"result": w["return_schema"]}, "required": ["result"]}
+            if w["return_schema"] is not None
+            else {"type": "object", "properties": {"disclosed": {"type": "boolean", "enum": [False]}}}
+        )
+        paths[path_key] = {
+            "post": {
+                "operationId": op_id,
+                "summary": w["usage"],
+                "x-guarantee-tier": w["guarantee_tier"],
+                "x-never-fails": w["never_fails"],
+                "requestBody": {
+                    "required": bool(req_names),
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": req_props,
+                                "required": req_names,
+                            }
+                        }
+                    },
+                },
+                "responses": {
+                    "200": {
+                        "description": "Computed answer",
+                        "content": {"application/json": {"schema": resp_schema}},
+                    }
+                },
+            }
+        }
+
+    doc = {
+        "openapi": "3.1.0",
+        "info": {
+            "title": info["file"],
+            "version": "1.0.0",
+            "x-ast-sha256": info["ast_sha256"],
+        },
+        "paths": paths,
+        "components": {"schemas": schemas},
+    }
+    return json.dumps(doc, indent=2, ensure_ascii=False)
+
+
+def _render_describe_mcp(info):
+    tools = []
+    used_names = set()
+    for v in info["verbs"]:
+        tname = _slugify(v["verb"])
+        if tname in used_names:
+            tname = f"{tname}_{v['line'] or len(tools)}"
+        used_names.add(tname)
+        props = {p["name"]: p["schema"] for p in v["params"]}
+        req = [p["name"] for p in v["params"] if p["required"]]
+        tool = {
+            "name": tname,
+            "description": v["usage"],
+            "inputSchema": {
+                "type": "object",
+                "properties": props,
+                "required": req,
+            },
+            "annotations": {
+                "readOnlyHint": v["changes_only"] == [] and not v["actual_effects"],
+                "guaranteeTier": v["guarantee_tier"],
+                "preconditions": v["preconditions"],
+                "postconditions": v["postconditions"],
+                "changesOnly": v["changes_only"],
+                "neverFails": v["never_fails"],
+                "effects": v["actual_effects"],
+                "authority": v["authority"],
+            },
+        }
+        if v["return_schema"] is not None:
+            tool["outputSchema"] = v["return_schema"]
+        elif v["returns_protected"]:
+            tool["annotations"]["disclosed"] = False
+        tools.append(tool)
+
+    for w in info["workouts"]:
+        tname = f"work_out_{_slugify(w['name'])}"
+        if tname in used_names:
+            tname = f"{tname}_{w['line'] or len(tools)}"
+        used_names.add(tname)
+        props = {p["name"]: p["schema"] for p in w["params"]}
+        req = [p["name"] for p in w["params"] if p["required"]]
+        tool = {
+            "name": tname,
+            "description": w["usage"],
+            "inputSchema": {
+                "type": "object",
+                "properties": props,
+                "required": req,
+            },
+            "annotations": {
+                "readOnlyHint": True,
+                "guaranteeTier": w["guarantee_tier"],
+                "preconditions": w["preconditions"],
+                "postconditions": w["postconditions"],
+                "neverFails": w["never_fails"],
+                "asksModel": w["asks_model"],
+            },
+        }
+        if w["return_schema"] is not None:
+            tool["outputSchema"] = w["return_schema"]
+        elif w["returns_protected"]:
+            tool["annotations"]["disclosed"] = False
+        tools.append(tool)
+
+    return json.dumps({"file": info["file"], "ast_sha256": info["ast_sha256"], "tools": tools}, indent=2, ensure_ascii=False)
+
+
+def describe_program(source, *, folder=None, name=None, fmt="markdown", actor=None) -> str:
+    if fmt not in ("markdown", "json", "openapi", "mcp-tools"):
+        raise EnglishError("Choose one of: markdown, json, openapi, mcp-tools.", teach="sentence_form")
+    info, compiler, _, actor_key = _describe_model(source, folder=folder, name=name, actor=actor)
+    if fmt == "json":
+        return json.dumps(info, indent=2, ensure_ascii=False)
+    if fmt == "markdown":
+        return _render_describe_markdown(info)
+    if fmt == "openapi":
+        return _render_describe_openapi(info, compiler, actor_key)
+    return _render_describe_mcp(info)
+
+
+def _remap_vid(vid, shared_count, offset):
+    return vid if vid < shared_count else vid + offset
+
+
+def _remap_term(term, shared_count, offset):
+    if not isinstance(term, LinTerm):
+        return term
+    return LinTerm(term.const, {_remap_vid(k, shared_count, offset): v for k, v in term.coeffs.items()})
+
+
+def _remap_sym_val(val, shared_count, offset):
+    if isinstance(val, tuple) and val:
+        tag = val[0]
+        if tag == "rat":
+            return ("rat", _remap_term(val[1], shared_count, offset))
+        if tag == "sym":
+            return ("sym", _remap_vid(val[1], shared_count, offset))
+    return val
+
+
+def _merge_path_states(base_count, old_st, old_ans, new_st, new_ans):
+    merged = old_st.copy()
+    offset = len(old_st.metas) - base_count
+    for meta in new_st.metas[base_count:]:
+        new_vid = meta.vid + offset
+        merged.metas.append(
+            type(meta)(
+                new_vid,
+                meta.kind,
+                meta.type_,
+                meta.label,
+                meta.domain,
+                meta.source,
+                meta.question,
+                meta.subject,
+                meta.choices,
+                meta.scale,
+                meta.is_likelihood,
+            )
+        )
+    for term, op, rhs in new_st.lin:
+        merged.lin.append((
+            _remap_term(term, base_count, offset),
+            op,
+            _remap_term(rhs, base_count, offset) if isinstance(rhs, LinTerm) else rhs,
+        ))
+    for a, b in new_st.eqs:
+        merged.eqs.append((_remap_sym_val(a, base_count, offset), _remap_sym_val(b, base_count, offset)))
+    for a, b in new_st.neqs:
+        merged.neqs.append((_remap_sym_val(a, base_count, offset), _remap_sym_val(b, base_count, offset)))
+    for k, dom in new_st.domains.items():
+        rk = _remap_sym_val(k, base_count, offset)
+        if rk in merged.domains:
+            merged.domains[rk] = merged.domains[rk] & set(dom)
+        else:
+            merged.domains[rk] = set(dom)
+    for wv in new_st.whole_vids:
+        merged.whole_vids.add(_remap_vid(wv, base_count, offset))
+    for nwt in new_st.not_whole_terms:
+        merged.not_whole_terms.append(_remap_term(nwt, base_count, offset))
+    remapped_new_ans = _remap_sym_val(new_ans, base_count, offset)
+    return merged, old_ans, remapped_new_ans
+
+
+def _eval_sym_val_in_model(val, model):
+    if isinstance(val, tuple) and val:
+        tag = val[0]
+        if tag == "rat":
+            return val[1].eval(model)
+        if tag == "lit":
+            return val[1]
+        if tag == "sym":
+            return model.get(val[1])
+    return None
+
+
+def _extract_witness(merged, model, params, old_ans, new_ans, ret_type):
+    inputs = {}
+    for p in params:
+        val = merged.env.get(p.name)
+        concrete = _eval_sym_val_in_model(val, model)
+        if concrete is not None:
+            inputs[p.name] = _format_val(concrete, p.type)
+    old_c = _eval_sym_val_in_model(old_ans, model)
+    new_c = _eval_sym_val_in_model(new_ans, model)
+    return {
+        "inputs": inputs,
+        "old_value": _format_val(old_c, ret_type) if old_c is not None else str(old_ans),
+        "new_value": _format_val(new_c, ret_type) if new_c is not None else str(new_ans),
+    }
+
+
+def _has_loop_or_opaque(steps):
+    found = [False]
+
+    def visit(step):
+        if isinstance(step, (SLoop, SOpaque, SUnknown, SJudge, SAsk)):
+            found[0] = True
+
+    _collect_steps_recursive(steps, visit)
+    return found[0]
+
+
+def _symbolic_compare_workouts(old_compiler, new_compiler, old_w, new_w):
+    if old_w.asks or new_w.asks:
+        return None
+    if not old_w.sym_body or not new_w.sym_body:
+        return None
+    if _has_loop_or_opaque(old_w.sym_body) or _has_loop_or_opaque(new_w.sym_body):
+        return None
+    old_v = Verifier(old_compiler, check_rules=False)
+    new_v = Verifier(new_compiler, check_rules=False)
+    try:
+        base_states = old_v._init_role_states(
+            old_w.params,
+            old_w.pre_sym,
+            old_w.pre_line,
+            pre_clauses=getattr(old_w, "pre_clauses", ()),
+        )
+        new_pre_clauses = getattr(new_w, "pre_clauses", ())
+        if not new_pre_clauses and new_w.pre_sym is not None:
+            new_pre_clauses = ((new_w.pre_sym, new_w.pre_line),)
+        for c_sym, _ in new_pre_clauses:
+            if c_sym is None or isinstance(c_sym, SUnknown):
+                continue
+            filtered = []
+            for st in base_states:
+                filtered.extend(new_v._split_cond(c_sym, True, st))
+            base_states = filtered
+        base_states = [st for st in base_states if st.check_sat()[0]]
+        if not base_states:
+            return {
+                "name": old_w.name,
+                "kind": "workout",
+                "status": "equivalent",
+                "method": "symbolic",
+                "empirical": False,
+                "note": "No input satisfies both versions' preconditions.",
+            }
+        for base_st in base_states:
+            base_count = len(base_st.metas)
+            old_returns = []
+            new_returns = []
+            old_v._exec_steps(old_w.sym_body, [base_st.copy()], return_bucket=old_returns)
+            new_v._exec_steps(new_w.sym_body, [base_st.copy()], return_bucket=new_returns)
+            if not old_returns or not new_returns:
+                return None
+            for old_st, old_ans in old_returns:
+                if old_st.approx_used or (isinstance(old_ans, tuple) and old_ans and old_ans[0] == "unknown"):
+                    return None
+                for new_st, new_ans in new_returns:
+                    if new_st.approx_used or (isinstance(new_ans, tuple) and new_ans and new_ans[0] == "unknown"):
+                        return None
+                    merged, oa, na = _merge_path_states(base_count, old_st, old_ans, new_st, new_ans)
+                    sat_pair, _ = merged.check_sat()
+                    if not sat_pair:
+                        continue
+                    if (isinstance(oa, tuple) and oa[0] == "rat"
+                            and isinstance(na, tuple) and na[0] == "rat"):
+                        diff_term = oa[1] - na[1]
+                        if diff_term.is_const() and diff_term.const == 0:
+                            continue
+                        for op in ("<", ">"):
+                            probe = merged.copy()
+                            probe.add_lin(diff_term, op, Fraction(0))
+                            ok, model = probe.check_sat()
+                            if ok:
+                                return {
+                                    "name": old_w.name,
+                                    "kind": "workout",
+                                    "status": "changed",
+                                    "method": "symbolic",
+                                    "empirical": False,
+                                    "witness": _extract_witness(probe, model, old_w.params, oa, na, old_w.type),
+                                }
+                    elif (isinstance(oa, tuple) and oa[0] in ("lit", "sym")
+                          and isinstance(na, tuple) and na[0] in ("lit", "sym")):
+                        if oa == na:
+                            continue
+                        probe = merged.copy()
+                        probe.add_neq(oa, na)
+                        ok, model = probe.check_sat()
+                        if ok:
+                            return {
+                                "name": old_w.name,
+                                "kind": "workout",
+                                "status": "changed",
+                                "method": "symbolic",
+                                "empirical": False,
+                                "witness": _extract_witness(probe, model, old_w.params, oa, na, old_w.type),
+                            }
+                    else:
+                        return None
+        return {
+            "name": old_w.name,
+            "kind": "workout",
+            "status": "equivalent",
+            "method": "symbolic",
+            "empirical": False,
+            "note": "Proved identical on all paths satisfying both preconditions.",
+        }
+    except _CantTell:
+        return None
+
+
+class _SplitMixRng:
+    def __init__(self, seed):
+        self.state = _seed_to_u64(seed)
+
+    def next_u64(self):
+        self.state, z = _splitmix64_step(self.state)
+        return z
+
+    def randint(self, lo, hi):
+        if lo >= hi:
+            return lo
+        span = hi - lo + 1
+        return lo + (self.next_u64() % span)
+
+    def choice(self, items):
+        return items[self.next_u64() % len(items)]
+
+
+def _sample_value(compiler, type_, rng, depth=0):
+    if is_opt(type_):
+        if rng.randint(0, 4) == 0:
+            return None
+        return _sample_value(compiler, base(type_), rng, depth)
+    if type_ == "number":
+        if rng.randint(0, 2) == 0:
+            return Fraction(rng.randint(-50, 200), rng.choice((1, 2, 4, 10)))
+        return Fraction(rng.randint(-50, 200))
+    if type_ == "money" or type_ in compiler.currencies:
+        return Fraction(rng.randint(0, 50000), 100)
+    if type_ == "percent":
+        return Fraction(rng.randint(0, 100), 100)
+    if type_ == "time":
+        return Fraction(rng.randint(0, 3600))
+    if type_ == "yes or no":
+        return bool(rng.randint(0, 1))
+    if type_ == "text":
+        pool = ("", "a", "alpha", "beta", "guest", "vip", "test", "urgent")
+        return rng.choice(pool)
+    if type_ in compiler.choice_sets:
+        cs = compiler.choice_sets[type_]
+        choices = list(cs.displays or cs.choices)
+        return rng.choice(choices) if choices else ""
+    if type_ in compiler.refinements:
+        ref = compiler.refinements[type_]
+        if ref.finite_values:
+            return rng.choice(list(ref.finite_values))
+        if ref.bounds is not None:
+            lo = ref.bounds[0] if ref.bounds[0] is not None else Fraction(0)
+            hi = ref.bounds[2] if len(ref.bounds) == 4 and ref.bounds[2] is not None else (
+                ref.bounds[1] if len(ref.bounds) == 2 and ref.bounds[1] is not None else lo + Fraction(100)
+            )
+            if ref.whole:
+                ilo = int(lo) if lo == int(lo) else int(lo) + 1
+                ihi = int(hi)
+                return Fraction(rng.randint(ilo, max(ilo, ihi)))
+            return lo + (hi - lo) * Fraction(rng.randint(0, 100), 100)
+        return _sample_value(compiler, ref.base_type, rng, depth + 1)
+    if is_list(type_) and depth < 2:
+        n = rng.randint(0, 4)
+        it = item_type(type_)
+        return [_sample_value(compiler, it, rng, depth + 1) for _ in range(n)]
+    if type_ in compiler.kinds and depth < 2:
+        K = compiler.kinds[type_]
+        fields = {}
+        for fname, ftype in K.fields.items():
+            fields[fname] = _sample_value(compiler, ftype, rng, depth + 1)
+        return Thing(type_, f"sample_{rng.randint(1, 999)}", fields, serial=rng.randint(1, 100000))
+    return Fraction(rng.randint(0, 50))
+
+
+def _eval_workout_concrete(world, workout, arg_map):
+    frame = Env(world.globals)
+    for k, v in arg_map.items():
+        frame.vars[k] = v
+    try:
+        for step in workout.body:
+            step(frame)
+    except _Answer as ans:
+        return True, ans.value
+    except EnglishError as err:
+        return False, err.message
+    return False, "finished without an answer"
+
+
+def _empirical_compare_workouts(old_compiler, new_compiler, old_w, new_w, samples, seed):
+    rng = _SplitMixRng(seed)
+    old_world = World(out=lambda _t: None, ask=lambda _q: None, testing=True)
+    new_world = World(out=lambda _t: None, ask=lambda _q: None, testing=True)
+    old_world.currencies = dict(old_compiler.currencies)
+    new_world.currencies = dict(new_compiler.currencies)
+    valid_runs = 0
+    for _ in range(max(1, samples)):
+        args = {}
+        for p in old_w.params:
+            args[p.name] = _sample_value(old_compiler, p.type, rng)
+        with no_digit_limit(), using_currencies(old_world.currencies):
+            ok_old, val_old = _eval_workout_concrete(old_world, old_w, args)
+        with no_digit_limit(), using_currencies(new_world.currencies):
+            ok_new, val_new = _eval_workout_concrete(new_world, new_w, args)
+        if not ok_old and not ok_new:
+            continue
+        valid_runs += 1
+        if ok_old != ok_new or val_old != val_new:
+            inputs_fmt = {p.name: _format_val(args[p.name], p.type) for p in old_w.params}
+            return {
+                "name": old_w.name,
+                "kind": "workout",
+                "status": "changed",
+                "method": "empirical",
+                "empirical": True,
+                "samples_run": valid_runs,
+                "witness": {
+                    "inputs": inputs_fmt,
+                    "old_value": _format_val(val_old, old_w.type) if ok_old else f"failed: {val_old}",
+                    "new_value": _format_val(val_new, new_w.type) if ok_new else f"failed: {val_new}",
+                },
+                "note": f"Difference found during empirical testing across {valid_runs} cases.",
+            }
+    return {
+        "name": old_w.name,
+        "kind": "workout",
+        "status": "no_difference_found",
+        "method": "empirical",
+        "empirical": True,
+        "samples_run": valid_runs,
+        "note": f"Tested across {valid_runs} cases, not universally proved.",
+    }
+
+
+def _params_signature(params):
+    return tuple((p.prep, p.type) for p in params)
+
+
+def _promise_key(res):
+    return res.rule_text or _line_text(res.line) or res.message
+
+
+def semantic_diff(old_source, new_source, *, old_folder=None, new_folder=None, samples=500, seed=0) -> dict:
+    old_results, old_proved_rules, old_compiler = prove_source(old_source, folder=old_folder)
+    new_results, new_proved_rules, new_compiler = prove_source(new_source, folder=new_folder)
+    old_sha = compute_ast_sha256(old_source, folder=old_folder, program=old_compiler)
+    new_sha = compute_ast_sha256(new_source, folder=new_folder, program=new_compiler)
+
+    old_workouts = {
+        w.name: w
+        for _, w in old_compiler.workouts.every()
+        if w.unit is not None and not getattr(w.line, "library", None)
+    }
+    new_workouts = {
+        w.name: w
+        for _, w in new_compiler.workouts.every()
+        if w.unit is not None and not getattr(w.line, "library", None)
+    }
+
+    old_procs = {}
+    for _, p in old_compiler.procs.every():
+        for shape in p.shapes:
+            if shape.unit is not None and not getattr(shape.line, "library", None):
+                old_procs[shape.verb] = shape
+    new_procs = {}
+    for _, p in new_compiler.procs.every():
+        for shape in p.shapes:
+            if shape.unit is not None and not getattr(shape.line, "library", None):
+                new_procs[shape.verb] = shape
+
+    added_values = sorted(set(new_workouts) - set(old_workouts))
+    removed_values = sorted(set(old_workouts) - set(new_workouts))
+    added_verbs = sorted(set(new_procs) - set(old_procs))
+    removed_verbs = sorted(set(old_procs) - set(new_procs))
+    signature_changes = []
+    compared = []
+
+    for wname in sorted(set(old_workouts) & set(new_workouts)):
+        ow = old_workouts[wname]
+        nw = new_workouts[wname]
+        if _params_signature(ow.params) != _params_signature(nw.params) or ow.type != nw.type:
+            signature_changes.append({
+                "name": wname,
+                "kind": "workout",
+                "message": f'In the previous version, "{wname}" takes different roles or answer kind than in the new version, so they cannot be compared automatically.',
+            })
+            continue
+        sym_res = _symbolic_compare_workouts(old_compiler, new_compiler, ow, nw)
+        if sym_res is not None:
+            compared.append(sym_res)
+        elif not ow.asks and not nw.asks:
+            compared.append(_empirical_compare_workouts(old_compiler, new_compiler, ow, nw, samples, seed))
+        else:
+            compared.append({
+                "name": wname,
+                "kind": "workout",
+                "status": "skipped",
+                "method": "empirical",
+                "empirical": True,
+                "note": "Model-backed worked-out value cannot be compared deterministically.",
+            })
+
+    for vname in sorted(set(old_procs) & set(new_procs)):
+        op = old_procs[vname]
+        np = new_procs[vname]
+        if _params_signature(op.params) != _params_signature(np.params) or op.return_type != np.return_type:
+            signature_changes.append({
+                "name": vname,
+                "kind": "verb",
+                "message": f'In the previous version, "{vname}" takes different roles than in the new version, so they cannot be compared automatically.',
+            })
+
+    old_holding = {_promise_key(r) for r in old_results if r.status == "holds"} | set(old_proved_rules or ())
+    new_holding = {_promise_key(r) for r in new_results if r.status == "holds"} | set(new_proved_rules or ())
+    new_failed_map = {_promise_key(r): r.status for r in new_results if r.status != "holds"}
+
+    preserved_promises = sorted(old_holding & new_holding)
+    broken_promises = []
+    for claim in sorted(old_holding - new_holding):
+        broken_promises.append({
+            "claim": claim,
+            "new_status": new_failed_map.get(claim, "removed_or_unproved"),
+        })
+    new_promises = sorted(new_holding - old_holding)
+
+    return {
+        "old_ast_sha256": old_sha,
+        "new_ast_sha256": new_sha,
+        "identical_ast": old_sha == new_sha,
+        "compared": compared,
+        "added_values": added_values,
+        "removed_values": removed_values,
+        "added_verbs": added_verbs,
+        "removed_verbs": removed_verbs,
+        "signature_changes": signature_changes,
+        "preserved_promises": preserved_promises,
+        "broken_promises": broken_promises,
+        "new_promises": new_promises,
+        "seed": seed,
+        "samples": samples,
+    }
+
+
+def _cond_mentions_slot(cond, slot):
+    found = [False]
+
+    def visit(node):
+        if isinstance(node, SVar) and node.slot == slot:
+            found[0] = True
+
+    _walk_expr(cond, visit)
+    return found[0]
+
+
+def _cond_has_threshold_cmp(cond, slot):
+    found = [False]
+
+    def visit(node):
+        if isinstance(node, SCmp) and node.op in (">=", ">", "<=", "<"):
+            if _cond_mentions_slot(node.left, slot) or _cond_mentions_slot(node.right, slot):
+                found[0] = True
+
+    _walk_expr(cond, visit)
+    return found[0]
+
+
+def _cond_has_between(cond, slot):
+    found = [False]
+
+    def visit(node):
+        if isinstance(node, SBetween) and _cond_mentions_slot(node.val, slot):
+            found[0] = True
+
+    _walk_expr(cond, visit)
+    return found[0]
+
+
+def _step_mutates_state(step):
+    mutated = [False]
+
+    def visit(s):
+        if isinstance(s, SAssign) and s.target_kind in ("field", "global"):
+            mutated[0] = True
+        elif isinstance(s, (SAugAssign, SSetAdj, SCreate, SRemove, SMutate, SCollUpdate)):
+            if isinstance(s, SAugAssign) and s.target_kind == "local":
+                return
+            mutated[0] = True
+
+    _collect_steps_recursive((step,), visit)
+    return mutated[0]
+
+
+def _steps_have_ai_call(steps):
+    found = [False]
+
+    def visit(s):
+        if isinstance(s, SJudge):
+            found[0] = True
+        elif isinstance(s, SAsk) and s.source == "model":
+            found[0] = True
+        elif isinstance(s, SCall) and s.proc is not None:
+            if any(k in (s.proc.actual_effects or {}) for k in ("model", "judge")):
+                found[0] = True
+
+    _collect_steps_recursive(steps, visit)
+    return found[0]
+
+
+def _scan_lines_for_acting_or_find(lines):
+    has_acting = False
+    bare_finds = []
+
+    def walk(seq):
+        nonlocal has_acting
+        for idx, line in enumerate(seq):
+            toks = line.tokens
+            if len(toks) >= 2 and toks[0].is_word("acting") and toks[1].is_word("as"):
+                has_acting = True
+            if len(toks) >= 2 and toks[0].is_word("find"):
+                has_fallback = False
+                if idx + 1 < len(seq):
+                    nxt = seq[idx + 1].tokens
+                    if len(nxt) >= 3 and nxt[0].is_word("if") and nxt[1].is_word("none"):
+                        has_fallback = True
+                if not has_fallback:
+                    bare_finds.append(line)
+            if line.children:
+                walk(line.children)
+
+    walk(lines)
+    return has_acting, bare_finds
+
+
+def _is_money_type(compiler, type_):
+    if not isinstance(type_, str):
+        return False
+    plain = base(type_)
+    return plain == "money" or plain in compiler.currencies or is_currency_type(plain)
+
+
+def _walk_questions_block(steps, compiler, display_file, proved_set, questions, seen, *, caught_all=False, caught_kinds=frozenset(), judge_slots=None, enclosing_never_fails=False):
+    if judge_slots is None:
+        judge_slots = {}
+    local_judges = dict(judge_slots)
+    if not steps:
+        return
+    for step in steps:
+        if step is None:
+            continue
+        if isinstance(step, SSeq):
+            _walk_questions_block(
+                step.steps, compiler, display_file, proved_set, questions, seen,
+                caught_all=caught_all, caught_kinds=caught_kinds, judge_slots=local_judges,
+                enclosing_never_fails=enclosing_never_fails,
+            )
+            continue
+        if isinstance(step, SAtomic):
+            _walk_questions_block(
+                step.body, compiler, display_file, proved_set, questions, seen,
+                caught_all=caught_all, caught_kinds=caught_kinds, judge_slots=local_judges,
+                enclosing_never_fails=enclosing_never_fails,
+            )
+            continue
+        if isinstance(step, STry):
+            has_all = caught_all or any(tests is None for tests, _ in step.handlers)
+            extra = set(caught_kinds)
+            for cnames in getattr(step, "caught_names", ()):
+                if cnames is not None:
+                    extra.update(str(c).lower() for c in cnames)
+            _walk_questions_block(
+                step.body, compiler, display_file, proved_set, questions, seen,
+                caught_all=has_all, caught_kinds=frozenset(extra), judge_slots=local_judges,
+                enclosing_never_fails=enclosing_never_fails,
+            )
+            for _, hbody in step.handlers:
+                _walk_questions_block(
+                    hbody, compiler, display_file, proved_set, questions, seen,
+                    caught_all=caught_all, caught_kinds=caught_kinds, judge_slots=local_judges,
+                    enclosing_never_fails=enclosing_never_fails,
+                )
+            _walk_questions_block(
+                step.always_steps, compiler, display_file, proved_set, questions, seen,
+                caught_all=caught_all, caught_kinds=caught_kinds, judge_slots=local_judges,
+                enclosing_never_fails=enclosing_never_fails,
+            )
+            continue
+        if isinstance(step, SJudge):
+            if step.lslot is not None:
+                local_judges[step.lslot] = (step.lname or "likelihood", step.line)
+            if step.cset is None and step.slot is not None:
+                local_judges[step.slot] = (step.name or "chance", step.line)
+            protected = caught_all or any("model" in k for k in caught_kinds)
+            if not protected:
+                key = ("unprotected_external_call", _line_file(step.line, display_file), _line_number(step.line))
+                if key not in seen:
+                    seen.add(key)
+                    questions.append({
+                        "check": "unprotected_external_call",
+                        "severity": "question",
+                        "file": key[1],
+                        "line": key[2],
+                        "question": "What should happen here if no model is available?",
+                        "detail": 'Wrap this "Judge" call in a "Try:" block with an "If that fails:" fallback.',
+                        "source": "static",
+                        "advisory": False,
+                    })
+            continue
+        if isinstance(step, SAsk) and step.source in ("model", "web"):
+            need = "model" if step.source == "model" else "web"
+            protected = caught_all or any(need in k for k in caught_kinds)
+            if not protected:
+                key = ("unprotected_external_call", _line_file(step.line, display_file), _line_number(step.line))
+                if key not in seen:
+                    seen.add(key)
+                    what = "no model is available" if step.source == "model" else "the web request fails"
+                    questions.append({
+                        "check": "unprotected_external_call",
+                        "severity": "question",
+                        "file": key[1],
+                        "line": key[2],
+                        "question": f"What should happen here if {what}?",
+                        "detail": 'Add a "Try:" block with an explicit fallback for external failures.',
+                        "source": "static",
+                        "advisory": False,
+                    })
+            continue
+        if isinstance(step, SIf):
+            for jslot, (jname, _) in local_judges.items():
+                if len(step.branches) == 1:
+                    cond, _ = step.branches[0]
+                    if _cond_has_threshold_cmp(cond, jslot) and not _cond_has_between(cond, jslot):
+                        key = ("judge_binary_threshold", _line_file(step.line, display_file), _line_number(step.line))
+                        if key not in seen:
+                            seen.add(key)
+                            questions.append({
+                                "check": "judge_binary_threshold",
+                                "severity": "question",
+                                "file": key[1],
+                                "line": key[2],
+                                "question": f'Should borderline "{jname}" values go to review instead of a single binary cutoff?',
+                                "detail": 'A single cutoff on a judge chance leaves no uncertainty band for human review.',
+                                "source": "static",
+                                "advisory": False,
+                            })
+            for cond, body in step.branches:
+                _check_expr_gaps(cond, step.line, compiler, display_file, proved_set, questions, seen, enclosing_never_fails)
+                _walk_questions_block(
+                    body, compiler, display_file, proved_set, questions, seen,
+                    caught_all=caught_all, caught_kinds=caught_kinds, judge_slots=local_judges,
+                    enclosing_never_fails=enclosing_never_fails,
+                )
+            _walk_questions_block(
+                step.else_steps, compiler, display_file, proved_set, questions, seen,
+                caught_all=caught_all, caught_kinds=caught_kinds, judge_slots=local_judges,
+                enclosing_never_fails=enclosing_never_fails,
+            )
+            continue
+        if isinstance(step, SLoop):
+            _check_expr_gaps(step.cond, step.line, compiler, display_file, proved_set, questions, seen, enclosing_never_fails)
+            _walk_questions_block(
+                step.body, compiler, display_file, proved_set, questions, seen,
+                caught_all=caught_all, caught_kinds=caught_kinds, judge_slots=local_judges,
+                enclosing_never_fails=enclosing_never_fails,
+            )
+            continue
+        if isinstance(step, SAssign):
+            _check_expr_gaps(step.expr, step.line, compiler, display_file, proved_set, questions, seen, enclosing_never_fails)
+        elif isinstance(step, SAugAssign):
+            _check_expr_gaps(step.expr, step.line, compiler, display_file, proved_set, questions, seen, enclosing_never_fails)
+            if step.op == "/" and not enclosing_never_fails:
+                if not (isinstance(step.expr, SConst) and step.expr.value not in (0, Fraction(0))):
+                    key = ("unguarded_money_or_division", _line_file(step.line, display_file), _line_number(step.line))
+                    if key not in seen:
+                        seen.add(key)
+                        questions.append({
+                            "check": "unguarded_money_or_division",
+                            "severity": "question",
+                            "file": key[1],
+                            "line": key[2],
+                            "question": "Can this divisor ever be zero?",
+                            "detail": "Add a zero check or a proved non-zero rule before dividing.",
+                            "source": "static",
+                            "advisory": False,
+                        })
+            elif step.op == "-" and not enclosing_never_fails:
+                is_money = False
+                has_proved_guard = False
+                if step.target_kind == "field" and step.thing_kind in compiler.kinds:
+                    K = compiler.kinds[step.thing_kind]
+                    ftype = K.fields.get(step.prop)
+                    is_money = _is_money_type(compiler, ftype)
+                    has_proved_guard = any(r.text in proved_set and r.prop == step.prop for r in K.rules)
+                elif step.target_kind in ("local", "global") and isinstance(step.expr, (SConst, SVar, SField, SBin)):
+                    is_money = _is_money_type(compiler, getattr(step.expr, "type_", None))
+                if is_money and not has_proved_guard:
+                    key = ("unguarded_money_or_division", _line_file(step.line, display_file), _line_number(step.line))
+                    if key not in seen:
+                        seen.add(key)
+                        questions.append({
+                            "check": "unguarded_money_or_division",
+                            "severity": "question",
+                            "file": key[1],
+                            "line": key[2],
+                            "question": "Can this monetary subtraction drop below zero?",
+                            "detail": "Add a proved non-negative rule or check funds before subtracting money.",
+                            "source": "static",
+                            "advisory": False,
+                        })
+        elif isinstance(step, SReturn):
+            _check_expr_gaps(step.expr, step.line, compiler, display_file, proved_set, questions, seen, enclosing_never_fails)
+        elif isinstance(step, SNoop):
+            for ex in step.exprs:
+                _check_expr_gaps(ex, None, compiler, display_file, proved_set, questions, seen, enclosing_never_fails)
+
+
+def _check_expr_gaps(expr, line, compiler, display_file, proved_set, questions, seen, enclosing_never_fails):
+    if expr is None:
+        return
+
+    def visit(node):
+        if isinstance(node, SBin) and node.op == "/" and not enclosing_never_fails:
+            if not (isinstance(node.right, SConst) and node.right.value not in (0, Fraction(0))):
+                key = ("unguarded_money_or_division", _line_file(line, display_file), _line_number(line))
+                if key not in seen:
+                    seen.add(key)
+                    questions.append({
+                        "check": "unguarded_money_or_division",
+                        "severity": "question",
+                        "file": key[1],
+                        "line": key[2],
+                        "question": "Can this divisor ever be zero?",
+                        "detail": "Add a zero check or a proved non-zero precondition before dividing.",
+                        "source": "static",
+                        "advisory": False,
+                    })
+        elif isinstance(node, SBin) and node.op == "-" and _is_money_type(compiler, node.type_) and not enclosing_never_fails:
+            key = ("unguarded_money_or_division", _line_file(line, display_file), _line_number(line))
+            if key not in seen:
+                seen.add(key)
+                questions.append({
+                    "check": "unguarded_money_or_division",
+                    "severity": "question",
+                    "file": key[1],
+                    "line": key[2],
+                    "question": "Can this monetary subtraction produce a negative amount?",
+                    "detail": "Guard the subtraction or add a proved non-negative guarantee.",
+                    "source": "static",
+                    "advisory": False,
+                })
+        elif isinstance(node, SMustSucceed):
+            nline = node.line or line
+            key = ("unhandled_optional_or_find", _line_file(nline, display_file), _line_number(nline))
+            if key not in seen:
+                seen.add(key)
+                questions.append({
+                    "check": "unhandled_optional_or_find",
+                    "severity": "question",
+                    "file": key[1],
+                    "line": key[2],
+                    "question": "Should a missing value here fall back gracefully instead of failing abruptly?",
+                    "detail": 'This lookup uses "or else fail because ..." with no graceful fallback.',
+                    "source": "static",
+                    "advisory": False,
+                })
+
+    _walk_expr(expr, visit)
+
+
+def _check_lifecycle_and_authority_and_privacy_gaps(top_steps, compiler, display_file, parsed_lines, questions, seen):
+    has_acting, bare_finds = _scan_lines_for_acting_or_find(parsed_lines)
+    auth_rules = getattr(compiler, "authority_rules", ()) or ()
+    uses_authority = bool(auth_rules) or has_acting or any(
+        getattr(shape, "needs_actor", False)
+        for _, proc in compiler.procs.every()
+        for shape in proc.shapes
+        if not getattr(shape.line, "library", None)
+    )
+
+    mutated_choice_fields = {}
+    all_steps = [tuple(getattr(st, "sym", None) for st in top_steps)]
+    seen_procs = set()
+    for _, proc in compiler.procs.every():
+        for shape in proc.shapes:
+            if id(shape) in seen_procs or shape.unit is None or getattr(shape.line, "library", None):
+                continue
+            seen_procs.add(id(shape))
+            all_steps.append(shape.sym_body)
+            if uses_authority:
+                mutates = bool(shape.changes_only) or any(_step_mutates_state(s) for s in shape.sym_body)
+                if mutates:
+                    v_auth = _extract_authority_for_verb(compiler, shape.verb)
+                    if not v_auth and not getattr(shape, "needs_actor", False):
+                        key = ("unguarded_mutating_verb", _line_file(shape.line, display_file), _line_number(shape.line))
+                        if key not in seen:
+                            seen.add(key)
+                            questions.append({
+                                "check": "unguarded_mutating_verb",
+                                "severity": "question",
+                                "file": key[1],
+                                "line": key[2],
+                                "question": f'Who is allowed to run "{shape.verb}"?',
+                                "detail": 'This state-changing verb has no authority rule in a program that uses authority.',
+                                "source": "static",
+                                "advisory": False,
+                            })
+
+    for _, w in compiler.workouts.every():
+        if w.unit is not None and not getattr(w.line, "library", None):
+            all_steps.append(w.sym_body)
+    for _, rbody, _ in getattr(compiler, "reactions_sym", ()):
+        all_steps.append(rbody)
+    for sbody, _ in getattr(compiler, "settled_sym", ()):
+        all_steps.append(sbody)
+
+    def collect_mutations(step):
+        if isinstance(step, SAssign) and step.target_kind == "field" and step.thing_kind in compiler.kinds:
+            K = compiler.kinds[step.thing_kind]
+            ftype = base(K.fields.get(step.prop, ""))
+            if ftype in compiler.choice_sets:
+                mutated_choice_fields.setdefault((K.name, step.prop, ftype), (K, step.prop, compiler.choice_sets[ftype], step.line))
+
+    for seq in all_steps:
+        _collect_steps_recursive(seq, collect_mutations)
+
+    for K, prop, cs, mline in mutated_choice_fields.values():
+        if getattr(cs, "lifecycle", None) is None and getattr(K, "lifecycle", None) is None:
+            key = ("unmanaged_status_lifecycle", _line_file(mline, display_file), _line_number(mline))
+            if key not in seen:
+                seen.add(key)
+                questions.append({
+                    "check": "unmanaged_status_lifecycle",
+                    "severity": "question",
+                    "file": key[1],
+                    "line": key[2],
+                    "question": f'Which transitions are allowed for {K.word}\'s "{prop}" ({cs.word})?',
+                    "detail": f'"{prop}" is mutated, but "{cs.word}" has no "begins as" / "may move from ... to ..." lifecycle.',
+                    "source": "static",
+                    "advisory": False,
+                })
+
+    for fline in bare_finds:
+        key = ("unhandled_optional_or_find", _line_file(fline, display_file), _line_number(fline))
+        if key not in seen:
+            seen.add(key)
+            questions.append({
+                "check": "unhandled_optional_or_find",
+                "severity": "question",
+                "file": key[1],
+                "line": key[2],
+                "question": "What should happen when no solution is found here?",
+                "detail": 'Add an "If none exists:" fallback after this "Find" block.',
+                "source": "static",
+                "advisory": False,
+            })
+
+    priv_kinds = {k: K for k, K in compiler.kinds.items() if K.private_fields and k != "\0thing"}
+    if priv_kinds:
+        seen_procs2 = set()
+        for _, proc in compiler.procs.every():
+            for shape in proc.shapes:
+                if id(shape) in seen_procs2 or shape.unit is None or getattr(shape.line, "library", None):
+                    continue
+                seen_procs2.add(id(shape))
+                uses_priv_kind = any(base(p.type) in priv_kinds for p in shape.params)
+                has_ai = _steps_have_ai_call(shape.sym_body) or any(
+                    e in (shape.actual_effects or {}) for e in ("model", "judge")
+                )
+                if uses_priv_kind and has_ai and not getattr(shape, "depends_only_on", None):
+                    key = ("confidential_near_ai_without_depends", _line_file(shape.line, display_file), _line_number(shape.line))
+                    if key not in seen:
+                        seen.add(key)
+                        questions.append({
+                            "check": "confidential_near_ai_without_depends",
+                            "severity": "question",
+                            "file": key[1],
+                            "line": key[2],
+                            "question": f'Which non-private fields should "{shape.verb}" be allowed to depend on near its model call?',
+                            "detail": 'Add an explicit "depends only on" contract to separate private fields from AI calls.',
+                            "source": "static",
+                            "advisory": False,
+                        })
+        for _, w in compiler.workouts.every():
+            if w.unit is None or getattr(w.line, "library", None):
+                continue
+            uses_priv_kind = any(base(p.type) in priv_kinds for p in w.params)
+            has_ai = bool(w.asks) or _steps_have_ai_call(w.sym_body) or any(
+                e in (w.actual_effects or {}) for e in ("model", "judge")
+            )
+            if uses_priv_kind and has_ai and not getattr(w, "depends_only_on", None):
+                key = ("confidential_near_ai_without_depends", _line_file(w.line, display_file), _line_number(w.line))
+                if key not in seen:
+                    seen.add(key)
+                    questions.append({
+                        "check": "confidential_near_ai_without_depends",
+                        "severity": "question",
+                        "file": key[1],
+                        "line": key[2],
+                        "question": f'Which non-private fields should "the {w.name}" depend on near its model call?',
+                        "detail": 'Add "The answer depends only on ..." to isolate private fields from AI calls.',
+                        "source": "static",
+                        "advisory": False,
+                    })
+        top_syms = tuple(getattr(st, "sym", None) for st in top_steps)
+        if _steps_have_ai_call(top_syms):
+            any_contract = any(
+                getattr(w, "depends_only_on", None) for _, w in compiler.workouts.every()
+            ) or any(
+                getattr(s, "depends_only_on", None) for _, p in compiler.procs.every() for s in p.shapes
+            )
+            if not any_contract:
+                first_ai = [None]
+
+                def find_ai(step):
+                    if first_ai[0] is None and (isinstance(step, SJudge) or (isinstance(step, SAsk) and step.source == "model")):
+                        first_ai[0] = step.line
+
+                _collect_steps_recursive(top_syms, find_ai)
+                fline = first_ai[0]
+                key = ("confidential_near_ai_without_depends", _line_file(fline, display_file), _line_number(fline))
+                if key not in seen:
+                    seen.add(key)
+                    questions.append({
+                        "check": "confidential_near_ai_without_depends",
+                        "severity": "question",
+                        "file": key[1],
+                        "line": key[2],
+                        "question": "Should model calls near kinds with private fields be guarded by an explicit dependency contract?",
+                        "detail": 'This program defines private fields and calls a model with no "depends only on" contract.',
+                        "source": "static",
+                        "advisory": False,
+                    })
+
+
+def analyze_questions(source, *, folder=None, name=None, critic_model=None) -> list[dict]:
+    steps, results, proved_rules, compiler, parsed_lines = _compile_full_steps(source, folder=folder, name=name)
+    display_file = name or getattr(compiler.main, "file", None) or "<program>"
+    proved_set = set(proved_rules or ())
+    proved_nf_lines = {r.line for r in results if r.status == "holds" and r.line is not None}
+    questions = []
+    seen = set()
+
+    top_syms = tuple(getattr(st, "sym", None) for st in steps)
+    _walk_questions_block(top_syms, compiler, display_file, proved_set, questions, seen)
+
+    seen_procs = set()
+    for _, proc in compiler.procs.every():
+        for shape in proc.shapes:
+            if id(shape) in seen_procs or shape.unit is None or getattr(shape.line, "library", None):
+                continue
+            seen_procs.add(id(shape))
+            nf_ok = shape.never_fails_line is not None and shape.never_fails_line in proved_nf_lines
+            _walk_questions_block(
+                shape.sym_body, compiler, display_file, proved_set, questions, seen,
+                enclosing_never_fails=nf_ok,
+            )
+    for _, w in compiler.workouts.every():
+        if w.unit is not None and not getattr(w.line, "library", None):
+            nf_ok = w.never_fails_line is not None and w.never_fails_line in proved_nf_lines
+            _walk_questions_block(
+                w.sym_body, compiler, display_file, proved_set, questions, seen,
+                enclosing_never_fails=nf_ok,
+            )
+    for _, rbody, _ in getattr(compiler, "reactions_sym", ()):
+        _walk_questions_block(rbody, compiler, display_file, proved_set, questions, seen)
+    for sbody, _ in getattr(compiler, "settled_sym", ()):
+        _walk_questions_block(sbody, compiler, display_file, proved_set, questions, seen)
+
+    _check_lifecycle_and_authority_and_privacy_gaps(steps, compiler, display_file, parsed_lines, questions, seen)
+
+    if critic_model is not None and callable(critic_model):
+        try:
+            summary_json = describe_program(source, folder=folder, name=name, fmt="json")
+            state_payload = {
+                "program": json.loads(summary_json),
+                "static_questions": questions,
+            }
+            shape = {
+                "kind": "list",
+                "item": "text",
+                "advisory": True,
+                "read_only": True,
+            }
+            prompt = (
+                "Review this program description and list concise domain review questions about missing edge cases, "
+                "business policies, or unclear responsibilities. One question per line."
+            )
+            reply = critic_model(prompt, state_payload, shape, None)
+            if isinstance(reply, list):
+                items = [str(x).strip() for x in reply if str(x).strip()]
+            elif isinstance(reply, str):
+                text = reply.strip()
+                if text.startswith("["):
+                    try:
+                        parsed = json.loads(text)
+                        items = [str(x).strip() for x in parsed if str(x).strip()] if isinstance(parsed, list) else []
+                    except ValueError:
+                        items = [ln.lstrip("-*•0123456789. ").strip() for ln in text.splitlines() if ln.strip()]
+                else:
+                    items = [ln.lstrip("-*•0123456789. ").strip() for ln in text.splitlines() if ln.strip()]
+            else:
+                items = []
+            for q in items:
+                questions.append({
+                    "check": "critic_review",
+                    "severity": "advisory",
+                    "file": display_file,
+                    "line": None,
+                    "question": q,
+                    "detail": "Advisory question from read-only review model.",
+                    "source": "critic",
+                    "advisory": True,
+                })
+        except Exception:
+            pass
+
+    return questions
+
+
+def _find_line_node(lines, target_line):
+    for ln in lines:
+        end_num = ln.end_number or ln.number
+        if ln.number <= target_line <= end_num:
+            return ln
+        if ln.children:
+            hit = _find_line_node(ln.children, target_line)
+            if hit is not None:
+                return hit
+    return None
+
+
+def _subtree_end_line(node):
+    end_num = node.end_number or node.number
+    for child in node.children:
+        end_num = max(end_num, _subtree_end_line(child))
+    return end_num
+
+
+def _safe_resolve_under(base_dir, rel_path):
+    base_resolved = Path(base_dir).resolve()
+    candidate = (base_resolved / rel_path).resolve()
+    try:
+        candidate.relative_to(base_resolved)
+    except ValueError:
+        return None
+    return candidate
+
+
+def _query_git_history(file_path, line, repo_root=None):
+    try:
+        import subprocess
+    except Exception:
+        return None
+    target = Path(file_path)
+    if not target.is_file():
+        return None
+    cwd = Path(repo_root) if repo_root is not None else target.parent
+    try:
+        blame = subprocess.run(
+            ["git", "-C", str(cwd), "blame", f"-L{line},{line}", "--porcelain", "--", str(target)],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except Exception:
+        return None
+    if blame.returncode != 0 or not blame.stdout.strip():
+        return None
+    lines = blame.stdout.splitlines()
+    commit = lines[0].split()[0] if lines else ""
+    if not commit or set(commit) == {"0"}:
+        return None
+    author = ""
+    summary = ""
+    for ln in lines[1:]:
+        if ln.startswith("author "):
+            author = ln[len("author "):].strip()
+        elif ln.startswith("summary "):
+            summary = ln[len("summary "):].strip()
+    date_str = ""
+    try:
+        log_proc = subprocess.run(
+            ["git", "-C", str(cwd), "log", "-n", "1", "--format=%ad", "--date=short", commit],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if log_proc.returncode == 0:
+            date_str = log_proc.stdout.strip()
+    except Exception:
+        pass
+    return {
+        "commit": commit,
+        "author": author,
+        "date": date_str,
+        "summary": summary,
+    }
+
+
+def _replay_incident_transcript(source, folder, name, verified_by):
+    if not verified_by or folder is None:
+        return None
+    resolved = _safe_resolve_under(folder, verified_by)
+    if resolved is None:
+        return {"path": verified_by, "status": "refused", "detail": "Replay path must stay inside the project folder."}
+    if not resolved.is_file():
+        return {"path": verified_by, "status": "missing", "detail": f'Replay file "{verified_by}" was not found.'}
+    try:
+        raw_lines = [ln for ln in resolved.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        entries = [json.loads(ln) for ln in raw_lines]
+    except Exception as err:
+        return {"path": verified_by, "status": "unreadable", "detail": str(err)}
+    try:
+        from .models import replay_judge, replay_model
+        prog = compile_source(source, folder=folder, name=name)
+        prog.run(
+            out=lambda _t: None,
+            ask=lambda _q: None,
+            model=replay_model(resolved),
+            judge=replay_judge(resolved),
+            testing=True,
+            simulated=True,
+        )
+        return {"path": verified_by, "status": "replayed", "entries": len(entries), "passed": True}
+    except EnglishError as err:
+        return {"path": verified_by, "status": "failed", "entries": len(entries), "passed": False, "detail": err.message}
+    except Exception as err:
+        return {"path": verified_by, "status": "recorded", "entries": len(entries), "detail": str(err)}
+
+
+def explain_why(source, line, *, folder=None, name=None, repo_root=None) -> dict:
+    raw_lines = source.splitlines()
+    display_file = name or "<program>"
+    if line < 1 or line > len(raw_lines):
+        raise EnglishError(
+            f'File "{display_file}" has only {len(raw_lines)} lines (asked for line {line}).',
+            teach="sentence_form",
+        )
+    _, _, compiler = prove_source(source, folder=folder, name=name)
+    parsed_lines = read_source(source, unit=compiler.main)
+    node = _find_line_node(parsed_lines, line)
+    lookup_line = node.number if node is not None else line
+    rule_metadata = getattr(compiler, "rule_metadata", None) or {}
+    meta = rule_metadata.get(line) or rule_metadata.get(lookup_line)
+    reason = None
+    verified_by = None
+    if isinstance(meta, dict):
+        reason = meta.get("reason") or meta.get("because")
+        verified_by = meta.get("verified_by")
+    elif meta is not None:
+        reason = getattr(meta, "reason", None) or getattr(meta, "because", None)
+        verified_by = getattr(meta, "verified_by", None)
+
+    replay_info = _replay_incident_transcript(source, folder, name, verified_by) if verified_by else None
+
+    git_info = None
+    if name:
+        candidate_path = Path(name)
+        if not candidate_path.is_absolute() and folder is not None:
+            candidate_path = Path(folder) / candidate_path
+        if candidate_path.is_file():
+            git_info = _query_git_history(candidate_path, line, repo_root=repo_root)
+
+    found = bool(reason or verified_by or git_info)
+    if not found:
+        summary = "No recorded reason or incident explains why this rule was added."
+    else:
+        parts = []
+        if reason:
+            parts.append(f'Reason: "{reason}"')
+        if verified_by:
+            parts.append(f'Verified by: "{verified_by}"')
+        if git_info:
+            parts.append(f"Commit {git_info['commit'][:8]} ({git_info['date']}): {git_info['summary']}")
+        summary = " | ".join(parts)
+
+    return {
+        "file": display_file,
+        "line": line,
+        "text": raw_lines[line - 1].strip(),
+        "found": found,
+        "reason": reason,
+        "verified_by": verified_by,
+        "replay": replay_info,
+        "git": git_info,
+        "summary": summary,
+    }
+
+
+def _run_examples_safely(source, folder=None, name=None):
+    try:
+        prog = compile_source(source, folder=folder, name=name)
+        examples = prog.test()
+        return True, examples, None
+    except EnglishError as err:
+        return False, [], err.message
+
+
+def simulate_removal(source, line, *, folder=None, name=None) -> dict:
+    raw_lines = source.splitlines()
+    display_file = name or "<program>"
+    if line < 1 or line > len(raw_lines):
+        raise EnglishError(
+            f'File "{display_file}" has only {len(raw_lines)} lines (asked for line {line}).',
+            teach="sentence_form",
+        )
+    old_results, old_proved_rules, old_compiler = prove_source(source, folder=folder, name=name)
+    parsed_lines = read_source(source, unit=old_compiler.main)
+    target_node = _find_line_node(parsed_lines, line)
+    if target_node is not None:
+        start_line = target_node.number
+        end_line = _subtree_end_line(target_node)
+    else:
+        start_line = line
+        end_line = line
+
+    removed_text = "\n".join(raw_lines[start_line - 1:end_line])
+    modified_lines = list(raw_lines)
+    for idx in range(start_line - 1, end_line):
+        modified_lines[idx] = ""
+    modified_source = "\n".join(modified_lines) + ("\n" if source.endswith("\n") else "")
+
+    _, old_examples, _ = _run_examples_safely(source, folder=folder, name=name)
+    old_held_examples = {
+        (ex.line, ex.sentence) for ex in old_examples if ex.held and not (start_line <= ex.line <= end_line)
+    }
+
+    try:
+        new_results, new_proved_rules, _ = prove_source(modified_source, folder=folder, name=name)
+    except EnglishError as err:
+        err_line = err.line.number if err.line is not None else None
+        summary = f"Removing line {line} stops the program from compiling: {err.message}"
+        return {
+            "file": display_file,
+            "removed_lines": [start_line, end_line],
+            "removed_text": removed_text,
+            "compiles": False,
+            "compile_error": err.message,
+            "error_line": err_line,
+            "flipped_promises": [],
+            "flipped_rules": [],
+            "broken_tests": [],
+            "summary": summary,
+        }
+
+    new_by_line = {}
+    for res in new_results:
+        lnum = _line_number(res.line)
+        if lnum is not None:
+            new_by_line[lnum] = res
+
+    flipped_promises = []
+    for res in old_results:
+        if res.status != "holds":
+            continue
+        lnum = _line_number(res.line)
+        if lnum is not None and start_line <= lnum <= end_line:
+            continue
+        nxt = new_by_line.get(lnum) if lnum is not None else None
+        if nxt is not None and nxt.status != "holds":
+            flipped_promises.append({
+                "line": lnum,
+                "claim": _promise_key(res),
+                "old_status": "holds",
+                "new_status": nxt.status,
+                "message": nxt.message,
+            })
+
+    old_rule_lines = {}
+    for K in old_compiler.kinds.values():
+        for rule in K.rules:
+            old_rule_lines[rule.text] = _line_number(rule.line)
+
+    new_proved_set = set(new_proved_rules or ())
+    flipped_rules = []
+    for rtext in sorted(set(old_proved_rules or ()) - new_proved_set):
+        rl = old_rule_lines.get(rtext)
+        if rl is not None and start_line <= rl <= end_line:
+            continue
+        flipped_rules.append({"line": rl, "rule": rtext})
+
+    ok_test, new_examples, test_err = _run_examples_safely(modified_source, folder=folder, name=name)
+    broken_tests = []
+    if not ok_test and test_err:
+        broken_tests.append({"line": None, "sentence": "", "detail": test_err})
+    else:
+        for ex in new_examples:
+            if not ex.held and (ex.line, ex.sentence) in old_held_examples:
+                broken_tests.append({
+                    "line": ex.line,
+                    "sentence": ex.sentence,
+                    "detail": ex.fact or "Example no longer holds.",
+                })
+
+    if not flipped_promises and not flipped_rules and not broken_tests:
+        summary = f"Removing lines {start_line}..{end_line} keeps compilation, proved promises, and example checks intact."
+    else:
+        parts = []
+        if flipped_promises:
+            parts.append(f"{len(flipped_promises)} promise(s) stopped holding")
+        if flipped_rules:
+            parts.append(f"{len(flipped_rules)} rule(s) stopped being proved")
+        if broken_tests:
+            parts.append(f"{len(broken_tests)} example check(s) failed")
+        summary = f"Removing lines {start_line}..{end_line} caused " + ", ".join(parts) + "."
+
+    return {
+        "file": display_file,
+        "removed_lines": [start_line, end_line],
+        "removed_text": removed_text,
+        "compiles": True,
+        "compile_error": None,
+        "error_line": None,
+        "flipped_promises": flipped_promises,
+        "flipped_rules": flipped_rules,
+        "broken_tests": broken_tests,
+        "summary": summary,
+    }

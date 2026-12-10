@@ -4,6 +4,7 @@ Use the theme chapter.
 A sample has a label (text), a file path (text) and a caption (text).
 
 There is a sample called Sample Dragons whose label is "Dragons, treasure and tax" and whose file path is "examples/dragons.english" and whose caption is "Kinds, adjectives, worked-out properties, verbs and rules.".
+There is a sample called Sample Showcase One whose label is "EnglishScript 1.0 showcase" and whose file path is "examples/showcase_1_0.english" and whose caption is "Refinement types, multi-word kinds, generics, behavioral contracts, privacy, atomic blocks, retries, multi-currency, seeded randomness, and System 3 proofs. Click Run or Prove.".
 There is a sample called Sample Hello whose label is "Hello, world" and whose file path is "examples/helloworld.english" and whose caption is "One sentence.".
 There is a sample called Sample Fizz whose label is "FizzBuzz" and whose file path is "examples/fizzbuzz.english" and whose caption is "Loops, branches and is divisible by.".
 There is a sample called Sample Bank whose label is "A small bank" and whose file path is "examples/bank.english" and whose caption is "Money, percentages, a rule that is never broken, and Try.".
@@ -93,6 +94,12 @@ Inside Playground View:
     There is a row called Phrase Thirteen whose words are a list of "Value records (0.1.0)", "A point is a record with an x (number) and a y (number). Let q be a copy of p whose x is 3.", "Immutable values with structural equality, JSON, models, and System 3 proofs.".
     There is a row called Phrase Fourteen whose words are a list of "Returning verbs (0.1.0)", "To scan a source (text), giving (list of tokens): ... Scan raw and let stream be the result.", "Effectful verbs with explicit result handling and By the end, the answer contracts.".
     There is a row called Phrase Fifteen whose words are a list of "Lexing & rational math (0.1.0)", "letters 1 to 5 of s; s split by "",""; ch is a digit; the numerator of x; the greatest common divisor of a and b.", "1-based inclusive slicing, character predicates, indexed loops, and exact rational ops.".
+    There is a row called Phrase Sixteen whose words are a list of "Refinement types (1.0)", "A discount is a percent between 0% and 100%. A quantity is a whole number that is never negative.", "Checked at compile time, runtime, JSON, models, and assumed automatically by System 3.".
+    There is a row called Phrase Seventeen whose words are a list of "Generics (1.0)", "A result of any value type is one of: success with a value of that type. failure with a reason (text).", "Reusable generic records and choice sets such as (result of text) or (page of product).".
+    There is a row called Phrase Eighteen whose words are a list of "Behavioral contracts (1.0)", "A payment provider must know how to: charge ... A payment provider must promise that: For charge: ...", "Static signature, effect, frame, and System 3 postcondition verification at conformance.".
+    There is a row called Phrase Nineteen whose words are a list of "Privacy & atomic blocks (1.0)", "A customer has a permanent identifier (text) and a private password (text). Together as one change: ...", "Private fields are statically blocked from models, web, files, and JSON; atomic blocks roll back cleanly.".
+    There is a row called Phrase Twenty whose words are a list of "Multi-currency & randomness (1.0)", "Let usd be €100 converted to USD at 1.1. Seed randomness with 42. Draw a whole number from 1 to 100 and let roll be the result.", "Strict ISO currency isolation (USD, EUR, GBP, JPY, custom) and SplitMix64 replayable randomness.".
+    There is a row called Phrase Twenty One whose words are a list of "Retries & quantification (1.0)", "Try up to 3 times, waiting 1 second between attempts: ... In every case, every bank account's balance is at least $0.", "Selective retry with rollback, recursive termination proofs, and world or list quantification.".
 
 To load playground entry with a target label (text):
   For each sample:

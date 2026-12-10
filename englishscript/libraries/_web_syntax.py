@@ -950,7 +950,7 @@ def _parse_palette_entries(compiler, s, lines, target):
                 child, 0, len(child.text.strip()), teach="period",
             )
         cs = _substream(s, child)
-        tok_name = _read_multi_word_name(cs, frozenset({"is"}), "a color token name").lower()
+        tok_name = _read_multi_word_name(cs, frozenset({"is"}), "a palette color name").lower()
         cs.expect_word("is", teach="sentence_form")
         val_tok = cs.peek()
         if val_tok.kind != "STRING":
@@ -1119,7 +1119,7 @@ def define_look(compiler, s):
                 look_def["media"].append((mq, mbucket))
             else:
                 raise EnglishError(
-                    f'Unexpected block "{child.text.strip()}" inside a look.',
+                    f'I don\'t recognise the block "{child.text.strip()}" inside a look.',
                     child, 0, len(child.text.strip()),
                     hint='Use "When hovered:", "When focused:", "In dark mode:" or "On a narrow screen:".',
                     teach="sentence_form",
