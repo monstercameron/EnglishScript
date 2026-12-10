@@ -525,9 +525,9 @@ class World:
                 if bucket is not None and thing in bucket:
                     bucket.remove(thing)
 
-    def snapshot(self, env):
+    def snapshot(self, env, extra_things=()):
         """Everything a failed "Try" must put back. Returns a function that does it."""
-        restore = self._snapshot(env)[0]
+        restore = self._snapshot(env, extra_things=extra_things)[0]
         hold = self.hold
         if hold is None:
             return restore
@@ -535,10 +535,10 @@ class World:
 
         def put_back():
             restore()
-            hold.adds, hold.sets = adds, sets
+            hold.adds, hold.sets = dict(adds), set(sets)
         return put_back
 
-    def _snapshot(self, env):
+    def _snapshot(self, env, extra_things=()):
         """(restore, states): a function that puts everything back, and each
         thing with the fields, marks and removal it had.
 
@@ -553,6 +553,10 @@ class World:
                 if id(thing) not in seen:
                     seen.add(id(thing))
                     states.append((thing, dict(thing.fields), set(thing.marks), thing.removed))
+        for thing in extra_things:
+            if id(thing) not in seen:
+                seen.add(id(thing))
+                states.append((thing, dict(thing.fields), set(thing.marks), thing.removed))
         tables = []
         while env is not None:
             tables.append((env, dict(env.vars)))
@@ -565,11 +569,13 @@ class World:
         kept_lists = {k: dict(v) for k, v in self.kept_lists.items()}
         keepers = list(self.keepers)
         reactions = list(self.reactions)
+        settlers = list(self.settlers)
         unique_rules = list(self.unique_rules)
         unique_index = {k: dict(v) for k, v in self.unique_index.items()}
         rng_state = self.rng_state
         random_seed = self.random_seed
         changed = self.changed
+        today_override = self.today_override
         authorizations = [dict(g) for g in self.authorizations]
         assumptions = dict(self.assumptions)
         formal_assumptions = list(self.formal_assumptions)
@@ -578,38 +584,42 @@ class World:
         code_epoch = self.code_epoch
         confirmed_caches = {k: dict(v) for k, v in self.confirmed_caches.items()}
         provenance_log = dict(self.provenance_log)
+        allowance_stack = list(self.allowance_stack)
 
         def restore():
             self.indexes = {}
-            self.things = things
-            self.named = named
+            self.things = {kind: list(items) for kind, items in things.items()}
+            self.named = dict(named)
             for thing, fields, marks, removed in states:
-                thing.fields, thing.marks, thing.removed = fields, marks, removed
+                thing.fields, thing.marks, thing.removed = dict(fields), set(marks), removed
             for table, values in tables:
                 table.vars.clear()
                 table.vars.update(values)
-            self.made = made
-            self.thing_parts = thing_parts
-            self.kept_owners = kept_owners
-            self.kept_order = kept_order
-            self.kept_lists = kept_lists
-            self.keepers = keepers
-            self.reactions = reactions
-            self.unique_rules = unique_rules
-            self.unique_index = unique_index
+            self.made = dict(made)
+            self.thing_parts = {k: list(v) for k, v in thing_parts.items()}
+            self.kept_owners = {k: list(v) for k, v in kept_owners.items()}
+            self.kept_order = dict(kept_order)
+            self.kept_lists = {k: dict(v) for k, v in kept_lists.items()}
+            self.keepers = list(keepers)
+            self.reactions = list(reactions)
+            self.settlers = list(settlers)
+            self.unique_rules = list(unique_rules)
+            self.unique_index = {k: dict(v) for k, v in unique_index.items()}
             self.rng_state = rng_state
             self.random_seed = random_seed
             self.changed = changed
-            self.authorizations = authorizations
-            self.assumptions = assumptions
-            self.formal_assumptions = formal_assumptions
+            self.today_override = today_override
+            self.authorizations = [dict(g) for g in authorizations]
+            self.assumptions = dict(assumptions)
+            self.formal_assumptions = list(formal_assumptions)
             for k, active_rev in rev_active.items():
                 if k in self.revisions:
                     self.revisions[k].active_rev = active_rev
-            self.pending_swaps = pending_swaps
+            self.pending_swaps = dict(pending_swaps)
             self.code_epoch = code_epoch
-            self.confirmed_caches = confirmed_caches
-            self.provenance_log = provenance_log
+            self.confirmed_caches = {k: dict(v) for k, v in confirmed_caches.items()}
+            self.provenance_log = dict(provenance_log)
+            self.allowance_stack = list(allowance_stack)
         return restore, states
 
     def seed_random(self, seed):

@@ -337,6 +337,7 @@ RULES = {
     "permanent": ("meaning", "A permanent property is set when the thing is made and cannot be changed afterwards.", "4.1"),
     "capability": ("promises", "A verb can use only the capabilities it allows, and cannot use any capability it forbids.", "15"),
     "atomic": ("meaning", 'A "Together as one change:" block may change only the program\'s own state and cannot wait or produce external effects.', "8.5"),
+    "counterfactual": ("meaning", 'A "Suppose:" or "Consider these possibilities:" block runs in an isolated snapshot and cannot wait, end the program, or produce unmocked external effects.', "8.5"),
     "refinement": ("kinds", "A constrained value type names a base type together with a rule that every value of that type must obey.", "2"),
     "contract": ("promises", "A provider that fulfills a contract must supply every required verb and worked-out value and keep every behavioral promise.", "15"),
     "authority": ("authority", "An action governed by authority rules requires an authorized actor and respects every denial and spending limit.", "18.3"),
@@ -620,7 +621,7 @@ _BODY_SENTENCE_SINGLE = frozenset({
     "propose", "release", "establish", "authorize", "revoke", "explain",
     "recognize", "extract", "assess", "compare", "rank", "adapt",
     "interpret", "confirm", "verify", "install", "restore", "compose",
-    "discharge", "waive", "escalate", "request", "save", "maximize", "minimize",
+    "discharge", "waive", "escalate", "request", "save", "maximize", "minimize", "carry",
 })
 
 _BODY_SENTENCE_PAIR = frozenset({

@@ -1131,6 +1131,25 @@ class SFind:
     line: object = None
 
 
+@dataclass(frozen=True)
+class SSuppose:
+    body: tuple
+    return_slot: object = None
+    return_name: str = ""
+    return_type: str = None
+    line: object = None
+
+
+@dataclass(frozen=True)
+class SConsider:
+    branches: tuple
+    score_expr: object
+    provided_cond: object
+    none_body: tuple
+    has_none: bool
+    line: object = None
+
+
 def rename_sym_roles(node, role_map):
     if node is None or not role_map:
         return node
@@ -1195,6 +1214,76 @@ def rename_sym_roles(node, role_map):
         new_cs = tuple(rename_sym_roles(c, role_map) for c in node.constraints)
         new_nb = tuple(rename_sym_roles(st, role_map) for st in node.none_body)
         return SFind(new_vars, new_cs, new_nb, node.has_none, node.line)
+    if isinstance(node, SSuppose):
+        new_body = tuple(rename_sym_roles(st, role_map) for st in node.body)
+        new_rslot = role_map.get(node.return_slot, node.return_slot) if node.return_slot is not None else None
+        return SSuppose(new_body, new_rslot, node.return_name, node.return_type, node.line)
+    if isinstance(node, SConsider):
+        new_bs = tuple(tuple(rename_sym_roles(st, role_map) for st in bs) for bs in node.branches)
+        new_nb = tuple(rename_sym_roles(st, role_map) for st in node.none_body)
+        return SConsider(
+            new_bs,
+            rename_sym_roles(node.score_expr, role_map),
+            rename_sym_roles(node.provided_cond, role_map),
+            new_nb,
+            node.has_none,
+            node.line,
+        )
+    if isinstance(node, SAssign):
+        new_tgt = role_map.get(node.target, node.target) if node.target_kind == "var" else rename_sym_roles(node.target, role_map)
+        return SAssign(
+            node.target_kind, new_tgt, node.prop,
+            rename_sym_roles(node.expr, role_map), node.val_type, node.line,
+            node.name, node.is_let, node.kind, node.lifecycle_spec,
+        )
+    if isinstance(node, SAugAssign):
+        new_tgt = role_map.get(node.target, node.target) if node.target_kind == "var" else rename_sym_roles(node.target, role_map)
+        return SAugAssign(
+            node.op, node.target_kind, new_tgt, node.prop,
+            rename_sym_roles(node.expr, role_map), node.line, node.kind,
+        )
+    if isinstance(node, SSeq):
+        return SSeq(tuple(rename_sym_roles(st, role_map) for st in node.steps))
+    if isinstance(node, SAtomic):
+        return SAtomic(tuple(rename_sym_roles(st, role_map) for st in node.body), node.line)
+    if isinstance(node, SIf):
+        return SIf(
+            tuple((rename_sym_roles(c, role_map), tuple(rename_sym_roles(st, role_map) for st in b)) for c, b in node.branches),
+            tuple(rename_sym_roles(st, role_map) for st in node.else_steps),
+        )
+    if isinstance(node, STry):
+        return STry(
+            tuple(rename_sym_roles(st, role_map) for st in node.body),
+            tuple((k, tuple(rename_sym_roles(st, role_map) for st in hb)) for k, hb in node.handlers),
+            tuple(rename_sym_roles(st, role_map) for st in node.always_steps),
+            node.line,
+        )
+    if isinstance(node, SLoop):
+        return SLoop(
+            node.kind,
+            rename_sym_roles(node.cond, role_map),
+            rename_sym_roles(node.count_expr, role_map),
+            tuple(rename_sym_roles(st, role_map) for st in node.body),
+            tuple((rename_sym_roles(c, role_map), ln) for c, ln in node.invariants),
+            tuple((rename_sym_roles(d, role_map), ln) for d, ln in node.decreases),
+            node.loop_id,
+            node.line,
+            node.item_slot,
+            rename_sym_roles(node.coll_expr, role_map),
+        )
+    if isinstance(node, SPromise):
+        return SPromise(rename_sym_roles(node.cond, role_map), node.line, node.text, node.assumptions)
+    if isinstance(node, SReturn):
+        return SReturn(rename_sym_roles(node.expr, role_map), node.line, node.is_stop)
+    if isinstance(node, SNoop):
+        return SNoop(tuple(rename_sym_roles(e, role_map) for e in node.exprs))
+    if isinstance(node, SRefinementCheck):
+        return SRefinementCheck(
+            rename_sym_roles(node.expr, role_map),
+            node.ref_type,
+            node.line,
+            node.label,
+        )
     return node
 
 
@@ -4737,6 +4826,12 @@ class Verifier:
                 self._record_unreachable_promises(st.body)
             elif isinstance(st, SFind):
                 self._record_unreachable_promises(st.none_body)
+            elif isinstance(st, SSuppose):
+                self._record_unreachable_promises(st.body)
+            elif isinstance(st, SConsider):
+                for bs in st.branches:
+                    self._record_unreachable_promises(bs)
+                self._record_unreachable_promises(st.none_body)
 
     def _exec_steps(self, steps, states, return_bucket=None, loop_stack=(), fail_bucket=None):
         saved_fb = self.active_fail_bucket
@@ -5594,6 +5689,102 @@ class Verifier:
                 else:
                     out.append(ist)
             return self._dedup_states(out)
+        if isinstance(step, SSuppose):
+            out = []
+            for st in states:
+                ist = st.copy()
+                inner_ret = []
+                inner_fail = []
+                live = self._exec_steps(step.body, [ist], return_bucket=inner_ret, loop_stack=(), fail_bucket=inner_fail)
+                if fail_bucket is not None and inner_fail:
+                    fail_bucket.append(st.copy())
+                if step.return_slot is not None:
+                    if inner_ret:
+                        nst = st.copy()
+                        if len(inner_ret) == 1:
+                            _, rval = inner_ret[0]
+                            if isinstance(rval, tuple) and rval[0] == "lit":
+                                nst.env[step.return_slot] = rval
+                            elif isinstance(rval, tuple) and rval[0] == "rat" and not rval[1].coeffs:
+                                nst.env[step.return_slot] = ("rat", LinTerm(rval[1].const, {}))
+                            else:
+                                try:
+                                    nst.env[step.return_slot] = self._make_unknown_for_type(
+                                        nst, step.return_type, nice_label(step.return_name), source="var",
+                                    )
+                                except _CantTell as cant:
+                                    nst.env[step.return_slot] = ("unknown", cant.reason)
+                        else:
+                            try:
+                                nst.env[step.return_slot] = self._make_unknown_for_type(
+                                    nst, step.return_type, nice_label(step.return_name), source="var",
+                                )
+                            except _CantTell as cant:
+                                nst.env[step.return_slot] = ("unknown", cant.reason)
+                        out.append(nst)
+                else:
+                    if inner_ret and return_bucket is not None:
+                        for _, rval in inner_ret:
+                            if rval is None:
+                                return_bucket.append((st.copy(), None))
+                            elif isinstance(rval, tuple) and rval[0] == "lit":
+                                return_bucket.append((st.copy(), rval))
+                            elif isinstance(rval, tuple) and rval[0] == "rat" and not rval[1].coeffs:
+                                return_bucket.append((st.copy(), ("rat", LinTerm(rval[1].const, {}))))
+                            else:
+                                return_bucket.append((st.copy(), ("unknown", "returned from Suppose")))
+                    if live:
+                        out.append(st.copy())
+            return self._dedup_states(out)
+        if isinstance(step, SConsider):
+            out = []
+            for st in states:
+                any_branch_fail = False
+                saved_fr = self.fail_record
+                for bsteps in step.branches:
+                    b_fail = []
+                    self.fail_record = None
+                    try:
+                        b_live = self._exec_steps(bsteps, [st.copy()], return_bucket=return_bucket, loop_stack=(), fail_bucket=b_fail)
+                    finally:
+                        self.fail_record = saved_fr
+                    if b_fail:
+                        any_branch_fail = True
+                    for bs in b_live:
+                        self._check_nested_workouts(step.score_expr, bs)
+                        score_fail_rec = []
+                        prev_fr = self.fail_record
+                        self.fail_record = score_fail_rec
+                        try:
+                            self._check_expr_failures(step.score_expr, bs)
+                            if step.provided_cond is not None:
+                                self._check_expr_failures(step.provided_cond, bs)
+                        except _CantTell:
+                            any_branch_fail = True
+                        finally:
+                            self.fail_record = prev_fr
+                        if score_fail_rec:
+                            any_branch_fail = True
+                        if step.provided_cond is not None:
+                            self._check_nested_workouts(step.provided_cond, bs)
+                            try:
+                                q_states = self._split_cond(step.provided_cond, True, bs.copy())
+                            except _CantTell:
+                                any_branch_fail = True
+                                q_states = [bs]
+                            out.extend(self._propagate_deferred(q_states))
+                        else:
+                            out.append(bs)
+                can_none = step.provided_cond is not None or any_branch_fail or not step.branches
+                if can_none:
+                    if step.has_none:
+                        out.extend(self._exec_steps(step.none_body, [st.copy()], return_bucket, loop_stack, fail_bucket))
+                    else:
+                        if fail_bucket is not None:
+                            fail_bucket.append(st.copy())
+                        if self.fail_record is not None:
+                            self._record_failure("fails", st, step.line, 'no possibility in "Consider these possibilities:" may fit')
+            return self._dedup_states(out)
         if isinstance(step, SOpaque):
             for ex in step.exprs:
                 for st in states:
@@ -5675,6 +5866,15 @@ class Verifier:
                         vars_mod.add(slot)
                         if slot in self.compiler.globals.names:
                             touches_global = True
+                    walk(st.none_body)
+                elif isinstance(st, SSuppose):
+                    if st.return_slot is not None:
+                        vars_mod.add(st.return_slot)
+                        if st.return_slot in self.compiler.globals.names:
+                            touches_global = True
+                elif isinstance(st, SConsider):
+                    for bs in st.branches:
+                        walk(bs)
                     walk(st.none_body)
                 elif isinstance(st, (SJudge, SAsk)):
                     vars_mod.add(st.slot)
@@ -5962,6 +6162,14 @@ class Verifier:
                     ):
                         has_pre_call = True
                     walk(st.none_body)
+                elif isinstance(st, SSuppose):
+                    walk(st.body)
+                elif isinstance(st, SConsider):
+                    if self._expr_has_pre_workout(st.score_expr) or self._expr_has_pre_workout(st.provided_cond):
+                        has_pre_call = True
+                    for bs in st.branches:
+                        walk(bs)
+                    walk(st.none_body)
 
         walk(steps)
         return has_promise, has_return, has_pre_call, has_rule_mut, outer_ctrls
@@ -6038,6 +6246,12 @@ class Verifier:
                 elif isinstance(st, SLoop):
                     walk(st.body)
                 elif isinstance(st, SFind):
+                    walk(st.none_body)
+                elif isinstance(st, SSuppose):
+                    walk(st.body)
+                elif isinstance(st, SConsider):
+                    for bs in st.branches:
+                        walk(bs)
                     walk(st.none_body)
 
         walk(steps)
@@ -6318,6 +6532,15 @@ class Verifier:
                 any(self._expr_has_pre_workout(lo_s) or self._expr_has_pre_workout(hi_s)
                     for _, _, _, _, lo_s, hi_s, _ in st.vars)
                 or any(self._expr_has_pre_workout(c_s) for c_s in st.constraints)
+                or self._contains_obligation(st.none_body)
+            ):
+                return True
+            if isinstance(st, SSuppose) and self._contains_obligation(st.body):
+                return True
+            if isinstance(st, SConsider) and (
+                self._expr_has_pre_workout(st.score_expr)
+                or self._expr_has_pre_workout(st.provided_cond)
+                or any(self._contains_obligation(bs) for bs in st.branches)
                 or self._contains_obligation(st.none_body)
             ):
                 return True
@@ -6855,6 +7078,14 @@ class Verifier:
                         walk_expr(hi_s)
                     for c_s in st.constraints:
                         walk_expr(c_s)
+                    walk_steps(st.none_body)
+                elif isinstance(st, SSuppose):
+                    walk_steps(st.body)
+                elif isinstance(st, SConsider):
+                    for bs in st.branches:
+                        walk_steps(bs)
+                    walk_expr(st.score_expr)
+                    walk_expr(st.provided_cond)
                     walk_steps(st.none_body)
 
         visited_procs.add(id(owner))
@@ -7618,7 +7849,7 @@ class Verifier:
         def has_disallowed(node):
             if node is None:
                 return True
-            if isinstance(node, (SLoop, SOpaque, SUnknown, SAsk, SJudge, SIndirectCall, STry, SCall, SFind)):
+            if isinstance(node, (SLoop, SOpaque, SUnknown, SAsk, SJudge, SIndirectCall, STry, SCall, SFind, SSuppose, SConsider)):
                 return True
             if isinstance(node, SSeq):
                 return any(has_disallowed(s) for s in node.steps)

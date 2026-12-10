@@ -279,6 +279,12 @@ def _collect_steps_recursive(steps, visit):
             _collect_steps_recursive(step.always_steps, visit)
         elif isinstance(step, SLoop):
             _collect_steps_recursive(step.body, visit)
+        elif hasattr(step, "branches") and hasattr(step, "none_body"):
+            for bs in step.branches:
+                _collect_steps_recursive(bs, visit)
+            _collect_steps_recursive(step.none_body, visit)
+        elif hasattr(step, "body") and hasattr(step, "return_slot"):
+            _collect_steps_recursive(step.body, visit)
 
 
 def _walk_expr(expr, visit):

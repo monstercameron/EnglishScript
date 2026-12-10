@@ -255,6 +255,12 @@ def _parse_one_tool_line(c, line, allow_changes_actor):
             s.fail(f'The roles listed for "{vkey}" do not match its definition.', vtok, teach="verb_roles")
     c.end(s)
     chosen.used = True
+    from . import _counterfactual_syntax as counterfactual_syntax
+    counterfactual_syntax.record_counterfactual_call(c, chosen, line)
+    if c.verb is not None:
+        c.call_edges.append((c.verb, chosen, {}, line))
+    if c.current_reaction_effects is not None:
+        c.current_reaction_effects.called_procs.append((chosen, line))
     in_actor = allow_changes_actor is not None or c.in_actor_scope > 0
     c.i4_tool_checks.append(("proc", chosen, allow_changes_actor is not None, in_actor, line, vtok))
     c.needed_ability_calls.append((chosen, set(c._active_abilities()), c.verb or c.workout, line, vtok))

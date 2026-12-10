@@ -157,16 +157,25 @@ def _indef_article(word):
 
 def check_pc_sink(c, s, sink_name, span=None):
     active, src, ln = current_pc_protected(c)
-    if not active:
-        return
-    where = f" on line {ln}" if ln else ""
-    msg = (
-        f"Sending to {sink_name} runs only when the private check ({src}){where} holds, "
-        "which would reveal private information."
-    )
-    if span is not None:
-        s.fail_span(msg, span, teach="privacy")
-    s.fail(msg, s.toks[0], teach="privacy")
+    if active:
+        where = f" on line {ln}" if ln else ""
+        msg = (
+            f"Sending to {sink_name} runs only when the private check ({src}){where} holds, "
+            "which would reveal private information."
+        )
+        if span is not None:
+            s.fail_span(msg, span, teach="privacy")
+        s.fail(msg, s.toks[0], teach="privacy")
+    pc_g, pc_r, pc_c = current_pc_deps(c)
+    if pc_r:
+        owner = c.workout or c.verb
+        if owner is not None:
+            for rname in pc_r:
+                owner.disclosed_roles.add(rname)
+                owner.disclosed_role_info.setdefault(rname, (sink_name, s.line))
+    if pc_g or pc_c:
+        err_span = span if span is not None else (s.toks[0].col, s.toks[-1].end)
+        c.privacy_global_sinks.append(("sink", s.line, err_span, sink_name, pc_g, pc_c))
 
 
 def check_pc_mutation(c, s, is_private, target_desc, span=None, verb_word="Changing"):
@@ -233,6 +242,14 @@ def stmt_release(c, s):
             (toks[0].col, toks[-1].end),
             teach="privacy",
         )
+    if c.counterfactual_stack:
+        for cb in c.counterfactual_stack:
+            if id(binding) in getattr(cb, "outer_binding_ids", ()):
+                s.fail_span(
+                    f'"{vname}" belongs outside "{cb.kind_label}" and cannot be released inside it.',
+                    (toks[0].col, toks[-1].end),
+                    teach="privacy",
+                )
     if c.type_contains_protected(binding.type):
         s.fail_span(
             f'"{vname}" holds a type containing private or confidential fields and cannot be released as public. Copy only non-private fields first.',
@@ -592,6 +609,8 @@ def stmt_using(c, s):
         ab_name = ab_tok.low
         c.end(s)
         c.record_read_external(s.line)
+        from . import _counterfactual_syntax as counterfactual_syntax
+        counterfactual_syntax.record_forbidden_effect(c, "files", s.line)
         c.record_oracle_dep(path_expr)
         saved_abilities = set(c.handled_abilities)
         saved_providers = dict(getattr(c, "handled_providers", {}))
@@ -980,6 +999,8 @@ def stmt_authorize(c, s):
             teach="ambiguous_name",
         )
     c.needs_block(s, False)
+    from . import _counterfactual_syntax as counterfactual_syntax
+    counterfactual_syntax.record_forbidden_effect(c, "authorize", s.line)
     s.next()
     grantee = c.expr(s)
     c.need(s, grantee)
@@ -1070,6 +1091,8 @@ def stmt_revoke(c, s):
             teach="ambiguous_name",
         )
     c.needs_block(s, False)
+    from . import _counterfactual_syntax as counterfactual_syntax
+    counterfactual_syntax.record_forbidden_effect(c, "authorize", s.line)
     s.next()
     grantee_toks = []
     while not s.at_end() and s.peek().kind != "POS":

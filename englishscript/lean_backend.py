@@ -25,6 +25,7 @@ from .prover import (
     SCmp,
     SCollLen,
     SCond,
+    SConsider,
     SConst,
     SFail,
     SField,
@@ -60,6 +61,7 @@ from .prover import (
     SSetAdj,
     SStrConcat,
     SStrLen,
+    SSuppose,
     STagged,
     STry,
     SUnknown,
@@ -1698,6 +1700,12 @@ class _LeanEmitter:
                 found.extend(self._collect_inline_promises(step.body))
             elif isinstance(step, SFind):
                 found.extend(self._collect_inline_promises(step.none_body))
+            elif isinstance(step, SSuppose):
+                found.extend(self._collect_inline_promises(step.body))
+            elif isinstance(step, SConsider):
+                for bs in step.branches:
+                    found.extend(self._collect_inline_promises(bs))
+                found.extend(self._collect_inline_promises(step.none_body))
         return found
 
     def _emit_unsupported_owner_obs(self, owner_name: str, owner_line, post_clauses, sym_body, aliases, owner_key: str):
@@ -1830,7 +1838,7 @@ class _LeanEmitter:
                 for cprop, bcode in reversed(parts):
                     out = f"(if {cprop} then {bcode} else {out})"
                 return out
-            if isinstance(head, (SLoop, SAsk, SJudge, SFail, SCall, SIndirectCall, SFind, STry, SOpaque, SMutate, SSetAdj)):
+            if isinstance(head, (SLoop, SAsk, SJudge, SFail, SCall, SIndirectCall, SFind, SSuppose, SConsider, STry, SOpaque, SMutate, SSetAdj)):
                 raise _UnsupportedLean(f"imperative or external step {type(head).__name__}")
             raise _UnsupportedLean(f"unsupported step {type(head).__name__}")
         finally:
@@ -2480,6 +2488,11 @@ class _LeanEmitter:
                 m, h = self._collect_top_modified(tuple(step.none_body))
                 mods.update(m)
                 havoc_all = havoc_all or h
+            elif isinstance(step, SSuppose):
+                if step.return_slot is not None:
+                    mods.add(step.return_slot)
+            elif isinstance(step, SConsider):
+                havoc_all = True
             elif isinstance(step, (SCall, SIndirectCall, SMutate, SSetAdj, SJudge, SAsk, SOpaque)):
                 havoc_all = True
         return mods, havoc_all
@@ -2582,6 +2595,18 @@ class _LeanEmitter:
                         cur_env.pop(m, None)
                 if isinstance(step, SFind) and step.none_body:
                     self._walk_top_steps(tuple(step.none_body), cur_env, path_conds, cur_guards)
+                continue
+            if isinstance(step, SSuppose):
+                self._walk_top_steps(tuple(step.body), dict(cur_env), path_conds, cur_guards)
+                if step.return_slot is not None:
+                    cur_env.pop(step.return_slot, None)
+                continue
+            if isinstance(step, SConsider):
+                for bs in step.branches:
+                    self._walk_top_steps(tuple(bs), dict(cur_env), path_conds, cur_guards)
+                if step.none_body:
+                    self._walk_top_steps(tuple(step.none_body), dict(cur_env), path_conds, cur_guards)
+                cur_env = dict(self.fixed_global_env)
                 continue
             if isinstance(step, (SCall, SIndirectCall, SMutate, SSetAdj, SJudge, SAsk, SOpaque)):
                 cur_env = dict(self.fixed_global_env)

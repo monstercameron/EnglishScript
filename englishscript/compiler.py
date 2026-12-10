@@ -45,14 +45,15 @@ from . import libraries
 from . import _policy_syntax as policy_syntax
 from . import _ai_syntax as ai_syntax
 from . import _find_syntax as find_syntax
+from . import _counterfactual_syntax as counterfactual_syntax
 from .libraries import _web_syntax as web_syntax
 from .imports import import_parts
 from .prover import (
     SAbs, SAdj, SAnswer, SAsk, SAssign, SAtomic, SAugAssign, SBetween, SBin, SBool, SCall, SCmp, SCollLen, SCollUpdate,
-    SCond, SConst, SCreate, SFail, SField, SFind, SIf, SIn, SInColl, SIsKind, SIsNone, SIsWhole, SJudge, SListLit, SLoop,
+    SCond, SConsider, SConst, SCreate, SFail, SField, SFind, SIf, SIn, SInColl, SIsKind, SIsNone, SIsWhole, SJudge, SListLit, SLoop,
     SLoopCtrl, SMapGet, SMapLit, SMinMax, SMustSucceed, SMutate, SNeg, SNoop, SNot, SOldField, SOldVar, SOpaque,
     SOrElse, SPromise, SQuant, SRecord, SRecordCopy, SRefinementCheck, SRemove, SReturn, SRound, SSeq, SSetAdj, SSetLit,
-    SStrConcat, SStrFirstLast, SStrLen, SStrSlice, SStrTrim, STagged, STry, SUnknown, SVar, SWhether, SWorkout, Verifier,
+    SStrConcat, SStrFirstLast, SStrLen, SStrSlice, SStrTrim, SSuppose, STagged, STry, SUnknown, SVar, SWhether, SWorkout, Verifier,
     SFilter, SIndirectCall, rename_sym_roles, SConvert, SSeedRandom, SDrawInt, SDrawChance, SPick, SShuffle,
 )
 from .lexer import (
@@ -218,7 +219,7 @@ IRREGULAR = {
 LOOP_LIMIT = 1_000_000
 CALL_LIMIT = 2_000
 SYNTAX_MAJOR = 1
-SYNTAX_MINOR = 11
+SYNTAX_MINOR = 12
 WHENEVER_LINE = re.compile(r"^[ ]*whenever\b", re.I | re.M)  # a "Whenever" in a library's SOURCE
 NONE = frozenset()
 CASE_TYPES = ("text", "number", "money", "percent")  # what a case may test, besides a set of choices
@@ -2257,6 +2258,7 @@ class Compiler:
         web_syntax.init_compiler_state(self)
         policy_syntax.init_policy_state(self)
         ai_syntax.init_ai_state(self)
+        counterfactual_syntax.init_counterfactual_state(self)
         self.in_find_where = 0
         self.find_decision_slots = set()
         self.find_where_checks = []
@@ -3724,6 +3726,15 @@ class Compiler:
                 else:
                     for pv in getattr(self, "handled_providers", {}).get(cat, ()):
                         pt.mocked_providers.append((pv, frozenset(active), ln))
+        if cat in ("web", "files"):
+            counterfactual_syntax.record_forbidden_effect(self, cat, ln)
+        elif cat in ("model", "judge"):
+            counterfactual_syntax.record_counterfactual_sink(self)
+            if cat in active:
+                counterfactual_syntax.record_counterfactual_mock_providers(self, cat, ln)
+        elif cat == "user":
+            counterfactual_syntax.record_counterfactual_say(self)
+            counterfactual_syntax.record_counterfactual_sink(self)
 
     def record_ask_user(self, line=None):
         ln = line or self.line
@@ -3736,6 +3747,7 @@ class Compiler:
         for pt in self.property_test_stack:
             if pt.direct_asks_user is None:
                 pt.direct_asks_user = ln
+        counterfactual_syntax.record_forbidden_effect(self, "ask_user", ln)
 
     def record_wait(self, line=None):
         ln = line or self.line
@@ -3751,6 +3763,7 @@ class Compiler:
         for pt in self.property_test_stack:
             if pt.direct_waits is None:
                 pt.direct_waits = ln
+        counterfactual_syntax.record_counterfactual_wait(self, ln)
 
     def record_read_external(self, line=None):
         ln = line or self.line
@@ -3777,6 +3790,7 @@ class Compiler:
         for pt in self.property_test_stack:
             if pt.direct_ends is None:
                 pt.direct_ends = ln
+        counterfactual_syntax.record_counterfactual_end(self, ln)
 
     def record_workout_call(self, w, line=None):
         ln = line or self.line
@@ -3794,6 +3808,7 @@ class Compiler:
             pt_ab = frozenset(self._active_abilities())
             for pt in self.property_test_stack:
                 pt.called_workouts.append((w, pt_ab, ln))
+        counterfactual_syntax.record_counterfactual_workout(self, w, ln)
 
     def record_atomic_mutation(self, kind=None, is_global=False):
         for ab in self.atomic_stack:
@@ -3806,6 +3821,7 @@ class Compiler:
                 pt.mutated_kinds.add(kind)
             if is_global:
                 pt.touches_global = True
+        counterfactual_syntax.record_counterfactual_mutation(self, kind=kind, is_global=is_global)
 
     @contextmanager
     def fresh(self, verb=None, workout=None, chapter=False):
@@ -9993,6 +10009,21 @@ class Compiler:
         if find_syntax.find_chain_ahead(self, line):
             i, step = find_syntax.find_chain(self, lines, i)
             return i, self.located(line, step)
+        if counterfactual_syntax.is_if_none_fits_line(line):
+            self.line = line
+            Sentence(line).fail('"If none fits:" has to come straight after a "Consider these possibilities:" and "Carry out" block.',
+                                hint='Line it up with the "Consider these possibilities:" block.', teach="sentence_form")
+        if counterfactual_syntax.is_possibility_line(line):
+            self.line = line
+            Sentence(line).fail('"Possibility ...:" belongs inside a "Consider these possibilities:" block.',
+                                hint='Indent it inside "Consider these possibilities:".', teach="sentence_form")
+        if counterfactual_syntax.is_carry_out_line(line, self):
+            self.line = line
+            Sentence(line).fail('"Carry out the possibility ..." has to come straight after a "Consider these possibilities:" block.',
+                                hint='Line it up with the "Consider these possibilities:" block.', teach="sentence_form")
+        if counterfactual_syntax.consider_chain_ahead(self, line):
+            i, step = counterfactual_syntax.consider_chain(self, lines, i)
+            return i, self.located(line, step)
         if line.tokens[0].is_word("try"):
             i, step = self.try_chain(lines, i)
             return i, self.located(line, step)
@@ -10333,6 +10364,7 @@ class Compiler:
         self.check_contract_effects(linting=linting)
         self.check_verb_values(linting=linting)
         self.check_atomic_blocks(linting=linting)
+        counterfactual_syntax.check_counterfactual_blocks(self, linting=linting)
         self.check_privacy_graph(linting=linting)
         policy_syntax.check_integrity_graph(self, linting=linting)
         find_syntax.check_find_purity_post(self, linting=linting)
@@ -10411,6 +10443,11 @@ class Compiler:
             if i < len(lines) and find_syntax.is_find_objective_line(lines[i]):
                 i += 1
             if i < len(lines) and find_syntax.is_if_none_exists_line(lines[i]):
+                i += 1
+        elif counterfactual_syntax.consider_chain_ahead(self, lines[i - 1]):
+            if i < len(lines) and counterfactual_syntax.is_carry_out_line(lines[i], self):
+                i += 1
+            if i < len(lines) and counterfactual_syntax.is_if_none_fits_line(lines[i]):
                 i += 1
         return i
 
@@ -11299,6 +11336,9 @@ class Compiler:
         if policy_syntax.provided_ahead(s):
             return policy_syntax.stmt_provided(self, s)
 
+        if counterfactual_syntax.suppose_ahead(self, s):
+            return counterfactual_syntax.stmt_suppose(self, s)
+
         if policy_syntax.release_ahead(s):
             return policy_syntax.stmt_release(self, s)
 
@@ -11527,8 +11567,15 @@ class Compiler:
 
         if word == "use" and web_syntax.use_web_setting_ahead(self, s):
             self.needs_block(s, False)
+            counterfactual_syntax.record_forbidden_effect(self, "page", s.line)
             return web_syntax.compile_use_web_setting(self, s)
         if web_syntax.uses_page(self) and not self.verbs_ahead(s):
+            if word in ("dress", "layer", "strip", "arrange", "focus", "open", "close") or (
+                word == "clear" and s.at_words("clear", "the", "look", "of")
+            ) or (word == "style" and s.line.terminator == ":") or (
+                word == "scroll" and s.at_words("scroll", "to")
+            ) or (word == "copy" and any(t.is_word("clipboard") for t in s.toks)):
+                counterfactual_syntax.record_forbidden_effect(self, "page", s.line)
             if word == "dress":
                 self.needs_block(s, False)
                 return web_syntax.compile_dress(self, s)
@@ -11571,6 +11618,7 @@ class Compiler:
             return self.example(s)
         if word == "inside" and s.line.terminator == ":" and not self.verbs_ahead(s):
             self.needs_block(s, True)
+            counterfactual_syntax.record_forbidden_effect(self, "page", s.line)
             return self.inside_block(s, top)
         if not self.verbs_ahead(s):
             form = self.strand_sentence(s, word)
@@ -14629,6 +14677,7 @@ class Compiler:
             for a in ordered_args:
                 self.check_disclosure_sink(s, a, f'contract verb "{vname}"')
         self._record_contract_member_effects(member, s.line)
+        counterfactual_syntax.record_counterfactual_contract_call(self, C, prov_expr, s.line)
         ret_mode, ret_slot, ret_name, ret_t, ret_put, sym_target = self._parse_result_clause(
             s, member.return_type, f'"{vname}"'
         )
@@ -14822,6 +14871,7 @@ class Compiler:
         if pw_ids:
             out.call_deps = out.call_deps | frozenset(pw_ids)
         self.contract_workout_call_sites.append((self.workout or self.verb, C.name, wname, out, s.line))
+        counterfactual_syntax.record_counterfactual_contract_call(self, C, prov_expr, s.line)
         stub = self._contract_workout_stub(C, member)
         out.sym = SWorkout(stub, tuple(a.sym for a in ordered), s.line)
         return self.stamp(s, out, start)
@@ -15222,6 +15272,7 @@ class Compiler:
         if self.atomic_stack and not no_ext:
             s.fail_span('Inside "Together as one change:", "Perform" needs a pure verb or a verb "with no external effects".',
                         vexpr.span, teach="atomic")
+        counterfactual_syntax.record_forbidden_effect(self, "perform", s.line)
         args, ref_checks = self._read_verb_call_args(s, arg_types, stop_at_and_result=True)
         if not no_ext:
             for a in args:
@@ -19729,17 +19780,36 @@ class Compiler:
         """The answer is <expression>.  Ends a "To work out" block or a verb with ", giving (...):"."""
         s.next()
         s.next()
-        returning = self.workout is not None or (self.verb is not None and self.verb.return_type is not None)
+        if self.counterfactual_stack and any(cb.is_consider for cb in self.counterfactual_stack) and self.counterfactual_return is None:
+            s.fail('"The answer is" cannot leave a "Possibility" inside "Consider these possibilities:".',
+                   s.toks[0], teach="counterfactual")
+        returning = (
+            self.counterfactual_return is not None
+            or self.workout is not None
+            or (self.verb is not None and self.verb.return_type is not None)
+        )
         if not returning:
             s.fail('"The answer is" belongs inside a "To work out ...:" block or a verb with ", giving (...):".',
                    s.toks[0], hint='To show a value, write "Say ..." instead.', teach="answer_place")
         s.expect_word("is", teach="answer_place")
-        want_type = self.workout.type if self.workout is not None else self.verb.return_type
+        if self.counterfactual_return is not None:
+            want_type = self.counterfactual_return.return_type
+        else:
+            want_type = self.workout.type if self.workout is not None else self.verb.return_type
+            if self.counterfactual_stack and not counterfactual_syntax.is_inert_value_type(self, want_type):
+                s.fail(
+                    'Only inert values (numbers, money, text, records, choices, or collections of them without live things) may leave a "Suppose:" block.',
+                    s.toks[0],
+                    teach="counterfactual",
+                )
         value = self.answer_value(s)
         value, ref_check = self.wrap_for_refinement(s, value, want_type, s.line)
         fn = value.fn
+        is_suppose_ret = self.counterfactual_return is not None
 
         def step(env):
+            if is_suppose_ret:
+                raise counterfactual_syntax._SupposeAnswer(fn(env))
             raise _Answer(fn(env))
         step.answers = step.leaves = True
         ret_sym = SReturn(value.sym, s.line)
@@ -19747,11 +19817,16 @@ class Compiler:
         return step
 
     def answer_value(self, s):
-        want_type = self.workout.type if self.workout is not None else self.verb.return_type
-        owner_label = f"The {self.workout.name}" if self.workout is not None else f'"{self.verb.verb}"'
+        if self.counterfactual_return is not None:
+            want_type = self.counterfactual_return.return_type
+            owner_label = '"Suppose, giving (...):"'
+            owner = self.counterfactual_return
+        else:
+            want_type = self.workout.type if self.workout is not None else self.verb.return_type
+            owner_label = f"The {self.workout.name}" if self.workout is not None else f'"{self.verb.verb}"'
+            owner = self.workout if self.workout is not None else self.verb
         value = self.these_lines(s) if self.these_lines_end(s, s.i) else self.whole_value(s, want_type)
         self.end(s)
-        owner = self.workout if self.workout is not None else self.verb
         pc_ilvl, pc_isrc, pc_iln = policy_syntax.current_pc_integrity(self)
         allow_certify = (
             self.in_verified_provider
@@ -20272,6 +20347,12 @@ class Compiler:
         if s.at_words("at", "this"):
             return self.stop_at(s)
         self.end(s)
+        if self.counterfactual_return is not None:
+            s.fail('"Stop." cannot leave a "Suppose, giving (...):" block without an answer.',
+                   s.toks[0], hint='Return a value with "The answer is ..." instead.', teach="answer_paths")
+        if self.counterfactual_stack and any(cb.is_consider for cb in self.counterfactual_stack):
+            s.fail('"Stop." cannot leave a "Possibility" inside "Consider these possibilities:".',
+                   s.toks[0], teach="counterfactual")
         if self.workout is not None:
             s.fail('Inside "To work out", finish with "The answer is ...".', s.toks[0], teach="answer_paths")
         if self.verb is None:
@@ -22838,6 +22919,7 @@ class Compiler:
             self.pc_opinion_calls.append((proc, pc_isrc, pc_iln, s.line, vtok))
         if self.try_called_procs_stack:
             self.try_called_procs_stack[-1].append(proc)
+        counterfactual_syntax.record_counterfactual_call(self, proc, s.line)
         self.needed_ability_calls.append((proc, set(self._active_abilities()), self.verb, s.line, vtok))
         self.authority_checks.append((proc, self.in_actor_scope > 0, self.verb, s.line, vtok))
         ret_ref_check_fn = None
@@ -24287,12 +24369,17 @@ class Compiler:
                 ))
             no_ext = req_pure or (set(EFFECT_CATEGORIES).issubset(req_forbid) and "waits" in req_forbid)
             if no_ext and target.disclosed_roles:
-                rname = next(iter(target.disclosed_roles))
-                sink_name, _ = target.disclosed_role_info.get(rname, ("an external sink", line))
-                errors.append(EnglishError(
-                    f'{label} sends "{rname}" to {sink_name}, so it cannot be passed as a verb value with no external effects.',
-                    line, tok.col, max(1, len(tok.text)), teach="privacy",
-                ))
+                ext_roles = [
+                    r for r in target.disclosed_roles
+                    if target.disclosed_role_info.get(r, ("an external sink", line))[0] != "a failure message"
+                ]
+                if ext_roles:
+                    rname = ext_roles[0]
+                    sink_name, _ = target.disclosed_role_info.get(rname, ("an external sink", line))
+                    errors.append(EnglishError(
+                        f'{label} sends "{rname}" to {sink_name}, so it cannot be passed as a verb value with no external effects.',
+                        line, tok.col, max(1, len(tok.text)), teach="privacy",
+                    ))
         for prov_name, cword, member, impl, tok, decl_line in self.contract_privacy_checks:
             ret_prot = impl.returns_protected
             ret_from = impl.returns_protected_from
@@ -24309,12 +24396,17 @@ class Compiler:
                     err_line, err_line.indent, max(1, len(err_line.text.strip())), teach="privacy",
                 ))
             if member.no_external_line is not None and impl.disclosed_roles:
-                rname = next(iter(impl.disclosed_roles))
-                sink_name, _ = impl.disclosed_role_info.get(rname, ("an external sink", err_line))
-                errors.append(EnglishError(
-                    f'{prov_name} does not fulfill {article(cword)}: "{member.name}" sends "{rname}" to {sink_name}, which is not allowed when the contract promises no external effects.',
-                    err_line, err_line.indent, max(1, len(err_line.text.strip())), teach="privacy",
-                ))
+                ext_roles = [
+                    r for r in impl.disclosed_roles
+                    if impl.disclosed_role_info.get(r, ("an external sink", err_line))[0] != "a failure message"
+                ]
+                if ext_roles:
+                    rname = ext_roles[0]
+                    sink_name, _ = impl.disclosed_role_info.get(rname, ("an external sink", err_line))
+                    errors.append(EnglishError(
+                        f'{prov_name} does not fulfill {article(cword)}: "{member.name}" sends "{rname}" to {sink_name}, which is not allowed when the contract promises no external effects.',
+                        err_line, err_line.indent, max(1, len(err_line.text.strip())), teach="privacy",
+                    ))
         for proc, pc_src, pc_ln, call_line, vtok in self.pc_protected_calls:
             has_ext = bool(getattr(proc, "actual_effects", None))
             has_pub_mut = self._proc_mutates_world(proc)
@@ -25047,6 +25139,12 @@ def _collect_owner_line_map(compiler):
             elif isinstance(st, SLoop):
                 walk(st.body, key)
             elif isinstance(st, SFind):
+                walk(st.none_body, key)
+            elif isinstance(st, SSuppose):
+                walk(st.body, key)
+            elif isinstance(st, SConsider):
+                for bs in st.branches:
+                    walk(bs, key)
                 walk(st.none_body, key)
 
     def walk_lines(ln, key):
