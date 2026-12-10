@@ -43,6 +43,7 @@ from fractions import Fraction
 
 from . import libraries
 from . import _policy_syntax as policy_syntax
+from . import _ai_syntax as ai_syntax
 from .libraries import _web_syntax as web_syntax
 from .imports import import_parts
 from .prover import (
@@ -204,7 +205,7 @@ IRREGULAR = {
 LOOP_LIMIT = 1_000_000
 CALL_LIMIT = 2_000
 SYNTAX_MAJOR = 1
-SYNTAX_MINOR = 6
+SYNTAX_MINOR = 7
 WHENEVER_LINE = re.compile(r"^[ ]*whenever\b", re.I | re.M)  # a "Whenever" in a library's SOURCE
 NONE = frozenset()
 CASE_TYPES = ("text", "number", "money", "percent")  # what a case may test, besides a set of choices
@@ -616,7 +617,12 @@ class ModelRequest:
 
     def arguments(self):
         self.attempts += 1
-        return dict(self.shape, choices=list(self.shape["choices"]) if self.shape["choices"] else None), self.complaint
+        public_shape = {
+            k: v for k, v in self.shape.items()
+            if k not in ("spec", "defs") and not (isinstance(k, str) and k.startswith("\0"))
+        }
+        public_shape["choices"] = list(self.shape["choices"]) if self.shape.get("choices") else None
+        return public_shape, self.complaint
 
     def read(self, reply):
         if reply is None:
@@ -1313,29 +1319,37 @@ class AtomicBlock:
 class Prop:
     name: str
     type: str
-    fn: object  # (world, thing) -> value
+    fn: object
     source: str
     unit: object = None
     sym: object = None
     owner_kind: object = None
     protected: bool = False
     protected_from: object = None
+    global_deps: frozenset = frozenset()
+    call_deps: frozenset = frozenset()
+    effects: object = None
 
 
 @dataclass
 class Adj:
     name: str
-    fn: object  # (world, thing) -> bool
+    fn: object
     source: str
-    stored: bool = False  # made with "can be", and changed with "Now"
-    local: bool = True  # does it read only its own thing's stored properties? (for reactions)
-    used: bool = False  # for the linter's "never used"
+    stored: bool = False
+    local: bool = True
+    used: bool = False
     unit: object = None
-    line: object = None  # where it was defined
-    mark: str = None  # a stored adjective: what Thing.marks holds for it (its name, unless it is private)
+    line: object = None
+    mark: str = None
     roles: list = None
     sym: object = None
     owner_kind: object = None
+    protected: bool = False
+    protected_from: object = None
+    global_deps: frozenset = frozenset()
+    call_deps: frozenset = frozenset()
+    effects: object = None
 
     def __post_init__(self):
         if self.mark is None:
@@ -1366,7 +1380,7 @@ class ChoiceSet:
 
 @dataclass
 class Rule:
-    fn: object  # (world, thing) -> bool, True when the rule holds
+    fn: object
     text: str
     prop: object = None
     sym: object = None
@@ -1374,6 +1388,8 @@ class Rule:
     props: tuple = ()
     line: object = None
     provably: bool = False
+    has_private_dep: bool = False
+    global_deps: frozenset = frozenset()
 
 
 @dataclass
@@ -1409,6 +1425,7 @@ class ContractMember:
     pre_sym: object = None
     pre_line: object = None
     pre_clauses: tuple = ()
+    pre_fns: tuple = ()
     post_sym: object = None
     post_line: object = None
     post_clauses: tuple = ()
@@ -1428,6 +1445,14 @@ class ContractMember:
     decreases_role: object = None
     direct_effects: dict = field(default_factory=dict)
     direct_reads_external: object = None
+    protected_oracle: bool = False
+    oracle_global_deps: set = field(default_factory=set)
+    oracle_role_deps: set = field(default_factory=set)
+    oracle_call_deps: set = field(default_factory=set)
+    referenced_callables: list = field(default_factory=list)
+    referenced_verb_bindings: list = field(default_factory=list)
+    uses_opaque_verb: bool = False
+    uses_contract_dispatch: bool = False
 
 
 @dataclass
@@ -1466,6 +1491,7 @@ class Proc:
     pre_sym: object = None
     pre_line: object = None
     pre_clauses: tuple = ()
+    pre_fns: tuple = ()
     post_sym: object = None
     post_line: object = None
     post_clauses: tuple = ()
@@ -1500,6 +1526,15 @@ class Proc:
     returns_protected_from: object = None
     result_depends_on_roles: set = field(default_factory=set)
     result_global_deps: set = field(default_factory=set)
+    result_call_deps: set = field(default_factory=set)
+    protected_oracle: bool = False
+    oracle_global_deps: set = field(default_factory=set)
+    oracle_role_deps: set = field(default_factory=set)
+    oracle_call_deps: set = field(default_factory=set)
+    referenced_callables: list = field(default_factory=list)
+    referenced_verb_bindings: list = field(default_factory=list)
+    uses_opaque_verb: bool = False
+    uses_contract_dispatch: bool = False
     needed_abilities: set = field(default_factory=set)
     needs_actor: bool = False
     spends_expr: object = None
@@ -1539,6 +1574,7 @@ class Workout:
     pre_sym: object = None
     pre_line: object = None
     pre_clauses: tuple = ()
+    pre_fns: tuple = ()
     post_sym: object = None
     post_line: object = None
     post_clauses: tuple = ()
@@ -1561,6 +1597,15 @@ class Workout:
     returns_protected_from: object = None
     result_depends_on_roles: set = field(default_factory=set)
     result_global_deps: set = field(default_factory=set)
+    result_call_deps: set = field(default_factory=set)
+    protected_oracle: bool = False
+    oracle_global_deps: set = field(default_factory=set)
+    oracle_role_deps: set = field(default_factory=set)
+    oracle_call_deps: set = field(default_factory=set)
+    referenced_callables: list = field(default_factory=list)
+    referenced_verb_bindings: list = field(default_factory=list)
+    uses_opaque_verb: bool = False
+    uses_contract_dispatch: bool = False
     needed_abilities: set = field(default_factory=set)
     depends_only_on: list = field(default_factory=list)
     read_sources: set = field(default_factory=set)
@@ -1691,11 +1736,17 @@ class FactRow:
 @dataclass
 class Coll:
     kind: str
-    fn: object  # env -> [Thing]
+    fn: object
+    protected: bool = False
+    protected_from: object = None
+    role_deps: frozenset = frozenset()
+    global_deps: frozenset = frozenset()
+    call_deps: frozenset = frozenset()
+    source_deps: frozenset = frozenset()
 
 
 class Binding:
-    __slots__ = ("name", "type", "focus", "let", "fixed", "reads", "unit", "slot", "protected", "protected_from", "role_deps", "global_deps", "source_deps")
+    __slots__ = ("name", "type", "focus", "let", "fixed", "reads", "unit", "slot", "protected", "protected_from", "role_deps", "global_deps", "source_deps", "call_deps", "verb_targets", "verb_opaque", "verb_source_bindings")
 
     def __init__(self, name, type_, focus=False, let=False, fixed=False, slot=None):
         self.name = name
@@ -1711,6 +1762,10 @@ class Binding:
         self.role_deps = frozenset()
         self.global_deps = frozenset()
         self.source_deps = frozenset()
+        self.call_deps = frozenset()
+        self.verb_targets = ()
+        self.verb_opaque = False
+        self.verb_source_bindings = []
 
 
 class Scope:
@@ -1760,11 +1815,20 @@ class Effects:
         self.reads = []
         self.changes = []
         self.direct_effects = {}
+        self.direct_reads_external = None
         self.direct_waits = None
         self.direct_ends = None
         self.debounced = False
         self.called_procs = []
         self.called_workouts = []
+        self.protected_oracle = False
+        self.oracle_global_deps = set()
+        self.oracle_role_deps = set()
+        self.oracle_call_deps = set()
+        self.referenced_callables = []
+        self.referenced_verb_bindings = []
+        self.uses_opaque_verb = False
+        self.uses_contract_dispatch = False
 
     def merge(self, other, line, tags=None):
         def retag(key):
@@ -1824,7 +1888,8 @@ class Expr:
 
     __slots__ = ("type", "fn", "text", "span", "target", "literal", "subject",
                  "key", "declared", "check", "nt", "nf", "equal", "choices", "bound", "matched", "sym",
-                 "protected", "protected_from", "role_deps", "global_deps", "source_deps")
+                 "protected", "protected_from", "role_deps", "global_deps", "source_deps", "call_deps",
+                 "verb_targets", "verb_opaque", "verb_binding")
 
     def __init__(self, type_, fn, literal=False):
         self.type = type_
@@ -1849,6 +1914,10 @@ class Expr:
         self.role_deps = frozenset()
         self.global_deps = frozenset()
         self.source_deps = frozenset()
+        self.call_deps = frozenset()
+        self.verb_targets = ()
+        self.verb_opaque = False
+        self.verb_binding = None
 
 
 class Sentence:
@@ -2042,6 +2111,8 @@ class Compiler:
         self.fixed_syms = {}
         self.has_keeps_or_settled = False
         self.keep_and_settled_changes = []
+        self.settled_effects = []
+        self.keeper_effects = []
         self.nonlocal_reactions = []
         self.reactions_sym = []
         self.keepers_sym = []
@@ -2083,6 +2154,7 @@ class Compiler:
         self.last_state_sym = None
         web_syntax.init_compiler_state(self)
         policy_syntax.init_policy_state(self)
+        ai_syntax.init_ai_state(self)
         self.last_thing_adj_names = ()
         self.last_new_thing_sym = None
         self._boundary_override = None
@@ -3250,7 +3322,8 @@ class Compiler:
 
         out = Expr(want_type if is_opt(expr.type) and is_opt(want_type) else plain_want, checked)
         out.text, out.span, out.sym = expr.text, expr.span, expr.sym
-        out.protected, out.protected_from, out.role_deps = expr.protected, expr.protected_from, expr.role_deps
+        self.propagate_privacy(out, expr)
+        self.record_oracle_dep(expr)
         ref_check = SRefinementCheck(
             expr.sym, plain_want, None if R.pattern_ref is not None else R.sym_fn, rtext, desc, expr.text,
             line or s.line, optional=is_opt(expr.type) and is_opt(want_type),
@@ -3304,21 +3377,47 @@ class Compiler:
             return article(self.choice_sets[plain].word)
         return self.describe(plain)
 
+    def is_value_protected(self, obj):
+        if obj is None or not getattr(obj, "protected", False):
+            return False
+        t = getattr(obj, "type", None)
+        if t is None:
+            return True
+        return getattr(obj, "protected_from", None) != self._protected_reason_for_type(t)
+
+    def _merge_binding_protection(self, binding, src_protected, src_from, src_type=None):
+        if binding is None or not src_protected:
+            return
+        type_reason = self._protected_reason_for_type(binding.type)
+        src_type_reason = self._protected_reason_for_type(src_type) if src_type is not None else None
+        binding.protected = True
+        if not binding.protected_from:
+            binding.protected_from = src_from or type_reason
+        elif binding.protected_from == type_reason and src_from and src_from != src_type_reason:
+            binding.protected_from = src_from
+
     def propagate_privacy(self, target, *sources):
         deps = target.role_deps
         gdeps = target.global_deps
         sdeps = target.source_deps
+        cdeps = target.call_deps
         prot = target.protected
         pfrom = target.protected_from
+        target_type_reason = self._protected_reason_for_type(target.type) if prot else None
         for src in sources:
             if src is None:
                 continue
             deps = deps | src.role_deps
             gdeps = gdeps | src.global_deps
             sdeps = sdeps | src.source_deps
-            if src.protected and not prot:
-                prot = True
-                pfrom = src.protected_from or src.text
+            cdeps = cdeps | src.call_deps
+            if src.protected:
+                src_from = src.protected_from or src.text
+                if not prot:
+                    prot = True
+                    pfrom = src_from
+                elif pfrom == target_type_reason and src_from != self._protected_reason_for_type(src.type):
+                    pfrom = src_from
         if not prot and self.type_contains_protected(target.type):
             prot = True
             pfrom = self._protected_reason_for_type(target.type)
@@ -3327,9 +3426,84 @@ class Compiler:
         target.role_deps = deps
         target.global_deps = gdeps
         target.source_deps = sdeps
+        target.call_deps = cdeps
         if prot and self.trying > 0:
             policy_syntax.mark_try_protected(self, pfrom or target.text, self.line.number if self.line else 0)
         return target
+
+    def record_oracle_dep(self, *exprs):
+        targets = []
+        owner = self.workout or self.verb
+        if owner is not None:
+            targets.append(owner)
+        if self.current_reaction_effects is not None:
+            targets.append(self.current_reaction_effects)
+        if not targets:
+            return
+        pc_prot = policy_syntax.current_pc_protected(self)[0]
+        pc_g, pc_r, pc_c = policy_syntax.current_pc_deps(self)
+        for target in targets:
+            if pc_prot:
+                target.protected_oracle = True
+            if pc_g:
+                target.oracle_global_deps.update(pc_g)
+            if pc_r:
+                target.oracle_role_deps.update(pc_r)
+            if pc_c:
+                target.oracle_call_deps.update(pc_c)
+            for ex in exprs:
+                if ex is None:
+                    continue
+                if ex.protected:
+                    target.protected_oracle = True
+                if ex.global_deps:
+                    target.oracle_global_deps.update(ex.global_deps)
+                if ex.role_deps:
+                    target.oracle_role_deps.update(ex.role_deps)
+                if ex.call_deps:
+                    target.oracle_call_deps.update(ex.call_deps)
+
+    def record_callable_ref(self, ref):
+        if ref is None:
+            return
+        owner = self.workout or self.verb
+        if owner is not None:
+            owner.referenced_callables.append(ref)
+        if self.current_reaction_effects is not None:
+            self.current_reaction_effects.referenced_callables.append(ref)
+
+    def record_verb_use(self, vexpr, args=(), line=None):
+        targets = []
+        owner = self.workout or self.verb
+        if owner is not None:
+            targets.append(owner)
+        if self.current_reaction_effects is not None:
+            targets.append(self.current_reaction_effects)
+        if not targets:
+            return
+        vb = getattr(vexpr, "verb_binding", None)
+        vts = getattr(vexpr, "verb_targets", ())
+        is_op = getattr(vexpr, "verb_opaque", False) or (not vts and vb is None)
+        for target in targets:
+            if vb is not None:
+                target.referenced_verb_bindings.append(vb)
+            if is_op:
+                target.uses_opaque_verb = True
+                continue
+            for vt in vts:
+                target.referenced_callables.append(vt)
+                if args and getattr(vt, "params", None):
+                    arg_info = {}
+                    for p, a in zip(vt.params, args):
+                        arg_info[p.name] = (
+                            self.is_value_protected(a),
+                            a.protected_from or a.text,
+                            a.role_deps,
+                            a.span,
+                            a.global_deps,
+                            a.call_deps,
+                        )
+                    self.privacy_call_sites.append((target, vt, arg_info, line or self.line, None))
 
     def check_store_privacy(self, s, expr, is_private, target_type, target_desc, span=None):
         policy_syntax.check_pc_mutation(self, s, is_private or self.type_contains_protected(target_type), target_desc, span=span or expr.span)
@@ -3342,8 +3516,8 @@ class Compiler:
                     hint="Mark that property or field private or confidential, or store only non-private values.",
                     teach="privacy",
                 )
-            if expr.global_deps:
-                self.privacy_global_sinks.append(("store", s.line, span or expr.span, target_desc, expr.global_deps))
+            if expr.global_deps or expr.call_deps:
+                self.privacy_global_sinks.append(("store", s.line, span or expr.span, target_desc, expr.global_deps, expr.call_deps))
 
     def check_disclosure_sink(self, s, expr, sink_name, span=None):
         if expr is None:
@@ -3363,8 +3537,8 @@ class Compiler:
                 for rname in expr.role_deps:
                     owner.disclosed_roles.add(rname)
                     owner.disclosed_role_info.setdefault(rname, (sink_name, s.line))
-        if expr.global_deps:
-            self.privacy_global_sinks.append(("sink", s.line, span or expr.span, sink_name, expr.global_deps))
+        if expr.global_deps or expr.call_deps:
+            self.privacy_global_sinks.append(("sink", s.line, span or expr.span, sink_name, expr.global_deps, expr.call_deps))
 
     def record_effect(self, cat, line=None):
         ln = line or self.line
@@ -3393,6 +3567,8 @@ class Compiler:
             self.verb.direct_reads_external = ln
         if self.workout is not None and self.workout.direct_reads_external is None:
             self.workout.direct_reads_external = ln
+        if self.current_reaction_effects is not None and self.current_reaction_effects.direct_reads_external is None:
+            self.current_reaction_effects.direct_reads_external = ln
 
     def record_end_program(self, line=None):
         ln = line or self.line
@@ -3630,6 +3806,25 @@ class Compiler:
             if prop.protected or self.type_contains_protected(prop.type):
                 expr.protected = True
                 expr.protected_from = prop.protected_from or f"{K.word}'s {name}"
+            if prop.global_deps:
+                expr.global_deps = expr.global_deps | prop.global_deps
+            if prop.call_deps:
+                expr.call_deps = expr.call_deps | prop.call_deps
+            if prop.effects is not None:
+                self.record_callable_ref(prop.effects)
+        if owner.global_deps:
+            expr.global_deps = expr.global_deps | owner.global_deps
+        if owner.call_deps:
+            expr.call_deps = expr.call_deps | owner.call_deps
+        if owner.role_deps:
+            expr.role_deps = expr.role_deps | owner.role_deps
+        if owner.protected:
+            owner_type_reason = self._protected_reason_for_type(owner.type)
+            if owner.protected_from != owner_type_reason:
+                expr_type_reason = self._protected_reason_for_type(expr.type)
+                if not expr.protected or expr.protected_from in (None, expr_type_reason):
+                    expr.protected = True
+                    expr.protected_from = owner.protected_from
         if owner.sym is not None and not maybe:
             expr.sym = SField(owner.sym, name, expr.type)
         if owner.source_deps:
@@ -3986,6 +4181,7 @@ class Compiler:
                 lf, vf = expr.fn, vexpr.fn
                 new = Expr(LIST + r_type, lambda env, lf=lf, vf=vf: tuple(vf(env).fn(env, [x]) for x in lf(env)))
                 self.propagate_privacy(new, expr, vexpr)
+                self.record_verb_use(vexpr, (expr,), s.line)
             elif s.at_words("kept", "by"):
                 self.need(s, expr)
                 is_s = is_set(expr.type)
@@ -4015,6 +4211,7 @@ class Compiler:
                 else:
                     new = Expr(expr.type, lambda env, lf=lf, vf=vf: tuple(x for x in lf(env) if vf(env).fn(env, [x])))
                 self.propagate_privacy(new, expr, vexpr)
+                self.record_verb_use(vexpr, (expr,), s.line)
             elif s.at_words("joined", "with") and is_list(expr.type):
                 self.need(s, expr)
                 item = self.base_prim(item_type(expr.type))
@@ -4062,6 +4259,7 @@ class Compiler:
                 vf, sf = expr.fn, step.fn
                 new = Expr(eb, lambda env, vf=vf, sf=sf, how=how: rounded(vf(env), sf(env), how))
                 self.propagate_privacy(new, step)
+                self.record_oracle_dep(step)
             elif s.at_word("rounded"):
                 said = s.next()
                 how = s.next().low if s.at_word("up", "down") else "nearest"
@@ -4090,6 +4288,7 @@ class Compiler:
                                     f"{self.describe(side.type)}.", side.span, teach="arith")
                 vf, ef = expr.fn, exponent.fn
                 new = Expr("number", lambda env, vf=vf, ef=ef: power(vf(env), ef(env)))
+                self.record_oracle_dep(expr, exponent)
             elif s.at_words("as", "a", "number") and base(expr.type) in self.choice_sets:
                 for _ in range(3):
                     s.next()
@@ -4145,6 +4344,7 @@ class Compiler:
                     return tuple(tf(env).split(delim))
                 new = Expr(LIST + "text", split_fn)
                 self.propagate_privacy(new, sep)
+                self.record_oracle_dep(sep)
             elif s.at_word("trimmed") and self.base_prim(base(expr.type)) == "text":
                 self.need_text(s, expr, "trim")
                 s.next()
@@ -4184,6 +4384,7 @@ class Compiler:
 
                 new = Expr(target_t, conv_fn)
                 self.propagate_privacy(new, rate)
+                self.record_oracle_dep(rate)
                 if expr.sym is not None and rate.sym is not None:
                     new.sym = SConvert(expr.sym, rate.sym, target_t, s.line)
             elif s.at_words("with", "each"):
@@ -4265,14 +4466,15 @@ class Compiler:
             for _ in range(count):
                 s.next()
             K = self.kinds[item]
+            prop_used = None
             if K.is_record:
                 if fname in K.fields:
                     ftype = K.fields[fname]
                     getter = lambda env, t, f=fname: t.field(f)
                 else:
-                    prop = K.props[fname]
-                    ftype = prop.type
-                    getter = lambda env, t, p=prop: p.fn(env.world, t)
+                    prop_used = K.props[fname]
+                    ftype = prop_used.type
+                    getter = lambda env, t, p=prop_used: p.fn(env.world, t)
             elif fname == "name":
                 ftype = "text"
                 getter = lambda env, t: alive(t).name
@@ -4280,9 +4482,11 @@ class Compiler:
                 ftype = K.fields[fname]
                 getter = lambda env, t, f=fname: alive(t).fields[f]
             else:
-                prop = K.props[fname]
-                ftype = prop.type
-                getter = lambda env, t, p=prop: p.fn(env.world, alive(t))
+                prop_used = K.props[fname]
+                ftype = prop_used.type
+                getter = lambda env, t, p=prop_used: p.fn(env.world, alive(t))
+            if prop_used is not None and prop_used.effects is not None:
+                self.record_callable_ref(prop_used.effects)
             if self.base_prim(base(ftype)) not in ("number", "money", "percent", "time", "date", "text") and not self.is_currency(ftype):
                 s.fail(f'"{fname}" is {self.describe(ftype)}, which cannot be ordered.', teach="compare_kinds")
             is_txt = self.base_prim(base(ftype)) == "text"
@@ -4291,7 +4495,20 @@ class Compiler:
                 if v is None:
                     return (1, "")
                 return (0, v.casefold() if is_txt else v)
-            return Expr(out_type, lambda env, lf=lf, rev=rev: tuple(sorted(lf(env), key=lambda t: key_fn(env, t), reverse=rev)))
+            out = Expr(out_type, lambda env, lf=lf, rev=rev: tuple(sorted(lf(env), key=lambda t: key_fn(env, t), reverse=rev)))
+            self.propagate_privacy(out, expr)
+            if fname in K.private_fields:
+                out.protected = True
+                out.protected_from = f'{article(K.word)}\'s private "{fname}"'
+            elif prop_used is not None:
+                if prop_used.protected:
+                    out.protected = True
+                    out.protected_from = prop_used.protected_from or f"{K.word}'s {fname}"
+                if prop_used.global_deps:
+                    out.global_deps = out.global_deps | prop_used.global_deps
+                if prop_used.call_deps:
+                    out.call_deps = out.call_deps | prop_used.call_deps
+            return out
         ib = self.base_prim(item)
         if ib not in ("number", "money", "percent", "time", "date", "text") and ib not in self.currencies:
             s.fail_span(f"Only lists or sets of numbers, money, percentages, times, dates or text can be put in order without a property.", expr.span, teach="list")
@@ -4515,6 +4732,8 @@ class Compiler:
                 return lf(env) / divisor
         out = Expr(result, fn)
         self.propagate_privacy(out, left, right)
+        if op in ("/", "%"):
+            self.record_oracle_dep(right)
         if left.sym is not None and right.sym is not None:
             out.sym = SBin(op, left.sym, right.sym, result)
         elif left.sym is not None or right.sym is not None:
@@ -4796,6 +5015,10 @@ class Compiler:
         expr.role_deps = b.role_deps
         expr.global_deps = b.global_deps | ({b.slot} if b.slot in self.globals.names else frozenset())
         expr.source_deps = b.source_deps | ({b.name} if b.slot in self.globals.names else frozenset())
+        expr.call_deps = b.call_deps
+        expr.verb_targets = b.verb_targets
+        expr.verb_opaque = b.verb_opaque
+        expr.verb_binding = b
         return expr
 
     def variable(self, s, match):
@@ -4818,6 +5041,10 @@ class Compiler:
         expr.role_deps = b.role_deps
         expr.global_deps = b.global_deps | ({b.slot} if b.slot in self.globals.names else frozenset())
         expr.source_deps = b.source_deps | ({b.name} if b.slot in self.globals.names else frozenset())
+        expr.call_deps = b.call_deps
+        expr.verb_targets = b.verb_targets
+        expr.verb_opaque = b.verb_opaque
+        expr.verb_binding = b
         if b.let:
             expr.target = ("var", slot)
         elif b.fixed:
@@ -4999,7 +5226,9 @@ class Compiler:
             s.next()
             coll = self.collection(s, plural=True, value_start=the.col)
             cf = coll.fn
-            return Expr("number", lambda env: Fraction(len(cf(env))))
+            out = Expr("number", lambda env: Fraction(len(cf(env))))
+            self.propagate_privacy(out, coll)
+            return out
         extra = self.modern_the_phrase(s, the)
         if extra is not None:
             return extra
@@ -5111,13 +5340,22 @@ class Compiler:
                     values = (get(env.world, x) for x in cf(env))
                     return sum((v for v in values if v is not None), Fraction(0))
                 out = Expr(btype, add_up)
+                self.propagate_privacy(out, coll)
                 K = self.kinds[coll.kind]
                 if name in K.private_fields:
                     out.protected = True
                     out.protected_from = f'{article(K.word)}\'s private "{name}"'
-                elif name in K.props and K.props[name].protected:
-                    out.protected = True
-                    out.protected_from = K.props[name].protected_from
+                elif name in K.props:
+                    prop = K.props[name]
+                    if prop.protected:
+                        out.protected = True
+                        out.protected_from = prop.protected_from
+                    if prop.global_deps:
+                        out.global_deps = out.global_deps | prop.global_deps
+                    if prop.call_deps:
+                        out.call_deps = out.call_deps | prop.call_deps
+                    if prop.effects is not None:
+                        self.record_callable_ref(prop.effects)
                 return out
             # Decided by the owner alone: if it has a property of that name, this is the
             # property; otherwise, if a value of that name is in view, it is that value,
@@ -5312,15 +5550,37 @@ class Compiler:
         if getattr(w, "effects", None) is not None:
             self.merge_effects(w.effects, args)
         self.record_workout_call(w, s.line)
+        if w.unit is not None and w.unit.kind == "library":
+            lname = w.unit.name
+            if lname == "web":
+                self.record_effect("web", s.line)
+            elif lname in ("page", "vulkan"):
+                self.record_effect("user", s.line)
+            elif lname in ("system", "sandbox", "random"):
+                self.record_read_external(s.line)
         for p in w.params:
             aval = raw_args[p.name]
-            if aval.protected and p.name in w.disclosed_roles:
+            if self.is_value_protected(aval) and p.name in w.disclosed_roles:
                 sink_name, _ = w.disclosed_role_info.get(p.name, ("an external sink", w.line))
                 s.fail_span(
                     f'You cannot pass private data ({aval.protected_from or aval.text}) to "the {w.name}", because it sends "{p.name}" to {sink_name}.',
                     aval.span, teach="privacy",
                 )
-        self.privacy_call_sites.append((self.workout or self.verb, w, {p.name: (raw_args[p.name].protected, raw_args[p.name].protected_from or raw_args[p.name].text, raw_args[p.name].role_deps, raw_args[p.name].span, raw_args[p.name].global_deps) for p in w.params}, s.line, None))
+        wo_arg_info = {
+            p.name: (
+                self.is_value_protected(raw_args[p.name]),
+                raw_args[p.name].protected_from or raw_args[p.name].text,
+                raw_args[p.name].role_deps,
+                raw_args[p.name].span,
+                raw_args[p.name].global_deps,
+                raw_args[p.name].call_deps,
+            )
+            for p in w.params
+        }
+        wo_caller = self.workout or self.verb
+        self.privacy_call_sites.append((wo_caller, w, wo_arg_info, s.line, None))
+        if self.current_reaction_effects is not None and self.current_reaction_effects is not wo_caller:
+            self.privacy_call_sites.append((self.current_reaction_effects, w, wo_arg_info, s.line, None))
         if getattr(w, "needed_abilities", None):
             self.needed_ability_calls.append((w, set(self._active_abilities()), self.verb or self.workout, s.line, s.toks[max(0, s.i - 1)]))
         fns = [(n, v.fn) for n, v in args.items()]
@@ -5345,9 +5605,13 @@ class Compiler:
                 world.depth -= 1
             raise EnglishError(f'"The {w.name}" finished without an answer.', stage="run", teach="answer_paths")
         expr = Expr(w.type, fn)
+        expr.call_deps = frozenset((id(w),)) | frozenset(w.result_call_deps)
         if w.returns_protected:
             expr.protected = True
             expr.protected_from = w.returns_protected_from or f"the {w.name}"
+        elif self.type_contains_protected(w.type):
+            expr.protected = True
+            expr.protected_from = self._protected_reason_for_type(w.type)
         if w.result_global_deps:
             expr.global_deps = expr.global_deps | frozenset(w.result_global_deps)
         if getattr(w, "read_sources", None):
@@ -5368,12 +5632,19 @@ class Compiler:
                 else:
                     mapped_srcs.add(rsrc)
             expr.source_deps = expr.source_deps | frozenset(mapped_srcs)
-        for rname in w.result_depends_on_roles:
-            if rname in raw_args:
-                self.propagate_privacy(expr, raw_args[rname])
+        dep_avals = [raw_args[rname] for rname in w.result_depends_on_roles if rname in raw_args]
         if w.body is None:
-            for aval in raw_args.values():
-                self.propagate_privacy(expr, aval)
+            dep_avals = list(raw_args.values())
+        for aval in dep_avals:
+            expr.role_deps = expr.role_deps | aval.role_deps
+            expr.global_deps = expr.global_deps | aval.global_deps
+            expr.source_deps = expr.source_deps | aval.source_deps
+            expr.call_deps = expr.call_deps | aval.call_deps
+            if self.is_value_protected(aval):
+                expr_type_reason = self._protected_reason_for_type(expr.type)
+                if not expr.protected or expr.protected_from in (None, expr_type_reason):
+                    expr.protected = True
+                    expr.protected_from = aval.protected_from or aval.text
         expr.sym = SWorkout(w, tuple(args[p.name].sym for p in w.params), s.line)
         return expr
 
@@ -6039,6 +6310,7 @@ class Compiler:
             return None
         cf = coll.fn
         expr = self.stamp(s, Expr(LIST + coll.kind, lambda env: tuple(cf(env))), col)
+        self.propagate_privacy(expr, coll)
         self.note(f'"{expr.text}" → a list of the {self.kinds[coll.kind].plural} in it at that moment')
         return expr
 
@@ -6107,6 +6379,7 @@ class Compiler:
             return value if n >= len(value) else value[len(value) - n:]
         out = Expr("text", fn)
         self.propagate_privacy(out, count, text)
+        self.record_oracle_dep(count)
         if count.sym is not None and text.sym is not None:
             out.sym = SStrFirstLast("first" if first else "last", count.sym, text.sym, s.line)
         return out
@@ -6199,6 +6472,7 @@ class Compiler:
                 return "" if j < i else val[i - 1:j]
             out = Expr("text", text_slice)
             self.propagate_privacy(out, lo, hi, seq)
+            self.record_oracle_dep(lo, hi)
             if seq.sym is not None and lo.sym is not None and hi.sym is not None:
                 out.sym = SStrSlice(seq.sym, lo.sym, hi.sym, s.line)
             return out
@@ -6214,6 +6488,7 @@ class Compiler:
             return () if j < i else val[i - 1:j]
         out = Expr(seq.type, list_slice)
         self.propagate_privacy(out, lo, hi, seq)
+        self.record_oracle_dep(lo, hi)
         return out
 
     def modern_the_phrase(self, s, the):
@@ -6278,6 +6553,7 @@ class Compiler:
                     return Fraction(ord(ch))
                 out = Expr("number", char_code)
                 self.propagate_privacy(out, val)
+                self.record_oracle_dep(val)
                 return out
             if "character code" in self.member_names or "character code" in self.workouts:
                 s.i = start
@@ -6305,6 +6581,7 @@ class Compiler:
                     return chr(int(n))
                 out = Expr("text", char_for)
                 self.propagate_privacy(out, val)
+                self.record_oracle_dep(val)
                 return out
             if val is not None and "character" not in self.member_names:
                 s.fail_span(f'"the character for" needs a number, not {self.describe(val.type)}.', val.span, teach="fit")
@@ -6352,6 +6629,7 @@ class Compiler:
                     return Fraction(math.gcd(int(a), int(b)))
                 out = Expr("number", gcd_fn)
                 self.propagate_privacy(out, left, right)
+                self.record_oracle_dep(left, right)
                 return out
             if "greatest common divisor" in self.member_names:
                 s.i = start
@@ -6568,9 +6846,17 @@ class Compiler:
                 if prop_name in K.private_fields:
                     out.protected = True
                     out.protected_from = f'{article(K.word)}\'s private "{prop_name}"'
-                elif prop_name in K.props and K.props[prop_name].protected:
-                    out.protected = True
-                    out.protected_from = K.props[prop_name].protected_from
+                elif prop_name in K.props:
+                    prop = K.props[prop_name]
+                    if prop.protected:
+                        out.protected = True
+                        out.protected_from = prop.protected_from
+                    if prop.global_deps:
+                        out.global_deps = out.global_deps | prop.global_deps
+                    if prop.call_deps:
+                        out.call_deps = out.call_deps | prop.call_deps
+                    if prop.effects is not None:
+                        self.record_callable_ref(prop.effects)
                 elif self.type_contains_protected(ptype):
                     out.protected = True
                     out.protected_from = self._protected_reason_for_type(ptype)
@@ -6738,10 +7024,12 @@ class Compiler:
         if name == "square root":
             out = Expr("number", lambda env: square_root(ff(env)))
             self.propagate_privacy(out, first)
+            self.record_oracle_dep(first)
             return out
         sf = second.fn
         out = Expr("number", lambda env: remainder(ff(env), sf(env)))
         self.propagate_privacy(out, first, second)
+        self.record_oracle_dep(second)
         if first.sym is not None and second.sym is not None:
             out.sym = SBin("%", first.sym, second.sym, "number")
         return out
@@ -6783,8 +7071,9 @@ class Compiler:
             if n.denominator != 1 or not 1 <= n <= len(values):
                 return None
             return values[int(n) - 1]
-        expr = self.stamp(s, Expr(opt(item_type(items.type)), fn), col)
+        expr = Expr(opt(item_type(items.type)), fn)
         self.propagate_privacy(expr, number, items)
+        expr = self.stamp(s, expr, col)
         expr.check = f"If {expr.text} is not nothing:"
         if items.target is not None and items.target[0] in ("var", "field"):
             expr.target = ("item", items, number)
@@ -7023,6 +7312,12 @@ class Compiler:
             s.fail_span(f'"For each" takes them one at a time, so write "{K.word}".', (noun.col, noun_end),
                         teach="number_agreement", fix=swap(s.line, noun.col, noun_end, K.word))
         tests = []
+        coll_prot = False
+        coll_pfrom = None
+        coll_rdeps = frozenset()
+        coll_gdeps = frozenset()
+        coll_cdeps = frozenset()
+        coll_sdeps = frozenset()
         for adj_tok in adjectives:
             adj = K.adjectives.get(adj_tok.low)
             if not adj:
@@ -7033,6 +7328,15 @@ class Compiler:
             adj.used = True
             self.affects(None, ("field", kind, "*", None))
             self.note(f'"{adj_tok.text}" → {adj.source}')
+            if adj.effects is not None:
+                self.record_callable_ref(adj.effects)
+            if adj.protected and not coll_prot:
+                coll_prot = True
+                coll_pfrom = adj.protected_from or f'"{adj.name}"'
+            if adj.global_deps:
+                coll_gdeps = coll_gdeps | adj.global_deps
+            if adj.call_deps:
+                coll_cdeps = coll_cdeps | adj.call_deps
         if owner is None and s.at_word("of"):
             s.next()
             owner = self.primary(s)
@@ -7043,6 +7347,13 @@ class Compiler:
                 s.fail_span(f"{cap(owner.text)} is {self.describe(owner.type)}, so nothing can belong to it.",
                             owner.span, teach="props_of")
             link = self.relation(s, K, owner, noun)
+            if owner.protected and not coll_prot:
+                coll_prot = True
+                coll_pfrom = owner.protected_from or owner.text
+            coll_rdeps = coll_rdeps | owner.role_deps
+            coll_gdeps = coll_gdeps | owner.global_deps
+            coll_cdeps = coll_cdeps | owner.call_deps
+            coll_sdeps = coll_sdeps | owner.source_deps
         filters = []
         filter_syms = []
         indexed = None
@@ -7064,6 +7375,13 @@ class Compiler:
                 cond = self.comparison_rest(s, left)
             finally:
                 self.filtering -= 1
+            if cond.protected and not coll_prot:
+                coll_prot = True
+                coll_pfrom = cond.protected_from or left.protected_from or f"{K.word}'s {match[0]}"
+            coll_rdeps = coll_rdeps | cond.role_deps | left.role_deps
+            coll_gdeps = coll_gdeps | cond.global_deps | left.global_deps
+            coll_cdeps = coll_cdeps | cond.call_deps | left.call_deps
+            coll_sdeps = coll_sdeps | cond.source_deps | left.source_deps
             if not filters and not adjectives and link is None and cond.equal is not None and cond.equal[0] is left \
                     and left.target is not None and left.target[0] == "field":
                 indexed = (match[0], cond.equal[1].fn)
@@ -7108,7 +7426,12 @@ class Compiler:
                         kept.append(x)
                 items = kept
             return list(items)
-        return Coll(kind, fn)
+        return Coll(
+            kind, fn,
+            protected=coll_prot, protected_from=coll_pfrom,
+            role_deps=coll_rdeps, global_deps=coll_gdeps,
+            call_deps=coll_cdeps, source_deps=coll_sdeps,
+        )
 
     COMPARING = {"is", "are", "not", "more", "less", "greater", "than", "at", "least", "most", "divisible", "by",
                  "contains", "starts", "ends", "with", "comes", "before", "after"}
@@ -7370,6 +7693,7 @@ class Compiler:
             adjs, idx_sym, fsyms, has_link = getattr(self, "last_coll_meta", ((), None, (), False))
             cf = coll.fn
             out = Expr("truth", lambda env, cf=cf, neg=neg: (len(cf(env)) == 0) if neg else (len(cf(env)) > 0))
+            self.propagate_privacy(out, coll)
             if not has_link:
                 eq_prop = idx_sym[0] if idx_sym is not None else None
                 eq_expr = idx_sym[1] if idx_sym is not None else None
@@ -7413,7 +7737,7 @@ class Compiler:
                     cond = self.comparison_rest(s, left)
                     cf, bf = coll.fn, cond.fn
                     out = Expr("truth", lambda env, q=q, cf=cf, bf=bf, sl=slot: self._quant_eval(q, cf(env), bf, env, sl))
-                    self.propagate_privacy(out, left, cond)
+                    self.propagate_privacy(out, coll, left, cond)
                     if not has_link and not fsyms and cond.sym is not None:
                         eq_prop = prop_name if (q == "no" and cond.equal is not None and cond.equal[0] is left and prop_name in K.fields) else None
                         eq_expr = cond.equal[1].sym if eq_prop is not None else None
@@ -7480,6 +7804,10 @@ class Compiler:
             for _ in range(ncount):
                 s.next()
             tests = []
+            q_prot = False
+            q_pfrom = None
+            q_gdeps = frozenset()
+            q_cdeps = frozenset()
             for adj_tok in adjs:
                 adj = K.adjectives.get(adj_tok.low)
                 if not adj:
@@ -7489,6 +7817,15 @@ class Compiler:
                 tests.append(adj.fn)
                 adj.used = True
                 self.affects(None, ("field", kind, "*", None))
+                if adj.effects is not None:
+                    self.record_callable_ref(adj.effects)
+                if adj.protected and not q_prot:
+                    q_prot = True
+                    q_pfrom = adj.protected_from or f'"{adj.name}"'
+                if adj.global_deps:
+                    q_gdeps = q_gdeps | adj.global_deps
+                if adj.call_deps:
+                    q_cdeps = q_cdeps | adj.call_deps
             slot = f"\0q{self.uid()}"
             each = Expr(kind, lambda env, sl=slot: env.get(sl))
             each.span = (s.toks[mark[0]].col, s.prev_end(s.toks[mark[0]].col))
@@ -7520,6 +7857,13 @@ class Compiler:
 
             out = Expr("truth", lambda env, q=q, gf=group_fn, bf=bf, sl=slot: self._quant_eval(q, gf(env), bf, env, sl))
             self.propagate_privacy(out, left, cond)
+            if q_prot and not out.protected:
+                out.protected = True
+                out.protected_from = q_pfrom
+            if q_gdeps:
+                out.global_deps = out.global_deps | q_gdeps
+            if q_cdeps:
+                out.call_deps = out.call_deps | q_cdeps
             if cond.sym is not None:
                 eq_prop = prop_name if (q == "no" and not adjs and prop_name is not None and prop_name in K.fields and cond.equal is not None and cond.equal[0] is left) else None
                 eq_expr = cond.equal[1].sym if eq_prop is not None else None
@@ -7839,10 +8183,17 @@ class Compiler:
         cases, otherwise = [], None
         prot_subj = next((sub for sub in subjects if sub.protected), None)
         subj_sdeps = frozenset().union(*(sub.source_deps for sub in subjects))
+        subj_deps = (
+            frozenset().union(*(sub.global_deps for sub in subjects)),
+            frozenset().union(*(sub.role_deps for sub in subjects)),
+            frozenset().union(*(sub.call_deps for sub in subjects)),
+        )
         if prot_subj is not None:
             policy_syntax.push_pc_protected(self, prot_subj.protected_from or prot_subj.text, s.line.number)
         if subj_sdeps:
             self.pc_source_deps_stack.append(subj_sdeps)
+        if any(subj_deps):
+            self.pc_dep_stack.append(subj_deps)
         try:
             for line in s.line.children:
                 self.line = line
@@ -7880,6 +8231,8 @@ class Compiler:
                 policy_syntax.pop_pc_protected(self)
             if subj_sdeps:
                 self.pc_source_deps_stack.pop()
+            if any(subj_deps):
+                self.pc_dep_stack.pop()
         if otherwise is None:
             missing = self.uncovered(subjects, cases)
             if missing is None:
@@ -7917,10 +8270,17 @@ class Compiler:
         all_answer, all_leave = True, True
         prot_subj = next((sub for sub in subjects if sub.protected), None)
         subj_sdeps = frozenset().union(*(sub.source_deps for sub in subjects))
+        subj_deps = (
+            frozenset().union(*(sub.global_deps for sub in subjects)),
+            frozenset().union(*(sub.role_deps for sub in subjects)),
+            frozenset().union(*(sub.call_deps for sub in subjects)),
+        )
         if prot_subj is not None:
             policy_syntax.push_pc_protected(self, prot_subj.protected_from or prot_subj.text, s.line.number)
         if subj_sdeps:
             self.pc_source_deps_stack.append(subj_sdeps)
+        if any(subj_deps):
+            self.pc_dep_stack.append(subj_deps)
         try:
             for line in s.line.children:
                 self.line = line
@@ -7953,6 +8313,8 @@ class Compiler:
                 policy_syntax.pop_pc_protected(self)
             if subj_sdeps:
                 self.pc_source_deps_stack.pop()
+            if any(subj_deps):
+                self.pc_dep_stack.pop()
         self.present = before - lost
         bounded = [subject.type == "percent" and subject.key is not None and self.chance_key(subject.key) in before
                    for subject in subjects]
@@ -8590,9 +8952,27 @@ class Compiler:
                 test, lf = adj.fn, left.fn
                 adj.used = True
                 self.affects(None, ("field", left.type, "*", self.owner_tag(left)))
+                if adj.effects is not None:
+                    self.record_callable_ref(adj.effects)
                 if adj.roles:
-                    return self.adjective_with_roles(s, tok, adj, left)
+                    rcond = self.adjective_with_roles(s, tok, adj, left)
+                    if adj.protected:
+                        rcond.protected = True
+                        rcond.protected_from = adj.protected_from or f'"{adj.name}"'
+                    if adj.global_deps:
+                        rcond.global_deps = rcond.global_deps | adj.global_deps
+                    if adj.call_deps:
+                        rcond.call_deps = rcond.call_deps | adj.call_deps
+                    return rcond
                 cond = Expr("truth", lambda env: test(env.world, alive(lf(env))))
+                self.propagate_privacy(cond, left)
+                if adj.protected:
+                    cond.protected = True
+                    cond.protected_from = adj.protected_from or f'"{adj.name}"'
+                if adj.global_deps:
+                    cond.global_deps = cond.global_deps | adj.global_deps
+                if adj.call_deps:
+                    cond.call_deps = cond.call_deps | adj.call_deps
                 if left.sym is not None:
                     cond.sym = SAdj(left.sym, adj.name, left.type)
                 return cond
@@ -8943,6 +9323,7 @@ class Compiler:
         cond = Expr("truth", fn)
         cond.subject = left
         self.propagate_privacy(cond, left, right)
+        self.record_oracle_dep(right)
         return cond
 
     def compare(self, s, op, left, right):
@@ -9042,6 +9423,7 @@ class Compiler:
         saved = self.scope
         saved_span = self.span
         saved_pc_exit = self.pc_exit_protected
+        saved_pc_exit_deps = self.pc_exit_deps
         self.span = None if scope is self.globals else block_span(lines)
         self.scope = scope if scope is not None else Scope(saved)
         for line in lines:
@@ -9094,9 +9476,11 @@ class Compiler:
             return self.group_judgements(steps, places)
         finally:
             self._last_block_pc_exit = self.pc_exit_protected
+            self._last_block_pc_exit_deps = self.pc_exit_deps
             self.scope = saved
             self.span = saved_span
             self.pc_exit_protected = saved_pc_exit
+            self.pc_exit_deps = saved_pc_exit_deps
             self.level -= 1
 
     def linting(self, line):
@@ -9469,6 +9853,7 @@ class Compiler:
         policy_syntax.finalize_lifecycles(self, linting=linting)
         self.check_needed_abilities(linting=linting)
         self.check_authority_scopes(linting=linting)
+        ai_syntax.check_i4_tools_post(self, linting=linting)
         self.check_shares(main)
         return steps
 
@@ -9646,7 +10031,9 @@ class Compiler:
         skip = 1
         pushed_prot = 0
         pushed_src = 0
+        pushed_dep = 0
         prot_branch_left = None
+        dep_branch_left = (frozenset(), frozenset(), frozenset())
         try:
             while True:
                 line = lines[i]
@@ -9667,6 +10054,9 @@ class Compiler:
                 if cond.source_deps:
                     self.pc_source_deps_stack.append(cond.source_deps)
                     pushed_src += 1
+                if cond.global_deps or cond.role_deps or cond.call_deps:
+                    self.pc_dep_stack.append((cond.global_deps, cond.role_deps, cond.call_deps))
+                    pushed_dep += 1
                 steps = body(line, cond.nt)
                 branches.append((cond.fn, steps))
                 sym_branches.append((cond.sym, steps))
@@ -9676,6 +10066,13 @@ class Compiler:
                     prot_branch_left = self.pc_protected_stack[-1]
                 elif getattr(self, "_last_block_pc_exit", None) is not None and prot_branch_left is None:
                     prot_branch_left = self._last_block_pc_exit
+                if self.leaves(steps) and (pushed_dep > 0 or self.pc_dep_stack):
+                    pg, pr, pc = policy_syntax.current_pc_deps(self)
+                    dep_branch_left = (dep_branch_left[0] | pg, dep_branch_left[1] | pr, dep_branch_left[2] | pc)
+                else:
+                    lg, lr, lc = getattr(self, "_last_block_pc_exit_deps", (frozenset(), frozenset(), frozenset()))
+                    if lg or lr or lc:
+                        dep_branch_left = (dep_branch_left[0] | lg, dep_branch_left[1] | lr, dep_branch_left[2] | lc)
                 ruled_out = ruled_out | cond.nf
                 i += 1
                 if i >= len(lines) or not lines[i].tokens[0].is_word("otherwise"):
@@ -9698,6 +10095,13 @@ class Compiler:
                     prot_branch_left = self.pc_protected_stack[-1]
                 elif getattr(self, "_last_block_pc_exit", None) is not None and prot_branch_left is None:
                     prot_branch_left = self._last_block_pc_exit
+                if self.leaves(otherwise) and (pushed_dep > 0 or self.pc_dep_stack):
+                    pg, pr, pc = policy_syntax.current_pc_deps(self)
+                    dep_branch_left = (dep_branch_left[0] | pg, dep_branch_left[1] | pr, dep_branch_left[2] | pc)
+                else:
+                    lg, lr, lc = getattr(self, "_last_block_pc_exit_deps", (frozenset(), frozenset(), frozenset()))
+                    if lg or lr or lc:
+                        dep_branch_left = (dep_branch_left[0] | lg, dep_branch_left[1] | lr, dep_branch_left[2] | lc)
                 i += 1
                 if i < len(lines) and lines[i].tokens[0].is_word("otherwise"):
                     self.line = lines[i]
@@ -9710,8 +10114,16 @@ class Compiler:
                 policy_syntax.pop_pc_protected(self)
             for _ in range(pushed_src):
                 self.pc_source_deps_stack.pop()
+            for _ in range(pushed_dep):
+                self.pc_dep_stack.pop()
         if prot_branch_left is not None and not (all_leave and otherwise is not None):
             self.pc_exit_protected = prot_branch_left
+        if any(dep_branch_left) and not (all_leave and otherwise is not None):
+            self.pc_exit_deps = (
+                self.pc_exit_deps[0] | dep_branch_left[0],
+                self.pc_exit_deps[1] | dep_branch_left[1],
+                self.pc_exit_deps[2] | dep_branch_left[2],
+            )
         if otherwise is None and all_leave:
             # A guard: every branch leaves, so getting past the chain means no
             # branch ran, and every condition is known to have been false.
@@ -9767,7 +10179,8 @@ class Compiler:
         try:
             for attempt in range(8):
                 start = self.present
-                outer_taint = {id(b): (b.protected, b.role_deps) for b in self.scope.visible().values()}
+                prev_exit_deps = loop.get("pc_exit_deps")
+                outer_taint = {id(b): (b.protected, b.role_deps, b.global_deps, b.call_deps) for b in self.scope.visible().values()}
                 found = len(self.lint.problems) if self.lint is not None else 0
                 final = final or attempt == 7
                 self.lenient, self.lenient_used = (outer if final else True), False
@@ -9776,6 +10189,7 @@ class Compiler:
                 loop["skips"], loop["stops"] = [], []
                 pushed_loop_prot = False
                 pushed_loop_src = False
+                pushed_loop_dep = False
                 if head is not None:
                     cond = head()
                     self.present = self.present | cond.nt
@@ -9785,9 +10199,16 @@ class Compiler:
                     if cond.source_deps:
                         self.pc_source_deps_stack.append(cond.source_deps)
                         pushed_loop_src = True
+                    if cond.global_deps or cond.role_deps or cond.call_deps:
+                        self.pc_dep_stack.append((cond.global_deps, cond.role_deps, cond.call_deps))
+                        pushed_loop_dep = True
                 if loop.get("pc_exit") is not None and not pushed_loop_prot:
                     policy_syntax.push_pc_protected(self, loop["pc_exit"][0], loop["pc_exit"][1])
                     pushed_loop_prot = True
+                pushed_loop_exit_dep = False
+                if loop.get("pc_exit_deps") is not None and any(loop["pc_exit_deps"]):
+                    self.pc_dep_stack.append(loop["pc_exit_deps"])
+                    pushed_loop_exit_dep = True
                 scope = Scope(self.scope)
                 if binding is not None:
                     scope.names[binding.name] = binding
@@ -9857,6 +10278,10 @@ class Compiler:
                         policy_syntax.pop_pc_protected(self)
                     if pushed_loop_src:
                         self.pc_source_deps_stack.pop()
+                    if pushed_loop_dep:
+                        self.pc_dep_stack.pop()
+                    if pushed_loop_exit_dep:
+                        self.pc_dep_stack.pop()
                 self.last_loop_inv = (inv_sym, inv_line, tuple(inv_clauses))
                 self.last_loop_decreases = tuple(dec_exprs)
                 used = self.lenient_used
@@ -9864,8 +10289,8 @@ class Compiler:
                 end = self.present
                 for known in loop["skips"]:
                     end = end & known
-                taint_grew = any(
-                    (b.protected, b.role_deps) != outer_taint.get(id(b))
+                taint_grew = (loop.get("pc_exit_deps") != prev_exit_deps) or any(
+                    (b.protected, b.role_deps, b.global_deps, b.call_deps) != outer_taint.get(id(b))
                     for b in self.scope.visible().values()
                     if id(b) in outer_taint
                 )
@@ -9888,6 +10313,13 @@ class Compiler:
             end = end & known
         if loop.get("pc_exit") is not None:
             self.pc_exit_protected = loop["pc_exit"]
+        if loop.get("pc_exit_deps") is not None and any(loop["pc_exit_deps"]):
+            ld = loop["pc_exit_deps"]
+            self.pc_exit_deps = (
+                self.pc_exit_deps[0] | ld[0],
+                self.pc_exit_deps[1] | ld[1],
+                self.pc_exit_deps[2] | ld[2],
+            )
         self.present = before & end
         if head is not None:
             return loop["id"], steps, cond
@@ -10025,6 +10457,8 @@ class Compiler:
 
         rc_fn = retry_count.fn if retry_count is not None else None
         rw_fn = retry_wait.fn if retry_wait is not None else None
+        if retry_count is not None or retry_wait is not None:
+            self.record_oracle_dep(retry_count, retry_wait)
 
         def check_retry_args(env):
             if rc_fn is None:
@@ -10577,6 +11011,9 @@ class Compiler:
         if word == "set" and self.except_assignment_ahead(s):
             self.needs_block(s, True)
             return self.except_assignment(s)
+        if word == "ask" and s.line.terminator == ":" and s.at_words("ask", "the", "model"):
+            self.needs_block(s, True)
+            return self.ask(s)
         if word in simple:
             self.needs_block(s, many_lines)
             return simple[word](s)
@@ -13436,6 +13873,11 @@ class Compiler:
         return stub
 
     def _record_contract_member_effects(self, member, line):
+        owner = self.workout or self.verb
+        if owner is not None:
+            owner.uses_contract_dispatch = True
+        if self.current_reaction_effects is not None:
+            self.current_reaction_effects.uses_contract_dispatch = True
         if member.no_external_line is not None:
             return
         allowed = set(EFFECT_CATEGORIES)
@@ -13640,6 +14082,11 @@ class Compiler:
             arg, _ = self.wrap_for_refinement(s, arg, p.type, s.line)
             args[p.name] = arg
         ordered = [args[p.name] for p in member.params]
+        owner = self.workout or self.verb
+        if owner is not None:
+            owner.uses_contract_dispatch = True
+        if self.current_reaction_effects is not None:
+            self.current_reaction_effects.uses_contract_dispatch = True
         pf = prov_expr.fn
         arg_fns = [a.fn for a in ordered]
 
@@ -13864,7 +14311,9 @@ class Compiler:
             vtype = make_verb_type(arg_types, w.type, pure=True, forbid=forbid)
             self.verb_value_checks.append((w, True, True, forbid, s.line, wtok))
             vv = self._wrap_workout_as_verb_value(w)
-            return Expr(vtype, lambda env, vv=vv: vv)
+            vout = Expr(vtype, lambda env, vv=vv: vv)
+            vout.verb_targets = (w,)
+            return vout
         if self.scope.find("verb") is not None or "verb" in self.names:
             vm_test = self.match_words(s, self.procs, 1)
             if vm_test is not None:
@@ -13934,7 +14383,9 @@ class Compiler:
         self.verb_value_checks.append((chosen, False, req_pure, req_forbid, s.line, vtok))
         vv = self._wrap_proc_as_verb_value(chosen)
         vv.pure = req_pure
-        return Expr(vtype, lambda env, vv=vv: vv)
+        vout = Expr(vtype, lambda env, vv=vv: vv)
+        vout.verb_targets = (chosen,)
+        return vout
 
     def _read_verb_call_args(self, s, arg_types, stop_at_and_result=False):
         args = []
@@ -13996,6 +14447,7 @@ class Compiler:
         arg_fns = [a.fn for a in args]
         out = Expr(ret_type, lambda env, vf=vf, arg_fns=arg_fns: vf(env).fn(env, [af(env) for af in arg_fns]))
         self.propagate_privacy(out, vexpr, *args)
+        self.record_verb_use(vexpr, args, s.line)
         return out
 
     def perform_stmt(self, s):
@@ -14033,6 +14485,8 @@ class Compiler:
                     )
         if not is_pure:
             policy_syntax.check_pc_sink(self, s, f'performing {vexpr.text}', span=vexpr.span)
+            for rec in self.recorders:
+                rec.changes.append((("library", "perform"), "set", s.line))
         if self.verb is not None and self.verb.changes_line is not None and not is_pure:
             s.fail_span('Inside a verb with a "changes" promise, "Perform" can only run a pure verb.',
                         vexpr.span, teach="promise_changes")
@@ -14052,6 +14506,7 @@ class Compiler:
             s, ret_type, vexpr.text
         )
         self.end(s)
+        self.record_verb_use(vexpr, args, s.line)
         self.forget_after_verb()
         vf = vexpr.fn
         arg_fns = [a.fn for a in args]
@@ -14179,6 +14634,7 @@ class Compiler:
         self.note(f'currency "{code}"')
 
     def _record_random_mutation(self, line):
+        self.record_read_external(line)
         for rec in self.recorders:
             rec.changes.append((("library", "random"), "set", line))
 
@@ -14743,11 +15199,15 @@ class Compiler:
         # Find out whether it reads only its own thing's stored properties: then a change
         # to one thing can change it only for that thing (World.noting).
         self.rule_for, self.probe = K.name, {"local": True}
+        adj_eff = Effects(self.scope)
+        saved_rx = self.current_reaction_effects
+        self.current_reaction_effects = adj_eff
         try:
             with self.fresh():
                 cond = self.condition(s)
                 self.end(s)
         finally:
+            self.current_reaction_effects = saved_rx
             self.scope = self.globals
             local = self.probe["local"]
             self.rule_for, self.probe = None, None
@@ -14756,7 +15216,12 @@ class Compiler:
         adj = K.adjectives[atok.low] = Adj(atok.low, test, source, unit=self.unit, line=s.line,
                                            local=local and not roles, mark=self.slot(atok.low, self.unit),
                                            roles=roles or None, sym=cond.sym if not roles else None,
-                                           owner_kind=K.name)
+                                           owner_kind=K.name,
+                                           protected=bool(cond.protected),
+                                           protected_from=cond.protected_from,
+                                           global_deps=cond.global_deps,
+                                           call_deps=cond.call_deps,
+                                           effects=adj_eff)
         self.propagate_adjective(K, atok.low, adj)
         self.declare("adjective", atok.low, s.line, (atok.col, len(atok.text)), lambda: adj.used, of=K.word)
         self.adjective_names.add(atok.low)
@@ -14959,7 +15424,9 @@ class Compiler:
                    prov_tok, teach="promise_unknown")
         rule_props = self._collect_rule_props(rule_sym, K.name, match[0])
         rule = Rule(self.subject_fn(K.name, holds), s.line.text.strip(), prop=match[0], sym=rule_sym,
-                    owner_kind=K.name, props=rule_props, line=s.line, provably=is_provably)
+                    owner_kind=K.name, props=rule_props, line=s.line, provably=is_provably,
+                    has_private_dep=bool(cond_expr.protected or left.protected or match[0] in K.private_fields),
+                    global_deps=cond_expr.global_deps | left.global_deps)
         if is_provably:
             self.has_promises = True
             self.has_provably_rules = True
@@ -15120,18 +15587,24 @@ class Compiler:
         s.expect_word("is", teach="property_form")
         start = s.peek().col
         self.scope = self.subject_scope(K.name)
+        prop_eff = Effects(self.scope)
+        saved_rx = self.current_reaction_effects
+        self.current_reaction_effects = prop_eff
         try:
             with self.fresh():
                 value = self.expr(s)
                 self.end(s)
         finally:
+            self.current_reaction_effects = saved_rx
             self.scope = self.globals
         if value.type == "nothing":
             s.fail_span("A property that is always nothing has no use.", value.span, teach="property_form")
         source = s.line.text[start:].rstrip(".").strip()
         prop = K.props[name] = Prop(name, value.type, self.subject_fn(K.name, value.fn), source, unit=self.unit,
                                     sym=value.sym, owner_kind=K.name,
-                                    protected=value.protected, protected_from=value.protected_from)
+                                    protected=value.protected, protected_from=value.protected_from,
+                                    global_deps=value.global_deps, call_deps=value.call_deps,
+                                    effects=prop_eff)
         self.propagate_property(K, name, prop)
         self.defines("worked-out property", name, s.line, toks[0].col, toks[-1].end - toks[0].col, of=K.word,
                      type_=value.type)
@@ -15665,22 +16138,30 @@ class Compiler:
                    teach="kept")
         s.expect_word("as", hint=usage, teach="keep_form")
         scope = self.comp_stack[-1][1] if part_slot is not None else (self.subject_scope(K.name) if each else self.globals)
+        want = K.fields[fname]
         saved = self.scope
         self.scope = scope
+        keep_eff = Effects(scope)
+        saved_rx = self.current_reaction_effects
+        self.current_reaction_effects = keep_eff
         try:
             with self.fresh():
-                value = self.whole_value(s, K.fields[fname])
+                value = self.whole_value(s, want)
                 self.end(s)
+            if not self.fits(value.type, want):
+                if base(value.type) == base(want):
+                    self.need(s, value)
+                s.fail_span(f"{cap(article(K.word))}'s {fname} is {self.describe(want)}, but {value.text} is "
+                            f"{self.describe(value.type)}.", value.span, teach="fit")
+            self.check_store_privacy(s, value, fname in K.private_fields, want, f"{article(K.word)}'s {fname}")
+            value, _ = self.wrap_for_refinement(s, value, want, line)
+            if K.rules:
+                self.record_oracle_dep(value)
         finally:
+            self.current_reaction_effects = saved_rx
             self.scope = saved
-        want = K.fields[fname]
-        if not self.fits(value.type, want):
-            if base(value.type) == base(want):
-                self.need(s, value)
-            s.fail_span(f"{cap(article(K.word))}'s {fname} is {self.describe(want)}, but {value.text} is "
-                        f"{self.describe(value.type)}.", value.span, teach="fit")
-        self.check_store_privacy(s, value, fname in K.private_fields, want, f"{article(K.word)}'s {fname}")
-        value, _ = self.wrap_for_refinement(s, value, want, line)
+        keep_eff.changes.append((("field", K.name, fname, None), "set", line))
+        self.keeper_effects.append(keep_eff)
         if part_slot is not None:
             self.comp_stack[-1][3][(part_slot, fname)] = line
         elif each:
@@ -15778,12 +16259,24 @@ class Compiler:
         self.scope = self.comp_stack[-1][1] if part_slot is not None else (
             self.subject_scope(K.name) if thing_slot is None else self.globals
         )
+        keep_eff = Effects(self.scope)
+        saved_rx = self.current_reaction_effects
+        self.current_reaction_effects = keep_eff
         try:
             with self.fresh():
                 cond = self.condition(s)
                 self.end(s)
         finally:
+            self.current_reaction_effects = saved_rx
             self.scope = saved
+        if cond.protected:
+            keep_eff.protected_oracle = True
+        if cond.global_deps:
+            keep_eff.oracle_global_deps.update(cond.global_deps)
+        if cond.call_deps:
+            keep_eff.oracle_call_deps.update(cond.call_deps)
+        keep_eff.changes.append((("mark", K.name, adj.name, None), "set", line))
+        self.keeper_effects.append(keep_eff)
         if part_slot is not None:
             self.comp_stack[-1][3][(part_slot, ("adjective", adj.name))] = line
         elif thing_slot is None:
@@ -15881,103 +16374,134 @@ class Compiler:
         in_order_here = s.toks[j].is_word("in") and (
             s.toks[j + 1].is_word("order") or (s.toks[j + 1].is_word("reverse") and s.toks[j + 2].is_word("order"))
         )
+        keep_list_eff = Effects(self.scope)
+        keep_list_eff.changes.append((("things", W.name), "set", s.line))
+        saved_rx_kl = self.current_reaction_effects
+        self.current_reaction_effects = keep_list_eff
         group = True
         order_fn = None
         order_reverse = False
-        if j > s.i and s.toks[j].is_word("in") and not in_order_here:
-            ntoks = s.toks[s.i:j]
-            s.i = j + 1
-            item_name = " ".join(t.low for t in ntoks)
-            items_expr = self.expr(s)
-            self.need(s, items_expr)
-            if not (is_list(items_expr.type) or is_set(items_expr.type)):
-                s.fail_span(f"{cap(items_expr.text)} is {self.describe(items_expr.type)}, not a list or set.",
-                            items_expr.span, teach="list")
-            item_type_name = set_item_type(items_expr.type) if is_set(items_expr.type) else item_type(items_expr.type)
-            get_items = items_expr.fn
-            group = False
-        else:
-            coll = self.collection(s, plural=False)
-            item_type_name = coll.kind
-            item_name = self.kinds[coll.kind].word
-            get_items = coll.fn
-            if s.eat_word("in"):
-                order_reverse = bool(s.eat_word("reverse"))
-                s.expect_word("order", hint='For example: in order of priority', teach="keep_form")
-                s.expect_word("of", hint='For example: in order of priority', teach="keep_form")
-                m = self.match_member(s, item_type_name)
-                if not m:
-                    self.no_member(s, item_type_name)
-                prop_name, cnt = m
-                ptok = s.peek()
-                for _ in range(cnt):
-                    s.next()
-                IK = self.kinds[item_type_name]
-                if prop_name == "name":
-                    order_fn = lambda world, th: alive(th).name.casefold()
-                elif prop_name in IK.fields:
-                    pt = IK.fields[prop_name]
-                    if base(pt) not in ("number", "text", "money", "percent", "date", "time") or is_opt(pt):
-                        s.fail(f'"{prop_name}" is {self.describe(pt)}, which can\'t be ordered.', ptok, teach="types")
-                    if base(pt) == "text":
-                        order_fn = lambda world, th, fn=prop_name: alive(th).fields[fn].casefold()
-                    else:
-                        order_fn = lambda world, th, fn=prop_name: alive(th).fields[fn]
-                else:
-                    prop = IK.props[prop_name]
-                    if base(prop.type) not in ("number", "text", "money", "percent", "date", "time") or is_opt(prop.type):
-                        s.fail(f'"{prop_name}" is {self.describe(prop.type)}, which can\'t be ordered.', ptok, teach="types")
-                    if base(prop.type) == "text":
-                        order_fn = lambda world, th, p=prop: p.fn(world, alive(th)).casefold()
-                    else:
-                        order_fn = lambda world, th, p=prop: p.fn(world, alive(th))
-        self.end(s)
-        item_scope = Scope(self.globals)
-        for bname, binding in self.scope.visible().items():
-            if bname not in self.globals.names:
-                copied = Binding(binding.name, binding.type, fixed=binding.fixed, focus=False, slot=binding.slot)
-                copied.unit = binding.unit
-                item_scope.names[bname] = copied
-        item_slot = f"\0kept_item:{self.uid()}"
-        item_scope.names[item_name] = Binding(item_name, item_type_name, fixed=True, focus=item_type_name in self.kinds, slot=item_slot)
-        bound_fields = dict(static_values)
-        saved_scope = self.scope
-        self.scope = item_scope
         try:
-            for child_line in s.line.children:
-                self.line = child_line
-                cs = Sentence(child_line)
-                self.needs_block(cs, False)
-                if web_syntax.parse_inline_dressed_as(self, cs, W, bound_fields, {}):
+            if j > s.i and s.toks[j].is_word("in") and not in_order_here:
+                ntoks = s.toks[s.i:j]
+                s.i = j + 1
+                item_name = " ".join(t.low for t in ntoks)
+                items_expr = self.expr(s)
+                self.need(s, items_expr)
+                if not (is_list(items_expr.type) or is_set(items_expr.type)):
+                    s.fail_span(f"{cap(items_expr.text)} is {self.describe(items_expr.type)}, not a list or set.",
+                                items_expr.span, teach="list")
+                item_type_name = set_item_type(items_expr.type) if is_set(items_expr.type) else item_type(items_expr.type)
+                get_items = items_expr.fn
+                if items_expr.protected:
+                    keep_list_eff.protected_oracle = True
+                if items_expr.global_deps:
+                    keep_list_eff.oracle_global_deps.update(items_expr.global_deps)
+                if items_expr.call_deps:
+                    keep_list_eff.oracle_call_deps.update(items_expr.call_deps)
+                group = False
+            else:
+                coll = self.collection(s, plural=False)
+                item_type_name = coll.kind
+                item_name = self.kinds[coll.kind].word
+                get_items = coll.fn
+                if coll.protected:
+                    keep_list_eff.protected_oracle = True
+                if coll.global_deps:
+                    keep_list_eff.oracle_global_deps.update(coll.global_deps)
+                if coll.call_deps:
+                    keep_list_eff.oracle_call_deps.update(coll.call_deps)
+                if s.eat_word("in"):
+                    order_reverse = bool(s.eat_word("reverse"))
+                    s.expect_word("order", hint='For example: in order of priority', teach="keep_form")
+                    s.expect_word("of", hint='For example: in order of priority', teach="keep_form")
+                    m = self.match_member(s, item_type_name)
+                    if not m:
+                        self.no_member(s, item_type_name)
+                    prop_name, cnt = m
+                    ptok = s.peek()
+                    for _ in range(cnt):
+                        s.next()
+                    IK = self.kinds[item_type_name]
+                    if prop_name == "name":
+                        order_fn = lambda world, th: alive(th).name.casefold()
+                    elif prop_name in IK.fields:
+                        pt = IK.fields[prop_name]
+                        if base(pt) not in ("number", "text", "money", "percent", "date", "time") or is_opt(pt):
+                            s.fail(f'"{prop_name}" is {self.describe(pt)}, which can\'t be ordered.', ptok, teach="types")
+                        if prop_name in IK.private_fields:
+                            keep_list_eff.protected_oracle = True
+                        if base(pt) == "text":
+                            order_fn = lambda world, th, fn=prop_name: alive(th).fields[fn].casefold()
+                        else:
+                            order_fn = lambda world, th, fn=prop_name: alive(th).fields[fn]
+                    else:
+                        prop = IK.props[prop_name]
+                        if prop.effects is not None:
+                            keep_list_eff.referenced_callables.append(prop.effects)
+                        if prop.protected:
+                            keep_list_eff.protected_oracle = True
+                        if prop.global_deps:
+                            keep_list_eff.oracle_global_deps.update(prop.global_deps)
+                        if prop.call_deps:
+                            keep_list_eff.oracle_call_deps.update(prop.call_deps)
+                        if base(prop.type) not in ("number", "text", "money", "percent", "date", "time") or is_opt(prop.type):
+                            s.fail(f'"{prop_name}" is {self.describe(prop.type)}, which can\'t be ordered.', ptok, teach="types")
+                        if base(prop.type) == "text":
+                            order_fn = lambda world, th, p=prop: p.fn(world, alive(th)).casefold()
+                        else:
+                            order_fn = lambda world, th, p=prop: p.fn(world, alive(th))
+            self.end(s)
+            item_scope = Scope(self.globals)
+            for bname, binding in self.scope.visible().items():
+                if bname not in self.globals.names:
+                    copied = Binding(binding.name, binding.type, fixed=binding.fixed, focus=False, slot=binding.slot)
+                    copied.unit = binding.unit
+                    item_scope.names[bname] = copied
+            item_slot = f"\0kept_item:{self.uid()}"
+            item_scope.names[item_name] = Binding(item_name, item_type_name, fixed=True, focus=item_type_name in self.kinds, slot=item_slot)
+            bound_fields = dict(static_values)
+            saved_scope = self.scope
+            self.scope = item_scope
+            try:
+                for child_line in s.line.children:
+                    self.line = child_line
+                    cs = Sentence(child_line)
+                    self.needs_block(cs, False)
+                    if web_syntax.parse_inline_dressed_as(self, cs, W, bound_fields, {}):
+                        self.end(cs)
+                        continue
+                    match = self.match_words(cs, W.fields)
+                    if not match:
+                        self.no_member(cs, W.name)
+                    fname, count = match
+                    ftok = cs.peek()
+                    for _ in range(count):
+                        cs.next()
+                    if fname == holder_field:
+                        cs.fail(f'"{fname}" is already given by the "Inside" block around this sentence.', ftok, teach="thing_form")
+                    if fname in bound_fields:
+                        cs.fail(f'"{fname}" is given twice.', ftok, teach="thing_form")
+                    if fname in W.plural_fields and cs.at_word("are"):
+                        cs.next()
+                    else:
+                        cs.expect_word("is", teach="thing_form")
+                    val = self.whole_value(cs, W.fields[fname])
                     self.end(cs)
-                    continue
-                match = self.match_words(cs, W.fields)
-                if not match:
-                    self.no_member(cs, W.name)
-                fname, count = match
-                ftok = cs.peek()
-                for _ in range(count):
-                    cs.next()
-                if fname == holder_field:
-                    cs.fail(f'"{fname}" is already given by the "Inside" block around this sentence.', ftok, teach="thing_form")
-                if fname in bound_fields:
-                    cs.fail(f'"{fname}" is given twice.', ftok, teach="thing_form")
-                if fname in W.plural_fields and cs.at_word("are"):
-                    cs.next()
-                else:
-                    cs.expect_word("is", teach="thing_form")
-                val = self.whole_value(cs, W.fields[fname])
-                self.end(cs)
-                want = W.fields[fname]
-                if not self.fits(val.type, want):
-                    if base(val.type) == base(want):
-                        self.need(cs, val)
-                    cs.fail_span(f"{cap(article(W.word))}'s {fname} is {self.describe(want)}, but {val.text} is {self.describe(val.type)}.",
-                                 val.span, teach="fit")
-                bound_fields[fname] = val.fn
+                    want = W.fields[fname]
+                    if not self.fits(val.type, want):
+                        if base(val.type) == base(want):
+                            self.need(cs, val)
+                        cs.fail_span(f"{cap(article(W.word))}'s {fname} is {self.describe(want)}, but {val.text} is {self.describe(val.type)}.",
+                                     val.span, teach="fit")
+                    self.check_store_privacy(cs, val, fname in W.private_fields, want, f"{article(W.word)}'s {fname}")
+                    bound_fields[fname] = val.fn
+            finally:
+                self.scope = saved_scope
+                self.line = s.line
         finally:
-            self.scope = saved_scope
-            self.line = s.line
+            self.current_reaction_effects = saved_rx_kl
+        self.keeper_effects.append(keep_list_eff)
         missing = [f for f, t in W.fields.items()
                    if f != holder_field and f not in bound_fields and f not in W.starts and not is_opt(t)
                    and not is_list(t) and not is_set(t) and not is_map(t)]
@@ -16132,8 +16656,15 @@ class Compiler:
         self.defines("reaction", text, s.line, start.col, len(text))
         settled_scope = Scope(self.globals)
         settled_effects = Effects(settled_scope)
-        with self.fresh(verb=Proc("whenever", [], s.line)), self.recording(settled_effects):
-            body = self.block(s.line.children, settled_scope)  # no thing is in view
+        settled_effects.line = s.line
+        saved_rx = self.current_reaction_effects
+        self.current_reaction_effects = settled_effects
+        try:
+            with self.fresh(verb=Proc("whenever", [], s.line)), self.recording(settled_effects):
+                body = self.block(s.line.children, settled_scope)
+        finally:
+            self.current_reaction_effects = saved_rx
+        self.settled_effects.append(settled_effects)
         self.has_keeps_or_settled = True
         for key, _, _ in settled_effects.changes:
             if key[0] == "var" and key[1].slot not in self.globals.names:
@@ -16312,6 +16843,14 @@ class Compiler:
             self.reaction_effects.append((K.name, effects))
             if not (adj.stored or adj.local):
                 self.nonlocal_reactions.append(effects)
+            if getattr(adj, "effects", None) is not None:
+                effects.referenced_callables.append(adj.effects)
+            if getattr(adj, "protected", False):
+                effects.protected_oracle = True
+            if getattr(adj, "global_deps", None):
+                effects.oracle_global_deps.update(adj.global_deps)
+            if getattr(adj, "call_deps", None):
+                effects.oracle_call_deps.update(adj.call_deps)
         verb_tag = "whenever_async" if (stillness_fn is not None or stopping) else "whenever"
         saved_rx = self.current_reaction_effects
         self.current_reaction_effects = effects
@@ -17616,6 +18155,11 @@ class Compiler:
         binding.protected_from = value.protected_from or (self._protected_reason_for_type(declared) if binding.protected else None)
         binding.role_deps = value.role_deps
         binding.global_deps = value.global_deps
+        binding.call_deps = value.call_deps
+        binding.verb_targets = value.verb_targets
+        binding.verb_opaque = value.verb_opaque or (is_verb_type(base(declared)) and not value.verb_targets and value.verb_binding is None)
+        if is_verb_type(base(declared)) and value.verb_binding is not None:
+            binding.verb_source_bindings.append(value.verb_binding)
         binding.source_deps = value.source_deps | policy_syntax.current_pc_source_deps(self)
         policy_syntax.mark_binding_from_pc(self, binding)
         if self.scope is self.globals:
@@ -17672,6 +18216,7 @@ class Compiler:
             out = Expr(vt, read_present)
             out.span, out.text, out.declared = expr.span, expr.text, vt
             out.target = ("entry", mapping, key, vt)
+            self.record_oracle_dep(mapping, key)
             return out
         return self.check_target(s, expr)
 
@@ -17796,6 +18341,7 @@ class Compiler:
             return values[:at] + (vf(env),) + values[at + 1:]
         out = Expr(items.declared, fn)
         self.propagate_privacy(out, items, number, value)
+        self.record_oracle_dep(items, number)
         if items.sym is not None:
             out.sym = SCollUpdate("list_set_at", items.sym, number.sym, value.sym, items.declared, s.line)
         out.bound = ref_check
@@ -18011,21 +18557,24 @@ class Compiler:
                 self.verb.target_write_sources.setdefault(tkey, set()).update(
                     new.source_deps | policy_syntax.current_pc_source_deps(self)
                 )
+            if K.rules:
+                self.record_oracle_dep(new)
             self.record_atomic_mutation(kind=K.name)
         elif target.target[0] == "entry":
             inner = target.target[1]
             if inner.target[0] == "field":
                 _, _, fname, K = inner.target
                 self.check_store_privacy(s, new, fname in K.private_fields, inner.declared, f"{article(K.word)}'s {fname}", span=value.span)
+                if K.rules:
+                    self.record_oracle_dep(new)
                 self.record_atomic_mutation(kind=K.name)
             elif inner.target[0] == "var":
                 b = self.scope.find(inner.target[1])
-                if b is not None and (new.protected or new.role_deps or new.global_deps):
-                    if new.protected:
-                        b.protected = True
-                        b.protected_from = b.protected_from or new.protected_from
+                if b is not None and (new.protected or new.role_deps or new.global_deps or new.call_deps):
+                    self._merge_binding_protection(b, new.protected, new.protected_from, new.type)
                     b.role_deps = b.role_deps | new.role_deps
                     b.global_deps = b.global_deps | new.global_deps
+                    b.call_deps = b.call_deps | new.call_deps
                 if inner.target[1] in self.globals.names:
                     self.record_atomic_mutation(is_global=True)
         elif target.target[0] == "var":
@@ -18035,13 +18584,22 @@ class Compiler:
                 policy_syntax.check_pc_mutation(self, s, is_priv_g, f'"{target.target[1]}"', span=target.span)
             b = self.scope.find(target.target[1])
             if b is not None:
-                if new.protected:
-                    b.protected = True
-                    b.protected_from = b.protected_from or new.protected_from
+                self._merge_binding_protection(b, new.protected, new.protected_from, new.type)
                 if new.role_deps:
                     b.role_deps = b.role_deps | new.role_deps
                 if new.global_deps:
                     b.global_deps = b.global_deps | new.global_deps
+                if new.call_deps:
+                    b.call_deps = b.call_deps | new.call_deps
+                if is_verb_type(base(b.type)):
+                    if new.verb_binding is not None:
+                        b.verb_source_bindings.append(new.verb_binding)
+                    if new.verb_opaque or (not new.verb_targets and new.verb_binding is None):
+                        b.verb_opaque = True
+                    elif new.verb_targets:
+                        b.verb_targets = b.verb_targets + tuple(t for t in new.verb_targets if t not in b.verb_targets)
+                elif new.verb_targets:
+                    b.verb_targets = b.verb_targets + tuple(t for t in new.verb_targets if t not in b.verb_targets)
                 b.source_deps = b.source_deps | new.source_deps | policy_syntax.current_pc_source_deps(self)
                 policy_syntax.mark_binding_from_pc(self, b)
             if target.target[1] in self.globals.names:
@@ -18192,14 +18750,24 @@ class Compiler:
             )
         owner = self.workout if self.workout is not None else self.verb
         pc_act, pc_src, pc_ln = policy_syntax.current_pc_protected(self)
-        if value.protected or pc_act:
+        val_prot = self.is_value_protected(value) or (value.protected and not self.type_contains_protected(want_type))
+        if val_prot or pc_act:
             owner.returns_protected = True
             if owner.returns_protected_from is None:
-                owner.returns_protected_from = (value.protected_from or value.text) if value.protected else f"{pc_src} on line {pc_ln}"
+                owner.returns_protected_from = (value.protected_from or value.text) if val_prot else f"{pc_src} on line {pc_ln}"
         if value.role_deps:
             owner.result_depends_on_roles.update(value.role_deps)
         if value.global_deps:
             owner.result_global_deps.update(value.global_deps)
+        if value.call_deps:
+            owner.result_call_deps.update(value.call_deps)
+        pc_g, pc_r, pc_c = policy_syntax.current_pc_deps(self)
+        if pc_g:
+            owner.result_global_deps.update(pc_g)
+        if pc_r:
+            owner.result_depends_on_roles.update(pc_r)
+        if pc_c:
+            owner.result_call_deps.update(pc_c)
         owner.read_sources.update(value.source_deps | policy_syntax.current_pc_source_deps(self))
         return value
 
@@ -18633,6 +19201,10 @@ class Compiler:
             pc_act, pc_src, pc_ln = policy_syntax.current_pc_protected(self)
             if pc_act:
                 found["pc_exit"] = (pc_src, pc_ln)
+            pg, pr, pc = policy_syntax.current_pc_deps(self)
+            if pg or pr or pc:
+                old_d = found.get("pc_exit_deps", (frozenset(), frozenset(), frozenset()))
+                found["pc_exit_deps"] = (old_d[0] | pg, old_d[1] | pr, old_d[2] | pc)
             loop = found["id"]
 
             def step(env):
@@ -18695,6 +19267,10 @@ class Compiler:
         pc_act, pc_src, pc_ln = policy_syntax.current_pc_protected(self)
         if pc_act:
             found["pc_exit"] = (pc_src, pc_ln)
+        pg, pr, pc = policy_syntax.current_pc_deps(self)
+        if pg or pr or pc:
+            old_d = found.get("pc_exit_deps", (frozenset(), frozenset(), frozenset()))
+            found["pc_exit_deps"] = (old_d[0] | pg, old_d[1] | pr, old_d[2] | pc)
         loop = found["id"]
 
         def step(env):
@@ -18723,6 +19299,10 @@ class Compiler:
         pc_act, pc_src, pc_ln = policy_syntax.current_pc_protected(self)
         if pc_act:
             found["pc_exit"] = (pc_src, pc_ln)
+        pg, pr, pc = policy_syntax.current_pc_deps(self)
+        if pg or pr or pc:
+            old_d = found.get("pc_exit_deps", (frozenset(), frozenset(), frozenset()))
+            found["pc_exit_deps"] = (old_d[0] | pg, old_d[1] | pr, old_d[2] | pc)
         loop = found["id"]
 
         def step(env):
@@ -18791,10 +19371,13 @@ class Compiler:
                                    problem=error.kind, own=error.own)
             step.answers = step.leaves = True
             step.sym = SFail("again", s.line)
+            self.record_oracle_dep()
             return step
         s.expect_word("because", hint='For example: "Fail because "the gate is shut"."', teach="fail_form")
         raise_it = self.failure(s)
         self.end(s)
+        policy_syntax.check_pc_sink(self, s, "a failure")
+        self.record_oracle_dep()
         pc_act, pc_src, pc_ln = policy_syntax.current_pc_protected(self)
         if pc_act:
             policy_syntax.mark_try_protected(self, pc_src, pc_ln)
@@ -18963,6 +19546,7 @@ class Compiler:
                     at = int(n) - 1
                     return values[:at] + values[at + 1:]
                 out_ex = Expr(target.declared, drop_at)
+                self.record_oracle_dep(target, idx_expr)
                 if target.sym is not None:
                     out_ex.sym = SCollUpdate("list_remove_at", target.sym, idx_expr.sym, None, target.declared, s.line)
                 return self.finish_assignment(s, target, out_ex, idx_expr)
@@ -18991,6 +19575,7 @@ class Compiler:
                                        stage="run", recoverable=True, teach="missing_item")
                 return values[:-1] if which == "last" else values[1:]
             out_ex = Expr(target.declared, drop_end)
+            self.record_oracle_dep(target)
             if target.sym is not None:
                 out_ex.sym = SCollUpdate("list_remove_end", target.sym, SConst(which, "text"), None, target.declared, s.line)
             return self.finish_assignment(s, target, out_ex, target)
@@ -19620,11 +20205,48 @@ class Compiler:
             where_sym = cond.sym
             cf = cond.fn
             where_fn = (cf, slot_preview)
-        self.end(s)
+        tool_cfg = None
+        if s.line.terminator == ":" or (s.peek().is_punct(",") and s.peek(1).is_word("allowing")) or s.at_word("allowing"):
+            self.needs_block(s, True)
+            tool_cfg = ai_syntax.parse_ask_model_tools(self, s)
+        else:
+            self.end(s)
         slot = self.bind_reply(s, name, toks, type_, "the model's reply")
         qf, sf = question.fn, state
         self.asking = True
         self.record_effect("model", s.line)
+        ask_line = s.line
+
+        if tool_cfg is not None:
+            tool_procs = tuple(t["target"] for t in tool_cfg["tools"] if t["kind"] == "proc")
+            for tp in tool_procs:
+                if getattr(tp, "effects", None) is not None:
+                    self.merge_effects(tp.effects, {})
+                if self.verb is not None:
+                    self.call_edges.append((self.verb, tp, {}, s.line))
+            if tool_cfg["actor_expr"] is not None:
+                self.forget_after_verb()
+
+            def step(env):
+                if env.world.model is None and env.world.active_handler("model") is None:
+                    raise no_model()
+                wc = None
+                if where_fn is not None:
+                    cf, wslot = where_fn
+                    def wc(candidate, cf=cf, wslot=wslot, env=env):
+                        sub = Env(env)
+                        sub.vars[wslot] = candidate
+                        return bool(cf(sub))
+                env.vars[slot] = ai_syntax.run_model_with_tools(
+                    self, env, qf(env), sf(env) if sf is not None else None, shape, tool_cfg,
+                    where_check=wc, where_text=where_text, line=ask_line,
+                )
+            step.sym = SAsk(
+                slot, name, "model", base(type_), s.line,
+                optional=is_opt(type_), where_sym=where_sym,
+                tool_procs=tool_procs,
+            )
+            return step
 
         def step(env):
             if env.world.model is None and env.world.active_handler("model") is None:
@@ -20209,10 +20831,24 @@ class Compiler:
             )
         self.affects(None, ("things", coll.kind))
         loop_b = Binding(name, coll.kind, focus=True)
-        if self.type_contains_protected(coll.kind):
+        if coll.protected or self.type_contains_protected(coll.kind):
             loop_b.protected = True
-            loop_b.protected_from = self._protected_reason_for_type(coll.kind)
-        return self.each_loop(s, name, coll.fn, loop_b)
+            loop_b.protected_from = coll.protected_from or self._protected_reason_for_type(coll.kind)
+        loop_b.role_deps = coll.role_deps
+        loop_b.global_deps = coll.global_deps
+        loop_b.call_deps = coll.call_deps
+        if coll.protected:
+            policy_syntax.push_pc_protected(self, coll.protected_from or self.kinds[coll.kind].plural, s.line.number)
+        coll_has_deps = bool(coll.global_deps or coll.role_deps or coll.call_deps)
+        if coll_has_deps:
+            self.pc_dep_stack.append((coll.global_deps, coll.role_deps, coll.call_deps))
+        try:
+            return self.each_loop(s, name, coll.fn, loop_b)
+        finally:
+            if coll.protected:
+                policy_syntax.pop_pc_protected(self)
+            if coll_has_deps:
+                self.pc_dep_stack.pop()
 
     def for_each_named(self, s, j, pos_range=None, in_at=None):
         """For each <name> [at <pos>] in <group, in the plural>:   or   For each <name> [at <pos>] in <list>:"""
@@ -20285,26 +20921,35 @@ class Compiler:
             coll = self.collection(s, plural=True)
             self.end(s)
             binding = Binding(name, coll.kind, focus=True)
-            if self.type_contains_protected(coll.kind):
+            if coll.protected or self.type_contains_protected(coll.kind):
                 binding.protected = True
-                binding.protected_from = self._protected_reason_for_type(coll.kind)
+                binding.protected_from = coll.protected_from or self._protected_reason_for_type(coll.kind)
+            binding.role_deps = coll.role_deps
+            binding.global_deps = coll.global_deps
+            binding.call_deps = coll.call_deps
             get = coll.fn
         self.kind_named(s, name, binding.type, (toks[0].col, toks[-1].end), "loop's thing")
         self.defines("loop name", name, s.line, toks[0].col, toks[-1].end - toks[0].col, type_=binding.type,
                      span=block_span(s.line.children) or (s.line.number, s.line.number))
         if items is None:
             self.affects(None, ("things", binding.type))
-        if items is not None and items.protected:
-            policy_syntax.push_pc_protected(self, items.protected_from or items.text, s.line.number)
-        if items is not None and items.source_deps:
-            self.pc_source_deps_stack.append(items.source_deps)
+        src_obj = items if items is not None else coll
+        if src_obj.protected:
+            policy_syntax.push_pc_protected(self, src_obj.protected_from or getattr(src_obj, "text", self.kinds[binding.type].plural), s.line.number)
+        if src_obj.source_deps:
+            self.pc_source_deps_stack.append(src_obj.source_deps)
+        items_has_deps = bool(src_obj.global_deps or src_obj.role_deps or src_obj.call_deps)
+        if items_has_deps:
+            self.pc_dep_stack.append((src_obj.global_deps, src_obj.role_deps, src_obj.call_deps))
         try:
             return self.each_loop(s, name, get, binding, group=items is None, pos_binding=pos_binding)
         finally:
-            if items is not None and items.protected:
+            if src_obj.protected:
                 policy_syntax.pop_pc_protected(self)
-            if items is not None and items.source_deps:
+            if src_obj.source_deps:
                 self.pc_source_deps_stack.pop()
+            if items_has_deps:
+                self.pc_dep_stack.pop()
 
     def each_loop(self, s, name, items, binding, group=True, pos_binding=None):
         """The block of a For each, one round after another, or with "at the same time" one strand
@@ -20379,10 +21024,14 @@ class Compiler:
                         teach="fit")
         s.expect_word("times", hint='For example: "Repeat 3 times:"', teach="loop_form")
         self.end(s)
+        self.record_oracle_dep(count)
         if count.protected:
             policy_syntax.push_pc_protected(self, count.protected_from or count.text, s.line.number)
         if count.source_deps:
             self.pc_source_deps_stack.append(count.source_deps)
+        count_has_deps = bool(count.global_deps or count.role_deps or count.call_deps)
+        if count_has_deps:
+            self.pc_dep_stack.append((count.global_deps, count.role_deps, count.call_deps))
         try:
             loop, body = self.loop_body(s.line.children)
         finally:
@@ -20390,6 +21039,8 @@ class Compiler:
                 policy_syntax.pop_pc_protected(self)
             if count.source_deps:
                 self.pc_source_deps_stack.pop()
+            if count_has_deps:
+                self.pc_dep_stack.pop()
         inv_sym, inv_line, inv_clauses = getattr(self, "last_loop_inv", (None, None, ()))
         dec_exprs = getattr(self, "last_loop_decreases", ())
         fn, run = count.fn, self.run_block
@@ -20683,6 +21334,7 @@ class Compiler:
                         at = int(n) - 1
                         put_list(env, values[:at] + (val,) + values[at + 1:])
                     ret_put = put_item
+                    self.record_oracle_dep(list_target, idx_expr)
                     self.changed_by(list_target, False)
                 else:
                     if not self.fits(proc.return_type, ret_target.declared):
@@ -20734,9 +21386,11 @@ class Compiler:
                     self.record_effect("files", s.line)
                 else:
                     self.record_read_external(s.line)
+            elif lname in ("sandbox", "random"):
+                self.record_read_external(s.line)
         for p in proc.params:
             aval = raw_args[p.name]
-            if aval.protected and p.name in proc.disclosed_roles:
+            if self.is_value_protected(aval) and p.name in proc.disclosed_roles:
                 sink_name, _ = proc.disclosed_role_info.get(p.name, ("an external sink", proc.line))
                 s.fail_span(
                     f'You cannot pass private data ({aval.protected_from or aval.text}) to "{proc.verb}", because it sends "{p.name}" to {sink_name}.',
@@ -20746,13 +21400,17 @@ class Compiler:
         res_pfrom = proc.returns_protected_from
         res_role_deps = frozenset()
         res_global_deps = frozenset(proc.result_global_deps)
-        for rname in proc.result_depends_on_roles:
-            if rname in raw_args:
-                if raw_args[rname].protected:
-                    res_protected = True
-                    res_pfrom = res_pfrom or raw_args[rname].protected_from or raw_args[rname].text
-                res_role_deps = res_role_deps | raw_args[rname].role_deps
-                res_global_deps = res_global_deps | raw_args[rname].global_deps
+        res_call_deps = frozenset((id(proc),)) | frozenset(proc.result_call_deps)
+        dep_avals = [raw_args[rname] for rname in proc.result_depends_on_roles if rname in raw_args]
+        if proc.body is None:
+            dep_avals = list(raw_args.values())
+        for aval in dep_avals:
+            if self.is_value_protected(aval):
+                res_protected = True
+                res_pfrom = res_pfrom or aval.protected_from or aval.text
+            res_role_deps = res_role_deps | aval.role_deps
+            res_global_deps = res_global_deps | aval.global_deps
+            res_call_deps = res_call_deps | aval.call_deps
         ret_binding = None
         if ret_mode == "let" and ret_slot is not None:
             b = self.scope.find(ret_name)
@@ -20763,6 +21421,7 @@ class Compiler:
                     b.protected_from = res_pfrom or self._protected_reason_for_type(ret_type)
                 b.role_deps = res_role_deps
                 b.global_deps = res_global_deps
+                b.call_deps = res_call_deps
         elif ret_mode == "set" and ret_target is not None:
             rt = ret_target
             while rt.target[0] in ("entry", "item"):
@@ -20775,25 +21434,34 @@ class Compiler:
                             f'You cannot store private data ({res_pfrom or proc.verb}) in {article(K.word)}\'s {fname}, because it is not marked private or confidential.',
                             ret_target.span, teach="privacy",
                         )
-                    if res_global_deps:
-                        self.privacy_global_sinks.append(("store", s.line, ret_target.span, f"{article(K.word)}'s {fname}", res_global_deps))
+                    if res_global_deps or res_call_deps:
+                        self.privacy_global_sinks.append(("store", s.line, ret_target.span, f"{article(K.word)}'s {fname}", res_global_deps, res_call_deps))
                 self.record_atomic_mutation(kind=K.name)
             elif rt.target[0] == "var":
                 b = self.scope.find(rt.target[1])
                 if b is not None:
                     ret_binding = b
-                    if res_protected:
-                        b.protected = True
-                        b.protected_from = b.protected_from or res_pfrom
+                    self._merge_binding_protection(b, res_protected, res_pfrom)
                     b.role_deps = b.role_deps | res_role_deps
                     b.global_deps = b.global_deps | res_global_deps
+                    b.call_deps = b.call_deps | res_call_deps
                 if rt.target[1] in self.globals.names:
                     self.record_atomic_mutation(is_global=True)
-        self.privacy_call_sites.append((
-            self.workout or self.verb, proc,
-            {p.name: (raw_args[p.name].protected, raw_args[p.name].protected_from or raw_args[p.name].text, raw_args[p.name].role_deps, raw_args[p.name].span, raw_args[p.name].global_deps) for p in proc.params},
-            s.line, ret_binding,
-        ))
+        proc_arg_info = {
+            p.name: (
+                self.is_value_protected(raw_args[p.name]),
+                raw_args[p.name].protected_from or raw_args[p.name].text,
+                raw_args[p.name].role_deps,
+                raw_args[p.name].span,
+                raw_args[p.name].global_deps,
+                raw_args[p.name].call_deps,
+            )
+            for p in proc.params
+        }
+        proc_caller = self.workout or self.verb
+        self.privacy_call_sites.append((proc_caller, proc, proc_arg_info, s.line, ret_binding))
+        if self.current_reaction_effects is not None and self.current_reaction_effects is not proc_caller:
+            self.privacy_call_sites.append((self.current_reaction_effects, proc, proc_arg_info, s.line, None))
         pc_act, pc_src, pc_ln = policy_syntax.current_pc_protected(self)
         if pc_act:
             self.pc_protected_calls.append((proc, pc_src, pc_ln, s.line, vtok))
@@ -20952,6 +21620,7 @@ class Compiler:
         stage = 0
         idx = 0
         pre_clauses = []
+        pre_fns = []
         post_clauses = []
         fail_clauses = []
         try:
@@ -21076,6 +21745,15 @@ class Compiler:
                         "truth", "I can't follow this condition yet"
                     )
                     pre_clauses.append((c_sym, line))
+                    pre_fns.append((cond.fn, line.text.strip().rstrip(".")))
+                    if cond.protected:
+                        owner.protected_oracle = True
+                    if cond.global_deps:
+                        owner.oracle_global_deps.update(cond.global_deps)
+                    if cond.role_deps:
+                        owner.oracle_role_deps.update(cond.role_deps)
+                    if cond.call_deps:
+                        owner.oracle_call_deps.update(cond.call_deps)
                     self.present = self.present | cond.nt
                     self.has_promises = True
                 elif is_cap:
@@ -21186,6 +21864,7 @@ class Compiler:
             self.scope = saved_scope
         if pre_clauses:
             owner.pre_clauses = tuple(pre_clauses)
+            owner.pre_fns = tuple(pre_fns)
             owner.pre_line = pre_clauses[0][1]
             owner.pre_sym = (pre_clauses[0][0] if len(pre_clauses) == 1
                              else SBool("and", tuple(s for s, _ in pre_clauses)))
@@ -21382,10 +22061,13 @@ class Compiler:
             r_cats = {cat: (ln, ()) for cat, ln in eff.direct_effects.items()}
             r_waits = (eff.direct_waits, ()) if eff.direct_waits is not None else None
             r_ends = (eff.direct_ends, ()) if eff.direct_ends is not None else None
+            r_reads_ext = (eff.direct_reads_external, ()) if getattr(eff, "direct_reads_external", None) is not None else None
             for cw, _ in eff.called_workouts:
                 for cat, (oln, chain) in cw.actual_effects.items():
                     r_cats.setdefault(cat, (oln, (f"the {cw.name}",) + chain))
-            rx_effects[id(eff)] = [r_cats, r_waits, r_ends, eff]
+                if r_reads_ext is None and getattr(cw, "actual_reads_external", None) is not None:
+                    r_reads_ext = (cw.actual_reads_external[0], (f"the {cw.name}",) + cw.actual_reads_external[1])
+            rx_effects[id(eff)] = [r_cats, r_waits, r_ends, eff, r_reads_ext]
         nonlocal_ids = {id(e) for e in self.nonlocal_reactions}
         changed = True
         while changed:
@@ -21405,7 +22087,7 @@ class Compiler:
                     caller.actual_reads_external = (callee.actual_reads_external[0], (callee.verb.capitalize(),) + callee.actual_reads_external[1])
                     changed = True
             for rid, entry in rx_effects.items():
-                r_cats, r_waits, r_ends, eff = entry
+                r_cats, r_waits, r_ends, eff, r_reads_ext = entry
                 for callee, _ in eff.called_procs:
                     for cat, (oln, chain) in callee.actual_effects.items():
                         if cat not in r_cats:
@@ -21416,6 +22098,9 @@ class Compiler:
                         changed = True
                     if r_ends is None and callee.actual_ends is not None:
                         entry[2] = r_ends = (callee.actual_ends[0], (callee.verb.capitalize(),) + callee.actual_ends[1])
+                        changed = True
+                    if r_reads_ext is None and callee.actual_reads_external is not None:
+                        entry[4] = r_reads_ext = (callee.actual_reads_external[0], (callee.verb.capitalize(),) + callee.actual_reads_external[1])
                         changed = True
             for p in procs:
                 if getattr(p, "effects", None) is None:
@@ -21434,7 +22119,7 @@ class Compiler:
                     )
                     if not triggers:
                         continue
-                    r_cats, r_waits, r_ends, _ = rx_effects[id(eff)]
+                    r_cats, r_waits, r_ends, _, r_reads_ext = rx_effects[id(eff)]
                     rlabel = f"a reaction on line {eff.line.number}" if getattr(eff, "line", None) else "a reaction"
                     for cat, (oln, chain) in r_cats.items():
                         if cat not in p.actual_effects:
@@ -21445,6 +22130,9 @@ class Compiler:
                         changed = True
                     if p.actual_ends is None and r_ends is not None:
                         p.actual_ends = (r_ends[0], (rlabel,) + r_ends[1])
+                        changed = True
+                    if p.actual_reads_external is None and r_reads_ext is not None:
+                        p.actual_reads_external = (r_reads_ext[0], (rlabel,) + r_reads_ext[1])
                         changed = True
         self._rx_transitive = rx_effects
 
@@ -21573,7 +22261,7 @@ class Compiler:
                     ))
                 entry = rx_map.get(id(eff))
                 if entry is not None:
-                    r_cats, r_waits, r_ends, _ = entry
+                    r_cats, r_waits, r_ends, _, _ = entry
                     for cat, (oln, chain) in r_cats.items():
                         errors.append(EnglishError(
                             f'Inside "Together as one change:", a change can trigger a reaction (line {eff.line.number}) that {EFFECT_LABELS[cat]} on line {oln.number}.',
@@ -21594,49 +22282,257 @@ class Compiler:
     def check_privacy_graph(self, linting=False):
         global_tainted = {}
         for slot, b in self.globals.names.items():
-            if b.protected or self.type_contains_protected(b.type):
-                global_tainted[slot] = b.protected_from or self._protected_reason_for_type(b.type) or b.name
-        gchanged = True
-        while gchanged:
-            gchanged = False
-            for slot, b in self.globals.names.items():
-                if slot in global_tainted:
-                    continue
-                for dep in b.global_deps:
-                    if dep in global_tainted:
-                        global_tainted[slot] = global_tainted[dep]
-                        gchanged = True
-                        break
+            if self.is_value_protected(b):
+                global_tainted[slot] = b.protected_from or b.name
+        all_callables_by_id = {}
+        for w in self.workouts.values():
+            all_callables_by_id[id(w)] = w
+        for p in self._all_procs():
+            all_callables_by_id[id(p)] = p
+        all_callables = list(all_callables_by_id.values())
+        all_effects = []
+        seen_eff = set()
+        def _add_eff(eff):
+            if eff is not None and id(eff) not in seen_eff:
+                seen_eff.add(id(eff))
+                all_effects.append(eff)
+        for _, eff in self.reaction_effects:
+            _add_eff(eff)
+        for eff in getattr(self, "keeper_effects", ()):
+            _add_eff(eff)
+        for eff in getattr(self, "settled_effects", ()):
+            _add_eff(eff)
+        for K in self.kinds.values():
+            for prop in K.props.values():
+                _add_eff(getattr(prop, "effects", None))
+            for adj in K.adjectives.values():
+                _add_eff(getattr(adj, "effects", None))
+
+        def _callable_taint(cid):
+            callee = all_callables_by_id.get(cid)
+            if callee is None:
+                return None
+            if getattr(callee, "returns_protected", False):
+                return getattr(callee, "returns_protected_from", None) or (
+                    callee.verb if isinstance(callee, Proc) else f"the {callee.name}"
+                )
+            for dep in getattr(callee, "result_global_deps", ()):
+                if dep in global_tainted:
+                    return global_tainted[dep]
+            return None
+
         changed = True
         while changed:
             changed = False
-            for caller, callee, arg_info, call_line, ret_binding in self.privacy_call_sites:
-                if caller is None:
+            for slot, b in self.globals.names.items():
+                if slot in global_tainted:
                     continue
-                for pname, (is_prot, pfrom, rdeps, _, gdeps) in arg_info.items():
-                    if pname in callee.disclosed_roles:
+                if self.is_value_protected(b):
+                    global_tainted[slot] = b.protected_from or b.name
+                    changed = True
+                    continue
+                found = None
+                for dep in b.global_deps:
+                    if dep in global_tainted:
+                        found = global_tainted[dep]
+                        break
+                if found is None:
+                    for cid in b.call_deps:
+                        found = _callable_taint(cid)
+                        if found is not None:
+                            break
+                if found is not None:
+                    global_tainted[slot] = found
+                    changed = True
+            for caller in all_callables:
+                if not getattr(caller, "returns_protected", False):
+                    for dep in getattr(caller, "result_global_deps", ()):
+                        if dep in global_tainted:
+                            caller.returns_protected = True
+                            caller.returns_protected_from = caller.returns_protected_from or global_tainted[dep]
+                            changed = True
+                            break
+                if not getattr(caller, "protected_oracle", False):
+                    for dep in getattr(caller, "oracle_global_deps", ()):
+                        if dep in global_tainted:
+                            caller.protected_oracle = True
+                            changed = True
+                            break
+                for cid in list(getattr(caller, "result_call_deps", ())):
+                    callee = all_callables_by_id.get(cid)
+                    if callee is None:
+                        continue
+                    if getattr(callee, "returns_protected", False) and not getattr(caller, "returns_protected", False):
+                        caller.returns_protected = True
+                        caller.returns_protected_from = getattr(callee, "returns_protected_from", None)
+                        changed = True
+                    cgdeps = getattr(callee, "result_global_deps", set())
+                    if cgdeps - getattr(caller, "result_global_deps", set()):
+                        caller.result_global_deps.update(cgdeps)
+                        changed = True
+                    ccdeps = getattr(callee, "result_call_deps", set())
+                    if ccdeps - getattr(caller, "result_call_deps", set()):
+                        caller.result_call_deps.update(ccdeps)
+                        changed = True
+                for cid in list(getattr(caller, "oracle_call_deps", ())):
+                    callee = all_callables_by_id.get(cid)
+                    if callee is None:
+                        continue
+                    if getattr(callee, "returns_protected", False) and not getattr(caller, "protected_oracle", False):
+                        caller.protected_oracle = True
+                        changed = True
+                    cgdeps = getattr(callee, "result_global_deps", set())
+                    if cgdeps - getattr(caller, "oracle_global_deps", set()):
+                        caller.oracle_global_deps.update(cgdeps)
+                        changed = True
+                    ccdeps = getattr(callee, "result_call_deps", set())
+                    if ccdeps - getattr(caller, "oracle_call_deps", set()):
+                        caller.oracle_call_deps.update(ccdeps)
+                        changed = True
+            for eff in all_effects:
+                if not getattr(eff, "protected_oracle", False):
+                    for dep in getattr(eff, "oracle_global_deps", ()):
+                        if dep in global_tainted:
+                            eff.protected_oracle = True
+                            changed = True
+                            break
+                for cid in list(getattr(eff, "oracle_call_deps", ())):
+                    callee = all_callables_by_id.get(cid)
+                    if callee is None:
+                        continue
+                    if getattr(callee, "returns_protected", False) and not getattr(eff, "protected_oracle", False):
+                        eff.protected_oracle = True
+                        changed = True
+                    cgdeps = getattr(callee, "result_global_deps", set())
+                    if cgdeps - getattr(eff, "oracle_global_deps", set()):
+                        eff.oracle_global_deps.update(cgdeps)
+                        changed = True
+                    ccdeps = getattr(callee, "result_call_deps", set())
+                    if ccdeps - getattr(eff, "oracle_call_deps", set()):
+                        eff.oracle_call_deps.update(ccdeps)
+                        changed = True
+            for caller, callee, arg_info, call_line, ret_binding in self.privacy_call_sites:
+                if caller is not None:
+                    if hasattr(caller, "result_call_deps") and id(callee) in caller.result_call_deps:
+                        if getattr(callee, "returns_protected", False) and not getattr(caller, "returns_protected", False):
+                            caller.returns_protected = True
+                            caller.returns_protected_from = getattr(callee, "returns_protected_from", None)
+                            changed = True
+                        cgdeps = getattr(callee, "result_global_deps", set())
+                        if cgdeps - getattr(caller, "result_global_deps", set()):
+                            caller.result_global_deps.update(cgdeps)
+                            changed = True
+                    if hasattr(caller, "oracle_call_deps") and id(callee) in caller.oracle_call_deps:
+                        if getattr(callee, "returns_protected", False) and not getattr(caller, "protected_oracle", False):
+                            caller.protected_oracle = True
+                            changed = True
+                        cgdeps = getattr(callee, "result_global_deps", set())
+                        if cgdeps - getattr(caller, "oracle_global_deps", set()):
+                            caller.oracle_global_deps.update(cgdeps)
+                            changed = True
+                        ccdeps = getattr(callee, "result_call_deps", set())
+                        if ccdeps - getattr(caller, "oracle_call_deps", set()):
+                            caller.oracle_call_deps.update(ccdeps)
+                            changed = True
+                callee_oracle_roles = getattr(callee, "oracle_role_deps", ())
+                callee_result_roles = getattr(callee, "result_depends_on_roles", ())
+                for pname, (is_prot, pfrom, rdeps, _, gdeps, cdeps) in arg_info.items():
+                    arg_taint = pfrom if is_prot else None
+                    if arg_taint is None:
+                        for dep in gdeps:
+                            if dep in global_tainted:
+                                arg_taint = global_tainted[dep]
+                                break
+                    if arg_taint is None:
+                        for cid in cdeps:
+                            arg_taint = _callable_taint(cid)
+                            if arg_taint is not None:
+                                break
+                    if caller is not None and hasattr(caller, "disclosed_roles") and pname in getattr(callee, "disclosed_roles", ()):
                         info = callee.disclosed_role_info.get(pname, ("an external sink", call_line))
                         for r in rdeps:
                             if r not in caller.disclosed_roles:
                                 caller.disclosed_roles.add(r)
                                 caller.disclosed_role_info[r] = info
                                 changed = True
+                    if caller is not None and pname in callee_oracle_roles:
+                        if arg_taint is not None and not getattr(caller, "protected_oracle", False):
+                            caller.protected_oracle = True
+                            changed = True
+                        if gdeps - getattr(caller, "oracle_global_deps", set()):
+                            caller.oracle_global_deps.update(gdeps)
+                            changed = True
+                        if rdeps - getattr(caller, "oracle_role_deps", set()):
+                            caller.oracle_role_deps.update(rdeps)
+                            changed = True
+                        if cdeps - getattr(caller, "oracle_call_deps", set()):
+                            caller.oracle_call_deps.update(cdeps)
+                            changed = True
+                    if pname in callee_result_roles:
+                        if ret_binding is not None:
+                            if arg_taint is not None and not self.is_value_protected(ret_binding):
+                                self._merge_binding_protection(ret_binding, True, arg_taint)
+                                changed = True
+                            if gdeps - ret_binding.global_deps:
+                                ret_binding.global_deps = ret_binding.global_deps | gdeps
+                                changed = True
+                            if rdeps - ret_binding.role_deps:
+                                ret_binding.role_deps = ret_binding.role_deps | rdeps
+                                changed = True
+                            if cdeps - ret_binding.call_deps:
+                                ret_binding.call_deps = ret_binding.call_deps | cdeps
+                                changed = True
+                        if caller is not None and hasattr(caller, "result_call_deps") and id(callee) in caller.result_call_deps:
+                            if arg_taint is not None and not getattr(caller, "returns_protected", False):
+                                caller.returns_protected = True
+                                caller.returns_protected_from = caller.returns_protected_from or arg_taint
+                                changed = True
+                            if gdeps - caller.result_global_deps:
+                                caller.result_global_deps.update(gdeps)
+                                changed = True
+                            if rdeps - caller.result_depends_on_roles:
+                                caller.result_depends_on_roles.update(rdeps)
+                                changed = True
+                            if cdeps - caller.result_call_deps:
+                                caller.result_call_deps.update(cdeps)
+                                changed = True
+                        if caller is not None and hasattr(caller, "oracle_call_deps") and id(callee) in caller.oracle_call_deps:
+                            if arg_taint is not None and not getattr(caller, "protected_oracle", False):
+                                caller.protected_oracle = True
+                                changed = True
+                            if gdeps - caller.oracle_global_deps:
+                                caller.oracle_global_deps.update(gdeps)
+                                changed = True
+                            if rdeps - caller.oracle_role_deps:
+                                caller.oracle_role_deps.update(rdeps)
+                                changed = True
+                            if cdeps - caller.oracle_call_deps:
+                                caller.oracle_call_deps.update(cdeps)
+                                changed = True
+        self.privacy_global_tainted = global_tainted
         errors = []
-        for kind, line, span, target_name, gdeps in self.privacy_global_sinks:
+        for kind, line, span, target_name, gdeps, cdeps in self.privacy_global_sinks:
+            src = None
             for dep in gdeps:
                 if dep in global_tainted:
                     src = global_tainted[dep]
-                    col = span[0] if span else (line.indent if line else 0)
-                    width = max(1, span[1] - span[0]) if span else 1
-                    if kind == "store":
-                        msg = f"You cannot store private data ({src}) in {target_name}, because {target_name} is not marked private or confidential."
-                    else:
-                        msg = f"You cannot send private data ({src}) to {target_name}."
-                    errors.append(EnglishError(msg, line, col, width, teach="privacy"))
                     break
+            if src is None:
+                for cid in cdeps:
+                    src = _callable_taint(cid)
+                    if src is not None:
+                        break
+            if src is not None:
+                col = span[0] if span else (line.indent if line else 0)
+                width = max(1, span[1] - span[0]) if span else 1
+                if kind == "store":
+                    msg = f"You cannot store private data ({src}) in {target_name}, because {target_name} is not marked private or confidential."
+                else:
+                    msg = f"You cannot send private data ({src}) to {target_name}."
+                errors.append(EnglishError(msg, line, col, width, teach="privacy"))
         for caller, callee, arg_info, call_line, ret_binding in self.privacy_call_sites:
             cname = callee.verb if isinstance(callee, Proc) else f"the {callee.name}"
-            for pname, (is_prot, pfrom, rdeps, span, gdeps) in arg_info.items():
+            for pname, (is_prot, pfrom, rdeps, span, gdeps, cdeps) in arg_info.items():
                 if pname not in callee.disclosed_roles:
                     continue
                 eff_prot = is_prot
@@ -21646,6 +22542,13 @@ class Compiler:
                         if dep in global_tainted:
                             eff_prot = True
                             eff_from = global_tainted[dep]
+                            break
+                if not eff_prot:
+                    for cid in cdeps:
+                        t_src = _callable_taint(cid)
+                        if t_src is not None:
+                            eff_prot = True
+                            eff_from = t_src
                             break
                 if eff_prot:
                     sink_name, _ = callee.disclosed_role_info.get(pname, ("an external sink", call_line))

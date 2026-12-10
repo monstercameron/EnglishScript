@@ -3,8 +3,8 @@ from .compiler import KEYWORDS, Program, compile_file, compile_source, prove_sou
 from .lexer import CATEGORIES, RULES, EnglishError
 from .linter import Problem, lint, names
 
-__version__ = "1.6.0"
-SYNTAX_VERSION = "1.6.0"
+__version__ = "1.7.0"
+SYNTAX_VERSION = "1.7.0"
 
 # The heading word of each category of mistake, as a mark shows it: {"spelling": "Spelling", ...}
 CATEGORY_HEADINGS = {category: heading for category, (heading, _) in CATEGORIES.items()}

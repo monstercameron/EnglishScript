@@ -43,6 +43,8 @@ class AssumptionDef:
     cond_fn: object = None
     cond_sym: object = None
     cond_text: str = ""
+    has_private_dep: bool = False
+    global_deps: frozenset = frozenset()
     deps: frozenset = frozenset()
 
 
@@ -50,6 +52,8 @@ def init_policy_state(c):
     c.pc_protected_stack = []
     c.pc_exit_protected = None
     c.pc_source_deps_stack = []
+    c.pc_dep_stack = []
+    c.pc_exit_deps = (frozenset(), frozenset(), frozenset())
     c.try_saw_protected_stack = []
     c.pc_protected_calls = []
     c.pc_protected_priv_mutations = []
@@ -100,6 +104,18 @@ def current_pc_source_deps(c):
     return frozenset(out)
 
 
+def current_pc_deps(c):
+    eg, er, ec = getattr(c, "pc_exit_deps", (frozenset(), frozenset(), frozenset()))
+    if not c.pc_dep_stack:
+        return eg, er, ec
+    g, r, k = set(eg), set(er), set(ec)
+    for gd, rd, cd in c.pc_dep_stack:
+        g.update(gd)
+        r.update(rd)
+        k.update(cd)
+    return frozenset(g), frozenset(r), frozenset(k)
+
+
 def mark_try_protected(c, src, ln):
     if c.try_saw_protected_stack:
         c.try_saw_protected_stack[-1] = (src, ln)
@@ -146,12 +162,22 @@ def check_pc_mutation(c, s, is_private, target_desc, span=None, verb_word="Chang
 
 
 def mark_binding_from_pc(c, binding):
+    if binding is None:
+        return
     active, src, ln = current_pc_protected(c)
-    if active and binding is not None:
+    if active:
         binding.protected = True
-        if not binding.protected_from:
+        type_reason = c._protected_reason_for_type(binding.type)
+        if not binding.protected_from or binding.protected_from == type_reason:
             where = f" checked on line {ln}" if ln else ""
             binding.protected_from = f"{src}{where}"
+    pc_g, pc_r, pc_c = current_pc_deps(c)
+    if pc_g:
+        binding.global_deps = binding.global_deps | pc_g
+    if pc_r:
+        binding.role_deps = binding.role_deps | pc_r
+    if pc_c:
+        binding.call_deps = binding.call_deps | pc_c
 
 
 def stmt_release(c, s):
@@ -201,6 +227,7 @@ def stmt_release(c, s):
     binding.protected_from = None
     binding.role_deps = frozenset()
     binding.global_deps = frozenset()
+    binding.call_deps = frozenset()
     c.declassifications.append({
         "file": c.unit.file if c.unit else None,
         "line": s.line.number,
@@ -485,6 +512,7 @@ def stmt_using(c, s):
         s.expect_word("the", teach="sentence_form")
         s.expect_word("clock", teach="sentence_form")
         c.end(s)
+        c.record_oracle_dep(dt_expr)
         if dt_expr.literal:
             parsed = parse_date(dt_expr.fn(None))
             if parsed is None:
@@ -536,6 +564,8 @@ def stmt_using(c, s):
             s.fail('A replay handler installs as "the judge" or "the model".', ab_tok, teach="sentence_form")
         ab_name = ab_tok.low
         c.end(s)
+        c.record_read_external(s.line)
+        c.record_oracle_dep(path_expr)
         body = c.block(s.line.children)
         pfn = path_expr.fn
 
@@ -1117,7 +1147,10 @@ def define_assumption(c, s):
     cond = c.condition(s)
     ctext = s.line.text[cstart:s.prev_end(cstart)].strip()
     c.end(s)
-    adef = AssumptionDef(name=aname, line=s.line, cond_fn=cond.fn, cond_sym=cond.sym, cond_text=ctext)
+    adef = AssumptionDef(
+        name=aname, line=s.line, cond_fn=cond.fn, cond_sym=cond.sym, cond_text=ctext,
+        has_private_dep=bool(cond.protected), global_deps=cond.global_deps,
+    )
     _check_assumption_contradiction(c, s, adef)
     c.assumptions[aname] = adef
     c.assumption_order.append(aname)

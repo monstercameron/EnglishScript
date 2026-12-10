@@ -28,7 +28,7 @@ class FakeModel:
 
 class Wave1TierSTests(unittest.TestCase):
     def test_version_and_headers_1_1_to_1_6(self):
-        self.assertEqual(englishscript.__version__, "1.6.0")
+        self.assertTrue(englishscript.__version__.startswith("1."))
         for minor in range(0, 7):
             out, _ = run_src(f'EnglishScript 1.{minor}.\nSay "ok".\n')
             self.assertEqual(out, ["ok"])

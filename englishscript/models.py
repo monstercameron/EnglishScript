@@ -336,6 +336,8 @@ class Transcript:
         if "at" in entry and (not isinstance(entry["at"], (int, float)) or isinstance(entry["at"], bool)
                               or not 0 <= entry["at"] < float("inf")):
             raise refuse('its "at" isn\'t a time in seconds')
+        if "tool_trace" in entry and not isinstance(entry["tool_trace"], list):
+            raise refuse('its "tool_trace" isn\'t a list')
         return entry
 
     def _write(self, entry):
@@ -383,7 +385,10 @@ class Transcript:
             raise
         if clock is not None:
             timing["at"] = clock()
-        self._write(dict(key, **timing, answer=answer))
+        extra = {}
+        if kind == "ask" and isinstance(request, dict) and isinstance(request.get("shape"), dict) and "tool_history" in request["shape"]:
+            extra["tool_trace"] = list(request["shape"]["tool_history"])
+        self._write(dict(key, **timing, **extra, answer=answer))
         return answer
 
     def model(self, question, state, shape, complaint, clock=None):

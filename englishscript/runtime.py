@@ -331,6 +331,7 @@ class World:
         self.confirmed_caches = {}
         self.provenance_log = {}
         self.trace_transcript = None
+        self.tool_traces = []
 
     def active_handler(self, ability):
         stack = self.handler_stacks.get(ability)

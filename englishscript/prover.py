@@ -150,7 +150,7 @@ class PathState:
                  not_kinds=None, recent_vars=None, role_names=None, next_thing=0,
                  var_types=None, colls=None, str_lens=None, whole_vids=None,
                  not_whole_terms=None, deferred=None, approx_used=False,
-                 structural_parents=None, absent_unique=None):
+                 structural_parents=None, absent_unique=None, open_world=False):
         self.metas = list(metas) if metas is not None else []
         self.lin = list(lin) if lin is not None else []
         self.eqs = list(eqs) if eqs is not None else []
@@ -180,6 +180,7 @@ class PathState:
         self.approx_used = bool(approx_used)
         self.structural_parents = dict(structural_parents) if structural_parents is not None else {}
         self.absent_unique = list(absent_unique) if absent_unique is not None else []
+        self.open_world = bool(open_world)
 
     def copy(self):
         return PathState(
@@ -190,7 +191,7 @@ class PathState:
             self.not_kinds, self.recent_vars, self.role_names, self.next_thing,
             self.var_types, self.colls, self.str_lens, self.whole_vids,
             self.not_whole_terms, self.deferred, self.approx_used,
-            self.structural_parents, self.absent_unique,
+            self.structural_parents, self.absent_unique, self.open_world,
         )
 
     def _copy_from(self, other):
@@ -223,6 +224,7 @@ class PathState:
         self.approx_used = other.approx_used
         self.structural_parents = other.structural_parents
         self.absent_unique = other.absent_unique
+        self.open_world = other.open_world
 
     def fresh_var(self, kind, type_, label, domain=(), source="", question="", subject="",
                   choices=(), scale=False, is_likelihood=False, whole=False):
@@ -815,6 +817,7 @@ class SAsk:
     cset: object = None
     optional: bool = False
     where_sym: object = None
+    tool_procs: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -1583,7 +1586,7 @@ class Verifier:
                     continue
                 oval = state.fields.get((otid, rule.prop))
                 if oval is None:
-                    if self.in_top_level:
+                    if self.in_top_level and not state.open_world:
                         continue
                     all_distinct = False
                     continue
@@ -1599,7 +1602,7 @@ class Verifier:
                 msg = f'This breaks "{rule.text}": {other_lbl} already has that {rule.prop}.'
                 self._mark_unique_result(rule, "fails", line, msg, pre_state, fail_bucket)
                 continue
-            if all_distinct and self.in_top_level:
+            if all_distinct and self.in_top_level and not state.open_world:
                 self.rule_checked[key] = True
                 continue
             msg = f'I can\'t tell whether another {rule.kind} already has that {rule.prop} ("{rule.text}").'
@@ -3404,7 +3407,7 @@ class Verifier:
                         continue
                     if viol and not sat:
                         return [] if truth else [state]
-                if self.in_top_level:
+                if self.in_top_level and not state.open_world:
                     if not known_tids:
                         return [state] if truth else []
                     if truth:
@@ -3456,7 +3459,7 @@ class Verifier:
                         continue
                     if sat and not viol:
                         return [state] if truth else []
-                if self.in_top_level:
+                if self.in_top_level and not state.open_world:
                     if not known_tids:
                         return [] if truth else [state]
                     if truth:
@@ -5118,6 +5121,10 @@ class Verifier:
             out = []
             for st in states:
                 nst = st.copy()
+                if step.tool_procs:
+                    self._havoc_for_tool_procs(nst, step.tool_procs)
+                if fail_bucket is not None:
+                    fail_bucket.append(nst.copy())
                 t = step.type_ + "?" if step.optional and not step.type_.endswith("?") else step.type_
                 nst.var_types[step.slot] = t
                 try:
@@ -5604,6 +5611,32 @@ class Verifier:
                     vars_mod.add(st.slot)
                     if isinstance(st, SJudge) and st.lslot is not None:
                         vars_mod.add(st.lslot)
+                    if isinstance(st, SAsk) and st.tool_procs:
+                        for tp in st.tool_procs:
+                            if not self.compiler._proc_mutates_world(tp) and not getattr(tp, "changes_only", None):
+                                continue
+                            allowed = getattr(tp, "changes_only", None)
+                            if allowed is None:
+                                has_opaque = True
+                                touches_global = True
+                                fields_mod.add("*")
+                                adjs_mod.add("*")
+                                for gb in self.compiler.globals.names.values():
+                                    vars_mod.add(gb.slot)
+                            else:
+                                for entry in allowed:
+                                    if entry[0] == "var":
+                                        vars_mod.add(entry[1].slot)
+                                        if entry[1].slot in self.compiler.globals.names:
+                                            touches_global = True
+                                    elif entry[0] == "field":
+                                        fields_mod.add(entry[2])
+                                        kinds_mod.add(entry[1])
+                                    else:
+                                        has_opaque = True
+                                        touches_global = True
+                                        fields_mod.add("*")
+                                        adjs_mod.add("*")
                 elif isinstance(st, SCall):
                     if st.proc.effects is not None:
                         for key, _, _ in st.proc.effects.changes:
@@ -5990,6 +6023,8 @@ class Verifier:
             out = [self._havoc(st, vars_mod, fields_mod, adjs_mod, unknown_reason=reason) for st in states]
             for st in out:
                 st.absent_unique = []
+                if has_opaque:
+                    st.open_world = True
             for ctrl_kind, ctrl_id in outer_ctrls:
                 for ctx in reversed(loop_stack):
                     if ctx["id"] == ctrl_id:
@@ -6017,12 +6052,23 @@ class Verifier:
                 ))
                 bad_clauses.append(c_line)
         if bad_clauses:
+            if self.check_rules:
+                self._mark_unique_unknown_for_loop(step.line, step.body, fields_mod, has_opaque)
             if self.fail_record is not None and states:
                 self._record_failure(
                     "unknown", states[0], step.line,
                     'a loop whose "Each time round" promise could not be followed was not checked for failures',
                 )
-            return [self._havoc(st, vars_mod, fields_mod, adjs_mod, unknown_reason="an \"Each time round\" promise could not be followed") for st in states]
+            if has_opaque:
+                vars_mod = set(vars_mod) | (set(states[0].env) if states else set())
+                fields_mod = set(fields_mod) | {"*"}
+                adjs_mod = set(adjs_mod) | {"*"}
+            bad_out = [self._havoc(st, vars_mod, fields_mod, adjs_mod, unknown_reason="an \"Each time round\" promise could not be followed") for st in states]
+            for st in bad_out:
+                st.absent_unique = []
+                if has_opaque:
+                    st.open_world = True
+            return bad_out
 
         entry_ok = {}
         for c_sym, c_line in clauses:
@@ -6044,6 +6090,8 @@ class Verifier:
         for st in states:
             hav = self._havoc(st, vars_mod, fields_mod, adjs_mod)
             hav.absent_unique = []
+            if has_opaque:
+                hav.open_world = True
             inv_states = self._split_cond(step.invariant, True, hav) if step.invariant is not None else [hav]
             for inv_st in inv_states:
                 if step.kind == "while" and step.cond is not None:
@@ -6145,6 +6193,9 @@ class Verifier:
         after = []
         for st in states:
             hav = self._havoc(st, vars_mod, fields_mod, adjs_mod)
+            hav.absent_unique = []
+            if has_opaque:
+                hav.open_world = True
             inv_states = self._split_cond(step.invariant, True, hav) if step.invariant is not None else [hav]
             for inv_st in inv_states:
                 if step.kind == "while" and step.cond is not None:
@@ -7566,6 +7617,120 @@ class Verifier:
             return False
         finally:
             self.check_rules = saved_check
+
+    def _havoc_for_tool_procs(self, nst, tool_procs):
+        global_by_slot = {b.slot: b for b in self.compiler.globals.names.values()}
+        havoc_all = False
+        havoc_vars = set()
+        havoc_fields = set()
+        affected_kinds = set()
+        for proc in tool_procs:
+            if not self.compiler._proc_mutates_world(proc) and not getattr(proc, "changes_only", None):
+                continue
+            allowed = getattr(proc, "changes_only", None)
+            if allowed is None:
+                havoc_all = True
+                break
+            for entry in allowed:
+                if entry[0] == "var":
+                    havoc_vars.add(entry[1].slot)
+                elif entry[0] == "field":
+                    havoc_fields.add((entry[1], entry[2]))
+                    affected_kinds.add(entry[1])
+                else:
+                    havoc_all = True
+                    break
+        if not havoc_all and not havoc_vars and not havoc_fields:
+            return
+        reason = "a mutating tool called by the model may have changed it"
+
+        def _save_old_var(slot):
+            if slot in nst.old_env or slot in nst.written_env:
+                return
+            if slot in nst.env:
+                nst.old_env[slot] = nst.env[slot]
+                return
+            gb = global_by_slot.get(slot)
+            vtype = nst.var_types.get(slot) or (gb.type if gb is not None else None)
+            if vtype is not None:
+                try:
+                    nst.old_env[slot] = self._make_unknown_for_type(nst, vtype, self._slot_label(nst, slot), source="var")
+                except _CantTell:
+                    pass
+
+        def _save_old_field(tid, prop, ftype):
+            fkey = (tid, prop)
+            if fkey in nst.old_fields or fkey in nst.written_fields:
+                return
+            if fkey in nst.fields:
+                nst.old_fields[fkey] = nst.fields[fkey]
+                return
+            if ftype is not None:
+                try:
+                    nst.old_fields[fkey] = self._make_unknown_for_type(
+                        nst, ftype, f"{self._thing_label(nst, tid)}'s {prop}", source="field"
+                    )
+                except _CantTell:
+                    pass
+
+        if havoc_all:
+            nst.open_world = True
+            for gslot in global_by_slot:
+                _save_old_var(gslot)
+                nst.written_env.add(gslot)
+                nst.env[gslot] = ("unknown", reason)
+            seen_fkeys = set()
+            for tid, k in list(nst.thing_kinds.items()):
+                K = self.compiler.kinds.get(k)
+                if K is None:
+                    continue
+                perm = getattr(K, "permanent_fields", ())
+                for prop, ftype in list(K.fields.items()):
+                    if prop in perm:
+                        continue
+                    fkey = (tid, prop)
+                    seen_fkeys.add(fkey)
+                    _save_old_field(tid, prop, ftype)
+                    nst.written_fields.add(fkey)
+                    nst.fields[fkey] = ("unknown", reason)
+            for (tid, prop) in list(nst.fields):
+                if (tid, prop) in seen_fkeys:
+                    continue
+                k = nst.thing_kinds.get(tid)
+                K = self.compiler.kinds.get(k) if k else None
+                if K is not None and prop in getattr(K, "permanent_fields", ()):
+                    continue
+                _save_old_field(tid, prop, K.fields.get(prop) if K is not None else None)
+                nst.written_fields.add((tid, prop))
+                nst.fields[(tid, prop)] = ("unknown", reason)
+            for akey in list(nst.adjs):
+                nst.adjs[akey] = ("unknown", reason)
+            nst.absent_unique = []
+            nst.known_judges = {}
+            self._after_mutation_reactions(nst, is_global=True)
+            return
+        for vslot in havoc_vars:
+            _save_old_var(vslot)
+            nst.written_env.add(vslot)
+            nst.env[vslot] = ("unknown", reason)
+        for hkind, hprop in havoc_fields:
+            for tid, k in list(nst.thing_kinds.items()):
+                if self._is_subkind(k, hkind) or self._is_subkind(hkind, k):
+                    K = self.compiler.kinds.get(k)
+                    ftype = K.fields.get(hprop) if K is not None else None
+                    fkey = (tid, hprop)
+                    _save_old_field(tid, hprop, ftype)
+                    nst.written_fields.add(fkey)
+                    nst.fields[fkey] = ("unknown", reason)
+                    self._evict_thing_judges(nst, tid)
+            nst.absent_unique = [
+                (ak, ap, av) for ak, ap, av in nst.absent_unique
+                if not (ap == hprop and (self._is_subkind(hkind, ak) or self._is_subkind(ak, hkind)))
+            ]
+        for akind in affected_kinds:
+            self._after_mutation_reactions(nst, kind_key=akind)
+        if havoc_vars:
+            self._after_mutation_reactions(nst, is_global=True)
 
     def verify_program(self, top_steps):
         with using_currencies(self.compiler.currencies):

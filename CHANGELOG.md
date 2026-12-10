@@ -2,6 +2,11 @@
 
 All notable changes to EnglishScript are documented in this file.
 
+## 1.7.0 — `I4`: Typed System 0 Tool-Calling for Models
+- Added `Ask the model ... [where <cond>], allowing up to <K> calls [allowing changes under <actor>] to:` with typed System 0 tool blocks (`Work out the <name> ...` and `<Verb> ...`).
+- Enforced compile-time tool call bounds (`1..32`), read-only/effect-free defaults (blocking `web`, `files`, `model`, `judge`, private returns, and unpermitted mutations), sticky `model_tainted` enforcement under `E9` authority, runtime argument + `works only when` validation, structured tool-call dispatch preserving the JSON-serializable 4-arg listener contract and `Transcript` replay, and conservative `prover.py` havoc for mutating tools.
+- **Note — Open Issues Remaining (timebox cap reached after 9 critic rounds):** 6 deep edge-case issues remain open (5 critical, 1 major: `propagate_privacy` container-before-value ordering in lists, `Depending on` early-exit `pc_exit` taint, conditional `AuthorityRule`/`spends_expr` privacy oracle, read-only `spends` budget rollback without `allowing changes under`, `AssumptionDef` `call_deps`/`Effects` tracking, and read-only `needs_actor` tool inside a `needs an actor` verb) — all detailed in `docs/RESEARCH.md` §49 for follow-up hardening.
+
 ## 1.6.0 — `E15`: Explicit Assumptions & Guarantee Certificates
 - Added formal assumptions (`An assumption called <name> is that <condition>.`), prose assumptions (`An assumption called <name> is "<prose>".`), and scoped `Provided <name>:` / `Provided these assumptions hold:` blocks.
 - Added static contradiction detection across formal assumptions, runtime assumption re-checking on mutation, `GuaranteeCertificate` generation (`englishscript/describe.py`), and CLI `--certificate`, `--format`, `--strict-guarantees`, and `--allow-assumptions`.
