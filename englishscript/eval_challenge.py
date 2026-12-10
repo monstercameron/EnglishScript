@@ -832,6 +832,8 @@ def _generate_value_impl(
 ):
     if type_ == "nothing":
         return None
+    if isinstance(type_, str) and type_.startswith("\0verified:"):
+        type_ = type_[len("\0verified:"):]
     if is_opt(type_):
         inner = base(type_)
         if boundary_index == 0:
@@ -1171,6 +1173,8 @@ def _shrink_date(val: _Date, anchor: _Date = _DATE_ANCHOR):
 def shrink_value(compiler, type_: str, value):
     if value is None:
         return
+    if isinstance(type_, str) and type_.startswith("\0verified:"):
+        type_ = type_[len("\0verified:"):]
     if is_opt(type_):
         yield None
         yield from shrink_value(compiler, base(type_), value)
@@ -1439,6 +1443,8 @@ def _normalize_property_params(raw_params) -> list[tuple[str, str, str]]:
 
 
 def _format_case_value(compiler, type_: str, val) -> str:
+    if isinstance(type_, str) and type_.startswith("\0verified:"):
+        type_ = type_[len("\0verified:"):]
     if isinstance(val, Thing):
         k_obj = getattr(compiler, "kinds", {}).get(val.kind)
         kind_word = k_obj.word if k_obj is not None else val.kind

@@ -6462,7 +6462,8 @@ class Verifier:
                 self._after_mutation_reactions(st, kind_key=kind_name, is_global=True)
                 return [st]
             res = []
-            expr_text = f'the result of "{step.proc.verb}"'
+            call_name = step.proc.verb if hasattr(step, "proc") else step.label
+            expr_text = f'the result of "{call_name}"'
             for tst, tval in tpairs:
                 if isinstance(tval, tuple) and tval[0] == "thing":
                     tid = tval[1]
@@ -6507,7 +6508,8 @@ class Verifier:
             return res
         if rt_kind in ("entry", "item"):
             root = step.ret_target[1]
-            reason = f'updating a collection with the result of "{step.proc.verb}"'
+            call_name = step.proc.verb if hasattr(step, "proc") else step.label
+            reason = f'updating a collection with the result of "{call_name}"'
             if root is not None and root[0] == "var":
                 slot = root[1]
                 st.written_env.add(slot)
@@ -7770,4 +7772,6 @@ class Verifier:
             cres = self.verify_contract_member(pname, cname, member, impl, role_map, impl_line)
             for r in cres:
                 self.results.append(r)
+        for (_, _), (_, _, rule_line, rule_text) in getattr(self.compiler, "no_opinion_establish_rules", {}).items():
+            self.results.append(ProofResult("holds", rule_line, f"Verified: {rule_text.rstrip('.')}.", is_top_level=True))
         return self.results

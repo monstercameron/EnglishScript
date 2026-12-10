@@ -77,6 +77,32 @@ def init_policy_state(c):
     c.m9_assumptions = []
     c.empirical_notes = []
     c.pending_authority_rules = []
+    c.pc_integrity_stack = []
+    c.pc_exit_integrity = None
+    c.pc_integrity_deps_stack = []
+    c.pc_exit_integrity_deps = (frozenset(), frozenset(), frozenset(), frozenset())
+    c.try_saw_opinion_stack = []
+    c.opinion_globals = {}
+    c.opinion_fields = {}
+    c.no_opinion_establish_rules = {}
+    c.establish_checks = []
+    c.field_write_deps = []
+    c.field_set_opinion_checks = []
+    c.opinion_actor_checks = []
+    c.integrity_call_sites = []
+    c.contract_integrity_checks = []
+    c.in_verified_provider = False
+    c.pc_opinion_calls = []
+    c.contract_call_sites = []
+    c.contract_workout_call_sites = []
+    c.perform_call_sites = []
+    c.try_opinion_calls = []
+    c.try_called_procs_stack = []
+    c.reaction_integrity_records = []
+    c.opinion_mutated_kinds = {}
+    c.chapter_verified_verbs = []
+    c.global_write_role_deps = []
+    c.field_write_role_deps = []
 
 
 def current_pc_protected(c):
@@ -693,6 +719,17 @@ def authority_rule_ahead(c, s):
         return True
     if words[0] == "no" and words[1] == "model" and words[2] == "may":
         return True
+    if (
+        len(words) >= 7
+        and words[0] == "no"
+        and words[1] == "model"
+        and s.toks[2].kind == "POS"
+        and words[3] == "opinion"
+        and words[4] == "alone"
+        and words[5] == "may"
+        and words[6] == "establish"
+    ):
+        return True
     if words[0] == "only" and "may" in words[2:]:
         return True
     if "may" in words[1:]:
@@ -732,6 +769,8 @@ def define_authority_rule(c, s):
     actor_kind = None
     actor_kinds = []
     actor_name = None
+    if s.at_words("no", "model") and s.peek(2).kind == "POS" and s.peek(3).is_word("opinion"):
+        return define_no_opinion_establish_rule(c, s)
     if s.at_words("nobody", "may"):
         s.next()
         s.next()
@@ -875,10 +914,26 @@ def stmt_acting_as(c, s):
         s.fail_span('"Acting as" needs a thing representing an actor.', actor_expr.span, teach="authority")
     if getattr(actor_expr, "integrity", None) == "opinion":
         s.fail_span(
-            f'"{actor_expr.text}" comes from a model or judge opinion and cannot be used in "Acting as".',
+            f'"{actor_expr.text}" comes from {actor_expr.integrity_from or "a model or judge"} (an opinion) and cannot be used in "Acting as".',
             actor_expr.span,
             teach="evidence",
         )
+    if (
+        getattr(actor_expr, "global_deps", None)
+        or getattr(actor_expr, "field_deps", None)
+        or getattr(actor_expr, "role_deps", None)
+        or getattr(actor_expr, "call_deps", None)
+    ):
+        c.opinion_actor_checks.append((
+            c.workout or c.verb,
+            actor_expr.text,
+            actor_expr.global_deps,
+            getattr(actor_expr, "field_deps", frozenset()),
+            actor_expr.role_deps,
+            actor_expr.call_deps,
+            s.line,
+            actor_expr.span,
+        ))
     c.end(s)
     c.in_actor_scope += 1
     try:
@@ -1280,3 +1335,988 @@ def stmt_provided(c, s):
     step.answers = c.answers(body)
     step.leaves = c.leaves(body)
     return step
+
+
+INTEGRITY_RANK = {"opinion": 0, "unverified": 1, "verified": 2}
+
+
+def min_integrity(lvl1, src1, lvl2, src2=None):
+    r1 = INTEGRITY_RANK.get(lvl1 or "verified", 2)
+    r2 = INTEGRITY_RANK.get(lvl2 or "verified", 2)
+    if r2 < r1:
+        return lvl2, src2
+    if r2 == r1 and src1 is None and src2 is not None:
+        return lvl1, src2
+    return lvl1, src1
+
+
+def propagate_integrity(target, *sources):
+    cur = getattr(target, "integrity", "verified") or "verified"
+    cfrom = getattr(target, "integrity_from", None)
+    fdeps = getattr(target, "field_deps", frozenset())
+    for src in sources:
+        if src is None:
+            continue
+        fdeps = fdeps | getattr(src, "field_deps", frozenset())
+        s_int = getattr(src, "integrity", "verified") or "verified"
+        if INTEGRITY_RANK.get(s_int, 2) < INTEGRITY_RANK.get(cur, 2):
+            cur = s_int
+            cfrom = getattr(src, "integrity_from", None) or getattr(src, "text", None)
+        elif s_int == cur and cfrom is None and getattr(src, "integrity_from", None):
+            cfrom = src.integrity_from
+    target.integrity = cur
+    target.integrity_from = cfrom
+    target.field_deps = fdeps
+    return target
+
+
+def current_pc_integrity(c):
+    if c.pc_integrity_stack:
+        best = None
+        for entry in c.pc_integrity_stack:
+            if best is None or INTEGRITY_RANK.get(entry[0], 2) < INTEGRITY_RANK.get(best[0], 2):
+                best = entry
+        if best is not None:
+            return best
+    if c.pc_exit_integrity is not None:
+        return c.pc_exit_integrity
+    return ("verified", None, None)
+
+
+def push_pc_integrity(c, level, source_desc, line_num):
+    c.pc_integrity_stack.append((level, source_desc, line_num))
+
+
+def pop_pc_integrity(c):
+    if c.pc_integrity_stack:
+        c.pc_integrity_stack.pop()
+
+
+def current_pc_integrity_deps(c):
+    eg, er, ec, ef = getattr(
+        c, "pc_exit_integrity_deps", (frozenset(), frozenset(), frozenset(), frozenset())
+    )
+    if not c.pc_integrity_deps_stack:
+        return eg, er, ec, ef
+    g, r, k, f = set(eg), set(er), set(ec), set(ef)
+    for gd, rd, cd, fd in c.pc_integrity_deps_stack:
+        g.update(gd)
+        r.update(rd)
+        k.update(cd)
+        f.update(fd)
+    return frozenset(g), frozenset(r), frozenset(k), frozenset(f)
+
+
+def mark_try_opinion(c, src, ln):
+    if c.try_saw_opinion_stack:
+        c.try_saw_opinion_stack[-1] = (src, ln)
+
+
+def mark_binding_integrity_from_pc(c, binding):
+    if binding is None:
+        return
+    lvl, src, ln = current_pc_integrity(c)
+    if lvl == "opinion":
+        binding.integrity = "opinion"
+        if not binding.integrity_from:
+            where = f" on line {ln}" if ln else ""
+            binding.integrity_from = f"{src or 'a model'}{where}"
+    pc_g, pc_r, pc_c, pc_f = current_pc_integrity_deps(c)
+    if pc_g:
+        binding.global_deps = binding.global_deps | pc_g
+    if pc_r:
+        binding.role_deps = binding.role_deps | pc_r
+    if pc_c:
+        binding.call_deps = binding.call_deps | pc_c
+    if pc_f:
+        binding.field_deps = getattr(binding, "field_deps", frozenset()) | pc_f
+
+
+def record_opinion_write(c, target_kind, key, expr, line_num=0):
+    if isinstance(expr, str):
+        is_op = True
+        src = expr
+    else:
+        lvl, pc_src, pc_ln = current_pc_integrity(c)
+        is_op = (getattr(expr, "integrity", "verified") == "opinion") or (lvl == "opinion")
+        src = (
+            getattr(expr, "integrity_from", None)
+            if getattr(expr, "integrity", "verified") == "opinion"
+            else f"{pc_src or 'a model'} (line {pc_ln})"
+        )
+    if is_op:
+        if target_kind == "global":
+            c.opinion_globals.setdefault(key, (src or "a model", line_num))
+        elif target_kind == "field":
+            c.opinion_fields.setdefault(key, (src or "a model", line_num))
+
+
+def define_no_opinion_establish_rule(c, s):
+    c.needs_block(s, False)
+    for w in ("no", "model"):
+        s.expect_word(w, teach="evidence")
+    s.next()
+    for w in ("opinion", "alone", "may", "establish"):
+        s.expect_word(w, teach="evidence")
+    s.eat_word("a", "an")
+    K = c.read_kind(s)
+    if s.peek().kind != "POS":
+        s.fail(f'Write "{K.word}\'s <property>" after "establish".', s.peek(), teach="evidence")
+    s.next()
+    match = c.match_member(s, K.name)
+    if match is None or match[0] not in K.fields:
+        c.no_member(s, K.name)
+    fname = match[0]
+    for _ in range(match[1]):
+        s.next()
+    c.end(s)
+    key = (K.name, fname)
+    c.no_opinion_establish_rules[key] = (K.word, fname, s.line, s.line.text.strip())
+    step = lambda env: None
+    from .prover import SNoop
+    step.sym = SNoop()
+    return step
+
+
+def stmt_establish(c, s):
+    if "establish" in c.procs:
+        s.fail(
+            '"Establish" could mean your verb "establish" or establishing verified evidence.',
+            s.toks[0],
+            hint='Rename your verb "establish" so each sentence reads one way.',
+            teach="ambiguous_name",
+        )
+    c.needs_block(s, False)
+    s.next()
+    target = c.target(s)
+    if target.target[0] not in ("var", "field"):
+        s.fail_span(
+            '"Establish" sets a property or variable directly, such as "Establish the customer\'s verified identity using the passport.".',
+            target.span,
+            teach="evidence",
+        )
+    if target.target[0] == "var":
+        c.scope.find(target.target[1]).reads -= 1
+    c.unread(target)
+    s.expect_word(
+        "using",
+        hint='Write: Establish <target> using <evidence> [, confirmed by <actor>].',
+        teach="evidence",
+    )
+    ev = c.expr(s)
+    c.need(s, ev)
+    confirmed_actor = None
+    if s.eat_punct(","):
+        s.expect_word("confirmed", hint='Write ", confirmed by <actor>".', teach="evidence")
+        s.expect_word("by", hint='Write ", confirmed by <actor>".', teach="evidence")
+        confirmed_actor = c.expr(s)
+        c.need(s, confirmed_actor)
+        if confirmed_actor.type not in c.kinds or c.kinds[confirmed_actor.type].is_record:
+            s.fail_span(
+                '"confirmed by" needs an actor thing, such as Alice.',
+                confirmed_actor.span,
+                teach="evidence",
+            )
+        if getattr(confirmed_actor, "integrity", None) == "opinion":
+            s.fail_span(
+                f'"{confirmed_actor.text}" comes from {confirmed_actor.integrity_from or "a model or judge"} (an opinion) and cannot confirm an establishment.',
+                confirmed_actor.span,
+                teach="evidence",
+            )
+        if (
+            getattr(confirmed_actor, "global_deps", None)
+            or getattr(confirmed_actor, "field_deps", None)
+            or getattr(confirmed_actor, "role_deps", None)
+            or getattr(confirmed_actor, "call_deps", None)
+        ):
+            c.opinion_actor_checks.append((
+                c.workout or c.verb,
+                confirmed_actor.text,
+                confirmed_actor.global_deps,
+                getattr(confirmed_actor, "field_deps", frozenset()),
+                confirmed_actor.role_deps,
+                confirmed_actor.call_deps,
+                s.line,
+                confirmed_actor.span,
+            ))
+    c.end(s)
+
+    from .compiler import base, is_opt, is_verified_type, unwrap_verified, cap, article
+    want_raw = target.declared
+    want_inner = unwrap_verified(want_raw)
+    if not c.fits(unwrap_verified(ev.type), want_inner):
+        s.fail_span(
+            f"{cap(target.text)} expects {c.describe(want_inner)}, but {ev.text} is {c.describe(ev.type)}.",
+            ev.span,
+            teach="fit",
+        )
+    if target.target[0] == "field":
+        _, _, fname, K = target.target
+        target_desc = f"{article(K.word)}'s {fname}"
+    else:
+        target_desc = target.text
+
+    has_user_confirmed = bool(getattr(ev, "user_confirmed", False))
+    if confirmed_actor is not None:
+        in_actor = c.in_actor_scope > 0 or (c.verb is not None and getattr(c.verb, "needs_actor", False))
+        if not in_actor and not has_user_confirmed:
+            s.fail_span(
+                '"confirmed by" requires an active actor ("Acting as ...:") or a confirmed user reply.',
+                confirmed_actor.span,
+                teach="evidence",
+            )
+        owner = c.workout or c.verb
+        if owner is not None:
+            owner.has_establish = True
+        if c.current_reaction_effects is not None:
+            c.current_reaction_effects.establishes.append((target_desc, s.line, False))
+    else:
+        pc_lvl, pc_src, pc_ln = current_pc_integrity(c)
+        if pc_lvl == "opinion":
+            where = f" (line {pc_ln})" if pc_ln else ""
+            s.fail_span(
+                f'This "Establish" runs inside a branch that depends on {pc_src or "a model"}\'s opinion{where}. '
+                'Add ", confirmed by <actor>" or verify outside the opinion branch.',
+                ev.span,
+                teach="evidence",
+            )
+        ev_int = getattr(ev, "integrity", "verified") or "verified"
+        if ev_int == "opinion":
+            src_desc = getattr(ev, "integrity_from", None) or "a model"
+            s.fail_span(
+                f'"{ev.text}" comes from {src_desc} (an opinion), not verified evidence. '
+                f"A model's or judge's opinion alone cannot establish {target_desc}.",
+                ev.span,
+                teach="evidence",
+            )
+        if ev_int == "unverified" and not is_verified_type(ev.type):
+            s.fail_span(
+                f'"{ev.text}" is unverified input, not verified evidence. '
+                'Verify it through a contract that provides verified evidence, or add ", confirmed by <actor>".',
+                ev.span,
+                teach="evidence",
+            )
+        pc_g, pc_r, pc_c, pc_f = current_pc_integrity_deps(c)
+        owner = c.workout or c.verb
+        all_roles = ev.role_deps | pc_r
+        if owner is not None:
+            owner.has_establish = True
+            owner.unconfirmed_establishes.append((target_desc, s.line))
+            if all_roles:
+                for rname in all_roles:
+                    owner.opinion_roles.add(rname)
+                    owner.opinion_role_info.setdefault(rname, (target_desc, s.line))
+                    if is_verified_type(want_raw) and not is_verified_type(ev.type):
+                        owner.unverified_roles.add(rname)
+                        owner.unverified_role_info.setdefault(rname, (target_desc, s.line))
+        if c.current_reaction_effects is not None:
+            c.current_reaction_effects.establishes.append((target_desc, s.line, True))
+        c.establish_checks.append((
+            owner,
+            target_desc,
+            is_verified_type(want_raw) and not is_verified_type(ev.type),
+            ev.text,
+            ev.global_deps | pc_g,
+            getattr(ev, "field_deps", frozenset()) | pc_f,
+            all_roles,
+            ev.call_deps | pc_c,
+            s.line,
+            ev.span,
+        ))
+
+    from .compiler import Expr
+    ev, rc = c.wrap_for_refinement(s, ev, want_raw, s.line)
+    wrapped = Expr(want_raw, ev.fn)
+    wrapped.text = ev.text
+    wrapped.span = ev.span
+    wrapped.sym = ev.sym
+    wrapped.bound = rc if rc is not None else ev.bound
+    wrapped.literal = ev.literal
+    wrapped.protected = ev.protected
+    wrapped.protected_from = ev.protected_from
+    wrapped.role_deps = ev.role_deps
+    wrapped.global_deps = ev.global_deps
+    wrapped.source_deps = ev.source_deps
+    wrapped.call_deps = ev.call_deps
+    wrapped.integrity = "verified"
+    wrapped.integrity_from = None
+    wrapped.field_deps = frozenset()
+    wrapped.user_confirmed = has_user_confirmed
+    assign_step = c.finish_assignment(s, target, wrapped, ev, allow_verified_establish=True)
+    if confirmed_actor is None:
+        def unconfirmed_step(env):
+            if env.world.model_tainted:
+                raise EnglishError(
+                    'A model cannot establish verified evidence.',
+                    s.line,
+                    stage="run",
+                    recoverable=True,
+                    teach="evidence",
+                )
+            assign_step(env)
+
+        unconfirmed_step.sym = getattr(assign_step, "sym", None)
+        return unconfirmed_step
+    afn = confirmed_actor.fn
+
+    def checked_step(env):
+        actor_val = alive(afn(env))
+        if not has_user_confirmed:
+            if env.world.model_tainted:
+                raise EnglishError(
+                    'A model cannot confirm "Establish ... confirmed by ...".',
+                    s.line,
+                    stage="run",
+                    recoverable=True,
+                    teach="evidence",
+                )
+            cur_actor = env.world.actor_stack[-1] if env.world.actor_stack else None
+            if cur_actor is None or cur_actor is not actor_val:
+                raise EnglishError(
+                    f'{actor_val.name} is not the active actor confirming this establishment.',
+                    s.line,
+                    stage="run",
+                    recoverable=True,
+                    teach="evidence",
+                )
+        assign_step(env)
+
+    checked_step.sym = getattr(assign_step, "sym", None)
+    return checked_step
+
+
+def _collect_reachable_procs(c, root_proc):
+    seen = set()
+    stack = [root_proc]
+    out = []
+    call_adj = {}
+    for caller, callee, _, _ in getattr(c, "call_edges", ()):
+        call_adj.setdefault(id(caller), []).append(callee)
+    for caller, callee, _, _, _ in getattr(c, "integrity_call_sites", ()):
+        if caller is not None:
+            call_adj.setdefault(id(caller), []).append(callee)
+    for caller, targets, _, _, _, _ in getattr(c, "perform_call_sites", ()):
+        if caller is not None:
+            for t in targets:
+                call_adj.setdefault(id(caller), []).append(t)
+    for caller, ckey, vname, _, _, _ in getattr(c, "contract_call_sites", ()):
+        if caller is not None:
+            for (_, pk), pval in c.providers.items():
+                if pk == ckey and vname in pval.verbs:
+                    call_adj.setdefault(id(caller), []).append(pval.verbs[vname])
+    while stack:
+        cur = stack.pop()
+        if cur is None or id(cur) in seen:
+            continue
+        seen.add(id(cur))
+        out.append(cur)
+        for nxt in call_adj.get(id(cur), ()):
+            if id(nxt) not in seen:
+                stack.append(nxt)
+    return out
+
+
+def check_integrity_graph(c, linting=False):
+    from .compiler import Proc, is_verified_type
+    opinion_globals = dict(c.opinion_globals)
+    opinion_fields = dict(c.opinion_fields)
+    unverified_globals = {}
+    all_callables_by_id = {}
+    for w in c.workouts.values():
+        all_callables_by_id[id(w)] = w
+    for p in c._all_procs():
+        all_callables_by_id[id(p)] = p
+    for p in getattr(c, "provider_procs", ()):
+        all_callables_by_id[id(p)] = p
+    for w in getattr(c, "provider_workouts", ()):
+        all_callables_by_id[id(w)] = w
+    all_callables = list(all_callables_by_id.values())
+
+    for entry in getattr(c, "field_set_opinion_checks", ()):
+        fkey, target_desc, _, _, _, _, _, rdeps, _, line, _ = entry[:11]
+        owner = entry[11] if len(entry) > 11 else None
+        if fkey in c.no_opinion_establish_rules and owner is not None and rdeps:
+            for rname in rdeps:
+                owner.opinion_roles.add(rname)
+                owner.opinion_role_info.setdefault(rname, (target_desc, line))
+
+    for owner, actor_text, gdeps, fdeps, rdeps, cdeps, line, span in c.opinion_actor_checks:
+        if owner is not None and rdeps:
+            for rname in rdeps:
+                owner.opinion_roles.add(rname)
+                owner.opinion_role_info.setdefault(rname, ("an actor", line))
+
+    for proc, pc_src, pc_ln, call_line, vtok in getattr(c, "pc_opinion_calls", ()):
+        for rproc in _collect_reachable_procs(c, proc):
+            for gslot in getattr(rproc, "written_globals_set", ()):
+                opinion_globals.setdefault(gslot, (f"{pc_src or 'an opinion'} (line {pc_ln})", call_line.number))
+            for fkey in getattr(rproc, "written_fields_set", ()):
+                opinion_fields.setdefault(fkey, (f"{pc_src or 'an opinion'} (line {pc_ln})", call_line.number))
+
+    def _callable_opinion(cid):
+        callee = all_callables_by_id.get(cid)
+        if callee is None:
+            return None
+        if getattr(callee, "returns_integrity", "verified") == "opinion":
+            return getattr(callee, "returns_integrity_from", None) or (
+                callee.verb if isinstance(callee, Proc) else f"the {callee.name}"
+            )
+        for dep in getattr(callee, "result_global_deps", ()):
+            if dep in opinion_globals:
+                return opinion_globals[dep][0]
+        for fdep in getattr(callee, "result_field_deps", ()):
+            if fdep in opinion_fields:
+                return opinion_fields[fdep][0]
+        return None
+
+    def _callable_unverified(cid):
+        callee = all_callables_by_id.get(cid)
+        if callee is None:
+            return None
+        ret_t = getattr(callee, "return_type", None) if isinstance(callee, Proc) else getattr(callee, "type", None)
+        if ret_t is not None and is_verified_type(ret_t):
+            return None
+        if getattr(callee, "returns_integrity", "verified") == "unverified":
+            return getattr(callee, "returns_integrity_from", None) or (
+                callee.verb if isinstance(callee, Proc) else f"the {callee.name}"
+            )
+        for dep in getattr(callee, "result_global_deps", ()):
+            if dep in unverified_globals:
+                return unverified_globals[dep]
+        return None
+
+    for slot, b in c.globals.names.items():
+        if getattr(b, "integrity", "verified") == "opinion":
+            opinion_globals.setdefault(slot, (b.integrity_from or b.name, 0))
+        elif getattr(b, "integrity", "verified") == "unverified":
+            unverified_globals.setdefault(slot, b.integrity_from or b.name)
+
+    def _provider_verb_opinion(ckey, vname):
+        for (_, pk), pval in c.providers.items():
+            if pk != ckey or vname not in pval.verbs:
+                continue
+            impl = pval.verbs[vname]
+            op = _callable_opinion(id(impl))
+            if op is not None:
+                return op
+        return None
+
+    def _provider_workout_opinion(ckey, wname):
+        for (_, pk), pval in c.providers.items():
+            if pk != ckey or wname not in pval.workouts:
+                continue
+            impl = pval.workouts[wname]
+            op = _callable_opinion(id(impl))
+            if op is not None:
+                return op
+        return None
+
+    changed = True
+    while changed:
+        changed = False
+        for slot, b in c.globals.names.items():
+            if slot not in opinion_globals:
+                found = None
+                for dep in b.global_deps:
+                    if dep in opinion_globals:
+                        found = opinion_globals[dep][0]
+                        break
+                if found is None:
+                    for fdep in getattr(b, "field_deps", ()):
+                        if fdep in opinion_fields:
+                            found = opinion_fields[fdep][0]
+                            break
+                if found is None:
+                    for cid in b.call_deps:
+                        found = _callable_opinion(cid)
+                        if found is not None:
+                            break
+                if found is not None:
+                    opinion_globals[slot] = (found, 0)
+                    changed = True
+            if slot not in unverified_globals and slot not in opinion_globals:
+                ufound = None
+                for dep in b.global_deps:
+                    if dep in unverified_globals:
+                        ufound = unverified_globals[dep]
+                        break
+                if ufound is None:
+                    for cid in b.call_deps:
+                        ufound = _callable_unverified(cid)
+                        if ufound is not None:
+                            break
+                if ufound is not None:
+                    unverified_globals[slot] = ufound
+                    changed = True
+        for caller in all_callables:
+            if getattr(caller, "returns_integrity", "verified") != "opinion":
+                found = None
+                for dep in getattr(caller, "result_global_deps", ()):
+                    if dep in opinion_globals:
+                        found = opinion_globals[dep][0]
+                        break
+                if found is None:
+                    for fdep in getattr(caller, "result_field_deps", ()):
+                        if fdep in opinion_fields:
+                            found = opinion_fields[fdep][0]
+                            break
+                if found is None:
+                    for cid in getattr(caller, "result_call_deps", ()):
+                        found = _callable_opinion(cid)
+                        if found is not None:
+                            break
+                if found is not None:
+                    caller.returns_integrity = "opinion"
+                    caller.returns_integrity_from = caller.returns_integrity_from or found
+                    changed = True
+            if getattr(caller, "returns_integrity", "verified") == "verified":
+                ufound = None
+                for dep in getattr(caller, "result_global_deps", ()):
+                    if dep in unverified_globals:
+                        ufound = unverified_globals[dep]
+                        break
+                if ufound is None:
+                    for cid in getattr(caller, "result_call_deps", ()):
+                        ufound = _callable_unverified(cid)
+                        if ufound is not None:
+                            break
+                if ufound is not None:
+                    caller.returns_integrity = "unverified"
+                    caller.returns_integrity_from = caller.returns_integrity_from or ufound
+                    changed = True
+            for cid in list(getattr(caller, "result_call_deps", ())):
+                callee = all_callables_by_id.get(cid)
+                if callee is None:
+                    continue
+                cfdeps = getattr(callee, "result_field_deps", set())
+                if cfdeps - getattr(caller, "result_field_deps", set()):
+                    caller.result_field_deps.update(cfdeps)
+                    changed = True
+        for caller, callee, arg_info, call_line, ret_binding in c.integrity_call_sites:
+            callee_op_roles = getattr(callee, "opinion_roles", ())
+            callee_unv_roles = getattr(callee, "unverified_roles", ())
+            callee_res_roles = getattr(callee, "result_depends_on_roles", ())
+            if getattr(callee, "may_fail_from_opinion", False) and caller is not None and not getattr(caller, "may_fail_from_opinion", False):
+                caller.may_fail_from_opinion = True
+                changed = True
+            for pname, (aint, afrom, rdeps, _, gdeps, fdeps, cdeps) in arg_info.items():
+                arg_op = afrom if aint == "opinion" else None
+                if arg_op is None:
+                    for dep in gdeps:
+                        if dep in opinion_globals:
+                            arg_op = opinion_globals[dep][0]
+                            break
+                if arg_op is None:
+                    for fdep in fdeps:
+                        if fdep in opinion_fields:
+                            arg_op = opinion_fields[fdep][0]
+                            break
+                if arg_op is None:
+                    for cid in cdeps:
+                        arg_op = _callable_opinion(cid)
+                        if arg_op is not None:
+                            break
+                if caller is not None and pname in callee_op_roles:
+                    info = callee.opinion_role_info.get(pname, ("a verified target", call_line))
+                    for r in rdeps:
+                        if r not in caller.opinion_roles:
+                            caller.opinion_roles.add(r)
+                            caller.opinion_role_info[r] = info
+                            changed = True
+                if caller is not None and pname in callee_unv_roles:
+                    uinfo = callee.unverified_role_info.get(pname, ("a verified target", call_line))
+                    for r in rdeps:
+                        if r not in caller.unverified_roles:
+                            caller.unverified_roles.add(r)
+                            caller.unverified_role_info[r] = uinfo
+                            changed = True
+                if pname in callee_res_roles:
+                    if ret_binding is not None:
+                        if arg_op is not None and getattr(ret_binding, "integrity", "verified") != "opinion":
+                            ret_binding.integrity = "opinion"
+                            ret_binding.integrity_from = ret_binding.integrity_from or arg_op
+                            changed = True
+                        if fdeps - getattr(ret_binding, "field_deps", frozenset()):
+                            ret_binding.field_deps = getattr(ret_binding, "field_deps", frozenset()) | fdeps
+                            changed = True
+                    if caller is not None and id(callee) in getattr(caller, "result_call_deps", ()):
+                        if arg_op is not None and getattr(caller, "returns_integrity", "verified") != "opinion":
+                            caller.returns_integrity = "opinion"
+                            caller.returns_integrity_from = caller.returns_integrity_from or arg_op
+                            changed = True
+                        if fdeps - getattr(caller, "result_field_deps", set()):
+                            caller.result_field_deps.update(fdeps)
+                            changed = True
+        for caller, ckey, vname, ret_binding, set_fkey, call_line in getattr(c, "contract_call_sites", ()):
+            op = _provider_verb_opinion(ckey, vname)
+            if op is not None:
+                if ret_binding is not None:
+                    if getattr(ret_binding, "integrity", "verified") != "opinion":
+                        ret_binding.integrity = "opinion"
+                        ret_binding.integrity_from = ret_binding.integrity_from or op
+                        changed = True
+                    if ret_binding.slot in c.globals.names and ret_binding.slot not in opinion_globals:
+                        opinion_globals[ret_binding.slot] = (op, call_line.number)
+                        changed = True
+                if set_fkey is not None and set_fkey not in opinion_fields:
+                    opinion_fields[set_fkey] = (op, call_line.number)
+                    changed = True
+        for caller, ckey, wname, target_expr, call_line in getattr(c, "contract_workout_call_sites", ()):
+            op = _provider_workout_opinion(ckey, wname)
+            if op is not None:
+                if target_expr is not None and getattr(target_expr, "integrity", "verified") != "opinion":
+                    target_expr.integrity = "opinion"
+                    target_expr.integrity_from = target_expr.integrity_from or op
+                    changed = True
+                if caller is not None and getattr(caller, "returns_integrity", "verified") != "opinion":
+                    caller.returns_integrity = "opinion"
+                    caller.returns_integrity_from = caller.returns_integrity_from or op
+                    changed = True
+        for caller, targets, arg_list, ret_binding, set_fkey, call_line in getattr(c, "perform_call_sites", ()):
+            for tgt in targets:
+                op = _callable_opinion(id(tgt))
+                if op is not None:
+                    if ret_binding is not None:
+                        if getattr(ret_binding, "integrity", "verified") != "opinion":
+                            ret_binding.integrity = "opinion"
+                            ret_binding.integrity_from = ret_binding.integrity_from or op
+                            changed = True
+                        if ret_binding.slot in c.globals.names and ret_binding.slot not in opinion_globals:
+                            opinion_globals[ret_binding.slot] = (op, call_line.number)
+                            changed = True
+                    if set_fkey is not None and set_fkey not in opinion_fields:
+                        opinion_fields[set_fkey] = (op, call_line.number)
+                        changed = True
+                if caller is not None:
+                    for idx_a, (aint, afrom, rdeps, _, gdeps, fdeps, cdeps) in enumerate(arg_list):
+                        if idx_a < len(tgt.params) and tgt.params[idx_a].name in getattr(tgt, "opinion_roles", ()):
+                            info = tgt.opinion_role_info.get(tgt.params[idx_a].name, ("a verified target", call_line))
+                            for r in rdeps:
+                                if r not in caller.opinion_roles:
+                                    caller.opinion_roles.add(r)
+                                    caller.opinion_role_info[r] = info
+                                    changed = True
+        for fkey, gdeps, fdeps, cdeps, ln in getattr(c, "field_write_deps", ()):
+            if fkey in opinion_fields:
+                continue
+            found = None
+            for dep in gdeps:
+                if dep in opinion_globals:
+                    found = opinion_globals[dep][0]
+                    break
+            if found is None:
+                for fd in fdeps:
+                    if fd in opinion_fields:
+                        found = opinion_fields[fd][0]
+                        break
+            if found is None:
+                for cid in cdeps:
+                    found = _callable_opinion(cid)
+                    if found is not None:
+                        break
+            if found is not None:
+                opinion_fields[fkey] = (found, ln)
+                c.opinion_mutated_kinds.setdefault(fkey[0], (found, ln))
+                changed = True
+        g_wroles = {}
+        for ow, gslot, rdeps, ln in getattr(c, "global_write_role_deps", ()):
+            for r in rdeps:
+                g_wroles.setdefault((id(ow), r), []).append((gslot, ln))
+        f_wroles = {}
+        for ow, fkey, rdeps, ln in getattr(c, "field_write_role_deps", ()):
+            for r in rdeps:
+                f_wroles.setdefault((id(ow), r), []).append((fkey, ln))
+        for caller, callee, arg_info, call_line, _ in c.integrity_call_sites:
+            for pname, (aint, afrom, rdeps, _, gdeps, fdeps, cdeps) in arg_info.items():
+                arg_op = afrom if aint == "opinion" else None
+                if arg_op is None:
+                    for dep in gdeps:
+                        if dep in opinion_globals:
+                            arg_op = opinion_globals[dep][0]
+                            break
+                if arg_op is None:
+                    for fd in fdeps:
+                        if fd in opinion_fields:
+                            arg_op = opinion_fields[fd][0]
+                            break
+                if arg_op is None:
+                    for cid in cdeps:
+                        arg_op = _callable_opinion(cid)
+                        if arg_op is not None:
+                            break
+                if arg_op is not None:
+                    for gslot, ln in g_wroles.get((id(callee), pname), ()):
+                        if gslot not in opinion_globals:
+                            opinion_globals[gslot] = (arg_op, ln)
+                            changed = True
+                    for fkey, ln in f_wroles.get((id(callee), pname), ()):
+                        if fkey not in opinion_fields:
+                            opinion_fields[fkey] = (arg_op, ln)
+                            c.opinion_mutated_kinds.setdefault(fkey[0], (arg_op, ln))
+                            changed = True
+                elif caller is not None and rdeps:
+                    for gslot, ln in g_wroles.get((id(callee), pname), ()):
+                        if not any(x[0] is caller and x[1] == gslot and rdeps <= x[2] for x in c.global_write_role_deps):
+                            c.global_write_role_deps.append((caller, gslot, rdeps, ln))
+                            changed = True
+                    for fkey, ln in f_wroles.get((id(callee), pname), ()):
+                        if not any(x[0] is caller and x[1] == fkey and rdeps <= x[2] for x in c.field_write_role_deps):
+                            c.field_write_role_deps.append((caller, fkey, rdeps, ln))
+                            changed = True
+        for fkey, (fsrc, fln) in opinion_fields.items():
+            c.opinion_mutated_kinds.setdefault(fkey[0], (fsrc, fln))
+
+    errors = []
+
+    def _find_opinion(gdeps, fdeps, cdeps):
+        for dep in gdeps:
+            if dep in opinion_globals:
+                return opinion_globals[dep][0]
+        for fd in fdeps:
+            if fd in opinion_fields:
+                return opinion_fields[fd][0]
+        for cid in cdeps:
+            found = _callable_opinion(cid)
+            if found is not None:
+                return found
+        return None
+
+    def _find_unverified(gdeps, cdeps):
+        for dep in gdeps:
+            if dep in unverified_globals:
+                return unverified_globals[dep]
+        for cid in cdeps:
+            found = _callable_unverified(cid)
+            if found is not None:
+                return found
+        return None
+
+    for owner, target_desc, is_ver_target, ev_text, gdeps, fdeps, rdeps, cdeps, line, span in c.establish_checks:
+        op_src = _find_opinion(gdeps, fdeps, cdeps)
+        if op_src is not None:
+            col = span[0] if span else (line.indent if line else 0)
+            width = max(1, span[1] - span[0]) if span else 1
+            errors.append(EnglishError(
+                f'"{ev_text}" depends on {op_src} (an opinion), not verified evidence. '
+                f"A model's or judge's opinion alone cannot establish {target_desc}.",
+                line, col, width, teach="evidence",
+            ))
+            continue
+        if is_ver_target:
+            unv_src = _find_unverified(gdeps, cdeps)
+            if unv_src is not None:
+                col = span[0] if span else (line.indent if line else 0)
+                width = max(1, span[1] - span[0]) if span else 1
+                errors.append(EnglishError(
+                    f'"{ev_text}" comes from {unv_src} (unverified input), not verified evidence. '
+                    'Verify it through a contract that provides verified evidence, or add ", confirmed by <actor>".',
+                    line, col, width, teach="evidence",
+                ))
+
+    for entry in getattr(c, "field_set_opinion_checks", ()):
+        fkey, target_desc, ev_text, direct_op, direct_src, gdeps, fdeps, rdeps, cdeps, line, span = entry[:11]
+        if fkey not in c.no_opinion_establish_rules:
+            continue
+        op_src = direct_src if direct_op else _find_opinion(gdeps, fdeps, cdeps)
+        if op_src is not None:
+            col = span[0] if span else (line.indent if line else 0)
+            width = max(1, span[1] - span[0]) if span else 1
+            errors.append(EnglishError(
+                f'"{ev_text}" comes from {op_src} (an opinion), and '
+                f'"{c.no_opinion_establish_rules[fkey][3]}" forbids establishing {target_desc} from a model\'s or judge\'s opinion alone.',
+                line, col, width, teach="evidence",
+            ))
+
+    for caller, ckey, vname, ret_binding, set_fkey, call_line in getattr(c, "contract_call_sites", ()):
+        if set_fkey is not None and set_fkey in c.no_opinion_establish_rules:
+            op = _provider_verb_opinion(ckey, vname)
+            if op is not None:
+                errors.append(EnglishError(
+                    f'"{vname}" returns {op} (an opinion), and '
+                    f'"{c.no_opinion_establish_rules[set_fkey][3]}" forbids establishing it from a model\'s or judge\'s opinion alone.',
+                    call_line, call_line.indent, max(1, len(call_line.text.strip())), teach="evidence",
+                ))
+
+    for caller, targets, arg_list, ret_binding, set_fkey, call_line in getattr(c, "perform_call_sites", ()):
+        for tgt in targets:
+            if set_fkey is not None and set_fkey in c.no_opinion_establish_rules:
+                op = _callable_opinion(id(tgt))
+                if op is not None:
+                    errors.append(EnglishError(
+                        f'"{tgt.verb}" returns {op} (an opinion), and '
+                        f'"{c.no_opinion_establish_rules[set_fkey][3]}" forbids establishing it from a model\'s or judge\'s opinion alone.',
+                        call_line, call_line.indent, max(1, len(call_line.text.strip())), teach="evidence",
+                    ))
+            for idx_a, (aint, afrom, rdeps, span, gdeps, fdeps, cdeps) in enumerate(arg_list):
+                if idx_a >= len(tgt.params):
+                    continue
+                pname = tgt.params[idx_a].name
+                if pname not in getattr(tgt, "opinion_roles", ()):
+                    continue
+                op_src = afrom if aint == "opinion" else _find_opinion(gdeps, fdeps, cdeps)
+                if op_src is not None:
+                    target_desc, _ = tgt.opinion_role_info.get(pname, ("a verified target", call_line))
+                    col = span[0] if span else call_line.indent
+                    width = max(1, span[1] - span[0]) if span else 1
+                    errors.append(EnglishError(
+                        f'You cannot pass an opinion ({op_src}) to "{tgt.verb}", because it uses "{pname}" to establish {target_desc}.',
+                        call_line, col, width, teach="evidence",
+                    ))
+
+    for owner, actor_text, gdeps, fdeps, rdeps, cdeps, line, span in c.opinion_actor_checks:
+        op_src = _find_opinion(gdeps, fdeps, cdeps)
+        if op_src is not None:
+            col = span[0] if span else (line.indent if line else 0)
+            width = max(1, span[1] - span[0]) if span else 1
+            errors.append(EnglishError(
+                f'"{actor_text}" depends on {op_src} (an opinion) and cannot be used as an actor.',
+                line, col, width, teach="evidence",
+            ))
+
+    for caller, callee, arg_info, call_line, _ in c.integrity_call_sites:
+        cname = callee.verb if isinstance(callee, Proc) else f"the {callee.name}"
+        for pname, (aint, afrom, rdeps, span, gdeps, fdeps, cdeps) in arg_info.items():
+            if pname in getattr(callee, "opinion_roles", ()):
+                op_src = afrom if aint == "opinion" else _find_opinion(gdeps, fdeps, cdeps)
+                if op_src is not None:
+                    target_desc, _ = callee.opinion_role_info.get(pname, ("a verified target", call_line))
+                    col = span[0] if span else (call_line.indent if call_line else 0)
+                    width = max(1, span[1] - span[0]) if span else 1
+                    errors.append(EnglishError(
+                        f'You cannot pass an opinion ({op_src}) to "{cname}", because it uses "{pname}" to establish {target_desc}.',
+                        call_line, col, width, teach="evidence",
+                    ))
+                    continue
+            if pname in getattr(callee, "unverified_roles", ()):
+                unv_src = afrom if aint == "unverified" else _find_unverified(gdeps, cdeps)
+                if unv_src is not None:
+                    target_desc, _ = callee.unverified_role_info.get(pname, ("a verified target", call_line))
+                    col = span[0] if span else (call_line.indent if call_line else 0)
+                    width = max(1, span[1] - span[0]) if span else 1
+                    errors.append(EnglishError(
+                        f'You cannot pass unverified input ({unv_src}) to "{cname}", because it uses "{pname}" to establish {target_desc}.',
+                        call_line, col, width, teach="evidence",
+                    ))
+
+    for proc, pc_src, pc_ln, call_line, vtok in getattr(c, "pc_opinion_calls", ()):
+        for rproc in _collect_reachable_procs(c, proc):
+            for tdesc, est_ln in getattr(rproc, "unconfirmed_establishes", ()):
+                errors.append(EnglishError(
+                    f'Calling "{proc.verb}" inside a branch that depends on {pc_src or "an opinion"} (line {pc_ln}) '
+                    f'cannot establish {tdesc} without ", confirmed by <actor>".',
+                    call_line, vtok.col, max(1, len(vtok.text)), teach="evidence",
+                ))
+                break
+            for fkey in getattr(rproc, "written_fields_set", ()):
+                if fkey in c.no_opinion_establish_rules:
+                    rule_txt = c.no_opinion_establish_rules[fkey][3]
+                    errors.append(EnglishError(
+                        f'Calling "{proc.verb}" inside a branch that depends on {pc_src or "an opinion"} (line {pc_ln}) '
+                        f'violates "{rule_txt}".',
+                        call_line, vtok.col, max(1, len(vtok.text)), teach="evidence",
+                    ))
+                    break
+
+    for called_procs, fails_establishes, fails_policy_writes in getattr(c, "try_opinion_calls", ()):
+        op_fail_proc = None
+        for cp in called_procs:
+            for rproc in _collect_reachable_procs(c, cp):
+                if getattr(rproc, "may_fail_from_opinion", False):
+                    op_fail_proc = cp
+                    break
+            if op_fail_proc is not None:
+                break
+        if op_fail_proc is not None:
+            for tdesc, est_line in fails_establishes:
+                errors.append(EnglishError(
+                    f'This "Establish" runs in "If that fails:" after "{op_fail_proc.verb}" may fail based on an opinion. '
+                    'Add ", confirmed by <actor>" or verify outside the failure handler.',
+                    est_line, est_line.indent, max(1, len(est_line.text.strip())), teach="evidence",
+                ))
+            for fkey, tdesc, wline in fails_policy_writes:
+                if fkey in c.no_opinion_establish_rules:
+                    errors.append(EnglishError(
+                        f'This change to {tdesc} runs in "If that fails:" after "{op_fail_proc.verb}" may fail based on an opinion, '
+                        f'which violates "{c.no_opinion_establish_rules[fkey][3]}".',
+                        wline, wline.indent, max(1, len(wline.text.strip())), teach="evidence",
+                    ))
+
+    for kind_key, rx_eff, trig_adjs in getattr(c, "reaction_integrity_records", ()):
+        op_trigger_src = c.opinion_mutated_kinds.get(kind_key)
+        if op_trigger_src is None:
+            for adj in trig_adjs:
+                if getattr(adj, "integrity", "verified") == "opinion":
+                    op_trigger_src = (getattr(adj, "integrity_from", None) or adj.name, 0)
+                    break
+                found = _find_opinion(
+                    getattr(adj, "global_deps", ()),
+                    getattr(adj, "field_deps", ()),
+                    getattr(adj, "call_deps", ()),
+                )
+                if found is not None:
+                    op_trigger_src = (found, 0)
+                    break
+        if op_trigger_src is None:
+            continue
+        rx_est = list(getattr(rx_eff, "establishes", ()))
+        rx_written = set(getattr(rx_eff, "written_fields_set", ()))
+        for cp, _ in getattr(rx_eff, "called_procs", ()):
+            for rp in _collect_reachable_procs(c, cp):
+                for td, eln in getattr(rp, "unconfirmed_establishes", ()):
+                    rx_est.append((td, eln, True))
+                rx_written.update(getattr(rp, "written_fields_set", ()))
+        for td, eln, unconf in rx_est:
+            if unconf:
+                errors.append(EnglishError(
+                    f'A reaction triggered by {op_trigger_src[0]} (an opinion) cannot establish {td} without ", confirmed by <actor>".',
+                    eln, eln.indent, max(1, len(eln.text.strip())), teach="evidence",
+                ))
+        for fkey in rx_written:
+            if fkey in c.no_opinion_establish_rules:
+                rline = rx_eff.line
+                errors.append(EnglishError(
+                    f'A reaction triggered by {op_trigger_src[0]} (an opinion) violates "{c.no_opinion_establish_rules[fkey][3]}".',
+                    rline, rline.indent, max(1, len(rline.text.strip())), teach="evidence",
+                ))
+
+    for prov_name, cword, member, impl, tok, decl_line in c.contract_integrity_checks:
+        op_src = None
+        if getattr(impl, "returns_integrity", "verified") == "opinion":
+            op_src = getattr(impl, "returns_integrity_from", None) or "a model or judge"
+        else:
+            op_src = _find_opinion(
+                getattr(impl, "result_global_deps", ()),
+                getattr(impl, "result_field_deps", ()),
+                getattr(impl, "result_call_deps", ()),
+            )
+        if op_src is not None:
+            err_line = impl.line or decl_line
+            errors.append(EnglishError(
+                f'{prov_name} does not fulfill {cword}: "{member.name}" promises verified evidence, '
+                f'but it returns an opinion ({op_src}).',
+                err_line, err_line.indent, max(1, len(err_line.text.strip())), teach="evidence",
+            ))
+
+    for proc in getattr(c, "chapter_verified_verbs", ()):
+        op_src = None
+        if getattr(proc, "returns_integrity", "verified") == "opinion":
+            op_src = getattr(proc, "returns_integrity_from", None) or "a model or judge"
+        else:
+            op_src = _find_opinion(
+                getattr(proc, "result_global_deps", ()),
+                getattr(proc, "result_field_deps", ()),
+                getattr(proc, "result_call_deps", ()),
+            )
+        if op_src is not None:
+            err_line = proc.line
+            errors.append(EnglishError(
+                f'"{proc.verb}" promises verified evidence, but it returns an opinion ({op_src}).',
+                err_line, err_line.indent, max(1, len(err_line.text.strip())), teach="evidence",
+            ))
+
+    if errors:
+        if linting and c.lint is not None:
+            for err in errors:
+                c.lint.add(err, "error")
+        else:
+            raise errors[0]

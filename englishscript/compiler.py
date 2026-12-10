@@ -115,6 +115,18 @@ EFFECT_LABELS = {
 }
 VERB = "\0verb:"
 _VERB_TYPE_INFO = {}
+VERIFIED = "\0verified:"
+
+
+def is_verified_type(type_):
+    return isinstance(type_, str) and base(type_).startswith(VERIFIED)
+
+
+def unwrap_verified(type_):
+    if not is_verified_type(type_):
+        return type_
+    inner = base(type_)[len(VERIFIED):]
+    return opt(inner) if is_opt(type_) else inner
 
 
 def make_verb_type(arg_types, ret_type, pure=False, forbid=frozenset(), needed_abilities=frozenset()):
@@ -205,7 +217,7 @@ IRREGULAR = {
 LOOP_LIMIT = 1_000_000
 CALL_LIMIT = 2_000
 SYNTAX_MAJOR = 1
-SYNTAX_MINOR = 8
+SYNTAX_MINOR = 9
 WHENEVER_LINE = re.compile(r"^[ ]*whenever\b", re.I | re.M)  # a "Whenever" in a library's SOURCE
 NONE = frozenset()
 CASE_TYPES = ("text", "number", "money", "percent")  # what a case may test, besides a set of choices
@@ -1352,6 +1364,9 @@ class Prop:
     global_deps: frozenset = frozenset()
     call_deps: frozenset = frozenset()
     effects: object = None
+    integrity: str = "verified"
+    integrity_from: object = None
+    field_deps: frozenset = frozenset()
 
 
 @dataclass
@@ -1371,6 +1386,9 @@ class Adj:
     protected: bool = False
     protected_from: object = None
     global_deps: frozenset = frozenset()
+    integrity: str = "verified"
+    integrity_from: object = None
+    field_deps: frozenset = frozenset()
     call_deps: frozenset = frozenset()
     effects: object = None
 
@@ -1463,6 +1481,8 @@ class ContractMember:
     forbid_lines: dict = field(default_factory=dict)
     no_external_line: object = None
     never_fails_line: object = None
+    provides_verified_evidence: bool = False
+    verified_evidence_line: object = None
     decreases_sym: object = None
     decreases_line: object = None
     decreases_role: object = None
@@ -1552,6 +1572,20 @@ class Proc:
     disclosed_role_info: dict = field(default_factory=dict)
     returns_protected: bool = False
     returns_protected_from: object = None
+    provides_verified_evidence: bool = False
+    verified_evidence_line: object = None
+    returns_integrity: str = "verified"
+    returns_integrity_from: object = None
+    result_field_deps: set = field(default_factory=set)
+    opinion_roles: set = field(default_factory=set)
+    opinion_role_info: dict = field(default_factory=dict)
+    unverified_roles: set = field(default_factory=set)
+    unverified_role_info: dict = field(default_factory=dict)
+    has_establish: bool = False
+    unconfirmed_establishes: list = field(default_factory=list)
+    written_fields_set: set = field(default_factory=set)
+    written_globals_set: set = field(default_factory=set)
+    may_fail_from_opinion: bool = False
     result_depends_on_roles: set = field(default_factory=set)
     result_global_deps: set = field(default_factory=set)
     result_call_deps: set = field(default_factory=set)
@@ -1626,6 +1660,20 @@ class Workout:
     disclosed_role_info: dict = field(default_factory=dict)
     returns_protected: bool = False
     returns_protected_from: object = None
+    provides_verified_evidence: bool = False
+    verified_evidence_line: object = None
+    returns_integrity: str = "verified"
+    returns_integrity_from: object = None
+    result_field_deps: set = field(default_factory=set)
+    opinion_roles: set = field(default_factory=set)
+    opinion_role_info: dict = field(default_factory=dict)
+    unverified_roles: set = field(default_factory=set)
+    unverified_role_info: dict = field(default_factory=dict)
+    has_establish: bool = False
+    unconfirmed_establishes: list = field(default_factory=list)
+    written_fields_set: set = field(default_factory=set)
+    written_globals_set: set = field(default_factory=set)
+    may_fail_from_opinion: bool = False
     result_depends_on_roles: set = field(default_factory=set)
     result_global_deps: set = field(default_factory=set)
     result_call_deps: set = field(default_factory=set)
@@ -1775,12 +1823,15 @@ class Coll:
     global_deps: frozenset = frozenset()
     call_deps: frozenset = frozenset()
     source_deps: frozenset = frozenset()
+    integrity: str = "verified"
+    integrity_from: object = None
+    field_deps: frozenset = frozenset()
 
 
 class Binding:
-    __slots__ = ("name", "type", "focus", "let", "fixed", "reads", "unit", "slot", "protected", "protected_from", "role_deps", "global_deps", "source_deps", "call_deps", "verb_targets", "verb_opaque", "verb_source_bindings")
+    __slots__ = ("name", "type", "focus", "let", "fixed", "reads", "unit", "slot", "protected", "protected_from", "role_deps", "global_deps", "source_deps", "call_deps", "verb_targets", "verb_opaque", "verb_source_bindings", "integrity", "integrity_from", "field_deps", "user_confirmed")
 
-    def __init__(self, name, type_, focus=False, let=False, fixed=False, slot=None):
+    def __init__(self, name, type_, focus=False, let=False, fixed=False, slot=None, integrity="verified", integrity_from=None):
         self.name = name
         self.type = type_
         self.focus = focus
@@ -1798,6 +1849,10 @@ class Binding:
         self.verb_targets = ()
         self.verb_opaque = False
         self.verb_source_bindings = []
+        self.integrity = integrity
+        self.integrity_from = integrity_from
+        self.field_deps = frozenset()
+        self.user_confirmed = False
 
 
 class Scope:
@@ -1864,6 +1919,8 @@ class Effects:
         self.used_providers = []
         self.uses_opaque_verb = False
         self.uses_contract_dispatch = False
+        self.establishes = []
+        self.written_fields_set = set()
 
     def merge(self, other, line, tags=None):
         def retag(key):
@@ -1924,7 +1981,8 @@ class Expr:
     __slots__ = ("type", "fn", "text", "span", "target", "literal", "subject",
                  "key", "declared", "check", "nt", "nf", "equal", "choices", "bound", "matched", "sym",
                  "protected", "protected_from", "role_deps", "global_deps", "source_deps", "call_deps",
-                 "verb_targets", "verb_opaque", "verb_binding")
+                 "verb_targets", "verb_opaque", "verb_binding",
+                 "integrity", "integrity_from", "field_deps", "user_confirmed")
 
     def __init__(self, type_, fn, literal=False):
         self.type = type_
@@ -1953,6 +2011,10 @@ class Expr:
         self.verb_targets = ()
         self.verb_opaque = False
         self.verb_binding = None
+        self.integrity = "verified"
+        self.integrity_from = None
+        self.field_deps = frozenset()
+        self.user_confirmed = False
 
 
 class Sentence:
@@ -2445,6 +2507,8 @@ class Compiler:
             return "a choice of several sets"
         if is_opt(type_):
             return self.describe(base(type_)) + ", if any"
+        if is_verified_type(type_):
+            return "verified evidence of " + self.describe(unwrap_verified(type_))
         if is_list(type_):
             return "a list of " + self.plural_type(item_type(type_))
         if is_set(type_):
@@ -2532,6 +2596,8 @@ class Compiler:
     def base_prim(self, type_):
         if is_opt(type_):
             return opt(self.base_prim(base(type_)))
+        if is_verified_type(type_):
+            return self.base_prim(unwrap_verified(type_))
         if type_ in self.refinements:
             return self.refinements[type_].base_type
         return type_
@@ -2539,6 +2605,8 @@ class Compiler:
     def runtime_type(self, type_):
         if is_opt(type_):
             return opt(self.runtime_type(base(type_)))
+        if is_verified_type(type_):
+            return self.runtime_type(unwrap_verified(type_))
         if is_list(type_):
             return LIST + self.runtime_type(item_type(type_))
         if is_set(type_):
@@ -2577,6 +2645,8 @@ class Compiler:
     def is_hashable(self, type_, _seen=None):
         if is_opt(type_):
             return self.is_hashable(base(type_), _seen)
+        if is_verified_type(type_):
+            return self.is_hashable(unwrap_verified(type_), _seen)
         if is_verb_type(type_) or type_ in self.contracts:
             return False
         if type_ in self.refinements:
@@ -3198,7 +3268,17 @@ class Compiler:
         return self.type_name(s, s.next(), also)
 
     def read_type_spec(self, s, also=None, allow_opt=False):
-        if s.at_words("pure", "verb", "taking") or s.at_words("verb", "taking"):
+        if s.at_words("verified", "evidence", "of"):
+            vtok = s.peek()
+            for _ in range(3):
+                s.next()
+            inner = self.read_type_spec(s, also, allow_opt=False)
+            if is_verified_type(inner):
+                s.fail('Do not nest "verified evidence of" inside itself.', vtok, teach="evidence")
+            if is_verb_type(base(inner)):
+                s.fail('"verified evidence of" wraps a data value, not a verb.', vtok, teach="evidence")
+            type_ = VERIFIED + inner
+        elif s.at_words("pure", "verb", "taking") or s.at_words("verb", "taking"):
             type_ = self.read_verb_type(s, also)
         elif s.at_words("yes", "or", "no"):
             for _ in range(3):
@@ -3286,6 +3366,18 @@ class Compiler:
                    for module, _ in self.libraries.values() for w in words)
 
     def fits(self, have, want):
+        if is_verified_type(want):
+            if have == "nothing" and is_opt(want):
+                return True
+            if not is_verified_type(have):
+                return False
+            if is_opt(have) and not is_opt(want):
+                return False
+            return self.fits(unwrap_verified(have), unwrap_verified(want))
+        if is_verified_type(have):
+            if is_opt(have) and not is_opt(want):
+                return False
+            return self.fits(unwrap_verified(have), want)
         if self.is_subkind(have, want):
             return True
         if is_verb_type(base(have)) and is_verb_type(base(want)):
@@ -3328,12 +3420,12 @@ class Compiler:
             )
 
     def wrap_for_refinement(self, s, expr, want_type, line=None):
-        plain_want = base(want_type)
+        plain_want = base(unwrap_verified(want_type))
         if plain_want not in self.refinements:
             return expr, None
         if expr.type == "nothing" and is_opt(want_type):
             return expr, None
-        if self.is_subkind(base(expr.type), plain_want):
+        if self.is_subkind(base(unwrap_verified(expr.type)), plain_want):
             return expr, None
         R = self.refinements[plain_want]
         if expr.literal:
@@ -3466,8 +3558,11 @@ class Compiler:
         target.global_deps = gdeps
         target.source_deps = sdeps
         target.call_deps = cdeps
+        policy_syntax.propagate_integrity(target, *sources)
         if prot and self.trying > 0:
             policy_syntax.mark_try_protected(self, pfrom or target.text, self.line.number if self.line else 0)
+        if target.integrity == "opinion" and self.trying > 0:
+            policy_syntax.mark_try_opinion(self, target.integrity_from or target.text, self.line.number if self.line else 0)
         return target
 
     def record_oracle_dep(self, *exprs):
@@ -3858,7 +3953,7 @@ class Compiler:
                                    "being checked.")
 
     def member_expr(self, owner, name):
-        kind = base(owner.type)
+        kind = base(unwrap_verified(owner.type))
         type_, get = self.getter(kind, name)
         owner_fn = owner.fn
         maybe = is_opt(owner.type)
@@ -3889,6 +3984,13 @@ class Compiler:
             elif self.type_contains_protected(type_):
                 expr.protected = True
                 expr.protected_from = self._protected_reason_for_type(type_)
+            if is_verified_type(type_):
+                expr.integrity = "verified"
+                expr.integrity_from = None
+            elif not K.is_record:
+                expr.integrity = "unverified"
+                expr.integrity_from = f"{K.word}'s {name}"
+                expr.field_deps = frozenset(((K.name, name),))
         elif name in K.props:
             prop = K.props[name]
             expr.target = ("prop", prop)
@@ -3902,12 +4004,21 @@ class Compiler:
                 expr.call_deps = expr.call_deps | prop.call_deps
             if prop.effects is not None:
                 self.record_callable_ref(prop.effects)
+            if prop.integrity != "verified":
+                expr.integrity = prop.integrity
+                expr.integrity_from = prop.integrity_from or f"{K.word}'s {name}"
+            if prop.field_deps:
+                expr.field_deps = expr.field_deps | prop.field_deps
         if owner.global_deps:
             expr.global_deps = expr.global_deps | owner.global_deps
         if owner.call_deps:
             expr.call_deps = expr.call_deps | owner.call_deps
         if owner.role_deps:
             expr.role_deps = expr.role_deps | owner.role_deps
+        if not (name in K.fields and is_verified_type(type_)) or owner.integrity == "opinion":
+            policy_syntax.propagate_integrity(expr, owner)
+        else:
+            expr.field_deps = expr.field_deps | owner.field_deps
         if owner.protected:
             owner_type_reason = self._protected_reason_for_type(owner.type)
             if owner.protected_from != owner_type_reason:
@@ -4086,6 +4197,12 @@ class Compiler:
                 wrapped.protected, wrapped.protected_from, wrapped.role_deps = (
                     right.protected, right.protected_from, right.role_deps,
                 )
+                wrapped.global_deps = right.global_deps
+                wrapped.call_deps = right.call_deps
+                wrapped.source_deps = right.source_deps
+                wrapped.integrity = right.integrity
+                wrapped.integrity_from = right.integrity_from
+                wrapped.field_deps = right.field_deps
                 right = wrapped
         if base(right.type) != want:
             s.fail_span(
@@ -4378,6 +4495,7 @@ class Compiler:
                                     f"{self.describe(side.type)}.", side.span, teach="arith")
                 vf, ef = expr.fn, exponent.fn
                 new = Expr("number", lambda env, vf=vf, ef=ef: power(vf(env), ef(env)))
+                self.propagate_privacy(new, exponent)
                 self.record_oracle_dep(expr, exponent)
             elif s.at_words("as", "a", "number") and base(expr.type) in self.choice_sets:
                 for _ in range(3):
@@ -4404,6 +4522,7 @@ class Compiler:
                     s.fail_span("Shifting a date needs a whole number of days and a date.", (expr.span[0], base_date.span[1]), teach="types")
                 df, nf = base_date.fn, expr.fn
                 new = Expr("date", lambda env, df=df, nf=nf, sign=sign: date_add_days(df(env), sign * nf(env)))
+                self.propagate_privacy(new, base_date)
             elif s.at_words("from", "json", "as"):
                 self.need_text(s, expr, "read from json")
                 for _ in range(3):
@@ -4590,6 +4709,11 @@ class Compiler:
             if fname in K.private_fields:
                 out.protected = True
                 out.protected_from = f'{article(K.word)}\'s private "{fname}"'
+            if fname in K.fields and not K.is_record and not is_verified_type(ftype):
+                out.integrity, out.integrity_from = policy_syntax.min_integrity(
+                    out.integrity, out.integrity_from, "unverified", f"{K.word}'s {fname}"
+                )
+                out.field_deps = out.field_deps | frozenset(((K.name, fname),))
             elif prop_used is not None:
                 if prop_used.protected:
                     out.protected = True
@@ -4598,6 +4722,10 @@ class Compiler:
                     out.global_deps = out.global_deps | prop_used.global_deps
                 if prop_used.call_deps:
                     out.call_deps = out.call_deps | prop_used.call_deps
+                out.integrity, out.integrity_from = policy_syntax.min_integrity(
+                    out.integrity, out.integrity_from, prop_used.integrity, prop_used.integrity_from or f"{K.word}'s {fname}"
+                )
+                out.field_deps = out.field_deps | prop_used.field_deps
             return out
         ib = self.base_prim(item)
         if ib not in ("number", "money", "percent", "time", "date", "text") and ib not in self.currencies:
@@ -4750,7 +4878,9 @@ class Compiler:
                 inner.vars[name] = found_in(text, match, parts)
                 return rf(inner)
             return pattern_replaced(program, text, replacement)
-        return Expr("text", fn)
+        out = Expr("text", fn)
+        self.propagate_privacy(out, value)
+        return out
 
     @staticmethod
     def case_fn(fn, upper):
@@ -5028,12 +5158,20 @@ class Compiler:
                 ftype = pfields[fname]
                 ofn = expr.fn
                 new_ex = Expr(ftype, lambda env, ofn=ofn, fname=fname: ofn(env).field(fname))
+                new_ex.role_deps = expr.role_deps
+                new_ex.global_deps = expr.global_deps
+                new_ex.call_deps = expr.call_deps
+                new_ex.source_deps = expr.source_deps
+                policy_syntax.propagate_integrity(new_ex, expr)
                 if fname in cset.private_fields.get(narrowed, ()):
                     new_ex.protected = True
                     new_ex.protected_from = f"{narrowed}'s private {fname}"
                 elif self.type_contains_protected(ftype):
                     new_ex.protected = True
                     new_ex.protected_from = self._protected_reason_for_type(ftype)
+                elif expr.protected and expr.protected_from != self._protected_reason_for_type(expr.type):
+                    new_ex.protected = True
+                    new_ex.protected_from = expr.protected_from
                 if expr.sym is not None:
                     new_ex.sym = SField(expr.sym, fname, ftype)
                 expr = self.stamp(s, new_ex, start)
@@ -5109,6 +5247,19 @@ class Compiler:
         expr.verb_targets = b.verb_targets
         expr.verb_opaque = b.verb_opaque
         expr.verb_binding = b
+        expr.integrity = b.integrity
+        expr.integrity_from = b.integrity_from
+        expr.field_deps = b.field_deps
+        expr.user_confirmed = b.user_confirmed
+        if (
+            b.slot in self.globals.names
+            and not b.fixed
+            and not is_verified_type(b.type)
+            and (self.verb is not None or self.workout is not None)
+            and expr.integrity == "verified"
+        ):
+            expr.integrity = "unverified"
+            expr.integrity_from = f'"{b.name}"'
         return expr
 
     def variable(self, s, match):
@@ -5135,6 +5286,19 @@ class Compiler:
         expr.verb_targets = b.verb_targets
         expr.verb_opaque = b.verb_opaque
         expr.verb_binding = b
+        expr.integrity = b.integrity
+        expr.integrity_from = b.integrity_from
+        expr.field_deps = b.field_deps
+        expr.user_confirmed = b.user_confirmed
+        if (
+            b.slot in self.globals.names
+            and not b.fixed
+            and not is_verified_type(b.type)
+            and (self.verb is not None or self.workout is not None)
+            and expr.integrity == "verified"
+        ):
+            expr.integrity = "unverified"
+            expr.integrity_from = f'"{b.name}"'
         if b.let:
             expr.target = ("var", slot)
         elif b.fixed:
@@ -5435,6 +5599,11 @@ class Compiler:
                 if name in K.private_fields:
                     out.protected = True
                     out.protected_from = f'{article(K.word)}\'s private "{name}"'
+                if name in K.fields and not K.is_record and not is_verified_type(type_):
+                    out.integrity, out.integrity_from = policy_syntax.min_integrity(
+                        out.integrity, out.integrity_from, "unverified", f"{K.word}'s {name}"
+                    )
+                    out.field_deps = out.field_deps | frozenset(((K.name, name),))
                 elif name in K.props:
                     prop = K.props[name]
                     if prop.protected:
@@ -5446,6 +5615,10 @@ class Compiler:
                         out.call_deps = out.call_deps | prop.call_deps
                     if prop.effects is not None:
                         self.record_callable_ref(prop.effects)
+                    out.integrity, out.integrity_from = policy_syntax.min_integrity(
+                        out.integrity, out.integrity_from, prop.integrity, prop.integrity_from or f"{K.word}'s {name}"
+                    )
+                    out.field_deps = out.field_deps | prop.field_deps
                 return out
             # Decided by the owner alone: if it has a property of that name, this is the
             # property; otherwise, if a value of that name is in view, it is that value,
@@ -5568,6 +5741,7 @@ class Compiler:
                             "ends with": (False, True)}[how]
         cond = Expr("truth", lambda env: pattern_match(program, lf(env), 0, anchored, at_end) is not None)
         cond.subject = left
+        self.propagate_privacy(cond, left)
         return cond
 
     def use_workout(self, s, match, workout=None):
@@ -5669,6 +5843,19 @@ class Compiler:
         }
         wo_caller = self.workout or self.verb
         self.privacy_call_sites.append((wo_caller, w, wo_arg_info, s.line, None))
+        wo_int_arg_info = {
+            p.name: (
+                raw_args[p.name].integrity,
+                raw_args[p.name].integrity_from or raw_args[p.name].text,
+                raw_args[p.name].role_deps,
+                raw_args[p.name].span,
+                raw_args[p.name].global_deps,
+                raw_args[p.name].field_deps,
+                raw_args[p.name].call_deps,
+            )
+            for p in w.params
+        }
+        self.integrity_call_sites.append((wo_caller, w, wo_int_arg_info, s.line, None))
         if self.current_reaction_effects is not None and self.current_reaction_effects is not wo_caller:
             self.privacy_call_sites.append((self.current_reaction_effects, w, wo_arg_info, s.line, None))
         if getattr(w, "needed_abilities", None):
@@ -5704,6 +5891,10 @@ class Compiler:
             expr.protected_from = self._protected_reason_for_type(w.type)
         if w.result_global_deps:
             expr.global_deps = expr.global_deps | frozenset(w.result_global_deps)
+        if w.result_field_deps:
+            expr.field_deps = expr.field_deps | frozenset(w.result_field_deps)
+        expr.integrity = w.returns_integrity
+        expr.integrity_from = w.returns_integrity_from or (f"the {w.name}" if w.returns_integrity != "verified" else None)
         if getattr(w, "read_sources", None):
             mapped_srcs = set()
             for rsrc in w.read_sources:
@@ -5728,8 +5919,12 @@ class Compiler:
         for aval in dep_avals:
             expr.role_deps = expr.role_deps | aval.role_deps
             expr.global_deps = expr.global_deps | aval.global_deps
+            expr.field_deps = expr.field_deps | aval.field_deps
             expr.source_deps = expr.source_deps | aval.source_deps
             expr.call_deps = expr.call_deps | aval.call_deps
+            expr.integrity, expr.integrity_from = policy_syntax.min_integrity(
+                expr.integrity, expr.integrity_from, aval.integrity, aval.integrity_from or aval.text
+            )
             if self.is_value_protected(aval):
                 expr_type_reason = self._protected_reason_for_type(expr.type)
                 if not expr.protected or expr.protected_from in (None, expr_type_reason):
@@ -5979,6 +6174,18 @@ class Compiler:
                 slot = b.slot
                 ex = Expr(b.type, lambda env, sl=slot: env.world.globals.get(sl))
                 ex.key = ("var", slot)
+                if b.protected or self.type_contains_protected(b.type):
+                    ex.protected = True
+                    ex.protected_from = b.protected_from or self._protected_reason_for_type(b.type) or f'"{b.name}"'
+                ex.role_deps = b.role_deps
+                ex.global_deps = b.global_deps | frozenset((slot,))
+                ex.call_deps = b.call_deps
+                ex.integrity = b.integrity
+                ex.integrity_from = b.integrity_from
+                ex.field_deps = b.field_deps
+                if (not b.fixed) and (not is_verified_type(b.type)) and ex.integrity == "verified" and (self.verb is not None or self.workout is not None):
+                    ex.integrity = "unverified"
+                    ex.integrity_from = f'"{b.name}"'
                 return self.stamp(s, ex, start)
             tbl_m = self.match_words(s, self.fact_tables)
             if tbl_m and s.peek(tbl_m[1]).is_word("for"):
@@ -6030,6 +6237,7 @@ class Compiler:
             s.next()
         given = {}
         syms = {}
+        fvals = []
         plural_set = cset.plural_fields.get(word, set())
         while True:
             s.expect_word("whose", hint=f'Write: {display} whose <property> is ...', teach="choices_form")
@@ -6075,6 +6283,7 @@ class Compiler:
             fval, _ = self.wrap_for_refinement(s, fval, ftype, s.line)
             given[fname] = fval.fn
             syms[fname] = fval.sym
+            fvals.append(fval)
             if s.at_words("and", "whose"):
                 s.next()
                 continue
@@ -6093,6 +6302,7 @@ class Compiler:
         pairs = [(f, given.get(f, lambda env: None)) for f in pfields]
         expr = Expr(cset.name, lambda env, d=display, ps=pairs: TaggedValue(d, tuple((f, fn(env)) for f, fn in ps)))
         expr.sym = STagged(cset.name, display, tuple((f, syms.get(f, SConst(None, "nothing")), pfields[f]) for f in pfields))
+        self.propagate_privacy(expr, *fvals)
         return self.stamp(s, expr, start)
 
     def nested_whose_ahead(self, s):
@@ -6133,6 +6343,7 @@ class Compiler:
                 pairs = [(f, given.get(f, lambda env: None)) for f in K.fields]
                 expr = Expr(K.name, lambda env, kn=K.name, ps=pairs: RecordValue(kn, tuple((f, fn(env)) for f, fn in ps)))
                 expr.sym = SRecord(K.name, tuple((f, syms.get(f, SConst(None, "nothing")), K.fields[f]) for f in K.fields))
+                self.propagate_privacy(expr, *self._last_record_exprs)
                 return self.stamp(s, expr, start)
             if nxt.is_word("whose"):
                 start = s.next().col
@@ -6150,6 +6361,7 @@ class Compiler:
                 pairs = [(f, given.get(f, lambda env: None)) for f in K.fields]
                 expr = Expr(K.name, lambda env, kn=K.name, ps=pairs: RecordValue(kn, tuple((f, fn(env)) for f, fn in ps)))
                 expr.sym = SRecord(K.name, tuple((f, syms.get(f, SConst(None, "nothing")), K.fields[f]) for f in K.fields))
+                self.propagate_privacy(expr, *self._last_record_exprs)
                 return self.stamp(s, expr, start)
         nm = self.match_noun(s, offset=1, singular_only=True)
         if nm is None or not s.peek(1 + nm[1]).is_word("whose"):
@@ -6168,6 +6380,7 @@ class Compiler:
         pairs = [(f, given.get(f, lambda env: None)) for f in K.fields]
         expr = Expr(K.name, lambda env, kn=K.name, ps=pairs: RecordValue(kn, tuple((f, fn(env)) for f, fn in ps)))
         expr.sym = SRecord(K.name, tuple((f, syms.get(f, SConst(None, "nothing")), K.fields[f]) for f in K.fields))
+        self.propagate_privacy(expr, *self._last_record_exprs)
         return self.stamp(s, expr, start)
 
     def record_copy_expr(self, s):
@@ -6190,11 +6403,13 @@ class Compiler:
         expr = Expr(K.name, lambda env, sf=sf, us=updates: sf(env).copy_with({f: fn(env) for f, fn in us}))
         if src.sym is not None:
             expr.sym = SRecordCopy(K.name, src.sym, tuple((f, syms.get(f), K.fields[f]) for f in given))
+        self.propagate_privacy(expr, src, *self._last_record_exprs)
         return self.stamp(s, expr, start)
 
     def read_record_whose(self, s, K, require_all=True):
         given = {}
         syms = {}
+        fvals = []
         while True:
             s.expect_word("whose", hint=f'Write: a {K.word} whose <property> is ...', teach="kind_form")
             fmatch = self.match_words(s, list(K.fields))
@@ -6238,6 +6453,7 @@ class Compiler:
             fval, _ = self.wrap_for_refinement(s, fval, ftype, s.line)
             given[fname] = fval.fn
             syms[fname] = fval.sym
+            fvals.append(fval)
             if s.at_words("and", "whose"):
                 s.next()
                 continue
@@ -6254,6 +6470,7 @@ class Compiler:
             if missing:
                 s.fail(f'{cap(article(K.word))} also needs {join_words(article(m) for m in missing)}.',
                        s.toks[s.i - 1], hint=f'Add: and whose {missing[0]} is ...', teach="kind_form")
+        self._last_record_exprs = fvals
         return given, syms
 
     def whole_value(self, s, want=None):
@@ -6933,9 +7150,15 @@ class Compiler:
                            s.toks[start], teach="nothing_checks")
                 lf = items.fn
                 out = Expr(LIST + ptype, lambda env, lf=lf, getter=getter: tuple(getter(env, t) for t in lf(env)))
+                policy_syntax.propagate_integrity(out, items)
                 if prop_name in K.private_fields:
                     out.protected = True
                     out.protected_from = f'{article(K.word)}\'s private "{prop_name}"'
+                if prop_name in K.fields and not K.is_record and not is_verified_type(ptype):
+                    out.integrity, out.integrity_from = policy_syntax.min_integrity(
+                        out.integrity, out.integrity_from, "unverified", f"{K.word}'s {prop_name}"
+                    )
+                    out.field_deps = out.field_deps | frozenset(((K.name, prop_name),))
                 elif prop_name in K.props:
                     prop = K.props[prop_name]
                     if prop.protected:
@@ -6947,6 +7170,10 @@ class Compiler:
                         out.call_deps = out.call_deps | prop.call_deps
                     if prop.effects is not None:
                         self.record_callable_ref(prop.effects)
+                    out.integrity, out.integrity_from = policy_syntax.min_integrity(
+                        out.integrity, out.integrity_from, prop.integrity, prop.integrity_from or f"{K.word}'s {prop_name}"
+                    )
+                    out.field_deps = out.field_deps | prop.field_deps
                 elif self.type_contains_protected(ptype):
                     out.protected = True
                     out.protected_from = self._protected_reason_for_type(ptype)
@@ -7408,6 +7635,9 @@ class Compiler:
         coll_gdeps = frozenset()
         coll_cdeps = frozenset()
         coll_sdeps = frozenset()
+        coll_int = "verified"
+        coll_ifrom = None
+        coll_fdeps = frozenset()
         for adj_tok in adjectives:
             adj = K.adjectives.get(adj_tok.low)
             if not adj:
@@ -7427,6 +7657,8 @@ class Compiler:
                 coll_gdeps = coll_gdeps | adj.global_deps
             if adj.call_deps:
                 coll_cdeps = coll_cdeps | adj.call_deps
+            coll_int, coll_ifrom = policy_syntax.min_integrity(coll_int, coll_ifrom, adj.integrity, adj.integrity_from or f'"{adj.name}"')
+            coll_fdeps = coll_fdeps | adj.field_deps
         if owner is None and s.at_word("of"):
             s.next()
             owner = self.primary(s)
@@ -7444,6 +7676,8 @@ class Compiler:
             coll_gdeps = coll_gdeps | owner.global_deps
             coll_cdeps = coll_cdeps | owner.call_deps
             coll_sdeps = coll_sdeps | owner.source_deps
+            coll_int, coll_ifrom = policy_syntax.min_integrity(coll_int, coll_ifrom, owner.integrity, owner.integrity_from or owner.text)
+            coll_fdeps = coll_fdeps | owner.field_deps
         filters = []
         filter_syms = []
         indexed = None
@@ -7472,6 +7706,8 @@ class Compiler:
             coll_gdeps = coll_gdeps | cond.global_deps | left.global_deps
             coll_cdeps = coll_cdeps | cond.call_deps | left.call_deps
             coll_sdeps = coll_sdeps | cond.source_deps | left.source_deps
+            coll_int, coll_ifrom = policy_syntax.min_integrity(coll_int, coll_ifrom, cond.integrity, cond.integrity_from or left.integrity_from or f"{K.word}'s {match[0]}")
+            coll_fdeps = coll_fdeps | cond.field_deps | left.field_deps
             if not filters and not adjectives and link is None and cond.equal is not None and cond.equal[0] is left \
                     and left.target is not None and left.target[0] == "field":
                 indexed = (match[0], cond.equal[1].fn)
@@ -7521,6 +7757,8 @@ class Compiler:
             protected=coll_prot, protected_from=coll_pfrom,
             role_deps=coll_rdeps, global_deps=coll_gdeps,
             call_deps=coll_cdeps, source_deps=coll_sdeps,
+            integrity=coll_int, integrity_from=coll_ifrom,
+            field_deps=coll_fdeps,
         )
 
     COMPARING = {"is", "are", "not", "more", "less", "greater", "than", "at", "least", "most", "divisible", "by",
@@ -7583,6 +7821,7 @@ class Compiler:
                 self.present = saved
             af, cf = ante.fn, conseq.fn
             cond = Expr("truth", lambda env, af=af, cf=cf: (not af(env)) or cf(env))
+            self.propagate_privacy(cond, ante, conseq)
             if ante.sym is not None and conseq.sym is not None:
                 cond.sym = SBool("or", (SNot(ante.sym), conseq.sym))
             return cond
@@ -7696,6 +7935,12 @@ class Compiler:
         flipped.protected = cond.protected
         flipped.protected_from = cond.protected_from
         flipped.role_deps = cond.role_deps
+        flipped.global_deps = cond.global_deps
+        flipped.call_deps = cond.call_deps
+        flipped.source_deps = cond.source_deps
+        flipped.integrity = cond.integrity
+        flipped.integrity_from = cond.integrity_from
+        flipped.field_deps = cond.field_deps
         if cond.sym is not None:
             flipped.sym = SNot(cond.sym)
         return flipped
@@ -8210,6 +8455,7 @@ class Compiler:
         else:
             cond = Expr("truth", lambda env: pf(env) is not None)
             cond.nt = keys
+        self.propagate_privacy(cond, left, prop)
         if prop.sym is not None:
             cond.sym = SIsNone(prop.sym) if without else SNot(SIsNone(prop.sym))
         return cond
@@ -8272,18 +8518,24 @@ class Compiler:
         self.needs_block(s, True)
         cases, otherwise = [], None
         prot_subj = next((sub for sub in subjects if sub.protected), None)
+        op_subj = next((sub for sub in subjects if sub.integrity == "opinion"), None)
         subj_sdeps = frozenset().union(*(sub.source_deps for sub in subjects))
         subj_deps = (
             frozenset().union(*(sub.global_deps for sub in subjects)),
             frozenset().union(*(sub.role_deps for sub in subjects)),
             frozenset().union(*(sub.call_deps for sub in subjects)),
         )
+        subj_fdeps = frozenset().union(*(sub.field_deps for sub in subjects))
         if prot_subj is not None:
             policy_syntax.push_pc_protected(self, prot_subj.protected_from or prot_subj.text, s.line.number)
+        if op_subj is not None:
+            policy_syntax.push_pc_integrity(self, "opinion", op_subj.integrity_from or op_subj.text, s.line.number)
         if subj_sdeps:
             self.pc_source_deps_stack.append(subj_sdeps)
         if any(subj_deps):
             self.pc_dep_stack.append(subj_deps)
+        if any(subj_deps) or subj_fdeps:
+            self.pc_integrity_deps_stack.append((subj_deps[0], subj_deps[1], subj_deps[2], subj_fdeps))
         try:
             for line in s.line.children:
                 self.line = line
@@ -8319,10 +8571,14 @@ class Compiler:
         finally:
             if prot_subj is not None:
                 policy_syntax.pop_pc_protected(self)
+            if op_subj is not None:
+                policy_syntax.pop_pc_integrity(self)
             if subj_sdeps:
                 self.pc_source_deps_stack.pop()
             if any(subj_deps):
                 self.pc_dep_stack.pop()
+            if any(subj_deps) or subj_fdeps:
+                self.pc_integrity_deps_stack.pop()
         if otherwise is None:
             missing = self.uncovered(subjects, cases)
             if missing is None:
@@ -8359,18 +8615,26 @@ class Compiler:
         cases, otherwise = [], None
         all_answer, all_leave = True, True
         prot_subj = next((sub for sub in subjects if sub.protected), None)
+        op_subj = next((sub for sub in subjects if sub.integrity == "opinion"), None)
         subj_sdeps = frozenset().union(*(sub.source_deps for sub in subjects))
         subj_deps = (
             frozenset().union(*(sub.global_deps for sub in subjects)),
             frozenset().union(*(sub.role_deps for sub in subjects)),
             frozenset().union(*(sub.call_deps for sub in subjects)),
         )
+        subj_fdeps = frozenset().union(*(sub.field_deps for sub in subjects))
         if prot_subj is not None:
             policy_syntax.push_pc_protected(self, prot_subj.protected_from or prot_subj.text, s.line.number)
+        if op_subj is not None:
+            policy_syntax.push_pc_integrity(self, "opinion", op_subj.integrity_from or op_subj.text, s.line.number)
         if subj_sdeps:
             self.pc_source_deps_stack.append(subj_sdeps)
         if any(subj_deps):
             self.pc_dep_stack.append(subj_deps)
+        if any(subj_deps) or subj_fdeps:
+            self.pc_integrity_deps_stack.append((subj_deps[0], subj_deps[1], subj_deps[2], subj_fdeps))
+        op_branch_left = None
+        idep_branch_left = (frozenset(), frozenset(), frozenset(), frozenset())
         try:
             for line in s.line.children:
                 self.line = line
@@ -8393,6 +8657,17 @@ class Compiler:
                 lost.update(before - self.present)
                 all_answer = all_answer and self.answers(steps)
                 all_leave = all_leave and self.leaves(steps)
+                if self.leaves(steps) and (op_subj is not None or self.pc_integrity_stack) and op_branch_left is None:
+                    op_branch_left = self.pc_integrity_stack[-1]
+                elif getattr(self, "_last_block_pc_exit_integrity", None) is not None and op_branch_left is None:
+                    op_branch_left = self._last_block_pc_exit_integrity
+                if self.leaves(steps) and (any(subj_deps) or subj_fdeps or self.pc_integrity_deps_stack):
+                    pg, pr, pc, pf = policy_syntax.current_pc_integrity_deps(self)
+                    idep_branch_left = (idep_branch_left[0] | pg, idep_branch_left[1] | pr, idep_branch_left[2] | pc, idep_branch_left[3] | pf)
+                else:
+                    lg, lr, lc, lf = getattr(self, "_last_block_pc_exit_integrity_deps", (frozenset(), frozenset(), frozenset(), frozenset()))
+                    if lg or lr or lc or lf:
+                        idep_branch_left = (idep_branch_left[0] | lg, idep_branch_left[1] | lr, idep_branch_left[2] | lc, idep_branch_left[3] | lf)
                 if case is None:
                     otherwise = steps
                 else:
@@ -8401,10 +8676,23 @@ class Compiler:
         finally:
             if prot_subj is not None:
                 policy_syntax.pop_pc_protected(self)
+            if op_subj is not None:
+                policy_syntax.pop_pc_integrity(self)
             if subj_sdeps:
                 self.pc_source_deps_stack.pop()
             if any(subj_deps):
                 self.pc_dep_stack.pop()
+            if any(subj_deps) or subj_fdeps:
+                self.pc_integrity_deps_stack.pop()
+        if op_branch_left is not None and not (all_leave and otherwise is not None):
+            self.pc_exit_integrity = op_branch_left
+        if any(idep_branch_left) and not (all_leave and otherwise is not None):
+            self.pc_exit_integrity_deps = (
+                self.pc_exit_integrity_deps[0] | idep_branch_left[0],
+                self.pc_exit_integrity_deps[1] | idep_branch_left[1],
+                self.pc_exit_integrity_deps[2] | idep_branch_left[2],
+                self.pc_exit_integrity_deps[3] | idep_branch_left[3],
+            )
         self.present = before - lost
         bounded = [subject.type == "percent" and subject.key is not None and self.chance_key(subject.key) in before
                    for subject in subjects]
@@ -8802,6 +9090,7 @@ class Compiler:
                             teach="nothing_checks")
             lf = left.fn
             cond = Expr("truth", lambda env: lf(env) is None)
+            self.propagate_privacy(cond, left)
             if left.key is not None:
                 cond.nf = frozenset([left.key])
             if left.sym is not None:
@@ -8898,7 +9187,9 @@ class Compiler:
                         s.next()
                     self.need(s, left)
                     lf = left.fn
-                    return Expr("truth", lambda env, lf=lf, test=test: (lambda v: len(v) == 1 and test(v))(lf(env)))
+                    cond = Expr("truth", lambda env, lf=lf, test=test: (lambda v: len(v) == 1 and test(v))(lf(env)))
+                    self.propagate_privacy(cond, left)
+                    return cond
         if self.base_prim(base(left.type)) == "text" and s.at_word("whitespace"):
             in_view = (self.scope.find("whitespace") is not None or "whitespace" in self.names
                        or "whitespace" in self.workouts or "whitespace" in self.choice_words)
@@ -8910,7 +9201,9 @@ class Compiler:
             s.next()
             self.need(s, left)
             lf = left.fn
-            return Expr("truth", lambda env, lf=lf: (lambda v: len(v) == 1 and v in " \t\r\n")(lf(env)))
+            cond = Expr("truth", lambda env, lf=lf: (lambda v: len(v) == 1 and v in " \t\r\n")(lf(env)))
+            self.propagate_privacy(cond, left)
+            return cond
         if base(left.type) in self.kinds and s.at_word("a", "an"):
             s.next()
             ktok = s.peek()
@@ -8928,6 +9221,7 @@ class Compiler:
                 val = lf(env)
                 return val is not None and env.world.is_kind(alive(val), target_kind)
             cond = Expr("truth", holds_kind)
+            self.propagate_privacy(cond, left)
             if left.key is not None:
                 extra = {("is_kind", left.key, target_kind)}
                 if is_opt(left.type):
@@ -8949,10 +9243,11 @@ class Compiler:
                 cond = Expr("truth", in_choices)
             else:
                 cond = Expr("truth", lambda env: lf(env) in values)
+            self.propagate_privacy(cond, left)
             if left.sym is not None:
                 cond.sym = SIn(left.sym, tuple(SConst(v, left.type) for v in values))
             return cond
-        if s.at_word("in"):  # "<value> is in <list|set|map>"
+        if s.at_word("in"):
             s.next()
             items = self.primary(s)
             self.need(s, items)
@@ -8963,6 +9258,7 @@ class Compiler:
                                 (left.span[0], items.span[1]), teach="compare_kinds")
                 lf, mf = left.fn, items.fn
                 cond = Expr("truth", lambda env, lf=lf, mf=mf: lf(env) in mf(env))
+                self.propagate_privacy(cond, left, items)
                 if left.sym is not None and items.sym is not None:
                     cond.sym = SInColl(left.sym, items.sym)
                 return cond
@@ -8973,6 +9269,7 @@ class Compiler:
                                 (left.span[0], items.span[1]), teach="compare_kinds")
                 lf, sf = left.fn, items.fn
                 cond = Expr("truth", lambda env, lf=lf, sf=sf: lf(env) in sf(env))
+                self.propagate_privacy(cond, left, items)
                 if left.sym is not None and items.sym is not None:
                     cond.sym = SInColl(left.sym, items.sym)
                 return cond
@@ -8991,6 +9288,7 @@ class Compiler:
                 cond = Expr("truth", holds)
             else:
                 cond = Expr("truth", lambda env: lf(env) in items_fn(env))
+            self.propagate_privacy(cond, left, items)
             if left.sym is not None and items.sym is not None:
                 cond.sym = SInColl(left.sym, items.sym)
             return cond
@@ -9011,6 +9309,7 @@ class Compiler:
             high = self.compare(s, "<=", left, high_expr)
             lf, hf = low.fn, high.fn
             cond = Expr("truth", lambda env: lf(env) and hf(env))
+            self.propagate_privacy(cond, left, low_expr, high_expr)
             if left.sym is not None and low_expr.sym is not None and high_expr.sym is not None:
                 cond.sym = SBetween(left.sym, low_expr.sym, high_expr.sym)
             return cond
@@ -9053,6 +9352,10 @@ class Compiler:
                         rcond.global_deps = rcond.global_deps | adj.global_deps
                     if adj.call_deps:
                         rcond.call_deps = rcond.call_deps | adj.call_deps
+                    rcond.integrity, rcond.integrity_from = policy_syntax.min_integrity(
+                        rcond.integrity, rcond.integrity_from, adj.integrity, adj.integrity_from or f'"{adj.name}"'
+                    )
+                    rcond.field_deps = rcond.field_deps | adj.field_deps
                     return rcond
                 cond = Expr("truth", lambda env: test(env.world, alive(lf(env))))
                 self.propagate_privacy(cond, left)
@@ -9063,6 +9366,10 @@ class Compiler:
                     cond.global_deps = cond.global_deps | adj.global_deps
                 if adj.call_deps:
                     cond.call_deps = cond.call_deps | adj.call_deps
+                cond.integrity, cond.integrity_from = policy_syntax.min_integrity(
+                    cond.integrity, cond.integrity_from, adj.integrity, adj.integrity_from or f'"{adj.name}"'
+                )
+                cond.field_deps = cond.field_deps | adj.field_deps
                 if left.sym is not None:
                     cond.sym = SAdj(left.sym, adj.name, left.type)
                 return cond
@@ -9102,14 +9409,23 @@ class Compiler:
 
     @staticmethod
     def as_it_is(expr):
-        """A value that may be nothing, to be compared as it is."""
         bare = Expr(base(expr.type), expr.fn)
         bare.text, bare.span, bare.key, bare.sym = expr.text, expr.span, expr.key, expr.sym
+        bare.protected = expr.protected
+        bare.protected_from = expr.protected_from
+        bare.role_deps = expr.role_deps
+        bare.global_deps = expr.global_deps
+        bare.call_deps = expr.call_deps
+        bare.source_deps = expr.source_deps
+        bare.integrity = expr.integrity
+        bare.integrity_from = expr.integrity_from
+        bare.field_deps = expr.field_deps
         return bare
 
     def adjective_with_roles(self, s, tok, adj, left):
         usage = f"It goes: {left.text} is {adj.name} " + " ".join(f"{r.prep} {article(r.name)}" for r in adj.roles)
         fns = []
+        rvals = []
         for role in adj.roles:
             if not s.eat_word(role.prep):
                 s.fail(f'After "{tok.text}" comes "{role.prep}" and {article(role.name)}.', hint=usage + ".",
@@ -9121,10 +9437,13 @@ class Compiler:
                 s.fail_span(f'"{cap(adj.name)}" wants {article(role.name)} here, but {value.text} is '
                             f"{self.describe(value.type)}.", value.span, hint=usage + ".", teach="fit")
             fns.append(value.fn)
+            rvals.append(value)
         if self.filtering:
             self.filter_roles.append((tok, adj))
         test, lf = adj.fn, left.fn
-        return Expr("truth", lambda env: test(env.world, alive(lf(env)), [fn(env) for fn in fns]))
+        out = Expr("truth", lambda env: test(env.world, alive(lf(env)), [fn(env) for fn in fns]))
+        self.propagate_privacy(out, left, *rvals)
+        return out
 
     @staticmethod
     def role_in_front(s, tok, adj, K):
@@ -9484,10 +9803,12 @@ class Compiler:
             for side in (left, right):
                 cond.role_deps = cond.role_deps | side.role_deps
                 cond.global_deps = cond.global_deps | side.global_deps
+                cond.call_deps = cond.call_deps | side.call_deps
                 cond.source_deps = cond.source_deps | side.source_deps
                 if side.protected and side.protected_from != self._protected_reason_for_type(side.type):
                     cond.protected = True
                     cond.protected_from = cond.protected_from or side.protected_from or side.text
+            policy_syntax.propagate_integrity(cond, left, right)
         else:
             self.propagate_privacy(cond, left, right)
         if left.sym is not None and right.sym is not None:
@@ -9514,6 +9835,8 @@ class Compiler:
         saved_span = self.span
         saved_pc_exit = self.pc_exit_protected
         saved_pc_exit_deps = self.pc_exit_deps
+        saved_pc_exit_int = self.pc_exit_integrity
+        saved_pc_exit_ideps = self.pc_exit_integrity_deps
         self.span = None if scope is self.globals else block_span(lines)
         self.scope = scope if scope is not None else Scope(saved)
         for line in lines:
@@ -9567,10 +9890,14 @@ class Compiler:
         finally:
             self._last_block_pc_exit = self.pc_exit_protected
             self._last_block_pc_exit_deps = self.pc_exit_deps
+            self._last_block_pc_exit_integrity = self.pc_exit_integrity
+            self._last_block_pc_exit_integrity_deps = self.pc_exit_integrity_deps
             self.scope = saved
             self.span = saved_span
             self.pc_exit_protected = saved_pc_exit
             self.pc_exit_deps = saved_pc_exit_deps
+            self.pc_exit_integrity = saved_pc_exit_int
+            self.pc_exit_integrity_deps = saved_pc_exit_ideps
             self.level -= 1
 
     def linting(self, line):
@@ -9940,6 +10267,7 @@ class Compiler:
         self.check_verb_values(linting=linting)
         self.check_atomic_blocks(linting=linting)
         self.check_privacy_graph(linting=linting)
+        policy_syntax.check_integrity_graph(self, linting=linting)
         policy_syntax.finalize_lifecycles(self, linting=linting)
         self.check_needed_abilities(linting=linting)
         self.check_authority_scopes(linting=linting)
@@ -10123,8 +10451,12 @@ class Compiler:
         pushed_prot = 0
         pushed_src = 0
         pushed_dep = 0
+        pushed_op = 0
+        pushed_idep = 0
         prot_branch_left = None
         dep_branch_left = (frozenset(), frozenset(), frozenset())
+        op_branch_left = None
+        idep_branch_left = (frozenset(), frozenset(), frozenset(), frozenset())
         try:
             while True:
                 line = lines[i]
@@ -10142,12 +10474,18 @@ class Compiler:
                 if cond.protected:
                     policy_syntax.push_pc_protected(self, cond.protected_from or cond.text, line.number)
                     pushed_prot += 1
+                if cond.integrity == "opinion":
+                    policy_syntax.push_pc_integrity(self, "opinion", cond.integrity_from or cond.text, line.number)
+                    pushed_op += 1
                 if cond.source_deps:
                     self.pc_source_deps_stack.append(cond.source_deps)
                     pushed_src += 1
                 if cond.global_deps or cond.role_deps or cond.call_deps:
                     self.pc_dep_stack.append((cond.global_deps, cond.role_deps, cond.call_deps))
                     pushed_dep += 1
+                if cond.global_deps or cond.role_deps or cond.call_deps or cond.field_deps:
+                    self.pc_integrity_deps_stack.append((cond.global_deps, cond.role_deps, cond.call_deps, cond.field_deps))
+                    pushed_idep += 1
                 steps = body(line, cond.nt)
                 branches.append((cond.fn, steps))
                 sym_branches.append((cond.sym, steps))
@@ -10157,6 +10495,10 @@ class Compiler:
                     prot_branch_left = self.pc_protected_stack[-1]
                 elif getattr(self, "_last_block_pc_exit", None) is not None and prot_branch_left is None:
                     prot_branch_left = self._last_block_pc_exit
+                if self.leaves(steps) and (pushed_op > 0 or self.pc_integrity_stack) and op_branch_left is None:
+                    op_branch_left = self.pc_integrity_stack[-1]
+                elif getattr(self, "_last_block_pc_exit_integrity", None) is not None and op_branch_left is None:
+                    op_branch_left = self._last_block_pc_exit_integrity
                 if self.leaves(steps) and (pushed_dep > 0 or self.pc_dep_stack):
                     pg, pr, pc = policy_syntax.current_pc_deps(self)
                     dep_branch_left = (dep_branch_left[0] | pg, dep_branch_left[1] | pr, dep_branch_left[2] | pc)
@@ -10164,6 +10506,13 @@ class Compiler:
                     lg, lr, lc = getattr(self, "_last_block_pc_exit_deps", (frozenset(), frozenset(), frozenset()))
                     if lg or lr or lc:
                         dep_branch_left = (dep_branch_left[0] | lg, dep_branch_left[1] | lr, dep_branch_left[2] | lc)
+                if self.leaves(steps) and (pushed_idep > 0 or self.pc_integrity_deps_stack):
+                    pg, pr, pc, pf = policy_syntax.current_pc_integrity_deps(self)
+                    idep_branch_left = (idep_branch_left[0] | pg, idep_branch_left[1] | pr, idep_branch_left[2] | pc, idep_branch_left[3] | pf)
+                else:
+                    lg, lr, lc, lf = getattr(self, "_last_block_pc_exit_integrity_deps", (frozenset(), frozenset(), frozenset(), frozenset()))
+                    if lg or lr or lc or lf:
+                        idep_branch_left = (idep_branch_left[0] | lg, idep_branch_left[1] | lr, idep_branch_left[2] | lc, idep_branch_left[3] | lf)
                 ruled_out = ruled_out | cond.nf
                 i += 1
                 if i >= len(lines) or not lines[i].tokens[0].is_word("otherwise"):
@@ -10186,6 +10535,10 @@ class Compiler:
                     prot_branch_left = self.pc_protected_stack[-1]
                 elif getattr(self, "_last_block_pc_exit", None) is not None and prot_branch_left is None:
                     prot_branch_left = self._last_block_pc_exit
+                if self.leaves(otherwise) and (pushed_op > 0 or self.pc_integrity_stack) and op_branch_left is None:
+                    op_branch_left = self.pc_integrity_stack[-1]
+                elif getattr(self, "_last_block_pc_exit_integrity", None) is not None and op_branch_left is None:
+                    op_branch_left = self._last_block_pc_exit_integrity
                 if self.leaves(otherwise) and (pushed_dep > 0 or self.pc_dep_stack):
                     pg, pr, pc = policy_syntax.current_pc_deps(self)
                     dep_branch_left = (dep_branch_left[0] | pg, dep_branch_left[1] | pr, dep_branch_left[2] | pc)
@@ -10193,6 +10546,13 @@ class Compiler:
                     lg, lr, lc = getattr(self, "_last_block_pc_exit_deps", (frozenset(), frozenset(), frozenset()))
                     if lg or lr or lc:
                         dep_branch_left = (dep_branch_left[0] | lg, dep_branch_left[1] | lr, dep_branch_left[2] | lc)
+                if self.leaves(otherwise) and (pushed_idep > 0 or self.pc_integrity_deps_stack):
+                    pg, pr, pc, pf = policy_syntax.current_pc_integrity_deps(self)
+                    idep_branch_left = (idep_branch_left[0] | pg, idep_branch_left[1] | pr, idep_branch_left[2] | pc, idep_branch_left[3] | pf)
+                else:
+                    lg, lr, lc, lf = getattr(self, "_last_block_pc_exit_integrity_deps", (frozenset(), frozenset(), frozenset(), frozenset()))
+                    if lg or lr or lc or lf:
+                        idep_branch_left = (idep_branch_left[0] | lg, idep_branch_left[1] | lr, idep_branch_left[2] | lc, idep_branch_left[3] | lf)
                 i += 1
                 if i < len(lines) and lines[i].tokens[0].is_word("otherwise"):
                     self.line = lines[i]
@@ -10203,17 +10563,30 @@ class Compiler:
         finally:
             for _ in range(pushed_prot):
                 policy_syntax.pop_pc_protected(self)
+            for _ in range(pushed_op):
+                policy_syntax.pop_pc_integrity(self)
             for _ in range(pushed_src):
                 self.pc_source_deps_stack.pop()
             for _ in range(pushed_dep):
                 self.pc_dep_stack.pop()
+            for _ in range(pushed_idep):
+                self.pc_integrity_deps_stack.pop()
         if prot_branch_left is not None and not (all_leave and otherwise is not None):
             self.pc_exit_protected = prot_branch_left
+        if op_branch_left is not None and not (all_leave and otherwise is not None):
+            self.pc_exit_integrity = op_branch_left
         if any(dep_branch_left) and not (all_leave and otherwise is not None):
             self.pc_exit_deps = (
                 self.pc_exit_deps[0] | dep_branch_left[0],
                 self.pc_exit_deps[1] | dep_branch_left[1],
                 self.pc_exit_deps[2] | dep_branch_left[2],
+            )
+        if any(idep_branch_left) and not (all_leave and otherwise is not None):
+            self.pc_exit_integrity_deps = (
+                self.pc_exit_integrity_deps[0] | idep_branch_left[0],
+                self.pc_exit_integrity_deps[1] | idep_branch_left[1],
+                self.pc_exit_integrity_deps[2] | idep_branch_left[2],
+                self.pc_exit_integrity_deps[3] | idep_branch_left[3],
             )
         if otherwise is None and all_leave:
             # A guard: every branch leaves, so getting past the chain means no
@@ -10271,35 +10644,53 @@ class Compiler:
             for attempt in range(8):
                 start = self.present
                 prev_exit_deps = loop.get("pc_exit_deps")
-                outer_taint = {id(b): (b.protected, b.role_deps, b.global_deps, b.call_deps) for b in self.scope.visible().values()}
+                prev_exit_ideps = loop.get("pc_exit_integrity_deps")
+                prev_exit_int = loop.get("pc_exit_integrity")
+                outer_taint = {
+                    id(b): (b.protected, b.role_deps, b.global_deps, b.call_deps, b.integrity, b.field_deps)
+                    for b in self.scope.visible().values()
+                }
                 found = len(self.lint.problems) if self.lint is not None else 0
                 final = final or attempt == 7
                 self.lenient, self.lenient_used = (outer if final else True), False
-                # What is known at each "Skip" and "Stop repeating" aimed at this
-                # loop: a round can also end there, part way through the block.
                 loop["skips"], loop["stops"] = [], []
                 pushed_loop_prot = False
                 pushed_loop_src = False
                 pushed_loop_dep = False
+                pushed_loop_op = False
+                pushed_loop_idep = False
                 if head is not None:
                     cond = head()
                     self.present = self.present | cond.nt
                     if cond.protected:
                         policy_syntax.push_pc_protected(self, cond.protected_from or cond.text, lines[0].number if lines else self.line.number)
                         pushed_loop_prot = True
+                    if cond.integrity == "opinion":
+                        policy_syntax.push_pc_integrity(self, "opinion", cond.integrity_from or cond.text, lines[0].number if lines else self.line.number)
+                        pushed_loop_op = True
                     if cond.source_deps:
                         self.pc_source_deps_stack.append(cond.source_deps)
                         pushed_loop_src = True
                     if cond.global_deps or cond.role_deps or cond.call_deps:
                         self.pc_dep_stack.append((cond.global_deps, cond.role_deps, cond.call_deps))
                         pushed_loop_dep = True
+                    if cond.global_deps or cond.role_deps or cond.call_deps or cond.field_deps:
+                        self.pc_integrity_deps_stack.append((cond.global_deps, cond.role_deps, cond.call_deps, cond.field_deps))
+                        pushed_loop_idep = True
                 if loop.get("pc_exit") is not None and not pushed_loop_prot:
                     policy_syntax.push_pc_protected(self, loop["pc_exit"][0], loop["pc_exit"][1])
                     pushed_loop_prot = True
+                if loop.get("pc_exit_integrity") is not None and not pushed_loop_op:
+                    policy_syntax.push_pc_integrity(self, loop["pc_exit_integrity"][0], loop["pc_exit_integrity"][1], loop["pc_exit_integrity"][2])
+                    pushed_loop_op = True
                 pushed_loop_exit_dep = False
                 if loop.get("pc_exit_deps") is not None and any(loop["pc_exit_deps"]):
                     self.pc_dep_stack.append(loop["pc_exit_deps"])
                     pushed_loop_exit_dep = True
+                pushed_loop_exit_idep = False
+                if loop.get("pc_exit_integrity_deps") is not None and any(loop["pc_exit_integrity_deps"]):
+                    self.pc_integrity_deps_stack.append(loop["pc_exit_integrity_deps"])
+                    pushed_loop_exit_idep = True
                 scope = Scope(self.scope)
                 if binding is not None:
                     scope.names[binding.name] = binding
@@ -10367,12 +10758,18 @@ class Compiler:
                 finally:
                     if pushed_loop_prot:
                         policy_syntax.pop_pc_protected(self)
+                    if pushed_loop_op:
+                        policy_syntax.pop_pc_integrity(self)
                     if pushed_loop_src:
                         self.pc_source_deps_stack.pop()
                     if pushed_loop_dep:
                         self.pc_dep_stack.pop()
+                    if pushed_loop_idep:
+                        self.pc_integrity_deps_stack.pop()
                     if pushed_loop_exit_dep:
                         self.pc_dep_stack.pop()
+                    if pushed_loop_exit_idep:
+                        self.pc_integrity_deps_stack.pop()
                 self.last_loop_inv = (inv_sym, inv_line, tuple(inv_clauses))
                 self.last_loop_decreases = tuple(dec_exprs)
                 used = self.lenient_used
@@ -10380,10 +10777,15 @@ class Compiler:
                 end = self.present
                 for known in loop["skips"]:
                     end = end & known
-                taint_grew = (loop.get("pc_exit_deps") != prev_exit_deps) or any(
-                    (b.protected, b.role_deps, b.global_deps, b.call_deps) != outer_taint.get(id(b))
-                    for b in self.scope.visible().values()
-                    if id(b) in outer_taint
+                taint_grew = (
+                    (loop.get("pc_exit_deps") != prev_exit_deps)
+                    or (loop.get("pc_exit_integrity_deps") != prev_exit_ideps)
+                    or (loop.get("pc_exit_integrity") != prev_exit_int)
+                    or any(
+                        (b.protected, b.role_deps, b.global_deps, b.call_deps, b.integrity, b.field_deps) != outer_taint.get(id(b))
+                        for b in self.scope.visible().values()
+                        if id(b) in outer_taint
+                    )
                 )
                 if start <= end and not taint_grew:
                     if final or not used:
@@ -10493,15 +10895,23 @@ class Compiler:
         before = self.present
         self.trying += 1
         self.try_saw_protected_stack.append(None)
+        self.try_saw_opinion_stack.append(None)
+        self.try_called_procs_stack.append([])
         try:
             tried = self.block(line.children)
         finally:
             self.trying -= 1
             try_prot = self.try_saw_protected_stack.pop()
+            try_op = self.try_saw_opinion_stack.pop()
+            try_called = self.try_called_procs_stack.pop()
         known = self.present
         clauses, caught, caught_names, k = [], {}, [], i + 1
+        est_mark = len(self.establish_checks)
+        fset_mark = len(self.field_set_opinion_checks)
         if try_prot is not None:
             policy_syntax.push_pc_protected(self, try_prot[0], try_prot[1])
+        if try_op is not None:
+            policy_syntax.push_pc_integrity(self, "opinion", try_op[0], try_op[1])
         try:
             while k < len(lines) and self.is_if_fails(lines[k]):
                 fails_line = lines[k]
@@ -10532,6 +10942,13 @@ class Compiler:
         finally:
             if try_prot is not None:
                 policy_syntax.pop_pc_protected(self)
+            if try_op is not None:
+                policy_syntax.pop_pc_integrity(self)
+        if try_called:
+            new_ests = [(e[1], e[8]) for e in self.establish_checks[est_mark:]]
+            new_fsets = [(e[0], e[1], e[9]) for e in self.field_set_opinion_checks[fset_mark:]]
+            if new_ests or new_fsets:
+                self.try_opinion_calls.append((tuple(try_called), tuple(new_ests), tuple(new_fsets)))
         self.present = before & known
         either = None
         if k < len(lines) and self.is_either_way(lines[k]):
@@ -11004,6 +11421,8 @@ class Compiler:
                 return self.contract_verb_call(s, prov_expr, self.contracts[prov_expr.type])
             s.i = saved_i
 
+        if word == "establish":
+            return policy_syntax.stmt_establish(self, s)
         if word == "perform":
             if "perform" not in self.procs:
                 self.needs_block(s, False)
@@ -13684,7 +14103,7 @@ class Compiler:
             return None
         return j, ctm[0]
 
-    def _compile_provider_verb(self, s):
+    def _compile_provider_verb(self, s, contract=None):
         s.next()
         vtoks = self.verb_words(s)
         vtok = vtoks[0]
@@ -13710,10 +14129,25 @@ class Compiler:
         scope = self.role_scope(s, params, vtok)
         proc = Proc(verb, params, s.line, unit=self.unit, return_type=return_type)
         proc.effects = Effects(scope)
-        with self.fresh(verb=proc), self.recording(proc.effects):
-            rest = self.parse_contracts(s.line.children, scope, proc, is_workout=False)
-            proc.body = self.block(rest, scope)
-            proc.sym_body = tuple(getattr(st, "sym", None) for st in proc.body)
+        certifies = False
+        if contract is not None and verb in contract.verbs:
+            cm = contract.verbs[verb]
+            if cm.provides_verified_evidence or (cm.return_type is not None and is_verified_type(cm.return_type)):
+                certifies = True
+        if return_type is not None and is_verified_type(return_type):
+            certifies = True
+        saved_ivp = self.in_verified_provider
+        if certifies:
+            self.in_verified_provider = True
+        try:
+            with self.fresh(verb=proc), self.recording(proc.effects):
+                rest = self.parse_contracts(s.line.children, scope, proc, is_workout=False)
+                if proc.provides_verified_evidence:
+                    self.in_verified_provider = True
+                proc.body = self.block(rest, scope)
+                proc.sym_body = tuple(getattr(st, "sym", None) for st in proc.body)
+        finally:
+            self.in_verified_provider = saved_ivp
         if proc.return_type is not None and not self.answers(proc.body):
             s.fail(f'"{verb}" says ", giving ({self.type_text(proc.return_type)})", so every path must end with "The answer is ...".',
                    vtok, teach="answer_paths")
@@ -13799,6 +14233,8 @@ class Compiler:
             if m.no_external_line is not None or m.forbid_effects or m.may_effects is not None:
                 self.contract_effect_checks.append((prov_display, C.word, m, impl, tok, s.line))
             self.contract_privacy_checks.append((prov_display, C.word, m, impl, tok, s.line))
+            if m.provides_verified_evidence or (m.return_type is not None and is_verified_type(m.return_type)):
+                self.contract_integrity_checks.append((prov_display, C.word, m, impl, tok, s.line))
             if m.pre_clauses or m.post_clauses or m.fail_clauses or m.never_fails_line is not None or impl.pre_line is not None:
                 self.contract_verifications.append((prov_display, C.word, m, impl, role_map, impl.line))
                 self.has_promises = True
@@ -13827,6 +14263,8 @@ class Compiler:
                 )
             role_map = {cp.name: ip.name for cp, ip in zip(m.params, impl.params)}
             self.contract_privacy_checks.append((prov_display, C.word, m, impl, tok, s.line))
+            if m.return_type is not None and is_verified_type(m.return_type):
+                self.contract_integrity_checks.append((prov_display, C.word, m, impl, tok, s.line))
             if m.pre_clauses or m.post_clauses or m.fail_clauses or m.never_fails_line is not None or impl.pre_line is not None:
                 self.contract_verifications.append((prov_display, C.word, m, impl, role_map, impl.line))
                 self.has_promises = True
@@ -13869,7 +14307,7 @@ class Compiler:
                         cs.fail(f'"{w.name}" is defined twice inside {prov_display}.', cs.toks[0], teach="taken")
                     impl_workouts[w.name] = w
                 else:
-                    p = self._compile_provider_verb(cs)
+                    p = self._compile_provider_verb(cs, contract=C)
                     impl_verbs.setdefault(p.verb, []).append(p)
             self.line = parent_line
         else:
@@ -14027,6 +14465,11 @@ class Compiler:
             return "let", slot, lname, out_type, None, None
         if s.eat_word("set"):
             rtgt = self.target(s)
+            if is_verified_type(rtgt.declared):
+                s.fail_span(
+                    'A "verified evidence" property can only be set with "Establish ... using ...", not plain "Set".',
+                    rtgt.span, teach="evidence",
+                )
             if rtgt.target[0] == "var":
                 b = self.scope.find(rtgt.target[1])
                 if b is not None:
@@ -14114,6 +14557,79 @@ class Compiler:
         ret_mode, ret_slot, ret_name, ret_t, ret_put, sym_target = self._parse_result_clause(
             s, member.return_type, f'"{vname}"'
         )
+        set_fkey = None
+        if ret_mode == "set" and sym_target is not None and sym_target[0] == "field":
+            set_fkey = (sym_target[3], sym_target[2])
+            if self.verb is not None:
+                self.verb.written_fields_set.add(set_fkey)
+            if self.current_reaction_effects is not None:
+                self.current_reaction_effects.written_fields_set.add(set_fkey)
+        rb = self.scope.names.get(ret_slot) if (ret_mode == "let" and ret_slot is not None) else None
+        if rb is None and ret_mode == "set" and sym_target is not None and sym_target[0] == "var":
+            rb = self.scope.find(sym_target[1])
+        arg_op_src = None
+        arg_gdeps = frozenset()
+        arg_fdeps = frozenset()
+        arg_rdeps = frozenset()
+        arg_cdeps = frozenset()
+        for a in ordered_args:
+            if a.integrity == "opinion" and arg_op_src is None:
+                arg_op_src = a.integrity_from or a.text
+            arg_gdeps = arg_gdeps | a.global_deps
+            arg_fdeps = arg_fdeps | a.field_deps
+            arg_rdeps = arg_rdeps | a.role_deps
+            arg_cdeps = arg_cdeps | a.call_deps
+        is_ver_member = member.provides_verified_evidence or (member.return_type is not None and is_verified_type(member.return_type))
+        if rb is not None:
+            if is_ver_member:
+                if arg_op_src is not None:
+                    rb.integrity = "opinion"
+                    rb.integrity_from = arg_op_src
+                else:
+                    rb.integrity = "verified"
+                    rb.integrity_from = None
+            else:
+                rb.integrity = "opinion" if arg_op_src is not None else "unverified"
+                rb.integrity_from = arg_op_src or f'"{vname}"'
+            rb.global_deps = rb.global_deps | arg_gdeps
+            rb.field_deps = rb.field_deps | arg_fdeps
+            rb.role_deps = rb.role_deps | arg_rdeps
+            rb.call_deps = rb.call_deps | arg_cdeps
+            policy_syntax.mark_binding_integrity_from_pc(self, rb)
+            if self.scope is self.globals and rb.integrity == "opinion":
+                policy_syntax.record_opinion_write(self, "global", rb.slot, rb.integrity_from or f'"{vname}"', s.line.number)
+        if set_fkey is not None:
+            pc_lvl, pc_isrc, pc_iln = policy_syntax.current_pc_integrity(self)
+            pc_g, pc_r, pc_c, pc_f = policy_syntax.current_pc_integrity_deps(self)
+            all_g = arg_gdeps | pc_g
+            all_f = arg_fdeps | pc_f
+            all_r = arg_rdeps | pc_r
+            all_c = arg_cdeps | pc_c
+            dir_op = (arg_op_src is not None) or (pc_lvl == "opinion")
+            dir_src = arg_op_src if arg_op_src is not None else f"{pc_isrc or 'a model'} (line {pc_iln})"
+            if dir_op:
+                policy_syntax.record_opinion_write(self, "field", set_fkey, dir_src, s.line.number)
+            elif all_g or all_f or all_c:
+                self.field_write_deps.append((set_fkey, all_g, all_f, all_c, s.line.number))
+            self.field_set_opinion_checks.append((
+                set_fkey, f"{set_fkey[0]}'s {set_fkey[1]}", vname,
+                dir_op, dir_src, all_g, all_f, all_r, all_c, s.line, (s.toks[0].col, s.toks[-1].col),
+                self.workout or self.verb,
+            ))
+        self.contract_call_sites.append((self.workout or self.verb, C.name, vname, rb, set_fkey, s.line))
+        pc_ilvl, pc_isrc, pc_iln = policy_syntax.current_pc_integrity(self)
+        c_arg_list = [
+            (a.integrity, a.integrity_from or a.text, a.role_deps, a.span, a.global_deps, a.field_deps, a.call_deps)
+            for a in ordered_args
+        ]
+        for (_, pk), pval in self.providers.items():
+            if pk == C.name and vname in pval.verbs:
+                impl = pval.verbs[vname]
+                if pc_ilvl == "opinion":
+                    self.pc_opinion_calls.append((impl, pc_isrc, pc_iln, s.line, s.toks[0]))
+                if self.try_called_procs_stack:
+                    self.try_called_procs_stack[-1].append(impl)
+                self.perform_call_sites.append((self.workout or self.verb, (impl,), c_arg_list, rb, set_fkey, s.line))
         self.end(s)
         self.forget_after_verb()
         pf = prov_expr.fn
@@ -14218,6 +14734,17 @@ class Compiler:
 
         out = Expr(member.return_type, fn)
         self.propagate_privacy(out, prov_expr, *ordered)
+        if not is_verified_type(member.return_type) and out.integrity == "verified":
+            out.integrity = "unverified"
+            out.integrity_from = f'the {wname}'
+        pw_ids = [
+            id(pval.workouts[wname])
+            for (_, pk), pval in self.providers.items()
+            if pk == C.name and wname in pval.workouts
+        ]
+        if pw_ids:
+            out.call_deps = out.call_deps | frozenset(pw_ids)
+        self.contract_workout_call_sites.append((self.workout or self.verb, C.name, wname, out, s.line))
         stub = self._contract_workout_stub(C, member)
         out.sym = SWorkout(stub, tuple(a.sym for a in ordered), s.line)
         return self.stamp(s, out, start)
@@ -14248,12 +14775,24 @@ class Compiler:
             if source_expr.protected or self.type_contains_protected(elem_t):
                 b.protected = True
                 b.protected_from = source_expr.protected_from or self._protected_reason_for_type(elem_t)
+            b.integrity = source_expr.integrity
+            b.integrity_from = source_expr.integrity_from
+            b.field_deps = source_expr.field_deps
+            b.global_deps = source_expr.global_deps
+            b.role_deps = source_expr.role_deps
+            b.call_deps = source_expr.call_deps
             child.names[vtok.low] = b
         else:
             b = Binding("\0it", elem_t, focus=True, slot=slot)
             if source_expr.protected or self.type_contains_protected(elem_t):
                 b.protected = True
                 b.protected_from = source_expr.protected_from or self._protected_reason_for_type(elem_t)
+            b.integrity = source_expr.integrity
+            b.integrity_from = source_expr.integrity_from
+            b.field_deps = source_expr.field_deps
+            b.global_deps = source_expr.global_deps
+            b.role_deps = source_expr.role_deps
+            b.call_deps = source_expr.call_deps
             child.names["\0it"] = b
             if elem_t in self.kinds:
                 kword = self.kinds[elem_t].word
@@ -14261,6 +14800,12 @@ class Compiler:
                     kb = Binding(kword, elem_t, focus=False, slot=slot)
                     kb.protected = b.protected
                     kb.protected_from = b.protected_from
+                    kb.integrity = b.integrity
+                    kb.integrity_from = b.integrity_from
+                    kb.field_deps = b.field_deps
+                    kb.global_deps = b.global_deps
+                    kb.role_deps = b.role_deps
+                    kb.call_deps = b.call_deps
                     child.names[kword] = kb
         if not used_each and outer_focus:
             for t in s.toks[s.i:]:
@@ -14611,6 +15156,76 @@ class Compiler:
         ret_mode, ret_slot, ret_name, ret_t, ret_put, sym_target = self._parse_result_clause(
             s, ret_type, vexpr.text
         )
+        rb = self.scope.names.get(ret_slot) if (ret_mode == "let" and ret_slot is not None) else None
+        if rb is None and ret_mode == "set" and sym_target is not None and sym_target[0] == "var":
+            rb = self.scope.find(sym_target[1])
+        set_fkey = None
+        if ret_mode == "set" and sym_target is not None and sym_target[0] == "field":
+            set_fkey = (sym_target[3], sym_target[2])
+            if self.verb is not None:
+                self.verb.written_fields_set.add(set_fkey)
+            if self.current_reaction_effects is not None:
+                self.current_reaction_effects.written_fields_set.add(set_fkey)
+        all_p_args = (vexpr, *args)
+        p_int = "verified" if (ret_t is not None and is_verified_type(ret_t)) else "unverified"
+        p_ifrom = None if p_int == "verified" else vexpr.text
+        if not is_pure and ("model" not in forbid or "judge" not in forbid):
+            p_int = "opinion"
+            p_ifrom = vexpr.text
+        p_gdeps = frozenset()
+        p_fdeps = frozenset()
+        p_rdeps = frozenset()
+        p_cdeps = frozenset()
+        for a in all_p_args:
+            p_int, p_ifrom = policy_syntax.min_integrity(p_int, p_ifrom, a.integrity, a.integrity_from or a.text)
+            p_gdeps = p_gdeps | a.global_deps
+            p_fdeps = p_fdeps | a.field_deps
+            p_rdeps = p_rdeps | a.role_deps
+            p_cdeps = p_cdeps | a.call_deps
+        if rb is not None:
+            rb.integrity = p_int
+            rb.integrity_from = p_ifrom
+            rb.global_deps = rb.global_deps | p_gdeps
+            rb.field_deps = rb.field_deps | p_fdeps
+            rb.role_deps = rb.role_deps | p_rdeps
+            rb.call_deps = rb.call_deps | p_cdeps
+            policy_syntax.mark_binding_integrity_from_pc(self, rb)
+            if self.scope is self.globals and rb.integrity == "opinion":
+                policy_syntax.record_opinion_write(self, "global", rb.slot, rb.integrity_from or vexpr.text, s.line.number)
+        if set_fkey is not None:
+            pc_lvl, pc_isrc, pc_iln = policy_syntax.current_pc_integrity(self)
+            pc_g, pc_r, pc_c, pc_f = policy_syntax.current_pc_integrity_deps(self)
+            all_g = p_gdeps | pc_g
+            all_f = p_fdeps | pc_f
+            all_r = p_rdeps | pc_r
+            all_c = p_cdeps | pc_c
+            dir_op = (p_int == "opinion") or (pc_lvl == "opinion")
+            dir_src = p_ifrom if p_int == "opinion" else f"{pc_isrc or 'a model'} (line {pc_iln})"
+            if dir_op:
+                policy_syntax.record_opinion_write(self, "field", set_fkey, dir_src, s.line.number)
+            elif all_g or all_f or all_c:
+                self.field_write_deps.append((set_fkey, all_g, all_f, all_c, s.line.number))
+            self.field_set_opinion_checks.append((
+                set_fkey, f"{set_fkey[0]}'s {set_fkey[1]}", vexpr.text,
+                dir_op, dir_src, all_g, all_f, all_r, all_c, s.line, vexpr.span,
+                self.workout or self.verb,
+            ))
+        targets = tuple(vexpr.verb_targets) if vexpr.verb_targets else ()
+        if not targets and vexpr.verb_binding is not None:
+            targets = tuple(getattr(vexpr.verb_binding, "verb_targets", ()))
+        if targets:
+            perf_args = [
+                (a.integrity, a.integrity_from or a.text, a.role_deps, a.span, a.global_deps, a.field_deps, a.call_deps)
+                for a in args
+            ]
+            self.perform_call_sites.append((self.workout or self.verb, targets, perf_args, rb, set_fkey, s.line))
+            pc_ilvl, pc_isrc, pc_iln = policy_syntax.current_pc_integrity(self)
+            if pc_ilvl == "opinion":
+                for tgt in targets:
+                    self.pc_opinion_calls.append((tgt, pc_isrc, pc_iln, s.line, ptok))
+            if self.try_called_procs_stack:
+                for tgt in targets:
+                    self.try_called_procs_stack[-1].append(tgt)
         self.end(s)
         self.record_verb_use(vexpr, args, s.line)
         self.forget_after_verb()
@@ -14852,13 +15467,53 @@ class Compiler:
         )
         self.end(s)
         self._record_random_mutation(s.line)
-        if src.protected or self.type_contains_protected(it):
-            pfrom = src.protected_from or self._protected_reason_for_type(it)
-            if ret_mode == "let" and ret_name is not None:
-                b = self.scope.names.get(ret_name)
-                if b is not None:
+        if ret_mode == "let" and ret_slot is not None:
+            b = self.scope.names.get(ret_slot)
+            if b is not None:
+                if src.protected or self.type_contains_protected(it):
                     b.protected = True
-                    b.protected_from = pfrom
+                    b.protected_from = src.protected_from or self._protected_reason_for_type(it)
+                b.integrity = src.integrity
+                b.integrity_from = src.integrity_from
+                b.field_deps = b.field_deps | src.field_deps
+                b.global_deps = b.global_deps | src.global_deps
+                b.role_deps = b.role_deps | src.role_deps
+                b.call_deps = b.call_deps | src.call_deps
+                policy_syntax.mark_binding_integrity_from_pc(self, b)
+                if self.scope is self.globals and b.integrity == "opinion":
+                    policy_syntax.record_opinion_write(self, "global", b.slot, b.integrity_from or src.text, s.line.number)
+        elif ret_mode == "set" and sym_target is not None:
+            if sym_target[0] == "field":
+                fkey = (sym_target[3], sym_target[2])
+                policy_syntax.record_opinion_write(self, "field", fkey, src, s.line.number)
+                pc_g, pc_r, pc_c, pc_f = policy_syntax.current_pc_integrity_deps(self)
+                all_g = src.global_deps | pc_g
+                all_f = src.field_deps | pc_f
+                all_r = src.role_deps | pc_r
+                all_c = src.call_deps | pc_c
+                if all_g or all_f or all_c:
+                    self.field_write_deps.append((fkey, all_g, all_f, all_c, s.line.number))
+                pick_owner = self.workout or self.verb
+                if pick_owner is not None and all_r:
+                    self.field_write_role_deps.append((pick_owner, fkey, all_r, s.line.number))
+                pc_lvl, pc_isrc, pc_iln = policy_syntax.current_pc_integrity(self)
+                dir_op = (src.integrity == "opinion") or (pc_lvl == "opinion")
+                dir_src = src.integrity_from or src.text if src.integrity == "opinion" else f"{pc_isrc or 'a model'} (line {pc_iln})"
+                self.field_set_opinion_checks.append((
+                    fkey, f"{fkey[0]}'s {fkey[1]}", src.text,
+                    dir_op, dir_src, all_g, all_f, all_r, all_c, s.line, src.span,
+                    self.workout or self.verb,
+                ))
+            elif sym_target[0] == "var":
+                b = self.scope.find(sym_target[1])
+                if b is not None:
+                    policy_syntax.propagate_integrity(b, src)
+                    b.global_deps = b.global_deps | src.global_deps
+                    b.role_deps = b.role_deps | src.role_deps
+                    b.call_deps = b.call_deps | src.call_deps
+                    policy_syntax.mark_binding_integrity_from_pc(self, b)
+                    if sym_target[1] in self.globals.names and b.integrity == "opinion":
+                        policy_syntax.record_opinion_write(self, "global", b.slot, b.integrity_from or src.text, s.line.number)
         sf = src.fn
 
         def step(env, sf=sf, ret_mode=ret_mode, ret_slot=ret_slot, ret_put=ret_put):
@@ -15327,7 +15982,10 @@ class Compiler:
                                            protected_from=cond.protected_from,
                                            global_deps=cond.global_deps,
                                            call_deps=cond.call_deps,
-                                           effects=adj_eff)
+                                           effects=adj_eff,
+                                           integrity=cond.integrity,
+                                           integrity_from=cond.integrity_from,
+                                           field_deps=cond.field_deps)
         self.propagate_adjective(K, atok.low, adj)
         self.declare("adjective", atok.low, s.line, (atok.col, len(atok.text)), lambda: adj.used, of=K.word)
         self.adjective_names.add(atok.low)
@@ -15710,7 +16368,9 @@ class Compiler:
                                     sym=value.sym, owner_kind=K.name,
                                     protected=value.protected, protected_from=value.protected_from,
                                     global_deps=value.global_deps, call_deps=value.call_deps,
-                                    effects=prop_eff)
+                                    effects=prop_eff,
+                                    integrity=value.integrity, integrity_from=value.integrity_from,
+                                    field_deps=value.field_deps)
         self.propagate_property(K, name, prop)
         self.defines("worked-out property", name, s.line, toks[0].col, toks[-1].end - toks[0].col, of=K.word,
                      type_=value.type)
@@ -15772,6 +16432,12 @@ class Compiler:
             binding = scope.names[p.name] = Binding(p.name, p.type, focus=p.type in self.kinds)
             binding.role_deps = frozenset({p.name})
             binding.source_deps = frozenset({p.name})
+            if is_verified_type(p.type):
+                binding.integrity = "verified"
+                binding.integrity_from = None
+            else:
+                binding.integrity = "unverified"
+                binding.integrity_from = f'"{p.name}"'
             if self.type_contains_protected(p.type):
                 binding.protected = True
                 binding.protected_from = self._protected_reason_for_type(p.type)
@@ -15930,8 +16596,15 @@ class Compiler:
             return
         with self.fresh(verb=proc), self.recording(proc.effects):
             rest = self.parse_contracts(s.line.children, scope, proc, is_workout=False)
-            proc.body = self.block(rest, scope)
-            proc.sym_body = tuple(getattr(st, "sym", None) for st in proc.body)
+            saved_ivp = self.in_verified_provider
+            if proc.provides_verified_evidence:
+                self.in_verified_provider = True
+                self.chapter_verified_verbs.append(proc)
+            try:
+                proc.body = self.block(rest, scope)
+                proc.sym_body = tuple(getattr(st, "sym", None) for st in proc.body)
+            finally:
+                self.in_verified_provider = saved_ivp
         if proc.return_type is not None and not self.answers(proc.body):
             raise EnglishError(
                 "Not every path through this verb reaches an answer.",
@@ -16245,6 +16918,11 @@ class Compiler:
         s.expect_word("as", hint=usage, teach="keep_form")
         scope = self.comp_stack[-1][1] if part_slot is not None else (self.subject_scope(K.name) if each else self.globals)
         want = K.fields[fname]
+        if is_verified_type(want):
+            s.fail(
+                'A "verified evidence" property can only be set with "Establish ... using ...", not "Keep".',
+                ftok, teach="evidence",
+            )
         saved = self.scope
         self.scope = scope
         keep_eff = Effects(scope)
@@ -16260,6 +16938,33 @@ class Compiler:
                 s.fail_span(f"{cap(article(K.word))}'s {fname} is {self.describe(want)}, but {value.text} is "
                             f"{self.describe(value.type)}.", value.span, teach="fit")
             self.check_store_privacy(s, value, fname in K.private_fields, want, f"{article(K.word)}'s {fname}")
+            fkey = (K.name, fname)
+            owner_cur = self.workout or self.verb
+            if owner_cur is not None:
+                owner_cur.written_fields_set.add(fkey)
+            if self.current_reaction_effects is not None:
+                self.current_reaction_effects.written_fields_set.add(fkey)
+            policy_syntax.record_opinion_write(self, "field", fkey, value, s.line.number)
+            pc_g, pc_r, pc_c, pc_f = policy_syntax.current_pc_integrity_deps(self)
+            all_g = value.global_deps | pc_g
+            all_f = getattr(value, "field_deps", frozenset()) | pc_f
+            all_r = value.role_deps | pc_r
+            all_c = value.call_deps | pc_c
+            if all_g or all_f or all_c:
+                self.field_write_deps.append((fkey, all_g, all_f, all_c, s.line.number))
+            pc_lvl, pc_isrc, pc_iln = policy_syntax.current_pc_integrity(self)
+            dir_op = (getattr(value, "integrity", "verified") == "opinion") or (pc_lvl == "opinion")
+            dir_src = (
+                getattr(value, "integrity_from", None) or value.text
+                if getattr(value, "integrity", "verified") == "opinion"
+                else f"{pc_isrc or 'a model'} (line {pc_iln})"
+            )
+            if dir_op:
+                self.opinion_mutated_kinds.setdefault(K.name, (dir_src, s.line.number))
+            self.field_set_opinion_checks.append((
+                fkey, f"{article(K.word)}'s {fname}", value.text,
+                dir_op, dir_src, all_g, all_f, all_r, all_c, s.line, value.span, owner_cur,
+            ))
             value, _ = self.wrap_for_refinement(s, value, want, line)
             if K.rules:
                 self.record_oracle_dep(value)
@@ -16947,6 +17652,7 @@ class Compiler:
             if K.is_record:
                 s.fail(f'"{K.word}" is a record, and records never change, so "Whenever" can\'t watch them.', start, teach="reaction_form")
             self.reaction_effects.append((K.name, effects))
+            self.reaction_integrity_records.append((K.name, effects, (adj,)))
             if not (adj.stored or adj.local):
                 self.nonlocal_reactions.append(effects)
             if getattr(adj, "effects", None) is not None:
@@ -18089,6 +18795,33 @@ class Compiler:
                     f"but {value.text} is {self.describe(value.type)}.", value.span, teach="fit",
                 )
             self.check_store_privacy(s, value, fname in K.private_fields, want, f"{article(K.word)}'s {fname}")
+            fkey = (K.name, fname)
+            owner_cur = self.workout or self.verb
+            if owner_cur is not None:
+                owner_cur.written_fields_set.add(fkey)
+            if self.current_reaction_effects is not None:
+                self.current_reaction_effects.written_fields_set.add(fkey)
+            policy_syntax.record_opinion_write(self, "field", fkey, value, s.line.number)
+            pc_g, pc_r, pc_c, pc_f = policy_syntax.current_pc_integrity_deps(self)
+            all_g = value.global_deps | pc_g
+            all_f = getattr(value, "field_deps", frozenset()) | pc_f
+            all_r = value.role_deps | pc_r
+            all_c = value.call_deps | pc_c
+            if all_g or all_f or all_c:
+                self.field_write_deps.append((fkey, all_g, all_f, all_c, s.line.number))
+            pc_lvl, pc_isrc, pc_iln = policy_syntax.current_pc_integrity(self)
+            dir_op = (getattr(value, "integrity", "verified") == "opinion") or (pc_lvl == "opinion")
+            dir_src = (
+                getattr(value, "integrity_from", None) or value.text
+                if getattr(value, "integrity", "verified") == "opinion"
+                else f"{pc_isrc or 'a model'} (line {pc_iln})"
+            )
+            if dir_op:
+                self.opinion_mutated_kinds.setdefault(K.name, (dir_src, s.line.number))
+            self.field_set_opinion_checks.append((
+                fkey, f"{article(K.word)}'s {fname}", value.text,
+                dir_op, dir_src, all_g, all_f, all_r, all_c, s.line, value.span, owner_cur,
+            ))
             life_spec = self.lifecycles.get(base(want))
             if life_spec is not None and life_spec.initial is not None:
                 cs_l = self.choice_sets[life_spec.choice_set]
@@ -18267,10 +19000,16 @@ class Compiler:
         if is_verb_type(base(declared)) and value.verb_binding is not None:
             binding.verb_source_bindings.append(value.verb_binding)
         binding.source_deps = value.source_deps | policy_syntax.current_pc_source_deps(self)
+        binding.integrity = value.integrity
+        binding.integrity_from = value.integrity_from
+        binding.field_deps = value.field_deps
+        binding.user_confirmed = value.user_confirmed
         policy_syntax.mark_binding_from_pc(self, binding)
+        policy_syntax.mark_binding_integrity_from_pc(self, binding)
         if self.scope is self.globals:
             binding.unit = self.unit
             binding.slot = self.slot(name, self.unit)
+            policy_syntax.record_opinion_write(self, "global", binding.slot, value, s.line.number)
         slot = binding.slot
         self.scope.names[slot] = binding
         self.declare("variable", name, s.line, (toks[0].col, toks[-1].end - toks[0].col),
@@ -18638,9 +19377,14 @@ class Compiler:
                 value.span, teach="fit",
             )
 
-    def finish_assignment(self, s, target, new, value, expr_text=None):
-        self.assignment_fit(s, target, new, value)
+    def finish_assignment(self, s, target, new, value, expr_text=None, allow_verified_establish=False):
         want = target.declared
+        if not allow_verified_establish and is_verified_type(want):
+            s.fail_span(
+                'A "verified evidence" property can only be set with "Establish ... using ...", not plain "Set".',
+                target.span, teach="evidence",
+            )
+        self.assignment_fit(s, target, new, value)
         pre_checks = []
         if isinstance(new.bound, SRefinementCheck):
             pre_checks.append(new.bound)
@@ -18655,6 +19399,41 @@ class Compiler:
             pc_act, pc_src, pc_ln = policy_syntax.current_pc_protected(self)
             if pc_act and fname in K.private_fields:
                 self.pc_protected_priv_mutations.append((K.name, pc_src, pc_ln, s.line, target.span))
+            if not allow_verified_establish:
+                fkey = (K.name, fname)
+                owner_cur = self.workout or self.verb
+                if owner_cur is not None:
+                    owner_cur.written_fields_set.add(fkey)
+                if self.current_reaction_effects is not None:
+                    self.current_reaction_effects.written_fields_set.add(fkey)
+                policy_syntax.record_opinion_write(self, "field", fkey, new, s.line.number)
+                pc_g, pc_r, pc_c, pc_f = policy_syntax.current_pc_integrity_deps(self)
+                all_g = new.global_deps | pc_g
+                all_f = getattr(new, "field_deps", frozenset()) | pc_f
+                all_r = new.role_deps | pc_r
+                all_c = new.call_deps | pc_c
+                if all_g or all_f or all_c:
+                    self.field_write_deps.append((fkey, all_g, all_f, all_c, s.line.number))
+                pick_owner = self.workout or self.verb
+                if pick_owner is not None and all_r:
+                    self.field_write_role_deps.append((pick_owner, fkey, all_r, s.line.number))
+                pc_lvl, pc_isrc, pc_iln = policy_syntax.current_pc_integrity(self)
+                dir_op = (getattr(new, "integrity", "verified") == "opinion") or (pc_lvl == "opinion")
+                dir_src = (
+                    getattr(new, "integrity_from", None) or new.text
+                    if getattr(new, "integrity", "verified") == "opinion"
+                    else f"{pc_isrc or 'a model'} (line {pc_iln})"
+                )
+                if dir_op:
+                    self.opinion_mutated_kinds.setdefault(K.name, (dir_src, s.line.number))
+                self.field_set_opinion_checks.append((
+                    fkey, f"{article(K.word)}'s {fname}", value.text,
+                    dir_op, dir_src, all_g, all_f, all_r, all_c, s.line, value.span, owner_cur,
+                ))
+                if owner_cur is not None and all_r and fkey in self.no_opinion_establish_rules:
+                    for rname in all_r:
+                        owner_cur.opinion_roles.add(rname)
+                        owner_cur.opinion_role_info.setdefault(rname, (f"{article(K.word)}'s {fname}", s.line))
             if self.verb is not None:
                 otxt = owner_t.text.lower()
                 if otxt.startswith("the "):
@@ -18670,7 +19449,37 @@ class Compiler:
             inner = target.target[1]
             if inner.target[0] == "field":
                 _, _, fname, K = inner.target
+                fkey = (K.name, fname)
+                owner_cur = self.workout or self.verb
+                if owner_cur is not None:
+                    owner_cur.written_fields_set.add(fkey)
+                if self.current_reaction_effects is not None:
+                    self.current_reaction_effects.written_fields_set.add(fkey)
                 self.check_store_privacy(s, new, fname in K.private_fields, inner.declared, f"{article(K.word)}'s {fname}", span=value.span)
+                policy_syntax.record_opinion_write(self, "field", fkey, new, s.line.number)
+                pc_g, pc_r, pc_c, pc_f = policy_syntax.current_pc_integrity_deps(self)
+                all_g = new.global_deps | pc_g
+                all_f = getattr(new, "field_deps", frozenset()) | pc_f
+                all_r = new.role_deps | pc_r
+                all_c = new.call_deps | pc_c
+                if all_g or all_f or all_c:
+                    self.field_write_deps.append((fkey, all_g, all_f, all_c, s.line.number))
+                pick_owner = self.workout or self.verb
+                if pick_owner is not None and all_r:
+                    self.field_write_role_deps.append((pick_owner, fkey, all_r, s.line.number))
+                pc_lvl, pc_isrc, pc_iln = policy_syntax.current_pc_integrity(self)
+                dir_op = (getattr(new, "integrity", "verified") == "opinion") or (pc_lvl == "opinion")
+                dir_src = (
+                    getattr(new, "integrity_from", None) or new.text
+                    if getattr(new, "integrity", "verified") == "opinion"
+                    else f"{pc_isrc or 'a model'} (line {pc_iln})"
+                )
+                if dir_op:
+                    self.opinion_mutated_kinds.setdefault(K.name, (dir_src, s.line.number))
+                self.field_set_opinion_checks.append((
+                    fkey, f"{article(K.word)}'s {fname}", value.text,
+                    dir_op, dir_src, all_g, all_f, all_r, all_c, s.line, value.span, owner_cur,
+                ))
                 if K.rules:
                     self.record_oracle_dep(new)
                 self.record_atomic_mutation(kind=K.name)
@@ -18681,7 +19490,11 @@ class Compiler:
                     b.role_deps = b.role_deps | new.role_deps
                     b.global_deps = b.global_deps | new.global_deps
                     b.call_deps = b.call_deps | new.call_deps
+                if b is not None:
+                    policy_syntax.propagate_integrity(b, new)
+                    policy_syntax.mark_binding_integrity_from_pc(self, b)
                 if inner.target[1] in self.globals.names:
+                    policy_syntax.record_opinion_write(self, "global", inner.target[1], new, s.line.number)
                     self.record_atomic_mutation(is_global=True)
         elif target.target[0] == "var":
             if target.target[1] in self.globals.names:
@@ -18708,7 +19521,22 @@ class Compiler:
                     b.verb_targets = b.verb_targets + tuple(t for t in new.verb_targets if t not in b.verb_targets)
                 b.source_deps = b.source_deps | new.source_deps | policy_syntax.current_pc_source_deps(self)
                 policy_syntax.mark_binding_from_pc(self, b)
+                if allow_verified_establish:
+                    b.integrity = "verified"
+                    b.integrity_from = None
+                    b.field_deps = frozenset()
+                else:
+                    policy_syntax.propagate_integrity(b, new)
+                    policy_syntax.mark_binding_integrity_from_pc(self, b)
             if target.target[1] in self.globals.names:
+                if not allow_verified_establish:
+                    policy_syntax.record_opinion_write(self, "global", target.target[1], new, s.line.number)
+                    if self.verb is not None:
+                        self.verb.written_globals_set.add(target.target[1])
+                        pc_g, pc_r, pc_c, pc_f = policy_syntax.current_pc_integrity_deps(self)
+                        all_r = new.role_deps | pc_r
+                        if all_r:
+                            self.global_write_role_deps.append((self.verb, target.target[1], all_r, s.line.number))
                 self.record_atomic_mutation(is_global=True)
         if target.target[0] == "var" and self.verb is not None:
             vkey = target.target[1].lower()
@@ -18846,7 +19674,25 @@ class Compiler:
         owner_label = f"The {self.workout.name}" if self.workout is not None else f'"{self.verb.verb}"'
         value = self.these_lines(s) if self.these_lines_end(s, s.i) else self.whole_value(s, want_type)
         self.end(s)
-        if not self.fits(value.type, want_type):
+        owner = self.workout if self.workout is not None else self.verb
+        pc_ilvl, pc_isrc, pc_iln = policy_syntax.current_pc_integrity(self)
+        allow_certify = (
+            self.in_verified_provider
+            and is_verified_type(want_type)
+            and self.fits(unwrap_verified(value.type), unwrap_verified(want_type))
+        )
+        if allow_certify:
+            if value.integrity == "opinion" or pc_ilvl == "opinion":
+                op_s = (
+                    value.integrity_from or value.text
+                    if value.integrity == "opinion"
+                    else f"{pc_isrc or 'a model'} (line {pc_iln})"
+                )
+                s.fail_span(
+                    f'{owner_label} promises verified evidence, so it cannot return an opinion ({op_s}).',
+                    value.span, teach="evidence",
+                )
+        elif not self.fits(value.type, want_type):
             if base(value.type) == base(want_type):
                 self.need(s, value)
             verb_word = "is" if self.workout is not None else "gives"
@@ -18854,7 +19700,6 @@ class Compiler:
                 f"{owner_label} {verb_word} {self.describe(want_type)}, but {value.text} is {self.describe(value.type)}.",
                 value.span, teach="fit",
             )
-        owner = self.workout if self.workout is not None else self.verb
         pc_act, pc_src, pc_ln = policy_syntax.current_pc_protected(self)
         val_prot = self.is_value_protected(value) or (value.protected and not self.type_contains_protected(want_type))
         if val_prot or pc_act:
@@ -18867,6 +19712,19 @@ class Compiler:
             owner.result_global_deps.update(value.global_deps)
         if value.call_deps:
             owner.result_call_deps.update(value.call_deps)
+        if getattr(value, "field_deps", None):
+            owner.result_field_deps.update(value.field_deps)
+        if value.integrity == "opinion" or pc_ilvl == "opinion":
+            owner.returns_integrity = "opinion"
+            if owner.returns_integrity_from is None:
+                owner.returns_integrity_from = (
+                    value.integrity_from or value.text
+                    if value.integrity == "opinion"
+                    else f"{pc_isrc or 'a model'} (line {pc_iln})"
+                )
+        elif value.integrity == "unverified" and owner.returns_integrity == "verified" and not allow_certify:
+            owner.returns_integrity = "unverified"
+            owner.returns_integrity_from = owner.returns_integrity_from or value.integrity_from or value.text
         pc_g, pc_r, pc_c = policy_syntax.current_pc_deps(self)
         if pc_g:
             owner.result_global_deps.update(pc_g)
@@ -18874,6 +19732,15 @@ class Compiler:
             owner.result_depends_on_roles.update(pc_r)
         if pc_c:
             owner.result_call_deps.update(pc_c)
+        pc_ig, pc_ir, pc_ic, pc_if = policy_syntax.current_pc_integrity_deps(self)
+        if pc_ig:
+            owner.result_global_deps.update(pc_ig)
+        if pc_if:
+            owner.result_field_deps.update(pc_if)
+        if pc_ir:
+            owner.result_depends_on_roles.update(pc_ir)
+        if pc_ic:
+            owner.result_call_deps.update(pc_ic)
         owner.read_sources.update(value.source_deps | policy_syntax.current_pc_source_deps(self))
         return value
 
@@ -19311,6 +20178,13 @@ class Compiler:
             if pg or pr or pc:
                 old_d = found.get("pc_exit_deps", (frozenset(), frozenset(), frozenset()))
                 found["pc_exit_deps"] = (old_d[0] | pg, old_d[1] | pr, old_d[2] | pc)
+            pc_ilvl, pc_isrc, pc_iln = policy_syntax.current_pc_integrity(self)
+            if pc_ilvl == "opinion":
+                found["pc_exit_integrity"] = (pc_ilvl, pc_isrc, pc_iln)
+            ig, ir, ic, ifd = policy_syntax.current_pc_integrity_deps(self)
+            if ig or ir or ic or ifd:
+                old_id = found.get("pc_exit_integrity_deps", (frozenset(), frozenset(), frozenset(), frozenset()))
+                found["pc_exit_integrity_deps"] = (old_id[0] | ig, old_id[1] | ir, old_id[2] | ic, old_id[3] | ifd)
             loop = found["id"]
 
             def step(env):
@@ -19377,6 +20251,13 @@ class Compiler:
         if pg or pr or pc:
             old_d = found.get("pc_exit_deps", (frozenset(), frozenset(), frozenset()))
             found["pc_exit_deps"] = (old_d[0] | pg, old_d[1] | pr, old_d[2] | pc)
+        pc_ilvl, pc_isrc, pc_iln = policy_syntax.current_pc_integrity(self)
+        if pc_ilvl == "opinion":
+            found["pc_exit_integrity"] = (pc_ilvl, pc_isrc, pc_iln)
+        ig, ir, ic, ifd = policy_syntax.current_pc_integrity_deps(self)
+        if ig or ir or ic or ifd:
+            old_id = found.get("pc_exit_integrity_deps", (frozenset(), frozenset(), frozenset(), frozenset()))
+            found["pc_exit_integrity_deps"] = (old_id[0] | ig, old_id[1] | ir, old_id[2] | ic, old_id[3] | ifd)
         loop = found["id"]
 
         def step(env):
@@ -19409,6 +20290,13 @@ class Compiler:
         if pg or pr or pc:
             old_d = found.get("pc_exit_deps", (frozenset(), frozenset(), frozenset()))
             found["pc_exit_deps"] = (old_d[0] | pg, old_d[1] | pr, old_d[2] | pc)
+        pc_ilvl, pc_isrc, pc_iln = policy_syntax.current_pc_integrity(self)
+        if pc_ilvl == "opinion":
+            found["pc_exit_integrity"] = (pc_ilvl, pc_isrc, pc_iln)
+        ig, ir, ic, ifd = policy_syntax.current_pc_integrity_deps(self)
+        if ig or ir or ic or ifd:
+            old_id = found.get("pc_exit_integrity_deps", (frozenset(), frozenset(), frozenset(), frozenset()))
+            found["pc_exit_integrity_deps"] = (old_id[0] | ig, old_id[1] | ir, old_id[2] | ic, old_id[3] | ifd)
         loop = found["id"]
 
         def step(env):
@@ -19487,6 +20375,11 @@ class Compiler:
         pc_act, pc_src, pc_ln = policy_syntax.current_pc_protected(self)
         if pc_act:
             policy_syntax.mark_try_protected(self, pc_src, pc_ln)
+        pc_ilvl, pc_isrc, pc_iln = policy_syntax.current_pc_integrity(self)
+        if pc_ilvl == "opinion":
+            policy_syntax.mark_try_opinion(self, pc_isrc, pc_iln)
+            if self.verb is not None:
+                self.verb.may_fail_from_opinion = True
 
         def step(env):
             raise raise_it(env)
@@ -19554,6 +20447,9 @@ class Compiler:
                    '"Now" can\'t change it.', atok, hint="Change what it is kept as instead.", teach="kept")
         self.end(s)
         policy_syntax.check_pc_mutation(self, s, False, f'{article(K.word)}\'s "{atok.text}" state', span=(atok.col, atok.end))
+        pc_ilvl, pc_isrc, pc_iln = policy_syntax.current_pc_integrity(self)
+        if pc_ilvl == "opinion":
+            self.opinion_mutated_kinds.setdefault(K.name, (f"{pc_isrc or 'an opinion'} (line {pc_iln})", s.line.number))
         self.note(f'"{atok.text}" → {adj.source}')
         klife = self.kind_lifecycles.get(K.name)
         if klife is not None and atok.low in self.choice_sets[klife.choice_set].choices:
@@ -19617,6 +20513,7 @@ class Compiler:
                             key.span, teach="fit")
             mf, kf = target.fn, key.fn
             new = Expr(target.declared, lambda env, mf=mf, kf=kf: mf(env).without_entry(kf(env)))
+            self.propagate_privacy(new, target, key)
             if target.sym is not None:
                 new.sym = SCollUpdate("map_remove", target.sym, key.sym, None, target.declared, s.line)
             return self.finish_assignment(s, target, new, key)
@@ -19652,6 +20549,7 @@ class Compiler:
                     at = int(n) - 1
                     return values[:at] + values[at + 1:]
                 out_ex = Expr(target.declared, drop_at)
+                self.propagate_privacy(out_ex, target, idx_expr)
                 self.record_oracle_dep(target, idx_expr)
                 if target.sym is not None:
                     out_ex.sym = SCollUpdate("list_remove_at", target.sym, idx_expr.sym, None, target.declared, s.line)
@@ -19681,6 +20579,7 @@ class Compiler:
                                        stage="run", recoverable=True, teach="missing_item")
                 return values[:-1] if which == "last" else values[1:]
             out_ex = Expr(target.declared, drop_end)
+            self.propagate_privacy(out_ex, target)
             self.record_oracle_dep(target)
             if target.sym is not None:
                 out_ex.sym = SCollUpdate("list_remove_end", target.sym, SConst(which, "text"), None, target.declared, s.line)
@@ -19738,6 +20637,7 @@ class Compiler:
                             value.span, teach="fit")
             sf, vf = target.fn, value.fn
             new = Expr(target.declared, lambda env, sf=sf, vf=vf: sf(env).without_item(vf(env)))
+            self.propagate_privacy(new, target, value)
             if target.sym is not None:
                 new.sym = SCollUpdate("set_remove", target.sym, value.sym, None, target.declared, s.line)
             return self.finish_assignment(s, target, new, value)
@@ -19759,46 +20659,10 @@ class Compiler:
                     return values[:at] + values[at + 1:]
             return values
         new = Expr(target.declared, fn)
-        if target.target[0] == "var" and self.verb is not None:
-            vkey = target.target[1].lower()
-            self.verb.target_write_sources.setdefault(vkey, set()).update(
-                new.source_deps | policy_syntax.current_pc_source_deps(self)
-            )
-        if target.target[0] == "var":
-            self.forget(("var", target.target[1]))
-        elif target.target[0] == "entry":
-            inner = target.target[1]
-            if inner.target[0] == "var":
-                self.forget(("var", inner.target[1]))
-            elif inner.target[0] == "field":
-                self.forget(("field", inner.target[2]))
-        else:
-            self.forget(("field", target.target[2]))
-        put = self.store(target)
-        step = lambda env: put(env, fn(env))  # noqa: E731
-        self.changed_by(target, False)
-        if target.target[0] != "var" or target.target[1] in self.globals.names:
-            self.changing(step)
-        if target.target[0] == "field":
-            step.focus = target.target[1].fn
-            if target.sym is not None:
-                upd = SCollUpdate("list_remove_val", target.sym, value.sym, None, target.declared, s.line)
-                step.sym = SAssign("field", target.target[1].sym, target.target[2], upd, s.line,
-                                   thing_kind=target.target[3].name, val_type=target.declared)
-            else:
-                step.sym = SMutate("field", target.target[1].sym, target.target[2], target.target[3].name,
-                                   (value.sym,) if value.sym is not None else (), s.line)
-        elif target.target[0] == "var":
-            if target.sym is not None:
-                upd = SCollUpdate("list_remove_val", target.sym, value.sym, None, target.declared, s.line)
-                step.sym = SAssign("var", target.target[1], None, upd, s.line, val_type=target.declared)
-            else:
-                step.sym = SMutate("var", target.target[1], None, None,
-                                   (value.sym,) if value.sym is not None else (), s.line)
-        else:
-            step.sym = SMutate("global", None, None, None,
-                               (value.sym,) if value.sym is not None else (), s.line)
-        return step
+        self.propagate_privacy(new, target, value)
+        if target.sym is not None:
+            new.sym = SCollUpdate("list_remove_val", target.sym, value.sym, None, target.declared, s.line)
+        return self.finish_assignment(s, target, new, value)
 
     @staticmethod
     def _collect_owned(world, root):
@@ -20005,12 +20869,14 @@ class Compiler:
         self.made(name, "a variable", s.line)
         return name, toks, type_, type_tok
 
-    def bind_reply(self, s, name, toks, type_, source="the reply"):
-        """Make the variable a reply is kept in (see reply_name). Returns its slot."""
-        binding = Binding(name, type_, let=True)
+    def bind_reply(self, s, name, toks, type_, source="the reply", integrity="verified", integrity_from=None):
+        binding = Binding(name, type_, let=True, integrity=integrity, integrity_from=integrity_from)
         if self.scope is self.globals:
             binding.unit = self.unit
             binding.slot = self.slot(name, self.unit)
+        policy_syntax.mark_binding_integrity_from_pc(self, binding)
+        if self.scope is self.globals and binding.integrity == "opinion":
+            policy_syntax.record_opinion_write(self, "global", binding.slot, binding.integrity_from or source, s.line.number)
         self.scope.names[binding.slot] = binding
         self.declare("variable", name, s.line, (toks[0].col, toks[-1].end - toks[0].col),
                      lambda: binding.reads > 0, type_=type_)
@@ -20039,7 +20905,7 @@ class Compiler:
         for word in ("be", "the", "reply"):
             s.expect_word(word, hint=usage, teach="ask_form")
         self.end(s)
-        slot = self.bind_reply(s, name, toks, type_)
+        slot = self.bind_reply(s, name, toks, type_, integrity="unverified", integrity_from="unverified input")
         qf = question.fn
         self.asking = True
         self.record_effect("user", s.line)
@@ -20318,7 +21184,7 @@ class Compiler:
             tool_cfg = ai_syntax.parse_ask_model_tools(self, s)
         else:
             self.end(s)
-        slot = self.bind_reply(s, name, toks, type_, "the model's reply")
+        slot = self.bind_reply(s, name, toks, type_, "the model's reply", integrity="opinion", integrity_from="a model")
         qf, sf = question.fn, state
         self.asking = True
         self.record_effect("model", s.line)
@@ -20443,8 +21309,8 @@ class Compiler:
                 s.expect_word(word, hint=usage, teach="judge_form")
             likely = (lname, ltoks)
         self.end(s)
-        slot = self.bind_reply(s, name, toks, type_, "the judgement")
-        lslot = self.bind_reply(s, likely[0], likely[1], "percent", "the judgement") if likely else None
+        slot = self.bind_reply(s, name, toks, type_, "the judgement", integrity="opinion", integrity_from="a judge")
+        lslot = self.bind_reply(s, likely[0], likely[1], "percent", "the judgement", integrity="opinion", integrity_from="a judge") if likely else None
         for chance in ([] if verdict else [slot]) + ([lslot] if likely else []):
             self.present = self.present | {self.chance_key(("var", chance))}
         qf, sf = question.fn, state
@@ -20766,7 +21632,7 @@ class Compiler:
             s.expect_word(word, hint=usage, teach="web_form")
         self.end(s)
         self.web_mark_made(type_, s.line)
-        slot = self.bind_reply(s, name, toks, type_, "the web's reply")
+        slot = self.bind_reply(s, name, toks, type_, "the web's reply", integrity="unverified", integrity_from="a web reply")
         self.asking = True
         self.record_effect("web", s.line)
         return self.web_step("GET", address.fn, None, None, slot, type_, s.line)
@@ -20807,7 +21673,7 @@ class Compiler:
                 s.expect_word(word, hint=usage, teach="web_form")
             self.end(s)
             self.web_mark_made(type_, s.line)
-            slot = self.bind_reply(s, name, toks, type_, "the web's reply")
+            slot = self.bind_reply(s, name, toks, type_, "the web's reply", integrity="unverified", integrity_from="a web reply")
         else:
             self.end(s)
         self.asking = True
@@ -21152,18 +22018,30 @@ class Compiler:
         loop_b.role_deps = coll.role_deps
         loop_b.global_deps = coll.global_deps
         loop_b.call_deps = coll.call_deps
+        loop_b.integrity = coll.integrity
+        loop_b.integrity_from = coll.integrity_from
+        loop_b.field_deps = coll.field_deps
         if coll.protected:
             policy_syntax.push_pc_protected(self, coll.protected_from or self.kinds[coll.kind].plural, s.line.number)
+        if coll.integrity == "opinion":
+            policy_syntax.push_pc_integrity(self, "opinion", coll.integrity_from or self.kinds[coll.kind].plural, s.line.number)
         coll_has_deps = bool(coll.global_deps or coll.role_deps or coll.call_deps)
+        coll_has_ideps = bool(coll_has_deps or coll.field_deps)
         if coll_has_deps:
             self.pc_dep_stack.append((coll.global_deps, coll.role_deps, coll.call_deps))
+        if coll_has_ideps:
+            self.pc_integrity_deps_stack.append((coll.global_deps, coll.role_deps, coll.call_deps, coll.field_deps))
         try:
             return self.each_loop(s, name, coll.fn, loop_b)
         finally:
             if coll.protected:
                 policy_syntax.pop_pc_protected(self)
+            if coll.integrity == "opinion":
+                policy_syntax.pop_pc_integrity(self)
             if coll_has_deps:
                 self.pc_dep_stack.pop()
+            if coll_has_ideps:
+                self.pc_integrity_deps_stack.pop()
 
     def for_each_named(self, s, j, pos_range=None, in_at=None):
         """For each <name> [at <pos>] in <group, in the plural>:   or   For each <name> [at <pos>] in <list>:"""
@@ -21249,22 +22127,34 @@ class Compiler:
         if items is None:
             self.affects(None, ("things", binding.type))
         src_obj = items if items is not None else coll
+        binding.integrity = src_obj.integrity
+        binding.integrity_from = src_obj.integrity_from
+        binding.field_deps = src_obj.field_deps
         if src_obj.protected:
             policy_syntax.push_pc_protected(self, src_obj.protected_from or getattr(src_obj, "text", self.kinds[binding.type].plural), s.line.number)
+        if src_obj.integrity == "opinion":
+            policy_syntax.push_pc_integrity(self, "opinion", src_obj.integrity_from or getattr(src_obj, "text", self.kinds[binding.type].plural), s.line.number)
         if src_obj.source_deps:
             self.pc_source_deps_stack.append(src_obj.source_deps)
         items_has_deps = bool(src_obj.global_deps or src_obj.role_deps or src_obj.call_deps)
+        items_has_ideps = bool(items_has_deps or src_obj.field_deps)
         if items_has_deps:
             self.pc_dep_stack.append((src_obj.global_deps, src_obj.role_deps, src_obj.call_deps))
+        if items_has_ideps:
+            self.pc_integrity_deps_stack.append((src_obj.global_deps, src_obj.role_deps, src_obj.call_deps, src_obj.field_deps))
         try:
             return self.each_loop(s, name, get, binding, group=items is None, pos_binding=pos_binding)
         finally:
             if src_obj.protected:
                 policy_syntax.pop_pc_protected(self)
+            if src_obj.integrity == "opinion":
+                policy_syntax.pop_pc_integrity(self)
             if src_obj.source_deps:
                 self.pc_source_deps_stack.pop()
             if items_has_deps:
                 self.pc_dep_stack.pop()
+            if items_has_ideps:
+                self.pc_integrity_deps_stack.pop()
 
     def each_loop(self, s, name, items, binding, group=True, pos_binding=None):
         """The block of a For each, one round after another, or with "at the same time" one strand
@@ -21342,20 +22232,29 @@ class Compiler:
         self.record_oracle_dep(count)
         if count.protected:
             policy_syntax.push_pc_protected(self, count.protected_from or count.text, s.line.number)
+        if count.integrity == "opinion":
+            policy_syntax.push_pc_integrity(self, "opinion", count.integrity_from or count.text, s.line.number)
         if count.source_deps:
             self.pc_source_deps_stack.append(count.source_deps)
         count_has_deps = bool(count.global_deps or count.role_deps or count.call_deps)
+        count_has_ideps = bool(count_has_deps or count.field_deps)
         if count_has_deps:
             self.pc_dep_stack.append((count.global_deps, count.role_deps, count.call_deps))
+        if count_has_ideps:
+            self.pc_integrity_deps_stack.append((count.global_deps, count.role_deps, count.call_deps, count.field_deps))
         try:
             loop, body = self.loop_body(s.line.children)
         finally:
             if count.protected:
                 policy_syntax.pop_pc_protected(self)
+            if count.integrity == "opinion":
+                policy_syntax.pop_pc_integrity(self)
             if count.source_deps:
                 self.pc_source_deps_stack.pop()
             if count_has_deps:
                 self.pc_dep_stack.pop()
+            if count_has_ideps:
+                self.pc_integrity_deps_stack.pop()
         inv_sym, inv_line, inv_clauses = getattr(self, "last_loop_inv", (None, None, ()))
         dec_exprs = getattr(self, "last_loop_decreases", ())
         fn, run = count.fn, self.run_block
@@ -21717,8 +22616,11 @@ class Compiler:
                 )
         res_protected = proc.returns_protected
         res_pfrom = proc.returns_protected_from
+        res_integrity = proc.returns_integrity
+        res_ifrom = proc.returns_integrity_from
         res_role_deps = frozenset()
         res_global_deps = frozenset(proc.result_global_deps)
+        res_field_deps = frozenset(proc.result_field_deps)
         res_call_deps = frozenset((id(proc),)) | frozenset(proc.result_call_deps)
         dep_avals = [raw_args[rname] for rname in proc.result_depends_on_roles if rname in raw_args]
         if proc.body is None:
@@ -21727,9 +22629,25 @@ class Compiler:
             if self.is_value_protected(aval):
                 res_protected = True
                 res_pfrom = res_pfrom or aval.protected_from or aval.text
+            res_integrity, res_ifrom = policy_syntax.min_integrity(
+                res_integrity, res_ifrom, aval.integrity, aval.integrity_from or aval.text
+            )
             res_role_deps = res_role_deps | aval.role_deps
             res_global_deps = res_global_deps | aval.global_deps
+            res_field_deps = res_field_deps | aval.field_deps
             res_call_deps = res_call_deps | aval.call_deps
+        if proc.return_type is not None and is_verified_type(proc.return_type) and res_integrity != "opinion":
+            res_integrity = "verified"
+            res_ifrom = None
+        pc_ilvl, pc_isrc, pc_iln = policy_syntax.current_pc_integrity(self)
+        if pc_ilvl == "opinion":
+            res_integrity = "opinion"
+            res_ifrom = res_ifrom or pc_isrc
+        pc_ig, pc_ir, pc_ic, pc_if = policy_syntax.current_pc_integrity_deps(self)
+        res_global_deps = res_global_deps | pc_ig
+        res_role_deps = res_role_deps | pc_ir
+        res_call_deps = res_call_deps | pc_ic
+        res_field_deps = res_field_deps | pc_if
         ret_binding = None
         if ret_mode == "let" and ret_slot is not None:
             b = self.scope.find(ret_name)
@@ -21738,15 +22656,30 @@ class Compiler:
                 if res_protected or self.type_contains_protected(ret_type):
                     b.protected = True
                     b.protected_from = res_pfrom or self._protected_reason_for_type(ret_type)
+                b.integrity = res_integrity
+                b.integrity_from = res_ifrom
                 b.role_deps = res_role_deps
                 b.global_deps = res_global_deps
+                b.field_deps = res_field_deps
                 b.call_deps = res_call_deps
+                if self.scope is self.globals and b.integrity == "opinion":
+                    policy_syntax.record_opinion_write(self, "global", b.slot, b.integrity_from or proc.verb, s.line.number)
         elif ret_mode == "set" and ret_target is not None:
+            if is_verified_type(ret_target.declared):
+                s.fail_span(
+                    'A "verified evidence" property can only be set with "Establish ... using ...", not plain "Set".',
+                    ret_target.span, teach="evidence",
+                )
             rt = ret_target
             while rt.target[0] in ("entry", "item"):
                 rt = rt.target[1]
             if rt.target[0] == "field":
                 _, _, fname, K = rt.target
+                fkey = (K.name, fname)
+                if self.verb is not None:
+                    self.verb.written_fields_set.add(fkey)
+                if self.current_reaction_effects is not None:
+                    self.current_reaction_effects.written_fields_set.add(fkey)
                 if not (fname in K.private_fields or self.type_contains_protected(rt.declared)):
                     if res_protected:
                         s.fail_span(
@@ -21755,16 +22688,43 @@ class Compiler:
                         )
                     if res_global_deps or res_call_deps:
                         self.privacy_global_sinks.append(("store", s.line, ret_target.span, f"{article(K.word)}'s {fname}", res_global_deps, res_call_deps))
+                if res_integrity == "opinion":
+                    policy_syntax.record_opinion_write(self, "field", fkey, res_ifrom or proc.verb, s.line.number)
+                elif res_global_deps or res_field_deps or res_call_deps:
+                    self.field_write_deps.append((
+                        fkey, res_global_deps, res_field_deps, res_call_deps, s.line.number
+                    ))
+                dir_op = (res_integrity == "opinion") or (pc_ilvl == "opinion")
+                dir_src = (
+                    res_ifrom or proc.verb
+                    if res_integrity == "opinion"
+                    else f"{pc_isrc or 'a model'} (line {pc_iln})"
+                )
+                if dir_op:
+                    self.opinion_mutated_kinds.setdefault(K.name, (dir_src, s.line.number))
+                self.field_set_opinion_checks.append((
+                    fkey, f"{article(K.word)}'s {fname}", proc.verb,
+                    dir_op, dir_src, res_global_deps, res_field_deps, res_role_deps, res_call_deps,
+                    s.line, ret_target.span, self.workout or self.verb,
+                ))
                 self.record_atomic_mutation(kind=K.name)
             elif rt.target[0] == "var":
                 b = self.scope.find(rt.target[1])
                 if b is not None:
                     ret_binding = b
                     self._merge_binding_protection(b, res_protected, res_pfrom)
+                    b.integrity, b.integrity_from = policy_syntax.min_integrity(
+                        b.integrity, b.integrity_from, res_integrity, res_ifrom or proc.verb
+                    )
                     b.role_deps = b.role_deps | res_role_deps
                     b.global_deps = b.global_deps | res_global_deps
+                    b.field_deps = b.field_deps | res_field_deps
                     b.call_deps = b.call_deps | res_call_deps
+                    if rt.target[1] in self.globals.names and b.integrity == "opinion":
+                        policy_syntax.record_opinion_write(self, "global", b.slot, b.integrity_from or proc.verb, s.line.number)
                 if rt.target[1] in self.globals.names:
+                    if self.verb is not None:
+                        self.verb.written_globals_set.add(rt.target[1])
                     self.record_atomic_mutation(is_global=True)
         proc_arg_info = {
             p.name: (
@@ -21779,11 +22739,28 @@ class Compiler:
         }
         proc_caller = self.workout or self.verb
         self.privacy_call_sites.append((proc_caller, proc, proc_arg_info, s.line, ret_binding))
+        proc_int_arg_info = {
+            p.name: (
+                raw_args[p.name].integrity,
+                raw_args[p.name].integrity_from or raw_args[p.name].text,
+                raw_args[p.name].role_deps,
+                raw_args[p.name].span,
+                raw_args[p.name].global_deps,
+                raw_args[p.name].field_deps,
+                raw_args[p.name].call_deps,
+            )
+            for p in proc.params
+        }
+        self.integrity_call_sites.append((proc_caller, proc, proc_int_arg_info, s.line, ret_binding))
         if self.current_reaction_effects is not None and self.current_reaction_effects is not proc_caller:
             self.privacy_call_sites.append((self.current_reaction_effects, proc, proc_arg_info, s.line, None))
         pc_act, pc_src, pc_ln = policy_syntax.current_pc_protected(self)
         if pc_act:
             self.pc_protected_calls.append((proc, pc_src, pc_ln, s.line, vtok))
+        if pc_ilvl == "opinion":
+            self.pc_opinion_calls.append((proc, pc_isrc, pc_iln, s.line, vtok))
+        if self.try_called_procs_stack:
+            self.try_called_procs_stack[-1].append(proc)
         self.needed_ability_calls.append((proc, set(self._active_abilities()), self.verb, s.line, vtok))
         self.authority_checks.append((proc, self.in_actor_scope > 0, self.verb, s.line, vtok))
         ret_ref_check_fn = None
@@ -22001,6 +22978,10 @@ class Compiler:
                     (s.at_words("this", "value", "needs") if is_workout else s.at_words("this", "verb", "needs"))
                 )
                 is_spends = (not is_workout) and s.at_words("this", "verb", "spends")
+                is_provides_evidence = (not is_workout) and s.at_words("this", "verb", "provides", "verified", "evidence")
+                if is_workout and s.at_words("this", "value", "provides", "verified", "evidence"):
+                    s.fail('"This verb provides verified evidence." belongs on a contract verb, not a worked-out value.',
+                           s.toks[0], teach="evidence")
                 is_depends = policy_syntax.depends_only_ahead(s)
                 if is_wrong_pre:
                     want = '"This value works only when"' if is_workout else '"This verb works only when"'
@@ -22008,13 +22989,26 @@ class Compiler:
                 if is_wrong_never_fails:
                     want = '"This value never fails."' if is_workout else '"This verb never fails."'
                     s.fail(f"Write {want} here.", s.toks[1], teach="promise_form")
-                if not (is_pre or is_changes or is_cap or is_post or is_on_failure or is_never_fails or is_decreases or is_needs or is_spends or is_depends):
+                if not (is_pre or is_changes or is_cap or is_post or is_on_failure or is_never_fails or is_decreases or is_needs or is_spends or is_provides_evidence or is_depends):
                     break
-                if (is_pre or is_changes or is_cap or is_never_fails or is_needs or is_spends) and "this" in self.procs:
+                if (is_pre or is_changes or is_cap or is_never_fails or is_needs or is_spends or is_provides_evidence) and "this" in self.procs:
                     s.fail('This could be your verb "this" or a promise starting with "This".', s.toks[0],
                            hint='Rename your verb "this" so each sentence reads one way.', teach="ambiguous_name")
                 self.needs_block(s, False)
-                if is_needs:
+                if is_provides_evidence:
+                    for _ in range(5):
+                        s.next()
+                    self.end(s)
+                    if not isinstance(owner, ContractMember) and not self.in_verified_provider and getattr(self.unit, "kind", None) != "chapter":
+                        s.fail('"This verb provides verified evidence." belongs inside "A <contract> must promise that:" or a chapter provider.',
+                               s.toks[0], teach="evidence")
+                    if owner.return_type is None:
+                        s.fail('"This verb provides verified evidence." requires a verb that gives a value back.',
+                               s.toks[0], teach="evidence")
+                    owner.provides_verified_evidence = True
+                    owner.verified_evidence_line = line
+                    self.has_promises = True
+                elif is_needs:
                     for _ in range(3):
                         s.next()
                     s.eat_word("a", "an")

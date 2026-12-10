@@ -594,6 +594,29 @@ def check_i4_tools_post(c, linting=False):
                 f'{label} cannot be offered to a model: {blocked_rule.text}',
                 line, tok.col, max(1, len(tok.text)), teach="authority",
             ))
+            continue
+        est_blocked = False
+        for r_proc in reachable:
+            if getattr(r_proc, "has_establish", False):
+                errors.append(EnglishError(
+                    f'{label} establishes verified evidence, so it cannot be offered as a tool to a model.',
+                    line, tok.col, max(1, len(tok.text)), teach="evidence",
+                ))
+                est_blocked = True
+                break
+            for fkey in getattr(r_proc, "written_fields_set", ()):
+                if fkey in getattr(c, "no_opinion_establish_rules", {}):
+                    rule_txt = c.no_opinion_establish_rules[fkey][3]
+                    errors.append(EnglishError(
+                        f'{label} cannot be offered as a tool to a model because "{rule_txt}" forbids a model from establishing that property.',
+                        line, tok.col, max(1, len(tok.text)), teach="evidence",
+                    ))
+                    est_blocked = True
+                    break
+            if est_blocked:
+                break
+        if est_blocked:
+            continue
     if errors:
         if linting and c.lint is not None:
             for e in errors:
