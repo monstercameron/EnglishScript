@@ -26,6 +26,10 @@ def main(argv=None):
     parser.add_argument("--explain", action="store_true", help="show how each sentence was read; don't run it")
     parser.add_argument("--check", action="store_true", help="compile only; don't run it")
     parser.add_argument("--prove", action="store_true", help="check every promise and never/always rule; don't run it")
+    parser.add_argument("--prover", choices=("simplex", "lean", "auto"), default="simplex",
+                        help="with --prove or --certificate: choose built-in simplex, Lean 4, or auto escalation")
+    parser.add_argument("--emit-lean", metavar="FILE",
+                        help="compile and emit a core Lean 4 module for the program's definitions and promises")
     parser.add_argument("--write-case", metavar="FILE", help="with --prove: write the first failing counterexample transcript")
     parser.add_argument("--lint", action="store_true",
                         help="list every problem, with advice and warnings; don't run it")
@@ -70,6 +74,8 @@ def main(argv=None):
         parser.error("--json goes with --lint")
     if args.write_case and not args.prove:
         parser.error("--write-case goes with --prove")
+    if args.prover != "simplex" and not (args.prove or args.certificate):
+        parser.error("--prover goes with --prove or --certificate")
 
     if not args.file:
         tour()
@@ -83,15 +89,33 @@ def main(argv=None):
     folder = os.path.dirname(args.file) or "."  # its chapters are beside it
     if args.lint:
         return lint_file(args.file, source, args.json, folder)
+    if args.emit_lean:
+        from .lean_backend import emit_lean_source
+        try:
+            module_text, obligations = emit_lean_source(source, folder=folder, name=args.file)
+            with open(args.emit_lean, "w", encoding="utf-8") as handle:
+                handle.write(module_text)
+        except EnglishError as error:
+            print("\n" + error.render(args.file), file=sys.stderr)
+            return 1
+        except OSError as error:
+            print(f"I couldn't write {args.emit_lean}: {error.strerror}.", file=sys.stderr)
+            return 1
+        noun = "obligation" if len(obligations) == 1 else "obligations"
+        print(f"Wrote Lean 4 module to {args.emit_lean} ({len(obligations)} {noun}).")
+        if not args.prove and not args.certificate:
+            return 0
     if args.certificate:
         from .describe import build_certificate, render_certificate
         rc = 0
-        if args.prove:
-            rc = prove_file(args.file, source, folder, args.write_case,
-                            strict_guarantees=args.strict_guarantees, allow_assumptions=args.allow_assumptions)
         try:
-            results, _, comp = prove_source(source, folder, args.file)
-            cert = build_certificate(source, folder=folder, name=args.file)
+            proved = prove_source(source, folder, args.file, prover=args.prover)
+            results, proved_rules, comp = proved
+            if args.prove:
+                rc = prove_file(args.file, source, folder, args.write_case,
+                                strict_guarantees=args.strict_guarantees, allow_assumptions=args.allow_assumptions,
+                                prover=args.prover, proved=proved)
+            cert = build_certificate(source, folder=folder, name=args.file, prover=args.prover, proved=proved)
             print(render_certificate(cert, fmt=args.format))
         except EnglishError as error:
             print("\n" + error.render(args.file), file=sys.stderr)
@@ -108,7 +132,8 @@ def main(argv=None):
         return rc
     if args.prove:
         return prove_file(args.file, source, folder, args.write_case,
-                          strict_guarantees=args.strict_guarantees, allow_assumptions=args.allow_assumptions)
+                          strict_guarantees=args.strict_guarantees, allow_assumptions=args.allow_assumptions,
+                          prover=args.prover)
     if args.build_static:
         from .web_targets import build_static_site, write_build_artifact
         try:
@@ -243,9 +268,12 @@ def test_program(program, filename, seed=None):
     return 1 if failed else 0
 
 
-def prove_file(filename, source, folder, write_case=None, *, strict_guarantees=False, allow_assumptions=False):
+def prove_file(filename, source, folder, write_case=None, *, strict_guarantees=False, allow_assumptions=False, prover="simplex", proved=None):
     try:
-        results, proved_rules, compiler = prove_source(source, folder, filename)
+        if proved is not None:
+            results, proved_rules, compiler = proved
+        else:
+            results, proved_rules, compiler = prove_source(source, folder, filename, prover=prover)
     except EnglishError as error:
         print("\n" + error.render(filename), file=sys.stderr)
         return 1

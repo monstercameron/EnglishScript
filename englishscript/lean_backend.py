@@ -14,6 +14,7 @@ from .prover import (
     SAbs,
     SAdj,
     SAnswer,
+    SAsk,
     SAssign,
     SAtomic,
     SAugAssign,
@@ -27,9 +28,11 @@ from .prover import (
     SConst,
     SFail,
     SField,
+    SFind,
     SIf,
     SIn,
     SInColl,
+    SIndirectCall,
     SIsKind,
     SIsNone,
     SIsWhole,
@@ -58,11 +61,11 @@ from .prover import (
     SStrConcat,
     SStrLen,
     STagged,
+    STry,
     SUnknown,
     SVar,
     SWhether,
     SWorkout,
-    SAsk,
 )
 from .runtime import active_currencies
 
@@ -84,6 +87,10 @@ class LeanObligation:
     line: int
     english_text: str
     lean_code: str
+    line_obj: object = None
+    assumptions: tuple[str, ...] = ()
+    is_top_level: bool = False
+    owner_key: str = ""
 
 
 @dataclass(frozen=True)
@@ -92,6 +99,12 @@ class LeanVerdict:
     status: str
     lean_file: str
     diagnostic: str = ""
+    line_obj: object = None
+    line: int = 0
+    english_text: str = ""
+    assumptions: tuple[str, ...] = ()
+    is_top_level: bool = False
+    owner_key: str = ""
 
 
 class _UnsupportedLean(Exception):
@@ -117,6 +130,16 @@ class _NameRegistry:
             idx += 1
         self._used.add(candidate)
         self._mapped[key] = candidate
+        return candidate
+
+    def fresh(self, raw: str, *, prefix: str = "es_") -> str:
+        base = _mangle_atom(raw, prefix=prefix)
+        candidate = base
+        idx = 2
+        while candidate in self._used:
+            candidate = f"{base}_{idx}"
+            idx += 1
+        self._used.add(candidate)
         return candidate
 
 
@@ -197,9 +220,7 @@ def _is_whole_int_literal(val) -> bool:
 
 
 def _format_int_lit(n: int) -> str:
-    if n < 0:
-        return f"({n} : Int)"
-    return str(n)
+    return f"({n} : Int)"
 
 
 def _format_rat_lit(val: Fraction) -> str:
@@ -287,6 +308,44 @@ def _lean_prelude() -> str:
         "instance (a : EsRat) : Decidable (EsRat.isWhole a) :=",
         "  inferInstanceAs (Decidable (a.num % Int.ofNat a.den = 0))",
         "",
+        "@[simp] def EsRat.optEq (a b : Option EsRat) : Prop :=",
+        "  match a, b with",
+        "  | none, none => True",
+        "  | some x, some y => EsRat.eq x y",
+        "  | _, _ => False",
+        "",
+        "instance (a b : Option EsRat) : Decidable (EsRat.optEq a b) :=",
+        "  match a, b with",
+        "  | none, none => isTrue trivial",
+        "  | some x, some y => inferInstanceAs (Decidable (EsRat.eq x y))",
+        "  | none, some _ => isFalse id",
+        "  | some _, none => isFalse id",
+        "",
+        "@[simp] def EsRat.listEq : List EsRat → List EsRat → Prop",
+        "  | [], [] => True",
+        "  | x :: xs, y :: ys => EsRat.eq x y ∧ EsRat.listEq xs ys",
+        "  | _, _ => False",
+        "",
+        "instance : (a b : List EsRat) → Decidable (EsRat.listEq a b)",
+        "  | [], [] => isTrue trivial",
+        "  | x :: xs, y :: ys =>",
+        "    if h1 : EsRat.eq x y then",
+        "      if h2 : EsRat.listEq xs ys then isTrue ⟨h1, h2⟩ else isFalse (fun h => h2 h.2)",
+        "    else isFalse (fun h => h1 h.1)",
+        "  | [], _ :: _ => isFalse id",
+        "  | _ :: _, [] => isFalse id",
+        "",
+        "@[simp] def EsRat.mem (x : EsRat) : List EsRat → Prop",
+        "  | [] => False",
+        "  | y :: ys => EsRat.eq x y ∨ EsRat.mem x ys",
+        "",
+        "instance (x : EsRat) : (xs : List EsRat) → Decidable (EsRat.mem x xs)",
+        "  | [] => isFalse id",
+        "  | y :: ys =>",
+        "    if h1 : EsRat.eq x y then isTrue (Or.inl h1)",
+        "    else if h2 : EsRat.mem x ys then isTrue (Or.inr h2)",
+        "    else isFalse (fun h => match h with | Or.inl a => h1 a | Or.inr b => h2 b)",
+        "",
         "@[simp] def esIntAbs (x : Int) : Int := if x < 0 then -x else x",
         "@[simp] def esIntMin (a b : Int) : Int := if a ≤ b then a else b",
         "@[simp] def esIntMax (a b : Int) : Int := if a ≥ b then a else b",
@@ -310,13 +369,33 @@ _ESRAT_SIMP_NAMES = (
     "EsRat.lt",
     "EsRat.beq",
     "EsRat.isWhole",
+    "EsRat.optEq",
+    "EsRat.listEq",
+    "EsRat.mem",
     "esIntAbs",
     "esIntMin",
     "esIntMax",
 )
 
 
-def _tactic_block(extra_defs: tuple[str, ...] = (), *, has_forall: bool = False) -> str:
+def _detect_lean_supports_grind(lean_bin: str) -> bool:
+    try:
+        proc = subprocess.run(
+            [lean_bin, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=5.0,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    m = re.search(r"version\s+(\d+)\.(\d+)", (proc.stdout or "") + " " + (proc.stderr or ""))
+    if not m:
+        return False
+    return (int(m.group(1)), int(m.group(2))) >= (4, 22)
+
+
+def _tactic_block(extra_defs: tuple[str, ...] = (), *, has_forall: bool = False, allow_grind: bool = False) -> str:
     simp_list = ", ".join((*extra_defs, *_ESRAT_SIMP_NAMES))
     lines = ["by"]
     if has_forall:
@@ -328,7 +407,8 @@ def _tactic_block(extra_defs: tuple[str, ...] = (), *, has_forall: bool = False)
     lines.append("    | omega")
     lines.append("    | (apply Int.mul_nonneg <;> omega)")
     lines.append("    | (apply Int.mul_nonneg_of_nonpos_of_nonpos <;> omega)")
-    lines.append("    | grind")
+    if allow_grind:
+        lines.append("    | grind")
     return "\n".join(lines)
 
 
@@ -397,7 +477,7 @@ def _collect_free_vars(node, out: dict | None = None) -> dict:
         return out
     if isinstance(node, SStrConcat):
         for p in node.parts:
-            _collect_free_vars(p, out)
+            _collect_free_vars(p[0] if isinstance(p, tuple) else p, out)
         return out
     if isinstance(node, SAdj):
         _collect_free_vars(node.target, out)
@@ -427,17 +507,17 @@ def _collect_free_vars(node, out: dict | None = None) -> dict:
             _collect_free_vars(arg, out)
         return out
     if isinstance(node, SRecord):
-        for _, fval in node.fields:
-            _collect_free_vars(fval, out)
+        for entry in node.fields:
+            _collect_free_vars(entry[1], out)
         return out
     if isinstance(node, SRecordCopy):
         _collect_free_vars(node.source, out)
-        for _, fval in node.updates:
-            _collect_free_vars(fval, out)
+        for entry in node.updates:
+            _collect_free_vars(entry[1], out)
         return out
     if isinstance(node, STagged):
-        for _, fval, _ in node.fields:
-            _collect_free_vars(fval, out)
+        for entry in node.fields:
+            _collect_free_vars(entry[1], out)
         return out
     if isinstance(node, SQuant):
         _collect_free_vars(node.coll_sym, out)
@@ -579,34 +659,47 @@ def _calls_workout_names(node, out: set | None = None) -> set:
             _calls_workout_names(cond, out)
             _calls_workout_names(body, out)
     if isinstance(node, SRecord):
-        for _, fv in node.fields:
-            _calls_workout_names(fv, out)
+        for entry in node.fields:
+            _calls_workout_names(entry[1], out)
     if isinstance(node, SRecordCopy):
-        for _, fv in node.updates:
-            _calls_workout_names(fv, out)
+        for entry in node.updates:
+            _calls_workout_names(entry[1], out)
     if isinstance(node, STagged):
-        for _, fv, _ in node.fields:
-            _calls_workout_names(fv, out)
+        for entry in node.fields:
+            _calls_workout_names(entry[1], out)
+    if isinstance(node, SStrConcat):
+        for entry in node.parts:
+            _calls_workout_names(entry[0] if isinstance(entry, tuple) else entry, out)
     return out
 
 
 class _LeanEmitter:
-    def __init__(self, program, target_names: set[str] | None = None):
+    def __init__(self, program, target_names: set[str] | None = None, *, allow_grind: bool = False):
         self.program = program
         self.compiler = getattr(program, "compiler", program)
         self.steps = getattr(program, "steps", ())
         self.target_names = set(target_names) if target_names is not None else None
+        self.allow_grind = bool(allow_grind)
         self.names = _NameRegistry()
         self.choice_types: dict[str, str] = {}
         self.choice_ctors: dict[tuple[str, str], str] = {}
+        self.choice_dec_eq: set[str] = set()
         self.kind_types: dict[str, str] = {}
         self.kind_fields: dict[str, dict[str, tuple[str, str]]] = {}
         self.kind_adjs: dict[str, dict[str, str]] = {}
-        self.workout_defs: dict[int, tuple[str, list[tuple[str, str]], str]] = {}
+        self.kind_dec_eq: set[str] = set()
+        self.workout_defs: dict[int, tuple] = {}
         self.global_env: dict[object, tuple[str, str]] = {}
+        self.fixed_global_env: dict[object, tuple[str, str]] = {}
         self.decls: list[str] = []
+        self.assumption_decls: dict[str, str] = {}
+        self.assumption_syms: dict[str, object] = {}
         self.obligations: list[LeanObligation] = []
         self.assumption_names: list[str] = []
+        self.assumption_display_names: list[str] = []
+        self._div_guards: list[str] = []
+        self._cur_path_conds: list[str] = []
+        self._cur_lets: list[tuple[str, str]] = []
         self._currencies = set(getattr(self.compiler, "currencies", {}).keys()) | set(active_currencies().keys())
 
     def is_numeric_type(self, type_name: str | None) -> bool:
@@ -648,11 +741,11 @@ class _LeanEmitter:
             ref = refs[cur]
             b = getattr(ref, "bounds", None)
             if isinstance(b, tuple) and len(b) == 4:
-                lo, lo_strict, hi, hi_strict = b
-                if lo is not None:
-                    bounds.append((">" if lo_strict else ">=", Fraction(lo)))
-                if hi is not None:
-                    bounds.append(("<" if hi_strict else "<=", Fraction(hi)))
+                lo, lo_inc, hi, hi_inc = b
+                if lo is not None and isinstance(lo, (int, Fraction)) and not isinstance(lo, bool):
+                    bounds.append((">=" if lo_inc else ">", Fraction(lo)))
+                if hi is not None and isinstance(hi, (int, Fraction)) and not isinstance(hi, bool):
+                    bounds.append(("<=" if hi_inc else "<", Fraction(hi)))
             cur = getattr(ref, "parent", None)
         if type_name == "ℕ":
             bounds.append((">=", Fraction(1)))
@@ -722,50 +815,145 @@ class _LeanEmitter:
             return True
         return any(alias in self.target_names for alias in aliases if alias)
 
-    def _emit_choice_sets(self):
+    def _sort_contains_rat(self, sort: str, _seen: set | None = None) -> bool:
+        if sort == "rat":
+            return True
+        if sort.startswith("option:"):
+            return self._sort_contains_rat(sort[len("option:"):], _seen)
+        if sort.startswith("list:"):
+            return self._sort_contains_rat(sort[len("list:"):], _seen)
+        seen = set() if _seen is None else set(_seen)
+        if sort in seen:
+            return True
+        seen.add(sort)
+        if sort.startswith("kind:"):
+            kkey = sort[len("kind:"):]
+            return any(self._sort_contains_rat(fs, seen) for _, fs in self.kind_fields.get(kkey, {}).values())
+        if sort.startswith("choice:"):
+            ckey = sort[len("choice:"):]
+            cset = getattr(self.compiler, "choice_sets", {}).get(ckey)
+            if cset is None:
+                return False
+            for pfields in (getattr(cset, "payloads", {}) or {}).values():
+                for ftype in pfields.values():
+                    try:
+                        if self._sort_contains_rat(self._sort_for_type(ftype), seen):
+                            return True
+                    except _UnsupportedLean:
+                        return True
+        return False
+
+    def _sort_has_dec_eq(self, sort: str) -> bool:
+        if sort in ("int", "bool", "text"):
+            return True
+        if sort == "rat":
+            return False
+        if sort.startswith("option:"):
+            return self._sort_has_dec_eq(sort[len("option:"):])
+        if sort.startswith("list:"):
+            return self._sort_has_dec_eq(sort[len("list:"):])
+        if sort.startswith("choice:"):
+            return sort[len("choice:"):] in self.choice_dec_eq
+        if sort.startswith("kind:"):
+            return sort[len("kind:"):] in self.kind_dec_eq
+        return False
+
+    def _has_reactive_handlers(self) -> bool:
+        return bool(
+            getattr(self.compiler, "reactions_sym", ())
+            or getattr(self.compiler, "keepers_sym", ())
+            or getattr(self.compiler, "settled_sym", ())
+            or getattr(self.compiler, "has_keeps_or_settled", False)
+        )
+
+    def _is_lifecycle_assign(self, step) -> bool:
+        if getattr(step, "lifecycle_spec", None) is not None:
+            return True
+        vtype = (getattr(step, "val_type", "") or "").rstrip("?")
+        if vtype and vtype in getattr(self.compiler, "lifecycles", {}):
+            return True
+        return False
+
+    def _is_mutable_entity_sort(self, sort: str) -> bool:
+        if not sort.startswith("kind:"):
+            return False
+        kkey = sort[len("kind:"):]
+        kobj = getattr(self.compiler, "kinds", {}).get(kkey)
+        return kobj is not None and not getattr(kobj, "is_record", False)
+
+    def _reachable_mutable_kinds(self, type_name: str | None, _seen: set | None = None) -> set[str]:
+        if not type_name:
+            return set()
+        cur = type_name
+        while cur.endswith("?") or cur.startswith("list of ") or cur.startswith("set of "):
+            if cur.endswith("?"):
+                cur = cur[:-1]
+            elif cur.startswith("list of "):
+                cur = cur[len("list of "):]
+            elif cur.startswith("set of "):
+                cur = cur[len("set of "):]
+        seen = set() if _seen is None else set(_seen)
+        if cur in seen:
+            return set()
+        seen.add(cur)
+        kinds = getattr(self.compiler, "kinds", {})
         csets = getattr(self.compiler, "choice_sets", {})
-        for key, cset in csets.items():
-            if _is_library_line(getattr(cset, "line", None)):
-                continue
-            lname = self.names.mangle(cset.word or key, namespace="type")
-            self.choice_types[key] = lname
-        for key, cset in csets.items():
-            if key not in self.choice_types:
-                continue
-            lname = self.choice_types[key]
-            payloads = getattr(cset, "payloads", {}) or {}
-            ctor_lines = []
-            can_derive_eq = True
-            ok = True
-            for choice in cset.choices:
-                cname = self.names.mangle(choice, namespace=f"choice:{key}")
-                self.choice_ctors[(key, choice)] = f"{lname}.{cname}"
-                pfields = payloads.get(choice, {})
-                if pfields:
-                    arg_parts = []
-                    for fname, ftype in pfields.items():
-                        try:
-                            fsort = self._sort_for_type(ftype)
-                            fltype = self._lean_type_for_sort(fsort)
-                        except _UnsupportedLean:
-                            ok = False
-                            break
-                        if fsort == "rat" or fsort.startswith("kind:"):
-                            can_derive_eq = False
-                        mfn = self.names.mangle(fname, namespace=f"cfield:{key}:{choice}")
-                        arg_parts.append(f"({mfn} : {fltype})")
-                    if not ok:
-                        break
-                    ctor_lines.append(f"  | {cname} " + " ".join(arg_parts))
-                else:
-                    ctor_lines.append(f"  | {cname}")
-            if not ok:
-                del self.choice_types[key]
-                continue
-            block = [f"inductive {lname} where", *ctor_lines]
-            if can_derive_eq:
-                block.append("  deriving DecidableEq")
-            self.decls.append("\n".join(block))
+        out: set[str] = set()
+        if cur in kinds and cur != "\0thing":
+            if not getattr(kinds[cur], "is_record", False):
+                out.add(cur)
+            for ftype in self._all_kind_fields(cur).values():
+                out.update(self._reachable_mutable_kinds(ftype, seen))
+        elif cur in csets:
+            for pfields in (getattr(csets[cur], "payloads", {}) or {}).values():
+                for ftype in pfields.values():
+                    out.update(self._reachable_mutable_kinds(ftype, seen))
+        return out
+
+    def _params_may_alias(self, t1: str | None, t2: str | None) -> bool:
+        r1 = self._reachable_mutable_kinds(t1)
+        r2 = self._reachable_mutable_kinds(t2)
+        for k1 in r1:
+            for k2 in r2:
+                if self._kinds_may_alias(k1, k2):
+                    return True
+        return False
+
+    def _kinds_may_alias(self, t1: str | None, t2: str | None) -> bool:
+        if not t1 or not t2:
+            return False
+        kinds = getattr(self.compiler, "kinds", {})
+        if t1 not in kinds or t2 not in kinds:
+            return False
+        if getattr(kinds[t1], "is_record", False) or getattr(kinds[t2], "is_record", False):
+            return False
+        if t1 == t2:
+            return True
+        for start, target in ((t1, t2), (t2, t1)):
+            cur = start
+            seen = set()
+            while cur in kinds and cur not in seen:
+                seen.add(cur)
+                if cur == target:
+                    return True
+                cur = getattr(kinds[cur], "parent", None)
+        return False
+
+    def _type_deps(self, type_name: str | None) -> set[tuple[str, str]]:
+        deps: set[tuple[str, str]] = set()
+        if not type_name:
+            return deps
+        cur = type_name
+        while cur.endswith("?") or cur.startswith("list of "):
+            if cur.endswith("?"):
+                cur = cur[:-1]
+            elif cur.startswith("list of "):
+                cur = cur[len("list of "):]
+        if cur in self.choice_types:
+            deps.add(("choice", cur))
+        elif cur in self.kind_types:
+            deps.add(("kind", cur))
+        return deps
 
     def _all_kind_fields(self, kind_key: str) -> dict[str, str]:
         kinds = getattr(self.compiler, "kinds", {})
@@ -802,45 +990,152 @@ class _LeanEmitter:
                     adjs.append(aname)
         return adjs
 
-    def _emit_kinds(self):
+    def _emit_types(self):
+        csets = getattr(self.compiler, "choice_sets", {})
         kinds = getattr(self.compiler, "kinds", {})
+        for key, cset in csets.items():
+            if not _is_library_line(getattr(cset, "line", None)):
+                self.choice_types[key] = self.names.mangle(cset.word or key, namespace="type")
         for key, kobj in kinds.items():
-            if key == "\0thing" or _is_library_line(getattr(kobj, "line", None)):
-                continue
-            lname = self.names.mangle(kobj.word or key, namespace="type")
-            self.kind_types[key] = lname
-        for key, kobj in kinds.items():
-            if key not in self.kind_types:
-                continue
-            lname = self.kind_types[key]
-            fields_map = self._all_kind_fields(key)
-            adjs_list = self._all_stored_adjs(key)
-            field_entries = {}
-            adj_entries = {}
-            lines = [f"structure {lname} where"]
+            if key != "\0thing" and not _is_library_line(getattr(kobj, "line", None)):
+                self.kind_types[key] = self.names.mangle(kobj.word or key, namespace="type")
+
+        changed = True
+        while changed:
+            changed = False
+            for key in list(self.choice_types):
+                cset = csets[key]
+                payloads = getattr(cset, "payloads", {}) or {}
+                ok = True
+                for choice in cset.choices:
+                    for _, ftype in payloads.get(choice, {}).items():
+                        try:
+                            fsort = self._sort_for_type(ftype)
+                            self._lean_type_for_sort(fsort)
+                        except _UnsupportedLean:
+                            ok = False
+                            break
+                    if not ok:
+                        break
+                if not ok:
+                    del self.choice_types[key]
+                    changed = True
+            for key in list(self.kind_types):
+                fields_map = self._all_kind_fields(key)
+                ok = True
+                for _, ftype in fields_map.items():
+                    try:
+                        fsort = self._sort_for_type(ftype)
+                        self._lean_type_for_sort(fsort)
+                    except _UnsupportedLean:
+                        ok = False
+                        break
+                if not ok:
+                    del self.kind_types[key]
+                    changed = True
+
+        nodes = [("choice", k) for k in self.choice_types] + [("kind", k) for k in self.kind_types]
+        dep_map: dict[tuple[str, str], set[tuple[str, str]]] = {}
+        for tag, key in nodes:
+            ds: set[tuple[str, str]] = set()
+            if tag == "choice":
+                payloads = getattr(csets[key], "payloads", {}) or {}
+                for choice in csets[key].choices:
+                    for _, ftype in payloads.get(choice, {}).items():
+                        ds.update(self._type_deps(ftype))
+            else:
+                for _, ftype in self._all_kind_fields(key).items():
+                    ds.update(self._type_deps(ftype))
+            dep_map[(tag, key)] = ds
+
+        ordered: list[tuple[str, str]] = []
+        state: dict[tuple[str, str], int] = {}
+        cyclic_nodes: set[tuple[str, str]] = set()
+
+        def dfs(n):
+            st = state.get(n, 0)
+            if st == 2:
+                return n not in cyclic_nodes
+            if st == 1:
+                cyclic_nodes.add(n)
+                return False
+            state[n] = 1
             ok = True
-            for fname, ftype in fields_map.items():
-                try:
+            for d in dep_map.get(n, ()):
+                if d == n or not dfs(d):
+                    ok = False
+            state[n] = 2
+            if not ok:
+                cyclic_nodes.add(n)
+                return False
+            ordered.append(n)
+            return True
+
+        for n in nodes:
+            dfs(n)
+
+        for tag, key in cyclic_nodes:
+            if tag == "choice":
+                self.choice_types.pop(key, None)
+            else:
+                self.kind_types.pop(key, None)
+
+        for tag, key in ordered:
+            if tag == "choice":
+                cset = csets[key]
+                lname = self.choice_types[key]
+                payloads = getattr(cset, "payloads", {}) or {}
+                ctor_lines = []
+                can_derive_eq = True
+                for choice in cset.choices:
+                    cname = self.names.mangle(choice, namespace=f"choice:{key}")
+                    self.choice_ctors[(key, choice)] = f"{lname}.{cname}"
+                    pfields = payloads.get(choice, {})
+                    if pfields:
+                        arg_parts = []
+                        for fname, ftype in pfields.items():
+                            fsort = self._sort_for_type(ftype)
+                            fltype = self._lean_type_for_sort(fsort)
+                            if not self._sort_has_dec_eq(fsort):
+                                can_derive_eq = False
+                            mfn = self.names.mangle(fname, namespace=f"cfield:{key}:{choice}")
+                            arg_parts.append(f"({mfn} : {fltype})")
+                        ctor_lines.append(f"  | {cname} " + " ".join(arg_parts))
+                    else:
+                        ctor_lines.append(f"  | {cname}")
+                block = [f"inductive {lname} where", *ctor_lines]
+                if can_derive_eq:
+                    block.append("  deriving DecidableEq")
+                    self.choice_dec_eq.add(key)
+                self.decls.append("\n".join(block))
+            else:
+                lname = self.kind_types[key]
+                fields_map = self._all_kind_fields(key)
+                adjs_list = self._all_stored_adjs(key)
+                field_entries = {}
+                adj_entries = {}
+                lines = [f"structure {lname} where"]
+                can_derive_eq = True
+                for fname, ftype in fields_map.items():
                     fsort = self._sort_for_type(ftype)
                     fltype = self._lean_type_for_sort(fsort)
-                except _UnsupportedLean:
-                    ok = False
-                    break
-                mfn = self.names.mangle(fname, namespace=f"kfield:{key}")
-                field_entries[fname] = (mfn, fsort)
-                lines.append(f"  {mfn} : {fltype}")
-            if not ok:
-                del self.kind_types[key]
-                continue
-            for aname in adjs_list:
-                man = self.names.mangle(f"adj_{aname}", namespace=f"kfield:{key}")
-                adj_entries[aname] = man
-                lines.append(f"  {man} : Bool")
-            if len(lines) == 1:
-                lines.append("  es_unit : Unit := ()")
-            self.kind_fields[key] = field_entries
-            self.kind_adjs[key] = adj_entries
-            self.decls.append("\n".join(lines))
+                    if not self._sort_has_dec_eq(fsort):
+                        can_derive_eq = False
+                    mfn = self.names.mangle(fname, namespace=f"kfield:{key}")
+                    field_entries[fname] = (mfn, fsort)
+                    lines.append(f"  {mfn} : {fltype}")
+                for aname in adjs_list:
+                    man = self.names.mangle(f"adj_{aname}", namespace=f"kfield:{key}")
+                    adj_entries[aname] = man
+                    lines.append(f"  {man} : Bool")
+                if len(lines) == 1:
+                    lines.append("  es_unit : Unit := ()")
+                if can_derive_eq:
+                    lines.append("  deriving DecidableEq")
+                    self.kind_dec_eq.add(key)
+                self.kind_fields[key] = field_entries
+                self.kind_adjs[key] = adj_entries
+                self.decls.append("\n".join(lines))
 
     def _emit_assumptions(self):
         raw_assumptions = getattr(self.compiler, "assumptions", None)
@@ -852,6 +1147,7 @@ class _LeanEmitter:
             entries = [(getattr(a, "name", f"assumption_{i}"), a) for i, a in enumerate(raw_assumptions, 1)]
         else:
             return
+        globals_map = getattr(getattr(self.compiler, "globals", None), "names", {}) or {}
         for key, item in entries:
             if isinstance(item, dict):
                 aname = item.get("name") or str(key)
@@ -860,34 +1156,58 @@ class _LeanEmitter:
                 aname = getattr(item, "name", None) or str(key)
                 sym = getattr(item, "sym", None) or getattr(item, "cond_sym", None) or getattr(item, "cond", None)
             ax_name = self.names.mangle(f"assumption_{aname}", namespace="axiom")
+            self.assumption_syms[aname] = sym
             if sym is None:
                 prop_name = self.names.mangle(f"assumption_prop_{aname}", namespace="axiom")
-                self.decls.append(f"opaque {prop_name} : Prop\naxiom {ax_name} : {prop_name}")
+                self.assumption_decls[aname] = f"opaque {prop_name} : Prop\naxiom {ax_name} : {prop_name}"
                 self.assumption_names.append(ax_name)
+                self.assumption_display_names.append(aname)
                 continue
             try:
-                env = dict(self.global_env)
                 free = _collect_free_vars(sym)
+                if any(slot in self.fixed_global_env for slot in free):
+                    raise _UnsupportedLean("assumption mentions fixed constant")
+                env = dict(self.fixed_global_env)
                 wholes = _collect_whole_slots(sym)
-                binders = []
+                opaque_lines = []
                 for slot, (vname, vtype) in free.items():
                     if slot in env:
                         continue
+                    if slot not in globals_map:
+                        raise _UnsupportedLean("non-global assumption variable")
                     vsort = self._sort_for_type(vtype, whole=(slot in wholes))
                     vltype = self._lean_type_for_sort(vsort)
-                    mv = self.names.mangle(vname or str(slot), namespace=f"axvar:{ax_name}")
+                    mv = self.names.mangle(f"assump_var_{aname}_{vname or slot}", namespace="assump_var")
                     env[slot] = (mv, vsort)
-                    binders.append(f"({mv} : {vltype})")
+                    opaque_lines.append(f"opaque {mv} : {vltype}")
                 prop = self._lower_prop(sym, env, env)
-                if binders:
-                    self.decls.append(f"axiom {ax_name} " + " ".join(binders) + f" : {prop}")
-                else:
-                    self.decls.append(f"axiom {ax_name} : {prop}")
+                block = "\n".join(opaque_lines + [f"axiom {ax_name} : {prop}"])
+                self.assumption_decls[aname] = block
                 self.assumption_names.append(ax_name)
+                self.assumption_display_names.append(aname)
             except _UnsupportedLean:
                 prop_name = self.names.mangle(f"assumption_prop_{aname}", namespace="axiom")
-                self.decls.append(f"opaque {prop_name} : Prop\naxiom {ax_name} : {prop_name}")
+                self.assumption_decls[aname] = f"opaque {prop_name} : Prop\naxiom {ax_name} : {prop_name}"
                 self.assumption_names.append(ax_name)
+                self.assumption_display_names.append(aname)
+
+    def _record_div_guard(self, guard_prop: str):
+        g = guard_prop
+        if self._cur_path_conds:
+            cond = " ∧ ".join(self._cur_path_conds)
+            g = f"(({cond}) → {g})"
+        if self._cur_lets:
+            g = self._wrap_lets(self._cur_lets, g)
+        self._div_guards.append(g)
+
+    def _with_div_guards(self, goal: str) -> str:
+        if not self._div_guards:
+            return goal
+        uniq = list(dict.fromkeys(self._div_guards))
+        return "(" + " ∧ ".join(uniq + [goal]) + ")"
+
+    def _obligation_assumptions(self, explicit: tuple[str, ...] = ()) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(explicit))
 
     def _lower_expr(self, node, env: dict, old_env: dict, answer_info: tuple[str, str] | None = None) -> tuple[str, str]:
         if node is None:
@@ -896,9 +1216,12 @@ class _LeanEmitter:
             raise _UnsupportedLean(node.reason or "unknown value")
         if isinstance(node, SConst):
             val = node.value
+            if hasattr(val, "tag"):
+                val = val.tag
             if val is None:
                 if node.type_ and node.type_.endswith("?"):
-                    return "none", self._sort_for_type(node.type_)
+                    osort = self._sort_for_type(node.type_)
+                    return f"(none : {self._lean_type_for_sort(osort)})", osort
                 raise _UnsupportedLean("nothing without optional type")
             if isinstance(val, bool) or node.type_ == "yes or no":
                 return ("true" if val else "false"), "bool"
@@ -954,10 +1277,12 @@ class _LeanEmitter:
             if node.op == "/":
                 lc = self._coerce(lcode, lsort, "rat")
                 rc = self._coerce(rcode, rsort, "rat")
+                self._record_div_guard(f"(¬ EsRat.eq {rc} (EsRat.ofInt 0))")
                 return f"(EsRat.div {lc} {rc})", "rat"
             if node.op == "%":
                 if lsort == "int" and rsort == "int":
-                    return f"({lcode} % {rcode})", "int"
+                    self._record_div_guard(f"({rcode} ≠ 0)")
+                    return f"(Int.fmod {lcode} {rcode})", "int"
                 raise _UnsupportedLean("remainder on non-whole values")
             if node.op in ("+", "-", "*"):
                 if lsort == "int" and rsort == "int":
@@ -992,8 +1317,14 @@ class _LeanEmitter:
             return f"(decide ({prop}))", "bool"
         if isinstance(node, SCond):
             prop = self._lower_prop(node.cond, env, old_env, answer_info)
-            tcode, tsort = self._lower_expr(node.then_expr, env, old_env, answer_info)
-            ecode, esort = self._lower_expr(node.else_expr, env, old_env, answer_info)
+            saved_pc = list(self._cur_path_conds)
+            try:
+                self._cur_path_conds = saved_pc + [prop]
+                tcode, tsort = self._lower_expr(node.then_expr, env, old_env, answer_info)
+                self._cur_path_conds = saved_pc + [f"(¬ {prop})"]
+                ecode, esort = self._lower_expr(node.else_expr, env, old_env, answer_info)
+            finally:
+                self._cur_path_conds = saved_pc
             if tsort == esort:
                 return f"(if {prop} then {tcode} else {ecode})", tsort
             if {tsort, esort} == {"int", "rat"}:
@@ -1013,13 +1344,20 @@ class _LeanEmitter:
             w = node.workout
             if w is None or id(w) not in self.workout_defs:
                 raise _UnsupportedLean("unlowered worked-out value")
-            wname, wparams, wret = self.workout_defs[id(w)]
+            wname, wparams, wret, w_pre_hyps, w_div_guards = self.workout_defs[id(w)]
             if len(node.args) != len(wparams):
                 raise _UnsupportedLean("mismatched argument count")
             rendered_args = []
-            for arg, (_, psort) in zip(node.args, wparams):
+            for arg, (_, psort, _) in zip(node.args, wparams):
                 acode, asort = self._lower_expr(arg, env, old_env, answer_info)
                 rendered_args.append(self._coerce(acode, asort, psort))
+            for req in list(w_pre_hyps) + list(w_div_guards):
+                if wparams:
+                    lam_binders = " ".join(f"({mn} : {lt})" for mn, _, lt in wparams)
+                    arg_str = " ".join(rendered_args)
+                    self._record_div_guard(f"((fun {lam_binders} => {req}) {arg_str})")
+                else:
+                    self._record_div_guard(req)
             if rendered_args:
                 return f"({wname} " + " ".join(rendered_args) + ")", wret
             return wname, wret
@@ -1029,7 +1367,8 @@ class _LeanEmitter:
             ltype = self.kind_types[node.kind]
             fmap = self.kind_fields[node.kind]
             parts = []
-            for fname, fval in node.fields:
+            for entry in node.fields:
+                fname, fval = entry[0], entry[1]
                 if fname not in fmap:
                     raise _UnsupportedLean(f"unknown record field {fname}")
                 mfn, fsort = fmap[fname]
@@ -1040,9 +1379,12 @@ class _LeanEmitter:
             if node.kind not in self.kind_types:
                 raise _UnsupportedLean(f"unlowered record copy {node.kind}")
             scode, ssort = self._lower_expr(node.source, env, old_env, answer_info)
+            if not node.updates:
+                return scode, ssort
             fmap = self.kind_fields[node.kind]
             parts = []
-            for fname, fval in node.updates:
+            for entry in node.updates:
+                fname, fval = entry[0], entry[1]
                 if fname not in fmap:
                     raise _UnsupportedLean(f"unknown record field {fname}")
                 mfn, fsort = fmap[fname]
@@ -1054,7 +1396,9 @@ class _LeanEmitter:
             if ctor is None:
                 raise _UnsupportedLean(f"unknown choice variant {node.variant}")
             args = []
-            for _, fval, ftype in node.fields:
+            for entry in node.fields:
+                fval = entry[1]
+                ftype = entry[2] if len(entry) > 2 else None
                 vcode, vsort = self._lower_expr(fval, env, old_env, answer_info)
                 target_sort = self._sort_for_type(ftype) if ftype else vsort
                 args.append(self._coerce(vcode, vsort, target_sort))
@@ -1075,6 +1419,8 @@ class _LeanEmitter:
             if elem_sort is None:
                 raise _UnsupportedLean("untyped empty list")
             coerced = [self._coerce(ic, is_, elem_sort) for ic, is_ in rendered]
+            if not coerced:
+                return f"([] : List {self._lean_type_for_sort(elem_sort)})", f"list:{elem_sort}"
             return "[" + ", ".join(coerced) + "]", f"list:{elem_sort}"
         if isinstance(node, SCollLen):
             tcode, _ = self._lower_expr(node.target, env, old_env, answer_info)
@@ -1083,12 +1429,18 @@ class _LeanEmitter:
             ecode, _ = self._lower_expr(node.expr, env, old_env, answer_info)
             return f"(Int.ofNat ({ecode}).length)", "int"
         if isinstance(node, SStrConcat):
-            parts = [self._lower_expr(p, env, old_env, answer_info)[0] for p in node.parts]
+            parts = []
+            for p in node.parts:
+                psym = p[0] if isinstance(p, tuple) else p
+                pcode, psort = self._lower_expr(psym, env, old_env, answer_info)
+                if psort != "text":
+                    raise _UnsupportedLean("non-text interpolation")
+                parts.append(pcode)
             if not parts:
                 return '""', "text"
             return "(" + " ++ ".join(parts) + ")", "text"
         if isinstance(node, SMustSucceed):
-            return self._lower_expr(node.inner, env, old_env, answer_info)
+            raise _UnsupportedLean("or else fail because")
         if isinstance(node, SRound):
             icode, isort = self._lower_expr(node.inner, env, old_env, answer_info)
             if isort == "int":
@@ -1135,8 +1487,10 @@ class _LeanEmitter:
             raise _UnsupportedLean(f"unsupported logical connective {cond.op}")
         if isinstance(cond, SCmp):
             if cond.op == "perm":
-                lcode, _ = self._lower_expr(cond.left, env, old_env, answer_info)
-                rcode, _ = self._lower_expr(cond.right, env, old_env, answer_info)
+                lcode, lsort = self._lower_expr(cond.left, env, old_env, answer_info)
+                rcode, rsort = self._lower_expr(cond.right, env, old_env, answer_info)
+                if self._sort_contains_rat(lsort) or self._sort_contains_rat(rsort):
+                    raise _UnsupportedLean("permutation check on rational list")
                 return f"(List.Perm {lcode} {rcode})"
             lcode, lsort = self._lower_expr(cond.left, env, old_env, answer_info)
             rcode, rsort = self._lower_expr(cond.right, env, old_env, answer_info)
@@ -1162,12 +1516,28 @@ class _LeanEmitter:
                     return f"(EsRat.le {rc} {lc})"
                 raise _UnsupportedLean(f"unsupported comparison {cond.op}")
             if lsort != rsort:
-                if lsort.startswith("option:") and lsort[len("option:"):] == rsort:
+                if lsort.startswith("option:") and (lsort[len("option:"):] == rsort or (lsort == "option:rat" and rsort == "int")):
                     rcode = self._coerce(rcode, rsort, lsort)
-                elif rsort.startswith("option:") and rsort[len("option:"):] == lsort:
+                    rsort = lsort
+                elif rsort.startswith("option:") and (rsort[len("option:"):] == lsort or (rsort == "option:rat" and lsort == "int")):
                     lcode = self._coerce(lcode, lsort, rsort)
+                    lsort = rsort
                 else:
                     raise _UnsupportedLean(f"incompatible comparison kinds {lsort} and {rsort}")
+            if lsort == "option:rat":
+                if cond.op == "==":
+                    return f"(EsRat.optEq {lcode} {rcode})"
+                if cond.op == "!=":
+                    return f"(¬ EsRat.optEq {lcode} {rcode})"
+                raise _UnsupportedLean(f"unsupported comparison {cond.op}")
+            if lsort == "list:rat":
+                if cond.op == "==":
+                    return f"(EsRat.listEq {lcode} {rcode})"
+                if cond.op == "!=":
+                    return f"(¬ EsRat.listEq {lcode} {rcode})"
+                raise _UnsupportedLean(f"unsupported comparison {cond.op}")
+            if self._sort_contains_rat(lsort):
+                raise _UnsupportedLean("equality on compound rational structure")
             if cond.op == "==":
                 return f"({lcode} = {rcode})"
             if cond.op == "!=":
@@ -1214,9 +1584,17 @@ class _LeanEmitter:
                 raise _UnsupportedLean(f"unknown adjective {cond.adj}")
             return f"(({tcode}).{man} = true)"
         if isinstance(cond, SInColl):
-            ncode, _ = self._lower_expr(cond.needle, env, old_env, answer_info)
-            ccode, _ = self._lower_expr(cond.container, env, old_env, answer_info)
-            return f"({ncode} ∈ {ccode})"
+            ncode, nsort = self._lower_expr(cond.needle, env, old_env, answer_info)
+            ccode, csort = self._lower_expr(cond.container, env, old_env, answer_info)
+            if not csort.startswith("list:"):
+                raise _UnsupportedLean("membership on non-list collection")
+            esort = csort[len("list:"):]
+            nc = self._coerce(ncode, nsort, esort)
+            if esort == "rat":
+                return f"(EsRat.mem {nc} {ccode})"
+            if self._sort_contains_rat(esort):
+                raise _UnsupportedLean("membership on compound rational list")
+            return f"({nc} ∈ {ccode})"
         if isinstance(cond, SQuant):
             return self._lower_quant(cond, env, old_env, answer_info)
         if isinstance(cond, SIsKind):
@@ -1272,18 +1650,8 @@ class _LeanEmitter:
                 sub_env[cond.var_slot] = (bvar, esort)
             body = self._lower_prop(cond.body_cond, sub_env, old_env, answer_info)
             return self._wrap_quant(quant, f"({bvar} : {eltype})", guard, body)
-        if domain == "kind" and cond.kind_name in self.kind_types:
-            kltype = self.kind_types[cond.kind_name]
-            ksort = f"kind:{cond.kind_name}"
-            sub_env = dict(env)
-            slot_key = cond.var_slot or cond.kind_name
-            sub_env[slot_key] = (bvar, ksort)
-            guards = []
-            for adj_name in cond.adjs:
-                guards.append(self._lower_prop(SAdj(SVar(slot_key, str(slot_key), cond.kind_name), adj_name, cond.kind_name), sub_env, old_env, answer_info))
-            guard = "(" + " ∧ ".join(guards) + ")" if guards else None
-            body = self._lower_prop(cond.body_cond, sub_env, old_env, answer_info)
-            return self._wrap_quant(quant, f"({bvar} : {kltype})", guard, body)
+        if domain == "kind":
+            raise _UnsupportedLean("world quantifier over kind instances")
         raise _UnsupportedLean(f"unsupported domain {domain}")
 
     @staticmethod
@@ -1302,77 +1670,172 @@ class _LeanEmitter:
             return f"(∃ {binder}, {body})"
         raise _UnsupportedLean(f"unsupported scope {quant}")
 
-    def _lower_steps_to_expr(self, steps: tuple, env: dict, old_env: dict, ret_sort: str, path_conds: list[str], inline_promises: list[tuple[SPromise, list[str], dict]]) -> str:
+    def _wrap_lets(self, lets: list[tuple[str, str]], body: str) -> str:
+        out = body
+        for lvar, lval in reversed(lets):
+            out = f"(let {lvar} := {lval}; {out})"
+        return out
+
+    def _collect_inline_promises(self, steps) -> list[SPromise]:
+        found: list[SPromise] = []
+        for step in steps or ():
+            if isinstance(step, SPromise):
+                found.append(step)
+            elif isinstance(step, SSeq):
+                found.extend(self._collect_inline_promises(step.steps))
+            elif isinstance(step, SAtomic):
+                found.extend(self._collect_inline_promises(step.body))
+            elif isinstance(step, SIf):
+                for _, body in step.branches:
+                    found.extend(self._collect_inline_promises(body))
+                found.extend(self._collect_inline_promises(step.else_steps))
+            elif isinstance(step, STry):
+                found.extend(self._collect_inline_promises(step.body))
+                for _, hbody in step.handlers:
+                    found.extend(self._collect_inline_promises(hbody))
+                found.extend(self._collect_inline_promises(step.always_steps))
+            elif isinstance(step, SLoop):
+                found.extend(self._collect_inline_promises(step.body))
+            elif isinstance(step, SFind):
+                found.extend(self._collect_inline_promises(step.none_body))
+        return found
+
+    def _emit_unsupported_owner_obs(self, owner_name: str, owner_line, post_clauses, sym_body, aliases, owner_key: str):
+        for idx, (_, c_line) in enumerate(post_clauses, 1):
+            ob_name = self.names.fresh(f"thm_{owner_name}_{_line_number(c_line) or idx}")
+            if self._matches_target(ob_name, aliases):
+                self.obligations.append(LeanObligation(
+                    name=ob_name,
+                    source_file=_line_file(c_line or owner_line),
+                    line=_line_number(c_line or owner_line),
+                    english_text=_line_text(c_line or owner_line, f"promise on {owner_name}"),
+                    lean_code="",
+                    line_obj=c_line or owner_line,
+                    assumptions=self._obligation_assumptions(),
+                    owner_key=owner_key,
+                ))
+        for idx, prom in enumerate(self._collect_inline_promises(sym_body), 1):
+            ob_name = self.names.fresh(f"thm_{owner_name}_inline_{_line_number(prom.line) or idx}")
+            if self._matches_target(ob_name, aliases):
+                self.obligations.append(LeanObligation(
+                    name=ob_name,
+                    source_file=_line_file(prom.line or owner_line),
+                    line=_line_number(prom.line or owner_line),
+                    english_text=prom.text or _line_text(prom.line, f"promise in {owner_name}"),
+                    lean_code="",
+                    line_obj=prom.line or owner_line,
+                    assumptions=self._obligation_assumptions(tuple(sorted(getattr(prom, "assumptions", ()) or ()))),
+                    owner_key=owner_key,
+                ))
+
+    def _lower_steps_to_expr(
+        self,
+        steps: tuple,
+        env: dict,
+        old_env: dict,
+        ret_sort: str,
+        path_conds: list[str],
+        inline_promises: list[tuple[SPromise, list[str], dict, list[tuple[str, str]], tuple[str, ...]]],
+        let_bindings: list[tuple[str, str]] | None = None,
+    ) -> str:
         if not steps:
             raise _UnsupportedLean("missing final answer")
+        lets = list(let_bindings) if let_bindings else []
         head, tail = steps[0], steps[1:]
-        if head is None or isinstance(head, (SNoop, SRefinementCheck)):
-            return self._lower_steps_to_expr(tail, env, old_env, ret_sort, path_conds, inline_promises)
-        if isinstance(head, SSeq):
-            return self._lower_steps_to_expr(tuple(head.steps) + tail, env, old_env, ret_sort, path_conds, inline_promises)
-        if isinstance(head, SAtomic):
-            return self._lower_steps_to_expr(tuple(head.body) + tail, env, old_env, ret_sort, path_conds, inline_promises)
-        if isinstance(head, SPromise):
-            inline_promises.append((head, list(path_conds), dict(env)))
-            return self._lower_steps_to_expr(tail, env, old_env, ret_sort, path_conds, inline_promises)
-        if isinstance(head, SReturn):
-            if head.expr is None:
-                raise _UnsupportedLean("empty return")
-            ecode, esort = self._lower_expr(head.expr, env, old_env)
-            return self._coerce(ecode, esort, ret_sort)
-        if isinstance(head, SAssign):
-            if head.target_kind != "var":
-                raise _UnsupportedLean("non-local mutation in pure value")
-            ecode, esort = self._lower_expr(head.expr, env, old_env)
-            lvar = self.names.mangle(head.name or str(head.target), namespace=f"let:{id(head)}")
-            next_env = dict(env)
-            next_env[head.target] = (lvar, esort)
-            rest = self._lower_steps_to_expr(tail, next_env, old_env, ret_sort, path_conds, inline_promises)
-            return f"(let {lvar} := {ecode}; {rest})"
-        if isinstance(head, SAugAssign):
-            if head.target_kind != "var" or head.target not in env:
-                raise _UnsupportedLean("non-local update in pure value")
-            prev_code, prev_sort = env[head.target]
-            ecode, esort = self._lower_expr(head.expr, env, old_env)
-            if head.op == "/":
-                val_code = f"(EsRat.div {self._coerce(prev_code, prev_sort, 'rat')} {self._coerce(ecode, esort, 'rat')})"
-                val_sort = "rat"
-            elif head.op in ("+", "-", "*"):
-                if prev_sort == "int" and esort == "int":
-                    val_code = f"({prev_code} {head.op} {ecode})"
-                    val_sort = "int"
-                else:
-                    fn = {"+": "EsRat.add", "-": "EsRat.sub", "*": "EsRat.mul"}[head.op]
-                    val_code = f"({fn} {self._coerce(prev_code, prev_sort, 'rat')} {self._coerce(ecode, esort, 'rat')})"
+        saved_pc = self._cur_path_conds
+        saved_lets = self._cur_lets
+        self._cur_path_conds = list(path_conds)
+        self._cur_lets = list(lets)
+        try:
+            if head is None or isinstance(head, (SNoop, SRefinementCheck)):
+                return self._lower_steps_to_expr(tail, env, old_env, ret_sort, path_conds, inline_promises, lets)
+            if isinstance(head, SSeq):
+                return self._lower_steps_to_expr(tuple(head.steps) + tail, env, old_env, ret_sort, path_conds, inline_promises, lets)
+            if isinstance(head, SAtomic):
+                return self._lower_steps_to_expr(tuple(head.body) + tail, env, old_env, ret_sort, path_conds, inline_promises, lets)
+            if isinstance(head, SPromise):
+                inline_promises.append((head, list(path_conds), dict(env), list(lets), tuple(self._div_guards)))
+                return self._lower_steps_to_expr(tail, env, old_env, ret_sort, path_conds, inline_promises, lets)
+            if isinstance(head, SReturn):
+                if head.expr is None:
+                    raise _UnsupportedLean("empty return")
+                ecode, esort = self._lower_expr(head.expr, env, old_env)
+                return self._coerce(ecode, esort, ret_sort)
+            if isinstance(head, SAssign):
+                if head.target_kind != "var":
+                    raise _UnsupportedLean("non-local mutation in pure value")
+                if self._is_lifecycle_assign(head):
+                    raise _UnsupportedLean("lifecycle state transition")
+                ecode, esort = self._lower_expr(head.expr, env, old_env)
+                lvar = self.names.fresh(head.name or str(head.target))
+                next_env = dict(env)
+                next_env[head.target] = (lvar, esort)
+                next_lets = lets + [(lvar, ecode)]
+                rest = self._lower_steps_to_expr(tail, next_env, old_env, ret_sort, path_conds, inline_promises, next_lets)
+                return f"(let {lvar} := {ecode}; {rest})"
+            if isinstance(head, SAugAssign):
+                if head.target_kind != "var" or head.target not in env:
+                    raise _UnsupportedLean("non-local update in pure value")
+                prev_code, prev_sort = env[head.target]
+                ecode, esort = self._lower_expr(head.expr, env, old_env)
+                if head.op == "/":
+                    rc = self._coerce(ecode, esort, "rat")
+                    self._record_div_guard(f"(¬ EsRat.eq {rc} (EsRat.ofInt 0))")
+                    val_code = f"(EsRat.div {self._coerce(prev_code, prev_sort, 'rat')} {rc})"
                     val_sort = "rat"
-            else:
-                raise _UnsupportedLean(f"unsupported update {head.op}")
-            lvar = self.names.mangle(str(head.target), namespace=f"aug:{id(head)}")
-            next_env = dict(env)
-            next_env[head.target] = (lvar, val_sort)
-            rest = self._lower_steps_to_expr(tail, next_env, old_env, ret_sort, path_conds, inline_promises)
-            return f"(let {lvar} := {val_code}; {rest})"
-        if isinstance(head, SIf):
-            negated: list[str] = []
-            parts: list[tuple[str, str]] = []
-            for cond, body in head.branches:
-                cprop = self._lower_prop(cond, env, old_env)
-                bsteps = tuple(body) if _steps_end_in_return(body) else tuple(body) + tail
-                bcode = self._lower_steps_to_expr(bsteps, env, old_env, ret_sort, path_conds + negated + [cprop], inline_promises)
-                parts.append((cprop, bcode))
-                negated.append(f"(¬ {cprop})")
-            if head.else_steps:
-                esteps = tuple(head.else_steps) if _steps_end_in_return(head.else_steps) else tuple(head.else_steps) + tail
-            else:
-                esteps = tail
-            else_code = self._lower_steps_to_expr(esteps, env, old_env, ret_sort, path_conds + negated, inline_promises)
-            out = else_code
-            for cprop, bcode in reversed(parts):
-                out = f"(if {cprop} then {bcode} else {out})"
-            return out
-        if isinstance(head, (SLoop, SAsk, SJudge, SFail, SCall, SOpaque, SMutate, SSetAdj)):
-            raise _UnsupportedLean(f"imperative or external step {type(head).__name__}")
-        raise _UnsupportedLean(f"unsupported step {type(head).__name__}")
+                elif head.op in ("+", "-", "*"):
+                    if prev_sort == "int" and esort == "int":
+                        val_code = f"({prev_code} {head.op} {ecode})"
+                        val_sort = "int"
+                    else:
+                        fn = {"+": "EsRat.add", "-": "EsRat.sub", "*": "EsRat.mul"}[head.op]
+                        val_code = f"({fn} {self._coerce(prev_code, prev_sort, 'rat')} {self._coerce(ecode, esort, 'rat')})"
+                        val_sort = "rat"
+                else:
+                    raise _UnsupportedLean(f"unsupported update {head.op}")
+                lvar = self.names.fresh(str(head.target))
+                next_env = dict(env)
+                next_env[head.target] = (lvar, val_sort)
+                next_lets = lets + [(lvar, val_code)]
+                rest = self._lower_steps_to_expr(tail, next_env, old_env, ret_sort, path_conds, inline_promises, next_lets)
+                return f"(let {lvar} := {val_code}; {rest})"
+            if isinstance(head, SIf):
+                negated: list[str] = []
+                parts: list[tuple[str, str]] = []
+                base_guards = list(self._div_guards)
+                all_branch_guards = list(base_guards)
+                for cond, body in head.branches:
+                    self._cur_path_conds = path_conds + negated
+                    self._cur_lets = list(lets)
+                    self._div_guards = list(base_guards)
+                    cprop = self._lower_prop(cond, env, old_env)
+                    bsteps = tuple(body) if _steps_end_in_return(body) else tuple(body) + tail
+                    bcode = self._lower_steps_to_expr(bsteps, env, old_env, ret_sort, path_conds + negated + [cprop], inline_promises, lets)
+                    for g in self._div_guards:
+                        if g not in all_branch_guards:
+                            all_branch_guards.append(g)
+                    parts.append((cprop, bcode))
+                    negated.append(f"(¬ {cprop})")
+                self._div_guards = list(base_guards)
+                if head.else_steps:
+                    esteps = tuple(head.else_steps) if _steps_end_in_return(head.else_steps) else tuple(head.else_steps) + tail
+                else:
+                    esteps = tail
+                else_code = self._lower_steps_to_expr(esteps, env, old_env, ret_sort, path_conds + negated, inline_promises, lets)
+                for g in self._div_guards:
+                    if g not in all_branch_guards:
+                        all_branch_guards.append(g)
+                self._div_guards = all_branch_guards
+                out = else_code
+                for cprop, bcode in reversed(parts):
+                    out = f"(if {cprop} then {bcode} else {out})"
+                return out
+            if isinstance(head, (SLoop, SAsk, SJudge, SFail, SCall, SIndirectCall, SFind, STry, SOpaque, SMutate, SSetAdj)):
+                raise _UnsupportedLean(f"imperative or external step {type(head).__name__}")
+            raise _UnsupportedLean(f"unsupported step {type(head).__name__}")
+        finally:
+            self._cur_path_conds = saved_pc
+            self._cur_lets = saved_lets
 
     def _build_param_hyps(self, params, pre_clauses, pre_sym) -> tuple[list[tuple[str, str, str]], dict, list[str]]:
         wholes = set()
@@ -1380,8 +1843,9 @@ class _LeanEmitter:
         for c_sym, _ in clauses:
             wholes.update(_collect_whole_slots(c_sym))
         param_specs = []
-        env = dict(self.global_env)
+        env = dict(self.fixed_global_env)
         hyps = []
+        refs = getattr(self.compiler, "refinements", {})
         for param in params:
             is_w = (param.name in wholes) or self.is_whole_type(param.type)
             psort = self._sort_for_type(param.type, whole=is_w)
@@ -1389,10 +1853,23 @@ class _LeanEmitter:
             mname = self.names.mangle(param.name, namespace=f"param:{id(param)}")
             param_specs.append((mname, psort, pltype))
             env[param.name] = (mname, psort)
-            for op, bound in self._refinement_bounds(param.type):
+            vnode = SVar(param.name, param.name, param.type)
+            rbounds = self._refinement_bounds(param.type)
+            for op, bound in rbounds:
                 bnode = SConst(bound, "number")
-                vnode = SVar(param.name, param.name, param.type)
                 hyps.append(self._lower_prop(SCmp(op, vnode, bnode), env, env))
+            if not rbounds and param.type in refs:
+                ref_obj = refs[param.type]
+                sym_fn = getattr(ref_obj, "sym_fn", None)
+                if callable(sym_fn):
+                    try:
+                        rsym = sym_fn(vnode)
+                        if rsym is not None:
+                            rprop = self._lower_prop(rsym, env, env)
+                            if rprop != "True":
+                                hyps.append(rprop)
+                    except _UnsupportedLean:
+                        pass
         for c_sym, _ in clauses:
             if c_sym is None:
                 continue
@@ -1440,22 +1917,25 @@ class _LeanEmitter:
             if not post_clauses and getattr(w, "post_line", None) is not None:
                 post_clauses = [(w.post_sym, w.post_line)]
             has_inline = self._has_promise_step(w.sym_body)
-            is_external = bool(getattr(w, "asks", False) or getattr(w, "actual_effects", None) or getattr(w, "actual_reads_external", None))
+            is_external = bool(
+                getattr(w, "asks", False)
+                or getattr(w, "direct_effects", None)
+                or getattr(w, "actual_effects", None)
+                or getattr(w, "direct_reads_external", None) is not None
+                or getattr(w, "actual_reads_external", None) is not None
+                or getattr(w, "uses_contract_dispatch", False)
+                or getattr(w, "uses_opaque_verb", False)
+            )
+            owner_key = f"workout:{id(w)}"
             if is_external or id(w) in cyclic:
-                for idx, (_, c_line) in enumerate(post_clauses, 1):
-                    ob_name = self.names.mangle(f"thm_{w.name}_{_line_number(c_line) or idx}", namespace="thm")
-                    if self._matches_target(ob_name, aliases):
-                        self.obligations.append(LeanObligation(
-                            name=ob_name,
-                            source_file=_line_file(c_line or w.line),
-                            line=_line_number(c_line or w.line),
-                            english_text=_line_text(c_line or w.line, f"promise on {w.name}"),
-                            lean_code="",
-                        ))
+                self._emit_unsupported_owner_obs(w.name, w.line, post_clauses, w.sym_body, aliases, owner_key)
                 continue
+            self._div_guards = []
+            self._cur_path_conds = []
+            self._cur_lets = []
             try:
                 param_specs, env, pre_hyps = self._build_param_hyps(w.params, getattr(w, "pre_clauses", ()), getattr(w, "pre_sym", None))
-                all_int_params = all(ps == "int" for _, ps, _ in param_specs)
+                all_int_params = bool(param_specs) and all(ps == "int" for _, ps, _ in param_specs)
                 want_int_ret = (
                     self.is_numeric_type(w.type)
                     and (
@@ -1469,26 +1949,30 @@ class _LeanEmitter:
                 )
                 ret_sort = self._sort_for_type(w.type, whole=want_int_ret)
                 ret_ltype = self._lean_type_for_sort(ret_sort)
-                inline_promises: list[tuple[SPromise, list[str], dict]] = []
-                body_code = self._lower_steps_to_expr(tuple(w.sym_body), env, env, ret_sort, [], inline_promises)
+                inline_promises: list[tuple[SPromise, list[str], dict, list[tuple[str, str]], tuple[str, ...]]] = []
+                try:
+                    body_code = self._lower_steps_to_expr(tuple(w.sym_body), env, env, ret_sort, [], inline_promises)
+                except _UnsupportedLean:
+                    if want_int_ret and not self.is_whole_type(w.type):
+                        self._div_guards = []
+                        self._cur_path_conds = []
+                        self._cur_lets = []
+                        ret_sort = self._sort_for_type(w.type, whole=False)
+                        ret_ltype = self._lean_type_for_sort(ret_sort)
+                        inline_promises = []
+                        body_code = self._lower_steps_to_expr(tuple(w.sym_body), env, env, ret_sort, [], inline_promises)
+                    else:
+                        raise
             except _UnsupportedLean:
-                for idx, (_, c_line) in enumerate(post_clauses, 1):
-                    ob_name = self.names.mangle(f"thm_{w.name}_{_line_number(c_line) or idx}", namespace="thm")
-                    if self._matches_target(ob_name, aliases):
-                        self.obligations.append(LeanObligation(
-                            name=ob_name,
-                            source_file=_line_file(c_line or w.line),
-                            line=_line_number(c_line or w.line),
-                            english_text=_line_text(c_line or w.line, f"promise on {w.name}"),
-                            lean_code="",
-                        ))
+                self._emit_unsupported_owner_obs(w.name, w.line, post_clauses, w.sym_body, aliases, owner_key)
                 continue
 
+            body_div_guards = list(self._div_guards)
             fn_name = self.names.mangle(w.name, namespace="workout")
             binders = " ".join(f"({mn} : {lt})" for mn, _, lt in param_specs)
-            header = f"def {fn_name} {binders} : {ret_ltype} :=" if binders else f"def {fn_name} : {ret_ltype} :="
+            header = f"@[simp] def {fn_name} {binders} : {ret_ltype} :=" if binders else f"@[simp] def {fn_name} : {ret_ltype} :="
             self.decls.append(f"{header}\n  {body_code}")
-            self.workout_defs[id(w)] = (fn_name, [(mn, ps) for mn, ps, _ in param_specs], ret_sort)
+            self.workout_defs[id(w)] = (fn_name, list(param_specs), ret_sort, tuple(pre_hyps), tuple(body_div_guards))
 
             call_expr = f"({fn_name} " + " ".join(mn for mn, _, _ in param_specs) + ")" if param_specs else fn_name
             answer_info = (call_expr, ret_sort)
@@ -1497,13 +1981,17 @@ class _LeanEmitter:
             binder_str = " " + " ".join(all_binders) if all_binders else ""
 
             for idx, (c_sym, c_line) in enumerate(post_clauses, 1):
-                ob_name = self.names.mangle(f"thm_{w.name}_{_line_number(c_line) or idx}", namespace="thm")
+                ob_name = self.names.fresh(f"thm_{w.name}_{_line_number(c_line) or idx}")
                 if not self._matches_target(ob_name, aliases):
                     continue
+                self._div_guards = list(body_div_guards)
+                self._cur_path_conds = []
+                self._cur_lets = []
                 try:
-                    goal = self._lower_prop(c_sym, env, env, answer_info)
-                    has_q = "∀" in goal
-                    tactics = _tactic_block((fn_name,), has_forall=has_q)
+                    raw_goal = self._lower_prop(c_sym, env, env, answer_info)
+                    goal = self._with_div_guards(raw_goal)
+                    has_q = ("∀" in goal) or ("→" in goal)
+                    tactics = _tactic_block((fn_name,), has_forall=has_q, allow_grind=self.allow_grind)
                     thm = f"theorem {ob_name}{binder_str} :\n    {goal} := {tactics}"
                 except _UnsupportedLean:
                     thm = ""
@@ -1513,28 +2001,40 @@ class _LeanEmitter:
                     line=_line_number(c_line or w.line),
                     english_text=_line_text(c_line or w.line, f"promise on {w.name}"),
                     lean_code=thm,
+                    line_obj=c_line or w.line,
+                    assumptions=self._obligation_assumptions(),
+                    owner_key=owner_key,
                 ))
 
             if has_inline:
-                for idx, (prom, pconds, penv) in enumerate(inline_promises, 1):
-                    ob_name = self.names.mangle(f"thm_{w.name}_inline_{_line_number(prom.line) or idx}", namespace="thm")
+                for idx, (prom, pconds, penv, plets, pguards) in enumerate(inline_promises, 1):
+                    ob_name = self.names.fresh(f"thm_{w.name}_inline_{_line_number(prom.line) or idx}")
                     if not self._matches_target(ob_name, aliases):
                         continue
+                    self._div_guards = list(pguards)
+                    self._cur_path_conds = list(pconds)
+                    self._cur_lets = list(plets)
                     try:
-                        goal = self._lower_prop(prom.cond, penv, env)
-                        extra_h = [f"(h_path_{j} : {pc})" for j, pc in enumerate(pconds, 1)]
-                        ibinders = all_binders + extra_h
-                        ibinder_str = " " + " ".join(ibinders) if ibinders else ""
-                        tactics = _tactic_block((fn_name,), has_forall=("∀" in goal))
-                        thm = f"theorem {ob_name}{ibinder_str} :\n    {goal} := {tactics}"
+                        raw_goal = self._lower_prop(prom.cond, penv, env)
+                        body_goal = f"(({' ∧ '.join(pconds)}) → {raw_goal})" if pconds else raw_goal
+                        wrapped_goal = self._wrap_lets(plets, body_goal)
+                        goal = self._with_div_guards(wrapped_goal)
+                        tactics = _tactic_block((fn_name,), has_forall=("∀" in goal or "→" in goal), allow_grind=self.allow_grind)
+                        thm = f"theorem {ob_name}{binder_str} :\n    {goal} := {tactics}"
                     except _UnsupportedLean:
                         thm = ""
+                    finally:
+                        self._cur_path_conds = []
+                        self._cur_lets = []
                     self.obligations.append(LeanObligation(
                         name=ob_name,
                         source_file=_line_file(prom.line or w.line),
                         line=_line_number(prom.line or w.line),
                         english_text=prom.text or _line_text(prom.line, f"promise in {w.name}"),
                         lean_code=thm,
+                        line_obj=prom.line or w.line,
+                        assumptions=self._obligation_assumptions(tuple(sorted(getattr(prom, "assumptions", ()) or ()))),
+                        owner_key=owner_key,
                     ))
 
     def _emit_procs(self):
@@ -1555,33 +2055,36 @@ class _LeanEmitter:
                     continue
                 aliases = (shape.verb,)
                 is_external = bool(
-                    getattr(shape, "actual_effects", None)
-                    or getattr(shape, "actual_reads_external", None)
+                    getattr(shape, "asks", False)
+                    or getattr(shape, "direct_asks_user", None) is not None
+                    or getattr(shape, "direct_effects", None)
+                    or getattr(shape, "actual_effects", None)
+                    or getattr(shape, "direct_reads_external", None) is not None
+                    or getattr(shape, "actual_reads_external", None) is not None
+                    or getattr(shape, "direct_waits", None) is not None
                     or getattr(shape, "actual_waits", None)
+                    or getattr(shape, "direct_ends", None) is not None
                     or getattr(shape, "actual_ends", None)
+                    or getattr(shape, "uses_contract_dispatch", False)
+                    or getattr(shape, "uses_opaque_verb", False)
                 )
+                owner_key = f"proc:{id(shape)}"
                 if is_external:
-                    for idx, (_, c_line) in enumerate(post_clauses, 1):
-                        ob_name = self.names.mangle(f"thm_{shape.verb}_{_line_number(c_line) or idx}", namespace="thm")
-                        if self._matches_target(ob_name, aliases):
-                            self.obligations.append(LeanObligation(
-                                name=ob_name,
-                                source_file=_line_file(c_line or shape.line),
-                                line=_line_number(c_line or shape.line),
-                                english_text=_line_text(c_line or shape.line, f"promise on {shape.verb}"),
-                                lean_code="",
-                            ))
+                    self._emit_unsupported_owner_obs(shape.verb, shape.line, post_clauses, shape.sym_body, aliases, owner_key)
                     continue
                 ret_type = getattr(shape, "return_type", None)
                 if ret_type is not None:
-                    self._emit_returning_proc(shape, post_clauses, aliases)
+                    self._emit_returning_proc(shape, post_clauses, aliases, owner_key)
                 else:
-                    self._emit_state_proc(shape, post_clauses, aliases)
+                    self._emit_state_proc(shape, post_clauses, aliases, owner_key)
 
-    def _emit_returning_proc(self, shape, post_clauses, aliases):
+    def _emit_returning_proc(self, shape, post_clauses, aliases, owner_key: str):
+        self._div_guards = []
+        self._cur_path_conds = []
+        self._cur_lets = []
         try:
             param_specs, env, pre_hyps = self._build_param_hyps(shape.params, getattr(shape, "pre_clauses", ()), getattr(shape, "pre_sym", None))
-            all_int_params = all(ps == "int" for _, ps, _ in param_specs)
+            all_int_params = bool(param_specs) and all(ps == "int" for _, ps, _ in param_specs)
             want_int_ret = (
                 self.is_numeric_type(shape.return_type)
                 and (
@@ -1595,35 +2098,43 @@ class _LeanEmitter:
             )
             ret_sort = self._sort_for_type(shape.return_type, whole=want_int_ret)
             ret_ltype = self._lean_type_for_sort(ret_sort)
-            inline_promises: list[tuple[SPromise, list[str], dict]] = []
-            body_code = self._lower_steps_to_expr(tuple(shape.sym_body), env, env, ret_sort, [], inline_promises)
+            inline_promises: list[tuple[SPromise, list[str], dict, list[tuple[str, str]], tuple[str, ...]]] = []
+            try:
+                body_code = self._lower_steps_to_expr(tuple(shape.sym_body), env, env, ret_sort, [], inline_promises)
+            except _UnsupportedLean:
+                if want_int_ret and not self.is_whole_type(shape.return_type):
+                    self._div_guards = []
+                    self._cur_path_conds = []
+                    self._cur_lets = []
+                    ret_sort = self._sort_for_type(shape.return_type, whole=False)
+                    ret_ltype = self._lean_type_for_sort(ret_sort)
+                    inline_promises = []
+                    body_code = self._lower_steps_to_expr(tuple(shape.sym_body), env, env, ret_sort, [], inline_promises)
+                else:
+                    raise
         except _UnsupportedLean:
-            for idx, (_, c_line) in enumerate(post_clauses, 1):
-                ob_name = self.names.mangle(f"thm_{shape.verb}_{_line_number(c_line) or idx}", namespace="thm")
-                if self._matches_target(ob_name, aliases):
-                    self.obligations.append(LeanObligation(
-                        name=ob_name,
-                        source_file=_line_file(c_line or shape.line),
-                        line=_line_number(c_line or shape.line),
-                        english_text=_line_text(c_line or shape.line, f"promise on {shape.verb}"),
-                        lean_code="",
-                    ))
+            self._emit_unsupported_owner_obs(shape.verb, shape.line, post_clauses, shape.sym_body, aliases, owner_key)
             return
+        body_div_guards = list(self._div_guards)
         fn_name = self.names.mangle(shape.verb, namespace="proc")
         binders = " ".join(f"({mn} : {lt})" for mn, _, lt in param_specs)
-        header = f"def {fn_name} {binders} : {ret_ltype} :=" if binders else f"def {fn_name} : {ret_ltype} :="
+        header = f"@[simp] def {fn_name} {binders} : {ret_ltype} :=" if binders else f"@[simp] def {fn_name} : {ret_ltype} :="
         self.decls.append(f"{header}\n  {body_code}")
         call_expr = f"({fn_name} " + " ".join(mn for mn, _, _ in param_specs) + ")" if param_specs else fn_name
         answer_info = (call_expr, ret_sort)
         all_binders = [f"({mn} : {lt})" for mn, _, lt in param_specs] + [f"(h_pre_{i} : {hp})" for i, hp in enumerate(pre_hyps, 1)]
         binder_str = " " + " ".join(all_binders) if all_binders else ""
         for idx, (c_sym, c_line) in enumerate(post_clauses, 1):
-            ob_name = self.names.mangle(f"thm_{shape.verb}_{_line_number(c_line) or idx}", namespace="thm")
+            ob_name = self.names.fresh(f"thm_{shape.verb}_{_line_number(c_line) or idx}")
             if not self._matches_target(ob_name, aliases):
                 continue
+            self._div_guards = list(body_div_guards)
+            self._cur_path_conds = []
+            self._cur_lets = []
             try:
-                goal = self._lower_prop(c_sym, env, env, answer_info)
-                tactics = _tactic_block((fn_name,), has_forall=("∀" in goal))
+                raw_goal = self._lower_prop(c_sym, env, env, answer_info)
+                goal = self._with_div_guards(raw_goal)
+                tactics = _tactic_block((fn_name,), has_forall=("∀" in goal or "→" in goal), allow_grind=self.allow_grind)
                 thm = f"theorem {ob_name}{binder_str} :\n    {goal} := {tactics}"
             except _UnsupportedLean:
                 thm = ""
@@ -1633,37 +2144,89 @@ class _LeanEmitter:
                 line=_line_number(c_line or shape.line),
                 english_text=_line_text(c_line or shape.line, f"promise on {shape.verb}"),
                 lean_code=thm,
+                line_obj=c_line or shape.line,
+                assumptions=self._obligation_assumptions(),
+                owner_key=owner_key,
+            ))
+        for idx, (prom, pconds, penv, plets, pguards) in enumerate(inline_promises, 1):
+            ob_name = self.names.fresh(f"thm_{shape.verb}_inline_{_line_number(prom.line) or idx}")
+            if not self._matches_target(ob_name, aliases):
+                continue
+            self._div_guards = list(pguards)
+            self._cur_path_conds = list(pconds)
+            self._cur_lets = list(plets)
+            try:
+                raw_goal = self._lower_prop(prom.cond, penv, env)
+                body_goal = f"(({' ∧ '.join(pconds)}) → {raw_goal})" if pconds else raw_goal
+                wrapped_goal = self._wrap_lets(plets, body_goal)
+                goal = self._with_div_guards(wrapped_goal)
+                tactics = _tactic_block((fn_name,), has_forall=("∀" in goal or "→" in goal), allow_grind=self.allow_grind)
+                thm = f"theorem {ob_name}{binder_str} :\n    {goal} := {tactics}"
+            except _UnsupportedLean:
+                thm = ""
+            finally:
+                self._cur_path_conds = []
+                self._cur_lets = []
+            self.obligations.append(LeanObligation(
+                name=ob_name,
+                source_file=_line_file(prom.line or shape.line),
+                line=_line_number(prom.line or shape.line),
+                english_text=prom.text or _line_text(prom.line, f"promise in {shape.verb}"),
+                lean_code=thm,
+                line_obj=prom.line or shape.line,
+                assumptions=self._obligation_assumptions(tuple(sorted(getattr(prom, "assumptions", ()) or ()))),
+                owner_key=owner_key,
             ))
 
-    def _apply_state_steps(self, steps: tuple, env: dict, old_env: dict, path_conds: list[str], inline_promises: list) -> list[tuple[list[str], dict]]:
+    def _apply_state_steps(
+        self,
+        steps: tuple,
+        env: dict,
+        old_env: dict,
+        path_conds: list[str],
+        inline_promises: list,
+        param_slots: set,
+    ) -> tuple[list[tuple[list[str], dict]], list[tuple[list[str], dict]]]:
         states = [(list(path_conds), dict(env))]
+        stopped: list[tuple[list[str], dict]] = []
         for step in steps:
+            if not states:
+                break
             if step is None or isinstance(step, (SNoop, SRefinementCheck)):
                 continue
             if isinstance(step, SSeq):
                 nxt = []
                 for pconds, cur_env in states:
-                    nxt.extend(self._apply_state_steps(tuple(step.steps), cur_env, old_env, pconds, inline_promises))
+                    cont, stp = self._apply_state_steps(tuple(step.steps), cur_env, old_env, pconds, inline_promises, param_slots)
+                    nxt.extend(cont)
+                    stopped.extend(stp)
                 states = nxt
                 continue
             if isinstance(step, SAtomic):
                 nxt = []
                 for pconds, cur_env in states:
-                    nxt.extend(self._apply_state_steps(tuple(step.body), cur_env, old_env, pconds, inline_promises))
+                    cont, stp = self._apply_state_steps(tuple(step.body), cur_env, old_env, pconds, inline_promises, param_slots)
+                    nxt.extend(cont)
+                    stopped.extend(stp)
                 states = nxt
                 continue
             if isinstance(step, SPromise):
                 for pconds, cur_env in states:
-                    inline_promises.append((step, list(pconds), dict(cur_env)))
+                    inline_promises.append((step, list(pconds), dict(cur_env), tuple(self._div_guards)))
                 continue
             if isinstance(step, SAssign):
+                if self._is_lifecycle_assign(step):
+                    raise _UnsupportedLean("lifecycle state transition")
                 nxt = []
                 for pconds, cur_env in states:
+                    self._cur_path_conds = list(pconds)
                     vcode, vsort = self._lower_expr(step.expr, cur_env, old_env)
                     new_env = dict(cur_env)
                     if step.target_kind == "var":
+                        if self._is_mutable_entity_sort(vsort):
+                            raise _UnsupportedLean("mutable entity alias binding")
                         new_env[step.target] = (vcode, vsort)
-                    elif step.target_kind == "field" and isinstance(step.target, SVar) and step.target.slot in cur_env:
+                    elif step.target_kind == "field" and isinstance(step.target, SVar) and step.target.slot in cur_env and step.target.slot in param_slots:
                         tcode, tsort = cur_env[step.target.slot]
                         if not tsort.startswith("kind:"):
                             raise _UnsupportedLean("field update on non-structure")
@@ -1681,13 +2244,14 @@ class _LeanEmitter:
             if isinstance(step, SAugAssign):
                 nxt = []
                 for pconds, cur_env in states:
+                    self._cur_path_conds = list(pconds)
                     vcode, vsort = self._lower_expr(step.expr, cur_env, old_env)
                     new_env = dict(cur_env)
                     if step.target_kind == "var" and step.target in cur_env:
                         pcode, psort = cur_env[step.target]
                         ncode, nsort = self._combine_aug(step.op, pcode, psort, vcode, vsort)
                         new_env[step.target] = (ncode, nsort)
-                    elif step.target_kind == "field" and isinstance(step.target, SVar) and step.target.slot in cur_env:
+                    elif step.target_kind == "field" and isinstance(step.target, SVar) and step.target.slot in cur_env and step.target.slot in param_slots:
                         tcode, tsort = cur_env[step.target.slot]
                         if not tsort.startswith("kind:"):
                             raise _UnsupportedLean("field update on non-structure")
@@ -1707,7 +2271,7 @@ class _LeanEmitter:
             if isinstance(step, SSetAdj):
                 nxt = []
                 for pconds, cur_env in states:
-                    if isinstance(step.target, SVar) and step.target.slot in cur_env:
+                    if isinstance(step.target, SVar) and step.target.slot in cur_env and step.target.slot in param_slots:
                         tcode, tsort = cur_env[step.target.slot]
                         if not tsort.startswith("kind:"):
                             raise _UnsupportedLean("adjective update on non-structure")
@@ -1728,23 +2292,33 @@ class _LeanEmitter:
                 for pconds, cur_env in states:
                     negated = []
                     for cond, body in step.branches:
+                        self._cur_path_conds = list(pconds + negated)
                         cprop = self._lower_prop(cond, cur_env, old_env)
-                        nxt.extend(self._apply_state_steps(tuple(body), cur_env, old_env, pconds + negated + [cprop], inline_promises))
+                        cont, stp = self._apply_state_steps(tuple(body), cur_env, old_env, pconds + negated + [cprop], inline_promises, param_slots)
+                        nxt.extend(cont)
+                        stopped.extend(stp)
                         negated.append(f"(¬ {cprop})")
                     if step.else_steps:
-                        nxt.extend(self._apply_state_steps(tuple(step.else_steps), cur_env, old_env, pconds + negated, inline_promises))
+                        cont, stp = self._apply_state_steps(tuple(step.else_steps), cur_env, old_env, pconds + negated, inline_promises, param_slots)
+                        nxt.extend(cont)
+                        stopped.extend(stp)
                     else:
                         nxt.append((pconds + negated, cur_env))
                 states = nxt
                 continue
             if isinstance(step, SReturn) and step.is_stop:
+                stopped.extend(states)
+                states = []
                 break
             raise _UnsupportedLean(f"unsupported imperative step {type(step).__name__}")
-        return states
+        self._cur_path_conds = []
+        return states, stopped
 
     def _combine_aug(self, op: str, pcode: str, psort: str, vcode: str, vsort: str) -> tuple[str, str]:
         if op == "/":
-            return f"(EsRat.div {self._coerce(pcode, psort, 'rat')} {self._coerce(vcode, vsort, 'rat')})", "rat"
+            rc = self._coerce(vcode, vsort, "rat")
+            self._record_div_guard(f"(¬ EsRat.eq {rc} (EsRat.ofInt 0))")
+            return f"(EsRat.div {self._coerce(pcode, psort, 'rat')} {rc})", "rat"
         if op in ("+", "-", "*"):
             if psort == "int" and vsort == "int":
                 return f"({pcode} {op} {vcode})", "int"
@@ -1752,40 +2326,48 @@ class _LeanEmitter:
             return f"({fn} {self._coerce(pcode, psort, 'rat')} {self._coerce(vcode, vsort, 'rat')})", "rat"
         raise _UnsupportedLean(f"unsupported update {op}")
 
-    def _emit_state_proc(self, shape, post_clauses, aliases):
+    def _emit_state_proc(self, shape, post_clauses, aliases, owner_key: str):
+        self._div_guards = []
+        self._cur_path_conds = []
+        self._cur_lets = []
         try:
+            if self._has_reactive_handlers():
+                raise _UnsupportedLean("reactive handlers active")
+            for idx_a, p_a in enumerate(shape.params):
+                for p_b in shape.params[idx_a + 1:]:
+                    if self._params_may_alias(p_a.type, p_b.type):
+                        raise _UnsupportedLean("mutable thing parameters may alias")
             param_specs, init_env, pre_hyps = self._build_param_hyps(shape.params, getattr(shape, "pre_clauses", ()), getattr(shape, "pre_sym", None))
+            param_slots = {p.name for p in shape.params}
             inline_promises = []
-            end_states = self._apply_state_steps(tuple(shape.sym_body), init_env, init_env, [], inline_promises)
+            cont_states, stopped_states = self._apply_state_steps(tuple(shape.sym_body), init_env, init_env, [], inline_promises, param_slots)
+            end_states = cont_states + stopped_states
         except _UnsupportedLean:
-            for idx, (_, c_line) in enumerate(post_clauses, 1):
-                ob_name = self.names.mangle(f"thm_{shape.verb}_{_line_number(c_line) or idx}", namespace="thm")
-                if self._matches_target(ob_name, aliases):
-                    self.obligations.append(LeanObligation(
-                        name=ob_name,
-                        source_file=_line_file(c_line or shape.line),
-                        line=_line_number(c_line or shape.line),
-                        english_text=_line_text(c_line or shape.line, f"promise on {shape.verb}"),
-                        lean_code="",
-                    ))
+            self._emit_unsupported_owner_obs(shape.verb, shape.line, post_clauses, shape.sym_body, aliases, owner_key)
             return
+        body_div_guards = list(self._div_guards)
         all_binders = [f"({mn} : {lt})" for mn, _, lt in param_specs] + [f"(h_pre_{i} : {hp})" for i, hp in enumerate(pre_hyps, 1)]
         binder_str = " " + " ".join(all_binders) if all_binders else ""
         for idx, (c_sym, c_line) in enumerate(post_clauses, 1):
-            ob_name = self.names.mangle(f"thm_{shape.verb}_{_line_number(c_line) or idx}", namespace="thm")
+            ob_name = self.names.fresh(f"thm_{shape.verb}_{_line_number(c_line) or idx}")
             if not self._matches_target(ob_name, aliases):
                 continue
+            self._div_guards = list(body_div_guards)
+            self._cur_lets = []
             try:
                 conjuncts = []
                 for pconds, end_env in end_states:
+                    self._cur_path_conds = list(pconds)
                     g = self._lower_prop(c_sym, end_env, init_env)
                     if pconds:
                         guard = " ∧ ".join(pconds)
                         conjuncts.append(f"(({guard}) → {g})")
                     else:
                         conjuncts.append(g)
-                goal = "(" + " ∧ ".join(conjuncts) + ")" if conjuncts else "True"
-                tactics = _tactic_block(has_forall=("→" in goal or "∀" in goal))
+                self._cur_path_conds = []
+                raw_goal = "(" + " ∧ ".join(conjuncts) + ")" if conjuncts else "True"
+                goal = self._with_div_guards(raw_goal)
+                tactics = _tactic_block(has_forall=("→" in goal or "∀" in goal), allow_grind=self.allow_grind)
                 thm = f"theorem {ob_name}{binder_str} :\n    {goal} := {tactics}"
             except _UnsupportedLean:
                 thm = ""
@@ -1795,17 +2377,25 @@ class _LeanEmitter:
                 line=_line_number(c_line or shape.line),
                 english_text=_line_text(c_line or shape.line, f"promise on {shape.verb}"),
                 lean_code=thm,
+                line_obj=c_line or shape.line,
+                assumptions=self._obligation_assumptions(),
+                owner_key=owner_key,
             ))
-        for idx, (prom, pconds, penv) in enumerate(inline_promises, 1):
-            ob_name = self.names.mangle(f"thm_{shape.verb}_inline_{_line_number(prom.line) or idx}", namespace="thm")
+        for idx, (prom, pconds, penv, pguards) in enumerate(inline_promises, 1):
+            ob_name = self.names.fresh(f"thm_{shape.verb}_inline_{_line_number(prom.line) or idx}")
             if not self._matches_target(ob_name, aliases):
                 continue
+            self._div_guards = list(pguards)
+            self._cur_lets = []
             try:
-                goal = self._lower_prop(prom.cond, penv, init_env)
+                self._cur_path_conds = list(pconds)
+                raw_goal = self._lower_prop(prom.cond, penv, init_env)
+                self._cur_path_conds = []
+                goal = self._with_div_guards(raw_goal)
                 extra_h = [f"(h_path_{j} : {pc})" for j, pc in enumerate(pconds, 1)]
                 ibinders = all_binders + extra_h
                 ibinder_str = " " + " ".join(ibinders) if ibinders else ""
-                tactics = _tactic_block(has_forall=("∀" in goal))
+                tactics = _tactic_block(has_forall=("∀" in goal or "→" in goal), allow_grind=self.allow_grind)
                 thm = f"theorem {ob_name}{ibinder_str} :\n    {goal} := {tactics}"
             except _UnsupportedLean:
                 thm = ""
@@ -1815,102 +2405,250 @@ class _LeanEmitter:
                 line=_line_number(prom.line or shape.line),
                 english_text=prom.text or _line_text(prom.line, f"promise in {shape.verb}"),
                 lean_code=thm,
+                line_obj=prom.line or shape.line,
+                assumptions=self._obligation_assumptions(tuple(sorted(getattr(prom, "assumptions", ()) or ()))),
+                owner_key=owner_key,
             ))
 
     def _emit_fixed_globals(self):
         fixed_syms = getattr(self.compiler, "fixed_syms", {})
         for slot, expr_sym in fixed_syms.items():
+            self._div_guards = []
+            self._cur_path_conds = []
+            self._cur_lets = []
             try:
-                ecode, esort = self._lower_expr(expr_sym, self.global_env, self.global_env)
+                ecode, esort = self._lower_expr(expr_sym, self.fixed_global_env, self.fixed_global_env)
+                if self._div_guards:
+                    continue
                 eltype = self._lean_type_for_sort(esort)
                 gname = self.names.mangle(str(slot), namespace="global")
-                self.decls.append(f"def {gname} : {eltype} := {ecode}")
+                self.decls.append(f"@[simp] def {gname} : {eltype} := {ecode}")
+                self.fixed_global_env[slot] = (gname, esort)
                 self.global_env[slot] = (gname, esort)
             except _UnsupportedLean:
                 pass
 
     def _emit_top_level(self):
         top_syms = tuple(getattr(step, "sym", None) for step in self.steps)
-        self._walk_top_steps(top_syms, dict(self.global_env), [])
+        self._walk_top_steps(top_syms, dict(self.fixed_global_env), [], [])
 
-    def _walk_top_steps(self, steps: tuple, env: dict, path_conds: list[str]):
+    def _collect_top_modified(self, steps: tuple) -> tuple[set, bool]:
+        mods = set()
+        havoc_all = False
+        for step in steps or ():
+            if step is None:
+                continue
+            if isinstance(step, (SAssign, SAugAssign)):
+                if step.target_kind == "var":
+                    mods.add(step.target)
+                else:
+                    havoc_all = True
+            elif isinstance(step, SSeq):
+                m, h = self._collect_top_modified(tuple(step.steps))
+                mods.update(m)
+                havoc_all = havoc_all or h
+            elif isinstance(step, SAtomic):
+                m, h = self._collect_top_modified(tuple(step.body))
+                mods.update(m)
+                havoc_all = havoc_all or h
+            elif isinstance(step, SIf):
+                for _, body in step.branches:
+                    m, h = self._collect_top_modified(tuple(body))
+                    mods.update(m)
+                    havoc_all = havoc_all or h
+                m, h = self._collect_top_modified(tuple(step.else_steps))
+                mods.update(m)
+                havoc_all = havoc_all or h
+            elif isinstance(step, STry):
+                m, h = self._collect_top_modified(tuple(step.body))
+                mods.update(m)
+                havoc_all = havoc_all or h
+                for _, hb in step.handlers:
+                    m, h = self._collect_top_modified(tuple(hb))
+                    mods.update(m)
+                    havoc_all = havoc_all or h
+                m, h = self._collect_top_modified(tuple(step.always_steps))
+                mods.update(m)
+                havoc_all = havoc_all or h
+            elif isinstance(step, SLoop):
+                m, h = self._collect_top_modified(tuple(step.body))
+                mods.update(m)
+                havoc_all = havoc_all or h
+            elif isinstance(step, SFind):
+                for slot, *_ in step.vars:
+                    mods.add(slot)
+                m, h = self._collect_top_modified(tuple(step.none_body))
+                mods.update(m)
+                havoc_all = havoc_all or h
+            elif isinstance(step, (SCall, SIndirectCall, SMutate, SSetAdj, SJudge, SAsk, SOpaque)):
+                havoc_all = True
+        return mods, havoc_all
+
+    def _walk_top_steps(self, steps: tuple, env: dict, path_conds: list[str], top_div_guards: list[str]):
         cur_env = dict(env)
+        cur_guards = list(top_div_guards)
         for step in steps:
             if step is None or isinstance(step, (SNoop, SRefinementCheck)):
                 continue
             if isinstance(step, SSeq):
-                self._walk_top_steps(tuple(step.steps), cur_env, path_conds)
+                self._walk_top_steps(tuple(step.steps), cur_env, path_conds, cur_guards)
+                mods, havoc_all = self._collect_top_modified(tuple(step.steps))
+                if havoc_all:
+                    cur_env = dict(self.fixed_global_env)
+                else:
+                    for m in mods:
+                        cur_env.pop(m, None)
                 continue
             if isinstance(step, SAtomic):
-                self._walk_top_steps(tuple(step.body), cur_env, path_conds)
+                self._walk_top_steps(tuple(step.body), cur_env, path_conds, cur_guards)
+                mods, havoc_all = self._collect_top_modified(tuple(step.body))
+                if havoc_all:
+                    cur_env = dict(self.fixed_global_env)
+                else:
+                    for m in mods:
+                        cur_env.pop(m, None)
                 continue
             if isinstance(step, SAssign):
-                if step.target_kind == "var":
+                if self._has_reactive_handlers() or self._is_lifecycle_assign(step):
+                    cur_env = dict(self.fixed_global_env)
+                elif step.target_kind == "var":
+                    self._div_guards = []
+                    self._cur_path_conds = list(path_conds)
+                    self._cur_lets = []
                     try:
                         ecode, esort = self._lower_expr(step.expr, cur_env, cur_env)
                         cur_env[step.target] = (ecode, esort)
+                        cur_guards.extend(self._div_guards)
                     except _UnsupportedLean:
                         cur_env.pop(step.target, None)
+                    finally:
+                        self._cur_path_conds = []
+                else:
+                    cur_env = dict(self.fixed_global_env)
                 continue
             if isinstance(step, SAugAssign):
-                if step.target_kind == "var" and step.target in cur_env:
+                if self._has_reactive_handlers():
+                    cur_env = dict(self.fixed_global_env)
+                elif step.target_kind == "var" and step.target in cur_env:
+                    self._div_guards = []
+                    self._cur_path_conds = list(path_conds)
+                    self._cur_lets = []
                     try:
                         pcode, psort = cur_env[step.target]
                         ecode, esort = self._lower_expr(step.expr, cur_env, cur_env)
                         cur_env[step.target] = self._combine_aug(step.op, pcode, psort, ecode, esort)
+                        cur_guards.extend(self._div_guards)
                     except _UnsupportedLean:
                         cur_env.pop(step.target, None)
+                    finally:
+                        self._cur_path_conds = []
+                else:
+                    cur_env = dict(self.fixed_global_env)
                 continue
             if isinstance(step, SIf):
                 negated = []
                 for cond, body in step.branches:
+                    self._div_guards = []
+                    self._cur_path_conds = list(path_conds + negated)
+                    self._cur_lets = []
                     try:
                         cprop = self._lower_prop(cond, cur_env, cur_env)
+                        cond_guards = list(self._div_guards)
                     except _UnsupportedLean:
                         cprop = None
+                        cond_guards = []
+                    finally:
+                        self._cur_path_conds = []
                     if cprop is not None:
-                        self._walk_top_steps(tuple(body), cur_env, path_conds + negated + [cprop])
+                        self._walk_top_steps(tuple(body), cur_env, path_conds + negated + [cprop], cur_guards + cond_guards)
                         negated.append(f"(¬ {cprop})")
                     else:
-                        self._walk_top_steps(tuple(body), cur_env, path_conds)
+                        self._walk_top_steps(tuple(body), cur_env, path_conds, cur_guards)
                 if step.else_steps:
-                    self._walk_top_steps(tuple(step.else_steps), cur_env, path_conds + negated)
+                    self._walk_top_steps(tuple(step.else_steps), cur_env, path_conds + negated, cur_guards)
+                mods, havoc_all = self._collect_top_modified((step,))
+                if havoc_all:
+                    cur_env = dict(self.fixed_global_env)
+                else:
+                    for m in mods:
+                        cur_env.pop(m, None)
+                continue
+            if isinstance(step, (SLoop, STry, SFind)):
+                mods, havoc_all = self._collect_top_modified((step,))
+                if havoc_all:
+                    cur_env = dict(self.fixed_global_env)
+                else:
+                    for m in mods:
+                        cur_env.pop(m, None)
+                if isinstance(step, SFind) and step.none_body:
+                    self._walk_top_steps(tuple(step.none_body), cur_env, path_conds, cur_guards)
+                continue
+            if isinstance(step, (SCall, SIndirectCall, SMutate, SSetAdj, SJudge, SAsk, SOpaque)):
+                cur_env = dict(self.fixed_global_env)
                 continue
             if isinstance(step, SPromise):
                 if _is_library_line(step.line):
                     continue
                 lnum = _line_number(step.line)
-                ob_name = self.names.mangle(f"thm_promise_{lnum or (len(self.obligations) + 1)}", namespace="thm")
+                ob_name = self.names.fresh(f"thm_promise_{lnum or (len(self.obligations) + 1)}")
                 aliases = (step.text or "", f"line:{lnum}")
                 if not self._matches_target(ob_name, aliases):
                     continue
+                step_assumps = tuple(sorted(getattr(step, "assumptions", ()) or ()))
+                self._div_guards = list(cur_guards)
+                self._cur_path_conds = list(path_conds)
+                self._cur_lets = []
                 try:
                     sub_env = dict(cur_env)
                     free = _collect_free_vars(step.cond)
-                    wholes = _collect_whole_slots(step.cond)
+                    usable_asyms = []
+                    for a in step_assumps:
+                        asym = self.assumption_syms.get(a)
+                        if asym is None:
+                            continue
+                        afree = _collect_free_vars(asym)
+                        if set(afree.keys()) & set(cur_env.keys()):
+                            continue
+                        usable_asyms.append(asym)
+                        _collect_free_vars(asym, free)
                     extra_binders = []
                     for slot, (vname, vtype) in free.items():
                         if slot in sub_env:
                             continue
-                        vsort = self._sort_for_type(vtype, whole=(slot in wholes))
+                        vsort = self._sort_for_type(vtype, whole=False)
                         vltype = self._lean_type_for_sort(vsort)
                         mv = self.names.mangle(vname or str(slot), namespace=f"tvar:{ob_name}")
                         sub_env[slot] = (mv, vsort)
                         extra_binders.append(f"({mv} : {vltype})")
-                    goal = self._lower_prop(step.cond, sub_env, sub_env)
+                    assump_h = []
+                    for j, asym in enumerate(usable_asyms, 1):
+                        try:
+                            aprop = self._lower_prop(asym, sub_env, sub_env)
+                            if aprop != "True":
+                                assump_h.append(f"(h_assump_{j} : {aprop})")
+                        except _UnsupportedLean:
+                            pass
+                    raw_goal = self._lower_prop(step.cond, sub_env, sub_env)
+                    goal = self._with_div_guards(raw_goal)
                     path_h = [f"(h_path_{j} : {pc})" for j, pc in enumerate(path_conds, 1)]
-                    binders = extra_binders + path_h
+                    binders = extra_binders + path_h + assump_h
                     binder_str = " " + " ".join(binders) if binders else ""
-                    tactics = _tactic_block(has_forall=("∀" in goal))
+                    tactics = _tactic_block(has_forall=("∀" in goal or "→" in goal), allow_grind=self.allow_grind)
                     thm = f"theorem {ob_name}{binder_str} :\n    {goal} := {tactics}"
                 except _UnsupportedLean:
                     thm = ""
+                finally:
+                    self._cur_path_conds = []
+                    self._cur_lets = []
                 self.obligations.append(LeanObligation(
                     name=ob_name,
                     source_file=_line_file(step.line),
                     line=lnum,
                     english_text=step.text or _line_text(step.line, f"promise on line {lnum}"),
                     lean_code=thm,
+                    line_obj=step.line,
+                    assumptions=self._obligation_assumptions(step_assumps),
+                    is_top_level=True,
                 ))
 
     @staticmethod
@@ -1930,8 +2668,7 @@ class _LeanEmitter:
         return False
 
     def emit(self) -> tuple[str, list[LeanObligation]]:
-        self._emit_choice_sets()
-        self._emit_kinds()
+        self._emit_types()
         self._emit_fixed_globals()
         self._emit_assumptions()
         self._emit_workouts()
@@ -1940,22 +2677,48 @@ class _LeanEmitter:
         sections = [_lean_prelude()]
         if self.decls:
             sections.append("\n\n".join(self.decls))
-        thm_blocks = [ob.lean_code for ob in self.obligations if ob.lean_code]
-        if thm_blocks:
-            sections.append("\n\n".join(thm_blocks))
+        uncond_thms = [ob.lean_code for ob in self.obligations if ob.lean_code and not ob.assumptions]
+        cond_thms = [ob.lean_code for ob in self.obligations if ob.lean_code and ob.assumptions]
+        if uncond_thms:
+            sections.append("\n\n".join(uncond_thms))
+        if self.assumption_decls:
+            sections.append("\n\n".join(self.assumption_decls.values()))
+        if cond_thms:
+            sections.append("\n\n".join(cond_thms))
         module_text = "\n\n".join(sections) + "\n"
         return module_text, list(self.obligations)
 
-    def emit_header(self) -> str:
+    def emit_header(self, active_assumptions: tuple[str, ...] = ()) -> str:
         sections = [_lean_prelude()]
         if self.decls:
             sections.append("\n\n".join(self.decls))
+        ax_blocks = [self.assumption_decls[a] for a in active_assumptions if a in self.assumption_decls]
+        if ax_blocks:
+            sections.append("\n\n".join(ax_blocks))
         return "\n\n".join(sections) + "\n"
 
 
-def emit_lean_module(program, *, target_names: set[str] | None = None) -> tuple[str, list[LeanObligation]]:
-    emitter = _LeanEmitter(program, target_names=target_names)
+def emit_lean_module(program, *, target_names: set[str] | None = None, allow_grind: bool = False) -> tuple[str, list[LeanObligation]]:
+    emitter = _LeanEmitter(program, target_names=target_names, allow_grind=allow_grind)
     return emitter.emit()
+
+
+def emit_lean_source(source: str, *, folder=None, name=None, read=None, target_names: set[str] | None = None) -> tuple[str, list[LeanObligation]]:
+    from .compiler import Compiler, Program
+    from .lexer import EnglishError, read_source
+    from .runtime import no_digit_limit
+    try:
+        with no_digit_limit():
+            compiler = Compiler(folder, name, read)
+            lines = read_source(source, unit=compiler.main)
+            steps = compiler.program(lines)
+        compiler.check_conflicts()
+    except RecursionError:
+        raise EnglishError("This program nests more deeply than I can follow.", teach="sentence_form") from None
+    return emit_lean_module(Program(steps, compiler.notes, compiler), target_names=target_names)
+
+
+_SORRY_RE = re.compile(r"\b(sorry|admit)\b", re.IGNORECASE)
 
 
 def _run_lean_file(lean_path: Path, lean_bin: str, timeout_seconds: float) -> tuple[bool, str]:
@@ -1972,7 +2735,7 @@ def _run_lean_file(lean_path: Path, lean_bin: str, timeout_seconds: float) -> tu
     except OSError:
         return False, "Lean could not be started on this machine."
     combined = (proc.stdout or "") + "\n" + (proc.stderr or "")
-    if "sorry" in combined.lower():
+    if _SORRY_RE.search(combined):
         return False, "Lean reported an unfinished proof."
     if proc.returncode != 0:
         return False, "Lean could not confirm this promise."
@@ -1986,78 +2749,144 @@ def check_with_lean(
     timeout_seconds: int = 30,
     target_names: set[str] | None = None,
 ) -> list[LeanVerdict]:
-    emitter = _LeanEmitter(program, target_names=target_names)
-    module_text, obligations = emitter.emit()
-
     resolved_bin = shutil.which(lean_bin)
+    allow_grind = _detect_lean_supports_grind(resolved_bin) if resolved_bin is not None else False
+    emitter = _LeanEmitter(program, target_names=target_names, allow_grind=allow_grind)
+    _, obligations = emitter.emit()
+
     if resolved_bin is None:
         diag = _MISSING_LEAN_MSG.format(bin=lean_bin)
         if not obligations:
             return [LeanVerdict(name="program", status="unavailable", lean_file="", diagnostic=diag)]
         return [
-            LeanVerdict(name=ob.name, status="unavailable", lean_file="", diagnostic=diag)
+            LeanVerdict(
+                name=ob.name,
+                status="unavailable",
+                lean_file="",
+                diagnostic=diag,
+                line_obj=ob.line_obj,
+                line=ob.line,
+                english_text=ob.english_text,
+                assumptions=ob.assumptions,
+                is_top_level=ob.is_top_level,
+                owner_key=ob.owner_key,
+            )
             for ob in obligations
         ]
 
     if not obligations:
         return []
 
-    checkable = [ob for ob in obligations if ob.lean_code]
-    header_text = emitter.emit_header()
-    verdicts_by_name: dict[str, LeanVerdict] = {}
+    verdicts: list[LeanVerdict | None] = [None] * len(obligations)
+    checkable: list[tuple[int, LeanObligation]] = []
 
-    for ob in obligations:
+    for idx, ob in enumerate(obligations):
         if not ob.lean_code:
-            verdicts_by_name[ob.name] = LeanVerdict(
+            verdicts[idx] = LeanVerdict(
                 name=ob.name,
                 status="unknown",
                 lean_file="",
                 diagnostic="This promise uses features outside the Lean checker.",
+                line_obj=ob.line_obj,
+                line=ob.line,
+                english_text=ob.english_text,
+                assumptions=ob.assumptions,
+                is_top_level=ob.is_top_level,
+                owner_key=ob.owner_key,
             )
+        else:
+            checkable.append((idx, ob))
 
     if checkable:
         deadline = time.monotonic() + max(1.0, float(timeout_seconds))
         with tempfile.TemporaryDirectory(prefix="englishscript_lean_") as tmp_dir:
             tmp_root = Path(tmp_dir)
-            full_path = tmp_root / "module.lean"
-            full_path.write_text(module_text, encoding="utf-8")
-            remaining = max(1.0, deadline - time.monotonic())
-            ok, diag = _run_lean_file(full_path, resolved_bin, remaining)
-            if ok:
-                for ob in checkable:
-                    verdicts_by_name[ob.name] = LeanVerdict(
-                        name=ob.name,
-                        status="holds",
-                        lean_file=str(full_path),
-                        diagnostic="",
-                    )
-            elif len(checkable) == 1:
-                ob = checkable[0]
-                verdicts_by_name[ob.name] = LeanVerdict(
-                    name=ob.name,
-                    status="unknown",
-                    lean_file=str(full_path),
-                    diagnostic=diag,
-                )
-            else:
-                for idx, ob in enumerate(checkable, 1):
-                    remaining = deadline - time.monotonic()
-                    single_path = tmp_root / f"ob_{idx}.lean"
-                    single_path.write_text(header_text + "\n" + ob.lean_code + "\n", encoding="utf-8")
-                    if remaining <= 0:
-                        verdicts_by_name[ob.name] = LeanVerdict(
+            groups: dict[tuple[str, ...], list[tuple[int, LeanObligation]]] = {}
+            for pair in checkable:
+                groups.setdefault(pair[1].assumptions, []).append(pair)
+            g_idx = 0
+            for assumps, group_items in groups.items():
+                g_idx += 1
+                hdr = emitter.emit_header(assumps)
+                batch_text = hdr + "\n" + "\n\n".join(ob.lean_code for _, ob in group_items) + "\n"
+                batch_path = tmp_root / f"batch_{g_idx}.lean"
+                batch_path.write_text(batch_text, encoding="utf-8")
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    for idx, ob in group_items:
+                        verdicts[idx] = LeanVerdict(
                             name=ob.name,
                             status="unknown",
-                            lean_file=str(single_path),
+                            lean_file=str(batch_path),
                             diagnostic="Lean did not finish within the time limit.",
+                            line_obj=ob.line_obj,
+                            line=ob.line,
+                            english_text=ob.english_text,
+                            assumptions=ob.assumptions,
+                            is_top_level=ob.is_top_level,
+                            owner_key=ob.owner_key,
                         )
-                        continue
-                    ob_ok, ob_diag = _run_lean_file(single_path, resolved_bin, remaining)
-                    verdicts_by_name[ob.name] = LeanVerdict(
+                    continue
+                ok, diag = _run_lean_file(batch_path, resolved_bin, remaining)
+                if ok:
+                    for idx, ob in group_items:
+                        verdicts[idx] = LeanVerdict(
+                            name=ob.name,
+                            status="holds",
+                            lean_file=str(batch_path),
+                            diagnostic="",
+                            line_obj=ob.line_obj,
+                            line=ob.line,
+                            english_text=ob.english_text,
+                            assumptions=ob.assumptions,
+                            is_top_level=ob.is_top_level,
+                            owner_key=ob.owner_key,
+                        )
+                elif len(group_items) == 1:
+                    idx, ob = group_items[0]
+                    verdicts[idx] = LeanVerdict(
                         name=ob.name,
-                        status="holds" if ob_ok else "unknown",
-                        lean_file=str(single_path),
-                        diagnostic="" if ob_ok else ob_diag,
+                        status="unknown",
+                        lean_file=str(batch_path),
+                        diagnostic=diag,
+                        line_obj=ob.line_obj,
+                        line=ob.line,
+                        english_text=ob.english_text,
+                        assumptions=ob.assumptions,
+                        is_top_level=ob.is_top_level,
+                        owner_key=ob.owner_key,
                     )
+                else:
+                    for sub_i, (idx, ob) in enumerate(group_items, 1):
+                        remaining = deadline - time.monotonic()
+                        single_path = tmp_root / f"ob_{g_idx}_{sub_i}.lean"
+                        single_path.write_text(hdr + "\n" + ob.lean_code + "\n", encoding="utf-8")
+                        if remaining <= 0:
+                            verdicts[idx] = LeanVerdict(
+                                name=ob.name,
+                                status="unknown",
+                                lean_file=str(single_path),
+                                diagnostic="Lean did not finish within the time limit.",
+                                line_obj=ob.line_obj,
+                                line=ob.line,
+                                english_text=ob.english_text,
+                                assumptions=ob.assumptions,
+                                is_top_level=ob.is_top_level,
+                                owner_key=ob.owner_key,
+                            )
+                            continue
+                        ob_ok, ob_diag = _run_lean_file(single_path, resolved_bin, remaining)
+                        verdicts[idx] = LeanVerdict(
+                            name=ob.name,
+                            status="holds" if ob_ok else "unknown",
+                            lean_file=str(single_path),
+                            diagnostic="" if ob_ok else ob_diag,
+                            line_obj=ob.line_obj,
+                            line=ob.line,
+                            english_text=ob.english_text,
+                            assumptions=ob.assumptions,
+                            is_top_level=ob.is_top_level,
+                            owner_key=ob.owner_key,
+                        )
 
-    return [verdicts_by_name[ob.name] for ob in obligations]
+    return [v for v in verdicts if v is not None]

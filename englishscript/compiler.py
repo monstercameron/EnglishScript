@@ -218,7 +218,7 @@ IRREGULAR = {
 LOOP_LIMIT = 1_000_000
 CALL_LIMIT = 2_000
 SYNTAX_MAJOR = 1
-SYNTAX_MINOR = 10
+SYNTAX_MINOR = 11
 WHENEVER_LINE = re.compile(r"^[ ]*whenever\b", re.I | re.M)  # a "Whenever" in a library's SOURCE
 NONE = frozenset()
 CASE_TYPES = ("text", "number", "money", "percent")  # what a case may test, besides a set of choices
@@ -25023,14 +25023,239 @@ def compile_source(source, folder=None, name=None, read=None):
     return Program(steps, compiler.notes, compiler)
 
 
-def prove_source(source, folder=None, name=None, read=None):
+def _collect_owner_line_map(compiler):
+    from .prover import SAtomic, SFind, SIf, SLoop, SPromise, SSeq, STry
+    owner_by_line = {}
+
+    def walk(steps, key):
+        for st in steps or ():
+            if isinstance(st, SPromise) and st.line is not None:
+                owner_by_line[id(st.line)] = key
+            elif isinstance(st, SSeq):
+                walk(st.steps, key)
+            elif isinstance(st, SAtomic):
+                walk(st.body, key)
+            elif isinstance(st, SIf):
+                for _, b in st.branches:
+                    walk(b, key)
+                walk(st.else_steps, key)
+            elif isinstance(st, STry):
+                walk(st.body, key)
+                for _, hb in st.handlers:
+                    walk(hb, key)
+                walk(st.always_steps, key)
+            elif isinstance(st, SLoop):
+                walk(st.body, key)
+            elif isinstance(st, SFind):
+                walk(st.none_body, key)
+
+    def walk_lines(ln, key):
+        if ln is None:
+            return
+        owner_by_line[id(ln)] = key
+        for ch in getattr(ln, "children", ()) or ():
+            walk_lines(ch, key)
+
+    for _, w in compiler.workouts.every():
+        key = f"workout:{id(w)}"
+        walk_lines(getattr(w, "line", None), key)
+        for ln in (getattr(w, "pre_line", None), getattr(w, "post_line", None)):
+            if ln is not None:
+                owner_by_line[id(ln)] = key
+        for _, c_line in getattr(w, "post_clauses", ()) or ():
+            if c_line is not None:
+                owner_by_line[id(c_line)] = key
+        walk(getattr(w, "sym_body", ()), key)
+
+    seen_shapes = set()
+    for _, proc in compiler.procs.every():
+        for shape in getattr(proc, "shapes", (proc,)):
+            if id(shape) in seen_shapes:
+                continue
+            seen_shapes.add(id(shape))
+            key = f"proc:{id(shape)}"
+            walk_lines(getattr(shape, "line", None), key)
+            for ln in (getattr(shape, "pre_line", None), getattr(shape, "post_line", None)):
+                if ln is not None:
+                    owner_by_line[id(ln)] = key
+            for _, c_line in getattr(shape, "post_clauses", ()) or ():
+                if c_line is not None:
+                    owner_by_line[id(c_line)] = key
+            walk(getattr(shape, "sym_body", ()), key)
+    return owner_by_line
+
+
+def _is_lean_replaceable_promise(result):
+    if result.rule_text is not None or result.line is None:
+        return False
+    if result.teach in ("promise_precondition", "promise_rule", "promise_changes"):
+        return False
+    return True
+
+
+def _is_owner_summary_result(result):
+    return "every promise in" in (result.message or "").lower()
+
+
+def prove_source(source, folder=None, name=None, read=None, *, prover="simplex", lean_bin="lean", lean_timeout=30):
+    if prover not in ("simplex", "lean", "auto"):
+        raise EnglishError(
+            f'Unknown prover "{prover}". Use "simplex", "lean", or "auto".',
+            stage="compile",
+            teach="promise_unknown",
+        )
     try:
         with no_digit_limit():
             compiler = Compiler(folder, name, read)
             lines = read_source(source, unit=compiler.main)
             steps = compiler.program(lines)
         compiler.check_conflicts()
+        if prover == "lean":
+            from .lean_backend import check_with_lean
+            from .prover import ProofResult
+            prog = Program(steps, compiler.notes, compiler)
+            verdicts = check_with_lean(prog, lean_bin=lean_bin, timeout_seconds=lean_timeout)
+            for v in verdicts:
+                if v.status == "unavailable":
+                    raise EnglishError(v.diagnostic, stage="compile", teach="promise_unknown")
+            simplex_results = compiler.check_promises(steps, linting=True, check_rules=True)
+            owner_by_line = _collect_owner_line_map(compiler)
+            failed_pre_owners = {
+                owner_by_line[id(r.line)]
+                for r in simplex_results
+                if r.line is not None
+                and id(r.line) in owner_by_line
+                and r.status == "fails"
+                and "works only when" in (r.message or "").lower()
+            }
+            by_line_obj = {}
+            by_owner = {}
+            for v in verdicts:
+                if v.owner_key and v.owner_key in failed_pre_owners:
+                    continue
+                if v.line_obj is not None:
+                    by_line_obj.setdefault(id(v.line_obj), []).append(v)
+                if v.owner_key:
+                    by_owner.setdefault(v.owner_key, []).append(v)
+            matched_line_ids = set()
+            matched_owners = set()
+            results = []
+            for r in simplex_results:
+                if _is_lean_replaceable_promise(r) and _is_owner_summary_result(r):
+                    okey = owner_by_line.get(id(r.line))
+                    ov = by_owner.get(okey) if okey and okey not in failed_pre_owners else None
+                    if ov:
+                        matched_owners.add(okey)
+                        for v in ov:
+                            if v.line_obj is not None:
+                                matched_line_ids.add(id(v.line_obj))
+                            results.append(ProofResult(
+                                status="holds" if v.status == "holds" else "unknown",
+                                line=v.line_obj,
+                                message="holds" if v.status == "holds" else (v.diagnostic or "Lean could not confirm this promise."),
+                                is_top_level=v.is_top_level,
+                                assumptions=frozenset(v.assumptions),
+                            ))
+                        continue
+                if _is_lean_replaceable_promise(r) and id(r.line) in by_line_obj:
+                    matched_line_ids.add(id(r.line))
+                    if r.status == "fails" and "contradicted" in (r.message or "").lower():
+                        results.append(r)
+                        continue
+                    cand = by_line_obj[id(r.line)]
+                    all_hold = bool(cand) and all(v.status == "holds" for v in cand)
+                    merged_assump = frozenset(r.assumptions)
+                    for v in cand:
+                        merged_assump = merged_assump | frozenset(v.assumptions)
+                    diag = next((v.diagnostic for v in cand if v.status != "holds" and v.diagnostic), "")
+                    results.append(ProofResult(
+                        status="holds" if all_hold else "unknown",
+                        line=r.line,
+                        message="holds" if all_hold else (diag or "Lean could not confirm this promise."),
+                        is_top_level=r.is_top_level,
+                        assumptions=merged_assump,
+                        declassifications=r.declassifications,
+                    ))
+                else:
+                    results.append(r)
+            for v in verdicts:
+                if v.owner_key and (v.owner_key in failed_pre_owners or v.owner_key in matched_owners):
+                    continue
+                if v.line_obj is None or id(v.line_obj) not in matched_line_ids:
+                    results.append(ProofResult(
+                        status="holds" if v.status == "holds" else "unknown",
+                        line=v.line_obj,
+                        message="holds" if v.status == "holds" else (v.diagnostic or "Lean could not confirm this promise."),
+                        is_top_level=v.is_top_level,
+                        assumptions=frozenset(v.assumptions),
+                    ))
+            return results, compiler.proved_rules, compiler
         results = compiler.check_promises(steps, linting=True, check_rules=True)
+        if prover == "auto":
+            unknown_promises = [
+                r for r in results if _is_lean_replaceable_promise(r) and r.status == "unknown"
+            ]
+            if unknown_promises:
+                from .lean_backend import check_with_lean
+                from .prover import ProofResult
+                prog = Program(steps, compiler.notes, compiler)
+                verdicts = check_with_lean(prog, lean_bin=lean_bin, timeout_seconds=lean_timeout)
+                if verdicts and not any(v.status == "unavailable" for v in verdicts):
+                    owner_by_line = _collect_owner_line_map(compiler)
+                    failed_pre_owners = {
+                        owner_by_line[id(r.line)]
+                        for r in results
+                        if r.line is not None
+                        and id(r.line) in owner_by_line
+                        and r.status == "fails"
+                        and "works only when" in (r.message or "").lower()
+                    }
+                    by_line_obj = {}
+                    by_owner = {}
+                    for v in verdicts:
+                        if v.owner_key and v.owner_key in failed_pre_owners:
+                            continue
+                        if v.line_obj is not None:
+                            by_line_obj.setdefault(id(v.line_obj), []).append(v)
+                        if v.owner_key:
+                            by_owner.setdefault(v.owner_key, []).append(v)
+                    upgraded = []
+                    for r in results:
+                        if _is_lean_replaceable_promise(r) and r.status == "unknown":
+                            if _is_owner_summary_result(r):
+                                okey = owner_by_line.get(id(r.line))
+                                ov = by_owner.get(okey) if okey and okey not in failed_pre_owners else None
+                                if ov and all(v.status == "holds" for v in ov):
+                                    for v in ov:
+                                        upgraded.append(ProofResult(
+                                            status="holds",
+                                            line=v.line_obj,
+                                            message="holds",
+                                            rule_text=r.rule_text,
+                                            is_top_level=v.is_top_level,
+                                            assumptions=frozenset(r.assumptions) | frozenset(v.assumptions),
+                                            declassifications=r.declassifications,
+                                        ))
+                                    continue
+                                upgraded.append(r)
+                                continue
+                            cand = by_line_obj.get(id(r.line))
+                            if cand and all(v.status == "holds" for v in cand):
+                                merged_assump = frozenset(r.assumptions)
+                                for v in cand:
+                                    merged_assump = merged_assump | frozenset(v.assumptions)
+                                upgraded.append(ProofResult(
+                                    status="holds",
+                                    line=r.line,
+                                    message="holds",
+                                    rule_text=r.rule_text,
+                                    is_top_level=r.is_top_level,
+                                    assumptions=merged_assump,
+                                    declassifications=r.declassifications,
+                                ))
+                                continue
+                        upgraded.append(r)
+                    results = upgraded
     except RecursionError:
         raise EnglishError("This program nests more deeply than I can follow.", teach="sentence_form") from None
     return results, compiler.proved_rules, compiler

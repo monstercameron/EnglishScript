@@ -380,8 +380,23 @@ def _is_real_type(type_):
     return plain == "real" or plain.startswith("real ")
 
 
-def build_certificate(source, *, folder=None, name=None, eval_summary=None) -> GuaranteeCertificate:
-    results, proved_rules, compiler = prove_source(source, folder=folder, name=name)
+def build_certificate(
+    source,
+    *,
+    folder=None,
+    name=None,
+    eval_summary=None,
+    prover="simplex",
+    lean_bin="lean",
+    lean_timeout=30,
+    proved=None,
+) -> GuaranteeCertificate:
+    if proved is not None:
+        results, proved_rules, compiler = proved
+    else:
+        results, proved_rules, compiler = prove_source(
+            source, folder=folder, name=name, prover=prover, lean_bin=lean_bin, lean_timeout=lean_timeout,
+        )
     display_file = name or getattr(compiler.main, "file", None) or "<program>"
     digest = compute_ast_sha256(source, folder=folder, name=name, program=compiler)
     raw_decls = getattr(compiler, "declassifications", ())

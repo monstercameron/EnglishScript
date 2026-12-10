@@ -2,6 +2,11 @@
 
 All notable changes to EnglishScript are documented in this file.
 
+## 1.11.0 — `L1`: Lean 4 Tier-1 Escalation Backend (`--emit-lean` / `--prover lean`)
+- Added `englishscript/lean_backend.py` lowering pure worked-out values, state-passing verbs, kinds (`structure`), choice sets (`inductive`), explicit `E15` assumptions (`axiom`), and promises (`theorem`) to self-contained core Lean 4 (`Init` only, zero Mathlib) with exact rational `EsRat` arithmetic and cross-multiplied comparisons (never integer division) plus mandatory non-zero divisor proof obligations.
+- Added CLI `--emit-lean <FILE>` and `--prover simplex|lean|auto` (with `prove_source(..., prover=...)` and `build_certificate(..., prover=...)`), escalating `[unknown]` System 3 obligations cleanly to Lean 4 under `--prover auto`, mapping verdicts back to exact EnglishScript source lines, reflecting Lean assumptions in `GuaranteeCertificate.conditional`, and strictly rejecting missing `lean`, non-zero exit codes, or any `sorry` output.
+- Added injection-safe identifier mangling (`es_*`), zero raw prose comments in emitted Lean modules, and Pyodide bundle exclusion (`app_builder.py:EXCLUDED_MODULES`).
+
 ## 1.10.0 — `P4`: Unified Declarative Constraint Solving (`Find ... where: ... Maximize/Minimize/Prefer`)
 - Added unified `Find a | an <name> (<decision-type>) [and ...] [within <N> steps] where:` blocks with optional `Maximize <expr>.`, `Minimize <expr>.`, lexicographic `Prefer:` (`The smallest ...` / `The largest ...`), and `If none exists:` continuations.
 - Added bounded scalar (`whole number between`, `number between`, `<currency>/money between`, `percent between`, `time between`, bounded constrained value types, plain choice sets), finite assignment (`map from ... to ...`), and finite subset (`set of ... [from ...]`) decision variables solved deterministically by the exact-rational CP / `AllDifferent` / Simplex / Branch-and-Bound engine in `englishscript/solver.py`.
