@@ -195,12 +195,13 @@ def alive(thing):
 class Env:
     """A chain of variable tables. The root one holds the globals."""
 
-    __slots__ = ("vars", "parent", "world")
+    __slots__ = ("vars", "parent", "world", "provenance")
 
     def __init__(self, parent, world=None):
         self.vars = {}
         self.parent = parent
         self.world = world if world is not None else parent.world
+        self.provenance = {}
 
     def get(self, name):
         env = self
@@ -330,6 +331,8 @@ class World:
         self.allowance_stack = []
         self.confirmed_caches = {}
         self.provenance_log = {}
+        self.trace_stack = []
+        self.last_workout_trace = None
         self.trace_transcript = None
         self.tool_traces = []
 
@@ -559,7 +562,7 @@ class World:
                 states.append((thing, dict(thing.fields), set(thing.marks), thing.removed))
         tables = []
         while env is not None:
-            tables.append((env, dict(env.vars)))
+            tables.append((env, dict(env.vars), dict(env.provenance)))
             env = env.parent
         made = dict(self.made)
         named = dict(self.named)
@@ -592,9 +595,11 @@ class World:
             self.named = dict(named)
             for thing, fields, marks, removed in states:
                 thing.fields, thing.marks, thing.removed = dict(fields), set(marks), removed
-            for table, values in tables:
+            for table, values, provs in tables:
                 table.vars.clear()
                 table.vars.update(values)
+                table.provenance.clear()
+                table.provenance.update(provs)
             self.made = dict(made)
             self.thing_parts = {k: list(v) for k, v in thing_parts.items()}
             self.kept_owners = {k: list(v) for k, v in kept_owners.items()}
@@ -2047,6 +2052,8 @@ def fmt(value, type_):
     if type_ == "date" or isinstance(value, _Date):
         return value.isoformat()
     if isinstance(value, RecordValue):
+        if value.kind == "\0explanation" and "summary" in value._map:
+            return str(value._map["summary"])
         parts = [f"{k} is {fmt(v, '')}" for k, v in value.fields]
         return f"{value.kind} ({', '.join(parts)})"
     if isinstance(value, TaggedValue):

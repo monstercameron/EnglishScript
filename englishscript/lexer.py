@@ -357,6 +357,7 @@ RULES = {
     "scan_limit": ("running", "A semantic scan stops before exceeding its judged-item limit.", "7.8"),
     "model_budget": ("running", "A model call stops when it reaches its tool-call limit.", "7.8"),
     "unbounded_optimization": ("running", "An optimization must have a finite best value.", "15"),
+    "explain": ("meaning", '"Explain" works on a result returned by a verb, worked-out value, or policy.', "15"),
 }
 
 

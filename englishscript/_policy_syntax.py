@@ -1777,6 +1777,25 @@ def check_integrity_graph(c, linting=False):
                 opinion_fields.setdefault(fkey, (f"{pc_src or 'an opinion'} (line {pc_ln})", call_line.number))
 
     def _callable_opinion(cid):
+        if isinstance(cid, tuple) and len(cid) == 2 and cid[0] == "explain":
+            callee = all_callables_by_id.get(cid[1])
+            if callee is None:
+                return None
+            if getattr(callee, "explain_integrity", "verified") == "opinion":
+                return getattr(callee, "explain_integrity_from", None) or (
+                    callee.verb if isinstance(callee, Proc) else f"the {callee.name}"
+                )
+            if getattr(callee, "returns_integrity", "verified") == "opinion":
+                return getattr(callee, "returns_integrity_from", None) or (
+                    callee.verb if isinstance(callee, Proc) else f"the {callee.name}"
+                )
+            for dep in getattr(callee, "explain_global_deps", ()) | getattr(callee, "result_global_deps", ()):
+                if dep in opinion_globals:
+                    return opinion_globals[dep][0]
+            for fdep in getattr(callee, "explain_field_deps", ()) | getattr(callee, "result_field_deps", ()):
+                if fdep in opinion_fields:
+                    return opinion_fields[fdep][0]
+            return None
         callee = all_callables_by_id.get(cid)
         if callee is None:
             return None

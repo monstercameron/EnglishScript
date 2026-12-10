@@ -46,6 +46,7 @@ from . import _policy_syntax as policy_syntax
 from . import _ai_syntax as ai_syntax
 from . import _find_syntax as find_syntax
 from . import _counterfactual_syntax as counterfactual_syntax
+from . import _explain_syntax as explain_syntax
 from .libraries import _web_syntax as web_syntax
 from .imports import import_parts
 from .prover import (
@@ -219,7 +220,7 @@ IRREGULAR = {
 LOOP_LIMIT = 1_000_000
 CALL_LIMIT = 2_000
 SYNTAX_MAJOR = 1
-SYNTAX_MINOR = 12
+SYNTAX_MINOR = 13
 WHENEVER_LINE = re.compile(r"^[ ]*whenever\b", re.I | re.M)  # a "Whenever" in a library's SOURCE
 NONE = frozenset()
 CASE_TYPES = ("text", "number", "money", "percent")  # what a case may test, besides a set of choices
@@ -425,8 +426,9 @@ class _SkipRound(_Signal):
 
 
 class _Answer(_Signal):
-    def __init__(self, value):
+    def __init__(self, value, reason=None):
         self.value = value
+        self.reason = reason
 
 
 # ---------------------------------------------------------------- libraries
@@ -1607,6 +1609,15 @@ class Proc:
     depends_only_on: list = field(default_factory=list)
     read_sources: set = field(default_factory=set)
     target_write_sources: dict = field(default_factory=dict)
+    traced_for_explain: bool = False
+    explain_protected: bool = False
+    explain_protected_from: object = None
+    explain_role_deps: set = field(default_factory=set)
+    explain_global_deps: set = field(default_factory=set)
+    explain_call_deps: set = field(default_factory=set)
+    explain_field_deps: set = field(default_factory=set)
+    explain_integrity: str = "verified"
+    explain_integrity_from: object = None
     is_contract_stub: bool = False
     _prescanned: bool = False
 
@@ -1692,6 +1703,15 @@ class Workout:
     depends_only_on: list = field(default_factory=list)
     read_sources: set = field(default_factory=set)
     target_write_sources: dict = field(default_factory=dict)
+    traced_for_explain: bool = False
+    explain_protected: bool = False
+    explain_protected_from: object = None
+    explain_role_deps: set = field(default_factory=set)
+    explain_global_deps: set = field(default_factory=set)
+    explain_call_deps: set = field(default_factory=set)
+    explain_field_deps: set = field(default_factory=set)
+    explain_integrity: str = "verified"
+    explain_integrity_from: object = None
     is_contract_stub: bool = False
     _prescanned: bool = False
 
@@ -1831,7 +1851,7 @@ class Coll:
 
 
 class Binding:
-    __slots__ = ("name", "type", "focus", "let", "fixed", "reads", "unit", "slot", "protected", "protected_from", "role_deps", "global_deps", "source_deps", "call_deps", "verb_targets", "verb_opaque", "verb_source_bindings", "integrity", "integrity_from", "field_deps", "user_confirmed")
+    __slots__ = ("name", "type", "focus", "let", "fixed", "reads", "unit", "slot", "protected", "protected_from", "role_deps", "global_deps", "source_deps", "call_deps", "verb_targets", "verb_opaque", "verb_source_bindings", "integrity", "integrity_from", "field_deps", "user_confirmed", "provenance_origins")
 
     def __init__(self, name, type_, focus=False, let=False, fixed=False, slot=None, integrity="verified", integrity_from=None):
         self.name = name
@@ -1855,6 +1875,7 @@ class Binding:
         self.integrity_from = integrity_from
         self.field_deps = frozenset()
         self.user_confirmed = False
+        self.provenance_origins = ()
 
 
 class Scope:
@@ -1984,7 +2005,8 @@ class Expr:
                  "key", "declared", "check", "nt", "nf", "equal", "choices", "bound", "matched", "sym",
                  "protected", "protected_from", "role_deps", "global_deps", "source_deps", "call_deps",
                  "verb_targets", "verb_opaque", "verb_binding",
-                 "integrity", "integrity_from", "field_deps", "user_confirmed")
+                 "integrity", "integrity_from", "field_deps", "user_confirmed",
+                 "reason_expr", "provenance_origins")
 
     def __init__(self, type_, fn, literal=False):
         self.type = type_
@@ -2017,6 +2039,8 @@ class Expr:
         self.integrity_from = None
         self.field_deps = frozenset()
         self.user_confirmed = False
+        self.reason_expr = None
+        self.provenance_origins = ()
 
 
 class Sentence:
@@ -2125,6 +2149,7 @@ class Compiler:
         root_kind.adjectives = View(lambda word, adj: False)
         root_kind.props = View(lambda word, prop: False)
         self.kinds["\0thing"] = root_kind
+        explain_syntax.init_explain_compiler(self)
         self.nouns = View(lambda word, entry: self.kind_visible(entry[0]), index,  # word -> (kind's key, is_plural)
                           lambda word, entry: (self.kinds[entry[0]].unit, self.kinds[entry[0]].word))
         self.names = View(lambda key, entry: self.can_see(entry.unit, key), index)  # -> Named(display, kind)
@@ -2993,6 +3018,8 @@ class Compiler:
                 return "date"
             if tok.low == "thing":
                 return "\0thing"
+            if tok.low == "explanation":
+                return explain_syntax.EXPLANATION_KIND
         self.hidden_word(s, tok)
         known = list(BASE_TYPES) + self.visible_kinds() + ([also[0]] if also and also[1] not in self.kinds else [])
         if tok.kind == "WORD" and tok.low in self.nouns and self.nouns[tok.low][1]:
@@ -3061,6 +3088,8 @@ class Compiler:
             for _ in range(ctm[1]):
                 s.next()
             return ctm[0]
+        if s.eat_word("explanations"):
+            return explain_syntax.EXPLANATION_KIND
         if also and len(also) > 2:
             also_words = also[2].split(" ")
             if s.at_words(*also_words):
@@ -5912,12 +5941,31 @@ class Compiler:
         if getattr(w, "needed_abilities", None):
             self.needed_ability_calls.append((w, set(self._active_abilities()), self.verb or self.workout, s.line, s.toks[max(0, s.i - 1)]))
         fns = [(n, v.fn) for n, v in args.items()]
+        arg_texts = {n: raw_args[n].text for n in args}
+        arg_origins = {
+            n: raw_args[n].target[1]
+            for n in args
+            if raw_args[n].target is not None and raw_args[n].target[0] == "var"
+        }
+        wo_explain_args = {
+            p.name: (
+                self.is_value_protected(raw_args[p.name]),
+                raw_args[p.name].protected_from or raw_args[p.name].text,
+                raw_args[p.name].role_deps,
+                raw_args[p.name].global_deps,
+                raw_args[p.name].call_deps,
+                raw_args[p.name].integrity,
+                raw_args[p.name].integrity_from or raw_args[p.name].text,
+                raw_args[p.name].field_deps,
+            )
+            for p in w.params
+        }
+        compiler_ref = self
 
-        def fn(env):
-            world = env.world
+        def _invoke_workout(world, arg_vals):
             frame = Env(world.globals)
-            for arg_name, arg_fn in fns:
-                frame.vars[arg_name] = arg_fn(env)
+            for k_a, v_a in arg_vals.items():
+                frame.vars[k_a] = v_a
             world.depth += 1
             try:
                 if world.depth > CALL_LIMIT:
@@ -5932,7 +5980,46 @@ class Compiler:
             finally:
                 world.depth -= 1
             raise EnglishError(f'"The {w.name}" finished without an answer.', stage="run", teach="answer_paths")
+
+        def fn(env):
+            world = env.world
+            frame = Env(world.globals)
+            for arg_name, arg_fn in fns:
+                frame.vars[arg_name] = arg_fn(env)
+            tf = None
+            if w.traced_for_explain:
+                arg_disp = {
+                    an: (frame.vars[an].name if isinstance(frame.vars[an], Thing) else arg_texts.get(an, an))
+                    for an in frame.vars
+                }
+                tf = explain_syntax.begin_trace(
+                    world, "workout", w, frame.vars, arg_disp, arg_origins, _invoke_workout, compiler_ref,
+                )
+            world.depth += 1
+            try:
+                if world.depth > CALL_LIMIT:
+                    raise EnglishError(
+                        f'"The {w.name}" keeps using itself; I stopped after {CALL_LIMIT} levels.', stage="run",
+                        hint="Look for the case where it can give its answer without using itself.", teach="depth",
+                    )
+                for step in w.body:
+                    step(frame)
+            except _Answer as answer:
+                if tf is not None:
+                    explain_syntax.end_trace(world, tf, answer.value, answer.reason)
+                    world.last_workout_trace = tf
+                return answer.value
+            except BaseException:
+                if tf is not None:
+                    explain_syntax.end_trace(world, tf, None, None)
+                raise
+            finally:
+                world.depth -= 1
+            if tf is not None:
+                explain_syntax.end_trace(world, tf, None, None)
+            raise EnglishError(f'"The {w.name}" finished without an answer.', stage="run", teach="answer_paths")
         expr = Expr(w.type, fn)
+        expr.provenance_origins = ((w, wo_explain_args),)
         expr.call_deps = frozenset((id(w),)) | frozenset(w.result_call_deps)
         if w.returns_protected:
             expr.protected = True
@@ -8589,6 +8676,9 @@ class Compiler:
         self.end(s)
         self.needs_block(s, True)
         cases, otherwise = [], None
+        otherwise_reason = None
+        for sub in subjects:
+            explain_syntax.record_owner_explain_expr(self, sub)
         prot_subj = next((sub for sub in subjects if sub.protected), None)
         op_subj = next((sub for sub in subjects if sub.integrity == "opinion"), None)
         subj_sdeps = frozenset().union(*(sub.source_deps for sub in subjects))
@@ -8619,8 +8709,10 @@ class Compiler:
                     child.expect_punct(",")
                     child.expect_word("use")
                     ans_expr = self.answer_value(child)
+                    ans_reason = ans_expr.reason_expr
                     ans_expr, _ = self.wrap_for_refinement(child, ans_expr, ret_type, line)
                     otherwise = ans_expr.fn
+                    otherwise_reason = ans_reason.fn if ans_reason is not None else None
                     self._last_choose_else_sym = ans_expr.sym
                     continue
                 if otherwise is not None:
@@ -8634,8 +8726,10 @@ class Compiler:
                 try:
                     with self.case_scope(case):
                         ans_expr = self.answer_value(child)
+                        ans_reason = ans_expr.reason_expr
                         ans_expr, _ = self.wrap_for_refinement(child, ans_expr, ret_type, line)
                         case.run = ans_expr.fn
+                        case.reason_fn = ans_reason.fn if ans_reason is not None else None
                         case.sym_answer = ans_expr.sym
                 finally:
                     self.present = saved_present
@@ -8659,14 +8753,24 @@ class Compiler:
                 shown = "; ".join(missing) if len(subjects) > 1 else join_words(missing)
                 s.fail(f"These choices are missing: {shown}.", teach="case_form")
         fns, find = [subject.fn for subject in subjects], case_finder(cases)
+        subj_meta = tuple((sub.text, self.runtime_type(sub.type)) for sub in subjects)
+        choose_ln = s.line.number
 
         def step(env):
-            case, inner = find([fn(env) for fn in fns], env)
+            vals = [fn(env) for fn in fns]
+            case, inner = find(vals, env)
             if case is not None:
-                raise _Answer(case.run(inner))
+                if env.world.trace_stack:
+                    for (stxt, stype), sval in zip(subj_meta, vals):
+                        explain_syntax.record_case_event(env.world, env, stxt, sval, stype, case.line.text.strip(), choose_ln)
+                rfn = getattr(case, "reason_fn", None)
+                raise _Answer(case.run(inner), rfn(inner) if rfn is not None else None)
             if otherwise is None:
                 raise EnglishError("No choice matched.", stage="run")
-            raise _Answer(otherwise(env))
+            if env.world.trace_stack:
+                for (stxt, stype), sval in zip(subj_meta, vals):
+                    explain_syntax.record_case_event(env.world, env, stxt, sval, stype, "Otherwise", choose_ln)
+            raise _Answer(otherwise(env), otherwise_reason(env) if otherwise_reason is not None else None)
         step.answers = step.leaves = True
         self.line = s.line
         branches = []
@@ -8686,6 +8790,8 @@ class Compiler:
         before, lost = self.present, set()
         cases, otherwise = [], None
         all_answer, all_leave = True, True
+        for sub in subjects:
+            explain_syntax.record_owner_explain_expr(self, sub)
         prot_subj = next((sub for sub in subjects if sub.protected), None)
         op_subj = next((sub for sub in subjects if sub.integrity == "opinion"), None)
         subj_sdeps = frozenset().union(*(sub.source_deps for sub in subjects))
@@ -8779,12 +8885,21 @@ class Compiler:
                            f"These choices are not handled: {shown}.",
                            'Add a case for them, or add an "Otherwise:" block.', "case_form")
         fns, run, find = [subject.fn for subject in subjects], self.run_block, case_finder(cases)
+        dep_subj_meta = tuple((sub.text, self.runtime_type(sub.type)) for sub in subjects)
+        dep_ln = s.line.number
 
         def step(env):
-            case, inner = find([fn(env) for fn in fns], env)
+            vals = [fn(env) for fn in fns]
+            case, inner = find(vals, env)
             if case is not None:
+                if env.world.trace_stack:
+                    for (stxt, stype), sval in zip(dep_subj_meta, vals):
+                        explain_syntax.record_case_event(env.world, env, stxt, sval, stype, case.line.text.strip(), dep_ln)
                 run(case.run, inner)
             elif otherwise is not None:
+                if env.world.trace_stack:
+                    for (stxt, stype), sval in zip(dep_subj_meta, vals):
+                        explain_syntax.record_case_event(env.world, env, stxt, sval, stype, "Otherwise", dep_ln)
                 run(otherwise, env)
 
         if any(may_wait(case.run) for case in cases) or (otherwise is not None and may_wait(otherwise)):
@@ -10365,6 +10480,7 @@ class Compiler:
         self.check_verb_values(linting=linting)
         self.check_atomic_blocks(linting=linting)
         counterfactual_syntax.check_counterfactual_blocks(self, linting=linting)
+        explain_syntax.propagate_explain_flags(self)
         self.check_privacy_graph(linting=linting)
         policy_syntax.check_integrity_graph(self, linting=linting)
         find_syntax.check_find_purity_post(self, linting=linting)
@@ -10581,6 +10697,7 @@ class Compiler:
                 self.present = before | ruled_out
                 cond = self.condition(s)
                 self.end(s)
+                explain_syntax.record_owner_explain_expr(self, cond)
                 if cond.protected:
                     policy_syntax.push_pc_protected(self, cond.protected_from or cond.text, line.number)
                     pushed_prot += 1
@@ -10597,7 +10714,7 @@ class Compiler:
                     self.pc_integrity_deps_stack.append((cond.global_deps, cond.role_deps, cond.call_deps, cond.field_deps))
                     pushed_idep += 1
                 steps = body(line, cond.nt)
-                branches.append((cond.fn, steps))
+                branches.append((cond.fn, steps, cond.text, cond.sym, line.number))
                 sym_branches.append((cond.sym, steps))
                 all_answer = all_answer and self.answers(steps)
                 all_leave = all_leave and self.leaves(steps)
@@ -10705,19 +10822,26 @@ class Compiler:
         else:
             self.present = before - lost
         run = self.run_block
+        kinds_map = self.kinds
 
         def step(env):
-            for cond_fn, steps in branches:
-                if cond_fn(env):
+            for cond_fn, steps, ctxt, csym, cln in branches:
+                matched = cond_fn(env)
+                if env.world.trace_stack:
+                    explain_syntax.record_branch_event(env.world, env, ctxt, csym, matched, cln, kinds_map)
+                if matched:
                     run(steps, env)
                     return
             if otherwise is not None:
                 run(otherwise, env)
 
-        if any(may_wait(steps) for _, steps in branches) or (otherwise is not None and may_wait(otherwise)):
+        if any(may_wait(steps) for _, steps, _, _, _ in branches) or (otherwise is not None and may_wait(otherwise)):
             async def waiting(env):
-                for cond_fn, steps in branches:
-                    if await awaited(cond_fn, env):
+                for cond_fn, steps, ctxt, csym, cln in branches:
+                    matched = await awaited(cond_fn, env)
+                    if env.world.trace_stack:
+                        explain_syntax.record_branch_event(env.world, env, ctxt, csym, matched, cln, kinds_map)
+                    if matched:
                         await carry_out(steps, Env(env))
                         return
                 if otherwise is not None:
@@ -11332,6 +11456,9 @@ class Compiler:
 
         if policy_syntax.acting_as_ahead(s):
             return policy_syntax.stmt_acting_as(self, s)
+
+        if explain_syntax.explain_ahead(s):
+            return explain_syntax.stmt_explain(self, s)
 
         if policy_syntax.provided_ahead(s):
             return policy_syntax.stmt_provided(self, s)
@@ -16095,6 +16222,7 @@ class Compiler:
             with self.fresh():
                 cond = self.condition(s)
                 self.end(s)
+                explain_syntax.record_owner_explain_expr(self, cond)
         finally:
             self.current_reaction_effects = saved_rx
             self.scope = self.globals
@@ -17205,6 +17333,7 @@ class Compiler:
             with self.fresh():
                 cond = self.condition(s)
                 self.end(s)
+                explain_syntax.record_owner_explain_expr(self, cond)
         finally:
             self.current_reaction_effects = saved_rx
             self.scope = saved
@@ -19132,6 +19261,8 @@ class Compiler:
         binding.integrity_from = value.integrity_from
         binding.field_deps = value.field_deps
         binding.user_confirmed = value.user_confirmed
+        if value.provenance_origins:
+            binding.provenance_origins = tuple(value.provenance_origins)
         policy_syntax.mark_binding_from_pc(self, binding)
         policy_syntax.mark_binding_integrity_from_pc(self, binding)
         if self.scope is self.globals:
@@ -19146,9 +19277,16 @@ class Compiler:
             self.present = self.present | {("var", slot)}
         self.note(f'"{name}" is {self.describe(declared)}')
         fn = value.fn
+        has_prov = bool(value.provenance_origins)
 
         def step(env):
-            env.vars[slot] = fn(env)
+            if has_prov:
+                env.world.last_workout_trace = None
+            val = fn(env)
+            env.vars[slot] = val
+            if has_prov and env.world.last_workout_trace is not None:
+                explain_syntax.store_provenance(env.world, env, slot, env.world.last_workout_trace)
+                env.world.last_workout_trace = None
         if made_new:
             self.changing(step)
             base_sym = self.last_new_thing_sym
@@ -19656,6 +19794,10 @@ class Compiler:
                 else:
                     policy_syntax.propagate_integrity(b, new)
                     policy_syntax.mark_binding_integrity_from_pc(self, b)
+                if new.provenance_origins:
+                    b.provenance_origins = tuple(b.provenance_origins) + tuple(
+                        o for o in new.provenance_origins if o not in b.provenance_origins
+                    )
             if target.target[1] in self.globals.names:
                 if not allow_verified_establish:
                     policy_syntax.record_opinion_write(self, "global", target.target[1], new, s.line.number)
@@ -19701,9 +19843,19 @@ class Compiler:
                     env.world.check_formal_assumptions(ln)
         else:
             line_for_a = s.line
+            var_slot_for_prov = target.target[1] if target.target[0] == "var" else None
+            has_new_prov = bool(new.provenance_origins)
 
-            def step(env, put=put, fn=fn, ln=line_for_a):
+            def step(env, put=put, fn=fn, ln=line_for_a, vslot=var_slot_for_prov, hprov=has_new_prov):
+                if vslot is not None and hprov:
+                    env.world.last_workout_trace = None
                 put(env, fn(env))
+                if vslot is not None:
+                    if hprov and env.world.last_workout_trace is not None:
+                        explain_syntax.store_provenance(env.world, env, vslot, env.world.last_workout_trace)
+                        env.world.last_workout_trace = None
+                    else:
+                        explain_syntax.clear_provenance(env.world, env, vslot)
                 if env.world.formal_assumptions:
                     env.world.check_formal_assumptions(ln)
         adding, self.adding = self.adding, False
@@ -19803,14 +19955,16 @@ class Compiler:
                     teach="counterfactual",
                 )
         value = self.answer_value(s)
+        reason_expr = value.reason_expr
         value, ref_check = self.wrap_for_refinement(s, value, want_type, s.line)
         fn = value.fn
+        reason_fn = reason_expr.fn if reason_expr is not None else None
         is_suppose_ret = self.counterfactual_return is not None
 
         def step(env):
             if is_suppose_ret:
                 raise counterfactual_syntax._SupposeAnswer(fn(env))
-            raise _Answer(fn(env))
+            raise _Answer(fn(env), reason_fn(env) if reason_fn is not None else None)
         step.answers = step.leaves = True
         ret_sym = SReturn(value.sym, s.line)
         step.sym = SSeq((ref_check, ret_sym)) if ref_check is not None else ret_sym
@@ -19826,7 +19980,10 @@ class Compiler:
             owner_label = f"The {self.workout.name}" if self.workout is not None else f'"{self.verb.verb}"'
             owner = self.workout if self.workout is not None else self.verb
         value = self.these_lines(s) if self.these_lines_end(s, s.i) else self.whole_value(s, want_type)
+        reason_expr = explain_syntax.parse_answer_because(self, s, owner)
         self.end(s)
+        value.reason_expr = reason_expr
+        explain_syntax.record_owner_explain_expr(self, value)
         pc_ilvl, pc_isrc, pc_iln = policy_syntax.current_pc_integrity(self)
         allow_certify = (
             self.in_verified_provider
@@ -22932,10 +23089,66 @@ class Compiler:
                 R = self.refinements[base(want_r)]
                 ret_ref_check_fn = (R.check, R.base_type, self.describe(base(want_r)), R.rule_text)
         fns = [(name, value.fn) for name, value in args.items()]
+        arg_texts = {n: raw_args[n].text for n in args}
+        arg_origins = {
+            n: raw_args[n].target[1]
+            for n in args
+            if raw_args[n].target is not None and raw_args[n].target[0] == "var"
+        }
+        proc_explain_args = {
+            p.name: (
+                self.is_value_protected(raw_args[p.name]),
+                raw_args[p.name].protected_from or raw_args[p.name].text,
+                raw_args[p.name].role_deps,
+                raw_args[p.name].global_deps,
+                raw_args[p.name].call_deps,
+                raw_args[p.name].integrity,
+                raw_args[p.name].integrity_from or raw_args[p.name].text,
+                raw_args[p.name].field_deps,
+            )
+            for p in proc.params
+        }
+        if ret_binding is not None:
+            orig_entry = (proc, proc_explain_args)
+            ret_binding.provenance_origins = tuple(ret_binding.provenance_origins) + (orig_entry,)
         line = s.line
         has_return = proc.return_type is not None
+        compiler_ref = self
+        prov_target_slot = (
+            ret_slot if ret_mode == "let"
+            else (ret_target.target[1] if (ret_mode == "set" and ret_target is not None and ret_target.target[0] == "var") else None)
+        )
 
-        def deliver(env, val):
+        def _invoke_proc(world, arg_vals):
+            frame = Env(world.globals)
+            for k_a, v_a in arg_vals.items():
+                frame.vars[k_a] = v_a
+            world.depth += 1
+            answered_in = False
+            ans_in = None
+            try:
+                if world.depth > CALL_LIMIT:
+                    raise EnglishError(
+                        f'"{proc.verb}" keeps calling itself; I stopped after {CALL_LIMIT} levels.', stage="run",
+                        hint="Look for the case where it can finish without using itself.", teach="depth",
+                    )
+                for inner in proc.body:
+                    inner(frame)
+            except _Answer as ans:
+                if not has_return:
+                    raise
+                answered_in = True
+                ans_in = ans.value
+            except _StopVerb:
+                pass
+            finally:
+                world.depth -= 1
+            if not answered_in:
+                raise EnglishError(f'"{proc.verb.capitalize()}" finished without an answer.', stage="run",
+                                   teach="answer_paths")
+            return ans_in
+
+        def deliver(env, val, tf=None):
             if ret_ref_check_fn is not None and val is not None:
                 chk, bt, desc, rtxt = ret_ref_check_fn
                 if not chk(val):
@@ -22945,6 +23158,8 @@ class Compiler:
                 env.vars[ret_slot] = val
             elif ret_mode == "set":
                 ret_put(env, val)
+            if prov_target_slot is not None and tf is not None:
+                explain_syntax.store_provenance(env.world, env, prov_target_slot, tf)
 
         def step(env):
             world = env.world
@@ -22954,9 +23169,19 @@ class Compiler:
             auth_rules = self.authority_rules.get(proc.verb)
             if auth_rules:
                 policy_syntax.evaluate_authority_for_call(world, proc, frame.vars, auth_rules, line)
+            tf = None
+            if has_return and proc.traced_for_explain:
+                arg_disp = {
+                    an: (frame.vars[an].name if isinstance(frame.vars[an], Thing) else arg_texts.get(an, an))
+                    for an in frame.vars
+                }
+                tf = explain_syntax.begin_trace(
+                    world, "verb", proc, frame.vars, arg_disp, arg_origins, _invoke_proc, compiler_ref,
+                )
             world.depth += 1
             answered = False
             answer_val = None
+            answer_reason = None
             try:
                 if world.depth > CALL_LIMIT:
                     raise EnglishError(
@@ -22970,6 +23195,7 @@ class Compiler:
                     raise
                 answered = True
                 answer_val = ans.value
+                answer_reason = ans.reason
             except _StopVerb:
                 pass
             except EnglishError as error:
@@ -22978,11 +23204,13 @@ class Compiler:
                 raise
             finally:
                 world.depth -= 1
+                if tf is not None:
+                    explain_syntax.end_trace(world, tf, answer_val if answered else None, answer_reason if answered else None)
             if has_return:
                 if not answered:
                     raise EnglishError(f'"{proc.verb.capitalize()}" finished without an answer.', stage="run",
                                        teach="answer_paths")
-                deliver(env, answer_val)
+                deliver(env, answer_val, tf)
 
         if proc.body is None or may_wait(proc.body):
             async def waiting(env):
@@ -22996,9 +23224,19 @@ class Compiler:
                 auth_rules = self.authority_rules.get(proc.verb)
                 if auth_rules:
                     policy_syntax.evaluate_authority_for_call(world, proc, frame.vars, auth_rules, line)
+                tf = None
+                if has_return and proc.traced_for_explain:
+                    arg_disp = {
+                        an: (frame.vars[an].name if isinstance(frame.vars[an], Thing) else arg_texts.get(an, an))
+                        for an in frame.vars
+                    }
+                    tf = explain_syntax.begin_trace(
+                        world, "verb", proc, frame.vars, arg_disp, arg_origins, _invoke_proc, compiler_ref,
+                    )
                 world.depth += 1
                 answered = False
                 answer_val = None
+                answer_reason = None
                 try:
                     if world.depth > CALL_LIMIT:
                         step(env)
@@ -23008,6 +23246,7 @@ class Compiler:
                         raise
                     answered = True
                     answer_val = ans.value
+                    answer_reason = ans.reason
                 except _StopVerb:
                     pass
                 except EnglishError as error:
@@ -23016,11 +23255,13 @@ class Compiler:
                     raise
                 finally:
                     world.depth -= 1
+                    if tf is not None:
+                        explain_syntax.end_trace(world, tf, answer_val if answered else None, answer_reason if answered else None)
                 if has_return:
                     if not answered:
                         raise EnglishError(f'"{proc.verb.capitalize()}" finished without an answer.', stage="run",
                                            teach="answer_paths")
-                    deliver(env, answer_val)
+                    deliver(env, answer_val, tf)
             step.waits = waiting
         if ret_mode == "set" and (ret_target.target[0] != "var" or ret_target.target[1] in self.globals.names):
             self.changing(step)
@@ -24102,6 +24343,22 @@ class Compiler:
                 _add_eff(getattr(adj, "effects", None))
 
         def _callable_taint(cid):
+            if isinstance(cid, tuple) and len(cid) == 2 and cid[0] == "explain":
+                callee = all_callables_by_id.get(cid[1])
+                if callee is None:
+                    return None
+                if getattr(callee, "explain_protected", False):
+                    return getattr(callee, "explain_protected_from", None) or (
+                        callee.verb if isinstance(callee, Proc) else f"the {callee.name}"
+                    )
+                if getattr(callee, "returns_protected", False):
+                    return getattr(callee, "returns_protected_from", None) or (
+                        callee.verb if isinstance(callee, Proc) else f"the {callee.name}"
+                    )
+                for dep in getattr(callee, "explain_global_deps", ()) | getattr(callee, "result_global_deps", ()):
+                    if dep in global_tainted:
+                        return global_tainted[dep]
+                return None
             callee = all_callables_by_id.get(cid)
             if callee is None:
                 return None
@@ -24152,33 +24409,48 @@ class Compiler:
                             changed = True
                             break
                 for cid in list(getattr(caller, "result_call_deps", ())):
-                    callee = all_callables_by_id.get(cid)
+                    is_ex = isinstance(cid, tuple) and len(cid) == 2 and cid[0] == "explain"
+                    callee = all_callables_by_id.get(cid[1] if is_ex else cid)
                     if callee is None:
                         continue
-                    if getattr(callee, "returns_protected", False) and not getattr(caller, "returns_protected", False):
+                    c_prot = getattr(callee, "returns_protected", False) or (is_ex and getattr(callee, "explain_protected", False))
+                    if c_prot and not getattr(caller, "returns_protected", False):
                         caller.returns_protected = True
-                        caller.returns_protected_from = getattr(callee, "returns_protected_from", None)
+                        caller.returns_protected_from = (
+                            getattr(callee, "explain_protected_from", None)
+                            if is_ex else None
+                        ) or getattr(callee, "returns_protected_from", None)
                         changed = True
-                    cgdeps = getattr(callee, "result_global_deps", set())
+                    cgdeps = set(getattr(callee, "result_global_deps", set()))
+                    if is_ex:
+                        cgdeps.update(getattr(callee, "explain_global_deps", set()))
                     if cgdeps - getattr(caller, "result_global_deps", set()):
                         caller.result_global_deps.update(cgdeps)
                         changed = True
-                    ccdeps = getattr(callee, "result_call_deps", set())
+                    ccdeps = set(getattr(callee, "result_call_deps", set()))
+                    if is_ex:
+                        ccdeps.update(getattr(callee, "explain_call_deps", set()))
                     if ccdeps - getattr(caller, "result_call_deps", set()):
                         caller.result_call_deps.update(ccdeps)
                         changed = True
                 for cid in list(getattr(caller, "oracle_call_deps", ())):
-                    callee = all_callables_by_id.get(cid)
+                    is_ex = isinstance(cid, tuple) and len(cid) == 2 and cid[0] == "explain"
+                    callee = all_callables_by_id.get(cid[1] if is_ex else cid)
                     if callee is None:
                         continue
-                    if getattr(callee, "returns_protected", False) and not getattr(caller, "protected_oracle", False):
+                    c_prot = getattr(callee, "returns_protected", False) or (is_ex and getattr(callee, "explain_protected", False))
+                    if c_prot and not getattr(caller, "protected_oracle", False):
                         caller.protected_oracle = True
                         changed = True
-                    cgdeps = getattr(callee, "result_global_deps", set())
+                    cgdeps = set(getattr(callee, "result_global_deps", set()))
+                    if is_ex:
+                        cgdeps.update(getattr(callee, "explain_global_deps", set()))
                     if cgdeps - getattr(caller, "oracle_global_deps", set()):
                         caller.oracle_global_deps.update(cgdeps)
                         changed = True
-                    ccdeps = getattr(callee, "result_call_deps", set())
+                    ccdeps = set(getattr(callee, "result_call_deps", set()))
+                    if is_ex:
+                        ccdeps.update(getattr(callee, "explain_call_deps", set()))
                     if ccdeps - getattr(caller, "oracle_call_deps", set()):
                         caller.oracle_call_deps.update(ccdeps)
                         changed = True
@@ -24190,17 +24462,23 @@ class Compiler:
                             changed = True
                             break
                 for cid in list(getattr(eff, "oracle_call_deps", ())):
-                    callee = all_callables_by_id.get(cid)
+                    is_ex = isinstance(cid, tuple) and len(cid) == 2 and cid[0] == "explain"
+                    callee = all_callables_by_id.get(cid[1] if is_ex else cid)
                     if callee is None:
                         continue
-                    if getattr(callee, "returns_protected", False) and not getattr(eff, "protected_oracle", False):
+                    c_prot = getattr(callee, "returns_protected", False) or (is_ex and getattr(callee, "explain_protected", False))
+                    if c_prot and not getattr(eff, "protected_oracle", False):
                         eff.protected_oracle = True
                         changed = True
-                    cgdeps = getattr(callee, "result_global_deps", set())
+                    cgdeps = set(getattr(callee, "result_global_deps", set()))
+                    if is_ex:
+                        cgdeps.update(getattr(callee, "explain_global_deps", set()))
                     if cgdeps - getattr(eff, "oracle_global_deps", set()):
                         eff.oracle_global_deps.update(cgdeps)
                         changed = True
-                    ccdeps = getattr(callee, "result_call_deps", set())
+                    ccdeps = set(getattr(callee, "result_call_deps", set()))
+                    if is_ex:
+                        ccdeps.update(getattr(callee, "explain_call_deps", set()))
                     if ccdeps - getattr(eff, "oracle_call_deps", set()):
                         eff.oracle_call_deps.update(ccdeps)
                         changed = True
