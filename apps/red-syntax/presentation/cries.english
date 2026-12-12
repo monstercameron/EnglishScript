@@ -1,0 +1,14 @@
+Use structured English.
+Chapter Cries.
+This chapter shares only cry.
+
+Use the Sound chapter.
+
+The species cries are notes (text), in that order:
+  Read from species cries.
+
+To cry a species (text):
+  Let the cry sheet be the species cries for the species.
+  Set Score's cry to the cry sheet's notes or else "65~56:2 52~44:3".
+  Add 1 to Score's cry count.
+  Now Score is crying.

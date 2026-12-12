@@ -7,10 +7,11 @@ import json
 import re
 from dataclasses import dataclass
 from fractions import Fraction
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Iterable
 
-from . import app_builder, compile_source, prover
+from . import _hybrid, app_builder, compile_source, prover
+from . import _omission
 from .lexer import EnglishError
 from .libraries import _web_style as web_style
 from .libraries import page as page_lib
@@ -30,7 +31,7 @@ _VOID_TAGS = frozenset({
 })
 
 _INTERACTIVE_WIDGET_KINDS = frozenset({
-    "field", "editor", "toggle", "checkbox", "slider", "menu", "card", "canvas",
+    "button", "field", "editor", "toggle", "checkbox", "slider", "menu", "card", "canvas",
 })
 
 _AI_LINE_RE = re.compile(
@@ -99,6 +100,217 @@ def _route_to_html_path(route: str) -> str:
 def _root_prefix_for_file(rel_html_path: str) -> str:
     depth = rel_html_path.count("/")
     return "../" * depth
+
+
+def _hybrid_payload_name(name: str | None) -> str:
+    raw = str(name or "app.english").replace("\\", "/")
+    clean = PurePosixPath(raw).name
+    if not clean or clean in (".", "..") or "\0" in raw:
+        raise ValueError("The hybrid app name must be a plain file name.")
+    return clean
+
+
+def _hybrid_payload_chapters(chapters: dict[str, str]) -> dict[str, str]:
+    safe = {}
+    for raw_name, source in chapters.items():
+        raw = str(raw_name).replace("\\", "/")
+        parts = raw.split("/")
+        path = PurePosixPath(raw)
+        if (
+            not raw
+            or "\0" in raw
+            or path.is_absolute()
+            or re.match(r"^[A-Za-z]:", raw)
+            or any(part in ("", ".", "..") for part in parts)
+        ):
+            raise ValueError("A hybrid chapter path must be a safe relative path.")
+        clean = path.as_posix()
+        if clean in safe:
+            raise ValueError("Hybrid chapter paths must be unique after normalization.")
+        safe[clean] = source
+    return safe
+
+
+def _hybrid_allowed_hosts(allow_hosts: Iterable[str] | None) -> list[str] | None:
+    if allow_hosts is None:
+        return None
+    hosts = set()
+    for raw_host in allow_hosts:
+        host = str(raw_host).strip().lower().strip("[]").rstrip(".")
+        if not host or any(char.isspace() or char in "/\\?#@" for char in host):
+            raise ValueError("Hybrid web access needs host names without paths or credentials.")
+        hosts.add(host)
+    return sorted(hosts)
+
+
+def _confidential_page_text_state(world) -> tuple[bool, bool]:
+    has_text = False
+    has_visible_text = False
+    for things in getattr(world, "things", {}).values():
+        for thing in things:
+            if thing.removed:
+                continue
+            current = thing
+            omitted = False
+            confidential = False
+            seen = set()
+            while current is not None and current.serial not in seen:
+                seen.add(current.serial)
+                if _omission.is_confidential_panel_thing(world, current):
+                    confidential = True
+                if "omitted" in current.marks:
+                    omitted = True
+                holder = None
+                for field in ("panel", "table", "row", "menu"):
+                    candidate = current.fields.get(field)
+                    if candidate is not None:
+                        holder = candidate
+                        break
+                current = holder
+            if not confidential:
+                continue
+            if any(
+                _contains_serialized_text(value)
+                for field, value in thing.fields.items()
+                if field not in ("panel", "table", "row", "menu", "format")
+                and not str(field).startswith("\0")
+            ):
+                has_text = True
+                if not omitted:
+                    has_visible_text = True
+    return has_text, has_visible_text
+
+
+def _omitted_page_text_state(world) -> bool:
+    for things in getattr(world, "things", {}).values():
+        for thing in things:
+            if thing.removed:
+                continue
+            current = thing
+            omitted = False
+            seen = set()
+            while current is not None and current.serial not in seen:
+                seen.add(current.serial)
+                omitted = omitted or "omitted" in current.marks
+                holder = None
+                for field in ("panel", "table", "row", "menu"):
+                    candidate = current.fields.get(field)
+                    if candidate is not None:
+                        holder = candidate
+                        break
+                current = holder
+            if omitted and any(
+                _contains_serialized_text(value)
+                for field, value in thing.fields.items()
+                if field not in ("panel", "table", "row", "menu", "format")
+                and not str(field).startswith("\0")
+            ):
+                return True
+    return False
+
+
+def _contains_serialized_text(value) -> bool:
+    if isinstance(value, str):
+        return bool(value)
+    if isinstance(value, dict):
+        return any(_contains_serialized_text(item) for item in value.values())
+    if isinstance(value, (list, tuple, set)):
+        return any(_contains_serialized_text(item) for item in value)
+    if hasattr(value, "pairs"):
+        return any(
+            _contains_serialized_text(key) or _contains_serialized_text(item)
+            for key, item in value.pairs
+        )
+    if hasattr(value, "items") and not hasattr(value, "serial"):
+        return any(_contains_serialized_text(item) for item in value.items)
+    if hasattr(value, "fields") and not hasattr(value, "serial"):
+        fields = getattr(value, "fields")
+        pairs = fields.items() if isinstance(fields, dict) else fields
+        return any(_contains_serialized_text(item) for _, item in pairs)
+    return False
+
+
+def _omitted_page_things(world):
+    result = []
+    for things in getattr(world, "things", {}).values():
+        for thing in things:
+            if thing.removed:
+                continue
+            current = thing
+            seen = set()
+            omitted = False
+            while current is not None and current.serial not in seen:
+                seen.add(current.serial)
+                omitted = omitted or "omitted" in current.marks
+                holder = None
+                for field in ("panel", "table", "row", "menu"):
+                    candidate = current.fields.get(field)
+                    if candidate is not None:
+                        holder = candidate
+                        break
+                current = holder
+            if omitted:
+                result.append(thing)
+    return result
+
+
+def _program_writes_omitted_page_value(program, world) -> bool:
+    omitted = _omitted_page_things(world)
+    if not omitted:
+        return False
+    compiler = program.compiler
+    omitted_names = set()
+    omitted_serials = set()
+    for thing in omitted:
+        omitted_names.add(str(getattr(thing, "name", "")).casefold())
+        omitted_names.add(str(getattr(thing, "key", "")).casefold())
+        omitted_serials.add(getattr(thing, "serial", None))
+    for key, thing in getattr(world, "named", {}).items():
+        if any(thing is item for item in omitted):
+            omitted_names.add(str(key).casefold())
+
+    for sym in _all_program_syms(program):
+        if not isinstance(sym, (prover.SAssign, prover.SAugAssign)) or sym.target_kind != "field":
+            continue
+        target = sym.target
+        value = getattr(target, "value", None)
+        if isinstance(target, prover.SConst):
+            if (
+                str(value).casefold() in omitted_names
+                or getattr(value, "serial", None) in omitted_serials
+            ):
+                return True
+            continue
+        target_type = str(getattr(target, "type_", "")).casefold().rstrip("?")
+        kind = compiler.kinds.get(target_type)
+        if _omission.is_page_kind(kind, compiler.kinds):
+            for thing in omitted:
+                thing_kind = str(getattr(thing, "kind", "")).casefold()
+                try:
+                    if compiler.is_subkind(target_type, thing_kind) or compiler.is_subkind(thing_kind, target_type):
+                        return True
+                except Exception:
+                    return True
+        elif target_type in ("thing", "\0thing") or not target_type:
+            return True
+    return False
+
+
+def _refuse_client_confidential_text(world, *, include_source: bool = False):
+    has_text, has_visible_text = _confidential_page_text_state(world)
+    if has_visible_text or (include_source and has_text):
+        raise EnglishError(
+            "This build would send text from a confidential panel to the browser. Keep that content on the server.",
+            stage="compile",
+        )
+
+
+def _refuse_client_omitted_text(world):
+    if _omitted_page_text_state(world):
+        raise EnglishError(
+            "This build would send text from an omitted page element to the browser app. Keep that content on the server or build a static page.",
+            stage="compile",
+        )
 
 
 def _rewrite_static_href(href: str, known_routes: set[str], root_prefix: str) -> str:
@@ -229,6 +441,96 @@ def _first_matching_line(texts: list[tuple[str, str]], pattern: re.Pattern) -> i
     return None
 
 
+def _route_table(program):
+    table = getattr(program.compiler, "web_routes", None)
+    return table if hasattr(table, "match") else None
+
+
+def _route_patterns(program) -> tuple[str, ...]:
+    table = _route_table(program)
+    if table is None:
+        return ()
+    return tuple(
+        str(route.pattern)
+        for route in getattr(table, "routes", ())
+        if isinstance(getattr(route, "pattern", None), str)
+    )
+
+
+def _route_has_parameters(program) -> bool:
+    return any("{" in pattern for pattern in _route_patterns(program))
+
+
+def _literal_internal_link_paths(world) -> tuple[str, ...]:
+    state = world.libraries.get("page") if hasattr(world, "libraries") else None
+    if not state:
+        return ()
+    paths = []
+    for binding in (state.get("bound") or {}).values():
+        if getattr(binding, "kind", None) != "link":
+            continue
+        raw = str(getattr(binding.thing, "fields", {}).get("target") or "").strip()
+        if raw.startswith("#/"):
+            path = _normalize_route(raw[1:])
+        elif raw.startswith("/"):
+            path = _normalize_route(raw)
+        else:
+            continue
+        if path not in paths:
+            paths.append(path)
+    return tuple(paths)
+
+
+def _expand_linked_parameter_routes(program, routes: tuple[str, ...]) -> tuple[str, ...]:
+    table = _route_table(program)
+    if table is None or not _route_has_parameters(program):
+        return routes
+    found = list(routes)
+    index = 0
+    while index < len(found):
+        route = found[index]
+        index += 1
+        world, _ = _run_headless_route(program, route, allow_stub_ai=True)
+        for path in _literal_internal_link_paths(world):
+            if table.match(path) is not None and path not in found:
+                found.append(path)
+                if len(found) > 512:
+                    raise EnglishError(
+                        "This static route table expands to more than 512 linked paths.",
+                        stage="compile",
+                    )
+    return tuple(found)
+
+
+def _dead_internal_link_warnings(program, worlds, known_routes: set[str]) -> tuple[str, ...]:
+    table = _route_table(program)
+    warnings = []
+    seen = set()
+    for world in worlds:
+        for path in _literal_internal_link_paths(world):
+            matches = table.match(path) is not None if table is not None else path in known_routes
+            if not matches and path not in seen:
+                seen.add(path)
+                warnings.append(f'Internal link "{path}" does not match a declared route.')
+    return tuple(warnings)
+
+
+def _unrendered_parameter_route_warnings(program, routes: Iterable[str]) -> tuple[str, ...]:
+    table = _route_table(program)
+    if table is None:
+        return ()
+    generated = set(routes)
+    warnings = []
+    for pattern in _route_patterns(program):
+        if "{" not in pattern:
+            continue
+        if not any(table.match(path) is not None for path in generated if path != "/"):
+            warnings.append(
+                f'Parameterized route "{pattern}" has no linked concrete path to pre-render.'
+            )
+    return tuple(warnings)
+
+
 def _has_ai_calls(program, texts: list[tuple[str, str]]) -> tuple[bool, str | None, int | None]:
     for sym in _all_program_syms(program):
         if isinstance(sym, prover.SJudge):
@@ -262,7 +564,8 @@ def _discover_routes(program, texts: list[tuple[str, str]]) -> tuple[str, ...]:
         table = getattr(compiler, attr, None)
         if not table:
             continue
-        items = table.values() if isinstance(table, dict) else table
+        route_items = getattr(table, "routes", None)
+        items = route_items if route_items is not None else (table.values() if isinstance(table, dict) else table)
         for item in items:
             pat = getattr(item, "pattern", None) or getattr(item, "path", None)
             if isinstance(pat, str) and pat.startswith("/"):
@@ -340,7 +643,7 @@ def _run_headless_route(program, route_path: str = "/", *, allow_stub_ai: bool =
     def seed_world(world):
         world.globals.vars["\0page:route"] = clean_route
         world.globals.vars["\0page:history"] = (clean_route,)
-        if clean_route != "/":
+        if clean_route != "/" or _route_table(program) is not None:
             world.things["router"] = _SeededRouterList(clean_route)
 
     async def _run_async():
@@ -352,7 +655,8 @@ def _run_headless_route(program, route_path: str = "/", *, allow_stub_ai: bool =
             on_world=seed_world,
             simulated=True,
         )
-        if clean_route != "/" and "page" in w.libraries:
+        has_declarative_routes = bool(getattr(program.compiler, "web_route_blocks", ()))
+        if clean_route != "/" and not has_declarative_routes and "page" in w.libraries:
             has_router = bool([t for t in w.things.get("router", ()) if not t.removed])
             has_router_reaction = any(getattr(r, "kind", None) == "router" for r in getattr(w, "reactions", ()))
             if has_router and has_router_reaction:
@@ -646,10 +950,14 @@ def _check_static_eligibility(program, texts: list[tuple[str, str]]):
             teach="library",
         )
     reactions = getattr(compiler, "reactions_sym", ()) or ()
-    if getattr(compiler, "reactive", False) or reactions:
+    user_reactions = [
+        entry for entry in reactions
+        if len(entry) < 3 or getattr(entry[2], "route_block", None) is None
+    ]
+    if user_reactions or (getattr(compiler, "reactive", False) and not reactions):
         line_no = None
-        if reactions and len(reactions[0]) >= 3 and getattr(reactions[0][2], "number", None):
-            line_no = reactions[0][2].number
+        if user_reactions and len(user_reactions[0]) >= 3 and getattr(user_reactions[0][2], "number", None):
+            line_no = user_reactions[0][2].number
         if line_no is None:
             line_no = _first_matching_line(texts, _WHENEVER_RE)
         where = f" (line {line_no})" if line_no else ""
@@ -683,18 +991,21 @@ def build_static_site(source: str, *, folder=None, name=None) -> BuildArtifact:
     texts = _all_source_texts(program, source)
     _check_static_eligibility(program, texts)
 
-    routes = _discover_routes(program, texts)
+    routes = _expand_linked_parameter_routes(program, _discover_routes(program, texts))
     route_set = set(routes)
     default_title = Path(name).stem if name else "EnglishScript Page"
 
     files: dict[str, bytes] = {}
     chosen_css = ""
     warnings: list[str] = []
+    route_worlds = []
 
     for route in routes:
         rel_html = _route_to_html_path(route)
         prefix = _root_prefix_for_file(rel_html)
         world, out_lines = _run_headless_route(program, route, allow_stub_ai=True)
+        route_worlds.append(world)
+        _refuse_client_confidential_text(world)
         snap = _extract_snapshot(
             world,
             out_lines,
@@ -717,6 +1028,8 @@ def build_static_site(source: str, *, folder=None, name=None) -> BuildArtifact:
         files[rel_html] = doc_html.encode("utf-8")
 
     files["style.css"] = (chosen_css or web_style.BASE_CSS).encode("utf-8")
+    warnings.extend(_unrendered_parameter_route_warnings(program, routes))
+    warnings.extend(_dead_internal_link_warnings(program, route_worlds, route_set))
     return BuildArtifact(
         files=files,
         routes=routes,
@@ -784,11 +1097,15 @@ def _check_web_app_eligibility(program, texts: list[tuple[str, str]], ai_proxy: 
             'Timed and concurrent blocks ("Wait", "Meanwhile", "Whichever finishes first", "At the same time", or "Every") are not supported in --build-web. Use --build-hybrid or --build-app instead.',
             stage="compile",
         )
-    if (
-        bool(getattr(compiler, "authority_rules", None))
-        or bool(getattr(compiler, "authority_checks", None))
-        or _first_matching_line(texts, _AUTHORITY_RE) is not None
-    ):
+    authority_rules = getattr(compiler, "authority_rules", None) or {}
+    authority_checks = getattr(compiler, "authority_checks", None) or ()
+    gated_authority_checks = any(
+        bool(getattr(check[0], "needs_actor", False))
+        or bool(authority_rules.get(getattr(check[0], "verb", "")))
+        for check in authority_checks
+        if check
+    )
+    if authority_rules or gated_authority_checks or _first_matching_line(texts, _AUTHORITY_RE) is not None:
         raise EnglishError(
             "Authority rules and actor scopes are not supported in --build-web. Use --build-hybrid or --build-app instead.",
             stage="compile",
@@ -917,11 +1234,25 @@ def _capture_initial_world_data(world, compiler) -> dict:
             for fk, fv in thing.fields.items():
                 if str(fk).startswith("\0"):
                     continue
+                if str(fk) == "target" and world.is_kind(thing, "link"):
+                    fv = page_lib._safe(fv)
                 fields_out[str(fk)] = _encode_js_value(fv)
             layers = list(thing.fields.get("\0layers") or ())
             styles = list(thing.fields.get("\0style") or ())
             arrange = list(thing.fields.get("\0arrange") or ())
             base_kind = world.base_kind(thing.kind, page_lib.KINDS) or thing.kind
+            look_definitions = world.libraries.get("page", {}).get("looks") or {}
+            kind_looks = dict(world.globals.vars.get("\0page:kind_looks") or ())
+            attached_looks = [thing.fields.get("look")] + list(layers)
+            attached_looks.extend(kind_looks.get(kind) for kind in world.ancestors(thing.kind))
+            attached_looks = list(dict.fromkeys(
+                str(name).lower() for name in attached_looks
+                if name and str(name).lower() in look_definitions
+                and look_definitions[str(name).lower()].get("containers")
+            ))
+            self_container_looks = attached_looks if web_style.can_host_container_query(
+                str(base_kind), [look_definitions[name] for name in attached_looks]
+            ) else []
             things_by_serial[thing.serial] = {
                 "serial": int(thing.serial),
                 "kind": str(base_kind),
@@ -933,6 +1264,8 @@ def _capture_initial_world_data(world, compiler) -> dict:
                 "layers": layers,
                 "styles": styles,
                 "arrange": arrange,
+                "containerLooks": attached_looks,
+                "selfContainerLooks": self_container_looks,
             }
 
     named_map = {}
@@ -944,6 +1277,11 @@ def _capture_initial_world_data(world, compiler) -> dict:
     for code, pair in (getattr(compiler, "currencies", {}) or {}).items():
         currencies[str(code)] = [str(pair[0]), int(pair[1])]
 
+    page_state = world.libraries.get("page", {})
+    container_looks = [
+        str(name) for name, look in (page_state.get("looks") or {}).items()
+        if look.get("containers")
+    ]
     return {
         "title": str(world.globals.vars.get("\0page:title") or ""),
         "theme": str(world.globals.vars.get("\0page:theme") or "system"),
@@ -953,6 +1291,7 @@ def _capture_initial_world_data(world, compiler) -> dict:
         "named": named_map,
         "nextSerial": max(things_by_serial.keys(), default=0) + 1,
         "currencies": currencies,
+        "containerLooks": container_looks,
     }
 
 
@@ -2073,9 +2412,62 @@ def _compile_web_app_js(program, world, *, ai_proxy: str | None = None) -> str:
         thing_lit = json.dumps(hdr_thing) if hdr_thing else "void 0"
         adj_lit = json.dumps(adj)
         becomes_lit = "true" if becomes else "false"
+        route_block = getattr(rline, "route_block", None) if rline else None
+        route_spec = "void 0"
+        if route_block is not None:
+            adj_lit = json.dumps("changed")
+            segments = []
+            route = getattr(route_block, "route", None)
+            for segment in getattr(route, "segments", ()) if route is not None else ():
+                segments.append({
+                    "literal": getattr(segment, "literal", None),
+                    "name": getattr(segment, "name", None),
+                    "kind": getattr(segment, "kind", None),
+                })
+            parameters = [
+                {"name": name, "kind": kind, "slot": slot}
+                for name, kind, slot in getattr(route_block, "parameters", ())
+            ]
+            route_spec = json.dumps({
+                "routerSlot": getattr(route_block, "router_slot", None),
+                "fallback": bool(getattr(route_block, "fallback", False)),
+                "segments": segments,
+                "parameters": parameters,
+            }, ensure_ascii=False)
         body_lines = _emit_sym_steps(body_syms, {}, self_var="self", indent="    ", ai_proxy=ai_proxy, compiler=compiler)
+        if route_block is not None:
+            parameter_slots = {
+                name.casefold(): (kind, slot)
+                for name, kind, slot in getattr(route_block, "parameters", ())
+            }
+            interpolated_lines = []
+            for body_line in body_lines:
+                title_call = re.fullmatch(r'(\s*w\.setTitle\()((?:"(?:\\.|[^"\\])*"))(\);)', body_line)
+                if title_call:
+                    try:
+                        title_text = json.loads(title_call.group(2))
+                    except (TypeError, ValueError):
+                        title_text = None
+                    if isinstance(title_text, str):
+                        parts = []
+                        cursor = 0
+                        for placeholder in re.finditer(r"\{the ([A-Za-z]+(?: [A-Za-z]+)*)\}", title_text, re.I):
+                            parameter = parameter_slots.get(placeholder.group(1).casefold())
+                            if parameter is None:
+                                continue
+                            if placeholder.start() > cursor:
+                                parts.append(json.dumps(title_text[cursor:placeholder.start()]))
+                            kind, slot = parameter
+                            parts.append(f"w.fmt(w.getVar({json.dumps(slot)}), {json.dumps('number' if kind == 'number' else 'text')})")
+                            cursor = placeholder.end()
+                        if cursor:
+                            if cursor < len(title_text):
+                                parts.append(json.dumps(title_text[cursor:]))
+                            body_line = title_call.group(1) + "(" + " + ".join(parts) + ")" + title_call.group(3)
+                interpolated_lines.append(body_line)
+            body_lines = interpolated_lines
         reaction_defs.append(
-            f"  w.addReaction({{ kind: {kind_lit}, thingKey: {thing_lit}, adjective: {adj_lit}, becomes: {becomes_lit}, async run(w, self) {{\n"
+            f"  w.addReaction({{ kind: {kind_lit}, thingKey: {thing_lit}, adjective: {adj_lit}, becomes: {becomes_lit}, routeSpec: {route_spec}, async run(w, self) {{\n"
             + "\n".join(body_lines)
             + "\n  }});"
         )
@@ -2095,6 +2487,10 @@ def _compile_web_app_js(program, world, *, ai_proxy: str | None = None) -> str:
         "  registerProgram(w);\n"
         "  w.settle();\n"
         "  if (mount != void 0) w.mount(mount);\n"
+        "  if (typeof window !== 'undefined') {\n"
+        "    window.addEventListener('hashchange', () => { const next = normalizeRoute(window.location.hash); if (next !== w.route) void w.navigate(next, false); });\n"
+        "    const initialRoute = normalizeRoute(window.location.hash); if (initialRoute !== w.route) void w.navigate(initialRoute, false);\n"
+        "  }\n"
         "  return w;\n"
         "}\n"
         'if (typeof document !== "undefined") {\n'
@@ -2108,6 +2504,16 @@ def _compile_web_app_js(program, world, *, ai_proxy: str | None = None) -> str:
 _WEB_APP_RUNTIME_JS = r'''const _STR_KIND = typeof "";
 const _BOOL_KIND = typeof true;
 export const KEEP_ROUNDS = 10;
+
+function normalizeRoute(path) {
+  let clean = ("" + (path || "")).trim();
+  if (clean.startsWith("#")) clean = clean.slice(1);
+  if (!clean || clean === "/") return "/";
+  if (!clean.startsWith("/")) clean = "/" + clean;
+  while (clean.includes("//")) clean = clean.replace("//", "/");
+  if (clean.length > 1 && clean.endsWith("/")) clean = clean.slice(0, -1);
+  return clean;
+}
 
 export class EsFailure extends Error {
   constructor(kind, detail = "") {
@@ -2137,6 +2543,15 @@ function _groupInt(digits) {
     count++;
   }
   return out;
+}
+
+function safeLinkAddress(value) {
+  const address = (value == void 0 ? "" : "" + value).trim();
+  const cleaned = address.replace(/[\x00-\x20]+/g, "");
+  const head = cleaned.split(/[/?#]/, 1)[0];
+  if (!head.includes(":")) return address;
+  const scheme = head.split(":", 1)[0].toLowerCase();
+  return scheme === "http" || scheme === "https" || scheme === "mailto" ? address : "";
 }
 
 export class Rat {
@@ -2508,6 +2923,8 @@ export class World {
     this.history = [this.route];
     this.mountEl = void 0;
     this.domNodes = new Map();
+    this.domContainers = new Map();
+    this.containerLooks = new Set(data.containerLooks || []);
     this.output = [];
 
     for (const item of data.things || []) {
@@ -2517,6 +2934,8 @@ export class World {
         ownKind: item.ownKind || item.kind,
         name: item.name,
         key: item.key || item.name.toLowerCase(),
+        containerLooks: item.containerLooks || [],
+        selfContainerLooks: item.selfContainerLooks || [],
         fields: {},
         marks: new Set(item.marks || []),
         layers: item.layers || [],
@@ -2808,20 +3227,28 @@ export class World {
     }
   }
 
-  navigate(path) {
-    const clean = ("" + path).startsWith("/") ? "" + path : "/" + path;
+  async navigate(path, updateLocation = true) {
+    const clean = normalizeRoute(path);
+    if (clean === this.route) return;
     this.route = clean;
-    this.history.push(clean);
-    for (const r of this.thingsOfKind("router")) {
-      this.setField(r, "path", clean);
-      this.setMark(r, "changed", true);
+    if (this.history[this.history.length - 1] !== clean) this.history.push(clean);
+    const routers = this.thingsOfKind("router");
+    for (const r of routers) {
+      await this.act(r, "changed", () => {
+        this.setField(r, "path", clean);
+        this.setMark(r, "changed", true);
+      });
+    }
+    if (updateLocation && typeof window !== "undefined") {
+      const hash = "#" + clean;
+      if (window.location.hash !== hash) window.location.hash = hash;
     }
   }
 
   goBack() {
     if (this.history.length > 1) {
       this.history.pop();
-      this.navigate(this.history[this.history.length - 1]);
+      void this.navigate(this.history[this.history.length - 1]);
     }
   }
 
@@ -2913,6 +3340,12 @@ export class World {
     for (const r of this.reactions) {
       const matchesThing = r.thingKey != void 0 ? (thing.key === r.thingKey) : (r.kind === thing.kind || r.kind === thing.ownKind);
       if (matchesThing && r.adjective === adj) {
+        if (r.routeSpec) {
+          const path = thing.fields.path == void 0 ? this.route : thing.fields.path;
+          const values = this._routeValues(r.routeSpec, path);
+          if (values == void 0) continue;
+          for (const [slot, value] of values) this.setVar(slot, value);
+        }
         const active = thing.marks.has(adj);
         if (active === r.becomes) {
           await r.run(this, thing);
@@ -2929,9 +3362,43 @@ export class World {
     this.render();
   }
 
+  _routeValues(spec, path) {
+    const clean = normalizeRoute(path);
+    const parts = clean === "/" ? [] : clean.slice(1).split("/");
+    const match = route => {
+      if (!route || route.fallback || route.segments.length !== parts.length) return void 0;
+      const values = new Map();
+      for (let i = 0; i < route.segments.length; i++) {
+        const segment = route.segments[i];
+        const part = parts[i];
+        if (segment.literal != void 0) {
+          if (segment.literal !== part) return void 0;
+        } else {
+          if (!part) return void 0;
+          if (segment.kind === "whole number") {
+            if (!/^-?[0-9]+$/.test(part)) return void 0;
+            values.set(segment.name, new Rat(BigInt(part), 1n));
+          } else values.set(segment.name, part);
+        }
+      }
+      return values;
+    };
+    if (spec.fallback) {
+      const matched = this.reactions.some(reaction => {
+        const other = reaction.routeSpec;
+        return other && !other.fallback && other.routerSlot === spec.routerSlot && match(other) != void 0;
+      });
+      return matched ? void 0 : new Map();
+    }
+    const matched = match(spec);
+    if (matched == void 0) return void 0;
+    return new Map((spec.parameters || []).map(parameter => [parameter.slot, matched.get(parameter.name)]));
+  }
+
   mount(rootEl) {
     this.mountEl = rootEl;
     this.domNodes.clear();
+    this.domContainers.clear();
     rootEl.textContent = "";
     this.render();
   }
@@ -3048,7 +3515,8 @@ export class World {
       if (span) span.textContent = thing.fields.label == void 0 ? "" : "" + thing.fields.label;
     } else if (k === "link") {
       el.textContent = thing.fields.wording == void 0 ? "" : "" + thing.fields.wording;
-      if (thing.fields.target) el.setAttribute("href", "" + thing.fields.target);
+      const href = safeLinkAddress(thing.fields.target);
+      if (href) el.setAttribute("href", href); else el.removeAttribute("href");
     } else if (k === "heading" || k === "paragraph" || k === "note" || k === "badge" || k === "quote") {
       el.textContent = thing.fields.wording == void 0 ? "" : "" + thing.fields.wording;
     }
@@ -3057,22 +3525,39 @@ export class World {
   render() {
     if (this.mountEl == void 0) return;
     const active = [];
+    const holderFields = ["panel", "table", "row", "menu"];
+    const isOmitted = (thing) => {
+      const seen = new Set();
+      let current = thing;
+      while (current && !seen.has(current.serial)) {
+        seen.add(current.serial);
+        if (current.removed || current.marks.has("omitted")) return true;
+        let holder;
+        for (const field of holderFields) {
+          const candidate = current.fields[field];
+          if (candidate && candidate.serial != void 0) {
+            holder = candidate;
+            break;
+          }
+        }
+        current = holder;
+      }
+      return false;
+    };
     for (const t of this.things.values()) {
       if (t.removed || t.kind === "router" || t.kind === "keyboard") continue;
-      if (t.marks.has("omitted")) {
-        const existing = this.domNodes.get(t.serial);
-        if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
-        this.domNodes.delete(t.serial);
-        continue;
-      }
+      if (isOmitted(t)) continue;
       active.push(t);
     }
     active.sort((a, b) => a.serial - b.serial);
     const activeIds = new Set(active.map(t => t.serial));
     for (const [serial, node] of Array.from(this.domNodes.entries())) {
       if (!activeIds.has(serial)) {
-        if (node.parentNode) node.parentNode.removeChild(node);
+        const container = this.domContainers.get(serial);
+        const display = container || node;
+        if (display.parentNode) display.parentNode.removeChild(display);
         this.domNodes.delete(serial);
+        this.domContainers.delete(serial);
       }
     }
     for (const t of active) {
@@ -3082,16 +3567,42 @@ export class World {
         this.domNodes.set(t.serial, el);
       }
       this._updateElement(t, el);
+      const lookNames = [...new Set([...(t.containerLooks || []), t.fields.look, ...(t.layers || [])])]
+        .filter(Boolean).map(name => ("" + name).toLowerCase())
+        .filter(name => this.containerLooks.has(name));
+      const selfNames = new Set(t.selfContainerLooks || []);
+      const selfClasses = lookNames.filter(name => selfNames.has(name)).map(name => "es-container-" + ("" + name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""));
+      el.className = [el.className, ...selfClasses].filter(Boolean).join(" ");
+      const wrapNames = lookNames.filter(name => !selfNames.has(name));
+      let container = this.domContainers.get(t.serial);
+      if (wrapNames.length) {
+        if (!container) {
+          container = document.createElement("div");
+          container.appendChild(el);
+          this.domContainers.set(t.serial, container);
+        }
+        const classes = [...new Set(wrapNames.map(name => "es-container-" + ("" + name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")))];
+        container.className = "es-self-container " + classes.join(" ");
+      } else if (container) {
+        if (container.parentNode) {
+          container.parentNode.insertBefore(el, container);
+          container.parentNode.removeChild(container);
+        } else {
+          container.removeChild(el);
+        }
+        this.domContainers.delete(t.serial);
+      }
     }
     for (const t of active) {
       const el = this.domNodes.get(t.serial);
+      const display = this.domContainers.get(t.serial) || el;
       const holder = t.fields.panel;
       let parent = this.mountEl;
       if (holder && holder.serial != void 0 && this.domNodes.has(holder.serial)) {
         const pNode = this.domNodes.get(holder.serial);
         parent = pNode.querySelector(":scope > .es-panel-body") || pNode;
       }
-      if (el.parentNode !== parent) parent.appendChild(el);
+      if (display.parentNode !== parent) parent.appendChild(display);
     }
   }
 }
@@ -3108,6 +3619,13 @@ def build_web_app(source: str, *, folder=None, name=None, ai_proxy: str | None =
     routes = _discover_routes(program, texts)
     default_title = Path(name).stem if name else "EnglishScript App"
     world, out_lines = _run_headless_route(program, "/", allow_stub_ai=True)
+    _refuse_client_confidential_text(world, include_source=True)
+    _refuse_client_omitted_text(world)
+    if _program_writes_omitted_page_value(program, world):
+        raise EnglishError(
+            "This build cannot prove that text written to an omitted page element stays out of the browser app. Keep that content on the server or build a static page.",
+            stage="compile",
+        )
     snap = _extract_snapshot(world, out_lines, default_title=default_title)
 
     app_js = _compile_web_app_js(program, world, ai_proxy=ai_proxy)
@@ -3129,7 +3647,7 @@ def build_web_app(source: str, *, folder=None, name=None, ai_proxy: str | None =
         files=files,
         routes=routes,
         target="web",
-        warnings=(),
+        warnings=_dead_internal_link_warnings(program, [world], set(routes)),
     )
 
 
@@ -3161,83 +3679,15 @@ def _route_is_auto_interactive(route: str, snap: dict, program, route_count: int
 
 
 def _hybrid_hydrator_js(pyodide_url: str) -> str:
-    pyodide_base = pyodide_url if pyodide_url.endswith("/") else pyodide_url + "/"
-    pyodide_lit = json.dumps(pyodide_base).replace("<", "\\u003c")
-    return (
-        f"const PYODIDE_BASE = {pyodide_lit};\n"
-        "let _booting = void 0;\n"
-        "export async function hydrate(rootPrefix = './', routePath = '/') {\n"
-        "  if (_booting) return _booting;\n"
-        "  _booting = (async () => {\n"
-        "    if (routePath && routePath !== '/' && location.hash !== '#' + routePath) {\n"
-        "      history.replaceState(void 0, '', '#' + routePath);\n"
-        "    }\n"
-        "    const [mod, zipRes, appRes] = await Promise.all([\n"
-        "      import(PYODIDE_BASE + 'pyodide.mjs'),\n"
-        "      fetch(rootPrefix + 'es-runtime.zip'),\n"
-        "      fetch(rootPrefix + 'es-app.json'),\n"
-        "    ]);\n"
-        "    const pyodide = await mod.loadPyodide({ indexURL: PYODIDE_BASE });\n"
-        "    const zipBytes = new Uint8Array(await zipRes.arrayBuffer());\n"
-        "    pyodide.unpackArchive(zipBytes, 'zip', { extractDir: '/site' });\n"
-        "    const payload = await appRes.json();\n"
-        "    pyodide.FS.mkdirTree('/work');\n"
-        "    for (const [rel, text] of Object.entries(payload.chapters || {})) {\n"
-        "      const full = '/work/' + rel;\n"
-        "      const dir = full.slice(0, full.lastIndexOf('/'));\n"
-        "      pyodide.FS.mkdirTree(dir);\n"
-        "      pyodide.FS.writeFile(full, text);\n"
-        "    }\n"
-        "    pyodide.FS.writeFile('/work/' + payload.name, payload.main);\n"
-        "    pyodide.globals.set('_es_main_name', payload.name);\n"
-        "    pyodide.globals.set('_es_timed', !!payload.timed);\n"
-        "    await pyodide.runPythonAsync(`\n"
-        "import os, sys\n"
-        "sys.path.insert(0, '/site')\n"
-        "os.chdir('/work')\n"
-        "from englishscript import compile_file\n"
-        "from englishscript.libraries import web as _es_web\n"
-        "_es_web_h = _es_web.make_browser_handler()\n"
-        "_es_prog = compile_file('/work/' + _es_main_name)\n"
-        "if _es_timed or _es_prog.compiler.timed or _es_prog.compiler.uses_web():\n"
-        "    await _es_prog.run_async(out=lambda *_: None, web=_es_web_h)\n"
-        "else:\n"
-        "    _es_prog.run(out=lambda *_: None, web=_es_web_h)\n"
-        "`);\n"
-        "  })();\n"
-        "  return _booting;\n"
-        "}\n"
-    )
+    return _hybrid.hydrator_js(pyodide_url)
 
 
 def _hybrid_route_boot_script(root_prefix: str, route: str) -> str:
-    pref = json.dumps(root_prefix or "./")
-    rt = json.dumps(route)
-    return (
-        '<script type="module">'
-        f"import {{ hydrate }} from {json.dumps((root_prefix or './') + 'es-hydrate.js')};"
-        f"hydrate({pref}, {rt});"
-        "</script>"
-    )
+    return _hybrid.route_boot_script(root_prefix, route)
 
 
 def _hybrid_lazy_snippet_script(root_prefix: str, route: str) -> str:
-    pref = json.dumps(root_prefix or "./")
-    rt = json.dumps(route)
-    mod_path = json.dumps((root_prefix or "./") + "es-hydrate.js")
-    return (
-        "<script>"
-        "(function(){"
-        "var loaded=false;"
-        "document.addEventListener('click',function(ev){"
-        "var b=ev.target&&ev.target.closest?ev.target.closest('.es-snippet-btn'):void 0;"
-        "if(!b||loaded)return;"
-        "loaded=true;"
-        f"import({mod_path}).then(function(m){{return m.hydrate({pref},{rt});}});"
-        "});"
-        "})();"
-        "</script>"
-    )
+    return _hybrid.lazy_snippet_script(root_prefix, route)
 
 
 def build_hybrid_site(
@@ -3247,6 +3697,7 @@ def build_hybrid_site(
     name=None,
     pyodide_url: str | None = None,
     interactive_routes: Iterable[str] | str | None = None,
+    allow_hosts: Iterable[str] | None = (),
 ) -> BuildArtifact:
     program = _compile_and_verify(source, folder=folder, name=name)
     if "system" in program.compiler.libraries:
@@ -3258,28 +3709,42 @@ def build_hybrid_site(
         )
 
     texts = _all_source_texts(program, source)
-    routes = _discover_routes(program, texts)
-    route_set = set(routes)
+    routes = _expand_linked_parameter_routes(program, _discover_routes(program, texts))
     default_title = Path(name).stem if name else "EnglishScript Site"
 
     explicit = _normalize_interactive_routes(interactive_routes)
     warnings: list[str] = []
+    route_table = _route_table(program)
     if explicit is not None:
         for req in explicit:
-            if req not in route_set:
+            if req not in routes and route_table is not None and route_table.match(req) is not None:
+                routes = (*routes, req)
+            if req not in routes:
                 warnings.append(f'Interactive route "{req}" does not match any route in this program.')
-        forced_interactive = {req for req in explicit if req in route_set}
+        forced_interactive = {req for req in explicit if req in routes}
     else:
         forced_interactive = None
+    routes = tuple(routes)
+    route_set = set(routes)
 
     files: dict[str, bytes] = {}
     chosen_css = ""
     any_interactive = False
+    has_confidential_source = False
+    has_omitted_source = False
+    has_omitted_writer = False
+    route_worlds = []
 
     for route in routes:
         rel_html = _route_to_html_path(route)
         prefix = _root_prefix_for_file(rel_html)
         world, out_lines = _run_headless_route(program, route, allow_stub_ai=True)
+        route_worlds.append(world)
+        has_confidential_text, _ = _confidential_page_text_state(world)
+        has_confidential_source = has_confidential_source or has_confidential_text
+        has_omitted_source = has_omitted_source or _omitted_page_text_state(world)
+        has_omitted_writer = has_omitted_writer or _program_writes_omitted_page_value(program, world)
+        _refuse_client_confidential_text(world)
         snap = _extract_snapshot(
             world,
             out_lines,
@@ -3317,14 +3782,32 @@ def build_hybrid_site(
         files[rel_html] = doc_html.encode("utf-8")
 
     files["style.css"] = (chosen_css or web_style.BASE_CSS).encode("utf-8")
-    files["es-runtime.zip"] = app_builder.build_runtime_zip()
-    if any_interactive or explicit is not None:
-        chapters = app_builder._collect_chapters(program, folder)
+    warnings.extend(_unrendered_parameter_route_warnings(program, routes))
+    warnings.extend(_dead_internal_link_warnings(program, route_worlds, route_set))
+    if any_interactive and has_confidential_source:
+        raise EnglishError(
+            "This build would send text from a confidential panel in its app source. Keep that content on the server.",
+            stage="compile",
+        )
+    if any_interactive and (has_omitted_source or has_omitted_writer):
+        raise EnglishError(
+            "This build would send or later write values for an omitted page element in its app source. Keep that content on the server or build a static page.",
+            stage="compile",
+        )
+    if any_interactive:
+        files["es-runtime.zip"] = app_builder.build_runtime_zip()
+        try:
+            chapters = _hybrid_payload_chapters(app_builder._collect_chapters(program, folder))
+            payload_name = _hybrid_payload_name(name)
+            allowed_hosts = _hybrid_allowed_hosts(allow_hosts)
+        except ValueError as exc:
+            raise EnglishError(str(exc), stage="compile") from exc
         app_payload = {
             "main": source.replace("\r\n", "\n"),
-            "name": name or "app.english",
+            "name": payload_name,
             "chapters": chapters,
             "timed": bool(program.compiler.timed or program.compiler.asks or program.compiler.uses_web()),
+            "allow_hosts": allowed_hosts,
         }
         files["es-app.json"] = json.dumps(app_payload, ensure_ascii=False).encode("utf-8")
         files["es-hydrate.js"] = _hybrid_hydrator_js(pyodide_url or app_builder.DEFAULT_PYODIDE_URL).encode("utf-8")

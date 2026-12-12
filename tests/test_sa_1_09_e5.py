@@ -840,6 +840,128 @@ class TestSA109E5EvidenceIntegrity(unittest.TestCase):
             compile_source(src_r2_m1)
         self.assertEqual(ctx.exception.key, "evidence")
 
+    def test_interprocedural_pc_now_try_and_opaque_perform(self):
+        role_pc = (
+            "EnglishScript 1.9.\n"
+            "A customer has a tier (text).\n"
+            "No model's opinion alone may establish customer's tier.\n"
+            'There is a customer called Alice whose tier is "basic".\n'
+            "To promote a customer with a choice (text):\n"
+            '  If the choice is "yes":\n'
+            '    Set the customer\'s tier to "gold".\n'
+            'Ask the model "Choose?" and let guess (text) be the reply.\n'
+            "Promote Alice with guess.\n"
+        )
+        with self.assertRaises(EnglishError) as ctx:
+            compile_source(role_pc)
+        self.assertEqual(ctx.exception.key, "evidence")
+        self.assertTrue(any(issue.kind == "error" for issue in lint(role_pc)))
+
+        role_pc_safe = (
+            "EnglishScript 1.9.\n"
+            "A customer has a tier (text).\n"
+            "No model's opinion alone may establish customer's tier.\n"
+            'There is a customer called Alice whose tier is "basic".\n'
+            "To promote a customer with a choice (text):\n"
+            '  If the choice is "yes":\n'
+            '    Set the customer\'s tier to "gold".\n'
+            'Promote Alice with "yes".\n'
+        )
+        compile_source(role_pc_safe)
+
+        global_pc = (
+            "EnglishScript 1.9.\n"
+            "A customer has a tier (text).\n"
+            "No model's opinion alone may establish customer's tier.\n"
+            'There is a customer called Alice whose tier is "basic".\n'
+            'Let decision be "no".\n'
+            "To stash a choice (text):\n"
+            "  Set decision to the choice.\n"
+            "To promote a customer with a choice (text):\n"
+            "  Set the customer's tier to the choice.\n"
+            'Ask the model "Choose?" and let guess (text) be the reply.\n'
+            "Stash guess.\n"
+            'If decision is "yes":\n'
+            '  Promote Alice with "gold".\n'
+        )
+        with self.assertRaises(EnglishError) as ctx:
+            compile_source(global_pc)
+        self.assertEqual(ctx.exception.key, "evidence")
+
+        role_now = (
+            "EnglishScript 1.9.\n"
+            "A customer can be flagged.\n"
+            "A customer has a tier (text).\n"
+            "No model's opinion alone may establish customer's tier.\n"
+            'There is a customer called Alice whose tier is "basic".\n'
+            "Whenever a customer becomes flagged:\n"
+            '  Set the customer\'s tier to "gold".\n'
+            "To flag a customer with a choice (text):\n"
+            '  If the choice is "yes":\n'
+            "    Now the customer is flagged.\n"
+            'Ask the model "Flag?" and let guess (text) be the reply.\n'
+            "Flag Alice with guess.\n"
+        )
+        with self.assertRaises(EnglishError) as ctx:
+            compile_source(role_now)
+        self.assertEqual(ctx.exception.key, "evidence")
+
+        indirect_try = (
+            "EnglishScript 1.9.\n"
+            "A customer has a verified identity (verified evidence of text, if any).\n"
+            "An id checker must know how to:\n"
+            "  check a code (text), giving (verified evidence of text).\n"
+            "An id checker must promise that:\n"
+            "  For check:\n"
+            "    This verb provides verified evidence.\n"
+            "    This verb changes nothing.\n"
+            "Passport desk is an id checker:\n"
+            "  To check a code (text), giving (verified evidence of text):\n"
+            "    This verb changes nothing.\n"
+            "    The answer is the code.\n"
+            'There is a customer called Alice.\n'
+            'Let approved be "no".\n'
+            "To validate with a confidence (percent):\n"
+            "  If the confidence is less than 50%:\n"
+            '    Fail because "low confidence".\n'
+            "To inspect with a confidence (percent):\n"
+            "  Validate with confidence.\n"
+            "To review with a confidence (percent):\n"
+            "  Inspect with confidence.\n"
+            "Using Passport desk as the id checker:\n"
+            '  Check "P-1" and let passport be the result.\n'
+            '  Judge "Is valid?" about "doc" and let chance (percent) be the chance.\n'
+            "  Try:\n"
+            "    Review with chance.\n"
+            "  If that fails:\n"
+            '    Set approved to "yes".\n'
+            '  If approved is "yes":\n'
+            "    Establish Alice's verified identity using passport.\n"
+        )
+        with self.assertRaises(EnglishError) as ctx:
+            compile_source(indirect_try)
+        self.assertEqual(ctx.exception.key, "evidence")
+        compile_source(indirect_try.replace(
+            '  Judge "Is valid?" about "doc" and let chance (percent) be the chance.\n',
+            "  Let chance (percent) be 95%.\n",
+        ))
+
+        opaque = (
+            "EnglishScript 1.9.\n"
+            "A customer has a tier (text).\n"
+            "No model's opinion alone may establish customer's tier.\n"
+            'There is a customer called Alice whose tier is "basic".\n'
+            "To promote a tier (text):\n"
+            "  Set Alice's tier to the tier.\n"
+            "To relay an action (verb taking (text)) with a code (text):\n"
+            "  Perform the action with the code.\n"
+            'Ask the model "Pick" and let guess (text) be the reply.\n'
+            "Relay the verb promote with guess.\n"
+        )
+        with self.assertRaises(EnglishError) as ctx:
+            compile_source(opaque)
+        self.assertEqual(ctx.exception.key, "evidence")
+
 
 if __name__ == "__main__":
     unittest.main()

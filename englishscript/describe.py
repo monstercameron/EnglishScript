@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -22,8 +23,19 @@ from .compiler import (
     map_types,
     prove_source,
 )
+from ._contracts import actor_may_call, authority_rule_metadata, authority_rules_for
+from ._questions import (
+    add_source_evidence,
+    critic_request_state,
+    missing_find_policy_questions,
+    parse_critic_reply,
+    web_mutation_questions,
+)
+from ._memory import (compare_pinned_examples, replay_safety_reason,
+                      resolve_recorded_transcript, separate_rule_metadata)
 from .imports import import_parts
 from .lexer import EnglishError, chapter_of, read_source
+from ._semantic_proof import SSemanticFilter
 from .prover import (
     LinTerm,
     SAbs,
@@ -45,6 +57,7 @@ from .prover import (
     SIf,
     SIsNone,
     SJudge,
+    SRecognize,
     SLoop,
     SMapGet,
     SMinMax,
@@ -58,6 +71,7 @@ from .prover import (
     SQuant,
     SRemove,
     SReturn,
+    SFind,
     SSeq,
     SSetAdj,
     STry,
@@ -88,6 +102,48 @@ class GuaranteeCertificate:
     conditional: list[dict]
     empirical: list[dict]
     declassifications: list[dict]
+    panels: list[dict]
+
+
+def _panel_audit_records(compiler):
+    records = []
+    for key, panel, unit in getattr(compiler, "panel_definitions", ()):
+        if hasattr(compiler, "can_see") and not compiler.can_see(unit, key):
+            continue
+        perspectives = []
+        aliases = []
+        personas = []
+        for perspective in panel.perspectives:
+            alias = getattr(perspective, "provider_spec", None)
+            if alias is None:
+                personas.append(perspective.name)
+            else:
+                aliases.append(alias)
+            perspectives.append({
+                "name": perspective.name,
+                "declaration": "same-provider persona; no provider alias declared" if alias is None
+                else "provider alias requested",
+                "requested_provider_alias": alias,
+                "declared_provider_family": getattr(perspective, "provider_family", None),
+                "runtime_binding": "not established by static source",
+            })
+        if aliases:
+            independence = "Cross-provider independence is unverified; requested aliases do not prove actual bindings."
+        else:
+            independence = (
+                "Unqualified personas use the runtime judge channel; model identity and independence are not "
+                "established by static source. Their errors may correlate."
+            )
+        records.append({
+            "name": panel.name,
+            "perspectives": perspectives,
+            "same_provider_personas": personas,
+            "requested_provider_aliases": list(dict.fromkeys(aliases)),
+            "provider_bindings": "unverified from static source",
+            "independence": independence,
+            "accuracy": "empirical",
+        })
+    return records
 
 
 def _normalize_piece(piece):
@@ -228,6 +284,22 @@ def _line_number(line):
     return getattr(line, "number", None) if line is not None else None
 
 
+def _format_exact_amount(value):
+    value = Fraction(value)
+    places = 0
+    scale = 1
+    while scale % value.denominator:
+        places += 1
+        scale *= 10
+        if places > 20:
+            return str(value)
+    digits = str(abs(value.numerator) * (scale // value.denominator)).rjust(places + 1, "0")
+    if places:
+        digits = digits[:-places] + "." + digits[-places:]
+        digits = digits.rstrip("0").rstrip(".")
+    return ("-" if value < 0 else "") + digits
+
+
 def _line_text(line):
     if line is None:
         return ""
@@ -282,6 +354,8 @@ def _collect_steps_recursive(steps, visit):
         elif hasattr(step, "branches") and hasattr(step, "none_body"):
             for bs in step.branches:
                 _collect_steps_recursive(bs, visit)
+            _collect_steps_recursive(step.none_body, visit)
+        elif isinstance(step, SFind):
             _collect_steps_recursive(step.none_body, visit)
         elif hasattr(step, "body") and hasattr(step, "return_slot"):
             _collect_steps_recursive(step.body, visit)
@@ -340,19 +414,8 @@ def _compile_full_steps(source, folder=None, name=None):
 def _scan_lines_for_empirical(lines, default_file, empirical, seen_keys):
     for line in lines:
         toks = line.tokens
-        if len(toks) >= 2:
-            if toks[0].is_word("judge"):
-                key = ("judge", _line_file(line, default_file), line.number)
-                if key not in seen_keys:
-                    seen_keys.add(key)
-                    empirical.append({
-                        "category": "judge",
-                        "file": key[1],
-                        "line": line.number,
-                        "claim": _line_text(line),
-                        "detail": "Model judgement is empirical and never guaranteed universally.",
-                    })
-            elif toks[0].is_word("ask") and toks[1].is_word("the") and len(toks) >= 3:
+        if len(toks) >= 3:
+            if toks[0].is_word("ask") and toks[1].is_word("the"):
                 if toks[2].is_word("model"):
                     key = ("model", _line_file(line, default_file), line.number)
                     if key not in seen_keys:
@@ -411,6 +474,18 @@ def build_certificate(
     conditional = []
     empirical = []
     seen_emp = set()
+    panels = _panel_audit_records(compiler)
+    for panel in panels:
+        key = ("panel_accuracy", panel["name"])
+        if key not in seen_emp:
+            seen_emp.add(key)
+            empirical.append({
+                "category": "panel_accuracy",
+                "file": display_file,
+                "line": None,
+                "claim": f'accuracy of panel "{panel["name"]}"',
+                "detail": "Empirical only. Agreement rules may be proved; model accuracy is not proved by this certificate.",
+            })
 
     for res in results:
         if res.status != "holds":
@@ -504,8 +579,66 @@ def build_certificate(
                         "detail": "Rule proved for every change.",
                     })
 
+    seen_adaptations = set()
+    for adaptation in getattr(compiler, "adaptations", ()) or ():
+        file_name = adaptation.get("file") or display_file
+        line_number = adaptation.get("line")
+        key = (file_name, line_number)
+        if key in seen_adaptations:
+            continue
+        seen_adaptations.add(key)
+        conditional.append({
+            "kind": "adaptation",
+            "status": "recorded",
+            "file": file_name,
+            "line": line_number,
+            "claim": "An imagined value was adapted through a projection for use in reality.",
+            "assumptions": [],
+            "declassifications": [],
+            "adaptations": [],
+            "m9_assumptions": [],
+            "detail": (
+                "Recorded at compile time. The source expression, projection, and result name are omitted; "
+                "this entry does not claim that the projection is sound or proved."
+            ),
+        })
+
     def record_step(step):
-        if isinstance(step, SJudge):
+        if isinstance(step, SAssign) and isinstance(step.expr, SSemanticFilter):
+            line = step.expr.line or step.line
+            f_name = _line_file(line, display_file)
+            l_num = _line_number(line)
+            key = ("semantic_filter", f_name, l_num)
+            if key not in seen_emp:
+                seen_emp.add(key)
+                empirical.append({
+                    "category": "semantic_filter",
+                    "file": f_name,
+                    "line": l_num,
+                    "claim": _line_text(line) or f"semantic filter {step.name}",
+                    "detail": "The filter selects items using model judgement; this selection is empirical and is not universally proved.",
+                })
+        elif isinstance(step, SRecognize):
+            f_name = _line_file(step.line, display_file)
+            l_num = _line_number(step.line)
+            key = ("recognition", f_name, l_num)
+            if key not in seen_emp:
+                seen_emp.add(key)
+                thresholded = step.threshold > 0 or step.margin is not None
+                detail = (
+                    "The threshold decision is deterministic from returned scores, but this certificate cannot "
+                    "establish that the selected runtime judge's scores are calibrated."
+                    if thresholded else
+                    "Model recognition is empirical; score calibration is not proved by this certificate."
+                )
+                empirical.append({
+                    "category": "recognition",
+                    "file": f_name,
+                    "line": l_num,
+                    "claim": _line_text(step.line),
+                    "detail": detail,
+                })
+        elif isinstance(step, SJudge):
             f_name = _line_file(step.line, display_file)
             l_num = _line_number(step.line)
             key = ("judge", f_name, l_num)
@@ -537,6 +670,8 @@ def build_certificate(
                 })
 
     seen_procs = set()
+    _collect_steps_recursive(getattr(compiler, "main_steps_sym", ()), record_step)
+
     for _, proc in compiler.procs.every():
         for shape in proc.shapes:
             if id(shape) not in seen_procs and shape.unit is not None and not getattr(shape.line, "library", None):
@@ -640,12 +775,17 @@ def build_certificate(
         elif hasattr(eval_summary, "concepts"):
             concepts = list(getattr(eval_summary, "concepts", ()))
             passed = bool(getattr(eval_summary, "passed", False))
+            payload = {"passed": passed, "concepts": concepts}
+            for key in ("warnings", "evaluated_at", "provider", "provider_version"):
+                value = getattr(eval_summary, key, None)
+                if value is not None:
+                    payload[key] = value
             empirical.append({
                 "category": "eval",
                 "file": display_file,
                 "line": None,
                 "claim": f"Held-out concept evaluation ({len(concepts)} concepts, {'passed' if passed else 'failed'})",
-                "detail": json.dumps({"passed": passed, "concepts": concepts}, ensure_ascii=False),
+                "detail": json.dumps(payload, ensure_ascii=False, default=str),
             })
         elif isinstance(eval_summary, list):
             for entry in eval_summary:
@@ -664,6 +804,7 @@ def build_certificate(
         conditional=conditional,
         empirical=empirical,
         declassifications=declassifications,
+        panels=panels,
     )
 
 
@@ -676,6 +817,7 @@ def render_certificate(cert: GuaranteeCertificate, *, fmt: str = "markdown") -> 
             "conditional": cert.conditional,
             "empirical": cert.empirical,
             "declassifications": cert.declassifications,
+            "panels": cert.panels,
         }
         return json.dumps(payload, indent=2, ensure_ascii=False)
     if fmt != "markdown":
@@ -697,11 +839,13 @@ def render_certificate(cert: GuaranteeCertificate, *, fmt: str = "markdown") -> 
             loc = f"line {item['line']}" if item.get("line") is not None else "program"
             out.append(f"- [{item.get('kind', 'promise')}] ({loc}) {item.get('claim', '')}")
 
+    conditional_guarantees = [item for item in cert.conditional if item.get("status") != "recorded"]
+    recorded_adaptations = [item for item in cert.conditional if item.get("status") == "recorded"]
     out.extend(["", "## Conditional Guarantees", ""])
-    if not cert.conditional:
+    if not conditional_guarantees:
         out.append("_None._")
     else:
-        for item in cert.conditional:
+        for item in conditional_guarantees:
             loc = f"line {item['line']}" if item.get("line") is not None else "program"
             deps = []
             if item.get("assumptions"):
@@ -714,6 +858,32 @@ def render_certificate(cert: GuaranteeCertificate, *, fmt: str = "markdown") -> 
                 deps.append("distributions: " + ", ".join(item["m9_assumptions"]))
             suffix = f" ({'; '.join(deps)})" if deps else ""
             out.append(f"- [{item.get('kind', 'promise')}] ({loc}) {item.get('claim', '')}{suffix}")
+
+    out.extend(["", "## Recorded Adaptation Disclosures", ""])
+    if not recorded_adaptations:
+        out.append("_None._")
+    else:
+        for item in recorded_adaptations:
+            loc = f"{item.get('file', cert.file)}, line {item['line']}" if item.get("line") is not None else item.get("file", cert.file)
+            out.append(f"- ({loc}) {item.get('claim', '')} {item.get('detail', '')}")
+
+    out.extend(["", "## Declared Review Panels", ""])
+    if not cert.panels:
+        out.append("_None._")
+    else:
+        for panel in cert.panels:
+            out.append(f'- **{panel["name"]}** ({len(panel["perspectives"])} declared perspectives)')
+            for perspective in panel["perspectives"]:
+                label = perspective["declaration"]
+                alias = perspective.get("requested_provider_alias")
+                if alias is not None:
+                    label += f' (`{alias}` requested; binding unverified)'
+                family = perspective.get("declared_provider_family")
+                if family is not None:
+                    label += f' (declared family: `{family}`)'
+                out.append(f'  - `{perspective["name"]}`: {label}.')
+            out.append(f'  - Independence: {panel["independence"]}')
+            out.append(f'  - Accuracy: empirical; actual accuracy is not proved.')
 
     out.extend(["", "## Empirical Properties", ""])
     if not cert.empirical:
@@ -781,7 +951,7 @@ def _role_view_for(compiler, actor_key, kind_key):
     return None
 
 
-def _type_to_json_schema(compiler, type_, *, for_public_response=False, seen_kinds=None, actor_key=None):
+def _type_to_json_schema(compiler, type_, *, for_public_response=True, seen_kinds=None, actor_key=None):
     if seen_kinds is None:
         seen_kinds = frozenset()
     if type_ is None:
@@ -850,6 +1020,19 @@ def _type_to_json_schema(compiler, type_, *, for_public_response=False, seen_kin
             schema["enum"] = [_json_safe(v) for v in ref.finite_values]
         if ref.rule_text:
             schema["description"] = ref.rule_text
+        if ref.pattern_ref is not None:
+            schema["patternDescription"] = getattr(ref.pattern_ref, "looks", "")
+        if ref.length_bounds is not None:
+            lo, lo_inc, hi, hi_inc = (
+                ref.length_bounds if len(ref.length_bounds) == 4
+                else (ref.length_bounds[0], True, ref.length_bounds[1], True)
+            )
+            if lo is not None:
+                schema["minLength"] = math.ceil(lo) if lo_inc else math.floor(lo) + 1
+            if hi is not None:
+                schema["maxLength"] = math.floor(hi) if hi_inc else math.ceil(hi) - 1
+        if ref.length_values:
+            schema["x-length-values"] = [int(v) for v in ref.length_values]
         return schema
     if type_ in compiler.choice_sets:
         cs = compiler.choice_sets[type_]
@@ -922,41 +1105,13 @@ def _extract_clause_texts(clauses, fallback_line):
 
 
 def _extract_authority_for_verb(compiler, verb_name):
-    rules = getattr(compiler, "authority_rules", ()) or ()
-    matched = []
-    for r in rules:
-        r_verb = r.get("verb") if isinstance(r, dict) else getattr(r, "verb", None)
-        if r_verb is not None and r_verb.lower() == verb_name.lower():
-            matched.append(r)
-    return matched
+    return authority_rules_for(compiler, verb_name)
 
 
 def _actor_allowed_for_verb(compiler, actor_key, proc):
-    verb_rules = _extract_authority_for_verb(compiler, proc.verb)
-    if not verb_rules and not getattr(proc, "needs_actor", False):
-        return True
-    if not verb_rules and getattr(proc, "needs_actor", False):
-        return False
-    ancestors = set()
-    for ak in _kind_ancestors(compiler, actor_key):
-        ancestors.add(ak.lower())
-        K = compiler.kinds.get(ak)
-        if K is not None:
-            ancestors.add(K.word.lower())
-    allowed = False
-    for r in verb_rules:
-        kind = r.get("kind") if isinstance(r, dict) else getattr(r, "kind", "")
-        has_cond = bool(r.get("cond") if isinstance(r, dict) else getattr(r, "cond", None))
-        actors = r.get("actors") if isinstance(r, dict) else getattr(r, "actors", ())
-        if isinstance(actors, str):
-            actors = (actors,)
-        actor_lows = {str(a).lower() for a in (actors or ())}
-        if kind == "nobody" and not has_cond:
-            return False
-        if kind in ("may", "only"):
-            if ancestors & actor_lows:
-                allowed = True
-    return allowed
+    if not _extract_authority_for_verb(compiler, proc.verb):
+        return not getattr(proc, "needs_actor", False)
+    return actor_may_call(compiler, actor_key, proc.verb)
 
 
 def _item_guarantee_tier(item_line, cert, has_empirical=False):
@@ -965,11 +1120,15 @@ def _item_guarantee_tier(item_line, cert, has_empirical=False):
     lnum = _line_number(item_line)
     if lnum is None:
         return "unchecked"
+    item_file = _line_file(item_line, cert.file)
+    for e in cert.empirical:
+        if e.get("line") == lnum and e.get("file") == item_file:
+            return "empirical"
     for c in cert.conditional:
-        if c.get("line") == lnum:
+        if c.get("line") == lnum and c.get("file") == item_file:
             return "conditional"
     for u in cert.unconditional:
-        if u.get("line") == lnum:
+        if u.get("line") == lnum and u.get("file") == item_file:
             return "unconditional"
     return "unchecked"
 
@@ -988,7 +1147,8 @@ def _format_changes_only(changes_only):
 
 def _describe_model(source, folder=None, name=None, actor=None):
     results, proved_rules, compiler = prove_source(source, folder=folder, name=name)
-    cert = build_certificate(source, folder=folder, name=name)
+    cert = build_certificate(source, folder=folder, name=name, proved=(results, proved_rules, compiler))
+    display_file = Path(name or getattr(compiler.main, "file", None) or "<program>").name
     actor_key = None
     actor_word = None
     if actor is not None:
@@ -1015,26 +1175,28 @@ def _describe_model(source, folder=None, name=None, actor=None):
             if allowed_fields is not None and fname not in allowed_fields:
                 continue
             is_priv = fname in K.private_fields or fname in hidden_fields
+            if actor_key is not None and is_priv:
+                continue
             fentry = {
                 "name": fname,
                 "type": compiler.type_text(ftype),
                 "private": is_priv,
                 "disclosed": not is_priv,
                 "permanent": fname in K.permanent_fields,
-                "schema": _type_to_json_schema(compiler, ftype, for_public_response=False, actor_key=actor_key),
+                "schema": ({"disclosed": False} if is_priv else _type_to_json_schema(
+                    compiler, ftype, for_public_response=True, actor_key=actor_key
+                )),
             }
-            if is_priv:
-                fentry["schema"]["disclosed"] = False
-            elif fname in K.starts:
-                start_val = K.starts[fname]
-                if not callable(start_val):
-                    fentry["default"] = _json_safe(start_val)
             fields_info.append(fentry)
         props_info = []
         for pname, prop in K.props.every():
             if getattr(prop.unit, "kind", None) == "library":
                 continue
+            if allowed_fields is not None and pname not in allowed_fields:
+                continue
             is_priv = bool(prop.protected) or pname in hidden_fields
+            if actor_key is not None and is_priv:
+                continue
             props_info.append({
                 "name": pname,
                 "type": compiler.type_text(prop.type),
@@ -1045,9 +1207,15 @@ def _describe_model(source, folder=None, name=None, actor=None):
             {"name": aname, "stored": bool(adj.stored)}
             for aname, adj in K.adjectives.every()
             if not getattr(adj.line, "library", None)
+            and (allowed_fields is None or aname in allowed_fields)
         ]
         rules_info = [
-            {"text": r.text, "provably": bool(r.provably), "line": _line_number(r.line)}
+            {
+                "text": "withheld" if getattr(r, "has_private_dep", False) else r.text,
+                "private_dependency": bool(getattr(r, "has_private_dep", False)),
+                "provably": bool(r.provably),
+                "line": _line_number(r.line),
+            }
             for r in K.rules
             if not getattr(r.line, "library", None)
         ]
@@ -1090,6 +1258,7 @@ def _describe_model(source, folder=None, name=None, actor=None):
             "whole": bool(ref.whole),
             "rule": ref.rule_text,
             "bounds": _json_safe(ref.bounds) if ref.bounds is not None else None,
+            "schema": _type_to_json_schema(compiler, ref.name, for_public_response=True, actor_key=actor_key),
         })
 
     verbs_info = []
@@ -1108,16 +1277,27 @@ def _describe_model(source, folder=None, name=None, actor=None):
                     "prep": p.prep,
                     "type": compiler.type_text(p.type),
                     "required": not is_opt(p.type),
-                    "schema": _type_to_json_schema(compiler, p.type, for_public_response=False, actor_key=actor_key),
+                    "schema": _type_to_json_schema(compiler, p.type, for_public_response=True, actor_key=actor_key),
                 })
             auth = _extract_authority_for_verb(compiler, shape.verb)
+            spend = getattr(shape, "spends_expr", None)
+            spend_private = bool(spend is not None and getattr(spend, "protected", False))
+            spend_disclosed = spend is not None and not (actor_key is not None and (spend_private or not spend.literal))
+            allowance_info = {
+                "declared": spend is not None,
+                "disclosed": spend is None or spend_disclosed,
+                "expression": (
+                    getattr(spend, "text", "") if spend_disclosed
+                    else None
+                ),
+                "fixed_amount_usd": None,
+                "basis": "This verb spends" if spend_disclosed else None,
+            }
+            if spend is not None and spend.literal and spend_disclosed:
+                amount = Fraction(spend.fn(None))
+                allowance_info["fixed_amount_usd"] = _format_exact_amount(amount)
             has_ai = any(e in (shape.actual_effects or {}) for e in ("model", "judge", "web"))
             tier = _item_guarantee_tier(shape.post_line or shape.never_fails_line or shape.line, cert, has_empirical=has_ai)
-            if tier == "unchecked" and (shape.post_line or shape.never_fails_line):
-                for r in results:
-                    if r.status == "holds" and r.line in (shape.post_line, shape.never_fails_line):
-                        tier = "unconditional"
-                        break
             verbs_info.append({
                 "verb": shape.verb,
                 "usage": shape.usage(),
@@ -1138,13 +1318,16 @@ def _describe_model(source, folder=None, name=None, actor=None):
                 "forbid_effects": sorted(shape.forbid_effects) if shape.forbid_effects else [],
                 "actual_effects": sorted((shape.actual_effects or {}).keys()),
                 "needs_actor": bool(getattr(shape, "needs_actor", False)),
-                "authority": [_json_safe(a) for a in auth],
+                "authority": [authority_rule_metadata(a) for a in auth],
+                "allowance": allowance_info,
                 "guarantee_tier": tier,
             })
 
     workouts_info = []
     for _, w in compiler.workouts.every():
         if w.unit is None or getattr(w.line, "library", None):
+            continue
+        if actor_key is not None and getattr(w, "needs_actor", False):
             continue
         params_info = []
         for p in w.params:
@@ -1153,15 +1336,10 @@ def _describe_model(source, folder=None, name=None, actor=None):
                 "prep": p.prep,
                 "type": compiler.type_text(p.type),
                 "required": not is_opt(p.type),
-                "schema": _type_to_json_schema(compiler, p.type, for_public_response=False, actor_key=actor_key),
+                "schema": _type_to_json_schema(compiler, p.type, for_public_response=True, actor_key=actor_key),
             })
         has_ai = bool(w.asks) or any(e in (w.actual_effects or {}) for e in ("model", "judge", "web"))
         tier = _item_guarantee_tier(w.post_line or w.never_fails_line or w.line, cert, has_empirical=has_ai)
-        if tier == "unchecked" and (w.post_line or w.never_fails_line):
-            for r in results:
-                if r.status == "holds" and r.line in (w.post_line, w.never_fails_line):
-                    tier = "unconditional"
-                    break
         workouts_info.append({
             "name": w.name,
             "usage": w.usage(),
@@ -1176,19 +1354,47 @@ def _describe_model(source, folder=None, name=None, actor=None):
             "returns_protected": bool(w.returns_protected),
             "preconditions": _extract_clause_texts(w.pre_clauses, w.pre_line),
             "postconditions": _extract_clause_texts(w.post_clauses, w.post_line),
+            "actual_effects": sorted((w.actual_effects or {}).keys()),
+            "needs_actor": bool(getattr(w, "needs_actor", False)),
             "never_fails": w.never_fails_line is not None,
             "asks_model": bool(w.asks),
             "guarantee_tier": tier,
         })
 
+    role_views = []
+    actor_roles = set()
+    if actor_key is not None:
+        for actor_ancestor in _kind_ancestors(compiler, actor_key):
+            actor_roles.add(actor_ancestor.lower())
+            ancestor_kind = compiler.kinds.get(actor_ancestor)
+            if ancestor_kind is not None:
+                actor_roles.add(ancestor_kind.word.lower())
+    for (_, kind_key), view in getattr(compiler, "role_views", {}).items():
+        kind = compiler.kinds.get(kind_key)
+        if kind is None or getattr(view.line, "library", None):
+            continue
+        if actor_roles and view.role.lower() not in actor_roles:
+            continue
+        role_views.append({
+            "role": view.role,
+            "kind": kind.word,
+            "shows": list(view.shows),
+            "never_reveal_count": len(view.never_reveal),
+        })
+
     info = {
-        "file": cert.file,
+        "file": display_file,
         "ast_sha256": cert.ast_sha256,
         "actor": actor_word,
         "kinds": kinds_info,
+        "role_views": role_views,
         "choice_sets": choice_sets_info,
         "refinements": refinements_info,
         "verbs": verbs_info,
+        "allowances": [
+            {"name": allowance.name, "limit_usd": _format_exact_amount(allowance.limit), "line": _line_number(allowance.line)}
+            for allowance in getattr(compiler, "allowances", {}).values()
+        ],
         "workouts": workouts_info,
         "guarantees": {
             "unconditional": len(cert.unconditional),
@@ -1227,6 +1433,17 @@ def _render_describe_markdown(info):
                 out.append(f"- Rule: {r['text']}")
             out.append("")
 
+    out.extend(["## Role Views", ""])
+    if not info["role_views"]:
+        out.append("_None._")
+    else:
+        for view in info["role_views"]:
+            out.append(
+                f"- {view['role']} view of {view['kind']} shows: "
+                + ", ".join(view["shows"])
+                + "."
+            )
+
     out.extend(["## Verbs", ""])
     if not info["verbs"]:
         out.append("_None._")
@@ -1234,6 +1451,11 @@ def _render_describe_markdown(info):
         for v in info["verbs"]:
             out.append(f"### `{v['usage']}`")
             out.append(f"- Guarantee tier: {v['guarantee_tier']}")
+            for authority in v["authority"]:
+                if authority["rule"] == "withheld":
+                    out.append("- Authority: a conditional rule depends on private information; its details are withheld.")
+                else:
+                    out.append(f"- Authority: {authority['rule']}")
             if v["preconditions"]:
                 out.append("- Preconditions: " + "; ".join(v["preconditions"]))
             if v["postconditions"]:
@@ -1244,7 +1466,23 @@ def _render_describe_markdown(info):
                 out.append("- Never fails: yes")
             if v["actual_effects"]:
                 out.append("- Effects: " + ", ".join(v["actual_effects"]))
+            allowance = v["allowance"]
+            if allowance["declared"]:
+                if allowance["disclosed"]:
+                    if allowance["fixed_amount_usd"] is not None:
+                        out.append(f"- Each call spends ${allowance['fixed_amount_usd']} USD.")
+                    else:
+                        out.append(f"- Declared spend: {allowance['expression']}")
+                else:
+                    out.append("- Declared spend: withheld")
             out.append("")
+
+    out.extend(["## Named Allowances", ""])
+    if not info["allowances"]:
+        out.append("_None._")
+    else:
+        for allowance in info["allowances"]:
+            out.append(f"- `{allowance['name']}`: ${allowance['limit_usd']} USD")
 
     out.extend(["## Worked-Out Values", ""])
     if not info["workouts"]:
@@ -1306,6 +1544,15 @@ def _render_describe_openapi(info, compiler, actor_key):
                 "summary": v["usage"],
                 "x-guarantee-tier": v["guarantee_tier"],
                 "x-never-fails": v["never_fails"],
+                "x-preconditions": v["preconditions"],
+                "x-postconditions": v["postconditions"],
+                "x-changes-only": v["changes_only"],
+                "x-may-effects": v["may_effects"],
+                "x-forbid-effects": v["forbid_effects"],
+                "x-actual-effects": v["actual_effects"],
+                "x-needs-actor": v["needs_actor"],
+                "x-authority": v["authority"],
+                "x-allowance": v["allowance"],
                 "requestBody": {
                     "required": bool(req_names),
                     "content": {
@@ -1346,6 +1593,10 @@ def _render_describe_openapi(info, compiler, actor_key):
                 "summary": w["usage"],
                 "x-guarantee-tier": w["guarantee_tier"],
                 "x-never-fails": w["never_fails"],
+                "x-preconditions": w["preconditions"],
+                "x-postconditions": w["postconditions"],
+                "x-actual-effects": w["actual_effects"],
+                "x-needs-actor": w["needs_actor"],
                 "requestBody": {
                     "required": bool(req_names),
                     "content": {
@@ -1374,6 +1625,7 @@ def _render_describe_openapi(info, compiler, actor_key):
             "version": "1.0.0",
             "x-ast-sha256": info["ast_sha256"],
         },
+        "x-allowances": info["allowances"],
         "paths": paths,
         "components": {"schemas": schemas},
     }
@@ -1406,7 +1658,11 @@ def _render_describe_mcp(info):
                 "changesOnly": v["changes_only"],
                 "neverFails": v["never_fails"],
                 "effects": v["actual_effects"],
+                "mayEffects": v["may_effects"],
+                "forbidEffects": v["forbid_effects"],
+                "needsActor": v["needs_actor"],
                 "authority": v["authority"],
+                "allowance": v["allowance"],
             },
         }
         if v["return_schema"] is not None:
@@ -1437,6 +1693,8 @@ def _render_describe_mcp(info):
                 "postconditions": w["postconditions"],
                 "neverFails": w["never_fails"],
                 "asksModel": w["asks_model"],
+                "effects": w["actual_effects"],
+                "needsActor": w["needs_actor"],
             },
         }
         if w["return_schema"] is not None:
@@ -1445,7 +1703,12 @@ def _render_describe_mcp(info):
             tool["annotations"]["disclosed"] = False
         tools.append(tool)
 
-    return json.dumps({"file": info["file"], "ast_sha256": info["ast_sha256"], "tools": tools}, indent=2, ensure_ascii=False)
+    return json.dumps({
+        "file": info["file"],
+        "ast_sha256": info["ast_sha256"],
+        "allowances": info["allowances"],
+        "tools": tools,
+    }, indent=2, ensure_ascii=False)
 
 
 def describe_program(source, *, folder=None, name=None, fmt="markdown", actor=None) -> str:
@@ -1580,32 +1843,64 @@ def _symbolic_compare_workouts(old_compiler, new_compiler, old_w, new_w):
             old_w.pre_line,
             pre_clauses=getattr(old_w, "pre_clauses", ()),
         )
-        new_pre_clauses = getattr(new_w, "pre_clauses", ())
-        if not new_pre_clauses and new_w.pre_sym is not None:
-            new_pre_clauses = ((new_w.pre_sym, new_w.pre_line),)
-        for c_sym, _ in new_pre_clauses:
-            if c_sym is None or isinstance(c_sym, SUnknown):
-                continue
-            filtered = []
-            for st in base_states:
-                filtered.extend(new_v._split_cond(c_sym, True, st))
-            base_states = filtered
         base_states = [st for st in base_states if st.check_sat()[0]]
         if not base_states:
             return {
                 "name": old_w.name,
                 "kind": "workout",
-                "status": "equivalent",
+                "status": "inconclusive",
                 "method": "symbolic",
                 "empirical": False,
-                "note": "No input satisfies both versions' preconditions.",
+                "note": "The previous workout has no symbolically reachable input, so equivalence is not established.",
             }
         for base_st in base_states:
             base_count = len(base_st.metas)
             old_returns = []
             new_returns = []
-            old_v._exec_steps(old_w.sym_body, [base_st.copy()], return_bucket=old_returns)
-            new_v._exec_steps(new_w.sym_body, [base_st.copy()], return_bucket=new_returns)
+            old_fails = []
+            new_fails = []
+            new_sts = [_alias_role_values(base_st, old_w.params, new_w.params)]
+            new_clauses = getattr(new_w, "pre_clauses", ())
+            if not new_clauses and new_w.pre_sym is not None:
+                new_clauses = ((new_w.pre_sym, new_w.pre_line),)
+            for c_sym, _ in new_clauses:
+                if c_sym is None or isinstance(c_sym, SUnknown):
+                    return None
+                try:
+                    accepted_sts = []
+                    for new_st in new_sts:
+                        excluded = [st for st in new_v._split_cond(c_sym, False, new_st.copy()) if st.check_sat()[0]]
+                        if excluded:
+                            probe = excluded[0]
+                            _, model = probe.check_sat()
+                            inputs = {}
+                            for p in old_w.params:
+                                concrete = _eval_sym_val_in_model(probe.env.get(p.name), model)
+                                if concrete is not None:
+                                    inputs[p.name] = _format_val(concrete, p.type)
+                            return {
+                                "name": old_w.name,
+                                "kind": "workout",
+                                "status": "changed",
+                                "change": "precondition",
+                                "method": "symbolic",
+                                "empirical": False,
+                                "witness": {
+                                    "inputs": inputs,
+                                    "old_value": "accepted by the previous precondition",
+                                    "new_value": "rejected by the new precondition",
+                                },
+                                "note": "The new precondition excludes an input accepted by the previous version.",
+                            }
+                        accepted_sts.extend(new_v._split_cond(c_sym, True, new_st))
+                    if not accepted_sts:
+                        return None
+                    new_sts = accepted_sts
+                except _CantTell:
+                    return None
+            for new_st in new_sts:
+                new_v._exec_steps(new_w.sym_body, [new_st], return_bucket=new_returns, fail_bucket=new_fails)
+            old_v._exec_steps(old_w.sym_body, [base_st.copy()], return_bucket=old_returns, fail_bucket=old_fails)
             if not old_returns or not new_returns:
                 return None
             for old_st, old_ans in old_returns:
@@ -1654,6 +1949,8 @@ def _symbolic_compare_workouts(old_compiler, new_compiler, old_w, new_w):
                             }
                     else:
                         return None
+            if old_fails or new_fails:
+                return None
         return {
             "name": old_w.name,
             "kind": "workout",
@@ -1741,6 +2038,9 @@ def _eval_workout_concrete(world, workout, arg_map):
     for k, v in arg_map.items():
         frame.vars[k] = v
     try:
+        for predicate, _text in getattr(workout, "pre_fns", ()):
+            if not predicate(frame):
+                return False, "outside precondition"
         for step in workout.body:
             step(frame)
     except _Answer as ans:
@@ -1757,14 +2057,19 @@ def _empirical_compare_workouts(old_compiler, new_compiler, old_w, new_w, sample
     old_world.currencies = dict(old_compiler.currencies)
     new_world.currencies = dict(new_compiler.currencies)
     valid_runs = 0
-    for _ in range(max(1, samples)):
+    attempted_runs = max(1, samples)
+    for attempt_index in range(1, attempted_runs + 1):
         args = {}
         for p in old_w.params:
             args[p.name] = _sample_value(old_compiler, p.type, rng)
+        new_args = {
+            new_p.name: args[old_p.name]
+            for old_p, new_p in zip(old_w.params, new_w.params)
+        }
         with no_digit_limit(), using_currencies(old_world.currencies):
             ok_old, val_old = _eval_workout_concrete(old_world, old_w, args)
         with no_digit_limit(), using_currencies(new_world.currencies):
-            ok_new, val_new = _eval_workout_concrete(new_world, new_w, args)
+            ok_new, val_new = _eval_workout_concrete(new_world, new_w, new_args)
         if not ok_old and not ok_new:
             continue
         valid_runs += 1
@@ -1776,27 +2081,40 @@ def _empirical_compare_workouts(old_compiler, new_compiler, old_w, new_w, sample
                 "status": "changed",
                 "method": "empirical",
                 "empirical": True,
-                "samples_run": valid_runs,
+                "samples_run": attempt_index,
+                "comparable_runs": valid_runs,
                 "witness": {
                     "inputs": inputs_fmt,
                     "old_value": _format_val(val_old, old_w.type) if ok_old else f"failed: {val_old}",
                     "new_value": _format_val(val_new, new_w.type) if ok_new else f"failed: {val_new}",
                 },
-                "note": f"Difference found during empirical testing across {valid_runs} cases.",
+                "note": f"A difference was found in empirical sample {attempt_index}; the rest of the input space was not universally proved.",
             }
     return {
         "name": old_w.name,
         "kind": "workout",
-        "status": "no_difference_found",
+        "status": "no_difference_found" if valid_runs else "inconclusive",
         "method": "empirical",
         "empirical": True,
-        "samples_run": valid_runs,
-        "note": f"Tested across {valid_runs} cases, not universally proved.",
+        "samples_run": attempted_runs,
+        "comparable_runs": valid_runs,
+        "note": (f"Tested across {attempted_runs} cases, not universally proved."
+                 if valid_runs else
+                 f"No sampled case produced a result in either version across {attempted_runs} tests; no comparison was possible."),
     }
 
 
 def _params_signature(params):
     return tuple((p.prep, p.type) for p in params)
+
+
+def _alias_role_values(state, source_params, target_params):
+    aliased = state.copy()
+    for source, target in zip(source_params, target_params):
+        if source.name in state.env:
+            aliased.env[target.name] = state.env[source.name]
+            aliased.var_types[target.name] = target.type
+    return aliased
 
 
 def _promise_key(res):
@@ -1871,6 +2189,15 @@ def semantic_diff(old_source, new_source, *, old_folder=None, new_folder=None, s
                 "name": vname,
                 "kind": "verb",
                 "message": f'In the previous version, "{vname}" takes different roles than in the new version, so they cannot be compared automatically.',
+            })
+        else:
+            compared.append({
+                "name": vname,
+                "kind": "verb",
+                "status": "skipped",
+                "method": "not_compared",
+                "empirical": False,
+                "note": "Procedure behavior is not checked by this diff; matching signatures do not establish equivalence.",
             })
 
     old_holding = {_promise_key(r) for r in old_results if r.status == "holds"} | set(old_proved_rules or ())
@@ -1971,27 +2298,18 @@ def _steps_have_ai_call(steps):
 
 def _scan_lines_for_acting_or_find(lines):
     has_acting = False
-    bare_finds = []
 
     def walk(seq):
         nonlocal has_acting
-        for idx, line in enumerate(seq):
+        for line in seq:
             toks = line.tokens
             if len(toks) >= 2 and toks[0].is_word("acting") and toks[1].is_word("as"):
                 has_acting = True
-            if len(toks) >= 2 and toks[0].is_word("find"):
-                has_fallback = False
-                if idx + 1 < len(seq):
-                    nxt = seq[idx + 1].tokens
-                    if len(nxt) >= 3 and nxt[0].is_word("if") and nxt[1].is_word("none"):
-                        has_fallback = True
-                if not has_fallback:
-                    bare_finds.append(line)
             if line.children:
                 walk(line.children)
 
     walk(lines)
-    return has_acting, bare_finds
+    return has_acting
 
 
 def _is_money_type(compiler, type_):
@@ -2228,9 +2546,43 @@ def _check_expr_gaps(expr, line, compiler, display_file, proved_set, questions, 
 
     _walk_expr(expr, visit)
 
+    lookups = []
+    fallback_branches = []
+
+    def collect_lookups(node):
+        if isinstance(node, SMapGet):
+            lookups.append(node)
+        elif isinstance(node, SOrElse):
+            fallback_branches.append(node.left)
+        elif isinstance(node, SMustSucceed):
+            fallback_branches.append(node.inner)
+        elif isinstance(node, SIsNone):
+            fallback_branches.append(node.target)
+
+    _walk_expr(expr, collect_lookups)
+    handled = set()
+    for branch in fallback_branches:
+        _walk_expr(branch, lambda node: handled.add(id(node)) if isinstance(node, SMapGet) else None)
+    for lookup in lookups:
+        if id(lookup) in handled:
+            continue
+        key = ("unhandled_optional_lookup", _line_file(line, display_file), _line_number(line))
+        if key not in seen:
+            seen.add(key)
+            questions.append({
+                "check": key[0],
+                "severity": "question",
+                "file": key[1],
+                "line": key[2],
+                "question": "What should happen when this map has no entry for the key?",
+                "detail": 'Give this optional lookup an "or else" value or handle "nothing" explicitly.',
+                "source": "static",
+                "advisory": False,
+            })
+
 
 def _check_lifecycle_and_authority_and_privacy_gaps(top_steps, compiler, display_file, parsed_lines, questions, seen):
-    has_acting, bare_finds = _scan_lines_for_acting_or_find(parsed_lines)
+    has_acting = _scan_lines_for_acting_or_find(parsed_lines)
     auth_rules = getattr(compiler, "authority_rules", ()) or ()
     uses_authority = bool(auth_rules) or has_acting or any(
         getattr(shape, "needs_actor", False)
@@ -2285,6 +2637,15 @@ def _check_lifecycle_and_authority_and_privacy_gaps(top_steps, compiler, display
     for seq in all_steps:
         _collect_steps_recursive(seq, collect_mutations)
 
+    find_nodes = []
+    for seq in all_steps:
+        _collect_steps_recursive(seq, lambda step: find_nodes.append(step) if isinstance(step, SFind) else None)
+    for question in missing_find_policy_questions(find_nodes, display_file):
+        key = (question["check"], question["file"], question["line"])
+        if key not in seen:
+            seen.add(key)
+            questions.append(question)
+
     for K, prop, cs, mline in mutated_choice_fields.values():
         if getattr(cs, "lifecycle", None) is None and getattr(K, "lifecycle", None) is None:
             key = ("unmanaged_status_lifecycle", _line_file(mline, display_file), _line_number(mline))
@@ -2300,21 +2661,6 @@ def _check_lifecycle_and_authority_and_privacy_gaps(top_steps, compiler, display
                     "source": "static",
                     "advisory": False,
                 })
-
-    for fline in bare_finds:
-        key = ("unhandled_optional_or_find", _line_file(fline, display_file), _line_number(fline))
-        if key not in seen:
-            seen.add(key)
-            questions.append({
-                "check": "unhandled_optional_or_find",
-                "severity": "question",
-                "file": key[1],
-                "line": key[2],
-                "question": "What should happen when no solution is found here?",
-                "detail": 'Add an "If none exists:" fallback after this "Find" block.',
-                "source": "static",
-                "advisory": False,
-            })
 
     priv_kinds = {k: K for k, K in compiler.kinds.items() if K.private_fields and k != "\0thing"}
     if priv_kinds:
@@ -2429,52 +2775,36 @@ def analyze_questions(source, *, folder=None, name=None, critic_model=None) -> l
         _walk_questions_block(sbody, compiler, display_file, proved_set, questions, seen)
 
     _check_lifecycle_and_authority_and_privacy_gaps(steps, compiler, display_file, parsed_lines, questions, seen)
+    questions.extend(web_mutation_questions(compiler, parsed_lines, display_file))
+    add_source_evidence(questions, parsed_lines, display_file)
 
-    if critic_model is not None and callable(critic_model):
-        try:
-            summary_json = describe_program(source, folder=folder, name=name, fmt="json")
-            state_payload = {
-                "program": json.loads(summary_json),
-                "static_questions": questions,
-            }
-            shape = {
-                "kind": "list",
-                "item": "text",
+    if critic_model is not None:
+        if not callable(critic_model):
+            raise TypeError("critic_model must be a callable model listener")
+        summary_json = describe_program(source, folder=folder, name=name, fmt="json")
+        static_questions = [
+            question for question in questions
+            if question.get("source") == "static"
+        ]
+        state_payload = critic_request_state(json.loads(summary_json), static_questions)
+        shape = {"type": "text", "choices": None, "items": None, "optional": False}
+        prompt = (
+            "Review the serialized program structure and the static specification questions. "
+            "Ask concise domain questions about missing edge cases, business policies, or unclear responsibilities. "
+            "Return only a JSON array of up to 20 plain-text questions. Use [] if there are no additional questions."
+        )
+        items = parse_critic_reply(critic_model(prompt, state_payload, shape, None))
+        for question in items:
+            questions.append({
+                "check": "critic_review",
+                "severity": "advisory",
+                "file": display_file,
+                "line": None,
+                "question": question,
+                "detail": "Advisory question from read-only review model.",
+                "source": "critic",
                 "advisory": True,
-                "read_only": True,
-            }
-            prompt = (
-                "Review this program description and list concise domain review questions about missing edge cases, "
-                "business policies, or unclear responsibilities. One question per line."
-            )
-            reply = critic_model(prompt, state_payload, shape, None)
-            if isinstance(reply, list):
-                items = [str(x).strip() for x in reply if str(x).strip()]
-            elif isinstance(reply, str):
-                text = reply.strip()
-                if text.startswith("["):
-                    try:
-                        parsed = json.loads(text)
-                        items = [str(x).strip() for x in parsed if str(x).strip()] if isinstance(parsed, list) else []
-                    except ValueError:
-                        items = [ln.lstrip("-*•0123456789. ").strip() for ln in text.splitlines() if ln.strip()]
-                else:
-                    items = [ln.lstrip("-*•0123456789. ").strip() for ln in text.splitlines() if ln.strip()]
-            else:
-                items = []
-            for q in items:
-                questions.append({
-                    "check": "critic_review",
-                    "severity": "advisory",
-                    "file": display_file,
-                    "line": None,
-                    "question": q,
-                    "detail": "Advisory question from read-only review model.",
-                    "source": "critic",
-                    "advisory": True,
-                })
-        except Exception:
-            pass
+            })
 
     return questions
 
@@ -2564,32 +2894,72 @@ def _query_git_history(file_path, line, repo_root=None):
 def _replay_incident_transcript(source, folder, name, verified_by):
     if not verified_by or folder is None:
         return None
-    resolved = _safe_resolve_under(folder, verified_by)
-    if resolved is None:
-        return {"path": verified_by, "status": "refused", "detail": "Replay path must stay inside the project folder."}
-    if not resolved.is_file():
-        return {"path": verified_by, "status": "missing", "detail": f'Replay file "{verified_by}" was not found.'}
+    record = resolve_recorded_transcript(folder, verified_by)
+    resolved = record.pop("resolved", None)
+    if record["status"] != "recorded":
+        record["verified"] = False
+        return record
     try:
-        raw_lines = [ln for ln in resolved.read_text(encoding="utf-8").splitlines() if ln.strip()]
-        entries = [json.loads(ln) for ln in raw_lines]
-    except Exception as err:
-        return {"path": verified_by, "status": "unreadable", "detail": str(err)}
-    try:
-        from .models import replay_judge, replay_model
-        prog = compile_source(source, folder=folder, name=name)
-        prog.run(
-            out=lambda _t: None,
-            ask=lambda _q: None,
-            model=replay_model(resolved),
-            judge=replay_judge(resolved),
+        clean_source, _ = separate_rule_metadata(source)
+        program = compile_source(clean_source, folder=folder, name=name)
+        safety = replay_safety_reason(program, transcript=True)
+        if safety:
+            record["status"] = "unchecked"
+            record["verified"] = False
+            record["detail"] = safety
+            return record
+        from .models import Transcript
+        transcript = Transcript(resolved)
+        total_entries = len(transcript.kept)
+        if not total_entries:
+            record["status"] = "unchecked"
+            record["verified"] = False
+            record["entries"] = 0
+            record["detail"] = "The transcript has no recorded model or judge answers to replay."
+            return record
+        program.run(
+            out=lambda _text: None,
+            ask=lambda _question: None,
+            model=transcript.model,
+            judge=transcript.judge,
+            judges=transcript.judges,
             testing=True,
             simulated=True,
         )
-        return {"path": verified_by, "status": "replayed", "entries": len(entries), "passed": True}
-    except EnglishError as err:
-        return {"path": verified_by, "status": "failed", "entries": len(entries), "passed": False, "detail": err.message}
-    except Exception as err:
-        return {"path": verified_by, "status": "recorded", "entries": len(entries), "detail": str(err)}
+    except EnglishError as error:
+        record.update({
+            "status": "failed",
+            "verified": False,
+            "entries": total_entries if "total_entries" in locals() else None,
+            "detail": error.message,
+        })
+        return record
+    except Exception as error:
+        record.update({
+            "status": "failed",
+            "verified": False,
+            "entries": total_entries if "total_entries" in locals() else None,
+            "detail": str(error),
+        })
+        return record
+    consumed = total_entries - len(transcript.kept)
+    if transcript.kept:
+        record.update({
+            "status": "unchecked",
+            "verified": False,
+            "entries": consumed,
+            "unused_entries": len(transcript.kept),
+            "detail": "The program finished without using every recorded answer.",
+        })
+        return record
+    record.update({
+        "status": "replayed",
+        "verified": False,
+        "completed": True,
+        "entries": consumed,
+        "detail": "The program completed with the recorded answers. The transcript contains no expected outcome to verify.",
+    })
+    return record
 
 
 def explain_why(source, line, *, folder=None, name=None, repo_root=None) -> dict:
@@ -2600,22 +2970,33 @@ def explain_why(source, line, *, folder=None, name=None, repo_root=None) -> dict
             f'File "{display_file}" has only {len(raw_lines)} lines (asked for line {line}).',
             teach="sentence_form",
         )
-    _, _, compiler = prove_source(source, folder=folder, name=name)
-    parsed_lines = read_source(source, unit=compiler.main)
+    clean_source, source_metadata = separate_rule_metadata(source)
+    _, _, compiler = prove_source(clean_source, folder=folder, name=name)
+    parsed_lines = read_source(clean_source, unit=compiler.main)
     node = _find_line_node(parsed_lines, line)
     lookup_line = node.number if node is not None else line
     rule_metadata = getattr(compiler, "rule_metadata", None) or {}
-    meta = rule_metadata.get(line) or rule_metadata.get(lookup_line)
+    meta = rule_metadata.get(line) or rule_metadata.get(lookup_line) or source_metadata.get(line) or source_metadata.get(lookup_line)
     reason = None
     verified_by = None
+    historical_program = None
+    historical_sha256 = None
     if isinstance(meta, dict):
         reason = meta.get("reason") or meta.get("because")
         verified_by = meta.get("verified_by")
+        historical_program = meta.get("historical_program")
+        historical_sha256 = meta.get("historical_sha256")
     elif meta is not None:
         reason = getattr(meta, "reason", None) or getattr(meta, "because", None)
         verified_by = getattr(meta, "verified_by", None)
+        historical_program = getattr(meta, "historical_program", None)
+        historical_sha256 = getattr(meta, "historical_sha256", None)
 
     replay_info = _replay_incident_transcript(source, folder, name, verified_by) if verified_by else None
+    historical_info = (
+        compare_pinned_examples(folder, historical_program, historical_sha256, clean_source, candidate_name=name)
+        if historical_program and historical_sha256 and folder is not None else None
+    )
 
     git_info = None
     if name:
@@ -2625,7 +3006,7 @@ def explain_why(source, line, *, folder=None, name=None, repo_root=None) -> dict
         if candidate_path.is_file():
             git_info = _query_git_history(candidate_path, line, repo_root=repo_root)
 
-    found = bool(reason or verified_by or git_info)
+    found = bool(reason or verified_by or historical_program or git_info)
     if not found:
         summary = "No recorded reason or incident explains why this rule was added."
     else:
@@ -2633,7 +3014,11 @@ def explain_why(source, line, *, folder=None, name=None, repo_root=None) -> dict
         if reason:
             parts.append(f'Reason: "{reason}"')
         if verified_by:
-            parts.append(f'Verified by: "{verified_by}"')
+            replay_status = replay_info.get("status", "unchecked") if replay_info else "unchecked"
+            parts.append(f'Incident transcript: "{verified_by}" ({replay_status})')
+        if historical_program:
+            comparison_status = historical_info.get("status", "unchecked") if historical_info else "unchecked"
+            parts.append(f'Historical program: "{historical_program}" ({comparison_status})')
         if git_info:
             parts.append(f"Commit {git_info['commit'][:8]} ({git_info['date']}): {git_info['summary']}")
         summary = " | ".join(parts)
@@ -2646,6 +3031,9 @@ def explain_why(source, line, *, folder=None, name=None, repo_root=None) -> dict
         "reason": reason,
         "verified_by": verified_by,
         "replay": replay_info,
+        "historical_program": historical_program,
+        "historical_sha256": historical_sha256,
+        "historical_comparison": historical_info,
         "git": git_info,
         "summary": summary,
     }
@@ -2654,6 +3042,9 @@ def explain_why(source, line, *, folder=None, name=None, repo_root=None) -> dict
 def _run_examples_safely(source, folder=None, name=None):
     try:
         prog = compile_source(source, folder=folder, name=name)
+        safety = replay_safety_reason(prog)
+        if safety:
+            return None, [], safety
         examples = prog.test()
         return True, examples, None
     except EnglishError as err:
@@ -2668,8 +3059,9 @@ def simulate_removal(source, line, *, folder=None, name=None) -> dict:
             f'File "{display_file}" has only {len(raw_lines)} lines (asked for line {line}).',
             teach="sentence_form",
         )
-    old_results, old_proved_rules, old_compiler = prove_source(source, folder=folder, name=name)
-    parsed_lines = read_source(source, unit=old_compiler.main)
+    clean_source, _ = separate_rule_metadata(source)
+    old_results, old_proved_rules, old_compiler = prove_source(clean_source, folder=folder, name=name)
+    parsed_lines = read_source(clean_source, unit=old_compiler.main)
     target_node = _find_line_node(parsed_lines, line)
     if target_node is not None:
         start_line = target_node.number
@@ -2679,15 +3071,15 @@ def simulate_removal(source, line, *, folder=None, name=None) -> dict:
         end_line = line
 
     removed_text = "\n".join(raw_lines[start_line - 1:end_line])
-    modified_lines = list(raw_lines)
+    modified_lines = clean_source.splitlines()
     for idx in range(start_line - 1, end_line):
         modified_lines[idx] = ""
     modified_source = "\n".join(modified_lines) + ("\n" if source.endswith("\n") else "")
 
-    _, old_examples, _ = _run_examples_safely(source, folder=folder, name=name)
+    old_test_status, old_examples, old_test_err = _run_examples_safely(clean_source, folder=folder, name=name)
     old_held_examples = {
         (ex.line, ex.sentence) for ex in old_examples if ex.held and not (start_line <= ex.line <= end_line)
-    }
+    } if old_test_status is True else set()
 
     try:
         new_results, new_proved_rules, _ = prove_source(modified_source, folder=folder, name=name)
@@ -2704,6 +3096,7 @@ def simulate_removal(source, line, *, folder=None, name=None) -> dict:
             "flipped_promises": [],
             "flipped_rules": [],
             "broken_tests": [],
+            "examples_status": "unchecked",
             "summary": summary,
         }
 
@@ -2743,11 +3136,11 @@ def simulate_removal(source, line, *, folder=None, name=None) -> dict:
             continue
         flipped_rules.append({"line": rl, "rule": rtext})
 
-    ok_test, new_examples, test_err = _run_examples_safely(modified_source, folder=folder, name=name)
+    new_test_status, new_examples, test_err = _run_examples_safely(modified_source, folder=folder, name=name)
     broken_tests = []
-    if not ok_test and test_err:
+    if old_test_status is True and new_test_status is False and test_err:
         broken_tests.append({"line": None, "sentence": "", "detail": test_err})
-    else:
+    elif old_test_status is True and new_test_status is True:
         for ex in new_examples:
             if not ex.held and (ex.line, ex.sentence) in old_held_examples:
                 broken_tests.append({
@@ -2755,8 +3148,13 @@ def simulate_removal(source, line, *, folder=None, name=None) -> dict:
                     "sentence": ex.sentence,
                     "detail": ex.fact or "Example no longer holds.",
                 })
+    examples_status = (
+        "checked" if old_test_status is True and new_test_status is True
+        else "failed" if old_test_status is False or new_test_status is False
+        else "unchecked"
+    )
 
-    if not flipped_promises and not flipped_rules and not broken_tests:
+    if not flipped_promises and not flipped_rules and not broken_tests and examples_status == "checked":
         summary = f"Removing lines {start_line}..{end_line} keeps compilation, proved promises, and example checks intact."
     else:
         parts = []
@@ -2766,7 +3164,19 @@ def simulate_removal(source, line, *, folder=None, name=None) -> dict:
             parts.append(f"{len(flipped_rules)} rule(s) stopped being proved")
         if broken_tests:
             parts.append(f"{len(broken_tests)} example check(s) failed")
-        summary = f"Removing lines {start_line}..{end_line} caused " + ", ".join(parts) + "."
+        if examples_status == "unchecked" and (flipped_promises or flipped_rules or broken_tests):
+            parts.append("example checks were not run because the compiled operations are outside the inert replay subset")
+        elif examples_status == "failed" and not broken_tests:
+            parts.append("example checks could not complete")
+        if parts:
+            summary = f"Removing lines {start_line}..{end_line} caused " + ", ".join(parts) + "."
+        elif examples_status == "unchecked":
+            summary = (
+                f"Removing lines {start_line}..{end_line} keeps compilation and proved promises intact; "
+                "example checks were not run because the compiled operations are outside the inert replay subset."
+            )
+        else:
+            summary = f"Removing lines {start_line}..{end_line} kept the proved promises intact; example checks were not run."
 
     return {
         "file": display_file,
@@ -2778,5 +3188,6 @@ def simulate_removal(source, line, *, folder=None, name=None) -> dict:
         "flipped_promises": flipped_promises,
         "flipped_rules": flipped_rules,
         "broken_tests": broken_tests,
+        "examples_status": examples_status,
         "summary": summary,
     }

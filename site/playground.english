@@ -29,6 +29,12 @@ There is a sample called Sample Web Async whose label is "Async, fetch & compone
 There is a sample called Sample Mini Compiler whose label is "Mini expression compiler (0.1.0)" and whose file path is "examples/mini_compiler.english" and whose caption is "A complete lexer, mutually recursive descent parser, recursive AST evaluator, and Python emitter in EnglishScript 0.1.0.".
 There is a sample called Sample Four Systems whose label is "Four systems together (0.1.0)" and whose file path is "examples/four_systems.english" and whose caption is "Immutable value records, returning verbs, Judge, Ask the model, and System 3 proofs in one file. Click Prove.".
 There is a sample called Sample Web Studio whose label is "EnglishScript Studio" and whose file path is "examples/web_studio.english" and whose caption is "Full single-file English web app with palettes, looks, router and proofs. Click Mount page.".
+There is a sample called Sample Revision Lab whose label is "Live Discount Revision Lab" and whose file path is "examples/revision_lab.english" and whose caption is "Two proved rewrites, observed results, and restoration to revision 1. Choose an editable candidate below to see the real compiler accept or refuse it.".
+
+A revision candidate has a label (text), a file path (text) and a caption (text).
+There is a revision candidate called Candidate Aggressive whose label is "Try a 30% discount" and whose file path is "site/revision_lab/rejected/aggressive.english" and whose caption is "Tests the sealed 20% ceiling with a 30% candidate.".
+There is a revision candidate called Candidate Negative whose label is "Try a negative discount" and whose file path is "site/revision_lab/rejected/negative.english" and whose caption is "Tests the rule that the answer is never below $0.".
+There is a revision candidate called Candidate Fixed whose label is "Try a fixed $50 discount" and whose file path is "site/revision_lab/rejected/fixed.english" and whose caption is "Tests the ceiling on smaller purchases.".
 
 There is a hidden article called Playground View, dressed as Wide Column.
 
@@ -49,6 +55,19 @@ Inside Playground View:
     There is a button called Play Mount Button whose label is "Mount page", dressed as Book Button.
 
   There is a note called Play Caption whose wording is "Kinds, adjectives, worked-out properties, verbs and rules.", dressed as Muted Note.
+
+  There is a heading called Play Revision Heading whose wording is "Live revision laboratory" and whose level is 2, dressed as Section Heading.
+  There is a paragraph called Play Revision Intro whose wording is "Load the lab first. It runs two proved rewrites and restores revision 1. Then choose a candidate body below, edit it in the Program editor, and check it against the same contract. The page puts the exact composed program in the editor before running the real compiler.", dressed as Muted Note.
+  There is a panel called Play Revision Controls, dressed as Left Row.
+  Inside Play Revision Controls:
+    There is a menu called Play Candidate Menu whose hint is "Choose a candidate body", dressed as Book Select.
+    Inside Play Candidate Menu:
+      For each revision candidate:
+        There is a new option whose wording is the revision candidate's label.
+    There is a button called Play Candidate Run Button whose label is "Check and run candidate", dressed as Primary Button.
+  There is a note called Play Candidate Caption whose wording is "The candidate is checked against the discount contract.", dressed as Muted Note.
+  There is a note called Play Candidate Title whose wording is "Choose a candidate, then edit it in the Program editor.", dressed as Pane Title.
+  There is a field called Candidate Draft whose hint is "Edit one candidate sentence...".
 
   There is a panel called Play Bench, dressed as Two Pane Grid.
   Inside Play Bench:
@@ -110,6 +129,14 @@ To load playground entry with a target label (text):
       Set Play Status's wording to "loaded".
       Now Play Preview Pane is hidden.
       Clear the mount on Play Preview Stage.
+      Remember the source under "revision-lab-base".
+
+To choose revision body with a target label (text):
+  For each revision candidate:
+    If the revision candidate's label is the target label:
+      Let the source be the bundled wording of the revision candidate's file path or else "".
+      Set Candidate Draft's wording to the source.
+      Set Play Candidate Caption's wording to the revision candidate's caption.
 
 To run current playground program:
   Let the out be the run output of Play Editor's wording.
@@ -123,6 +150,25 @@ To run current playground program:
     Dress Play Output as Output Box.
     Dress Play Status as Status Good.
 
+To run the selected revision candidate:
+  Let base be the memory of "revision-lab-base" or else "".
+  Let candidate be Candidate Draft's wording.
+  Let source be these lines:
+    "{base}"
+    "A revision called playground candidate for calculate discount:"
+    "{candidate}"
+    "Install playground candidate."
+    "Let the candidate revision be the active revision of calculate discount."
+    "Calculate discount for $600 and let the candidate discount be the result."
+    "Say ""With revision {{the candidate revision}}, the discount on $600 is {{the candidate discount}}."""
+    "Restore calculate discount to the original."
+    "Let the later revision be the active revision of calculate discount."
+    "Calculate discount for $600 and let the later discount be the result."
+    "Say ""After restoring, revision {{the later revision}} gives a discount of {{the later discount}} on $600."""
+  Set Play Editor's wording to the source.
+  Remember base under "revision-lab-base".
+  Run current playground program.
+
 To initialize playground:
   Let the pending be the memory of "playground-snippet" or else "".
   If the pending is not "":
@@ -135,10 +181,19 @@ To initialize playground:
     Stop.
   If Play Editor's wording is "":
     Load playground entry with "Dragons, treasure and tax".
+  Choose revision body with "Try a 30% discount".
 
 Whenever an option becomes picked:
   If the option's menu is Play Menu:
     Load playground entry with the option's wording.
+  If the option's menu is Play Candidate Menu:
+    Choose revision body with the option's wording.
+
+Whenever Play Candidate Run Button is pressed:
+  Run the selected revision candidate.
+
+Whenever Play Editor is changed:
+  Remember Play Editor's wording under "revision-lab-base".
 
 Whenever Play Run Button is pressed:
   Run current playground program.

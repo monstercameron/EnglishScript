@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, fields as dc_fields, is_dataclass
+from datetime import date, datetime
 from decimal import Decimal
 from fractions import Fraction
 import hashlib
@@ -88,6 +89,11 @@ _MAY_MOVE_RE = re.compile(r"^\s*(?:an?|the)\s+(.+?)\s+may\s+move\s+from\s+(.+?)\
 _NEVER_REVEAL_RE = re.compile(r"^\s*(.+?)\s+may\s+never\s+reveal\s+(.+?)\s*\.\s*$", re.IGNORECASE)
 _DEPENDS_ONLY_RE = re.compile(r"^\s*(.+?)\s+depends\s+only\s+on\s+(.+?)\s*\.\s*$", re.IGNORECASE)
 _VERSION_HEADER_RE = re.compile(r"^\s*EnglishScript\s+\d+\.\d+\.\s*$")
+_PROC_HEADER_RE = re.compile(r"^\s*To\s+(.+)$", re.IGNORECASE)
+_CONTRACT_LAW_RE = re.compile(
+    r"^\s+(?:This\s+(?:verb|value)\s+(?:works\s+only\s+when|changes\s+(?:only|nothing)|never\s+fails|may\s+be\s+rewritten|provides\s+verified\s+evidence|spends|needs|depends\s+only\s+on)|By\s+the\s+end\b|On\s+(?:success|failure)\b|Each\s+recursive\s+call\s+uses\s+a\s+smaller\b)",
+    re.IGNORECASE,
+)
 
 
 def _sha256_text(text: str) -> str:
@@ -320,10 +326,19 @@ def _extract_input_specs(inputs: list) -> tuple[list[tuple[str, str, list[str]]]
     return parsed, None
 
 
-def _coerce_runtime_value(value, type_name: str, currencies: dict):
-    base_type = type_name[:-1] if type_name.endswith("?") else type_name
+def _coerce_runtime_value(value, type_name: str, currencies: dict, compiler=None):
+    optional = type_name.endswith("?")
+    base_type = type_name[:-1] if optional else type_name
     if value is None:
-        return None
+        if optional:
+            return None
+        raise ValueError(f'A value of type "{base_type}" cannot be empty.')
+    refinement = getattr(compiler, "refinements", {}).get(base_type)
+    if refinement is not None:
+        checked = _coerce_runtime_value(value, refinement.base_type, currencies, compiler)
+        if refinement.check is None or not refinement.check(checked):
+            raise ValueError(f'The value does not satisfy the rules for "{base_type}".')
+        return checked
     if base_type in ("number", "money", "percent", "time") or base_type in currencies:
         if isinstance(value, bool):
             raise ValueError("A yes or no value cannot be used where a number is needed.")
@@ -339,10 +354,33 @@ def _coerce_runtime_value(value, type_name: str, currencies: dict):
             if not math.isfinite(value):
                 raise ValueError("A finite numeric value is required.")
             return Fraction(str(value))
+        raise ValueError("An exact numeric value is required.")
     if base_type == "yes or no":
         if isinstance(value, bool):
             return value
-    return value
+        raise ValueError('A yes or no value must be a Python boolean.')
+    if base_type == "text":
+        if isinstance(value, str):
+            return value
+        raise ValueError("A text value must be a string.")
+    if base_type == "date":
+        if isinstance(value, date) and not isinstance(value, datetime):
+            return value
+        raise ValueError("A date value must be a calendar date (datetime.date).")
+    choice_set = getattr(compiler, "choice_sets", {}).get(base_type) if compiler is not None else None
+    if choice_set is not None:
+        if not isinstance(value, str):
+            raise ValueError(f'A value of type "{base_type}" must name one of its choices.')
+        if getattr(choice_set, "payloads", {}):
+            raise ValueError(f'Choice type "{base_type}" has structured values that cannot be supplied here.')
+        displays = list(choice_set.displays or ())
+        tokens = list(choice_set.choices or ())
+        for index, display in enumerate(displays):
+            token = tokens[index] if index < len(tokens) else display
+            if value.strip().casefold() in {str(display).strip().casefold(), str(token).strip().casefold()}:
+                return display
+        raise ValueError(f'"{value}" is not one of the choices for "{base_type}".')
+    raise ValueError(f'Values of type "{base_type}" are not supported as host inputs.')
 
 
 def _format_proof_failure(results: list) -> str:
@@ -481,6 +519,7 @@ def verify_candidate_calculation(
     prelude_steps = tuple(compiled_program.steps)
     workout_params = tuple(compiled_workout.params)
     workout_body = tuple(compiled_workout.body)
+    runtime_compiler = compiled_program.compiler
 
     def evaluator(arg_dict: dict[str, object]) -> object:
         if not isinstance(arg_dict, dict):
@@ -498,7 +537,7 @@ def verify_candidate_calculation(
             frame = Env(world.globals)
             for p in workout_params:
                 raw_val = arg_dict[p.name] if p.name in arg_dict else lower_lookup[p.name]
-                frame.vars[p.name] = _coerce_runtime_value(raw_val, p.type, world.currencies)
+                frame.vars[p.name] = _coerce_runtime_value(raw_val, p.type, world.currencies, runtime_compiler)
             try:
                 for step in workout_body:
                     step(frame)
@@ -911,6 +950,15 @@ def _extract_constitution_directives(src: str) -> _ConstitutionDirectives:
     )
 
 
+def _constitution_source(src: str, compiler) -> str:
+    imported_sources = [
+        unit.source
+        for unit in getattr(compiler, "chapters", {}).values()
+        if isinstance(getattr(unit, "source", None), str)
+    ]
+    return "\n".join((src, *imported_sources))
+
+
 def _compile_constitution(src: str, label: str):
     from .compiler import compile_source
     from .lexer import EnglishError
@@ -918,12 +966,14 @@ def _compile_constitution(src: str, label: str):
     directives = _extract_constitution_directives(src)
     try:
         prog = compile_source(src)
-        return prog.compiler, directives, None
+        return prog.compiler, _extract_constitution_directives(_constitution_source(src, prog.compiler)), None
     except EnglishError as first_err:
         if directives.stripped_source.strip() != src.strip():
             try:
                 prog = compile_source(directives.stripped_source)
-                return prog.compiler, directives, None
+                return prog.compiler, _extract_constitution_directives(
+                    _constitution_source(directives.stripped_source, prog.compiler)
+                ), None
             except EnglishError as second_err:
                 return None, directives, f"The {label} constitution could not be checked: {second_err.message}"
         return None, directives, f"The {label} constitution could not be checked: {first_err.message}"
@@ -1376,6 +1426,109 @@ def _check_unique_rules_non_weakening(old_comp, new_comp) -> list[str]:
     return reasons
 
 
+def _check_effect_non_weakening(old_comp, new_comp) -> list[str]:
+    reasons: list[str] = []
+    old_procs: dict[tuple, list] = {}
+    new_procs: dict[tuple, list] = {}
+
+    def proc_key(proc):
+        shape = tuple(
+            (getattr(param, "type", None), getattr(param, "prep", None), getattr(param, "by_kind", False))
+            for param in proc.params
+        )
+        return _norm_phrase(proc.verb), shape
+
+    for _, proc in old_comp.procs.every():
+        old_procs.setdefault(proc_key(proc), []).append(proc)
+    for _, proc in new_comp.procs.every():
+        new_procs.setdefault(proc_key(proc), []).append(proc)
+
+    from .compiler import EFFECT_CATEGORIES
+    for key, candidates in new_procs.items():
+        verb = key[0]
+        previous = old_procs.get(key, [])
+        old_allowed: set[str] = set()
+        old_forbidden: set[str] = set()
+        for proc in previous:
+            old_allowed.update(proc.may_effects or ())
+            old_forbidden.update(proc.forbid_effects or ())
+            if proc.no_external_line is not None:
+                old_forbidden.update(EFFECT_CATEGORIES)
+
+        new_allowed: set[str] = set()
+        new_forbidden: set[str] = set()
+        for proc in candidates:
+            new_allowed.update(proc.may_effects or ())
+            new_forbidden.update(proc.forbid_effects or ())
+            if proc.no_external_line is not None:
+                new_forbidden.update(EFFECT_CATEGORIES)
+
+        for effect in sorted(new_allowed - old_allowed):
+            reasons.append(
+                f'The proposed amendment weakens the constitution: "{verb}" gains permission to use the {effect} effect.'
+            )
+        for effect in sorted(old_forbidden - new_forbidden):
+            reasons.append(
+                f'The proposed amendment weakens the constitution: "{verb}" no longer forbids the {effect} effect.'
+            )
+
+    for key, procs in old_procs.items():
+        if key in new_procs:
+            continue
+        verb = key[0]
+        old_allowed = set().union(*(proc.may_effects or set() for proc in procs))
+        old_forbidden = set().union(*(proc.forbid_effects or set() for proc in procs))
+        if any(proc.no_external_line is not None for proc in procs):
+            old_forbidden.update(EFFECT_CATEGORIES)
+        for effect in sorted(old_allowed | old_forbidden):
+            reasons.append(
+                f'The proposed amendment weakens the constitution: the effect law for "{verb}" was removed ({effect}).'
+            )
+
+    return reasons
+
+
+def _contract_laws(source: str) -> dict[str, set[str]]:
+    laws: dict[str, set[str]] = {}
+    current_proc = None
+    pending_header = None
+    for raw_line in source.splitlines():
+        header = _PROC_HEADER_RE.match(raw_line)
+        if header:
+            pending_header = header.group(1).strip()
+            if pending_header.endswith(":"):
+                current_proc = _norm_phrase(pending_header[:-1])
+                laws.setdefault(current_proc, set())
+                pending_header = None
+            continue
+        if pending_header is not None:
+            if not raw_line.strip():
+                continue
+            pending_header += " " + raw_line.strip()
+            if pending_header.endswith(":"):
+                current_proc = _norm_phrase(pending_header[:-1])
+                laws.setdefault(current_proc, set())
+                pending_header = None
+            continue
+        if raw_line and not raw_line[0].isspace():
+            current_proc = None
+        if current_proc is not None and _CONTRACT_LAW_RE.match(raw_line):
+            laws[current_proc].add(_norm_phrase(raw_line))
+    return laws
+
+
+def _check_contract_laws_non_weakening(old_source: str, new_source: str) -> list[str]:
+    reasons: list[str] = []
+    new_laws = _contract_laws(new_source)
+    for verb, laws in _contract_laws(old_source).items():
+        missing = laws - new_laws.get(verb, set())
+        for law in sorted(missing):
+            reasons.append(
+                f'The proposed amendment cannot be proved to preserve the contract law for "{verb}": {law}.'
+            )
+    return reasons
+
+
 def check_constitution_non_weakening(
     old_constitution_src: str,
     new_constitution_src: str,
@@ -1392,7 +1545,16 @@ def check_constitution_non_weakening(
     reasons.extend(_check_privacy_non_weakening(old_comp, new_comp, old_dir, new_dir))
     reasons.extend(_check_lifecycle_non_weakening(old_dir, new_dir))
     reasons.extend(_check_unique_rules_non_weakening(old_comp, new_comp))
+    reasons.extend(_check_effect_non_weakening(old_comp, new_comp))
+    reasons.extend(_check_contract_laws_non_weakening(
+        _constitution_source(old_constitution_src, old_comp),
+        _constitution_source(new_constitution_src, new_comp),
+    ))
     reasons.extend(_check_kind_rules_implication(old_comp, new_comp))
     reasons.extend(_check_refinements_implication(old_comp, new_comp))
 
     return (len(reasons) == 0), reasons
+
+def distill_rule(*args, **kwargs):
+    from ._distill import distill_rule as admit_distilled_rule
+    return admit_distilled_rule(*args, **kwargs)

@@ -1,6 +1,6 @@
 # Unified English Web System: Replacing HTML, CSS, and JavaScript
 
-> **Goal:** One strict, natural-English language for markup, styling, layout, and scripting — both declaratively and imperatively — packaged as a **single HTML file** paired with a **Pyodide WebAssembly binary**.
+> **Goal:** One strict, natural-English language for markup, styling, layout, and interaction. EnglishScript can build a single HTML app or a prerendered site with interactive routes.
 
 ## 1. Design Principles
 
@@ -14,9 +14,10 @@
    - `Dress` and `Clear the look of` respect `Keep` ownership.
    - CSS rules compile into deterministic `@layer es-base, es-kind, es-look, es-layer;` buckets independent of declaration order.
    - `prose` elements render safe formatted paragraphs, headings, tables, blockquotes, lists, links, bold, italic, and inline code purely through DOM text nodes — never `innerHTML`.
-5. **Single HTML file + Pyodide WASM bin.**
-   - `python -m englishscript app.english --build-app app.html [--pyodide URL_OR_PATH]` compiles and proves the program, collects all imported chapters, extracts zero-FOUC `<style id="es-app-style">`, `<title>`, `<meta description>`, and Google Fonts `<link>` tags, embeds the deterministic runtime zip and base64 payload, and writes one self-contained `.html` file.
-   - This entire EnglishScript website (`site/main.english` → `docs/index.html`) and flagship `examples/web_studio.english` (`docs/studio.html`) are built this way.
+5. **Two browser build shapes.**
+   - `python -m englishscript app.english --build-app app.html [--pyodide URL_OR_PATH]` compiles and proves the program, collects imported chapters, and writes one HTML file with the EnglishScript runtime and source payload embedded.
+   - `python -m englishscript site/main.english --build-hybrid dist/` writes prerendered HTML files and shared assets. Pyodide is loaded only on routes chosen for live interaction or when a reader starts a live example.
+   - Generated HTML may contain source code or other text rendered into the page. Neither browser build is a server-side secret boundary.
 
 ---
 
@@ -50,14 +51,46 @@
 |---|---|---|
 | `button` | `<button>` | `label`, `pressed`, `chosen`, `disabled`, `hidden` |
 | `link` | `<a>` | `wording`, `target`, `outbound` (`_blank`), `chosen` (auto `aria-current="page"` on matching `#/...` routes) |
-| `field` | `<input>` | `wording`, `hint`, `format` (`plain`, `password`, `email`, `search`, `numeric`, `date`, `url`), `entered`, `changed`, `disabled`, `invalid` |
-| `editor` | `<textarea>` | `wording`, `hint`, `line count`, `changed`, `disabled`, `invalid` |
+| `field` | `<input>` | `wording`, `hint`, `label`, `format`, optional `expecting a <type>`, typed read-only `value`, `valid` (worked out from the current wording), `entered`, `changed`, `disabled`; legacy `invalid` mark |
+| `editor` | `<textarea>` | `wording`, `hint`, `label`, `line count`, optional `expecting a <type>`, typed read-only `value`, `valid` (worked out from the current wording), `changed`, `disabled`; legacy `invalid` mark |
 | `toggle` | `<input role="switch">` | `label`, `checked`, `disabled`, `changed` |
 | `checkbox` | `<input type="checkbox">` | `label`, `checked`, `disabled`, `changed` |
 | `slider` | `<input type="range">` | `label`, `level`, `minimum`, `maximum`, `step`, `disabled`, `changed` |
 | `menu` / `option` | `<select>` / `<option>` | `hint`, `disabled` / `wording`, `picked` |
 | `router` | `window.location.hash` | `path` (starts `"/"`), `changed` (momentary) |
 | `keyboard` | window shortcuts | supports single keys and chords (`"Mod+k"`, `"Ctrl+s"`, `"Escape"`) |
+
+### Unnamed elements inside a holder
+
+For one-off content, W2 lets an `Inside` block say what to make without giving every element a name and a separate holder property:
+
+```text
+There is a navigation called Top Nav.
+Inside Top Nav:
+  A level 2 heading saying "Menu".
+  A link to "/" saying "Home".
+  A divider.
+```
+
+The short declarations compile to ordinary page things and use the surrounding holder. Use `There is ... called ...` when a later rule needs to refer to one element. The supported short forms and picture caption/decorative requirement are listed in [the page library](PAGE.md#things-inside-things).
+
+### Typed fields
+
+Give a named field or editor a domain type with `expecting` to get a typed, read-only `value` and a `valid` check derived from the current text:
+
+```text
+Use the page library.
+A quantity is a whole number between 1 and 99.
+There is a field called Quantity whose label is "Quantity", expecting a quantity.
+There is a button called Submit whose label is "Order".
+Keep Submit disabled when Quantity is not valid.
+
+Whenever Submit becomes pressed:
+  Let amount be Quantity's value or else fail because "Enter a quantity from 1 to 99.".
+  Say "Ordered {amount}."
+```
+
+The same reader and refinement used by the program check the current text. An invalid value is `nothing`, so the handler must handle that case. `expecting` needs a statically named field or editor; it cannot type an anonymous or alias-only `.value` access. Browser input type is a convenience hint, not a boundary check, and this project has no remote form server. Validate again on any server that receives the value. See [domain types in fields](PAGE.md#domain-types-in-fields) for the limits.
 
 ---
 
@@ -102,6 +135,43 @@ A look called Primary Button has:
     Full width.
 ```
 
+### Container queries and reduced motion
+
+`When its box is under N pixels:` makes a look follow the width of its nearest eligible container. The page library marks panels and selected structural containers as inline-size containers. This differs from `On a narrow screen:`, which follows the viewport. A reduced-motion rule lets a look adapt to the reader's system preference:
+
+```text
+Use the page library.
+A look called Adaptive has:
+  Fade in over 1 second.
+  When its box is under 400 pixels:
+    Padding is 8 pixels.
+  When reduced motion is preferred:
+    Scaled to 100%.
+There is a panel called Shell.
+Inside Shell:
+  There is a paragraph called Message whose wording is "Ready", dressed as Adaptive.
+```
+
+This checked example emits `@container (max-width: 400px)` and `@media (prefers-reduced-motion: reduce)` in both static CSS and live page CSS. The current container condition supports only `under N pixels`; it does not offer a general range or height query. Duplicate declarations in one condition and negative widths are rejected. Container styling activates only for the page library's eligible container kinds. `On a narrow screen:` remains a viewport rule (currently 760 pixels).
+
+### Accessibility checks
+
+The page library keeps accessible names separate from hints. Fields, editors and menus can have a `label`. Pictures use a `caption` as alternative text, or can be marked `decorative`.
+
+These declarations check the required properties when the program is compiled:
+
+```text
+Use the page library.
+A palette called Paper has:
+  Surface is "#FFFFFF".
+Use the palette Paper.
+Every look meets WCAG AA contrast.
+Every field has a label.
+Every picture is captioned or decorative.
+```
+
+The label check covers fields, editors and menus. The picture check verifies that a caption or decorative mark is present. The contrast check evaluates resolvable text and background colors for base, hovered, focused and chosen looks in light and dark modes. It uses WCAG AA or AAA contrast thresholds. Dynamic or inherited colors it cannot resolve are skipped. These are focused checks of declared looks and accessible text, not a complete accessibility audit. See [the page library](PAGE.md#accessibility-checks) for `--strict-a11y` and its limits.
+
 Supported rule categories include:
 - **Layout:** `Row`, `Stack`, `Grid of <n> columns`, `Grid of <n> pixels and the rest`, `Columns of ...`, `Auto grid of at least <n> pixels`, `Gap is <n> pixels`, `Spanning <n> columns`, `Spanning all columns`, `Items aligned to the center|start|end|stretched`, `Items spaced apart|centered|at the start|at the end`, `Align self to the ...`, `Wrapped`, `Growing`, `Fixed size`, `Pushed to the left|right`, `Centered block`.
 - **Positioning & Sizing:** `Full width`, `Full height`, `Full screen height`, `Width is <n> pixels | <p>% | at most <n> pixels [, centered] | at least <n> pixels`, `Height is ...`, `Sticky at the top|bottom`, `Sticky <n> pixels from the top`, `Fixed at the top right`, `Layer is <n>`, `Scrollable [up to <n> pixels]`, `Scroll horizontally`, `Clipped`.
@@ -131,9 +201,39 @@ python -m englishscript examples/web_studio.english --build-app dist/app.html --
 python -m http.server -d dist 8000
 ```
 
+## 5. Building a prerendered hybrid site
+
+`--build-hybrid` writes one HTML file per route and a shared `style.css`. When a route needs live interaction, the build also includes a shared `es-runtime.zip`, `es-app.json` and `es-hydrate.js`. The initial page is HTML and appears before Pyodide starts. Static routes do not fetch the runtime or source payload. A live example on a static route loads them when its run button is clicked.
+
+Save this small program as `app.english`:
+
+```text
+Use the page library.
+There is a heading called Title whose wording is "Ready".
+There is a button called Run whose label is "Finish".
+
+Whenever Run becomes pressed:
+  Set Title's wording to "Finished".
+```
+
+Build and serve it:
+
+```bash
+python -m englishscript app.english --build-hybrid dist/ --interactive-routes /
+python -m http.server -d dist 8000
+```
+
+The root route is written to `dist/index.html`. A route such as `/research` is written to `dist/research/index.html`, with its links and stylesheet path adjusted for that folder. `--interactive-routes` takes comma-separated route paths. When supplied, those routes start the live program on arrival. Other routes stay prerendered unless they contain a live example. Without the option, the builder uses visible controls and program features to choose which routes are interactive.
+
+`--pyodide URL_OR_PATH` selects the runtime base used during hydration. A local runtime folder can be selected with `--pyodide ./pyodide/`; serve the output over HTTP so the browser can fetch it.
+
+Use an HTTP server to try the generated site. The runtime and source files are fetched by the browser when hydration begins. An interactive build sends the main source and imported chapter text to the browser. Selecting only some routes does not limit which source files are sent.
+
+`hidden` content remains in prerendered HTML. `omitted` content is left out of that HTML, but an interactive hybrid build also sends the source that created the page. Hybrid builds refuse confidential page text that would reach the client and omitted page text when they package the source. `--build-web` checks confidential and omitted page text before creating its client app. `--build-app` embeds the full source and does not apply the same refusal. The build checks cover page text present at build time. They do not protect arbitrary program values, browser storage or network responses. Keep sensitive information on a server. See [hidden and omitted content](PAGE.md#hidden-and-omitted-content).
+
 ---
 
-## 5. Components, Keyed Lists, and Live Pyodide Async
+## 6. Components, Keyed Lists, and Live Pyodide Async
 
 - **Encapsulated Components (`Inside each <kind>:`):** Define reusable UI components as subkinds of `panel` with private named child controls, local `Keep` bindings, and local `Whenever` handlers. Removing a component automatically cascade-removes its internal parts, keepers, reactions, and in-flight async strands.
 - **Declarative Keyed Lists (`Keep a <widget> for each ... [in [reverse] order of <prop>]:`):** Render live collections, lists, or sets inside any `Inside <holder>:` container. Widgets are keyed by item identity, updated in place to preserve component state, sorted in DOM order, and cleaned up on removal.

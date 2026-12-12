@@ -1,0 +1,530 @@
+Use structured English.
+Chapter Story.
+This chapter shares only animated, animate, guide the introduction, explore, turn the page, confirm the starter, resolve the battle outcome, storybook, Story, whoever guards this square in Viridian Forest, forest guard, meet, take the starter, enter the mart and return.
+
+Use the Foundation chapter.
+From World, use Maps.
+From Battles, use Battle.
+From Inventory, use Pack.
+From Battles, use Party and Commands.
+From Presentation, use Lettering and Sound.
+
+Section Story state.
+
+A storybook has:
+  A next step (continuation, if any).
+  A recovery place (text).
+  Some grass steps (number).
+
+A storybook starts with a recovery place of "Home", a next step of nothing and some grass steps of 0.
+A storybook's grass steps is always between 0 and 7.
+There is a storybook called Story.
+
+The starter pairs give a chosen starter (text) and a chosen rival starter (text) for a selection (number):
+  0 gives "Bulbasaur" and "Charmander".
+  1 gives "Charmander" and "Squirtle".
+  2 gives "Squirtle" and "Bulbasaur".
+
+The parting words give a victory line (text) and a defeat line (text) for a challenger (challenger):
+  wild gives "The wild POKEMON fainted!" and "".
+  rival gives "RIVAL: WHAT? Unbelievable! I picked the wrong POKEMON!" and "RIVAL: Yeah! Am I great or what?".
+  route rival gives "RIVAL: What? I was just careless!" and "RIVAL: You have to work harder than that!".
+  gym trainer gives "GYM TRAINER: Darn! Light years isn't time, it measures distance!" and "".
+  forest one gives "BUG CATCHER: You're a POKEMON trainer too!" and "".
+  forest two gives "BUG CATCHER: I give up! You're good at this!" and "".
+  forest three gives "BUG CATCHER: No! Caterpie can't hack it!" and "".
+
+Section Forest guards.
+
+A map coordinate is a whole number of at least 0.
+A forest guard is a record with:
+  A label (text), an opponent (challenger) and a challenge (text).
+  A row (map coordinate) and some columns (closed range of map coordinates).
+
+The forest guards are a list of forest guards indexed by label.
+Each entry reads "{label} as {opponent} watches row {row}, columns {columns}, and says {challenge}":
+  "Bug Catcher 1" as forest one watches row 33, columns 26 through 29,
+    and says "BUG CATCHER: Hey! You have POKEMON! Come on! Let's battle 'em!".
+  "Bug Catcher 2" as forest two watches row 19, columns 26 through 29,
+    and says "BUG CATCHER: Yo! You can't jam out if you're a POKEMON trainer!".
+  "Bug Catcher 3" as forest three watches row 18, columns 1 through 1,
+    and says "BUG CATCHER: Hey, wait up! What's the hurry?".
+
+For every pair called first guard and second guard in the forest guards:
+  If the first guard's row is the second guard's row:
+    Expect the first guard's columns not to overlap the second guard's columns.
+
+A forest guard is undefeated when Journey is not victorious against its opponent.
+A forest guard is watching at a column (number) by a target row (number) when
+  its row is the target row and the column is in its columns.
+
+Who guards this square in Viridian Forest?
+  Answer with a forest guard, if any.
+  If Journey's place is not "Viridian Forest", answer nothing.
+  Let the column be Journey's column.
+  Let the row be Journey's row.
+  Let the watchers be the forest guards where it is watching at the column by the row.
+  Let the candidates be the watchers where it is undefeated.
+  The answer is the only one of the candidates, if any.
+
+Example "The last watched square and the first safe square":
+  Return to "Viridian Forest" at 29 by 33.
+  Let the guard be whoever guards this square in Viridian Forest.
+  Expect the guard to exist.
+  Expect the guard's label to be "Bug Catcher 1".
+  Add 1 to Journey's column.
+  Expect whoever guards this square in Viridian Forest to be nothing.
+
+Section Recovery places.
+
+The recovery spots are column and row, in that order:
+  "Home" has 2 and 6.
+  "Viridian Center" has 3 and 6.
+  "Pewter Center" has 3 and 6.
+
+Let the brock prize always be 99 coins * 14.
+Let the opening length always be the opening duration setting.
+Let the naming width always be 6.
+Let the naming cells always be 30.
+Let the letter cells always be 26.
+Let the erase cell always be 28.
+Let the done cell always be 29.
+Let the inscription limit always be 7.
+
+Section Story actions.
+
+To return to a place (text) at a column (number) by a row (number):
+  Set Journey's place to the place.
+  Set Journey's column to the column.
+  Set Journey's row to the row.
+
+To speak a line (text):
+  Set Journey's message to the line.
+  Set Journey's mode to dialogue.
+
+To resume walking:
+  Set Journey's mode to walk.
+  Set Journey's message to "".
+
+To begin the rescue:
+  Speak "OAK: Hey! Wait! Don't go out! It's unsafe! Wild POKEMON live in tall grass!".
+  Pause and save the rest in Story's next step.
+  Speak "OAK: Come with me!".
+  Pause and save the rest in Story's next step.
+  Return to "Oak's Lab" at 5 by 4.
+  Set Journey's facing to "north".
+  Advance Journey to choose starter.
+  Speak "OAK: There are 3 POKEMON here! Choose one!".
+
+To take the starter:
+  Let the pair be the starter pairs for Journey's selection.
+  If the pair is nothing:
+    Resume walking.
+    Stop.
+  Set Journey's starter to the pair's chosen starter.
+  Set Journey's rival starter to the pair's chosen rival starter.
+  Enlist Journey's starter.
+  Advance Journey to rival battle.
+  Speak "OAK: This POKEMON is really energetic! {Journey's trainer} received {Journey's starter}!".
+  Pause and save the rest in Story's next step.
+  Speak "{Journey's rival}: I'll take this one, then! {Journey's rival} received {Journey's rival starter}!".
+
+To hear a greeting (text) from an opponent (challenger):
+  Require the opponent not to be wild.
+  Speak the greeting.
+  Pause and save the rest in Story's next step.
+  Challenge the opponent.
+  Reset Orders.
+  Set Journey's mode to battle.
+
+To collect the parcel:
+  Advance Journey to carry parcel.
+  Sound "item".
+
+To enter the mart:
+  Speak "CLERK: Hey! You came from PALLET TOWN?".
+  Pause and save the rest in Story's next step.
+  Set Journey's column to 2.
+  Set Journey's row to 4.
+  Set Journey's facing to "north".
+  Collect the parcel.
+  Speak "CLERK: You know PROF. OAK, right? His order came in. Will you take it to him? You got OAK's PARCEL!".
+
+To deliver the parcel:
+  Speak "OAK: Ah! This is the custom POKE BALL I ordered! Thank you!".
+  Pause and save the rest in Story's next step.
+  Advance Journey to pokedex.
+  Speak "OAK: This is my invention, POKEDEX! It automatically records data on POKEMON you've seen or caught!".
+
+To award the prize:
+  Require Journey's stage to be pokedex.
+  Let the old balance be Journey's wallet.
+  Let the prize balance be the old balance + the brock prize.
+  Advance Journey to boulder badge.
+  Set Journey's wallet to the prize balance.
+  Expect Journey's badge to be 1.
+  Expect Journey's tm34 to be 0.
+  Expect Journey's wallet to be the old balance + the brock prize.
+  Speak "{Journey's trainer} got {the brock prize} for winning!".
+  Pause and save the rest in Story's next step.
+  Speak "BROCK: I took you for granted. As proof of your victory, here's the BOULDERBADGE!".
+  Pause and save the rest in Story's next step.
+  Sound "badge".
+  Speak "{Journey's trainer} received the BOULDERBADGE!".
+  Pause and save the rest in Story's next step.
+  Speak "That's an official POKEMON LEAGUE BADGE! Its bearer's POKEMON become more powerful! The technique FLASH can now be used any time!".
+  Pause and save the rest in Story's next step.
+  Speak "Wait! Take this with you!".
+  Pause and save the rest in Story's next step.
+  Expect Journey's stage to be boulder badge.
+  Advance Journey to received tm.
+  Expect Journey's tm34 to be 1.
+  Expect Journey's wallet to be the prize balance.
+  Sound "item".
+  Speak "{Journey's trainer} received TM34!".
+  Pause and save the rest in Story's next step.
+  Speak "A TM contains a technique that can be taught to POKEMON! A TM is good only once! TM34 contains BIDE! Your POKEMON will absorb damage in battle then pay it back double!".
+
+To beat a challenger (challenger):
+  Let the match id be Combat's battle id.
+  Let the victory be a victory whose battle id is the match id, whose opponent is the challenger and whose place is Journey's place.
+  Add the victory to Journey's victories.
+  If the challenger is brock:
+    Award the prize.
+    Stop.
+  Let the parting be the parting words for the challenger or else fail because "No victory line for {the challenger}.".
+  Speak the parting's victory line.
+
+To recover:
+  Let the destination be Story's recovery place.
+  Let the spot be the recovery spots for the destination or else fail because "No recovery spot for {the destination}.".
+  Let the old balance be Journey's wallet.
+  Let the remaining coins be (the old balance / 2) rounded down.
+  Revive.
+  Set Journey's wallet to the remaining coins.
+  Return to the destination at the spot's column by the spot's row.
+  Set Journey's facing to "north".
+
+To lose to a challenger (challenger):
+  Let the parting be the parting words for the challenger.
+  Let the taunt be the parting's defeat line or else "".
+  If the challenger is rival:
+    Speak the taunt.
+    Stop.
+  Recover.
+  Let the blackout be "{Journey's trainer} is out of usable POKEMON! {Journey's trainer} blacked out!".
+  If the taunt is "":
+    Speak the blackout.
+  Otherwise:
+    Speak "{the taunt} {the blackout}".
+
+Section Battle outcomes.
+
+To resolve the battle outcome:
+  If Combat is reporting, stop.
+  If Combat's outcome is fainted:
+    Replace.
+  If Combat is reporting or Combat has no outcome, stop.
+  Let the ending be Combat's outcome.
+  Let the opponent be Combat's challenger.
+  Set Combat's outcome to nothing.
+  Depending on the ending, covering every case:
+    For escaped or caught:
+      Set Journey's mode to walk.
+    For win or loss:
+      If the opponent is rival:
+        Advance Journey to collect parcel.
+      If the ending is win:
+        Beat the opponent.
+      Otherwise:
+        Lose to the opponent.
+    For fainted:
+      Fail because "Replacement did not resolve the faint.".
+
+To work out the starter slot (number) of a species (text):
+  Choose the answer by the species:
+    For "Charmander", use 1.
+    For "Squirtle", use 2.
+    Otherwise, use 0.
+
+To greet a visitor (text):
+  Let the guard be the forest guards for the visitor.
+  If the guard is not nothing and the guard is undefeated:
+    Hear the guard's challenge from the guard's opponent.
+    Stop.
+  If the visitor is not "":
+    Speak "Hello! Good luck on your journey!".
+
+To meet a visitor (text):
+  Depending on the visitor:
+    For "Oak", when Journey's stage is choose starter:
+      Speak "OAK: Go on! Choose a POKEMON!".
+    For "Oak", when Journey's parcel is 1:
+      Deliver the parcel.
+    For "Oak", when Journey's dex is 1:
+      Speak "OAK: You can't get detailed data on POKEMON by just seeing them. You must catch them!".
+    For "Oak":
+      Speak "OAK: How is my old POKEMON? Go to VIRIDIAN CITY for me.".
+    For "Bulbasaur", "Charmander" or "Squirtle", when Journey's stage is choose starter:
+      Set Journey's selection to the starter slot of the visitor.
+      Set Journey's mode to starter.
+      Set Journey's message to "Choose {the visitor}? A: yes  B: no".
+    For "Bulbasaur", "Charmander" or "Squirtle":
+      Speak "OAK: Don't be greedy!".
+    For "Route 22 Rival", when Journey's route rival beaten is 0 and Journey's badge is 0:
+      Hear "RIVAL: Hey! You're going to POKEMON LEAGUE? Forget it! You probably don't have any BADGES!" from route rival.
+    For "Route 22 Rival" or "Rival":
+      Speak "RIVAL: Smell ya later!".
+    For "Nurse":
+      Set Story's recovery place to Journey's place.
+      Revive.
+      Sound "heal".
+      Speak "NURSE: We've healed your POKEMON back to perfect health!".
+    For "Daisy", when Journey's town map is 1:
+      Speak "DAISY: Use the TOWN MAP to find out where you are.".
+    For "Daisy", when Journey's dex is 1:
+      Set Journey's town map to 1.
+      Sound "item".
+      Speak "DAISY: This will help you! {Journey's trainer} got a TOWN MAP!".
+    For "Daisy":
+      Speak "DAISY: My brother is at Grandpa's lab.".
+    For "Mom":
+      Revive.
+      Speak "MOM: Right. All boys leave home someday. It said so on TV. OAK, next door, is looking for you.".
+    For "Clerk", when Journey's stage is collect parcel:
+      Collect the parcel.
+      Speak "CLERK: You came from PALLET TOWN? Please take OAK's PARCEL to him!".
+    For "Clerk", when Journey's dex is 0:
+      Speak "CLERK: Say hi to PROFESSOR OAK for me!".
+    For "Clerk":
+      Set Journey's mode to shop.
+      Set Journey's message to "CLERK: Welcome!".
+    For "Brock", when Journey's badge is 1:
+      Speak "BROCK: There are all kinds of trainers in the world!".
+    For "Brock":
+      Hear "I'm BROCK! I'm PEWTER's GYM LEADER! I believe in rock hard defense and determination! That's why my POKEMON are all the rock-type! Do you still want to challenge me? Fine then! Show me your best!" from brock.
+    For "Gym Trainer", when Journey is victorious against gym trainer or Journey's badge is 1:
+      Speak "GYM TRAINER: Light years measures distance!".
+    For "Gym Trainer":
+      Hear "Stop right there, kid! You're 10,000 light years from facing BROCK!" from gym trainer.
+    Otherwise:
+      Greet the visitor.
+
+Section Journey controls.
+
+To walk toward a direction (text):
+  Let the old place be Journey's place.
+  Let the old column be Journey's column.
+  Let the old row be Journey's row.
+  Travel the direction.
+  If Journey's place is "Pallet Town" and the old place is not "Pallet Town" and Journey's town map is 1 and Journey's blue house entered is 1:
+    Set Journey's daisy walking to 1.
+  If Journey's place is "Blue's House" and the old place is not "Blue's House":
+    Set Journey's blue house entered to 1.
+  If the old place is "Oak's Lab" and Journey's place is "Pallet Town" and Journey's stage is choose starter:
+    Return to the old place at the old column by the old row.
+    Speak "OAK: Hey! Don't go away yet!".
+    Stop.
+  If the old place is "Oak's Lab" and Journey's place is "Pallet Town" and Journey's stage is rival battle:
+    Return to the old place at the old column by the old row.
+    Hear "{Journey's rival}: Wait {Journey's trainer}! Let's check out our POKEMON! Come on, I'll take you on!" from rival.
+    Stop.
+  If the old place is "Viridian City" and Journey's place is "Viridian Mart" and Journey's stage is collect parcel:
+    Enter the mart.
+    Stop.
+  If Journey's place is "Route 1" and Journey's starter is "":
+    Return to the old place at the old column by the old row.
+    Begin the rescue.
+    Stop.
+  If Journey's place is "Route 2" and Journey's dex is 0:
+    Return to the old place at the old column by the old row.
+    Speak "The road is closed. First help PROFESSOR OAK with his parcel.".
+    Stop.
+  If Journey's place is the old place and Journey's column is the old column and Journey's row is the old row:
+    Stop.
+
+  Let the guard be whoever guards this square in Viridian Forest.
+  If the guard is not nothing and (Journey's column is not the old column or Journey's row is not the old row):
+    Hear the guard's challenge from the guard's opponent.
+    Stop.
+
+  If Journey's starter is "", stop.
+  If the terrain at Journey's column by Journey's row is not "grass", stop.
+  Let the step count be Story's grass steps + 1.
+  If the step count is less than 8:
+    Set Story's grass steps to the step count.
+    Stop.
+  Set Story's grass steps to 0.
+  Encounter Journey's place.
+  Reset Orders.
+  Set Journey's mode to battle.
+
+Section Introduction.
+
+To introduce the rival:
+  Set Journey's selection to 0.
+  Set Journey's mode to rival naming.
+  Set Journey's message to "OAK: This is my grandson. What was his name?".
+
+To begin the journey:
+  Set Journey's place to "Bedroom".
+  Set Journey's column to 3.
+  Set Journey's row to 6.
+  Set Journey's facing to "north".
+  Advance Journey to find oak.
+  Resume walking.
+
+To work out the cursor shift (number) for a key (text) with a width (number):
+  Choose the answer by the key:
+    For "left", use -1.
+    For "right", use 1.
+    For "up", use 0 - the width.
+    For "down", use the width.
+    Otherwise, use 0.
+
+To type the nickname with a key (text):
+  Let the shift be the cursor shift for the key with the naming width.
+  Let the next cell be Journey's selection + the shift + the naming cells.
+  Set Journey's selection to the remainder of the next cell divided by the naming cells.
+  Let the inscription be Journey's trainer.
+  If Journey's mode is custom rival naming:
+    Set the inscription to Journey's rival.
+  If the inscription is not "" and (the key is "b" or (the key is "a" and Journey's selection is the erase cell)):
+    Set the inscription to the first (the length of the inscription - 1) letters of the inscription.
+  If the key is "a" and Journey's selection is less than the letter cells and the length of the inscription is less than the inscription limit:
+    Let the letter be letter (Journey's selection + 1) of "ABCDEFGHIJKLMNOPQRSTUVWXYZ" or else "".
+    Set the inscription to "{the inscription}{the letter}".
+  If Journey's mode is custom naming:
+    Set Journey's trainer to the inscription.
+  Otherwise:
+    Set Journey's rival to the inscription.
+  If the inscription is "", stop.
+  If the key is not "start" and (the key is not "a" or Journey's selection is not the done cell):
+    Stop.
+  If Journey's mode is custom naming:
+    Introduce the rival.
+  Otherwise:
+    Begin the journey.
+
+To show the title to an adventure:
+  Change only the adventure's mode and the adventure's animation.
+  Set the adventure's mode to title.
+  Set the adventure's animation to 0.
+
+An adventure is animated when its mode is one of opening or title.
+
+To animate an adventure:
+  Change only the adventure's mode and the adventure's animation.
+  Require the adventure to be animated.
+  Add 1 to the adventure's animation.
+  If the adventure's mode is opening and the adventure's animation is at least the opening length:
+    Show the title to the adventure.
+
+To leave the opening with a key (text):
+  If the key is one of "start" or "a":
+    Show the title to Journey.
+
+To leave the title screen with a key (text):
+  If the key is one of "start" or "a":
+    Set Journey's mode to main menu.
+
+To start the game with a key (text):
+  If the key is one of "start" or "a":
+    Set Journey's mode to intro.
+    Set Journey's selection to 0.
+    Set Journey's message to "OAK: Hello there! Welcome to the world of POKEMON! My name is OAK! People call me the POKEMON PROF!".
+
+To hear the introduction with a key (text):
+  If the key is not one of "a" or "start", stop.
+  Let the intro remainder be the caption remainder for Journey's message.
+  If the intro remainder is not "":
+    Set Journey's message to the intro remainder.
+    Stop.
+  If Journey's selection is 0:
+    Set Journey's selection to 1.
+    Set Journey's message to "OAK: This world is inhabited by creatures called POKEMON! For some people, POKEMON are pets. Others use them for fights.".
+  Otherwise:
+    Set Journey's selection to 0.
+    Set Journey's mode to naming.
+    Set Journey's message to "OAK: First, what is your name? Choose a name.".
+
+To work out the trainer nickname (text) at a choice (number):
+  Choose the answer by the choice:
+    For 2, use "ASH".
+    For 3, use "JACK".
+    Otherwise, use the player argument.
+
+To work out the rival nickname (text) at a choice (number):
+  Choose the answer by the choice:
+    For 2, use "GARY".
+    For 3, use "JOHN".
+    Otherwise, use "BLUE".
+
+To pick the nickname with a key (text):
+  Let the shift be the cursor shift for the key with 1.
+  Let the next choice be Journey's selection + the shift + 4.
+  Set Journey's selection to the remainder of the next choice divided by 4.
+  If the key is not one of "a" or "start", stop.
+  Depending on Journey's mode and Journey's selection:
+    For naming and 0:
+      Set Journey's trainer to "".
+      Set Journey's mode to custom naming.
+    For naming and anything:
+      Set Journey's trainer to the trainer nickname at Journey's selection.
+      Introduce the rival.
+    For rival naming and 0:
+      Set Journey's rival to "".
+      Set Journey's mode to custom rival naming.
+    For rival naming and anything:
+      Set Journey's rival to the rival nickname at Journey's selection.
+      Begin the journey.
+
+To confirm the starter with a key (text):
+  If the key is "a":
+    Take the starter.
+  If the key is "b":
+    Resume walking.
+
+To explore with a key (text):
+  If the key is one of "up", "down", "left" or "right":
+    Walk toward the key.
+    Stop.
+  If the key is not "a", stop.
+  If Journey's place is "Bedroom" and Journey's row is 2 and Journey's column is 3 and Journey's facing is "north" and "PC Potion" is not in Stock's found:
+    Collect "PC Potion" into Stock.
+    Stop.
+  Let the visitor be the person ahead.
+  If the visitor is "":
+    Examine.
+    Stop.
+  Meet the visitor.
+
+To guide the introduction with a key (text):
+  Depending on Journey's mode:
+    For opening:
+      Leave the opening with the key.
+    For title:
+      Leave the title screen with the key.
+    For main menu:
+      Start the game with the key.
+    For intro:
+      Hear the introduction with the key.
+    For naming or rival naming:
+      Pick the nickname with the key.
+    For custom naming or custom rival naming:
+      Type the nickname with the key.
+    Otherwise:
+      Fail because "The opening cannot handle {Journey's mode}.".
+
+To turn the page with a key (text):
+  If the key is not one of "a", "b" or "start", stop.
+  Let the rest be the caption remainder for Journey's message.
+  If the rest is not "":
+    Set Journey's message to the rest.
+    Stop.
+  Let the pending step be Story's next step.
+  Set Story's next step to nothing.
+  If the pending step is nothing:
+    Resume walking.
+  Otherwise:
+    Resume the pending step.

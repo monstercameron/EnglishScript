@@ -1,0 +1,390 @@
+Use structured English.
+Chapter Opening.
+This chapter shares only draw the opening.
+
+Use the page library.
+From Adventure, use Foundation.
+Use Lettering and Portraits.
+
+To draw the wordmark at a left (number) by a top (number) with an ink (number):
+  Let the capital p be the list of numbers at "draw the wordmark / capital p" in opening.
+  Shade Screen at the left by the top with the capital p as the ink.
+  Let the first round letter be the list of numbers at "draw the wordmark / first round letter" in opening.
+  Shade Screen at the left by the top with the first round letter as the ink.
+  Let the leaning k be the list of numbers at "draw the wordmark / leaning k" in opening.
+  Shade Screen at the left by the top with the leaning k as the ink.
+  Let the accented e be the list of numbers at "draw the wordmark / accented e" in opening.
+  Shade Screen at the left by the top with the accented e as the ink.
+  Let the acute accent be the list of numbers at "draw the wordmark / acute accent" in opening.
+  Shade Screen at the left by the top with the acute accent as the ink.
+  Let the wide m be the list of numbers at "draw the wordmark / wide m" in opening.
+  Shade Screen at the left by the top with the wide m as the ink.
+  Let the second round letter be the list of numbers at "draw the wordmark / second round letter" in opening.
+  Shade Screen at the left by the top with the second round letter as the ink.
+  Let the slanting n be the list of numbers at "draw the wordmark / slanting n" in opening.
+  Shade Screen at the left by the top with the slanting n as the ink.
+
+To draw the logo:
+  Draw the wordmark at 10 by 10 with 2.
+  Draw the wordmark at 11 by 8 with 3.
+  Let the bowl outline be the list of numbers at "draw the logo / bowl outline" in opening.
+  Shade Screen at 11 by 8 with the bowl outline as 1.
+  Let the first ring be the list of numbers at "draw the logo / first ring" in opening.
+  Shade Screen at 11 by 8 with the first ring as 1.
+  Let the angular stem be the list of numbers at "draw the logo / angular stem" in opening.
+  Shade Screen at 11 by 8 with the angular stem as 1.
+  Let the accented bowl be the list of numbers at "draw the logo / accented bowl" in opening.
+  Shade Screen at 11 by 8 with the accented bowl as 1.
+  Let the accent be the list of numbers at "draw the logo / accent" in opening.
+  Shade Screen at 11 by 8 with the accent as 1.
+  Let the shoulders be the list of numbers at "draw the logo / shoulders" in opening.
+  Shade Screen at 11 by 8 with the shoulders as 1.
+  Let the second ring be the list of numbers at "draw the logo / second ring" in opening.
+  Shade Screen at 11 by 8 with the second ring as 1.
+  Let the final stroke be the list of numbers at "draw the logo / final stroke" in opening.
+  Shade Screen at 11 by 8 with the final stroke as 1.
+  Let the bowl counter be the list of numbers at "draw the logo / bowl counter" in opening.
+  Shade Screen at 11 by 8 with the bowl counter as 3.
+  Let the first counter be the list of numbers at "draw the logo / first counter" in opening.
+  Shade Screen at 11 by 8 with the first counter as 3.
+  Let the accented counter be the list of numbers at "draw the logo / accented counter" in opening.
+  Shade Screen at 11 by 8 with the accented counter as 3.
+  Let the second counter be the list of numbers at "draw the logo / second counter" in opening.
+  Shade Screen at 11 by 8 with the second counter as 3.
+  Inscribe "Red Version" at 48 by 67.
+
+To stipple at a left (number) by a top (number) for a breadth (number) over a height (number) with a shade (number):
+  Let the scanline be 0.
+  Repeat the height times:
+    Let the fleck be the remainder of the scanline divided by 2.
+    While the fleck is less than the breadth:
+      Paint Screen at (the left + the fleck) by (the top + the scanline) with the shade.
+      Add 2 to the fleck.
+    Add 1 to the scanline.
+
+To draw the gengar at a left (number) by a top (number):
+  Let the spiked outline be the list of numbers at "draw the gengar / spiked outline" in opening.
+  Shade Screen at the left by the top with the spiked outline as 3.
+  Let the backlit ear be the list of numbers at "draw the gengar / backlit ear" in opening.
+  Shade Screen at the left by the top with the backlit ear as 1.
+  Let the ear shadow be the list of numbers at "draw the gengar / ear shadow" in opening.
+  Shade Screen at the left by the top with the ear shadow as 2.
+  Let the hunched back be the list of numbers at "draw the gengar / hunched back" in opening.
+  Shade Screen at the left by the top with the hunched back as 2.
+  Let the shoulder light be the list of numbers at "draw the gengar / shoulder light" in opening.
+  Shade Screen at the left by the top with the shoulder light as 1.
+  Let the near shoulder be the list of numbers at "draw the gengar / near shoulder" in opening.
+  Shade Screen at the left by the top with the near shoulder as 2.
+  Let the rim light be the list of numbers at "draw the gengar / rim light" in opening.
+  Shade Screen at the left by the top with the rim light as 1.
+  Let the near haunch be the list of numbers at "draw the gengar / near haunch" in opening.
+  Shade Screen at the left by the top with the near haunch as 2.
+  Stipple at (the left + 11) by (the top + 7) for 4 over 3 with 2.
+  Stipple at (the left + 22) by (the top + 13) for 7 over 2 with 2.
+  Stipple at (the left + 34) by (the top + 19) for 5 over 5 with 3.
+  Stipple at (the left + 27) by (the top + 29) for 6 over 4 with 3.
+  Stipple at (the left + 16) by (the top + 34) for 10 over 4 with 3.
+  Stipple at (the left + 47) by (the top + 30) for 5 over 4 with 3.
+
+To draw the nidorino at a left (number) by a top (number):
+  Let the hind ear be the list of numbers at "draw the nidorino / hind ear" in opening.
+  Shade Screen at the left by the top with the hind ear as 3.
+  Let the ear light be the list of numbers at "draw the nidorino / ear light" in opening.
+  Shade Screen at the left by the top with the ear light as 0.
+  Let the ear base be the list of numbers at "draw the nidorino / ear base" in opening.
+  Shade Screen at the left by the top with the ear base as 1.
+  Let the body outline be the list of numbers at "draw the nidorino / body outline" in opening.
+  Shade Screen at the left by the top with the body outline as 3.
+  Let the flank be the list of numbers at "draw the nidorino / flank" in opening.
+  Shade Screen at the left by the top with the flank as 1.
+  Let the flank light be the list of numbers at "draw the nidorino / flank light" in opening.
+  Shade Screen at the left by the top with the flank light as 0.
+  Let the face be the list of numbers at "draw the nidorino / face" in opening.
+  Shade Screen at the left by the top with the face as 0.
+  Let the great ear be the list of numbers at "draw the nidorino / great ear" in opening.
+  Shade Screen at the left by the top with the great ear as 3.
+  Let the ear rim be the list of numbers at "draw the nidorino / ear rim" in opening.
+  Shade Screen at the left by the top with the ear rim as 0.
+  Let the ear cup be the list of numbers at "draw the nidorino / ear cup" in opening.
+  Shade Screen at the left by the top with the ear cup as 2.
+  Let the brow be the list of numbers at "draw the nidorino / brow" in opening.
+  Shade Screen at the left by the top with the brow as 3.
+  Let the eye white be the list of numbers at "draw the nidorino / eye white" in opening.
+  Shade Screen at the left by the top with the eye white as 0.
+  Let the snout horn be the list of numbers at "draw the nidorino / snout horn" in opening.
+  Shade Screen at the left by the top with the snout horn as 3.
+  Let the ivory horn be the list of numbers at "draw the nidorino / ivory horn" in opening.
+  Shade Screen at the left by the top with the ivory horn as 0.
+  Let the nostril be the list of numbers at "draw the nidorino / nostril" in opening.
+  Shade Screen at the left by the top with the nostril as 3.
+  Let the jaw be the list of numbers at "draw the nidorino / jaw" in opening.
+  Shade Screen at the left by the top with the jaw as 2.
+  Let the chest be the list of numbers at "draw the nidorino / chest" in opening.
+  Shade Screen at the left by the top with the chest as 0.
+  Let the forefoot be the list of numbers at "draw the nidorino / forefoot" in opening.
+  Shade Screen at the left by the top with the forefoot as 2.
+  Let the claw be the list of numbers at "draw the nidorino / claw" in opening.
+  Shade Screen at the left by the top with the claw as 0.
+  Stipple at (the left + 17) by (the top + 19) for 5 over 3 with 1.
+  Stipple at (the left + 37) by (the top + 30) for 3 over 3 with 1.
+
+To draw the fight:
+  Let the beat be the remainder of Journey's animation divided by 16.
+  Depending on the beat:
+    For less than 8:
+      Draw the gengar at 20 by 69.
+      Draw the nidorino at 91 by 72.
+    For 8 to 11:
+      Draw the gengar at 17 by 66.
+      Draw the nidorino at 84 by 65.
+    Otherwise:
+      Draw the gengar at 22 by 68.
+      Draw the nidorino at 95 by 72.
+  Fill Screen from 0 by 0 with 160 over 32 as 3.
+  Fill Screen from 0 by 112 with 160 over 32 as 3.
+
+To draw the studio credit:
+  Fill Screen from 0 by 0 with 160 over 32 as 3.
+  Fill Screen from 0 by 112 with 160 over 32 as 3.
+  Let the flame be the list of numbers at "draw the studio credit / flame" in opening.
+  Shade Screen at 0 by 0 with the flame as 3.
+  Let the opening be the list of numbers at "draw the studio credit / opening" in opening.
+  Shade Screen at 0 by 0 with the opening as 0.
+  Let the inner flame be the list of numbers at "draw the studio credit / inner flame" in opening.
+  Shade Screen at 0 by 0 with the inner flame as 1.
+  Inscribe "GAME FREAK" at 50 by 82.
+  If Journey's animation is between 13 and 47:
+    Let the flight be Journey's animation - 12.
+    Let the left be 140 - (3 * the flight).
+    Let the top be 7 + (2 * the flight).
+    Let the star be the list of numbers at "draw the studio credit / star" in opening.
+    Shade Screen at the left by the top with the star as 1.
+
+To draw the professor:
+  Let the trousers be the list of numbers at "draw the professor / trousers" in opening.
+  Shade Screen at 48 by 32 with the trousers as 3.
+  Let the left trouser crease be the list of numbers at "draw the professor / left trouser crease" in opening.
+  Shade Screen at 48 by 32 with the left trouser crease as 2.
+  Let the right trouser crease be the list of numbers at "draw the professor / right trouser crease" in opening.
+  Shade Screen at 48 by 32 with the right trouser crease as 2.
+  Let the left shoe be the list of numbers at "draw the professor / left shoe" in opening.
+  Shade Screen at 48 by 32 with the left shoe as 1.
+  Let the right shoe be the list of numbers at "draw the professor / right shoe" in opening.
+  Shade Screen at 48 by 32 with the right shoe as 1.
+  Let the coat silhouette be the list of numbers at "draw the professor / coat silhouette" in opening.
+  Shade Screen at 48 by 32 with the coat silhouette as 3.
+  Let the coat front be the list of numbers at "draw the professor / coat front" in opening.
+  Shade Screen at 48 by 32 with the coat front as 0.
+  Let the right lapel be the list of numbers at "draw the professor / right lapel" in opening.
+  Shade Screen at 48 by 32 with the right lapel as 0.
+  Let the hanging sleeve be the list of numbers at "draw the professor / hanging sleeve" in opening.
+  Shade Screen at 48 by 32 with the hanging sleeve as 0.
+  Let the shirt be the list of numbers at "draw the professor / shirt" in opening.
+  Shade Screen at 48 by 32 with the shirt as 2.
+  Let the collar be the list of numbers at "draw the professor / collar" in opening.
+  Shade Screen at 48 by 32 with the collar as 0.
+  Let the book cover be the list of numbers at "draw the professor / book cover" in opening.
+  Shade Screen at 48 by 32 with the book cover as 3.
+  Let the book cloth be the list of numbers at "draw the professor / book cloth" in opening.
+  Shade Screen at 48 by 32 with the book cloth as 2.
+  Let the bent sleeve be the list of numbers at "draw the professor / bent sleeve" in opening.
+  Shade Screen at 48 by 32 with the bent sleeve as 3.
+  Let the sleeve light be the list of numbers at "draw the professor / sleeve light" in opening.
+  Shade Screen at 48 by 32 with the sleeve light as 0.
+  Let the sleeve cuff be the list of numbers at "draw the professor / sleeve cuff" in opening.
+  Shade Screen at 48 by 32 with the sleeve cuff as 0.
+  Let the folded fingers be the list of numbers at "draw the professor / folded fingers" in opening.
+  Shade Screen at 48 by 32 with the folded fingers as 0.
+  Let the coat pocket be the list of numbers at "draw the professor / coat pocket" in opening.
+  Shade Screen at 48 by 32 with the coat pocket as 2.
+  Let the far pocket be the list of numbers at "draw the professor / far pocket" in opening.
+  Shade Screen at 48 by 32 with the far pocket as 2.
+  Let the head silhouette be the list of numbers at "draw the professor / head silhouette" in opening.
+  Shade Screen at 48 by 32 with the head silhouette as 3.
+  Let the silver hair be the list of numbers at "draw the professor / silver hair" in opening.
+  Shade Screen at 48 by 32 with the silver hair as 0.
+  Let the temple shadow be the list of numbers at "draw the professor / temple shadow" in opening.
+  Shade Screen at 48 by 32 with the temple shadow as 1.
+  Let the face be the list of numbers at "draw the professor / face" in opening.
+  Shade Screen at 48 by 32 with the face as 0.
+  Let the left brow be the list of numbers at "draw the professor / left brow" in opening.
+  Shade Screen at 48 by 32 with the left brow as 3.
+  Let the right brow be the list of numbers at "draw the professor / right brow" in opening.
+  Shade Screen at 48 by 32 with the right brow as 3.
+  Let the left pupil be the list of numbers at "draw the professor / left pupil" in opening.
+  Shade Screen at 48 by 32 with the left pupil as 2.
+  Let the right pupil be the list of numbers at "draw the professor / right pupil" in opening.
+  Shade Screen at 48 by 32 with the right pupil as 2.
+  Let the nose be the list of numbers at "draw the professor / nose" in opening.
+  Shade Screen at 48 by 32 with the nose as 1.
+  Let the smile be the list of numbers at "draw the professor / smile" in opening.
+  Shade Screen at 48 by 32 with the smile as 3.
+
+  Trace Screen from 69 by 42 to 72 at 43 with 3.
+  Paint Screen at 72 by 44 with 3.
+  Trace Screen from 76 by 43 to 79 at 42 with 3.
+  Paint Screen at 77 by 44 with 3.
+  Trace Screen from 73 by 47 to 76 at 47 with 2.
+  Trace Screen from 67 by 61 to 69 at 63 with 2.
+  Trace Screen from 70 by 65 to 76 at 64 with 3.
+  Paint Screen at 68 by 85 with 0.
+
+To draw the trainer:
+  Let the legs be the list of numbers at "draw the trainer / legs" in opening.
+  Shade Screen at 82 by 80 with the legs as 3.
+  Let the left denim be the list of numbers at "draw the trainer / left denim" in opening.
+  Shade Screen at 82 by 80 with the left denim as 2.
+  Let the right denim be the list of numbers at "draw the trainer / right denim" in opening.
+  Shade Screen at 82 by 80 with the right denim as 2.
+  Let the knee glint be the list of numbers at "draw the trainer / knee glint" in opening.
+  Shade Screen at 82 by 80 with the knee glint as 1.
+  Let the shoe cuff be the list of numbers at "draw the trainer / shoe cuff" in opening.
+  Shade Screen at 82 by 80 with the shoe cuff as 0.
+  Let the other cuff be the list of numbers at "draw the trainer / other cuff" in opening.
+  Shade Screen at 82 by 80 with the other cuff as 1.
+  Let the sneaker be the list of numbers at "draw the trainer / sneaker" in opening.
+  Shade Screen at 82 by 80 with the sneaker as 1.
+  Let the other sneaker be the list of numbers at "draw the trainer / other sneaker" in opening.
+  Shade Screen at 82 by 80 with the other sneaker as 1.
+  Let the upper silhouette be the list of numbers at "draw the trainer / upper silhouette" in opening.
+  Shade Screen at 82 by 80 with the upper silhouette as 3.
+  Let the undershirt be the list of numbers at "draw the trainer / undershirt" in opening.
+  Shade Screen at 82 by 80 with the undershirt as 2.
+  Let the open vest be the list of numbers at "draw the trainer / open vest" in opening.
+  Shade Screen at 82 by 80 with the open vest as 2.
+  Let the near collar be the list of numbers at "draw the trainer / near collar" in opening.
+  Shade Screen at 82 by 80 with the near collar as 0.
+  Let the far vest be the list of numbers at "draw the trainer / far vest" in opening.
+  Shade Screen at 82 by 80 with the far vest as 2.
+  Let the sleeve be the list of numbers at "draw the trainer / sleeve" in opening.
+  Shade Screen at 82 by 80 with the sleeve as 0.
+  Let the ball hand be the list of numbers at "draw the trainer / ball hand" in opening.
+  Shade Screen at 82 by 80 with the ball hand as 1.
+  Let the raised wrist be the list of numbers at "draw the trainer / raised wrist" in opening.
+  Shade Screen at 82 by 80 with the raised wrist as 1.
+  Let the far sleeve be the list of numbers at "draw the trainer / far sleeve" in opening.
+  Shade Screen at 82 by 80 with the far sleeve as 1.
+  Let the wrist be the list of numbers at "draw the trainer / wrist" in opening.
+  Shade Screen at 82 by 80 with the wrist as 0.
+  Let the hand be the list of numbers at "draw the trainer / hand" in opening.
+  Shade Screen at 82 by 80 with the hand as 2.
+  Let the head be the list of numbers at "draw the trainer / head" in opening.
+  Shade Screen at 82 by 80 with the head as 3.
+  Let the face shadow be the list of numbers at "draw the trainer / face shadow" in opening.
+  Shade Screen at 82 by 80 with the face shadow as 1.
+  Let the face light be the list of numbers at "draw the trainer / face light" in opening.
+  Shade Screen at 82 by 80 with the face light as 0.
+  Let the eye be the list of numbers at "draw the trainer / eye" in opening.
+  Shade Screen at 82 by 80 with the eye as 3.
+  Let the cap outline be the list of numbers at "draw the trainer / cap outline" in opening.
+  Shade Screen at 82 by 80 with the cap outline as 3.
+  Let the cap panel be the list of numbers at "draw the trainer / cap panel" in opening.
+  Shade Screen at 82 by 80 with the cap panel as 2.
+  Let the white crown be the list of numbers at "draw the trainer / white crown" in opening.
+  Shade Screen at 82 by 80 with the white crown as 0.
+  Let the cap piping be the list of numbers at "draw the trainer / cap piping" in opening.
+  Shade Screen at 82 by 80 with the cap piping as 1.
+  Let the brim glint be the list of numbers at "draw the trainer / brim glint" in opening.
+  Shade Screen at 82 by 80 with the brim glint as 1.
+  Let the ball outline be the list of numbers at "draw the trainer / ball outline" in opening.
+  Shade Screen at 82 by 80 with the ball outline as 3.
+  Let the ball top be the list of numbers at "draw the trainer / ball top" in opening.
+  Shade Screen at 82 by 80 with the ball top as 1.
+  Let the ball base be the list of numbers at "draw the trainer / ball base" in opening.
+  Shade Screen at 82 by 80 with the ball base as 0.
+
+  Trace Screen from 101 by 93 to 105 at 92 with 3.
+  Paint Screen at 104 by 94 with 3.
+  Paint Screen at 109 by 94 with 3.
+  Trace Screen from 103 by 98 to 105 at 99 with 2.
+  Trace Screen from 104 by 104 to 105 at 109 with 1.
+  Trace Screen from 100 by 113 to 103 at 113 with 0.
+  Trace Screen from 115 by 112 to 116 at 111 with 0.
+  Paint Screen at 86 by 97 with 0.
+
+To draw the keyboard:
+  Inscribe "A  B  C  D  E  F" at 16 by 43.
+  Inscribe "G  H  I  J  K  L" at 16 by 59.
+  Inscribe "M  N  O  P  Q  R" at 16 by 75.
+  Inscribe "S  T  U  V  W  X" at 16 by 91.
+  Inscribe "Y  Z" at 16 by 107.
+  Inscribe "DEL" at 88 by 107.
+  Inscribe "END" at 106 by 107.
+  Let the keys per line be 6.
+  Let the key width be 18.
+  Let the line height be 16.
+  Let the place be the remainder of Journey's selection divided by the keys per line.
+  Let the left be 9 + (the key width * the place).
+  Let the line be (Journey's selection / the keys per line) rounded down.
+  Let the top be 43 + (the line height * the line).
+  Fill Screen from the left by the top with 2 over 7 as 3.
+  Fill Screen from (the left + 2) by (the top + 2) with 3 over 3 as 3.
+  Inscribe "A: SELECT  B: DELETE" at 8 by 130.
+
+To work out the title starter (text) at a moment (number):
+  Choose the answer by the remainder of the moment divided by 96:
+    For less than 32, use "Charmander".
+    For 32 to 63, use "Bulbasaur".
+    Otherwise, use "Squirtle".
+
+To draw the opening:
+  Depending on Journey's mode:
+    For opening, when Journey's animation is less than 64:
+      Draw the studio credit.
+    For opening:
+      Draw the fight.
+    For title:
+      Draw the logo.
+      Draw the trainer.
+      Let the starter be the title starter at Journey's animation.
+      Draw the front view for the starter at 44 by 93.
+      Inscribe "95 96 98 GAME FREAK" at 20 by 136.
+    For main menu:
+      Fill Screen from 12 by 16 with 136 over 64 as 3.
+      Fill Screen from 15 by 19 with 130 over 58 as 0.
+      Fill Screen from 30 by 32 with 3 over 7 as 3.
+      Fill Screen from 33 by 34 with 3 over 3 as 3.
+      Inscribe "NEW GAME" at 42 by 31.
+    For intro:
+      Draw the professor.
+      Caption Journey's message.
+    For naming:
+      Inscribe "YOUR NAME?" at 8 by 8.
+      Inscribe "NEW NAME" at 57 by 23.
+      Inscribe "RED" at 57 by 40.
+      Inscribe "ASH" at 57 by 57.
+      Inscribe "JACK" at 57 by 74.
+    For rival naming:
+      Inscribe "RIVAL NAME?" at 8 by 8.
+      Inscribe "NEW NAME" at 57 by 23.
+      Inscribe "BLUE" at 57 by 40.
+      Inscribe "GARY" at 57 by 57.
+      Inscribe "JOHN" at 57 by 74.
+    For custom naming:
+      Inscribe "YOUR NAME?" at 8 by 8.
+      Inscribe Journey's trainer at 16 by 25.
+      Draw the keyboard.
+    For custom rival naming:
+      Inscribe "RIVAL NAME?" at 8 by 8.
+      Inscribe Journey's rival at 16 by 25.
+      Draw the keyboard.
+    For starter:
+      Inscribe "CHOOSE A POKEMON" at 32 by 6.
+      Depending on Journey's selection:
+        For 0:
+          Draw the front view for "Bulbasaur" at 56 by 26.
+          Inscribe "BULBASAUR" at 53 by 79.
+        For 1:
+          Draw the front view for "Charmander" at 56 by 26.
+          Inscribe "CHARMANDER" at 50 by 79.
+        For 2:
+          Draw the front view for "Squirtle" at 56 by 26.
+          Inscribe "SQUIRTLE" at 56 by 79.
+      Caption Journey's message.
+
+  If Journey's mode is one of naming or rival naming:
+    If Journey's selection is at most 3:
+      Let the top be 23 + (17 * Journey's selection).
+      Fill Screen from 42 by the top with 3 over 7 as 3.
+      Fill Screen from 45 by (the top + 2) with 3 over 3 as 3.
+    Caption Journey's message.

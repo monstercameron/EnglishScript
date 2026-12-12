@@ -1,6 +1,11 @@
+Use structured English.
+
 EnglishScript 0.1.
 
-A milestone is a record with a label (text), a due (date), and a score (number).
+A milestone is a record with:
+  A label (text).
+  A due (date).
+  A score (number).
 
 Let kickoff be the date "2026-03-01".
 Let beta be 14 days after kickoff.
@@ -14,18 +19,25 @@ Let private beta be a milestone whose label is "Private Beta" and whose due is b
 Let schedule be a list of public launch, code freeze, and private beta.
 Let ordered be schedule in order of due.
 
+To decide the span from a start date (date) to a milestone (milestone), giving (number):
+  This verb changes nothing.
+  The answer is the days from the start date to the milestone's due.
+
 Say "Kickoff: {kickoff} ({the weekday of kickoff})."
 Let labels be the label of each milestone in ordered.
 Let timeline be labels joined with " -> ".
 Say "Timeline: {timeline}."
-Say "Span: {the days from kickoff to launch} days."
+Decide the span from kickoff to public launch and let launch span be the result.
+Say "Span: {launch span} days."
 
 If freeze comes before launch:
-    Say "Freeze arrives {the days from freeze to launch} days before launch."
+  Say "Freeze arrives {the days from freeze to launch} days before launch."
 
 Let scores be the score of each milestone in ordered.
-Say "Readiness: lowest {the smallest of scores or else 0}, highest {the largest of scores or else 0}, average {the average of scores or else 0}."
-
+Let lowest score be the smallest of scores or else 0.
+Let highest score be the largest of scores or else 0.
+Let average score be the average of scores or else 0.
+Say "Readiness: lowest {lowest score}, highest {highest score}, average {average score}."
 For example, the days from kickoff to beta is 14.
-For example, (the smallest of scores or else 0) is 70.
-For example, (the largest of scores or else 0) is 95.
+For example, lowest score is 70.
+For example, highest score is 95.

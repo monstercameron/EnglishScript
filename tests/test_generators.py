@@ -1,0 +1,327 @@
+import asyncio
+import unittest
+from unittest.mock import patch
+
+from englishscript import EnglishError, compile_source, prove_source
+from englishscript import _generators
+from englishscript._generators import PullStream
+
+
+class GeneratorTests(unittest.IsolatedAsyncioTestCase):
+    def run_source(self, source):
+        output = []
+        compile_source(source).run(out=output.append)
+        return output
+
+    def test_explicit_values_are_pulled_in_order(self):
+        source = '''To produce letters, giving each (text):
+  Give the next value "A".
+  Give the next value "B".
+  Give the next value "C".
+For each letter in produce letters:
+  Say the letter.
+'''
+        self.assertEqual(self.run_source(source), ["A", "B", "C"])
+
+    def test_generator_can_lazily_walk_an_existing_list(self):
+        source = '''Let letters be a list of "A", "B", and "C".
+To produce letters, giving each (text):
+  For each letter in letters:
+    Give the next value the letter.
+For each letter in produce letters:
+  Say the letter.
+'''
+        self.assertEqual(self.run_source(source), ["A", "B", "C"])
+
+    def test_generator_loop_preserves_position_binding(self):
+        source = '''Let letters be a list of "A", "B", and "C".
+To produce positions, giving each (number):
+  For each letter at place in letters:
+    Give the next value place.
+For each position in produce positions:
+  Say the position.
+'''
+        self.assertEqual(self.run_source(source), ["1", "2", "3"])
+
+    def test_generator_has_a_deterministic_step_budget(self):
+        source = '''Let letters be a list of "A" and "B".
+To produce letters, giving each (text):
+  For each letter in letters:
+    Give the next value the letter.
+For each letter in produce letters:
+  Say the letter.
+'''
+        output = []
+        with patch.object(_generators, "MAX_GENERATOR_STEPS", 1):
+            with self.assertRaises(EnglishError) as caught:
+                compile_source(source).run(out=output.append)
+        self.assertEqual(output, ["A"])
+        self.assertEqual(caught.exception.key, "loop_form")
+
+    def test_stop_does_not_fetch_the_next_value(self):
+        source = '''To produce numbers, giving each (number):
+  Give the next value 1.
+  Give the next value 1 / 0.
+For each item in produce numbers:
+  Say the item.
+  Stop repeating.
+'''
+        self.assertEqual(self.run_source(source), ["1"])
+
+    def test_generator_may_read_an_external_file_lazily(self):
+        source = '''To read lines, giving each (text):
+  For each line in the lines of the file "notes.txt":
+    Give the next value the line.
+For each line in read lines:
+  Say the line.
+'''
+        compile_source(source)
+
+    def test_generator_may_keep_local_state(self):
+        source = '''To produce values, giving each (number):
+  Let count be 0.
+  Set count to the count + 1.
+  Give the next value the count.
+For each item in produce values:
+  Say the item.
+'''
+        compile_source(source)
+
+    def test_generator_cannot_mutate_global_state(self):
+        source = '''Let the total be 0.
+To produce numbers, giving each (number):
+  Set the total to the total + 1.
+  Give the next value the total.
+For each item in produce numbers:
+  Say the item.
+'''
+        with self.assertRaises(EnglishError) as caught:
+            compile_source(source)
+        self.assertEqual(caught.exception.key, "loop_form")
+        self.assertIn("cannot change world state", caught.exception.message)
+
+    def test_generator_cannot_hide_transitive_global_writes(self):
+        source = '''Let the total be 0.
+To change total:
+  Set the total to the total + 1.
+To produce numbers, giving each (number):
+  Change total.
+  Give the next value the total.
+For each item in produce numbers:
+  Say the item.
+'''
+        with self.assertRaises(EnglishError) as caught:
+            compile_source(source)
+        self.assertEqual(caught.exception.key, "loop_form")
+        self.assertIn("cannot change world state", caught.exception.message)
+
+    def test_generator_cannot_record_an_attributed_claim(self):
+        source = '''A package can be delivered.
+A package has a delivery status (text).
+A participant has a private secret (text).
+Let the parcel be a new package whose delivery status is "pending".
+Let the customer be a new participant whose secret is "classified".
+To produce labels, giving each (text):
+  According to the customer, the parcel is delivered.
+  Give the next value "label".
+For each label in produce labels:
+  Say the label.
+'''
+        with self.assertRaises(EnglishError) as caught:
+            compile_source(source)
+        self.assertEqual(caught.exception.key, "loop_form")
+        self.assertIn("cannot change world state", caught.exception.message)
+
+    def test_generator_cannot_hide_an_attributed_claim_in_a_helper(self):
+        source = '''A package can be delivered.
+A package has a delivery status (text).
+A participant has a private secret (text).
+Let the parcel be a new package whose delivery status is "pending".
+Let the customer be a new participant whose secret is "classified".
+To claim delivery:
+  According to the customer, the parcel is delivered.
+To produce labels, giving each (text):
+  Claim delivery.
+  Give the next value "label".
+For each label in produce labels:
+  Say the label.
+'''
+        with self.assertRaises(EnglishError) as caught:
+            compile_source(source)
+        self.assertEqual(caught.exception.key, "loop_form")
+        self.assertIn("cannot change world state", caught.exception.message)
+
+    def test_generator_cannot_hide_transitive_external_writes(self):
+        source = '''To save labels:
+  Write "hidden" to the file "labels.txt".
+To produce labels, giving each (text):
+  Save labels.
+  Give the next value "label".
+For each label in produce labels:
+  Say the label.
+'''
+        with self.assertRaises(EnglishError) as caught:
+            compile_source(source)
+        self.assertEqual(caught.exception.key, "loop_form")
+        self.assertIn("external effect", caught.exception.message)
+
+    def test_generator_cannot_wait_for_listener_answers(self):
+        source = '''To produce answers, giving each (text):
+  Ask the model "Question?" and let result (text) be the reply.
+  Give the next value the result.
+For each item in produce answers:
+  Say the item.
+'''
+        with self.assertRaises(EnglishError) as caught:
+            compile_source(source)
+        self.assertEqual(caught.exception.key, "loop_form")
+        self.assertIn("cannot wait for an answer", caught.exception.message)
+
+    def test_stream_closes_on_exhaustion(self):
+        source = '''To produce letters, giving each (text):
+  Give the next value "A".
+For each letter in produce letters:
+  Say the letter.
+'''
+        closed = []
+        original = PullStream.close
+
+        def close(stream):
+            closed.append(stream)
+            original(stream)
+
+        with patch.object(PullStream, "close", close):
+            self.assertEqual(self.run_source(source), ["A"])
+        self.assertTrue(closed)
+        self.assertTrue(all(stream.closed and stream.frame is None for stream in closed))
+
+    def test_stream_closes_on_producer_error(self):
+        source = '''To produce numbers, giving each (number):
+  Give the next value 1.
+  Give the next value 1 / 0.
+For each item in produce numbers:
+  Say the item.
+'''
+        closed = []
+        original = PullStream.close
+
+        def close(stream):
+            closed.append(stream)
+            original(stream)
+
+        with patch.object(PullStream, "close", close):
+            with self.assertRaises(EnglishError):
+                self.run_source(source)
+        self.assertTrue(closed)
+        self.assertTrue(all(stream.closed and stream.frame is None for stream in closed))
+
+    def test_stream_closes_when_consumer_stops(self):
+        source = '''To produce letters, giving each (text):
+  Give the next value "A".
+  Give the next value "B".
+For each letter in produce letters:
+  Say the letter.
+  Stop repeating.
+'''
+        closed = []
+        original = PullStream.close
+
+        def close(stream):
+            closed.append(stream)
+            original(stream)
+
+        with patch.object(PullStream, "close", close):
+            self.assertEqual(self.run_source(source), ["A"])
+        self.assertTrue(closed)
+        self.assertTrue(all(stream.closed and stream.frame is None for stream in closed))
+
+    async def test_stream_closes_when_async_consumer_is_cancelled(self):
+        source = '''Let letters be a list of "A", "B", and "C".
+To produce letters, giving each (text):
+  For each letter in letters:
+    Give the next value the letter.
+For each letter in produce letters:
+  Ask the model "Describe this letter." about the letter and let description (text) be the reply.
+'''
+        entered = asyncio.Event()
+        async def model(*args):
+            entered.set()
+            await asyncio.Future()
+        closed = []
+        original = PullStream.close
+        def close(stream):
+            closed.append(stream)
+            original(stream)
+        with patch.object(PullStream, "close", close):
+            task = asyncio.create_task(compile_source(source).run_async(model=model))
+            await entered.wait()
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+        self.assertTrue(closed)
+        self.assertTrue(all(stream.closed and stream.frame is None for stream in closed))
+
+    def test_generator_yielding_private_data_cannot_be_said(self):
+        source = '''A note has a private body (text).
+There is a note called Secret whose body is "hidden".
+To expose notes, giving each (text):
+  For each note:
+    Give the next value the note's body.
+For each line in expose notes:
+  Ask the model "Summarize this note." about the line and let summary (text) be the reply.
+'''
+        with self.assertRaises(EnglishError) as caught:
+            compile_source(source)
+        self.assertEqual(caught.exception.key, "privacy")
+
+    def test_hidden_generator_effects_break_no_effect_promises(self):
+        source = '''To produce labels, giving each (text):
+  Write "hidden" to the file "labels.txt".
+  Give the next value "label".
+To consume:
+  This verb produces no external effects.
+  For each label in produce labels:
+    Say the label.
+'''
+        with self.assertRaises(EnglishError) as caught:
+            compile_source(source)
+        self.assertIn("files", caught.exception.message.lower())
+
+    def test_system_three_does_not_assume_a_generator_yield(self):
+        source = '''To produce numbers, giving each (number):
+  Give the next value 0.
+For each item in produce numbers:
+  In every case, item is 0.
+'''
+        results, _, _ = prove_source(source)
+        self.assertNotEqual([result.status for result in results], ["holds"])
+
+    def test_stream_source_cannot_be_consumed_at_the_same_time(self):
+        source = '''To produce numbers, giving each (number):
+  Give the next value 1.
+For each item in produce numbers at the same time:
+  Say the item.
+'''
+        with self.assertRaises(EnglishError) as caught:
+            compile_source(source)
+        self.assertEqual(caught.exception.key, "loop_form")
+
+    def test_nested_give_is_refused(self):
+        source = '''To produce numbers, giving each (number):
+  If 1 is 1:
+    Give the next value 1.
+'''
+        with self.assertRaises(EnglishError) as caught:
+            compile_source(source)
+        self.assertEqual(caught.exception.key, "loop_form")
+
+    def test_existing_list_iteration_is_unchanged(self):
+        source = '''Let letters be a list of "A", "B", and "C".
+For each letter in letters:
+  Say the letter.
+'''
+        self.assertEqual(self.run_source(source), ["A", "B", "C"])
+
+
+if __name__ == "__main__":
+    unittest.main()

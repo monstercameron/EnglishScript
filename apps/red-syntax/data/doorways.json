@@ -1,0 +1,458 @@
+[
+  {
+    "place": "Pallet Town",
+    "column": 5,
+    "row": 5,
+    "arrival place": "Home",
+    "arrival column": 2,
+    "arrival row": 6
+  },
+  {
+    "place": "Home",
+    "column": 2,
+    "row": 7,
+    "arrival place": "Pallet Town",
+    "arrival column": 5,
+    "arrival row": 6
+  },
+  {
+    "place": "Home",
+    "column": 3,
+    "row": 7,
+    "arrival place": "Pallet Town",
+    "arrival column": 5,
+    "arrival row": 6
+  },
+  {
+    "place": "Home",
+    "column": 7,
+    "row": 1,
+    "arrival place": "Bedroom",
+    "arrival column": 7,
+    "arrival row": 2
+  },
+  {
+    "place": "Bedroom",
+    "column": 7,
+    "row": 1,
+    "arrival place": "Home",
+    "arrival column": 7,
+    "arrival row": 2
+  },
+  {
+    "place": "Pallet Town",
+    "column": 12,
+    "row": 11,
+    "arrival place": "Oak's Lab",
+    "arrival column": 4,
+    "arrival row": 10
+  },
+  {
+    "place": "Oak's Lab",
+    "column": 4,
+    "row": 11,
+    "arrival place": "Pallet Town",
+    "arrival column": 12,
+    "arrival row": 12
+  },
+  {
+    "place": "Oak's Lab",
+    "column": 5,
+    "row": 11,
+    "arrival place": "Pallet Town",
+    "arrival column": 12,
+    "arrival row": 12
+  },
+  {
+    "place": "Viridian City",
+    "column": 29,
+    "row": 19,
+    "arrival place": "Viridian Mart",
+    "arrival column": 3,
+    "arrival row": 6
+  },
+  {
+    "place": "Viridian Mart",
+    "column": 3,
+    "row": 7,
+    "arrival place": "Viridian City",
+    "arrival column": 29,
+    "arrival row": 20
+  },
+  {
+    "place": "Viridian Mart",
+    "column": 4,
+    "row": 7,
+    "arrival place": "Viridian City",
+    "arrival column": 29,
+    "arrival row": 20
+  },
+  {
+    "place": "Route 2",
+    "column": 3,
+    "row": 43,
+    "arrival place": "Forest South Gate",
+    "arrival column": 4,
+    "arrival row": 6
+  },
+  {
+    "place": "Forest South Gate",
+    "column": 4,
+    "row": 7,
+    "arrival place": "Route 2",
+    "arrival column": 3,
+    "arrival row": 44
+  },
+  {
+    "place": "Forest South Gate",
+    "column": 5,
+    "row": 7,
+    "arrival place": "Route 2",
+    "arrival column": 3,
+    "arrival row": 44
+  },
+  {
+    "place": "Forest South Gate",
+    "column": 4,
+    "row": 0,
+    "arrival place": "Viridian Forest",
+    "arrival column": 16,
+    "arrival row": 46
+  },
+  {
+    "place": "Forest South Gate",
+    "column": 5,
+    "row": 0,
+    "arrival place": "Viridian Forest",
+    "arrival column": 17,
+    "arrival row": 46
+  },
+  {
+    "place": "Viridian Forest",
+    "column": 15,
+    "row": 47,
+    "arrival place": "Forest South Gate",
+    "arrival column": 4,
+    "arrival row": 1
+  },
+  {
+    "place": "Viridian Forest",
+    "column": 16,
+    "row": 47,
+    "arrival place": "Forest South Gate",
+    "arrival column": 4,
+    "arrival row": 1
+  },
+  {
+    "place": "Viridian Forest",
+    "column": 17,
+    "row": 47,
+    "arrival place": "Forest South Gate",
+    "arrival column": 5,
+    "arrival row": 1
+  },
+  {
+    "place": "Viridian Forest",
+    "column": 18,
+    "row": 47,
+    "arrival place": "Forest South Gate",
+    "arrival column": 5,
+    "arrival row": 1
+  },
+  {
+    "place": "Viridian Forest",
+    "column": 1,
+    "row": 0,
+    "arrival place": "Forest North Gate",
+    "arrival column": 4,
+    "arrival row": 6
+  },
+  {
+    "place": "Viridian Forest",
+    "column": 2,
+    "row": 0,
+    "arrival place": "Forest North Gate",
+    "arrival column": 5,
+    "arrival row": 6
+  },
+  {
+    "place": "Forest North Gate",
+    "column": 4,
+    "row": 7,
+    "arrival place": "Viridian Forest",
+    "arrival column": 1,
+    "arrival row": 1
+  },
+  {
+    "place": "Forest North Gate",
+    "column": 5,
+    "row": 7,
+    "arrival place": "Viridian Forest",
+    "arrival column": 1,
+    "arrival row": 1
+  },
+  {
+    "place": "Forest North Gate",
+    "column": 4,
+    "row": 0,
+    "arrival place": "Route 2",
+    "arrival column": 3,
+    "arrival row": 10
+  },
+  {
+    "place": "Forest North Gate",
+    "column": 5,
+    "row": 0,
+    "arrival place": "Route 2",
+    "arrival column": 3,
+    "arrival row": 10
+  },
+  {
+    "place": "Route 2",
+    "column": 3,
+    "row": 11,
+    "arrival place": "Forest North Gate",
+    "arrival column": 4,
+    "arrival row": 1
+  },
+  {
+    "place": "Pewter City",
+    "column": 16,
+    "row": 17,
+    "arrival place": "Pewter Gym",
+    "arrival column": 4,
+    "arrival row": 12
+  },
+  {
+    "place": "Pewter Gym",
+    "column": 4,
+    "row": 13,
+    "arrival place": "Pewter City",
+    "arrival column": 16,
+    "arrival row": 18
+  },
+  {
+    "place": "Pewter Gym",
+    "column": 5,
+    "row": 13,
+    "arrival place": "Pewter City",
+    "arrival column": 16,
+    "arrival row": 18
+  },
+  {
+    "place": "Viridian City",
+    "column": 23,
+    "row": 25,
+    "arrival place": "Viridian Center",
+    "arrival column": 3,
+    "arrival row": 6
+  },
+  {
+    "place": "Viridian Center",
+    "column": 3,
+    "row": 7,
+    "arrival place": "Viridian City",
+    "arrival column": 23,
+    "arrival row": 26
+  },
+  {
+    "place": "Viridian Center",
+    "column": 4,
+    "row": 7,
+    "arrival place": "Viridian City",
+    "arrival column": 23,
+    "arrival row": 26
+  },
+  {
+    "place": "Pallet Town",
+    "column": 13,
+    "row": 5,
+    "arrival place": "Blue's House",
+    "arrival column": 2,
+    "arrival row": 6
+  },
+  {
+    "place": "Blue's House",
+    "column": 2,
+    "row": 7,
+    "arrival place": "Pallet Town",
+    "arrival column": 13,
+    "arrival row": 6
+  },
+  {
+    "place": "Blue's House",
+    "column": 3,
+    "row": 7,
+    "arrival place": "Pallet Town",
+    "arrival column": 13,
+    "arrival row": 6
+  },
+  {
+    "place": "Viridian City",
+    "column": 21,
+    "row": 15,
+    "arrival place": "Viridian School",
+    "arrival column": 2,
+    "arrival row": 6
+  },
+  {
+    "place": "Viridian School",
+    "column": 2,
+    "row": 7,
+    "arrival place": "Viridian City",
+    "arrival column": 21,
+    "arrival row": 16
+  },
+  {
+    "place": "Viridian School",
+    "column": 3,
+    "row": 7,
+    "arrival place": "Viridian City",
+    "arrival column": 21,
+    "arrival row": 16
+  },
+  {
+    "place": "Viridian City",
+    "column": 21,
+    "row": 9,
+    "arrival place": "Viridian House",
+    "arrival column": 2,
+    "arrival row": 6
+  },
+  {
+    "place": "Viridian House",
+    "column": 2,
+    "row": 7,
+    "arrival place": "Viridian City",
+    "arrival column": 21,
+    "arrival row": 10
+  },
+  {
+    "place": "Viridian House",
+    "column": 3,
+    "row": 7,
+    "arrival place": "Viridian City",
+    "arrival column": 21,
+    "arrival row": 10
+  },
+  {
+    "place": "Pewter City",
+    "column": 7,
+    "row": 29,
+    "arrival place": "Pewter House",
+    "arrival column": 2,
+    "arrival row": 6
+  },
+  {
+    "place": "Pewter House",
+    "column": 2,
+    "row": 7,
+    "arrival place": "Pewter City",
+    "arrival column": 7,
+    "arrival row": 30
+  },
+  {
+    "place": "Pewter House",
+    "column": 3,
+    "row": 7,
+    "arrival place": "Pewter City",
+    "arrival column": 7,
+    "arrival row": 30
+  },
+  {
+    "place": "Pewter City",
+    "column": 29,
+    "row": 13,
+    "arrival place": "Nidoran House",
+    "arrival column": 2,
+    "arrival row": 6
+  },
+  {
+    "place": "Nidoran House",
+    "column": 2,
+    "row": 7,
+    "arrival place": "Pewter City",
+    "arrival column": 29,
+    "arrival row": 14
+  },
+  {
+    "place": "Nidoran House",
+    "column": 3,
+    "row": 7,
+    "arrival place": "Pewter City",
+    "arrival column": 29,
+    "arrival row": 14
+  },
+  {
+    "place": "Pewter City",
+    "column": 13,
+    "row": 25,
+    "arrival place": "Pewter Center",
+    "arrival column": 3,
+    "arrival row": 6
+  },
+  {
+    "place": "Pewter Center",
+    "column": 3,
+    "row": 7,
+    "arrival place": "Pewter City",
+    "arrival column": 13,
+    "arrival row": 26
+  },
+  {
+    "place": "Pewter Center",
+    "column": 4,
+    "row": 7,
+    "arrival place": "Pewter City",
+    "arrival column": 13,
+    "arrival row": 26
+  },
+  {
+    "place": "Pewter City",
+    "column": 23,
+    "row": 17,
+    "arrival place": "Pewter Mart",
+    "arrival column": 3,
+    "arrival row": 6
+  },
+  {
+    "place": "Pewter Mart",
+    "column": 3,
+    "row": 7,
+    "arrival place": "Pewter City",
+    "arrival column": 23,
+    "arrival row": 18
+  },
+  {
+    "place": "Pewter Mart",
+    "column": 4,
+    "row": 7,
+    "arrival place": "Pewter City",
+    "arrival column": 23,
+    "arrival row": 18
+  },
+  {
+    "place": "Route 22",
+    "column": 8,
+    "row": 5,
+    "arrival place": "Route 22 Gate",
+    "arrival column": 4,
+    "arrival row": 6
+  },
+  {
+    "place": "Route 22 Gate",
+    "column": 4,
+    "row": 7,
+    "arrival place": "Route 22",
+    "arrival column": 8,
+    "arrival row": 6
+  },
+  {
+    "place": "Route 22 Gate",
+    "column": 5,
+    "row": 7,
+    "arrival place": "Route 22",
+    "arrival column": 8,
+    "arrival row": 6
+  }
+]

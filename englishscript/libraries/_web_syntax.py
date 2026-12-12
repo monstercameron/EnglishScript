@@ -2,8 +2,10 @@ from __future__ import annotations
 
 from fractions import Fraction
 
-from ..lexer import EnglishError
-from ..prover import SConst, SMutate, SNoop
+from ..lexer import EnglishError, Token
+from .. import _accessibility
+from .. import _form_validation
+from ..prover import SConst, SMutate, SNoop, SSeq, SOpaque, SVar
 from . import _web_style as web_style
 from . import page as page_lib
 
@@ -35,10 +37,219 @@ def init_compiler_state(compiler):
     compiler.web_looks = {}
     compiler.web_kind_looks = {}
     compiler.web_active_palette = None
+    compiler.web_a11y_rules = {}
+
+
+def accessibility_declaration_ahead(compiler, s):
+    if not uses_page(compiler):
+        return False
+    return s.at_words("every", "look") or s.at_words("every", "field") or s.at_words("every", "picture")
+
+
+def compile_accessibility_declaration(compiler, s):
+    _need_page(compiler, s)
+    s.expect_word("every", teach="sentence_form")
+    if s.eat_word("look"):
+        s.expect_word("meets", teach="sentence_form")
+        s.expect_word("wcag", teach="sentence_form")
+        level = s.next().low.upper()
+        if level not in {"AA", "AAA"}:
+            s.fail('Use "WCAG AA" or "WCAG AAA".', teach="sentence_form")
+        s.expect_word("contrast", teach="sentence_form")
+        key = "contrast_" + level.lower()
+    elif s.eat_word("field"):
+        s.expect_word("has", teach="sentence_form")
+        s.expect_word("a", teach="sentence_form")
+        s.expect_word("label", teach="sentence_form")
+        key = "field_label"
+    else:
+        s.expect_word("picture", teach="sentence_form")
+        s.expect_word("is", teach="sentence_form")
+        s.expect_word("captioned", teach="sentence_form")
+        s.expect_word("or", teach="sentence_form")
+        s.expect_word("decorative", teach="sentence_form")
+        key = "picture_alt"
+    compiler.end(s)
+    if key in compiler.web_a11y_rules:
+        s.fail("This accessibility requirement is already stated.", teach="taken")
+    compiler.web_a11y_rules[key] = s.line
+    if key.startswith("contrast_"):
+        level = key.removeprefix("contrast_").upper()
+        return lambda env, level=level: page_lib.require_contrast(env.world, level)
+    return lambda env: None
+
+
+def check_accessibility_post(compiler, *, linting=False, steps=()):
+    """Check requirements after page declarations and looks have been read."""
+    if not compiler.web_a11y_rules and (not linting or not uses_page(compiler)):
+        return
+    from ..prover import SConst, SCreate, SSetAdj
+
+    creates = []
+    adj_events = []
+    seen = set()
+
+    def walk(node):
+        if node is None or id(node) in seen:
+            return
+        seen.add(id(node))
+        if isinstance(node, (tuple, list)):
+            for item in node:
+                walk(item)
+            return
+        if callable(node):
+            walk(getattr(node, "sym", None))
+            return
+        if not hasattr(node, "__dataclass_fields__"):
+            return
+        if isinstance(node, SCreate):
+            creates.append(node)
+            return
+        if isinstance(node, SSetAdj):
+            adj_events.append(node)
+            return
+        for name in node.__dataclass_fields__:
+            if name not in {"line", "proc", "workout"}:
+                walk(getattr(node, name, None))
+
+    walk(steps)
+    creates.sort(key=lambda item: getattr(item.line, "number", 0))
+    def static_value(sym):
+        return (True, sym.value) if isinstance(sym, SConst) else (False, None)
+
+    elements = []
+    lines_by_number = {}
+    element_by_key = {}
+    for node in creates:
+        props = {entry[0]: entry[1] for entry in node.fields if len(entry) >= 2}
+        label_known, label = static_value(props.get("label"))
+        caption_known, caption = static_value(props.get("caption"))
+        level_known, level = static_value(props.get("level"))
+        line_number = getattr(node.line, "number", None)
+        if line_number is not None:
+            lines_by_number[line_number] = node.line
+        item = {
+            "kind": node.kind,
+            "name": node.display or node.kind,
+            "label": label if label_known else "",
+            "caption": caption if caption_known else "",
+            "decorative": "decorative" in node.adjs,
+            "level": level if level_known else 1,
+            "line": line_number,
+            "unconditional": getattr(node.line, "indent", 0) == 0,
+        }
+        elements.append(item)
+        element_by_key[node.thing_key] = item
+    for event in sorted(adj_events, key=lambda item: getattr(item.line, "number", 0)):
+        target = event.target.value if isinstance(event.target, SConst) else None
+        item = element_by_key.get(target)
+        if item is not None and event.adj == "decorative" and getattr(event.line, "indent", 0) == 0:
+            item["decorative"] = bool(event.value)
+
+    structural_rules = compiler.web_a11y_rules
+    structural = _accessibility.check_structure(
+        elements,
+        require_labels="field_label" in structural_rules,
+        require_picture_alt="picture_alt" in structural_rules,
+    )
+    def report(message, line):
+        line = line or next(iter(compiler.web_a11y_rules.values()), None)
+        if line is None:
+            return
+        if linting and compiler.lint is not None:
+            compiler.lint.warn(
+                line, 0, max(1, len(line.text.strip())), message,
+                hint="Give every control a label, every non-decorative picture a caption, and keep headings in order.",
+                teach="accessibility",
+            )
+        else:
+            raise EnglishError(
+                message, line, 0, max(1, len(line.text.strip())),
+                hint="Give every control a label, every non-decorative picture a caption, and keep headings in order.",
+                stage="compile", teach="accessibility",
+            )
+
+    for finding in structural:
+        report(finding.message, lines_by_number.get(finding.line))
+    active = compiler.web_active_palette
+    palette = compiler.web_palettes.get(active) if active else None
+    for rule, line in compiler.web_a11y_rules.items():
+        if rule in {"field_label", "picture_alt"} or not rule.startswith("contrast_"):
+            continue
+        if palette is None:
+            message = "WCAG contrast needs an active palette. Use a palette before stating this requirement."
+            failures = [message]
+        else:
+            level = rule.removeprefix("contrast_").upper()
+            findings = _accessibility.check_contrast(compiler.web_looks, palette, level)
+            for finding in findings:
+                if finding.empirical and not linting:
+                    continue
+                report(finding.message, line)
+            continue
+        for message in failures:
+            report(message, line)
 
 
 def uses_page(compiler):
     return "page" in compiler.libraries
+
+
+def unnamed_markup_ahead(compiler, s):
+    if not uses_page(compiler) or not compiler.inside_stack or compiler.comp_stack or not s.at_word("a", "an"):
+        return False
+    match = compiler.match_noun(s, offset=1, singular_only=True)
+    if match is None or not any(compiler.is_subkind(match[2], kind) for kind in (
+        "link", "heading", "paragraph", "note", "prose", "badge", "divider", "picture", "quote", "button",
+    )):
+        return False
+    following = s.peek(1 + match[1])
+    return not following.is_word("has", "is", "can", "also", "starts", "always", "never")
+
+
+def compile_unnamed_markup(compiler, s):
+    from ..compiler import Sentence
+
+    article = s.next()
+    match = compiler.match_noun(s, singular_only=True)
+    kind_name, count, kind_key, _ = match
+    kind_tokens = [s.next() for _ in range(count)]
+    values = []
+
+    def take_text(expected, property_name):
+        marker = s.peek()
+        s.expect_word(expected, teach="sentence_form")
+        value = s.peek()
+        if value.kind != "STRING":
+            s.fail(f'After "{expected}" comes quoted text for the {property_name}.', value,
+                   hint=f'Write {expected} "...".', teach="sentence_form")
+        s.next()
+        values.append((property_name, marker, value))
+
+    if compiler.is_subkind(kind_key, "link"):
+        take_text("to", "target")
+        take_text("saying", "wording")
+    elif compiler.is_subkind(kind_key, "picture"):
+        take_text("from", "source")
+        take_text("captioned", "caption")
+    elif compiler.is_subkind(kind_key, "button"):
+        take_text("labeled", "label")
+    elif not compiler.is_subkind(kind_key, "divider"):
+        take_text("saying", "wording")
+
+    remainder = list(s.toks[s.i:])
+    synthetic = lambda text, col: Token("WORD", text, col)
+    tokens = [synthetic("There", article.col), synthetic("is", article.col),
+              synthetic("a", article.col), synthetic("new", article.col)] + kind_tokens
+    for index, (property_name, marker, value) in enumerate(values):
+        if index:
+            tokens.append(synthetic("and", marker.col))
+        tokens.extend((synthetic("whose", marker.col), synthetic(property_name, marker.col),
+                       synthetic("is", marker.col), value))
+    tokens.extend(remainder)
+    if not remainder:
+        tokens.append(Token("END", "", len(s.line.text)))
+    return compiler.create_new(Sentence(s.line, tokens))
 
 
 def _need_page(compiler, s):
@@ -1058,11 +1269,15 @@ def define_look(compiler, s):
     key = name.lower()
     if key in compiler.web_looks:
         s.fail(f'A look called "{name}" is already defined.', teach="taken")
-    look_def = {"name": name, "base": [], "states": {}, "dark": [], "media": []}
+    look_def = {"name": name, "container_name": web_style.container_name(name),
+                "base": [], "states": {}, "dark": [], "media": [], "containers": []}
     for child in s.line.children:
         cs = _substream(s, child)
         if child.terminator == ":":
-            if cs.eat_word("when"):
+            if cs.at_word("when") and not cs.at_words("when", "its", "box") and not cs.at_words(
+                "when", "reduced", "motion"
+            ):
+                cs.next()
                 st = cs.next().low
                 if st not in STATE_WORDS:
                     cs.fail(
@@ -1085,6 +1300,33 @@ def define_look(compiler, s):
                     if sub.terminator != ".":
                         raise EnglishError("Style rules inside In dark mode end with a period.", sub, 0, len(sub.text.strip()), teach="period")
                     _merge_unique_props(look_def["dark"], _parse_static_style_rule(compiler, _substream(s, sub)), sub)
+            elif cs.at_words("when", "its", "box"):
+                cs.next()
+                cs.next()
+                cs.next()
+                cs.expect_word("is", teach="sentence_form")
+                cs.expect_word("under", teach="sentence_form")
+                px = _read_number_literal(cs, allow_negative=False, what="a container width")
+                _eat_unit_pixels(cs)
+                compiler.end(cs)
+                bucket = []
+                for sub in child.children:
+                    if sub.terminator != ".":
+                        raise EnglishError("Style rules inside a container query end with a period.", sub, 0,
+                                           len(sub.text.strip()), teach="period")
+                    _merge_unique_props(bucket, _parse_static_style_rule(compiler, _substream(s, sub)), sub)
+                look_def["containers"].append((f"max-width: {web_style.fmt_num(px)}px", bucket))
+            elif cs.at_words("when", "reduced", "motion", "is", "preferred"):
+                for _ in range(5):
+                    cs.next()
+                compiler.end(cs)
+                bucket = []
+                for sub in child.children:
+                    if sub.terminator != ".":
+                        raise EnglishError("Style rules inside a reduced-motion query end with a period.", sub, 0,
+                                           len(sub.text.strip()), teach="period")
+                    _merge_unique_props(bucket, _parse_static_style_rule(compiler, _substream(s, sub)), sub)
+                look_def["media"].append(("prefers-reduced-motion: reduce", bucket))
             elif cs.eat_word("on"):
                 cs.expect_word("a", teach="sentence_form")
                 if cs.at_words("narrow", "screen"):
@@ -1121,7 +1363,8 @@ def define_look(compiler, s):
                 raise EnglishError(
                     f'I don\'t recognise the block "{child.text.strip()}" inside a look.',
                     child, 0, len(child.text.strip()),
-                    hint='Use "When hovered:", "When focused:", "In dark mode:" or "On a narrow screen:".',
+                    hint='Use "When hovered:", "In dark mode:", "When its box is under 400 pixels:", '
+                         '"When reduced motion is preferred:" or "On a narrow screen:".',
                     teach="sentence_form",
                 )
         else:
@@ -1145,6 +1388,21 @@ def _require_look(compiler, s, name):
 def parse_inline_dressed_as(compiler, s, K, values, syms):
     if not uses_page(compiler):
         return False
+    if compiler.is_subkind(K.name, "dialog") and s.at_words("opened", "from"):
+        s.next()
+        s.next()
+        if "opener" not in K.fields:
+            s.fail("This dialog has no opener field.", teach="props_of")
+        value = compiler.whole_value(s, K.fields["opener"])
+        compiler.need(s, value)
+        if not compiler.fits(value.type, K.fields["opener"]):
+            s.fail_span(
+                f'A dialog opener must be a button, not {compiler.describe(value.type)}.',
+                value.span, teach="fit",
+            )
+        values["opener"] = value.fn
+        syms["opener"] = value.sym
+        return True
     if not s.at_words("dressed", "as"):
         return False
     if "look" not in K.fields:
@@ -1158,6 +1416,172 @@ def parse_inline_dressed_as(compiler, s, K, values, syms):
     values["look"] = lambda env, lk=look_key: lk
     syms["look"] = SConst(look_key, "text")
     return True
+
+
+def component_slots_ahead(compiler, s):
+    return uses_page(compiler) and s.at_words("has", "slots")
+
+
+def define_component_slots(compiler, s, kind):
+    s.expect_word("has")
+    s.expect_word("slots")
+    if "panel" not in compiler.kinds or not compiler.is_subkind(kind.name, "panel"):
+        s.fail("Named slots can only be declared on a kind of panel.", teach="sentence_form")
+    direct = tuple(getattr(kind, "component_slots_declared", ()))
+    if direct:
+        s.fail(f"The {kind.word} already declares named slots.", teach="taken")
+    slots = list(getattr(kind, "component_slots", ()))
+    inherited_count = len(slots)
+    while not s.at_end():
+        if not s.eat_punct(","):
+            s.eat_word("and")
+        token = s.peek()
+        if token.kind != "WORD" or token.low in {"and", "here", "has", "slots"}:
+            s.fail("Name each slot with one word, separated by commas or 'and'.", token,
+                   teach="sentence_form")
+        name = s.next().low
+        if name in slots:
+            s.fail(f'The slot "{name}" is listed more than once.', token, teach="taken")
+        slots.append(name)
+        if not s.at_end() and not s.peek().is_word("and") and s.peek().text != ",":
+            s.fail("Separate named slots with commas or 'and'.", s.peek(), teach="sentence_form")
+    if len(slots) == inherited_count:
+        s.fail("Declare at least one named slot.", teach="sentence_form")
+    compiler.end(s)
+    kind.component_slots = tuple(slots)
+    kind.component_slots_declared = tuple(slots[inherited_count:])
+    return lambda env: None
+
+
+def component_slot_placement_ahead(compiler, s):
+    if not compiler.comp_stack or not s.at_word("place") or s.line.terminator != ".":
+        return False
+    kind = compiler.comp_stack[-1][0]
+    slots = tuple(getattr(kind, "component_slots_declared", getattr(kind, "component_slots", ())))
+    if not (s.peek(1).kind == "WORD" and s.peek(1).low in slots and s.peek(2).is_word("here")):
+        return False
+    tail = 3
+    if s.peek(tail).is_punct(","):
+        if not s.peek(tail + 1).is_word("dressed") or not s.peek(tail + 2).is_word("as"):
+            return False
+        tail += 3
+        while s.peek(tail).kind == "WORD":
+            tail += 1
+    return s.peek(tail).kind == "END"
+
+
+def compile_component_slot_placement(compiler, s):
+    start = s.next()
+    token = s.next()
+    name = token.low
+    if id(s.line) not in compiler.component_slot_direct_lines:
+        s.fail("Place every slot directly inside its component definition.", start, teach="sentence_form")
+    if compiler.component_slot_placements is None:
+        s.fail("A slot can only be placed inside its component definition.", start, teach="sentence_form")
+    if name in compiler.component_slot_placements:
+        s.fail(f'The slot "{name}" is placed more than once.', token, teach="taken")
+    s.expect_word("here", teach="sentence_form")
+    s.eat_punct(",")
+    panel = compiler.kinds["panel"]
+    values = _form_validation.FormFields()
+    syms = {}
+    holder_fn, _holder_kind, _holder_text, _holder_line, holder_sym = compiler.inside_stack[-1]
+    values["panel"] = holder_fn
+    if holder_sym is not None:
+        syms["panel"] = holder_sym
+    parse_inline_dressed_as(compiler, s, panel, values, syms)
+    compiler.end(s)
+    part_slot = f"\0slot:{compiler.uid()}"
+    kind_name = compiler.comp_stack[-1][0].name
+    make = compiler.maker(panel, set(), values,
+                          lambda env, count, owner=kind_name, slot=name: f"{env.get(owner).name}'s {slot}")
+    compiler.register_page_creation(s, panel, part_slot, syms, values)
+    compiler.component_slot_placements[name] = s.line
+    def step(env):
+        host = make(env)
+        env.vars[part_slot] = host
+        owner = env.get(kind_name)
+        env.world.component_slots.setdefault(id(owner), {})[name] = host
+    step.sym = SOpaque("creating a named component slot container", s.line)
+    return compiler.changing(step)
+
+
+def component_slot_fill_ahead(compiler, s):
+    if not compiler.component_slot_fills or not compiler.inside_stack or not s.at_word("inside"):
+        return False
+    kind_name = compiler.inside_stack[-1][1]
+    slots = getattr(compiler.kinds.get(kind_name), "component_slots", ())
+    return s.peek(1).kind == "WORD" and s.peek(1).low in slots
+
+
+def compile_component_slot_fill(compiler, s):
+    required, filled, direct_lines = compiler.component_slot_fills[-1]
+    start = s.next()
+    token = s.next()
+    name = token.low
+    if id(s.line) not in direct_lines:
+        s.fail("Fill each slot directly inside its named component.", start, teach="sentence_form")
+    if name in filled:
+        s.fail(f'The component slot "{name}" is filled more than once.', token, teach="taken")
+    filled.add(name)
+    compiler.end(s)
+    parent_fn, _parent_kind, parent_text, _parent_line, _parent_sym = compiler.inside_stack[-1]
+    temp = f"\0slot-fill:{compiler.uid()}"
+    compiler.inside_stack.append((lambda env, key=temp: env.get(key), "panel", f"the {name} slot", s.line,
+                                  SVar(temp, f"the {name} slot", "panel")))
+    try:
+        body_scope = compiler.globals if compiler.inside_top else None
+        body = compiler.block(s.line.children, body_scope)
+    finally:
+        compiler.inside_stack.pop()
+    from ..compiler import may_wait
+    if may_wait(body):
+        s.fail("Slot fillings cannot wait for an outside event.", start, teach="sentence_form")
+    def step(env):
+        parent = parent_fn(env)
+        host = env.world.component_slots.get(id(parent), {}).get(name)
+        if host is None:
+            raise EnglishError(f'{parent_text} has no placed "{name}" slot.', stage="run", recoverable=True,
+                               teach="sentence_form")
+        old_present, old = temp in env.vars, env.vars.get(temp)
+        env.vars[temp] = host
+        env.world._building_component.append(parent)
+        try:
+            for sub in body:
+                sub(env)
+        finally:
+            env.world._building_component.pop()
+            if old_present:
+                env.vars[temp] = old
+            else:
+                env.vars.pop(temp, None)
+    step.sym = SSeq((SOpaque("filling a named component slot", s.line),) +
+                    tuple(getattr(st, "sym", None) for st in body))
+    return compiler.changing(step)
+
+
+def check_component_slots(compiler):
+    for kind in compiler.kinds.values():
+        slots = tuple(getattr(kind, "component_slots", ()))
+        if not slots:
+            continue
+        placed = set()
+        for ancestor in compiler.ancestors(kind.name):
+            parent = compiler.kinds.get(ancestor)
+            if parent is not None:
+                placed.update(getattr(parent, "component_placed_slots", ()))
+        missing = [slot for slot in slots if slot not in placed]
+        if missing:
+            raise EnglishError(f'The {kind.word} declares a "{missing[0]}" slot, but no component layout places it.',
+                               kind.line, teach="sentence_form")
+    for instance_slot, (slots, line) in compiler.component_slot_instances.items():
+        if instance_slot not in compiler.component_slot_completed:
+            raise EnglishError('A component instance needs an "Inside" block that fills its declared slots.', line,
+                               teach="sentence_form")
+
+
+def dialog_opener_ahead(compiler, K, s):
+    return uses_page(compiler) and compiler.is_subkind(K.name, "dialog") and s.at_words("opened", "from")
 
 
 def _require_visual_thing(compiler, s, expr):

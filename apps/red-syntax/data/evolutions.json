@@ -1,0 +1,77 @@
+[
+  {
+    "first form": "Bulbasaur",
+    "level": 16,
+    "species": "Ivysaur"
+  },
+  {
+    "first form": "Charmander",
+    "level": 16,
+    "species": "Charmeleon"
+  },
+  {
+    "first form": "Squirtle",
+    "level": 16,
+    "species": "Wartortle"
+  },
+  {
+    "first form": "Caterpie",
+    "level": 10,
+    "species": "Butterfree"
+  },
+  {
+    "first form": "Caterpie",
+    "level": 7,
+    "species": "Metapod"
+  },
+  {
+    "first form": "Pidgey",
+    "level": 36,
+    "species": "Pidgeot"
+  },
+  {
+    "first form": "Pidgey",
+    "level": 18,
+    "species": "Pidgeotto"
+  },
+  {
+    "first form": "Rattata",
+    "level": 20,
+    "species": "Raticate"
+  },
+  {
+    "first form": "Nidoran F",
+    "level": 16,
+    "species": "Nidorina"
+  },
+  {
+    "first form": "Nidoran M",
+    "level": 16,
+    "species": "Nidorino"
+  },
+  {
+    "first form": "Metapod",
+    "level": 10,
+    "species": "Butterfree"
+  },
+  {
+    "first form": "Weedle",
+    "level": 10,
+    "species": "Beedrill"
+  },
+  {
+    "first form": "Weedle",
+    "level": 7,
+    "species": "Kakuna"
+  },
+  {
+    "first form": "Kakuna",
+    "level": 10,
+    "species": "Beedrill"
+  },
+  {
+    "first form": "Spearow",
+    "level": 20,
+    "species": "Fearow"
+  }
+]

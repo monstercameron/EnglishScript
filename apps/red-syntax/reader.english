@@ -1,0 +1,124 @@
+Use the page library.
+
+A chapter file looks like a letter, any text, and ".english".
+A joiner looks like one of "_" or "/".
+A word beginning looks like one of the start or a space, and a small letter.
+
+There is a panel called Featured.
+There is a menu called Picker whose hint is "All chapters".
+There is a quiet note called Current whose wording is "".
+There is a note called Trouble whose wording is "".
+There is a panel called Pages.
+There is a button called Earlier whose label is "Previous lines" and whose panel is Pages.
+There is a note called Span whose wording is "" and whose panel is Pages.
+There is a button called Later whose label is "Next lines" and whose panel is Pages.
+There is a code called Listing whose wording is "".
+
+Let the reserved words be a list of "Section", "From", "Chapter", "Use", "chapter", "chapters", "library", "libraries", "Book", "has", "is", "are", "be", "one of", "in that order", "means", "To", "Whenever", "work out", "The answer is", "Let", "Set", "except", "Say", "Stop", "Return", "Repeat", "while", "For each", "If", "Otherwise", "Choose", "Depending on", "the", "and", "or", "not", "contains", "text", "number", "choice", "Ask", "Ask the model", "about", "Judge", "verdict", "reply" and "perception".
+Set Listing's keywords to the reserved words.
+
+Let the page length be 150.
+Let the shown chapter be "".
+Let the first shown line be 1.
+Let the chapter lines be an empty list of text.
+
+Let the chapters be an empty list of text.
+For each listed in the chapter files in the text of the file "chapters.json":
+  Add the listed to the chapters.
+Add "panel.english" to the chapters.
+Add "project.english" to the chapters.
+Add "reader.english" to the chapters.
+Add "companion_model.english" to the chapters.
+
+To work out the full title (text) of a chapter (text):
+  Let the stem be the chapter with each ".english" replaced by "".
+  Let the spaced stem be the stem with each joiner replaced by " ".
+  The answer is the spaced stem with each word beginning replaced by (the word beginning in upper case).
+
+For each chapter in the chapters:
+  There is a new option called "{the chapter}" whose wording is "{the full title of the chapter} · {the chapter}" and whose menu is Picker.
+
+To feature a chapter (text) as a label (text):
+  If the chapter is in the chapters:
+    There is a new button called "{the chapter}" whose label is the label and whose panel is Featured.
+
+Feature "main.english" as "Main".
+Feature "world/maps.english" as "World / Maps".
+Feature "battles/battle.english" as "Battles".
+Feature "world/people.english" as "People".
+Feature "companion_model.english" as "Dialogue AI".
+Feature "presentation/sound.english" as "Sound".
+
+To show the listing:
+  Let the line count be the number of items in the chapter lines.
+  Let the last shown line be the smaller of (the first shown line + the page length - 1) and the line count.
+  Let the shown lines be "".
+  Let the place be 0.
+  For each line in the chapter lines:
+    Add 1 to the place.
+    If the place is between the first shown line and the last shown line:
+      Set the shown lines to "{the shown lines}{the line}{new line}".
+  Set Listing's wording to the shown lines.
+  Set Listing's first line to the first shown line.
+  Set Span's wording to "Lines {the first shown line}–{the last shown line} of {the line count}".
+  If the line count is more than the page length:
+    Now Pages is not hidden.
+  Otherwise:
+    Now Pages is hidden.
+  If the first shown line is 1:
+    Now Earlier is hidden.
+  Otherwise:
+    Now Earlier is not hidden.
+  If the last shown line is the line count:
+    Now Later is hidden.
+  Otherwise:
+    Now Later is not hidden.
+
+To show a chapter (text):
+  Set the shown chapter to the chapter.
+  Set the first shown line to 1.
+  Try:
+    Set the chapter lines to the lines of the file the chapter.
+    Set Trouble's wording to "".
+  If that fails:
+    Set the chapter lines to an empty list of text.
+    Set Trouble's wording to "Could not read {the chapter}.".
+  Set Current's wording to "{the full title of the chapter} · {the chapter}".
+  Set Listing's caption to "{the full title of the chapter}, {the chapter}".
+  For each chosen button:
+    Now the button is not chosen.
+  Let the tab be the button called the chapter.
+  If the tab is not nothing:
+    Now the tab is chosen.
+  For each picked option:
+    If "{the option}" is not the chapter:
+      Now the option is not picked.
+  Let the choice be the option called the chapter.
+  If the choice is not nothing and the choice is not picked:
+    Now the choice is picked.
+  Remember the chapter under "red source chapter".
+  Show the listing.
+
+Whenever a button becomes pressed:
+  If the button's panel is Featured:
+    Show "{the button}".
+
+Whenever an option becomes picked:
+  If "{the option}" is not the shown chapter:
+    Show "{the option}".
+
+Whenever Earlier becomes pressed:
+  If the first shown line is more than 1:
+    Subtract the page length from the first shown line.
+    Show the listing.
+
+Whenever Later becomes pressed:
+  If the first shown line + the page length is at most the number of items in the chapter lines:
+    Add the page length to the first shown line.
+    Show the listing.
+
+Let the remembered chapter be the memory of "red source chapter" or else "main.english".
+If the remembered chapter is in the chapters:
+  Show the remembered chapter.
+Otherwise:
+  Show "main.english".

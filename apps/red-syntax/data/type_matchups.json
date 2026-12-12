@@ -1,0 +1,412 @@
+[
+  {
+    "attacking type": "normal",
+    "defending type": "rock",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "normal",
+    "defending type": "ghost",
+    "multiplier": 0
+  },
+  {
+    "attacking type": "fire",
+    "defending type": "fire",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "fire",
+    "defending type": "water",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "fire",
+    "defending type": "grass",
+    "multiplier": 2
+  },
+  {
+    "attacking type": "fire",
+    "defending type": "ice",
+    "multiplier": 2
+  },
+  {
+    "attacking type": "fire",
+    "defending type": "bug",
+    "multiplier": 2
+  },
+  {
+    "attacking type": "fire",
+    "defending type": "rock",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "fire",
+    "defending type": "dragon",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "water",
+    "defending type": "fire",
+    "multiplier": 2
+  },
+  {
+    "attacking type": "water",
+    "defending type": "water",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "water",
+    "defending type": "grass",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "water",
+    "defending type": "ground",
+    "multiplier": 2
+  },
+  {
+    "attacking type": "water",
+    "defending type": "rock",
+    "multiplier": 2
+  },
+  {
+    "attacking type": "water",
+    "defending type": "dragon",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "electric",
+    "defending type": "water",
+    "multiplier": 2
+  },
+  {
+    "attacking type": "electric",
+    "defending type": "electric",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "electric",
+    "defending type": "grass",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "electric",
+    "defending type": "ground",
+    "multiplier": 0
+  },
+  {
+    "attacking type": "electric",
+    "defending type": "flying",
+    "multiplier": 2
+  },
+  {
+    "attacking type": "electric",
+    "defending type": "dragon",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "grass",
+    "defending type": "fire",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "grass",
+    "defending type": "water",
+    "multiplier": 2
+  },
+  {
+    "attacking type": "grass",
+    "defending type": "grass",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "grass",
+    "defending type": "poison",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "grass",
+    "defending type": "ground",
+    "multiplier": 2
+  },
+  {
+    "attacking type": "grass",
+    "defending type": "flying",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "grass",
+    "defending type": "bug",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "grass",
+    "defending type": "rock",
+    "multiplier": 2
+  },
+  {
+    "attacking type": "grass",
+    "defending type": "dragon",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "ice",
+    "defending type": "water",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "ice",
+    "defending type": "grass",
+    "multiplier": 2
+  },
+  {
+    "attacking type": "ice",
+    "defending type": "ice",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "ice",
+    "defending type": "ground",
+    "multiplier": 2
+  },
+  {
+    "attacking type": "ice",
+    "defending type": "flying",
+    "multiplier": 2
+  },
+  {
+    "attacking type": "ice",
+    "defending type": "dragon",
+    "multiplier": 2
+  },
+  {
+    "attacking type": "fighting",
+    "defending type": "normal",
+    "multiplier": 2
+  },
+  {
+    "attacking type": "fighting",
+    "defending type": "ice",
+    "multiplier": 2
+  },
+  {
+    "attacking type": "fighting",
+    "defending type": "poison",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "fighting",
+    "defending type": "flying",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "fighting",
+    "defending type": "psychic",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "fighting",
+    "defending type": "bug",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "fighting",
+    "defending type": "rock",
+    "multiplier": 2
+  },
+  {
+    "attacking type": "fighting",
+    "defending type": "ghost",
+    "multiplier": 0
+  },
+  {
+    "attacking type": "poison",
+    "defending type": "grass",
+    "multiplier": 2
+  },
+  {
+    "attacking type": "poison",
+    "defending type": "poison",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "poison",
+    "defending type": "ground",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "poison",
+    "defending type": "bug",
+    "multiplier": 2
+  },
+  {
+    "attacking type": "poison",
+    "defending type": "rock",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "poison",
+    "defending type": "ghost",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "ground",
+    "defending type": "fire",
+    "multiplier": 2
+  },
+  {
+    "attacking type": "ground",
+    "defending type": "electric",
+    "multiplier": 2
+  },
+  {
+    "attacking type": "ground",
+    "defending type": "grass",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "ground",
+    "defending type": "poison",
+    "multiplier": 2
+  },
+  {
+    "attacking type": "ground",
+    "defending type": "flying",
+    "multiplier": 0
+  },
+  {
+    "attacking type": "ground",
+    "defending type": "bug",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "ground",
+    "defending type": "rock",
+    "multiplier": 2
+  },
+  {
+    "attacking type": "flying",
+    "defending type": "electric",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "flying",
+    "defending type": "grass",
+    "multiplier": 2
+  },
+  {
+    "attacking type": "flying",
+    "defending type": "fighting",
+    "multiplier": 2
+  },
+  {
+    "attacking type": "flying",
+    "defending type": "bug",
+    "multiplier": 2
+  },
+  {
+    "attacking type": "flying",
+    "defending type": "rock",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "psychic",
+    "defending type": "fighting",
+    "multiplier": 2
+  },
+  {
+    "attacking type": "psychic",
+    "defending type": "poison",
+    "multiplier": 2
+  },
+  {
+    "attacking type": "psychic",
+    "defending type": "psychic",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "bug",
+    "defending type": "fire",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "bug",
+    "defending type": "grass",
+    "multiplier": 2
+  },
+  {
+    "attacking type": "bug",
+    "defending type": "fighting",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "bug",
+    "defending type": "poison",
+    "multiplier": 2
+  },
+  {
+    "attacking type": "bug",
+    "defending type": "flying",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "bug",
+    "defending type": "psychic",
+    "multiplier": 2
+  },
+  {
+    "attacking type": "bug",
+    "defending type": "ghost",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "rock",
+    "defending type": "fire",
+    "multiplier": 2
+  },
+  {
+    "attacking type": "rock",
+    "defending type": "ice",
+    "multiplier": 2
+  },
+  {
+    "attacking type": "rock",
+    "defending type": "fighting",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "rock",
+    "defending type": "ground",
+    "multiplier": 0.5
+  },
+  {
+    "attacking type": "rock",
+    "defending type": "flying",
+    "multiplier": 2
+  },
+  {
+    "attacking type": "rock",
+    "defending type": "bug",
+    "multiplier": 2
+  },
+  {
+    "attacking type": "ghost",
+    "defending type": "normal",
+    "multiplier": 0
+  },
+  {
+    "attacking type": "ghost",
+    "defending type": "psychic",
+    "multiplier": 0
+  },
+  {
+    "attacking type": "ghost",
+    "defending type": "ghost",
+    "multiplier": 2
+  },
+  {
+    "attacking type": "dragon",
+    "defending type": "dragon",
+    "multiplier": 2
+  }
+]

@@ -1,0 +1,119 @@
+Use structured English.
+Chapter Lettering.
+This chapter shares only inscribe, caption, caption line and caption remainder.
+
+Use the page library.
+From Adventure, use Foundation.
+
+The glyphs are first stripe (text), second stripe (text), third stripe (text), fourth stripe (text), fifth stripe (text), sixth stripe (text) and seventh stripe (text), in that order:
+  Read from lettering.
+
+To work out the plain letter (text) of a letter (text):
+  Choose the answer by the letter:
+    For "Á", "À", "Â", "Ä", "Ã" or "Å", use "A".
+    For "É", "È", "Ê" or "Ë", use "E".
+    For "Í", "Ì", "Î" or "Ï", use "I".
+    For "Ó", "Ò", "Ô", "Ö" or "Õ", use "O".
+    For "Ú", "Ù", "Û" or "Ü", use "U".
+    For "Ñ", use "N".
+    For "Ç", use "C".
+    Otherwise, use the letter.
+
+To draw a mark (text) at a left (number) by a top (number):
+  Let the letter be the mark in upper case.
+  If the letter is one of "Á", "É", "Í", "Ó" or "Ú":
+    Draw the row "#" on Screen at (the left + 3) by (the top - 1).
+  If the letter is "Ñ":
+    Draw the row "###" on Screen at (the left + 1) by (the top - 1).
+  Set the letter to the plain letter of the letter.
+  Let the glyph be the glyphs for the letter.
+  Let the first stripe be the glyph's first stripe or else "".
+  If the first stripe is not "":
+    Draw the row the first stripe on Screen at the left by the top.
+  Let the second stripe be the glyph's second stripe or else "".
+  If the second stripe is not "":
+    Draw the row the second stripe on Screen at the left by (the top + 1).
+  Let the third stripe be the glyph's third stripe or else "".
+  If the third stripe is not "":
+    Draw the row the third stripe on Screen at the left by (the top + 2).
+  Let the fourth stripe be the glyph's fourth stripe or else "".
+  If the fourth stripe is not "":
+    Draw the row the fourth stripe on Screen at the left by (the top + 3).
+  Let the fifth stripe be the glyph's fifth stripe or else "".
+  If the fifth stripe is not "":
+    Draw the row the fifth stripe on Screen at the left by (the top + 4).
+  Let the sixth stripe be the glyph's sixth stripe or else "".
+  If the sixth stripe is not "":
+    Draw the row the sixth stripe on Screen at the left by (the top + 5).
+  Let the seventh stripe be the glyph's seventh stripe or else "".
+  If the seventh stripe is not "":
+    Draw the row the seventh stripe on Screen at the left by (the top + 6).
+
+To inscribe a wording (text) at a left (number) by a top (number):
+  Let the column be the left.
+  For each mark in the letters of the wording:
+    Draw the mark at the column by the top.
+    Add 6 to the column.
+
+To work out the caption line (text) of a wording (text):
+  Let the size be the length of the wording.
+  If the size is at most 19:
+    The answer is the wording.
+  Let the next be letter 20 of the wording or else "".
+  If the next is " ":
+    The answer is the first 19 letters of the wording.
+  Let the position be 0.
+  Let the break be 0.
+  Repeat 19 times:
+    Add 1 to the position.
+    Let the mark be letter the position of the wording or else "".
+    If the mark is " ":
+      Set the break to the position.
+  If the break is 0:
+    The answer is the first 19 letters of the wording.
+  The answer is the first (the break - 1) letters of the wording.
+
+To work out the remaining words (text) for a line (text) of a wording (text):
+  Let the size be the length of the wording.
+  Let the rest be the last (the size - the length of the line) letters of the wording.
+  Let the trimming be yes.
+  While the trimming is yes:
+    If the rest is "":
+      Set the trimming to no.
+    Otherwise:
+      If the first 1 letters of the rest is " ":
+        Set the rest to the last (the length of the rest - 1) letters of the rest.
+      Otherwise:
+        Set the trimming to no.
+  The answer is the rest.
+
+To work out the caption remainder (text) for a wording (text):
+  Let the first line be the caption line of the wording.
+  Let the rest be the remaining words for the first line of the wording.
+  Let the second line be the caption line of the rest.
+  The answer is the remaining words for the second line of the rest.
+
+To draw the rosette at a left (number) by a top (number):
+  Fill Screen from (the left + 2) by the top with 4 over 7 as black.
+  Fill Screen from the left by (the top + 2) with 8 over 3 as black.
+  Fill Screen from (the left + 2) by (the top + 2) with 4 over 3 as 0.
+  Fill Screen from (the left + 3) by (the top + 1) with 2 over 1 as 0.
+  Fill Screen from (the left + 3) by (the top + 5) with 2 over 1 as 0.
+  Fill Screen from (the left + 3) by (the top + 3) with 2 over 1 as black.
+
+To caption a wording (text):
+  Fill Screen from 0 by 96 with 160 over 48 as black.
+  Fill Screen from 2 by 98 with 156 over 44 as 0.
+  Trace Screen from 6 by 99 to 153 at 99 with black.
+  Trace Screen from 6 by 140 to 153 at 140 with black.
+  Trace Screen from 3 by 101 to 3 at 138 with black.
+  Trace Screen from 156 by 101 to 156 at 138 with black.
+  Draw the rosette at 0 by 96.
+  Draw the rosette at 152 by 96.
+  Draw the rosette at 0 by 137.
+  Draw the rosette at 152 by 137.
+  Let the first line be the caption line of the wording.
+  Let the rest be the remaining words for the first line of the wording.
+  Let the second line be the caption line of the rest.
+  Inscribe the first line at 8 by 104.
+  Inscribe the second line at 8 by 120.

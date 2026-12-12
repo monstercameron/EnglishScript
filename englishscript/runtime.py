@@ -17,6 +17,7 @@ from fractions import Fraction
 import json as _json
 
 from .lexer import EnglishError
+from ._real import RealValue
 
 
 @contextmanager
@@ -254,10 +255,19 @@ class Reaction:
         return (self.kind, self.adjective, target)
 
 
+class _HandlerFrame:
+    __slots__ = ("handler", "identity")
+
+    def __init__(self, handler, identity):
+        self.handler = handler
+        self.identity = identity
+
+
 class World:
     def __init__(self, out=print, ask=None, model=None, judge=None, judges=None, web=None, *,
                  err=None, cli_args=(), blocked_env=(), seed=None, testing=False):
-        self.out = out
+        self._out = out
+        self.output_buffer = None
         self.err = err if err is not None else (lambda text: print(text, file=sys.stderr))
         self.cli_args = tuple(str(a) for a in cli_args)
         self.blocked_env = frozenset(
@@ -282,8 +292,10 @@ class World:
         self.libraries = {}  # library name -> that library's own state (outside the world)
         self.globals = Env(None, self)
         self.examples = 0
+        self.find_certificates = []
         self.depth = 0
         self.serials = 0  # how many things have been made, of every kind (Thing.serial)
+        self.project = None
         self.reactions = []  # [Reaction], in the order written, from when each "Whenever" is reached
         self.reacting = 0  # how deeply reactions are nested
         self.chain = []  # (the reaction's sentence, the thing's name) of each reaction being carried out
@@ -310,6 +322,7 @@ class World:
         self.awaiting = False  # may a question be waited for (_NeedAnswer) rather than asked at once?
         self.given = {}  # answers waited for, kept for the sentence that is carried out again
         self.thing_parts = {}
+        self.component_slots = {}
         self.kept_owners = {}
         self.kept_order = {}
         self.kept_lists = {}
@@ -317,6 +330,7 @@ class World:
         self.reaction_strands = {}
         self.on_async_error = None
         self.handler_stacks = {}
+        self._next_handler_identity = 0
         self.actor_stack = []
         self.authorizations = []
         self.model_tainted = False
@@ -327,10 +341,13 @@ class World:
         self.revisions = {}
         self.pending_swaps = {}
         self.code_epoch = 0
+        self.revision_fuel = None
         self.external_spend = {}
         self.allowance_stack = []
         self.confirmed_caches = {}
         self.provenance_log = {}
+        self.beliefs = {}
+        self.belief_clock = 0
         self.trace_stack = []
         self.last_workout_trace = None
         self.trace_transcript = None
@@ -338,10 +355,31 @@ class World:
 
     def active_handler(self, ability):
         stack = self.handler_stacks.get(ability)
-        return stack[-1] if stack else None
+        return stack[-1].handler if stack else None
+
+    def consume_revision_step(self):
+        strand = self.strands.current if self.strands is not None else None
+        target = strand if strand is not None else self
+        remaining = target.revision_fuel
+        if remaining is None:
+            return
+        target.revision_fuel = remaining - 1
+        if target.revision_fuel < 0:
+            raise EnglishError(
+                "A verified revision exceeded its deterministic step allowance.",
+                stage="run", recoverable=False, teach="loop_limit",
+            )
+
+    def out(self, text):
+        if self.output_buffer is None:
+            self._out(text)
+        else:
+            self.output_buffer.append(text)
 
     def push_handler(self, ability, handler):
-        self.handler_stacks.setdefault(ability, []).append(handler)
+        self._next_handler_identity += 1
+        frame = _HandlerFrame(handler, self._next_handler_identity)
+        self.handler_stacks.setdefault(ability, []).append(frame)
 
     def pop_handler(self, ability):
         stack = self.handler_stacks.get(ability)
@@ -352,10 +390,8 @@ class World:
         return {k: list(v) for k, v in self.handler_stacks.items() if v}
 
     def handler_identity(self, ability):
-        h = self.active_handler(ability)
-        if h is None:
-            return None
-        return getattr(h, "name", None) or id(h)
+        stack = self.handler_stacks.get(ability)
+        return stack[-1].identity if stack else None
 
     def check_formal_assumptions(self, line=None):
         for name, check_fn, decl_line in self.formal_assumptions:
@@ -371,13 +407,97 @@ class World:
     def _commit_pending_swaps(self):
         if not self.pending_swaps:
             return
-        for slot_id, rev_id in list(self.pending_swaps.items()):
+        from ._revision import revision_record_is_intact, revision_slots_are_intact
+
+        if not isinstance(self.pending_swaps, dict):
+            raise EnglishError("The pending code swaps are damaged; none were applied.", stage="run")
+        pending = tuple(self.pending_swaps.items())
+        if any(not isinstance(slot_id, str) or isinstance(rev_id, bool) or not isinstance(rev_id, int)
+               for slot_id, rev_id in pending):
+            raise EnglishError("I could not match a verb or revision. No revisions changed.",
+                               stage="run")
+        if isinstance(self.code_epoch, bool) or not isinstance(self.code_epoch, int) or self.code_epoch < 0:
+            raise EnglishError("The code revision epoch is damaged; none were applied.", stage="run")
+        checked_switch_epochs = getattr(self, "_checked_rules_switch_epochs", None)
+        if checked_switch_epochs is not None and (
+            type(checked_switch_epochs) is not dict
+            or any(type(slot_id) is not str or type(epoch) is not int or epoch < 0
+                   for slot_id, epoch in checked_switch_epochs.items())
+        ):
+            raise EnglishError("The checked-rule revision history is damaged; none were applied.", stage="run")
+        if not revision_slots_are_intact(self):
+            raise EnglishError("The pending code swaps are damaged; none were applied.", stage="run")
+
+        swaps = []
+        events = []
+        for offset, (slot_id, rev_id) in enumerate(pending, 1):
             slot = self.revisions.get(slot_id)
-            if slot is not None and rev_id in slot.revisions:
-                slot.active_rev = rev_id
-                self.code_epoch += 1
-                if self.trace_transcript is not None and hasattr(self.trace_transcript, "record_code_swap"):
-                    self.trace_transcript.record_code_swap(slot_id, rev_id, self.code_epoch)
+            record = slot.revisions.get(rev_id) if slot is not None else None
+            if slot is None or not revision_record_is_intact(slot, rev_id, record):
+                raise EnglishError("A pending code swap points to a missing or damaged revision; none were applied.",
+                                   stage="run")
+            implementation = record["implementation"]
+            swaps.append((slot_id, rev_id))
+            event = {
+                "slot_id": slot_id,
+                "epoch": self.code_epoch + offset,
+                "contract_sha256": implementation.contract_sha256,
+                "source_sha256": implementation.candidate_sha256,
+                "old_revision": slot.active_rev,
+                "new_revision": rev_id,
+            }
+            if self.strands is not None:
+                event["at"] = self.strands.now()
+            events.append(event)
+
+        ledger = getattr(self, "revision_ledger", None)
+        transcript = self.trace_transcript
+        prepared_transcript = None
+        transcript_is_prepared = False
+        if transcript is not None and ledger is not None:
+            raise EnglishError(
+                "A revision ledger and a transcript cannot be used together for code swaps; none were applied.",
+                stage="run",
+            )
+        elif transcript is not None and callable(getattr(transcript, "prepare_code_swaps", None)):
+            prepared_transcript = transcript.prepare_code_swaps(tuple(events))
+            transcript_is_prepared = True
+
+        if ledger is not None:
+            commit = getattr(ledger, "commit", None)
+            if not callable(commit):
+                raise EnglishError("The revision ledger cannot commit this batch; none were applied.", stage="run")
+            commit(self, tuple(swaps))
+
+        if transcript is not None:
+            if transcript_is_prepared:
+                transcript.commit_prepared_code_swaps(prepared_transcript)
+            else:
+                record_batch = getattr(transcript, "record_code_swaps", None)
+                if callable(record_batch):
+                    record_batch(tuple(events))
+                elif callable(getattr(transcript, "record_code_swap", None)):
+                    if len(events) > 1:
+                        raise EnglishError(
+                            "A multi-slot code swap needs an atomic transcript batch; none were applied.",
+                            stage="run",
+                        )
+                    for event in events:
+                        transcript.record_code_swap(event["slot_id"], event["new_revision"], event["epoch"])
+
+        for slot_id, rev_id in pending:
+            slot = self.revisions[slot_id]
+            if slot.active_rev != rev_id:
+                if checked_switch_epochs is not None:
+                    checked_switch_epochs[slot_id] = checked_switch_epochs.get(slot_id, 0) + 1
+                checked_rules = getattr(self, "_checked_rules_active", None)
+                if type(checked_rules) is dict:
+                    for name, active_rule in tuple(checked_rules.items()):
+                        if getattr(active_rule, "target", None) == slot_id:
+                            del checked_rules[name]
+                            self._checked_rules_epoch += 1
+            slot.active_rev = rev_id
+        self.code_epoch += len(pending)
         self.pending_swaps.clear()
 
     def current_auth_date(self):
@@ -445,7 +565,7 @@ class World:
         self.serials += 1
         return self.serials
 
-    def traced(self, line, cause=None):
+    def traced(self, line, cause=None, cause_signal=None):
         """Tell the trace (Program.run's `trace`) that the sentence on `line` is being
         carried out: (depth, file, line number, sentence, cause). The depth is how far
         the line is indented, plus the verbs, worked-out values and reactions it is in."""
@@ -457,6 +577,9 @@ class World:
         else:
             file = None
         depth = getattr(line, "level", 0) + self.depth + self.reacting
+        observe_cause = getattr(self.trace, "observe_cause", None)
+        if cause_signal is not None and callable(observe_cause):
+            observe_cause(cause_signal)
         self.trace(depth, file, line.number, line.text.strip(), cause)
 
     # Finding things by a stored property, without a search ---------------------
@@ -567,6 +690,7 @@ class World:
         made = dict(self.made)
         named = dict(self.named)
         thing_parts = {k: list(v) for k, v in self.thing_parts.items()}
+        component_slots = {k: dict(v) for k, v in self.component_slots.items()}
         kept_owners = {k: list(v) for k, v in self.kept_owners.items()}
         kept_order = dict(self.kept_order)
         kept_lists = {k: dict(v) for k, v in self.kept_lists.items()}
@@ -582,12 +706,14 @@ class World:
         authorizations = [dict(g) for g in self.authorizations]
         assumptions = dict(self.assumptions)
         formal_assumptions = list(self.formal_assumptions)
-        rev_active = {k: v.active_rev for k, v in self.revisions.items()}
-        pending_swaps = dict(self.pending_swaps)
-        code_epoch = self.code_epoch
         confirmed_caches = {k: dict(v) for k, v in self.confirmed_caches.items()}
         provenance_log = dict(self.provenance_log)
+        beliefs = dict(self.beliefs)
+        belief_clock = self.belief_clock
         allowance_stack = list(self.allowance_stack)
+        find_certificates = list(self.find_certificates)
+        from ._retention import expiry_state
+        retention_expiry = expiry_state(self)
 
         def restore():
             self.indexes = {}
@@ -602,6 +728,7 @@ class World:
                 table.provenance.update(provs)
             self.made = dict(made)
             self.thing_parts = {k: list(v) for k, v in thing_parts.items()}
+            self.component_slots = {k: dict(v) for k, v in component_slots.items()}
             self.kept_owners = {k: list(v) for k, v in kept_owners.items()}
             self.kept_order = dict(kept_order)
             self.kept_lists = {k: dict(v) for k, v in kept_lists.items()}
@@ -617,14 +744,16 @@ class World:
             self.authorizations = [dict(g) for g in authorizations]
             self.assumptions = dict(assumptions)
             self.formal_assumptions = list(formal_assumptions)
-            for k, active_rev in rev_active.items():
-                if k in self.revisions:
-                    self.revisions[k].active_rev = active_rev
-            self.pending_swaps = dict(pending_swaps)
-            self.code_epoch = code_epoch
             self.confirmed_caches = {k: dict(v) for k, v in confirmed_caches.items()}
             self.provenance_log = dict(provenance_log)
+            self.beliefs = dict(beliefs)
+            self.belief_clock = belief_clock
             self.allowance_stack = list(allowance_stack)
+            self.find_certificates[:] = find_certificates
+            from ._retention import restore_expiry_state
+            restore_expiry_state(self, retention_expiry)
+            from ._retention import redact_forgotten
+            redact_forgotten(self)
         return restore, states
 
     def seed_random(self, seed):
@@ -830,7 +959,8 @@ class World:
             if self.trace is not None and reaction.line is not None:
                 self.reacting -= 1
                 self.traced(reaction.line, f"{thing.name} became {'' if reaction.becomes else 'not '}"
-                                           f"{reaction.word or reaction.adjective}")
+                                           f"{reaction.word or reaction.adjective}",
+                            (thing.serial, reaction.word or reaction.adjective, reaction.becomes))
                 self.reacting += 1
             try:
                 if self.reacting > REACTION_LIMIT:
@@ -945,6 +1075,9 @@ class World:
             with no_digit_limit(), using_currencies(getattr(self, "currencies", None)):
                 before = self.noting() if self.reactions else None
                 change()
+                if getattr(self, "_forgettable_fields", None):
+                    from ._retention import validate_external_event
+                    validate_external_event(self, states)
                 self.indexes = {}  # the change was made directly, so the indexes are built again
                 self._check_rules(states)
                 if before is not None:
@@ -1110,7 +1243,14 @@ class HeldChanges:
                 world.things.setdefault(change[1].kind, []).append(change[1])
             elif what == "field":
                 _, thing, name, how, value = change
-                thing.fields[name] = thing.fields[name] + value if how == "add" else value
+                if how == "add":
+                    thing.fields[name] = thing.fields[name] + value
+                else:
+                    from ._retention import assert_writable, is_registered_field, mark_forgotten
+                    assert_writable(world, thing, name, value)
+                    thing.fields[name] = value
+                    if is_registered_field(world, thing.kind, name) and value is None:
+                        mark_forgotten(world, thing, name)
             elif what == "marks":
                 change[1].marks = (change[1].marks | change[2]) - change[3]
             elif what == "removed":
@@ -1131,6 +1271,8 @@ class HeldChanges:
         world.globals.vars.clear()
         world.globals.vars.update(self.vars)
         world.indexes = {}
+        from ._retention import redact_forgotten
+        redact_forgotten(world)
 
     def leave(self):
         self.kept = self.state()
@@ -1173,10 +1315,13 @@ class Strand:
     __slots__ = (
         "coro", "order", "since", "wait", "resume", "done", "failure", "hold", "limits",
         "alone", "detached", "owner_id", "handler_stacks", "actor_stack", "model_tainted", "allowance_stack",
+        "output_buffer", "supervised_owner", "revision_pins", "revision_fuel",
+        "_page_guarded_route_mount_scope",
     )
 
     def __init__(self, coro, order, now, alone, detached=False, owner_id=None,
-                 handler_stacks=None, actor_stack=None, model_tainted=False, allowance_stack=None):
+                 handler_stacks=None, actor_stack=None, model_tainted=False, allowance_stack=None,
+                 output_buffer=None, supervised_owner=False):
         self.coro = coro
         self.order = order
         self.since = now
@@ -1193,6 +1338,10 @@ class Strand:
         self.actor_stack = list(actor_stack) if actor_stack is not None else []
         self.model_tainted = bool(model_tainted)
         self.allowance_stack = list(allowance_stack) if allowance_stack is not None else []
+        self.output_buffer = output_buffer
+        self.supervised_owner = bool(supervised_owner)
+        self.revision_pins = {}
+        self.revision_fuel = None
 
 
 class Race:
@@ -1224,22 +1373,34 @@ class Strands:
         self.driving = False
         self.shared = False  # may another strand run while one waits? Then a waiting "Try" holds its changes
         self.failure = None  # what ended strands that went on after run_async returned
+        self.failure_handlers = {}
 
     def now(self):
         return self.clock if self.simulated else time.monotonic() - self.started
 
-    def begin(self, coro, alone=True, detached=False, owner_id=None):
+    def begin(self, coro, alone=True, detached=False, owner_id=None, output_buffer=None,
+              supervised_owner=False):
         world = self.world
+        if self.current is not None and self.current.supervised_owner:
+            supervised_owner = True
+            if owner_id is None:
+                owner_id = self.current.owner_id
         strand = Strand(
             coro, self.count, self.now(), alone, detached=detached, owner_id=owner_id,
             handler_stacks=world.snapshot_handlers(),
             actor_stack=world.actor_stack,
             model_tainted=world.model_tainted,
             allowance_stack=world.allowance_stack,
+            output_buffer=(self.current.output_buffer if output_buffer is None and self.current is not None
+                           else output_buffer),
+            supervised_owner=supervised_owner,
         )
         self.count += 1
         self.strands.append(strand)
         return strand
+
+    def on_owner_failure(self, owner_id, handler):
+        self.failure_handlers[owner_id] = handler
 
     def abandon_owned(self, owner_ids):
         for strand in list(self.strands):
@@ -1320,6 +1481,10 @@ class Strands:
             return self.holds(strand, wait[1])
         if kind == "join":
             return all(child.done for child in wait[1]) or any(child.failure is not None for child in wait[1])
+        if kind == "join_any":
+            return any(child.done for child in wait[1])
+        if kind == "pending_group":
+            return all(task.done() for task in wait[1])
         if kind == "race":
             race = wait[1]
             return race.winner is not None or all(child.done for child in race.strands)
@@ -1357,7 +1522,7 @@ class Strands:
                 how, value = "throw", given_up
         if wait is not None and how == "throw":
             self.give_up(wait)
-        if wait is not None and wait[0] in ("join", "race") and how == "send":
+        if wait is not None and wait[0] in ("join", "join_any", "race") and how == "send":
             value = wait[1]
         strand.wait = strand.resume = None
         self.current = strand
@@ -1368,10 +1533,12 @@ class Strands:
         saved_actors = world.actor_stack
         saved_tainted = world.model_tainted
         saved_allowances = world.allowance_stack
+        saved_output_buffer = world.output_buffer
         world.handler_stacks = strand.handler_stacks
         world.actor_stack = strand.actor_stack
         world.model_tainted = strand.model_tainted
         world.allowance_stack = strand.allowance_stack
+        world.output_buffer = strand.output_buffer
         world.hold = hold
         world.busy = True
         try:
@@ -1389,10 +1556,12 @@ class Strands:
             strand.actor_stack = world.actor_stack
             strand.model_tainted = world.model_tainted
             strand.allowance_stack = world.allowance_stack
+            strand.output_buffer = world.output_buffer
             world.handler_stacks = saved_handlers
             world.actor_stack = saved_actors
             world.model_tainted = saved_tainted
             world.allowance_stack = saved_allowances
+            world.output_buffer = saved_output_buffer
             world.busy = False
             world.hold = None
             self.current = None
@@ -1400,8 +1569,15 @@ class Strands:
                 strand.hold.leave()
         if strand.done:
             self.strands.remove(strand)
+            strand.revision_pins.clear()
+            strand.revision_fuel = None
             if strand.failure is not None:
-                if strand.alone:
+                handler = self.failure_handlers.pop(strand.owner_id, None)
+                if handler is not None and isinstance(strand.failure, EnglishError) and strand.failure.recoverable:
+                    handler(strand.failure)
+                elif handler is not None:
+                    raise strand.failure
+                elif strand.alone:
                     raise strand.failure
                 if strand.detached:
                     world.report_async_error(strand.failure)
@@ -1423,14 +1599,16 @@ class Strands:
             task = self.pending.pop(wait[1], None)
             if task is not None and hasattr(wait[1], "cancel"):
                 wait[1].cancel()
-        elif wait[0] in ("join", "race"):
-            for child in wait[1] if wait[0] == "join" else wait[1].strands:
+        elif wait[0] in ("join", "join_any", "race"):
+            for child in wait[1] if wait[0] in ("join", "join_any") else wait[1].strands:
                 self.abandon(child)
 
     def abandon(self, strand):
         if strand.done:
             return
         strand.done = True
+        strand.revision_pins.clear()
+        strand.revision_fuel = None
         if strand in self.strands:
             self.strands.remove(strand)
         if strand.wait is not None:
@@ -1507,6 +1685,11 @@ class Strands:
             if strand.wait is not None and times:
                 soonest = min(times)
                 due = soonest if due is None else min(due, soonest)
+        if self.strands:
+            from ._deadlines import next_due as obligation_due
+            obligation = obligation_due(self.world)
+            if obligation is not None:
+                due = obligation if due is None else min(due, obligation)
         return due
 
     def stuck(self):
@@ -1518,7 +1701,11 @@ class Strands:
 
     def close(self):
         for strand in self.strands:
-            strand.coro.close()
+            try:
+                strand.coro.close()
+            finally:
+                strand.revision_pins.clear()
+                strand.revision_fuel = None
         self.strands = []
         self.pending = {}
 
@@ -1530,6 +1717,8 @@ class Strands:
                 if self.world.ended:
                     self.close()
                     return
+                from ._deadlines import fire_due
+                fire_due(self.world, self.now())
                 strand = self.ready()
                 if strand is not None:
                     self.go_on(strand)
@@ -1556,6 +1745,8 @@ class Strands:
                 if self.world.ended:
                     self.close()
                     return
+                from ._deadlines import fire_due
+                fire_due(self.world, self.now())
                 if until is not None and until.done and self.keeps_going:
                     return
                 strand = self.ready()
@@ -1563,7 +1754,12 @@ class Strands:
                     self.go_on(strand)
                     continue
                 due = self.next_due()
-                if due is None and not self.pending:
+                pending_tasks = list(self.pending)
+                for waiting in self.strands:
+                    if waiting.wait is not None and waiting.wait[0] == "pending_group":
+                        pending_tasks.extend(waiting.wait[1])
+                pending_tasks = list(dict.fromkeys(pending_tasks))
+                if due is None and not pending_tasks:
                     if not self.keeps_going:
                         self.stuck()
                     if until is not None and until.done:
@@ -1573,7 +1769,7 @@ class Strands:
                     continue
                 self.wake = self.loop.create_future()
                 timeout = None if due is None or self.simulated else max(0, due - self.now())
-                finished, _ = await asyncio.wait(list(self.pending) + [self.wake], timeout=timeout,
+                finished, _ = await asyncio.wait(pending_tasks + [self.wake], timeout=timeout,
                                                  return_when=asyncio.FIRST_COMPLETED)
                 for task in finished:
                     if task is not self.wake:
@@ -1583,6 +1779,62 @@ class Strands:
         finally:
             self.driving = False
             self.wake = None
+
+
+async def join_bounded(strands, works, limit):
+    current = strands.current
+    pending = iter(works)
+    active = []
+    records = []
+    flushed = 0
+    exhausted = False
+
+    def flush_ready():
+        nonlocal flushed
+        while flushed < len(records) and records[flushed][0].done:
+            for text in records[flushed][1]:
+                strands.world.out(text)
+            flushed += 1
+
+    def start_next():
+        nonlocal exhausted
+        while not exhausted and len(active) < limit:
+            try:
+                work = next(pending)
+            except StopIteration:
+                exhausted = True
+                break
+            output_buffer = []
+            child = strands.begin(work, alone=False, output_buffer=output_buffer)
+            child.hold = current.hold
+            child.limits = list(current.limits)
+            active.append(child)
+            records.append((child, output_buffer))
+
+    try:
+        start_next()
+        while active:
+            await Pause(("join_any", active))
+            flush_ready()
+            failed = next((child for child in active if child.failure is not None), None)
+            if failed is not None:
+                raise failed.failure
+            active[:] = [child for child in active if not child.done]
+            start_next()
+    except BaseException as error:
+        waiting = [child.wait[1] for child in active
+                   if child.wait is not None and child.wait[0] == "pending"]
+        for child in active:
+            strands.abandon(child)
+        if waiting and not isinstance(error, GeneratorExit):
+            await Pause(("pending_group", waiting))
+        flush_ready()
+        raise
+    finally:
+        for work in pending:
+            close = getattr(work, "close", None)
+            if close is not None:
+                close()
 
 
 # ------------------------------------------------------------------ files
@@ -2022,7 +2274,12 @@ def fmt(value, type_):
     """Render a value the way a person would write it."""
     if value is None:
         return "nothing"
+    from ._realities import RealitySet
+    if type(value) is RealitySet:
+        return str(value)
     type_ = type_.rstrip("?")  # "money?" is money that turned out to be there
+    if isinstance(value, RealValue):
+        return repr(value.value)
     if type_ == "money":
         cents = scaled(value, 2)
         sign = "-" if cents < 0 else ""
@@ -2031,6 +2288,8 @@ def fmt(value, type_):
     currencies = active_currencies()
     if type_ in currencies:
         sym, dec = currencies[type_]
+        if sym == "":
+            return _number(value)
         units = scaled(value, dec)
         sign = "-" if units < 0 else ""
         if dec == 0:
@@ -2039,6 +2298,8 @@ def fmt(value, type_):
             whole, rest = divmod(abs(units), 10 ** dec)
             num_s = f"{whole:,}" + (f".{rest:0{dec}d}" if rest else "")
         return f"{sign}{sym}{num_s}" if sym else f"{sign}{num_s} {type_}"
+    if type_ == "tensor" and hasattr(value, "shape") and hasattr(value, "to_list"):
+        return f"Tensor[{value.shape}]: {value.to_list()}"
     if type_ == "number":
         return _number(value)
     if type_ == "percent":
@@ -2458,6 +2719,9 @@ def unique_items(items):
 def _to_json_obj(value, type_="", seen=None, spec=None, defs=None):
     if value is None:
         return None
+    from ._realities import RealitySet
+    if type(value) is RealitySet:
+        return list(value.labels)
     if isinstance(spec, tuple) and spec[0] == "ref" and defs is not None:
         spec = defs.get(spec[1])
     if isinstance(spec, tuple) and spec[0] == "opt":

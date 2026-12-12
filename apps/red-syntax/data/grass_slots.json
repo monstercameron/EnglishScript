@@ -1,0 +1,52 @@
+[
+  {
+    "terrain": "grass",
+    "roll": 0,
+    "slot": 1
+  },
+  {
+    "terrain": "grass",
+    "roll": 51,
+    "slot": 2
+  },
+  {
+    "terrain": "grass",
+    "roll": 102,
+    "slot": 3
+  },
+  {
+    "terrain": "grass",
+    "roll": 141,
+    "slot": 4
+  },
+  {
+    "terrain": "grass",
+    "roll": 166,
+    "slot": 5
+  },
+  {
+    "terrain": "grass",
+    "roll": 191,
+    "slot": 6
+  },
+  {
+    "terrain": "grass",
+    "roll": 216,
+    "slot": 7
+  },
+  {
+    "terrain": "grass",
+    "roll": 229,
+    "slot": 8
+  },
+  {
+    "terrain": "grass",
+    "roll": 242,
+    "slot": 9
+  },
+  {
+    "terrain": "grass",
+    "roll": 253,
+    "slot": 10
+  }
+]

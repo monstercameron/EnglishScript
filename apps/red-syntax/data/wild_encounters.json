@@ -1,0 +1,248 @@
+[
+  {
+    "place": "Pallet Town",
+    "slot": 1,
+    "species": "Pidgey",
+    "level": 3
+  },
+  {
+    "place": "Route 1",
+    "slot": 1,
+    "species": "Pidgey",
+    "level": 3
+  },
+  {
+    "place": "Route 1",
+    "slot": 2,
+    "species": "Rattata",
+    "level": 3
+  },
+  {
+    "place": "Route 1",
+    "slot": 3,
+    "species": "Rattata",
+    "level": 3
+  },
+  {
+    "place": "Route 1",
+    "slot": 4,
+    "species": "Rattata",
+    "level": 2
+  },
+  {
+    "place": "Route 1",
+    "slot": 5,
+    "species": "Pidgey",
+    "level": 2
+  },
+  {
+    "place": "Route 1",
+    "slot": 6,
+    "species": "Pidgey",
+    "level": 3
+  },
+  {
+    "place": "Route 1",
+    "slot": 7,
+    "species": "Pidgey",
+    "level": 3
+  },
+  {
+    "place": "Route 1",
+    "slot": 8,
+    "species": "Rattata",
+    "level": 4
+  },
+  {
+    "place": "Route 1",
+    "slot": 9,
+    "species": "Pidgey",
+    "level": 4
+  },
+  {
+    "place": "Route 1",
+    "slot": 10,
+    "species": "Pidgey",
+    "level": 5
+  },
+  {
+    "place": "Route 2",
+    "slot": 1,
+    "species": "Rattata",
+    "level": 3
+  },
+  {
+    "place": "Route 2",
+    "slot": 2,
+    "species": "Pidgey",
+    "level": 3
+  },
+  {
+    "place": "Route 2",
+    "slot": 3,
+    "species": "Pidgey",
+    "level": 4
+  },
+  {
+    "place": "Route 2",
+    "slot": 4,
+    "species": "Rattata",
+    "level": 4
+  },
+  {
+    "place": "Route 2",
+    "slot": 5,
+    "species": "Pidgey",
+    "level": 5
+  },
+  {
+    "place": "Route 2",
+    "slot": 6,
+    "species": "Weedle",
+    "level": 3
+  },
+  {
+    "place": "Route 2",
+    "slot": 7,
+    "species": "Rattata",
+    "level": 2
+  },
+  {
+    "place": "Route 2",
+    "slot": 8,
+    "species": "Rattata",
+    "level": 5
+  },
+  {
+    "place": "Route 2",
+    "slot": 9,
+    "species": "Weedle",
+    "level": 4
+  },
+  {
+    "place": "Route 2",
+    "slot": 10,
+    "species": "Weedle",
+    "level": 5
+  },
+  {
+    "place": "Route 22",
+    "slot": 1,
+    "species": "Rattata",
+    "level": 3
+  },
+  {
+    "place": "Route 22",
+    "slot": 2,
+    "species": "Nidoran M",
+    "level": 3
+  },
+  {
+    "place": "Route 22",
+    "slot": 3,
+    "species": "Rattata",
+    "level": 4
+  },
+  {
+    "place": "Route 22",
+    "slot": 4,
+    "species": "Nidoran M",
+    "level": 4
+  },
+  {
+    "place": "Route 22",
+    "slot": 5,
+    "species": "Rattata",
+    "level": 2
+  },
+  {
+    "place": "Route 22",
+    "slot": 6,
+    "species": "Nidoran M",
+    "level": 2
+  },
+  {
+    "place": "Route 22",
+    "slot": 7,
+    "species": "Spearow",
+    "level": 3
+  },
+  {
+    "place": "Route 22",
+    "slot": 8,
+    "species": "Spearow",
+    "level": 5
+  },
+  {
+    "place": "Route 22",
+    "slot": 9,
+    "species": "Nidoran F",
+    "level": 3
+  },
+  {
+    "place": "Route 22",
+    "slot": 10,
+    "species": "Nidoran F",
+    "level": 4
+  },
+  {
+    "place": "Viridian Forest",
+    "slot": 1,
+    "species": "Weedle",
+    "level": 4
+  },
+  {
+    "place": "Viridian Forest",
+    "slot": 2,
+    "species": "Kakuna",
+    "level": 5
+  },
+  {
+    "place": "Viridian Forest",
+    "slot": 3,
+    "species": "Weedle",
+    "level": 3
+  },
+  {
+    "place": "Viridian Forest",
+    "slot": 4,
+    "species": "Weedle",
+    "level": 5
+  },
+  {
+    "place": "Viridian Forest",
+    "slot": 5,
+    "species": "Kakuna",
+    "level": 4
+  },
+  {
+    "place": "Viridian Forest",
+    "slot": 6,
+    "species": "Kakuna",
+    "level": 6
+  },
+  {
+    "place": "Viridian Forest",
+    "slot": 7,
+    "species": "Metapod",
+    "level": 4
+  },
+  {
+    "place": "Viridian Forest",
+    "slot": 8,
+    "species": "Caterpie",
+    "level": 3
+  },
+  {
+    "place": "Viridian Forest",
+    "slot": 9,
+    "species": "Pikachu",
+    "level": 3
+  },
+  {
+    "place": "Viridian Forest",
+    "slot": 10,
+    "species": "Pikachu",
+    "level": 5
+  }
+]

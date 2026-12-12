@@ -1,6 +1,10 @@
+Use structured English.
+
 # Late fees: the same structures, in a less fanciful setting.
 
-A customer has an email (text) and a balance (money).
+A customer has:
+  An email (text).
+  A balance (money).
 A customer starts with a balance of $0.
 An invoice has an amount (money), a due day (number), and a payer (customer).
 
@@ -19,7 +23,10 @@ There is an invoice called Hosting whose amount is $200, whose due day is 5, and
 There is an invoice called Design whose amount is $1,500, whose due day is 18, and whose payer is Ada.
 There is an invoice called Coffee whose amount is $40, whose due day is 25, and whose payer is Grace.
 
+In every case, every customer's balance is at least $0.
+
 To remind a customer:
+  This verb changes only the customer's balance.
   For each overdue invoice of the customer:
     Add the late fee of the invoice to the customer's balance.
     Say "  {the invoice's name}: {the invoice's amount} was due on day {the invoice's due day}."

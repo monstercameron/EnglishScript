@@ -1,0 +1,58 @@
+[
+  {
+    "facing": "south",
+    "origin": "ground",
+    "destination": "ledge",
+    "across": 0,
+    "down": 1
+  },
+  {
+    "facing": "south",
+    "origin": "lawn",
+    "destination": "ledge edge",
+    "across": 0,
+    "down": 1
+  },
+  {
+    "facing": "south",
+    "origin": "lawn",
+    "destination": "ledge",
+    "across": 0,
+    "down": 1
+  },
+  {
+    "facing": "west",
+    "origin": "ground",
+    "destination": "west ledge",
+    "across": -1,
+    "down": 0
+  },
+  {
+    "facing": "west",
+    "origin": "lawn",
+    "destination": "west ledge",
+    "across": -1,
+    "down": 0
+  },
+  {
+    "facing": "east",
+    "origin": "ground",
+    "destination": "east ledge",
+    "across": 1,
+    "down": 0
+  },
+  {
+    "facing": "east",
+    "origin": "ground",
+    "destination": "east ledge edge",
+    "across": 1,
+    "down": 0
+  },
+  {
+    "facing": "east",
+    "origin": "lawn",
+    "destination": "east ledge",
+    "across": 1,
+    "down": 0
+  }
+]

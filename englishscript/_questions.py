@@ -1,0 +1,187 @@
+from __future__ import annotations
+
+
+import json
+import unicodedata
+
+from .lexer import EnglishError
+from .prover import SFind
+
+
+_CRITIC_OMIT_KEYS = frozenset({
+    "ast_sha256", "description", "detail", "evidence", "examples", "file", "line", "postconditions",
+    "preconditions", "prompt", "question", "rule", "rule_text", "source", "text", "usage",
+})
+_CRITIC_QUESTION_LIMIT = 20
+_CRITIC_QUESTION_LENGTH = 500
+
+
+def _walk_lines(lines):
+    for line in lines:
+        yield line
+        yield from _walk_lines(getattr(line, "children", ()))
+
+
+def _line_file(line, default_file):
+    if line is None:
+        return default_file
+    unit = getattr(line, "unit", None)
+    return getattr(unit, "file", None) or default_file
+
+
+def add_source_evidence(questions, parsed_lines, display_file):
+    by_location = {}
+    for line in _walk_lines(parsed_lines):
+        by_location.setdefault((
+            _line_file(line, display_file), getattr(line, "number", None)
+        ), line)
+    for question in questions:
+        if question.get("source") != "static":
+            continue
+        line = by_location.get((question.get("file", display_file), question.get("line")))
+        if line is not None:
+            question["evidence"] = getattr(line, "text", "").strip()
+    return questions
+
+
+def web_mutation_questions(compiler, parsed_lines, display_file):
+    if not compiler.uses_web():
+        return []
+    sends = [
+        line for line in _walk_lines(parsed_lines)
+        if getattr(line, "tokens", ()) and line.tokens[0].is_word("send")
+        and any(token.is_word("to") for token in line.tokens[1:])
+    ]
+    if not sends:
+        return []
+
+    questions = []
+    for line in sends:
+        location = (_line_file(line, display_file), getattr(line, "number", None))
+        questions.append({
+            "check": "unguarded_web_mutation",
+            "severity": "question",
+            "file": location[0],
+            "line": location[1],
+            "question": 'Does the receiving server verify that the caller may submit this request?',
+            "detail": 'This HTTP POST changes remote state. Local authority rules cannot prove that the receiving server checks the caller.',
+            "source": "static",
+            "advisory": False,
+            "operation": "HTTP POST",
+            "evidence": getattr(line, "text", "").strip(),
+        })
+    return questions
+
+
+def missing_find_policy_questions(find_nodes, display_file):
+    questions = []
+    seen = set()
+    for node in find_nodes:
+        if not isinstance(node, SFind) or node.has_none:
+            continue
+        line = node.line
+        unit = getattr(line, "unit", None)
+        file = getattr(unit, "file", None) or display_file
+        number = getattr(line, "number", None)
+        key = (file, number)
+        if key in seen:
+            continue
+        seen.add(key)
+        questions.append({
+            "check": "unhandled_optional_or_find",
+            "severity": "question",
+            "file": file,
+            "line": number,
+            "question": "What should happen when no solution is found here?",
+            "detail": 'Add an "If none exists:" fallback after this "Find" block.',
+            "source": "static",
+            "advisory": False,
+        })
+    return questions
+
+def _critic_safe_summary(value):
+    if isinstance(value, dict):
+        if value.get("private") is True or value.get("disclosed") is False:
+            return None
+        result = {}
+        for key, item in value.items():
+            if key in _CRITIC_OMIT_KEYS:
+                continue
+            safe = _critic_safe_summary(item)
+            if safe is not None:
+                result[key] = safe
+        return result
+    if isinstance(value, list):
+        result = []
+        for item in value:
+            safe = _critic_safe_summary(item)
+            if safe is not None:
+                result.append(safe)
+        return result
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    return None
+
+
+def _has_unsafe_text(value):
+    if isinstance(value, str):
+        return any(unicodedata.category(character) in {"Cc", "Cf", "Cs"} for character in value)
+    if isinstance(value, dict):
+        return any(_has_unsafe_text(key) or _has_unsafe_text(item) for key, item in value.items())
+    if isinstance(value, list):
+        return any(_has_unsafe_text(item) for item in value)
+    return False
+
+
+def critic_request_state(program_summary, static_questions):
+    summary = _critic_safe_summary(program_summary)
+    if not isinstance(summary, dict):
+        raise EnglishError("The critic could not prepare a safe program summary.", stage="run")
+    safe_questions = []
+    for question in static_questions:
+        if not isinstance(question, dict):
+            continue
+        safe = {key: question[key] for key in ("check", "severity", "question", "advisory", "operation")
+                if key in question}
+        safe_questions.append(safe)
+    payload = {"program": summary, "static_questions": safe_questions}
+    if _has_unsafe_text(payload):
+        raise EnglishError("The request contains a character I cannot send safely to the critic.", stage="run")
+    return json.dumps(
+        payload,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+
+
+def parse_critic_reply(reply):
+    def refuse(message):
+        raise EnglishError(message, stage="run", recoverable=True)
+
+    if reply is None:
+        refuse("The critic returned no reply.")
+    if not isinstance(reply, str):
+        refuse("The critic reply must be a JSON array of questions.")
+    try:
+        items = json.loads(reply)
+    except (ValueError, RecursionError):
+        refuse("The critic reply must be a JSON array of questions.")
+    if not isinstance(items, list) or len(items) > _CRITIC_QUESTION_LIMIT:
+        refuse(f"The critic reply must be an array of at most {_CRITIC_QUESTION_LIMIT} questions.")
+    questions = []
+    for item in items:
+        if not isinstance(item, str):
+            refuse("Every critic question must be plain text.")
+        question = item.strip()
+        if not question:
+            refuse("The critic reply cannot contain an empty question.")
+        if len(question) > _CRITIC_QUESTION_LENGTH:
+            refuse(f"A critic question cannot exceed {_CRITIC_QUESTION_LENGTH} characters.")
+        categories = {unicodedata.category(character) for character in question}
+        if "Cs" in categories:
+            refuse("A critic question contains invalid Unicode.")
+        if categories & {"Cc", "Cf"}:
+            refuse("A critic question contains console-control text.")
+        questions.append(question)
+    return questions

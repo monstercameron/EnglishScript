@@ -7,6 +7,8 @@ import itertools
 import math
 from typing import Callable
 
+from .lexer import EnglishError
+
 
 class InfVal:
     __slots__ = ("r", "d")
@@ -359,6 +361,8 @@ class SolveResult:
     assignment: dict[str, object]
     objective_values: tuple[Fraction, ...]
     steps_used: int
+    primal_verified: bool = False
+    guidance_calls: int = 0
 
 
 @dataclass
@@ -399,6 +403,69 @@ def _check_relation(lhs: Fraction, op: str, rhs: Fraction) -> bool:
     if op == "!=":
         return lhs != rhs
     raise ValueError(f"Unsupported relation: {op}")
+
+
+def verify_primal(model: ConstraintModel, assignment: dict[str, object]) -> bool:
+    if not isinstance(assignment, dict):
+        return False
+    if set(assignment) != {variable.name for variable in model.vars}:
+        return False
+    try:
+        for variable in model.vars:
+            value = assignment[variable.name]
+            if variable.kind in ("int", "rat"):
+                number = _as_fraction(value)
+                if variable.kind == "int" and number.denominator != 1:
+                    return False
+                if variable.lo is not None and number < _as_fraction(variable.lo):
+                    return False
+                if variable.hi is not None and number > _as_fraction(variable.hi):
+                    return False
+                if variable.domain and not any(
+                    number == _as_fraction(option) for option in variable.domain
+                ):
+                    return False
+            elif variable.kind == "choice":
+                if not any(_same_candidate(value, option) for option in variable.domain):
+                    return False
+            elif variable.kind == "subset":
+                if not isinstance(value, (tuple, list)):
+                    return False
+                if any(not any(_same_candidate(item, option) for option in variable.domain)
+                       for item in value):
+                    return False
+                if any(_same_candidate(value[i], value[j])
+                       for i in range(len(value)) for j in range(i + 1, len(value))):
+                    return False
+            elif variable.kind == "assign":
+                if not isinstance(value, dict) or len(value) != len(variable.keys):
+                    return False
+                if any(key not in value for key in variable.keys):
+                    return False
+                if any(not any(_same_candidate(value[key], option) for option in variable.domain)
+                       for key in variable.keys):
+                    return False
+            else:
+                return False
+        for constraint in model.linear:
+            lhs = sum(
+                (_as_fraction(coefficient) * _as_fraction(assignment[name])
+                 for name, coefficient in constraint.coeffs.items()),
+                Fraction(0),
+            )
+            if not _check_relation(lhs, constraint.op, _as_fraction(constraint.rhs)):
+                return False
+        for group in model.all_different:
+            if len(group) == 1 and group[0] in assignment and isinstance(assignment[group[0]], dict):
+                values = list(assignment[group[0]].values())
+            else:
+                values = [assignment[name] for name in group]
+            if any(_same_candidate(values[i], values[j])
+                   for i in range(len(values)) for j in range(i + 1, len(values))):
+                return False
+        return all(predicate(dict(assignment)) is True for predicate in model.predicates)
+    except Exception:
+        return False
 
 
 def _eval_objective(objective: Objective, assignment: dict[str, object]) -> Fraction:
@@ -1057,6 +1124,8 @@ def _solve_lexicographic_lp_mip(
             max_bb_nodes=max(1, max_steps),
             max_pivots=max(1, max_steps),
         )
+        if res.steps_used > max_steps and res.status != "limit":
+            return SolveResult("limit", dict(res.assignment), res.objective_values, res.steps_used)
         return res
 
     opt_vals: list[Fraction] = []
@@ -1071,8 +1140,9 @@ def _solve_lexicographic_lp_mip(
             max_pivots=budget,
         )
         total_steps += res.steps_used
-        if res.status != "optimal":
-            return SolveResult(res.status, res.assignment, tuple(opt_vals), total_steps)
+        if res.status != "optimal" or total_steps > max_steps:
+            status = "limit" if total_steps > max_steps else res.status
+            return SolveResult(status, res.assignment, tuple(opt_vals), total_steps)
         val = res.objective_values[0]
         opt_vals.append(val)
         last_assignment = res.assignment
@@ -1823,6 +1893,8 @@ def solve_model(
                 try:
                     proposed = branch_scorer(partial, chosen_var, list(candidates))
                     candidates = _validate_branch_order(candidates, proposed)
+                except EnglishError:
+                    raise
                 except Exception:
                     pass
             for val in candidates:
@@ -1866,13 +1938,15 @@ def solve_model(
     search(domains, bounds, 0)
 
     if hit_unbounded:
-        return SolveResult("unbounded", {}, (), steps_used)
+        return SolveResult("unbounded", {}, (), steps_used, guidance_calls=guidance_calls)
     if hit_limit:
-        return SolveResult("limit", dict(best_assignment or {}), best_obj_vals or (), steps_used)
+        return SolveResult("limit", dict(best_assignment or {}), best_obj_vals or (), steps_used,
+                           guidance_calls=guidance_calls)
     if best_assignment is None:
-        return SolveResult("infeasible", {}, (), steps_used)
+        return SolveResult("infeasible", {}, (), steps_used, guidance_calls=guidance_calls)
     status = "optimal" if model.objectives else "feasible"
-    return SolveResult(status, best_assignment, best_obj_vals or (), steps_used)
+    return SolveResult(status, best_assignment, best_obj_vals or (), steps_used,
+                       guidance_calls=guidance_calls)
 
 
 def solve_max_weight_matching(
@@ -1982,21 +2056,28 @@ def _solve_single_recourse_path(
     act_vars: list[str],
     path: list[LinearConstraint],
     strict_eps: Fraction = Fraction(0),
+    integer_vars: set[str] | None = None,
+    integer_steps: dict[str, Fraction] | None = None,
 ) -> dict[str, Fraction] | None:
     lp_vars: list[VarSpec] = []
     dp_names: dict[str, str] = {}
     dm_names: dict[str, str] = {}
     obj_coeffs: dict[str, Fraction] = {}
 
+    integer_vars = integer_vars or set()
+    integer_steps = integer_steps or {}
     for idx, name in enumerate(act_vars):
         dp = f"__dp_{idx}"
         dm = f"__dm_{idx}"
         dp_names[name] = dp
         dm_names[name] = dm
-        lp_vars.append(VarSpec(dp, "rat", lo=Fraction(0)))
-        lp_vars.append(VarSpec(dm, "rat", lo=Fraction(0)))
-        obj_coeffs[dp] = Fraction(1)
-        obj_coeffs[dm] = Fraction(1)
+        step = integer_steps.get(name, Fraction(1) if name in integer_vars else None)
+        kind = "int" if step is not None else "rat"
+        step = step or Fraction(1)
+        lp_vars.append(VarSpec(dp, kind, lo=Fraction(0)))
+        lp_vars.append(VarSpec(dm, kind, lo=Fraction(0)))
+        obj_coeffs[dp] = step
+        obj_coeffs[dm] = step
 
     lp_constraints: list[LinearConstraint] = []
     for c in path:
@@ -2009,8 +2090,9 @@ def _solve_single_recourse_path(
                 continue
             rhs -= coeff * current_frac.get(var_name, Fraction(0))
             if var_name in dp_names:
-                coeffs[dp_names[var_name]] = coeff
-                coeffs[dm_names[var_name]] = -coeff
+                step = integer_steps.get(var_name, Fraction(1) if var_name in integer_vars else None) or Fraction(1)
+                coeffs[dp_names[var_name]] = coeff * step
+                coeffs[dm_names[var_name]] = -coeff * step
         if op == "<":
             op = "<="
             rhs -= strict_eps
@@ -2025,7 +2107,8 @@ def _solve_single_recourse_path(
         return None
     deltas: dict[str, Fraction] = {}
     for name in act_vars:
-        delta = _as_fraction(res.assignment[dp_names[name]]) - _as_fraction(res.assignment[dm_names[name]])
+        step = integer_steps.get(name, Fraction(1) if name in integer_vars else None) or Fraction(1)
+        delta = step * (_as_fraction(res.assignment[dp_names[name]]) - _as_fraction(res.assignment[dm_names[name]]))
         if delta != 0:
             deltas[name] = delta
     return deltas
@@ -2050,6 +2133,8 @@ def solve_min_l1_recourse(
     current: dict[str, Fraction],
     actionable: set[str],
     target_paths: list[list[LinearConstraint]],
+    integer_vars: set[str] | None = None,
+    integer_steps: dict[str, Fraction] | None = None,
 ) -> list[dict[str, Fraction]]:
     current_frac = {k: _as_fraction(v) for k, v in current.items()}
     act_vars = sorted(actionable)
@@ -2060,13 +2145,13 @@ def solve_min_l1_recourse(
 
     for path in expanded_paths:
         has_strict = any(_normalize_op(c.op) in ("<", ">") for c in path)
-        sol = _solve_single_recourse_path(current_frac, act_vars, path, Fraction(0))
+        sol = _solve_single_recourse_path(current_frac, act_vars, path, Fraction(0), integer_vars, integer_steps)
         if sol is None:
             continue
         if has_strict and not _recourse_satisfies_path(current_frac, sol, path):
             sol = None
-            for eps in (Fraction(1, 100), Fraction(1, 1000), Fraction(1, 10000), Fraction(1, 1000000)):
-                trial = _solve_single_recourse_path(current_frac, act_vars, path, eps)
+            for eps in (Fraction(1, 1000000), Fraction(1, 10000), Fraction(1, 1000), Fraction(1, 100), Fraction(1)):
+                trial = _solve_single_recourse_path(current_frac, act_vars, path, eps, integer_vars, integer_steps)
                 if trial is not None and _recourse_satisfies_path(current_frac, trial, path):
                     sol = trial
                     break

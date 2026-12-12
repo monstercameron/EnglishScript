@@ -1,0 +1,72 @@
+Project A Journey to Pewter.
+Version 1.0.0.
+Requires EnglishScript 1.13.0 or later.
+
+Section Programs.
+
+The main program is Main.
+The browser program is Panel.
+The test program is Checks.
+
+Section Dependencies.
+
+Use the Page library.
+Use the glossary.
+
+Section Arguments.
+
+The player is text, initially "RED".
+
+Section Settings.
+
+The opening duration is 144.
+The screen width is 160.
+The screen height is 144.
+
+Section Data.
+
+The base stats come from "data/base_stats.json".
+The battle moves come from "data/battle_moves.json".
+The borders come from "data/borders.json".
+The character portraits come from "data/character_portraits.json".
+The doorways come from "data/doorways.json".
+The effect immunities come from "data/effect_immunities.json".
+The evolutions come from "data/evolutions.json".
+The field finds come from "data/field_finds.json".
+The field signs come from "data/field_signs.json".
+The grass slots come from "data/grass_slots.json".
+The landmark words come from "data/landmark_words.json".
+The ledge hops come from "data/ledge_hops.json".
+The map layouts come from "data/map_layouts.json".
+The map locations come from "data/map_locations.json".
+The offers come from "data/offers.json".
+The people come from "data/people.json".
+The scores come from "data/scores.json".
+The sights come from "data/sights.json".
+The sound effects come from "data/sound_effects.json".
+The species cries come from "data/species_cries.json".
+The species traits come from "data/species_traits.json".
+The species types come from "data/species_types.json".
+The tile meanings come from "data/tile_meanings.json".
+The topic replies come from "data/topic_replies.json".
+The town map selections come from "data/town_map_selections.json".
+The trainer supplies come from "data/trainer_supplies.json".
+The trainer teams come from "data/trainer_teams.json".
+The type matchups come from "data/type_matchups.json".
+The wild encounters come from "data/wild_encounters.json".
+
+Section Artwork.
+
+The lettering comes from "assets/lettering.json".
+The opening comes from "assets/opening.json".
+The overworld comes from "assets/overworld.json".
+The rock portraits come from "assets/rock_portraits.json".
+The starter backs come from "assets/starter_backs.json".
+The starter fronts come from "assets/starter_fronts.json".
+The wild portraits come from "assets/wild_portraits.json".
+
+Section Permissions.
+
+Allow reading the data folder.
+Allow reading the assets folder.
+Deny network access.

@@ -2144,7 +2144,7 @@ class TodoExample(InTemporaryFolder, Base):
 class SyntaxDocument(Base):
     """docs/SYNTAX.md is executable: its examples must behave as written."""
 
-    FENCE = re.compile(r"^```(\w+)\n(.*?)^```", re.M | re.S)
+    FENCE = re.compile(r"^```([\w-]+)\n(.*?)^```", re.M | re.S)
 
     def blocks(self, kind):
         text = (ROOT / "docs" / "SYNTAX.md").read_text(encoding="utf-8")
@@ -2176,6 +2176,41 @@ class SyntaxDocument(Base):
                 except EnglishError as error:
                     self.fail(error.render())
                 self.assertEqual(said, self.stated_output(body))
+
+    def test_standalone_examples_run_and_match_stated_output(self):
+        examples = self.blocks("englishscript-standalone")
+        self.assertGreaterEqual(len(examples), 5)
+        for body in examples:
+            with self.subTest(body.strip().splitlines()[0]):
+                try:
+                    said = self.run_here(body)
+                except EnglishError as error:
+                    self.fail(error.render())
+                self.assertEqual(said, self.stated_output(body))
+
+    def test_development_examples_compile_independently(self):
+        examples = self.blocks("englishscript-dev")
+        self.assertGreaterEqual(len(examples), 51)
+        constitution_examples = [body for body in examples if "<canonical-sha256>" in body]
+        self.assertEqual(len(constitution_examples), 1)
+
+        constitution = next(
+            body for body in self.blocks("text")
+            if body.lstrip().startswith("This chapter is a constitution.")
+        )
+        from englishscript import _constitution
+
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            (folder / "constitution.english").write_text(constitution, encoding="utf-8")
+            pin = _constitution.canonical_sha256(constitution)
+            for body in examples:
+                source = body.replace("<canonical-sha256>", pin)
+                with self.subTest(body=body.strip().splitlines()[0]):
+                    try:
+                        compile_source(source, folder=folder, name="main.english")
+                    except EnglishError as error:
+                        self.fail(error.render())
 
     def test_refused_examples_are_refused(self):
         world = self.blocks("englishscript")[0]
@@ -2848,7 +2883,7 @@ class Keeping(Base):
         self.refuses(self.WORLD + "Keep each card's line as \"x\".\nKeep Milk's line as \"y\".\n", "already kept")
 
     def test_values_that_never_settle_are_a_problem(self):
-        self.refuses("A box has a size (number).\nThere is a box called B whose size is 1.\n"
+        self.refuses("EnglishScript 1.13.\nA box has a size (number).\nThere is a box called B whose size is 1.\n"
                      "Keep each box's size as its size + 1.\n", "would not settle", stage="run")
 
     def test_a_rule_still_holds(self):

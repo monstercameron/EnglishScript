@@ -1,0 +1,413 @@
+Use structured English.
+Chapter Pack.
+This chapter shares only pack, Stock, supply, navigate the menus, draw the menu, examine, collect, available feature, potion refusal, restore and toss.
+
+Use the page library.
+From Adventure, use Foundation.
+From Battles, use Battle and Party.
+From World, use Maps.
+From Presentation, use Lettering, Sound and Town Map.
+
+Section Inventory.
+
+A supply is one of potion, ball, antidote, moon stone or hp up.
+A shop row is a whole number from 0 through 2.
+A pack has:
+  An inventory (tally of supplies) and some found (set of text).
+  A cursor (number), a notice (text), a save request (number) and a shop item (shop row).
+A pack starts with a cursor of 0, a notice of "", a save request of 0 and a shop item of 0.
+There is a pack called Stock.
+
+Section Discoveries.
+
+The field finds give a place (text), a supply (supply) and a found message (text) for a source (text):
+  Read from field finds.
+
+To collect a source (text) into a pack:
+  If the source is in the pack's found, stop.
+  Let the find be the field finds for the source or else fail because "Unknown find: {the source}.".
+  Let the supply be the find's supply.
+  Let the old count be the count of the supply in the pack's inventory.
+  Add the source to the pack's found.
+  Set the count of the supply in the pack's inventory to the old count + 1.
+  Set Journey's mode to dialogue.
+  Set Journey's message to the find's found message.
+  Sound "item".
+
+To work out the available feature (text) at a column (number) by a map row (number):
+  Let the item be the feature at the column by the map row.
+  Let the discovery be the field finds for the item.
+  If the discovery is not nothing and Journey's place is the discovery's place and the item is in Stock's found:
+    The answer is "".
+  The answer is the item.
+
+Section Menus and shop.
+
+Let the pokemon entry be 0.
+Let the item entry be 1.
+Let the trainer entry be 2.
+Let the save entry be 3.
+Let the last field entry be 4.
+
+Let the last shop row always be the upper bound of shop row.
+
+The offers give an item (supply), a label (text) and a price (coin amount) for each row (shop row):
+  Read from offers.
+
+The catalogue indexes the offers by item.
+For every offer in the offers:
+  Expect the offer's price to be more than 0 coins.
+
+To buy an item (supply) for a pack:
+  Let the offer be the catalogue for the item.
+  Require the offer to exist.
+  Change only Journey's wallet, the pack's inventory,
+    the pack's notice and Score.
+  Let the price be the offer's price.
+  Let the old balance be Journey's wallet.
+  Let the old count be the count of the item in the pack's inventory.
+
+  If the old balance is less than the price, finish with:
+    Leave Journey's wallet and the pack's inventory unchanged.
+    Set the pack's notice to "NOT ENOUGH MONEY".
+
+  Let the remaining balance be the old balance - the price.
+  Let the updated count be the old count + 1.
+  Finish with:
+    Set Journey's wallet to the remaining balance.
+    Set the count of the item in the pack's inventory to the updated count.
+    Sound "item".
+    Set the pack's notice to "ITEM BOUGHT".
+
+Example "A 300 coin potion costs one coin more than the buyer has":
+  Set Journey's wallet to 299 coins.
+  Buy potion for Stock.
+  Expect Stock's notice to be "NOT ENOUGH MONEY".
+  Expect Journey's wallet to be 299 coins.
+  Expect the count of potions in Stock's inventory to be 0.
+
+Example "Exactly 300 coins buys one potion":
+  Set Journey's wallet to 300 coins.
+  Buy potion for Stock.
+  Expect Stock's notice to be "ITEM BOUGHT".
+  Expect Journey's wallet to be 0 coins.
+  Expect the count of potions in Stock's inventory to be 1.
+
+Section Field interactions.
+
+The field signs are wording (text) for a sign (text), in that order:
+  Read from field signs.
+
+To work out the inscription (text) for a sign (text):
+  If the sign is "TEXT_PALLETTOWN_PLAYERSHOUSE_SIGN", answer "{Journey's trainer}'s house".
+  If the sign is "TEXT_PALLETTOWN_RIVALSHOUSE_SIGN", answer "{Journey's rival}'s house".
+  Let the notice be the field signs for the sign.
+  The answer is the notice's wording or else "TRAINER TIPS: Check your POKEMON and items often!".
+
+To examine:
+  Let the item be the available feature at the column ahead by the row ahead.
+  If the item is "", stop.
+  Set Journey's mode to dialogue.
+  Let the discovery be the field finds for the item.
+  If the discovery is nothing:
+    Set Journey's message to the inscription for the item.
+    Stop.
+  Collect the item into Stock.
+
+Section Using supplies.
+
+To work out the potion refusal (text, if any) for a fighter with a pack:
+  If the count of potions in the pack's inventory is 0, answer "NO POTIONS".
+  If the fighter's species is "", answer "NO POKEMON".
+  If the fighter's health is 0 HP, answer "CANNOT USE".
+  If the fighter's health is at least the fighter's maximum health, answer "HP IS FULL".
+  The answer is nothing.
+
+To restore a fighter with a pack:
+  Require the potion refusal for the fighter with the pack to be nothing.
+  Change only the fighter's health and the pack's inventory.
+  Let the old health be the fighter's health.
+  Let the limit be the fighter's maximum health.
+  Let the missing health be the limit - the old health.
+  Let the healing be the smaller of 20 HP and the missing health.
+  Let the restored health be the old health + the healing.
+
+  Finish with:
+    Set the fighter's health to the restored health.
+    Subtract 1 from the count of potions in the pack's inventory.
+    Expect the fighter's health to be more than the old health.
+
+To treat a fighter with a pack:
+  Let the refusal be the potion refusal for the fighter with the pack.
+  If the refusal is not nothing:
+    Set the pack's notice to the refusal.
+    Stop.
+  Restore the fighter with the pack.
+  Set the pack's notice to "HP RESTORED".
+  If Journey's mode is not battle bag:
+    Sound "heal".
+    Stop.
+  Set Journey's mode to battle.
+  Now Score is not cued.
+  Respond.
+  If Score is not cued:
+    Sound "heal".
+
+To cure a fighter with a pack:
+  If the count of antidotes in the pack's inventory is less than 1:
+    Set the pack's notice to "NO ANTIDOTES".
+    Stop.
+  If the fighter's status is not poisoned:
+    Set the pack's notice to "NO POISON TO CURE".
+    Stop.
+  Set the fighter's status to healthy.
+  Subtract 1 from the count of antidotes in the pack's inventory.
+  Set the pack's notice to "POISON CURED".
+  Sound "heal".
+  If Journey's mode is not battle bag, stop.
+  Set Journey's mode to battle.
+  Respond.
+
+To toss with a pack:
+  If the count of balls in the pack's inventory is 0:
+    Set the pack's notice to "NO POKE BALLS".
+    Stop.
+  If Journey's mode is not battle bag:
+    Set the pack's notice to "USE IN BATTLE".
+    Stop.
+  Attempt the catch, giving the result.
+  Depending on the result, covering every case:
+    For ineligible:
+      Set the pack's notice to "TRAINER'S POKEMON".
+    For full party:
+      Set the pack's notice to "PARTY IS FULL".
+    For caught or broke free:
+      Subtract 1 from the count of balls in the pack's inventory.
+      Set Journey's mode to battle.
+      If the result is broke free:
+        Respond.
+
+Section Menu actions.
+
+To check an adventure with a pack:
+  If the adventure's parcel is 1:
+    Set the pack's notice to "OAK'S PARCEL".
+  Otherwise if the adventure's tm34 is 1:
+    Set the pack's notice to "TM34 BIDE".
+  Otherwise:
+    Set the pack's notice to "NO KEY ITEM".
+
+To map a place (text) with a pack:
+  If Journey's mode is battle bag:
+    Set the pack's notice to "NOT IN BATTLE".
+  Otherwise:
+    Set Journey's mode to town map.
+    Set Journey's selection to the town pin for the place.
+    Set the pack's notice to "".
+
+To leave the bag for a pack:
+  If Journey's mode is battle bag:
+    Set Journey's mode to battle.
+    Stop.
+  Set Journey's mode to field menu.
+  Set the pack's cursor to 1.
+
+To unpack a pack:
+  Depending on the pack's cursor:
+    For 0:
+      Treat Combat's ally with the pack.
+    For 1:
+      Toss with the pack.
+    For 2:
+      Cure Combat's ally with the pack.
+    For 3:
+      Set the pack's notice to "MOON STONE".
+    For 4:
+      Set the pack's notice to "HP UP".
+    For 5:
+      Check Journey with the pack.
+    For 6, when Journey's town map is 1:
+      Map Journey's place with the pack.
+    Otherwise:
+      Leave the bag for the pack.
+
+To pause an adventure for a pack with a key (text):
+  If the key is "start":
+    Set the adventure's mode to field menu.
+    Set the pack's cursor to the pokemon entry.
+    Set the pack's notice to "".
+
+To close an adventure for a pack with a key (text):
+  If the key is one of "b", "a" or "start":
+    Set the adventure's mode to field menu.
+    Set the pack's cursor to the trainer entry.
+
+To work out the next cursor (number) from a cursor (number) for a key (text) with a limit (number):
+  If the key is "up" and the cursor is at most 0, answer the limit.
+  If the key is "down" and the cursor is at least the limit, answer 0.
+  Choose the answer by the key:
+    For "up", use the cursor - 1.
+    For "down", use the cursor + 1.
+    Otherwise, use the cursor.
+
+To arrange a roster for a pack with a key (text):
+  If the key is "b" and Journey's mode is battle party:
+    Set Journey's mode to battle.
+    Set the pack's cursor to 0.
+    Stop.
+  If the key is "b":
+    Set Journey's mode to field menu.
+    Set the pack's cursor to 0.
+    Stop.
+  Let the last slot be the roster's count - 1.
+  Set the pack's cursor to the next cursor from the pack's cursor for the key with the last slot.
+  If the key is not "a", stop.
+  If the roster's count is 0, stop.
+  Let the slot be the pack's cursor + 1.
+  Let the former ally be Combat's ally.
+  Switch to the slot.
+  Set the pack's notice to the roster's notice.
+  If Journey's mode is not battle party, stop.
+  If Combat's ally is the same fighter as the former ally, stop.
+  Set Journey's mode to battle.
+  Respond.
+
+To scroll a pack with a key (text):
+  If the key is one of "b" or "start":
+    Set Journey's mode to walk.
+    Stop.
+  Set the pack's cursor to the next cursor from the pack's cursor for the key with the last field entry.
+  If the key is not "a", stop.
+  If the pack's cursor is the pokemon entry:
+    Set Journey's mode to party.
+    Set the pack's cursor to 0.
+    Set the pack's notice to "".
+  Otherwise if the pack's cursor is the item entry:
+    Set Journey's mode to bag.
+    Set the pack's cursor to 0.
+    Set the pack's notice to "".
+  Otherwise if the pack's cursor is the trainer entry:
+    Set Journey's mode to trainer card.
+  Otherwise if the pack's cursor is the save entry:
+    Add 1 to the pack's save request.
+    Set the pack's notice to "SAVE REQUESTED".
+  Otherwise:
+    Set Journey's mode to walk.
+
+To browse a pack with a key (text):
+  If the key is "b":
+    Leave the bag for the pack.
+    Set the pack's notice to "".
+    Stop.
+  Let the last item be 6.
+  If Journey's town map is 1:
+    Set the last item to 7.
+  Set the pack's cursor to the next cursor from the pack's cursor for the key with the last item.
+  If the key is "a":
+    Unpack the pack.
+
+To shop a pack with a key (text):
+  If the key is "b":
+    Set Journey's mode to walk.
+    Set the pack's notice to "".
+    Stop.
+  Let the next row (number) be the pack's shop item.
+  If the key is "up":
+    Subtract 1 from the next row.
+  If the key is "down":
+    Add 1 to the next row.
+  If the next row is less than 0:
+    Set the next row to the last shop row.
+  If the next row is more than the last shop row:
+    Set the next row to 0.
+  Set the pack's shop item to the next row.
+  If the key is "a":
+    Let the offer be the offers for the pack's shop item or else fail because "Missing shop row.".
+    Buy the offer's item for the pack.
+
+To navigate the menus with a key (text):
+  Depending on Journey's mode:
+    For walk:
+      Pause Journey for Stock with the key.
+    For trainer card:
+      Close Journey for Stock with the key.
+    For party or battle party:
+      Arrange Team for Stock with the key.
+    For field menu:
+      Scroll Stock with the key.
+    For bag or battle bag:
+      Browse Stock with the key.
+    For shop:
+      Shop Stock with the key.
+
+To draw the menu:
+  Fill Screen from 0 by 0 with 160 over 144 as 3.
+  Fill Screen from 3 by 3 with 154 over 138 as 0.
+  Depending on Journey's mode:
+    For field menu:
+      Inscribe "MENU" at 12 by 10.
+      Inscribe "POKEMON" at 25 by 27.
+      Inscribe "ITEM" at 25 by 43.
+      Inscribe "TRAINER" at 25 by 59.
+      Inscribe "SAVE" at 25 by 75.
+      Inscribe "EXIT" at 25 by 91.
+      Let the y be 27 + Stock's cursor * 16.
+      Inscribe ">" at 12 by the y.
+      Inscribe Stock's notice at 12 by 119.
+    For party or battle party:
+      Inscribe "POKEMON" at 12 by 8.
+      If Team's count is 0:
+        Inscribe "NO POKEMON" at 12 by 28.
+      Let the slot be 1.
+      For each member in Team's members:
+        Let the height be 22 + (the slot - 1) * 14.
+        Inscribe "{the member's species} L{the member's level} {the member's health}/{the member's maximum health}" at 22 by the height.
+        Add 1 to the slot.
+      Let the y be 22 + Stock's cursor * 14.
+      Inscribe ">" at 10 by the y.
+      Inscribe Stock's notice at 12 by 110.
+      Inscribe "A SWITCH B BACK" at 12 by 128.
+    For bag or battle bag:
+      Inscribe "ITEM" at 12 by 8.
+      Inscribe "POTION X{the count of potions in Stock's inventory}" at 22 by 19.
+      Inscribe "POKE BALL X{the count of balls in Stock's inventory}" at 22 by 30.
+      Inscribe "ANTIDOTE X{the count of antidotes in Stock's inventory}" at 22 by 41.
+      Inscribe "MOON STONE X{the count of moon stones in Stock's inventory}" at 22 by 52.
+      Inscribe "HP UP X{the count of hp ups in Stock's inventory}" at 22 by 63.
+      If Journey's parcel is 1:
+        Inscribe "OAK'S PARCEL" at 22 by 74.
+      Otherwise if Journey's tm34 is 1:
+        Inscribe "TM34" at 22 by 74.
+      Otherwise:
+        Inscribe "-" at 22 by 74.
+      If Journey's town map is 1:
+        Inscribe "TOWN MAP" at 22 by 85.
+        Inscribe "CANCEL" at 22 by 96.
+      Otherwise:
+        Inscribe "CANCEL" at 22 by 85.
+      Let the y be 19 + Stock's cursor * 11.
+      Inscribe ">" at 10 by the y.
+      Inscribe Stock's notice at 10 by 114.
+      Inscribe "B BACK" at 10 by 130.
+    For trainer card:
+      Inscribe "TRAINER CARD" at 12 by 10.
+      Inscribe "NAME {Journey's trainer}" at 12 by 32.
+      Inscribe "MONEY {Journey's wallet}" at 12 by 49.
+      If Journey's badge is 1:
+        Inscribe "BOULDERBADGE" at 12 by 70.
+      Otherwise:
+        Inscribe "NO BADGES" at 12 by 70.
+      Inscribe "B BACK" at 12 by 125.
+    For shop:
+      Inscribe "POKE MART" at 12 by 8.
+      Let the position be 0.
+      While the position is at most the last shop row:
+        Let the display index (shop row) be the position.
+        Let the offer be the offers for the display index or else fail because "Missing shop row.".
+        Inscribe "{the offer's label} {the offer's price}" at 22 by (26 + the position * 16).
+        Add 1 to the position.
+      Let the y be 26 + Stock's shop item * 16.
+      Inscribe ">" at 10 by the y.
+      Inscribe "MONEY {Journey's wallet}" at 12 by 80.
+      Inscribe Stock's notice at 12 by 100.
+      Inscribe "A BUY  B EXIT" at 12 by 122.

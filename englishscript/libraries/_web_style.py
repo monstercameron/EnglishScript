@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from fractions import Fraction
 
+from .._accessibility import contrast_ratio
 from ..lexer import EnglishError
 
 SAFE_COLORS = frozenset({"white", "black", "transparent", "current"})
@@ -79,6 +80,14 @@ def look_class(name):
     if not name or not str(name).strip():
         return ""
     return "look-" + slugify(name)
+
+
+def container_class(name):
+    return "es-container-" + slugify(name)
+
+
+def container_name(name):
+    return "es-self-box"
 
 
 def layer_class(name):
@@ -272,7 +281,37 @@ def _emit_look_rules(selector, look_def, palette_tokens):
         if inner_lines:
             lines.append(f"@media ({media_query}) {{\n  " + "\n  ".join(inner_lines) + "\n}")
 
+    container_name = look_def.get("container_name") or container_name_for_look(look_def)
+    for container_query, container_rules in look_def.get("containers", ()):
+        cprops = [(p, _eval_rule_val(v, palette_tokens)) for p, v in container_rules]
+        outer_c, inner_c, _ = _split_props(cprops)
+        container_lines = []
+        if outer_c:
+            container_lines.append(f"{selector} {{ {_decls(outer_c)}; }}")
+        if inner_c:
+            container_lines.append(f"{selector}:not(.es-panel):not(.es-expander) {{ {_decls(inner_c)}; }}")
+            container_lines.append(f"{selector}.es-panel > .es-panel-body, {selector}.es-expander > .es-expander-body {{ {_decls(inner_c)}; }}")
+        if container_lines:
+            rules = "\n  ".join(container_lines)
+            lines.append(f"@container {container_name} ({container_query}) {{\n  " + rules + "\n}")
+
     return lines
+
+
+def container_name_for_look(look_def):
+    return container_name(look_def.get("name", ""))
+
+
+def can_host_container_query(kind, looks):
+    if kind not in ("panel", "expander") or not looks:
+        return False
+    return all(
+        not look.get("containers") or all(
+            all(prop in LAYOUT_PROPS for prop, _ in rules)
+            for _, rules in look.get("containers", ())
+        )
+        for look in looks
+    )
 
 
 def _eval_rule_val(val, palette_tokens):
@@ -317,6 +356,7 @@ BASE_CSS = """
   [hidden] { display: none !important; }
   dialog.es-dialog:not([open]) { display: none !important; }
   .es-panel { min-width: 0; }
+  .es-self-container { display: block; width: 100%; min-width: 0; }
   .es-panel-title { margin: 0 0 0.5rem; font-size: 1.05rem; font-weight: 600; }
   .es-panel-body { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
   .es-header, .es-navigation, .es-sidebar, .es-article, .es-footer { display: flex; flex-direction: column; gap: 0.6rem; }
@@ -467,6 +507,20 @@ BASE_CSS = """
 def generate_css(palettes, active_palette, fonts, active_font, looks, kind_looks):
     parts = ["@layer es-base, es-kind, es-look, es-layer;", BASE_CSS]
 
+    if any(look.get("containers") for look in looks.values()):
+        parts.append(
+            "@layer es-base {\n"
+            "  .es-panel, .es-header, .es-navigation, .es-sidebar, .es-article, .es-footer, .es-dialog, .es-expander { "
+            "container-type: inline-size; }\n"
+            "}"
+        )
+        for name, look in looks.items():
+            if look.get("containers"):
+                parts.append(
+                    f"@layer es-base {{ .{container_class(name)} {{ container-type: inline-size; "
+                    f"container-name: {container_name(name)}; }} }}"
+                )
+
     token_lines = []
     dark_token_lines = []
     palette_tokens = set()
@@ -514,16 +568,3 @@ def generate_css(palettes, active_palette, fonts, active_font, looks, kind_looks
     if "</" in text:
         text = text.replace("</", "<\\/")
     return text
-
-
-def contrast_ratio(hex_a, hex_b):
-    def lum(h):
-        raw = h.lstrip("#")
-        if len(raw) in (3, 4):
-            raw = "".join(c * 2 for c in raw[:3])
-        r, g, b = (int(raw[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
-        lin = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in (r, g, b)]
-        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
-    la, lb = lum(hex_a), lum(hex_b)
-    hi, lo = max(la, lb), min(la, lb)
-    return (hi + 0.05) / (lo + 0.05)

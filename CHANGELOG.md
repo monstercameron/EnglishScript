@@ -2,6 +2,22 @@
 
 All notable changes to EnglishScript are documented in this file.
 
+## Unreleased — `codex/language-integration`
+
+This branch contains development after the recorded 1.13.0 release. `python -m englishscript --version` currently reports 1.41.0 as the parser syntax ceiling. These changes remain unreleased. Release completeness is pending.
+
+- Added branch implementations for System 1 `Recognize` with calibrated abstention (#13), grounded System 2 `Extract` (#14), role projected views (#15), semantic collection filtering (#111), hybrid site building (#16), and verified calculations (#112). The six focused suites pass 82 tests in this checkout.
+- Rechecked the earlier findings on model tools, generated cases, integrity and explanations. The four focused suites pass 71 tests. See [the follow-up review](docs/RESEARCH.md#49-follow-up-on-the-release-reviews) for the remaining limits.
+- Added local prototypes for event history (#135), named relationships (#136), a source-linked decision view (#137), and reader-study packets and scoring (#138). Their focused suites pass 50 tests. All four issues remain open. The reader study has no participant results.
+- The campaign project reads typed data from JSON and shares the same chapters across the program, browser and authored checks. Its [progress diagram](apps/red-syntax/progress.md) is checked against every pair of milestones.
+- Added typed page routes, unnamed markup, container queries and fields whose validity follows a declared value type. A field's wording remains available when it cannot be read as that type.
+- Added explicit judge assessments, glossary checks for translation, and comparison in both presentation orders. A tie yields `nothing`. The judge's score remains an opinion.
+- Added explicit comparisons with confidence thresholds and stable ordering by several stored fields. The prover separates cached judgments across different judge scopes.
+- Added export of reviewed public, synthetic concept examples and a model comparison command. The report separates measured outcomes on held-out cases from configured cost estimates.
+- Added library effect declarations and host-managed approval requests. The same file-access restrictions apply when an authored verb calls the library.
+- Added checks for linear changes across versions, exact ranges, finite pairs, answer counts and bounded lifecycle paths. Unsupported proof cases can remain unknown. See [the proof guide](docs/PROOFS.md) for the limits.
+- The experimental C11 and LLVM paths support a scalar subset with exact rational and USD arithmetic. The compiler checks proof metadata against the values used by the generated program before emitting LLVM assumptions.
+
 ## 1.13.0 — `E2`: Explainable Programming (`because`, `Explain`, & `Explain what would have to change`)
 - Added optional `because <text>` causal reason tags on `The answer is <value> because <text>.` (and `Choose the answer by:` rows) plus the built-in `explanation` record type with `summary (text)` and `factors (list of text)` (saying an explanation prints its `summary`).
 - Added `Explain <binding> [and let [the] <name> be the explanation].`, `Explain why <binding> is <value> [and let [the] <name> be the explanation].`, and `Explain what would have to change [in <target1>, ...] for <binding> to be <desired-value> [and let [the] <name> be the explanation].` (with `and set <target> to the explanation` and bare printing forms).

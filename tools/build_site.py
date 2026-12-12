@@ -79,6 +79,14 @@ EXAMPLES = [
      "Immutable value records, System 1 Judge, System 2 Ask the model, returning verbs, and System 3 compile-time proofs in one file."),
     ("showcase_1_0", "EnglishScript 1.0 showcase",
      "Refinement types, multi-word kinds, generics, behavioral contracts, privacy, atomic blocks, retries, multi-currency, seeded randomness, and System 3 proofs in EnglishScript 1.0.0."),
+    ("revision_lab", "Live Discount Revision Lab",
+     "Two proved rewrites, observed results, and restoration to revision 1. Edit a candidate body in the playground to try the same sealed contract."),
+]
+
+REVISION_CANDIDATE_FIXTURES = [
+    "site/revision_lab/rejected/aggressive.english",
+    "site/revision_lab/rejected/negative.english",
+    "site/revision_lab/rejected/fixed.english",
 ]
 
 
@@ -334,6 +342,9 @@ def site_extra_files():
     for name, _, _ in EXAMPLES:
         path = ROOT / "examples" / f"{name}.english"
         files[f"examples/{name}.english"] = path.read_text(encoding="utf-8").replace("\r\n", "\n")
+    for name in REVISION_CANDIDATE_FIXTURES:
+        path = ROOT / name
+        files[name] = path.read_text(encoding="utf-8").replace("\r\n", "\n")
     studio = ROOT / "examples" / "web_studio.english"
     if studio.is_file():
         files["examples/web_studio.english"] = studio.read_text(encoding="utf-8").replace("\r\n", "\n")

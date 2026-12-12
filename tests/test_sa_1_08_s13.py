@@ -3,11 +3,14 @@ import os
 import tempfile
 import unittest
 from contextlib import redirect_stdout, redirect_stderr
+from unittest.mock import patch
 
 import englishscript
 from englishscript import EnglishError, compile_source, prove_source
 from englishscript.__main__ import main as cli_main
 from englishscript.describe import build_certificate, render_certificate
+from englishscript.eval_challenge import MAX_SHRINK_STEPS, SplitMix64Rng, generate_value_for_type, shrink_value
+from englishscript.runtime import TaggedValue
 
 
 class TestSA108S13PropertyTesting(unittest.TestCase):
@@ -456,9 +459,35 @@ class TestSA108S13PropertyTesting(unittest.TestCase):
             "For 30 generated cases with a ts (list of tickets):\n"
             "  For example, the number of items in ts is less than 2.\n"
         )
+        import englishscript.eval_challenge as eval_challenge
+
         res_ul = compile_source(unique_list_shrink).test(seed=0)
         self.assertFalse(res_ul[0].held)
         self.assertNotIn("[ticket(code=0), ticket(code=0)]", res_ul[0].fact)
+
+        rejected_unique_candidates = (
+            "EnglishScript 1.8.\n"
+            "A ticket has a code (number).\n"
+            "No two tickets may have the same code.\n"
+            "For 2 generated cases with a ts (list of tickets):\n"
+            "  For example, the number of items in ts is 0.\n"
+        )
+        rejected = []
+        original_shrinker = eval_challenge.shrink_value
+
+        def duplicate_candidates(compiler, type_, value, *args, **kwargs):
+            if type_ == "list of ticket" and value:
+                duplicate = tuple(value) + tuple(value)
+                for _ in range(MAX_SHRINK_STEPS * 2):
+                    rejected.append(duplicate)
+                    yield duplicate
+                return
+            yield from original_shrinker(compiler, type_, value, *args, **kwargs)
+
+        with patch.object(eval_challenge, "shrink_value", side_effect=duplicate_candidates):
+            rejected_result = compile_source(rejected_unique_candidates).test(seed=0)
+        self.assertFalse(rejected_result[0].held)
+        self.assertEqual(len(rejected), MAX_SHRINK_STEPS)
 
         nested_verb_kind = (
             "EnglishScript 1.8.\n"
@@ -722,6 +751,66 @@ class TestSA108S13PropertyTesting(unittest.TestCase):
         self.assertEqual(len(res_mut), 1)
         self.assertFalse(res_mut[0].held)
         self.assertIn("Could not generate", res_mut[0].fact)
+
+    def test_s13_recursive_choice_shrinking_is_bounded_and_replayable(self):
+        src = (
+            "EnglishScript 1.8.\n"
+            "A tree is one of:\n"
+            "  leaf.\n"
+            "  branch with a sub (tree).\n"
+            "For 30 generated cases with a t (tree):\n"
+            "  For example, 1 is 2.\n"
+        )
+        program = compile_source(src)
+        generated = generate_value_for_type(
+            program.compiler, "tree", SplitMix64Rng(0), boundary_index=1
+        )
+        self.assertEqual(generated.tag, "branch")
+        generated_depth = 0
+        generated_tail = generated
+        while isinstance(generated_tail, TaggedValue) and generated_tail.tag == "branch":
+            generated_depth += 1
+            generated_tail = generated_tail.field("sub")
+        self.assertLessEqual(generated_depth, 5)
+        self.assertEqual(generated_tail, "leaf")
+
+        deep = TaggedValue("leaf")
+        for _ in range(1200):
+            deep = TaggedValue("branch", (("sub", deep),))
+        candidates = list(shrink_value(program.compiler, "tree", deep))
+        self.assertLessEqual(len(candidates), 100)
+        self.assertTrue(any(candidate is deep.field("sub") for candidate in candidates))
+
+        for candidate in candidates:
+            node = candidate
+            while isinstance(node, TaggedValue) and node.tag == "branch":
+                self.assertEqual(tuple(name for name, _ in node.fields), ("sub",))
+                node = node.field("sub")
+            self.assertIn(node.tag if isinstance(node, TaggedValue) else node, ("leaf",))
+            if isinstance(node, TaggedValue):
+                self.assertEqual(node.fields, ())
+
+        first = program.test(seed=0)[0]
+        printed_seed = int(first.fact.split("seed ", 1)[1].split(";", 1)[0])
+        replay = compile_source(src).test(seed=printed_seed)[0]
+        self.assertFalse(first.held)
+        self.assertEqual(first.fact, replay.fact)
+        self.assertIn(f"seed {printed_seed}", first.fact)
+        self.assertIn("t = leaf", first.fact)
+
+    def test_s13_recursive_choice_shrink_preserves_required_payload_type(self):
+        src = (
+            "EnglishScript 1.8.\n"
+            "A shape is one of:\n"
+            "  plain.\n"
+            "  wrapped with an inner (shape, if any).\n"
+            "For 2 generated cases with an s (shape):\n"
+            "  For example, s is plain.\n"
+        )
+        result = compile_source(src).test(seed=0)[0]
+        self.assertFalse(result.held)
+        self.assertIn("s = wrapped(inner=nothing)", result.fact)
+        self.assertNotIn("s = nothing", result.fact)
 
 
 if __name__ == "__main__":

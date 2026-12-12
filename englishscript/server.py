@@ -55,6 +55,7 @@ from urllib.parse import quote, urlparse
 from urllib.request import url2pathname
 
 from . import rename as renaming
+from ._math_notation import MATH_GLOSSES
 
 REFERENCE = "https://monstercameron.github.io/EnglishScript/reference.html"
 
@@ -753,6 +754,12 @@ class Server:
         formats = self.supports("textDocument", "hover", "contentFormat")
         markdown = not isinstance(formats, list) or "markdown" in formats
         position = doc.text.position(offset)
+        notation = self.math_notation_at(doc, number, col)
+        if notation is not None:
+            written, symbol, gloss, start, end = notation
+            text = f"{written} means {gloss} (\"{symbol}\")."
+            return {"contents": self._contents(text, markdown),
+                    "range": doc.text.range(number, start, end)}
 
         def holds(span):
             start, end = span["start"], span["end"]
@@ -930,6 +937,25 @@ class Server:
 
     # Suggestions ------------------------------------------------------------
 
+    def math_notation_at(self, doc, number, col):
+        line = doc.text.line(number)
+        if not self.math_symbols_enabled(doc, number):
+            return None
+        for match in re.finditer(r"<=>|<=|>=|!=|=>|\\[A-Za-z]+|[∀∃∈∉≤≥≠⇒⇔∧∨¬⊆·]", line):
+            if (match.start() <= col < match.end()
+                    and self.context(line[:match.start()]) in ("code", "fill")):
+                written = match.group()
+                detail = MATH_GLOSSES.get(written)
+                if detail is not None:
+                    return written, *detail, match.start(), match.end()
+        return None
+
+    @staticmethod
+    def math_symbols_enabled(doc, number):
+        from .lexer import read_source
+        lines = read_source(doc.text.text, problems=[])
+        return any(line.number <= number + 1 <= line.end_number and line.math_symbols for line in lines)
+
     @staticmethod
     def context(prefix):
         """Where the cursor is, given the line up to it: "code", "comment", "text" (in quotes) or "fill"."""
@@ -967,6 +993,20 @@ class Server:
         context = self.context(prefix)
         if context in ("comment", "text"):
             return []
+        math_prefix = re.search(r"\\[A-Za-z]*$", prefix)
+        if math_prefix and self.math_symbols_enabled(doc, number):
+            start = math_prefix.start()
+            span = doc.text.range(number, start, col)
+            return [{
+                "label": command,
+                "kind": 14,
+                "detail": f"{gloss} ({symbol})",
+                "filterText": command,
+                "insertText": symbol,
+                "textEdit": {"range": span, "newText": symbol},
+            } for command, (symbol, gloss) in MATH_GLOSSES.items()
+                if command.startswith(chr(92))
+                and command.startswith(math_prefix.group())]
         written = prefix.lstrip()
         if context == "code" and re.fullmatch(r"(?:[^\W\d_]\w*)?", written):  # nothing yet, or one word begun
             return self.sentence_starts(doc, number, col, len(prefix) - len(written))

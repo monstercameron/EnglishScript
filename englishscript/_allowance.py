@@ -1,0 +1,426 @@
+from __future__ import annotations
+
+from contextlib import contextmanager
+from dataclasses import dataclass
+from fractions import Fraction
+
+from .lexer import EnglishError
+
+
+@dataclass(frozen=True)
+class Allowance:
+    name: str
+    limit: Fraction
+    line: object = None
+
+
+@dataclass(frozen=True)
+class ExecutionProfile:
+    max_input_tokens: int
+    max_output_tokens: int
+    input_usd_per_million: Fraction
+    output_usd_per_million: Fraction
+
+    def __post_init__(self):
+        if isinstance(self.max_input_tokens, bool) or not isinstance(self.max_input_tokens, int) or self.max_input_tokens < 0:
+            raise ValueError("max_input_tokens must be a nonnegative integer")
+        if isinstance(self.max_output_tokens, bool) or not isinstance(self.max_output_tokens, int) or self.max_output_tokens < 0:
+            raise ValueError("max_output_tokens must be a nonnegative integer")
+        object.__setattr__(self, "input_usd_per_million", _fraction(self.input_usd_per_million))
+        object.__setattr__(self, "output_usd_per_million", _fraction(self.output_usd_per_million))
+        if self.input_usd_per_million < 0 or self.output_usd_per_million < 0:
+            raise ValueError("token prices cannot be negative")
+
+    @property
+    def worst_case_cost(self):
+        return Fraction(
+            self.max_input_tokens * self.input_usd_per_million
+            + self.max_output_tokens * self.output_usd_per_million,
+            1_000_000,
+        )
+
+    def actual_cost(self, input_tokens, output_tokens):
+        self._check_profile_bounds(input_tokens, output_tokens)
+        return self.reported_cost(input_tokens, output_tokens)
+
+    def reported_cost(self, input_tokens, output_tokens):
+        if isinstance(input_tokens, bool) or not isinstance(input_tokens, int) or input_tokens < 0:
+            raise ValueError("reported input token usage must be a nonnegative integer")
+        if isinstance(output_tokens, bool) or not isinstance(output_tokens, int) or output_tokens < 0:
+            raise ValueError("reported output token usage must be a nonnegative integer")
+        return Fraction(
+            input_tokens * self.input_usd_per_million
+            + output_tokens * self.output_usd_per_million,
+            1_000_000,
+        )
+
+    def _check_profile_bounds(self, input_tokens, output_tokens):
+        if isinstance(input_tokens, bool) or not isinstance(input_tokens, int) or not 0 <= input_tokens <= self.max_input_tokens:
+            raise ValueError("reported input token usage exceeds the declared profile")
+        if isinstance(output_tokens, bool) or not isinstance(output_tokens, int) or not 0 <= output_tokens <= self.max_output_tokens:
+            raise ValueError("reported output token usage exceeds the declared profile")
+
+
+@dataclass(frozen=True)
+class MeteredReply:
+    answer: object
+    input_tokens: int
+    output_tokens: int
+
+
+@dataclass(frozen=True)
+class AllowanceFrame:
+    key: object
+    limit: Fraction
+    name: str
+
+
+@dataclass(frozen=True)
+class Reservation:
+    keys: tuple
+    worst_case: Fraction
+    profile: ExecutionProfile
+
+
+def _fraction(value):
+    if isinstance(value, bool) or isinstance(value, float):
+        raise ValueError("allowance money must be an exact integer, fraction, or decimal string")
+    if isinstance(value, Fraction):
+        return value
+    return Fraction(value)
+
+
+def _declared_spend(steps):
+    from .prover import SCall, SIf, SLoop, SSeq, STry, SConst
+
+    def walk(items, active=()):
+        total = Fraction(0)
+        found = False
+        for item in items:
+            if item is None:
+                continue
+            if isinstance(item, SSeq):
+                amount, present = walk(item.steps, active)
+                total += amount
+                found = found or present
+            elif isinstance(item, SCall):
+                expression = getattr(item.proc, "spends_expr", None)
+                if expression is not None:
+                    found = True
+                    if not expression.literal:
+                        raise ValueError("A spending allowance needs an exact fixed charge; this charge depends on a runtime value.")
+                    amount = _fraction(expression.fn(None))
+                    if amount < 0:
+                        raise ValueError("A declared charge cannot be negative.")
+                    total += amount
+                if item.proc in active:
+                    raise ValueError("A spending allowance cannot prove a charge through recursion.")
+                nested, present = walk(getattr(item.proc, "sym_body", ()), active + (item.proc,))
+                total += nested
+                found = found or present
+            elif isinstance(item, SLoop):
+                amount, present = walk(item.body, active)
+                found = found or present
+                if not present:
+                    continue
+                if item.kind != "repeat" or not isinstance(item.count_expr, SConst):
+                    raise ValueError("A spending allowance cannot prove a charge inside a dynamic loop.")
+                count = _fraction(item.count_expr.value)
+                if count.denominator != 1 or count < 0:
+                    raise ValueError("A spending allowance needs a fixed whole-number repetition count.")
+                total += amount * int(count)
+            elif isinstance(item, (SIf, STry)):
+                branches = []
+                if isinstance(item, SIf):
+                    branches = [body for _, body in item.branches] + [item.else_steps]
+                else:
+                    branches = [item.body, item.always_steps] + [body for _, body in item.handlers]
+                branch_results = [walk(body, active) for body in branches]
+                if any(present for _, present in branch_results):
+                    raise ValueError("A spending allowance cannot prove charges across a conditional or recovery path.")
+        return total, found
+
+    return walk(steps)
+
+
+def init_allowance_state(c):
+    c.allowances = {}
+    c.allowance_compile_stack = []
+
+
+def allowance_ahead(s):
+    return s.at_words("an", "allowance", "called")
+
+
+def define_allowance(c, s):
+    c.needs_block(s, False)
+    if c.scope is not c.globals:
+        s.fail('Declare an allowance at the top level of the program.', s.peek(), teach="top_level")
+    for _ in range(3):
+        s.next()
+    name_tokens = []
+    while not s.at_end() and not s.at_words("has", "a", "limit"):
+        name_tokens.append(s.next())
+    if not name_tokens:
+        s.fail('Give the allowance a name after "An allowance called".', s.peek(), teach="sentence_form")
+    name = " ".join(tok.low for tok in name_tokens)
+    if name in c.allowances:
+        s.fail_span(f'An allowance called "{name}" is already declared.',
+                    (name_tokens[0].col, name_tokens[-1].end), teach="taken")
+    s.expect_word("has", teach="sentence_form")
+    s.expect_word("a", teach="sentence_form")
+    s.expect_word("limit", teach="sentence_form")
+    s.expect_word("of", teach="sentence_form")
+    limit = c.expr(s)
+    c.need(s, limit)
+    if limit.type not in {"money", "USD"}:
+        s.fail_span('An allowance limit must be an amount in USD, such as "$5.00".', limit.span, teach="fit")
+    if not limit.literal:
+        s.fail_span("A named allowance needs a fixed dollar limit.", limit.span, teach="promise_form")
+    value = limit.fn(None)
+    if value < 0:
+        s.fail_span("An allowance limit cannot be less than $0.", limit.span, teach="fit")
+    c.end(s)
+    c.allowances[name] = Allowance(name, Fraction(value), s.line)
+    from .prover import SNoop
+    step = lambda env: None
+    step.sym = SNoop()
+    return step
+
+
+def within_allowance_ahead(s):
+    return s.at_words("within", "an", "allowance", "of") and s.line.terminator == ":"
+
+
+def statement(c, s):
+    c.needs_block(s, True)
+    for _ in range(4):
+        s.next()
+    limit_expr = c.expr(s)
+    c.need(s, limit_expr)
+    if limit_expr.type not in {"money", "USD"}:
+        s.fail_span('"Within an allowance of" needs an amount in USD.', limit_expr.span, teach="fit")
+    if getattr(limit_expr, "integrity", None) == "opinion":
+        s.fail_span("An allowance limit cannot come from a model opinion.", limit_expr.span, teach="evidence")
+    source = None
+    if s.eat_word("from"):
+        matches = c.match_words(s, c.allowances)
+        if matches is None:
+            s.fail(f'I don\'t know a named allowance starting with "{s.peek().text}".', s.peek(), teach="unknown")
+        source, count = matches
+        for _ in range(count):
+            s.next()
+    c.end(s)
+    literal_limit = Fraction(limit_expr.fn(None)) if limit_expr.literal else None
+    if literal_limit is not None and literal_limit < 0:
+        s.fail_span("An allowance limit cannot be less than $0.", limit_expr.span, teach="fit")
+    if c.allowance_compile_stack and literal_limit is not None:
+        outer = c.allowance_compile_stack[-1]
+        if outer is not None and literal_limit > outer:
+            s.fail_span(
+                f"This inner allowance ({_money(literal_limit)}) exceeds the enclosing allowance ({_money(outer)}).",
+                limit_expr.span,
+                teach="promise_form",
+            )
+    if source is not None and literal_limit is not None and literal_limit > c.allowances[source].limit:
+        s.fail_span(
+            f'This allowance ({_money(literal_limit)}) exceeds "{source}" ({_money(c.allowances[source].limit)}).',
+            limit_expr.span,
+            teach="promise_form",
+        )
+    line = s.line
+    c.allowance_compile_stack.append(literal_limit)
+    try:
+        body = c.block(line.children)
+    finally:
+        c.allowance_compile_stack.pop()
+    try:
+        spend_bound, has_declared_spend = _declared_spend(
+            tuple(getattr(sentence, "sym", None) for sentence in body)
+        )
+    except ValueError:
+        spend_bound, has_declared_spend = None, False
+    if has_declared_spend and spend_bound is not None:
+        if literal_limit is None:
+            s.fail("A spending allowance needs a fixed limit to check its cumulative charge.", s.peek(), teach="promise_unknown")
+        if spend_bound > literal_limit:
+            s.fail(
+                f"The declared charges total {_money(spend_bound)}, which exceeds this allowance ({_money(literal_limit)}).",
+                s.peek(), teach="promise_form",
+            )
+    c.end(s)
+    limit_fn = limit_expr.fn
+    source_allowance = c.allowances.get(source) if source is not None else None
+
+    @contextmanager
+    def with_frames(env):
+        value = limit_fn(env)
+        if isinstance(value, bool) or not isinstance(value, (int, Fraction)) or value < 0:
+            raise _exhausted("The allowance limit must be a nonnegative exact USD amount.", line)
+        value = Fraction(value)
+        outer_frames = env.world.allowance_stack
+        if any(value > frame.limit for frame in outer_frames):
+            raise _exhausted("This inner allowance exceeds its enclosing allowance.", line)
+        frames = [AllowanceFrame(object(), value, "this request")]
+        if source_allowance is not None:
+            frames.append(AllowanceFrame(
+                ("named-allowance", source_allowance.name),
+                source_allowance.limit,
+                source_allowance.name,
+            ))
+        env.world.allowance_stack.extend(frames)
+        try:
+            yield
+        finally:
+            del env.world.allowance_stack[-len(frames):]
+
+    def step(env):
+        with with_frames(env):
+            c.run_block(body, env)
+
+    from .compiler import carry_out, may_wait
+    from .prover import SNoop, SSeq
+    step.sym = SSeq(tuple(
+        symbol if symbol is not None else SNoop(line=getattr(sentence, "line", line))
+        for sentence in body
+        for symbol in (getattr(sentence, "sym", None),)
+    ))
+    step.answers = c.answers(body)
+    step.leaves = c.leaves(body)
+    if may_wait(body):
+        async def waiting(env):
+            from .runtime import Env
+            with with_frames(env):
+                await carry_out(body, Env(env))
+        step.waits = waiting
+    return step
+
+
+def remaining_allowance_ahead(c, s):
+    if not c.allowances:
+        return None
+    words = c.match_words(s, c.allowances)
+    if words is None:
+        return None
+    name, count = words
+    pos = s.peek(count)
+    return name if pos.kind == "POS" and s.peek(count + 1).is_word("remaining") and s.peek(count + 2).is_word("allowance") else None
+
+
+def remaining_allowance(c, s, name):
+    from .compiler import Expr
+    start = s.peek().col
+    for _ in name.split():
+        s.next()
+    if s.peek().kind != "POS":
+        s.fail('After a named allowance, write "\'s remaining allowance".', s.peek(), teach="sentence_form")
+    s.next()
+    s.expect_word("remaining", teach="sentence_form")
+    s.expect_word("allowance", teach="sentence_form")
+    allowance = c.allowances[name]
+    expr = Expr("money", lambda env, a=allowance: remaining(env.world, a))
+    expr.text = f'"{allowance.name}" remaining allowance'
+    return c.stamp(s, expr, start)
+
+
+def remaining(world, allowance):
+    spent = world.external_spend.get(("named-allowance", allowance.name), Fraction(0))
+    return max(Fraction(0), allowance.limit - spent)
+
+
+def reserve_cost(world, cost, *, line=None, require_active=False, message=None, missing_message=None, frames=None):
+    cost = _fraction(cost)
+    if cost < 0:
+        raise ValueError("reserved cost cannot be negative")
+    frames = tuple(world.allowance_stack) if frames is None else tuple(frames)
+    if not frames:
+        if require_active:
+            raise _exhausted(missing_message or "This action needs an active allowance.", line)
+        return None
+    caps = {}
+    for frame in frames:
+        if frame.key in caps:
+            caps[frame.key] = min(caps[frame.key], frame.limit)
+        else:
+            caps[frame.key] = frame.limit
+    for key, limit in caps.items():
+        spent = world.external_spend.get(key, Fraction(0))
+        if spent + cost > limit:
+            left = max(Fraction(0), limit - spent)
+            detail = message(cost, left) if message is not None else "This cost exceeds the remaining allowance."
+            raise _exhausted(detail, line)
+    for key in caps:
+        world.external_spend[key] = world.external_spend.get(key, Fraction(0)) + cost
+    return tuple(caps)
+
+
+def reserve_call(world, listener, kind, args):
+    frames = tuple(world.allowance_stack)
+    if not frames:
+        return None
+    profile = getattr(listener, "f4_profile", None)
+    if profile is None:
+        profile = getattr(getattr(listener, "__self__", None), "f4_profile", None)
+    if isinstance(profile, dict):
+        profile = profile.get(kind)
+    if callable(profile):
+        profile = profile(kind, *args)
+    if not isinstance(profile, ExecutionProfile):
+        raise _exhausted("The active allowance cannot call a listener without a declared execution profile.")
+    worst_case = profile.worst_case_cost
+    keys = reserve_cost(
+        world, worst_case,
+        message=lambda cost, left: f'This call needs up to {_money(cost)}, but only {_money(left)} remains in its allowance.',
+        frames=frames,
+    )
+    return Reservation(keys, worst_case, profile)
+
+
+def release_call(world, reservation):
+    if reservation is None:
+        return
+    for key in reservation.keys:
+        remaining = world.external_spend.get(key, Fraction(0)) - reservation.worst_case
+        if remaining > 0:
+            world.external_spend[key] = remaining
+        else:
+            world.external_spend.pop(key, None)
+
+
+def settle_call(world, reservation, reply):
+    from .runtime import Arrival
+    if isinstance(reply, Arrival):
+        return Arrival(settle_call(world, reservation, reply.reply), reply.at)
+    if isinstance(reply, MeteredReply):
+        if reservation is None:
+            return reply.answer
+        try:
+            actual = reservation.profile.reported_cost(reply.input_tokens, reply.output_tokens)
+        except ValueError as error:
+            raise _exhausted(f"The listener reported invalid token usage: {error}.") from None
+        adjustment = actual - reservation.worst_case
+        for key in reservation.keys:
+            world.external_spend[key] += adjustment
+        try:
+            reservation.profile._check_profile_bounds(reply.input_tokens, reply.output_tokens)
+        except ValueError as error:
+            raise _exhausted(f"The listener reported usage outside its declared profile: {error}.") from None
+        if actual > reservation.worst_case:
+            raise _exhausted("The listener's reported cost exceeded its reserved worst-case allowance.")
+        return reply.answer
+    return reply
+
+
+def _money(amount):
+    return f"${amount:.2f}" if isinstance(amount, Fraction) and (amount * 100).denominator == 1 else f"${amount}"
+
+
+def _exhausted(message, line=None):
+    return EnglishError(
+        message,
+        line,
+        stage="run",
+        recoverable=True,
+        problem="exhausted allowance",
+        teach="exhausted_allowance",
+    )

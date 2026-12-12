@@ -1,0 +1,59 @@
+{
+  "port": 8768,
+  "url": "/red-syntax/",
+  "mappings": [
+    {
+      "prefix": "/red-syntax/",
+      "root": ".",
+      "allow_from": "chapters.json",
+      "project_files": "resources.json",
+      "allow": [
+        "worker.js",
+        "panel.english",
+        "reader.english",
+        "chapters.json",
+        "bridge.py"
+      ]
+    },
+    {
+      "prefix": "/red-syntax/",
+      "root": "../../docs/red",
+      "index": "index.html",
+      "allow": [
+        "index.html",
+        "main.js",
+        "audio.js",
+        "save-cache.js",
+        "keys.js",
+        "style.css",
+        "source.css",
+        "keys.css",
+        "replay.json",
+        "companion_model.english"
+      ]
+    },
+    {
+      "prefix": "/play/",
+      "root": "../../docs/play",
+      "allow": [
+        "page-host.js",
+        "worker-start.js"
+      ]
+    },
+    {
+      "prefix": "/assets/",
+      "root": "../../docs/assets",
+      "allow": [
+        "favicon.ico",
+        "favicon-32.png",
+        "apple-touch-icon.png"
+      ]
+    }
+  ],
+  "archives": [
+    {
+      "path": "/play/englishscript.zip",
+      "builder": "build_zip"
+    }
+  ]
+}

@@ -1,3 +1,4 @@
+import asyncio
 import json
 import tempfile
 import unittest
@@ -1652,6 +1653,223 @@ class TestSA107I4ToolCalling(unittest.TestCase):
         ])
         out, _ = run_src(readonly_actor_in_scope, model=m)
         self.assertEqual(out, ["got:ok"])
+
+    def test_i4_spends_requires_change_authority_and_actor_requirement_propagates_from_caller(self):
+        spends_tool = (
+            "A person has a title (text).\n"
+            'There is a person called Alice whose title is "Lead".\n'
+            "To charge budget:\n"
+            "  This verb spends $1.\n"
+            "A person may charge budget.\n"
+            'Ask the model "Q" and let r (text) be the reply, allowing up to 1 call to:\n'
+            "  Charge budget.\n"
+        )
+        with self.assertRaises(EnglishError) as ctx:
+            compile_source(spends_tool)
+        self.assertEqual(ctx.exception.key, "authority")
+
+        nested_spends_tool = (
+            "A person has a title (text).\n"
+            'There is a person called Alice whose title is "Lead".\n'
+            "To charge budget:\n"
+            "  This verb spends $1.\n"
+            "A person may charge budget.\n"
+            "To check budget, giving (text):\n"
+            "  This verb needs an actor.\n"
+            "  Charge budget.\n"
+            '  Fail because "no".\n'
+            "A person may check budget.\n"
+            "Acting as Alice:\n"
+            '  Ask the model "Q" and let r (text) be the reply, allowing up to 1 call to:\n'
+            "    Check budget.\n"
+        )
+        with self.assertRaises(EnglishError) as ctx_nested:
+            compile_source(nested_spends_tool)
+        self.assertEqual(ctx_nested.exception.key, "authority")
+
+        spends_allowed = spends_tool.replace(
+            "allowing up to 1 call to:",
+            "allowing up to 1 call allowing changes under Alice to:",
+        )
+        compile_source(spends_allowed)
+
+        actor_tool = (
+            "A person has a title (text).\n"
+            'There is a person called Alice whose title is "Lead".\n'
+            "To inspect audit, giving (text):\n"
+            "  This verb needs an actor.\n"
+            '  The answer is "ok".\n'
+            "A person may inspect audit.\n"
+            "To check audit, giving (text):\n"
+            "  This verb needs an actor.\n"
+            '  Ask the model "Check audit" and let r (text) be the reply, allowing up to 1 call to:\n'
+            "    Inspect audit.\n"
+            "  The answer is r.\n"
+            "A person may check audit.\n"
+            "Acting as Alice:\n"
+            "  Check audit and let result be the result.\n"
+            "  Say result.\n"
+        )
+        def finish(q, state, shape, complaint):
+            self.assertEqual(shape["tool_history"][-1]["result"], "ok")
+            return "ok"
+
+        model = ScriptedToolModel([
+            {"tool_call": {"name": "inspect audit", "args": {}}},
+            finish,
+        ])
+        out, _ = run_src(actor_tool, model=model)
+        self.assertEqual(out, ["ok"])
+
+    def test_i4_conditional_authority_and_spend_dependencies_are_checked(self):
+        private_authority = (
+            "A person has a title (text).\n"
+            'There is a person called Alice whose title is "Lead".\n'
+            "A user has a private pin (number).\n"
+            "There is a user called Ada whose pin is 42.\n"
+            "To inspect audit, giving (text):\n"
+            '  The answer is "ok".\n'
+            "A person may inspect audit when Ada's pin is 42.\n"
+            "Acting as Alice:\n"
+            '  Ask the model "Q" and let r (text) be the reply, allowing up to 1 call to:\n'
+            "    Inspect audit.\n"
+        )
+        with self.assertRaises(EnglishError) as ctx:
+            compile_source(private_authority)
+        self.assertEqual(ctx.exception.key, "privacy")
+
+        external_authority = (
+            "Use the system library.\n"
+            "A person has a title (text).\n"
+            'There is a person called Alice whose title is "Lead".\n'
+            "To inspect audit, giving (text):\n"
+            '  The answer is "ok".\n'
+            'A person may inspect audit when the environment value of "PATH" or else "" is not "".\n'
+            "Acting as Alice:\n"
+            '  Ask the model "Q" and let r (text) be the reply, allowing up to 1 call to:\n'
+            "    Inspect audit.\n"
+        )
+        with self.assertRaises(EnglishError) as ctx2:
+            compile_source(external_authority)
+        self.assertEqual(ctx2.exception.key, "capability")
+
+        private_spend = (
+            "A person has a title (text).\n"
+            'There is a person called Alice whose title is "Lead".\n'
+            "A user has a private purse (USD).\n"
+            'There is a user called Ada whose purse is $5.\n'
+            "To charge budget:\n"
+            "  This verb spends Ada's purse.\n"
+            "A person may charge budget.\n"
+            'Ask the model "Q" and let r (text) be the reply, allowing up to 1 call allowing changes under Alice to:\n'
+            "  Charge budget.\n"
+        )
+        with self.assertRaises(EnglishError) as ctx3:
+            compile_source(private_spend)
+        self.assertEqual(ctx3.exception.key, "privacy")
+
+        private_nested_authority = (
+            "A person has a title (text).\n"
+            'There is a person called Alice whose title is "Lead".\n'
+            "A user has a private pin (number).\n"
+            "There is a user called Ada whose pin is 42.\n"
+            "To refund an amount (number):\n"
+            "  Let x be the amount.\n"
+            "A person may refund when the amount is more than 40.\n"
+            "To settle, giving (text):\n"
+            "  This verb needs an actor.\n"
+            "  Refund Ada's pin.\n"
+            '  The answer is "ok".\n'
+            "A person may settle.\n"
+            "Acting as Alice:\n"
+            '  Ask the model "Q" and let r (text) be the reply, allowing up to 1 call to:\n'
+            "    Settle.\n"
+        )
+        with self.assertRaises(EnglishError) as ctx4:
+            compile_source(private_nested_authority)
+        self.assertEqual(ctx4.exception.key, "privacy")
+
+    def test_i4_async_run_waits_for_tool_model_and_result(self):
+        source = (
+            "To inspect audit, giving (text):\n"
+            '  The answer is "ok".\n'
+            'Ask the model "Check audit" and let r (text) be the reply, allowing up to 1 call to:\n'
+            "  Inspect audit.\n"
+            "Say r.\n"
+        )
+        turns = iter([
+            {"tool_call": {"name": "inspect audit", "args": {}}},
+            "ok",
+        ])
+
+        async def model(question, state, shape, complaint=None):
+            await asyncio.sleep(0)
+            return next(turns)
+
+        out = []
+        asyncio.run(compile_source(source).run_async(out=out.append, model=model))
+        self.assertEqual(out, ["ok"])
+
+        sync_turns = iter([
+            {"tool_call": {"name": "inspect audit", "args": {}}},
+            "ok",
+        ])
+        out_sync = []
+        asyncio.run(compile_source(source).run_async(
+            out=out_sync.append,
+            model=lambda question, state, shape, complaint=None: next(sync_turns),
+        ))
+        self.assertEqual(out_sync, ["ok"])
+
+        provider_source = (
+            "A responder must know how to:\n"
+            "  respond to a q (text), giving (text).\n"
+            "Responder is a responder:\n"
+            "  To respond to a q (text), giving (text):\n"
+            '    The answer is "ok".\n'
+            "To inspect audit, giving (text):\n"
+            '  The answer is "checked".\n'
+            'Using Responder as the model:\n'
+            '  Ask the model "Check audit" and let r (text) be the reply, allowing up to 1 call to:\n'
+            "    Inspect audit.\n"
+            "  Say r.\n"
+        )
+        out_provider = []
+        asyncio.run(compile_source(provider_source).run_async(out=out_provider.append))
+        self.assertEqual(out_provider, ["ok"])
+
+    def test_i4_nested_spending_tool_restores_authorization_after_failure(self):
+        source = (
+            "A person has a title (text).\n"
+            'There is a person called Alice whose title is "Lead".\n'
+            'There is a person called Helper whose title is "Assistant".\n'
+            "To charge a sum (USD) for a failure flag (yes or no):\n"
+            "  This verb spends the sum.\n"
+            "Alice may charge a sum for a failure flag.\n"
+            "Authorize Helper on behalf of Alice to charge up to $1 until tomorrow.\n"
+            "To check budget, giving (text):\n"
+            "  This verb needs an actor.\n"
+            "  Charge $1 for yes.\n"
+            '  Fail because "no".\n'
+            "A person may check budget.\n"
+            'Ask the model "Q" and let r (text) be the reply, allowing up to 2 calls allowing changes under Helper to:\n'
+            "  Check budget.\n"
+            "Say r.\n"
+        )
+
+        def final_reply(question, state, shape, complaint):
+            history = shape["tool_history"]
+            self.assertEqual(len(history), 2)
+            self.assertEqual(history[0]["error"], history[1]["error"])
+            return "done"
+
+        model = ScriptedToolModel([
+            {"tool_call": {"name": "check budget", "args": {}}},
+            {"tool_call": {"name": "check budget", "args": {}}},
+            final_reply,
+        ])
+        out, _ = run_src(source, model=model)
+        self.assertEqual(out, ["done"])
 
 
 if __name__ == "__main__":

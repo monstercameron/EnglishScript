@@ -1,0 +1,374 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from fractions import Fraction
+import re
+
+from .lexer import EnglishError, _strip_comment, read_source
+
+
+_HEADER = re.compile(r"^Find agreement for ([a-z][a-z0-9 _-]*?) from (-?[0-9]+) through (-?[0-9]+)(?: and ([a-z][a-z0-9 _-]*?) from (-?[0-9]+) through (-?[0-9]+))?:$", re.I)
+_WANT = re.compile(r"^([a-z][a-z0-9 _-]*?) wants the ([a-z][a-z0-9 _-]*?)(?: plus the ([a-z][a-z0-9 _-]*))? to be (at least|at most|exactly) (-?[0-9]+)\.$", re.I)
+_PREFER_DIRECTION = re.compile(r"^([a-z][a-z0-9 _-]*?) prefers the (smallest|largest) ([a-z][a-z0-9 _-]*)\.$", re.I)
+_PREFER_RULE = re.compile(r"^([a-z][a-z0-9 _-]*?) prefers the ([a-z][a-z0-9 _-]*) to be (at least|at most|exactly) (-?[0-9]+)\.$", re.I)
+_BALANCE = re.compile(r"^Balance everyone['’]s preferences\.$", re.I)
+_MOST = re.compile(r"^Satisfy the most preferences\.$", re.I)
+_PRIORITY = re.compile(r"^Give priority to (.+)\.$", re.I)
+_RESULT_CALL = re.compile(r"^Call the result ([a-z][a-z0-9 _-]*?)(?: for ([a-z][a-z0-9 _-]*))?\.$", re.I)
+_CONFLICTS_CALL = re.compile(r"^Call the conflicts ([a-z][a-z0-9 _-]*)\.$", re.I)
+_MAX_RANGE = 256
+_MAX_PARTICIPANTS = 8
+_MAX_REQUIREMENTS = 32
+
+
+@dataclass(frozen=True)
+class Want:
+    participant: str
+    display_name: str
+    operator: str
+    bound: int
+    source: str
+    line: int
+    variables: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Preference:
+    participant: str
+    display_name: str
+    direction: str | None
+    operator: str | None
+    bound: int | None
+    source: str
+    line: int
+    decision: str | None = None
+
+
+@dataclass(frozen=True)
+class Agreement:
+    decision: str
+    lower: int
+    upper: int
+    wants: tuple[Want, ...]
+    preferences: tuple[Preference, ...]
+    participants: tuple[tuple[str, str], ...]
+    fairness: str
+    priority: tuple[str, ...]
+    source_line: int
+    outputs: tuple[tuple[str, str, int], ...]
+    second_decision: str | None = None
+    second_lower: int | None = None
+    second_upper: int | None = None
+
+
+@dataclass(frozen=True)
+class Conflict:
+    participant: str
+    requirement: str
+    line: int
+
+
+@dataclass(frozen=True)
+class AgreementResult:
+    decision: str
+    agreed: bool
+    value: int | None
+    balanced_satisfaction: Fraction | None
+    participant_satisfaction: tuple[tuple[str, Fraction], ...]
+    conflicts: tuple[Conflict, ...]
+    second_value: int | None = None
+
+
+def _fail(message, line):
+    raise EnglishError(message, line=line, teach="sentence_form")
+
+
+def _parse_priority(text, line):
+    match = _PRIORITY.fullmatch(text)
+    if match is None:
+        return None
+    wording = match.group(1)
+    if re.search(r",\s*then\s+", wording, re.I):
+        first, last = re.split(r",\s*then\s+", wording, maxsplit=1, flags=re.I)
+        names = first.split(",") + [last]
+    elif re.search(r"\s+then\s+", wording, re.I):
+        names = re.split(r"\s+then\s+", wording, flags=re.I)
+    else:
+        _fail('Write the order as "Give priority to Alice, then Bob.".', line)
+    names = [name.strip() for name in names]
+    if len(names) < 2 or any(re.fullmatch(r"[a-z][a-z0-9 _-]*", name, re.I) is None for name in names):
+        _fail('Write the order as "Give priority to Alice, then Bob.".', line)
+    return tuple(name.casefold() for name in names)
+
+
+def _parse_agreement(header):
+    match = _HEADER.fullmatch(header.text.strip())
+    if match is None:
+        _fail('Write "Find agreement for <decision> from <low> through <high>:".', header)
+    decision = match.group(1).casefold()
+    lower, upper = int(match.group(2)), int(match.group(3))
+    second_decision = match.group(4).casefold() if match.group(4) else None
+    second_lower = int(match.group(5)) if match.group(5) else None
+    second_upper = int(match.group(6)) if match.group(6) else None
+    if lower > upper or upper - lower + 1 > _MAX_RANGE:
+        _fail(f"An agreement range must contain 1 to {_MAX_RANGE} integer values.", header)
+    if second_decision:
+        if second_decision == decision:
+            _fail("An agreement must name two different decisions.", header)
+        if second_lower > second_upper or second_upper - second_lower + 1 > _MAX_RANGE:
+            _fail(f"Each agreement range must contain 1 to {_MAX_RANGE} integer values.", header)
+    wants, preferences, participants = [], [], {}
+    fairness, priority, fairness_line = "balance", (), None
+    outputs = {}
+    children = header.children
+    if any(child.children for child in children):
+        nested = next(child for child in children if child.children)
+        _fail("Agreement wants and preferences cannot contain nested blocks.", nested)
+    for child in children:
+        text = child.text.strip()
+        want = _WANT.fullmatch(text)
+        direction = _PREFER_DIRECTION.fullmatch(text)
+        rule = _PREFER_RULE.fullmatch(text)
+        rank = _parse_priority(text, child)
+        result_call = _RESULT_CALL.fullmatch(text)
+        conflicts_call = _CONFLICTS_CALL.fullmatch(text)
+        if result_call or conflicts_call:
+            kind = "value" if result_call else "conflicts"
+            name = (result_call or conflicts_call).group(1)
+            target = result_call.group(2) if result_call else None
+            if target:
+                target = target.casefold()
+                if target not in (decision, second_decision):
+                    _fail("A result call must name one of the decisions in this agreement.", child)
+                kind = "value:" + target
+            elif result_call and second_decision:
+                kind = "value:" + decision
+            if kind in outputs:
+                _fail("Call each agreement output only once.", child)
+            outputs[kind] = (name, child.number)
+            continue
+        if _BALANCE.fullmatch(text) or _MOST.fullmatch(text) or rank is not None:
+            if fairness_line is not None:
+                _fail("Choose one agreement fairness rule.", child)
+            fairness_line = child
+            if _BALANCE.fullmatch(text):
+                fairness = "balance"
+            elif _MOST.fullmatch(text):
+                fairness = "most"
+            else:
+                fairness = "priority"
+                priority = rank
+            continue
+        if want:
+            name, variable, variable_two, operator, bound = want.groups()
+            variables = (variable.casefold(),) + ((variable_two.casefold(),) if variable_two else ())
+            if any(item not in (decision, second_decision) for item in variables) or (variable_two and not second_decision):
+                if second_decision:
+                    _fail("A want must name one of the decisions in this agreement.", child)
+                _fail(f'A want must name the decision "{decision}".', child)
+            key = name.casefold()
+            participants.setdefault(key, name)
+            wants.append(Want(key, participants[key], operator.casefold(), int(bound), text, child.number, variables))
+        elif direction:
+            name, choice, variable = direction.groups()
+            if variable.casefold() not in (decision, second_decision):
+                if second_decision:
+                    _fail("A preference must name one of the decisions in this agreement.", child)
+                _fail(f'A preference must name the decision "{decision}".', child)
+            key = name.casefold()
+            participants.setdefault(key, name)
+            preferences.append(Preference(key, participants[key], choice.casefold(), None, None, text, child.number, variable.casefold()))
+        elif rule:
+            name, variable, operator, bound = rule.groups()
+            if variable.casefold() not in (decision, second_decision):
+                if second_decision:
+                    _fail("A preference must name one of the decisions in this agreement.", child)
+                _fail(f'A preference must name the decision "{decision}".', child)
+            key = name.casefold()
+            participants.setdefault(key, name)
+            preferences.append(Preference(key, participants[key], None, operator.casefold(), int(bound), text, child.number, variable.casefold()))
+        else:
+            _fail('Write a want, a preference, or one fairness rule in this agreement block.', child)
+    if not wants:
+        _fail("An agreement needs at least one hard want.", header)
+    if len(participants) > _MAX_PARTICIPANTS or len(wants) + len(preferences) > _MAX_REQUIREMENTS:
+        _fail(f"An agreement supports at most {_MAX_PARTICIPANTS} participants and {_MAX_REQUIREMENTS} wants and preferences.", header)
+    preference_participants = {preference.participant for preference in preferences}
+    if fairness == "priority":
+        if len(set(priority)) != len(priority) or set(priority) != preference_participants:
+            _fail("Give priority to each participant with preferences exactly once.", fairness_line)
+    if not outputs:
+        _fail("An agreement needs at least one Call the result or Call the conflicts sentence.", header)
+    expected_values = {"value:" + decision} if second_decision else {"value"}
+    if second_decision:
+        expected_values.add("value:" + second_decision)
+    if any(kind.startswith("value") for kind in outputs) and not expected_values.issubset(outputs):
+        _fail("Call the result for each decision in this agreement.", header)
+    return Agreement(decision, lower, upper, tuple(wants), tuple(preferences), tuple(participants.items()),
+                     fairness, priority, header.number,
+                     tuple((kind, *outputs[kind]) for kind in outputs),
+                     second_decision, second_lower, second_upper)
+
+
+def _text_list(values):
+    quoted = [f'"{value}"' for value in values]
+    if not quoted:
+        return "an empty list of text"
+    if len(quoted) == 1:
+        return "a list of " + quoted[0]
+    return "a list of " + ", ".join(quoted[:-1]) + " and " + quoted[-1]
+
+
+def _replace_line(physical, line, replacement, top_level=False):
+    raw = physical[line.number - 1]
+    ending = "\r\n" if raw.endswith("\r\n") else "\n" if raw.endswith("\n") else ""
+    content = raw[:-len(ending)] if ending else raw
+    parsed = _strip_comment(content).rstrip()
+    comment_and_tail = content[len(parsed):]
+    indent = "" if top_level else content[:len(content) - len(content.lstrip())]
+    physical[line.number - 1] = indent + replacement + comment_and_tail + ending
+
+
+def _erase_line(physical, line):
+    raw = physical[line.number - 1]
+    physical[line.number - 1] = "".join("\n" if char == "\n" else "\r" if char == "\r" else " " for char in raw)
+
+
+def extract_agreements(source):
+    if not re.search(r"^Find agreement for ", source, re.I | re.M):
+        return source, ()
+    parsed = read_source(source)
+    physical = source.splitlines(keepends=True)
+    headers = []
+    for line in parsed:
+        if line.indent == 0 and re.match(r"^Find agreement for ", line.text.strip(), re.I):
+            headers.append(line)
+    if not headers:
+        return source, ()
+    agreements = {}
+    by_header = {}
+    for header in headers:
+        agreement = _parse_agreement(header)
+        if agreement.decision in agreements:
+            _fail(f'More than one agreement is named "{agreement.decision}".', header)
+        agreements[agreement.decision] = agreement
+        by_header[header.number] = agreement
+        _erase_line(physical, header)
+    for header in headers:
+        agreement = by_header[header.number]
+        result = solve_agreement(agreement)
+        for child in header.children:
+            value = _RESULT_CALL.fullmatch(child.text.strip())
+            conflicts = _CONFLICTS_CALL.fullmatch(child.text.strip())
+            if value:
+                target = value.group(2).casefold() if value.group(2) else agreement.decision
+                selected = result.second_value if target == agreement.second_decision else result.value
+                rendered = str(selected) if selected is not None else "nothing"
+                _replace_line(physical, child, f"Let {value.group(1)} (number, if any) be {rendered}.", True)
+            elif conflicts:
+                conflict_text = [f"Line {conflict.line} — {conflict.requirement}" for conflict in result.conflicts]
+                if any(any(char in text for char in '"{}\\') for text in conflict_text):
+                    _fail("A conflict requirement cannot be safely written as text.", child)
+                _replace_line(physical, child, f"Let {conflicts.group(1)} (list of text) be {_text_list(conflict_text)}.", True)
+            else:
+                _erase_line(physical, child)
+    return "".join(physical), ()
+
+
+def _satisfies(want, values):
+    names = want.variables or ()
+    total = sum(values[name] for name in names)
+    if want.operator == "at least":
+        return total >= want.bound
+    if want.operator == "at most":
+        return total <= want.bound
+    return total == want.bound
+
+
+def _values(spec, wants):
+    first = range(spec.lower, spec.upper + 1)
+    if spec.second_decision is None:
+        candidates = ({spec.decision: value} for value in first)
+    else:
+        second = range(spec.second_lower, spec.second_upper + 1)
+        candidates = ({spec.decision: left, spec.second_decision: right} for left in first for right in second)
+    return [values for values in candidates if all(_satisfies(want, values) for want in wants)]
+
+
+def _minimal_conflict(spec):
+    core = list(spec.wants)
+    for want in tuple(core):
+        candidate = [item for item in core if item is not want]
+        if not _values(spec, candidate):
+            core = candidate
+    return tuple(Conflict(item.display_name, item.source, item.line) for item in core)
+
+
+def _score(preference, value, lower, upper):
+    span = upper - lower
+    if preference.direction == "smallest":
+        return Fraction(upper - value, span) if span else Fraction(1)
+    if preference.direction == "largest":
+        return Fraction(value - lower, span) if span else Fraction(1)
+    if preference.operator == "exactly":
+        return Fraction(int(value == preference.bound))
+    if preference.operator == "at least":
+        if value >= preference.bound or preference.bound <= lower:
+            return Fraction(1)
+        return Fraction(value - lower, preference.bound - lower) if preference.bound != lower else Fraction(1)
+    if value <= preference.bound or preference.bound >= upper:
+        return Fraction(1)
+    return Fraction(upper - value, upper - preference.bound) if preference.bound != upper else Fraction(1)
+
+
+def _preference_satisfied(preference, value, lower, upper):
+    if preference.direction == "smallest":
+        return value == lower
+    if preference.direction == "largest":
+        return value == upper
+    if preference.operator == "at least":
+        return value >= preference.bound
+    if preference.operator == "at most":
+        return value <= preference.bound
+    return value == preference.bound
+
+
+def solve_agreement(spec):
+    feasible = _values(spec, spec.wants)
+    if not feasible:
+        return AgreementResult(spec.decision, False, None, None, (), _minimal_conflict(spec))
+    bounds = {spec.decision: (min(values[spec.decision] for values in feasible),
+                              max(values[spec.decision] for values in feasible))}
+    if spec.second_decision:
+        bounds[spec.second_decision] = (min(values[spec.second_decision] for values in feasible),
+                                        max(values[spec.second_decision] for values in feasible))
+    participant_values = []
+    for participant, name in spec.participants:
+        prefs = [p for p in spec.preferences if p.participant == participant]
+        if prefs:
+            participant_values.append((participant, name, prefs))
+    ranked = []
+    for values in feasible:
+        scores = tuple((participant, name,
+                        sum((_score(pref, values[pref.decision or spec.decision], *bounds[pref.decision or spec.decision])
+                             for pref in prefs), Fraction(0)) / len(prefs))
+                       for participant, name, prefs in participant_values)
+        floor = min((score for _, _, score in scores), default=Fraction(1))
+        most = sum(_preference_satisfied(pref, values[pref.decision or spec.decision],
+                                         *bounds[pref.decision or spec.decision])
+                   for pref in spec.preferences)
+        total = sum((score for _, _, score in scores), Fraction(0))
+        tie = tuple(-values[name] for name in (spec.decision, spec.second_decision) if name)
+        if spec.fairness == "most":
+            rank = (most, floor, total, *tie)
+        elif spec.fairness == "priority":
+            priority = tuple(next((score for key, _, score in scores if key == person), Fraction(1))
+                             for person in spec.priority)
+            rank = (*priority, floor, total, *tie)
+        else:
+            rank = (floor, total, *tie)
+        ranked.append((rank, values, floor, scores))
+    _, values, floor, scores = max(ranked, key=lambda item: item[0])
+    return AgreementResult(spec.decision, True, values[spec.decision], floor,
+                           tuple((name, score) for _, name, score in scores), (),
+                           values.get(spec.second_decision) if spec.second_decision else None)

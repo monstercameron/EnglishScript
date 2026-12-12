@@ -1,0 +1,451 @@
+Use structured English.
+Chapter Checks.
+
+Use the Main chapter.
+From Adventure, use Foundation and Story.
+From Battles, use Battle and Party.
+From Inventory, use Pack.
+From World, use Conversation.
+From Presentation, use Lettering and Sound.
+
+When the program starts:
+  Refresh the scene.
+
+Section Encounters and rewards.
+
+Example "The same coordinates in another place or on another row":
+  Set Journey's column to 26.
+  Set Journey's row to 33.
+  Set Journey's place to "Route 2".
+  Expect whoever guards this square in Viridian Forest to be nothing.
+  Set Journey's place to "Viridian Forest".
+  Let the guard be whoever guards this square in Viridian Forest.
+  Require the guard to exist.
+  Expect the guard's opponent to be forest one.
+  Set Journey's row to 19.
+  Let the second guard be whoever guards this square in Viridian Forest.
+  Require the second guard to exist.
+  Expect the second guard's opponent to be forest two.
+
+Example "One win retires the guard and counts once even if the battle outcome is resolved twice":
+  Set Journey's place to "Viridian Forest".
+  Set Journey's column to 1.
+  Set Journey's row to 18.
+  Enlist "Squirtle".
+  Let the guard be whoever guards this square in Viridian Forest.
+  Require the guard to exist.
+  Expect the guard's opponent to be forest three.
+  Challenge the guard's opponent.
+  Set Combat's active to 0.
+  Set Combat's outcome to win.
+  Resolve the battle outcome.
+  Resolve the battle outcome.
+  Expect whoever guards this square in Viridian Forest to be nothing.
+  Let the counts be the victory counts of Journey.
+  Expect the entry for "Viridian Forest" in the counts to be 1.
+  Meet the guard's label.
+  Expect Journey's message to be "Hello! Good luck on your journey!".
+  Expect Story's next step to be nothing.
+
+Example "The first healthy reserve is still in slot three":
+  Enlist "Pidgey".
+  Enlist "Pidgey".
+  Enlist "Pidgey".
+  Let the third bird be Combat's ally.
+  Switch to 2.
+  Set Combat's ally's health to 0 HP.
+  Switch to 1.
+  Set Combat's ally's health to 0 HP.
+  Set Combat's outcome to fainted.
+  Resolve the battle outcome.
+  Expect Team's selected to be 3.
+  Expect Combat's ally to be the same fighter as the third bird.
+  Expect Team's count to be 3.
+  Expect Combat's outcome to be nothing.
+
+Example "A new lesson leaves the uses of Scratch alone":
+  Enlist "Charmander".
+  Let the student be Combat's ally.
+  Set item 1 of the student's moves to a learned move whose label is "Scratch" and whose pp is 2.
+  Set the student's level to 9.
+  Teach the student.
+  Let the first move be item 1 of the student's moves.
+  Let the third move be item 3 of the student's moves.
+  Require the first move to exist.
+  Require the third move to exist.
+  Expect the first move's pp to be 2.
+  Expect the third move's label to be "Ember".
+  Expect the third move's pp to be the capacity of "Ember".
+
+Example "Two sources, two potions, one point of healing":
+  Enlist "Squirtle".
+  Collect "PC Potion" into Stock.
+  Collect "Potion" into Stock.
+  Collect "Potion" into Stock.
+  Expect the count of potions in Stock's inventory to be 2.
+  Let the patient be Combat's ally.
+  Let the limit be the patient's maximum health.
+  Set the patient's health to the limit - 1 HP.
+  Restore the patient with Stock.
+  Expect the patient's health to be the limit.
+  Expect the count of potions in Stock's inventory to be 1.
+  Expect the potion refusal for the patient with Stock to be "HP IS FULL".
+
+Example "Restore caps healing when five HP are missing":
+  Enlist "Squirtle".
+  Collect "Potion" into Stock.
+  Let the patient be Combat's ally.
+  Set the patient's maximum health to 100 HP.
+  Set the patient's health to 95 HP.
+  Restore the patient with Stock.
+  Expect the patient's health to be 100 HP.
+  Expect the count of potions in Stock's inventory to be 0.
+
+Example "Restore gives twenty HP when thirty are missing":
+  Enlist "Squirtle".
+  Collect "Potion" into Stock.
+  Let the patient be Combat's ally.
+  Set the patient's maximum health to 100 HP.
+  Set the patient's health to 70 HP.
+  Restore the patient with Stock.
+  Expect the patient's health to be 90 HP.
+  Expect the count of potions in Stock's inventory to be 0.
+
+Example "A second purchase cannot spend the same coins twice":
+  Set Journey's wallet to 300 coins.
+  Set Journey's mode to shop.
+  Set Stock's shop item to 0.
+  Set Controls's action to "a".
+  Expect Journey's wallet to be 0 coins.
+  Set Controls's action to "a".
+  Expect Stock's notice to be "NOT ENOUGH MONEY".
+  Expect Journey's wallet to be 0 coins.
+  Expect the count of potions in Stock's inventory to be 1.
+
+Example "A failed first catch draw consumes no second draw":
+  Enlist "Charmander".
+  Confront "Kakuna" at 4.
+  Set Combat's seed to 1.
+  Attempt the catch, giving the result.
+  Expect Combat's seed to be 198.
+  Expect the result to be broke free.
+  Expect Combat's active to be 1.
+  Expect Combat's outcome to be nothing.
+
+Example "A refused throw costs no ball and no turn":
+  Enlist "Charmander".
+  Challenge brock.
+  Set Journey's mode to battle bag.
+  Set the count of balls in Stock's inventory to 1.
+  Let the old seed be Combat's seed.
+  Toss with Stock.
+  Expect Stock's notice to be "TRAINER'S POKEMON".
+  Expect the count of balls in Stock's inventory to be 1.
+  Expect Combat's seed to be the old seed.
+  Expect Combat's turn to be 0.
+
+Example "A successful throw brings the very same fighter into the party":
+  Enlist "Charmander".
+  Confront "Pidgey" at 3.
+  Let the target be Combat's foe.
+  Set the target's health to 1 HP.
+  Set Combat's seed to 1.
+  Set Journey's mode to battle bag.
+  Set the count of balls in Stock's inventory to 1.
+  Toss with Stock.
+  Expect Combat's seed to be 167.
+  Expect Combat's outcome to be caught.
+  Expect Team's count to be 2.
+  Expect the last of Team's members to be the same fighter as the target.
+  Expect the count of balls in Stock's inventory to be 0.
+
+Example "Duplicate reports are two separate pages":
+  Report "First".
+  Announce "Again".
+  Announce "Again".
+  Proceed with Combat.
+  Expect Combat's message to be "Again".
+  Expect Combat to be reporting.
+  Proceed with Combat.
+  Expect Combat's message to be "Again".
+  Expect Combat not to be reporting.
+
+To force recoil:
+  Let the ally be Combat's ally.
+  Set the ally's health to 1 HP.
+  Set Combat's foe's health to 1 HP.
+  Set Combat's foe's speed to 1.
+  Set item 1 of the ally's moves to a learned move whose label is "Tackle" and whose pp is 0.
+  Set item 2 of the ally's moves to a learned move whose label is "Growl" and whose pp is 0.
+  Set Combat's seed to 47.
+  Fight.
+
+Example "Double knockout against the last foe wins without experience":
+  Enlist "Bulbasaur".
+  Confront "Pidgey" at 3.
+  Let the old experience be Combat's ally's experience.
+  Force recoil.
+  Expect Combat's ally's health to be 0 HP.
+  Expect Combat's foe's health to be 0 HP.
+  Expect Combat's outcome to be win.
+  Expect Combat's ally's experience to be the old experience.
+  Resolve the battle outcome.
+  Expect Combat's outcome to be win.
+  While Combat is reporting:
+    Proceed with Combat.
+  Resolve the battle outcome.
+  Expect Combat's outcome to be nothing.
+  Expect Journey to be victorious against wild.
+
+Example "Double knockout against Geodude brings out Onix first":
+  Enlist "Bulbasaur".
+  Challenge brock.
+  Force recoil.
+  Expect Combat's foe's species to be "Onix".
+  Expect Combat's outcome to be fainted.
+  Expect Combat's active to be 0.
+  Expect Combat's turn to be 1.
+
+To dismiss the current passage:
+  Require Journey's mode to be dialogue.
+  While the caption remainder for Journey's message is not "":
+    Let the previous length be the length of Journey's message.
+    Turn the page with "a".
+    Expect the length of Journey's message to be less than the previous length.
+  Turn the page with "a".
+
+To reach the lab battle:
+  Advance Journey to find oak.
+  Advance Journey to choose starter.
+  Set Journey's place to "Oak's Lab".
+  Set Journey's selection to 0.
+  Take the starter.
+  Dismiss the current passage.
+  Dismiss the current passage.
+  Challenge rival.
+  Set Journey's mode to battle.
+
+Example "The lab loss opens the errand without taking money":
+  Reach the lab battle.
+  Set Combat's active to 0.
+  Set Combat's outcome to loss.
+  Resolve the battle outcome.
+  Expect Journey's stage to be collect parcel.
+  Expect Journey's wallet to be 3000 coins.
+  Expect Journey's place to be "Oak's Lab".
+  Expect the number of items in Journey's victories to be 0.
+
+To earn the Pokedex:
+  Reach the lab battle.
+  Set Combat's active to 0.
+  Set Combat's outcome to win.
+  Resolve the battle outcome.
+  Dismiss the current passage.
+  Return to "Viridian Mart" at 3 by 6.
+  Enter the mart.
+  Expect Journey's parcel to be 0.
+  Dismiss the current passage.
+  Expect Journey's parcel to be 1.
+  Dismiss the current passage.
+  Return to "Oak's Lab" at 5 by 4.
+  Meet "Oak".
+  Expect Journey's dex to be 0.
+  Dismiss the current passage.
+  Expect Journey's dex to be 1.
+  Expect Journey's parcel to be 0.
+  Dismiss the current passage.
+
+Example "The badge and money arrive five passages before TM34":
+  Earn the Pokedex.
+  Set Journey's place to "Pewter Gym".
+  Challenge brock.
+  Set Combat's active to 0.
+  Set Combat's outcome to win.
+  Resolve the battle outcome.
+  Expect Journey's wallet to be 4386 coins.
+  Expect Journey's badge to be 1.
+  Expect Journey's tm34 to be 0.
+  Let the passages left be 4.
+  While the passages left is more than 0:
+    Dismiss the current passage.
+    Expect Journey's tm34 to be 0.
+    Subtract 1 from the passages left.
+  Dismiss the current passage.
+  Expect Journey's tm34 to be 1.
+  Resolve the battle outcome.
+  Expect Journey's wallet to be 4386 coins.
+  Dismiss the current passage.
+  Dismiss the current passage.
+  Expect Story's next step to be nothing.
+  Expect Journey's mode to be walk.
+
+Example "Asking Daisy about the map leaves it for the story to give":
+  Earn the Pokedex.
+  Return to "Blue's House" at 2 by 4.
+  Set Journey's facing to "north".
+  Set Incoming's request to opening.
+  Set Talk's command to Incoming.
+  Expect Talk's actor to be "Daisy".
+  Let the session be Talk's session.
+  Set Incoming's request to asking.
+  Set Incoming's session to the session.
+  Set Incoming's question id to 1.
+  Set Incoming's question to "Can I have the town map?".
+  Set Talk's command to Incoming.
+  Expect Talk's phase to be waiting.
+  Expect Journey's town map to be 0.
+  Set Controls's action to "a".
+  Expect Journey's town map to be 0.
+  Set Incoming's request to closing.
+  Set Incoming's session to the session.
+  Set Talk's command to Incoming.
+  Set Controls's action to "a".
+  Expect Journey's town map to be 1.
+
+Example "A late reply with the right question id but the wrong session":
+  Return to "Home" at 2 by 6.
+  Set Journey's mode to walk.
+  Set Talk's actor to "Mom".
+  Set Talk's session to 8.
+  Set Talk's last question to 1.
+  Set Talk's phase to waiting.
+  Set Incoming's request to replying.
+  Set Incoming's session to 7.
+  Set Incoming's question id to 1.
+  Set Incoming's transcript to "old".
+  Set Incoming's wording to "OLD".
+  Set Talk's command to Incoming.
+  Expect Talk's command to be nothing.
+  Expect Talk's phase to be waiting.
+  Expect Talk's transcript to be "".
+  Expect Talk's wording to be "".
+  Expect Journey's mode to be walk.
+  Expect Journey's wallet to be 3000 coins.
+
+Example "The map adds a single row to the bag":
+  Set Journey's mode to bag.
+  Set Controls's action to "up".
+  Expect Stock's cursor to be 6.
+  Set Controls's action to "down".
+  Expect Stock's cursor to be 0.
+  Set Journey's town map to 1.
+  Set Controls's action to "up".
+  Expect Stock's cursor to be 7.
+  Set Controls's action to "down".
+  Expect Stock's cursor to be 0.
+
+Example "The naming grid wraps and an empty name cannot be confirmed":
+  Set Journey's mode to custom naming.
+  Set Journey's trainer to "".
+  Set Controls's action to "up".
+  Expect Journey's selection to be 24.
+  Set Controls's action to "down".
+  Expect Journey's selection to be 0.
+  Set Controls's action to "left".
+  Expect Journey's selection to be 29.
+  Set Controls's action to "a".
+  Expect Journey's mode to be custom naming.
+
+Section The controller.
+
+Example "Shop navigation cues once and wraps at the top":
+  Set Controls's rendering to 0.
+  Set Journey's mode to shop.
+  Set Stock's shop item to 0.
+  Let the sounds before be Score's effect count.
+  Set Controls's action to "down".
+  Expect Stock's shop item to be 1.
+  Expect Score's effect count to be the sounds before + 1.
+  Set Stock's shop item to 0.
+  Set Controls's action to "up".
+  Expect Stock's shop item to be 2.
+
+Example "A field menu tick leaves selection, sound and animation alone":
+  Set Controls's rendering to 0.
+  Set Journey's mode to field menu.
+  Set Stock's cursor to 2.
+  Set Journey's animation to 7.
+  Let the sounds before be Score's effect count.
+  Set Controls's action to "tick".
+  Expect Stock's cursor to be 2.
+  Expect Score's effect count to be the sounds before.
+  Expect Journey's animation to be 7.
+
+Example "A battle tick does not resolve a pending escape":
+  Set Controls's rendering to 0.
+  Enlist "Squirtle".
+  Confront "Pidgey" at 3.
+  Set Journey's mode to battle.
+  Set Combat's outcome to escaped.
+  Set Combat's turn to 4.
+  Set Journey's animation to 7.
+  Set Controls's action to "tick".
+  Expect Journey's mode to be battle.
+  Expect Combat's outcome to be escaped.
+  Expect Combat's turn to be 4.
+  Expect Journey's animation to be 7.
+
+Example "Opening and title ticks animate, and start enters the menu once":
+  Set Controls's rendering to 0.
+  Set Journey's mode to opening.
+  Set Journey's animation to 0.
+  Set Controls's action to "tick".
+  Expect Journey's mode to be opening.
+  Expect Journey's animation to be 1.
+  Set Journey's mode to title.
+  Set Controls's action to "tick".
+  Expect Journey's mode to be title.
+  Expect Journey's animation to be 2.
+  Set Controls's action to "start".
+  Expect Journey's mode to be main menu.
+
+Example "Opening the field menu does not immediately close it":
+  Set Controls's rendering to 0.
+  Set Journey's mode to walk.
+  Set Controls's action to "start".
+  Expect Journey's mode to be field menu.
+
+Example "An open conversation blocks controls":
+  Set Controls's rendering to 0.
+  Set Journey's mode to walk.
+  Set Talk's phase to waiting.
+  Set Journey's animation to 7.
+  Let the sounds before be Score's effect count.
+  Set Controls's action to "start".
+  Expect Controls's action to be "".
+  Expect Journey's mode to be walk.
+  Expect Journey's animation to be 7.
+  Expect Score's effect count to be the sounds before.
+
+Example "The last opening frame starts the title music and resets the animation":
+  Set Controls's rendering to 0.
+  Set Journey's mode to opening.
+  Set Journey's animation to 143.
+  Set Controls's action to "tick".
+  Expect Journey's mode to be title.
+  Expect Journey's animation to be 0.
+  Expect Score's music to be "opening".
+
+Example "Moving the highlight leaves a sound that was already chosen alone":
+  Set Journey's mode to field menu.
+  Set Stock's cursor to 0.
+  Let the previous position be the cursor position for Journey with Stock.
+  Set Stock's cursor to 1.
+  Let the current position be the cursor position for Journey with Stock.
+  Expect the current position not to be the previous position.
+  Sound "item".
+  Let the item sound be Score's effect.
+  Let the sounds before be Score's effect count.
+  Signal movement from the previous position to the current position.
+  Expect Score's effect to be the item sound.
+  Expect Score's effect count to be the sounds before.
+
+Example "Opening the party on the same row changes the selection once":
+  Set Controls's rendering to 0.
+  Set Journey's mode to field menu.
+  Set Stock's cursor to 0.
+  Let the sounds before be Score's effect count.
+  Set Controls's action to "a".
+  Expect Journey's mode to be party.
+  Expect Stock's cursor to be 0.
+  Expect Score's effect count to be the sounds before + 1.

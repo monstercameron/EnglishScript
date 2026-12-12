@@ -90,6 +90,15 @@ class TimeDatesAndWaitingTests(unittest.TestCase):
         assert_refused(self, "Say 5 seconds * 2 seconds.\n")
         assert_refused(self, "Say 10 / 2 seconds.\n")
 
+    def test_fixed_durations_and_calendar_offsets_in_the_same_program(self):
+        source = (
+            'Let launch be the date "2028-02-28".\n'
+            'Let deadline be 1 day after launch.\n'
+            'Let review window be 1 week - 3 days.\n'
+            'Say "{deadline} | {the review window / 1 hour}".\n'
+        )
+        self.assertEqual(run_output(source), ["2028-02-29 | 96"])
+
     def test_date_creation_arithmetic_and_parts(self):
         source = (
             'Let launch be the date "2026-03-01".\n'

@@ -1,0 +1,62 @@
+{
+  "PALLET TOWN": {
+    "horizontal": 2,
+    "vertical": 11
+  },
+  "ROUTE 1": {
+    "horizontal": 2,
+    "vertical": 10
+  },
+  "VIRIDIAN CITY": {
+    "horizontal": 2,
+    "vertical": 8
+  },
+  "ROUTE 22": {
+    "horizontal": 0,
+    "vertical": 8
+  },
+  "ROUTE 2": {
+    "horizontal": 2,
+    "vertical": 6
+  },
+  "VIRIDIAN FOREST": {
+    "horizontal": 2,
+    "vertical": 4
+  },
+  "PEWTER CITY": {
+    "horizontal": 2,
+    "vertical": 3
+  },
+  "CERULEAN CITY": {
+    "horizontal": 10,
+    "vertical": 2
+  },
+  "LAVENDER TOWN": {
+    "horizontal": 14,
+    "vertical": 5
+  },
+  "VERMILION CITY": {
+    "horizontal": 10,
+    "vertical": 9
+  },
+  "CELADON CITY": {
+    "horizontal": 7,
+    "vertical": 5
+  },
+  "FUCHSIA CITY": {
+    "horizontal": 8,
+    "vertical": 13
+  },
+  "CINNABAR ISLAND": {
+    "horizontal": 2,
+    "vertical": 15
+  },
+  "INDIGO PLATEAU": {
+    "horizontal": 0,
+    "vertical": 2
+  },
+  "SAFFRON CITY": {
+    "horizontal": 10,
+    "vertical": 5
+  }
+}

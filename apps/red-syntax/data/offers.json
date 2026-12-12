@@ -1,0 +1,20 @@
+[
+  {
+    "row": 0,
+    "item": "potion",
+    "label": "POTION",
+    "price": 300
+  },
+  {
+    "row": 1,
+    "item": "ball",
+    "label": "POKE BALL",
+    "price": 200
+  },
+  {
+    "row": 2,
+    "item": "antidote",
+    "label": "ANTIDOTE",
+    "price": 100
+  }
+]

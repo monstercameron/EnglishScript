@@ -328,25 +328,38 @@ def _lean_prelude() -> str:
         "  | x :: xs, y :: ys => EsRat.eq x y ∧ EsRat.listEq xs ys",
         "  | _, _ => False",
         "",
-        "instance : (a b : List EsRat) → Decidable (EsRat.listEq a b)",
+        "private def EsRat.listEqDecidable : (a b : List EsRat) → Decidable (EsRat.listEq a b)",
         "  | [], [] => isTrue trivial",
         "  | x :: xs, y :: ys =>",
         "    if h1 : EsRat.eq x y then",
-        "      if h2 : EsRat.listEq xs ys then isTrue ⟨h1, h2⟩ else isFalse (fun h => h2 h.2)",
+        "      match EsRat.listEqDecidable xs ys with",
+        "      | isTrue h2 => isTrue ⟨h1, h2⟩",
+        "      | isFalse h2 => isFalse (fun h => h2 h.2)",
         "    else isFalse (fun h => h1 h.1)",
         "  | [], _ :: _ => isFalse id",
         "  | _ :: _, [] => isFalse id",
+        "termination_by a b => a.length",
+        "decreasing_by all_goals simp_wf",
+        "",
+        "instance (a b : List EsRat) : Decidable (EsRat.listEq a b) :=",
+        "  EsRat.listEqDecidable a b",
         "",
         "@[simp] def EsRat.mem (x : EsRat) : List EsRat → Prop",
         "  | [] => False",
         "  | y :: ys => EsRat.eq x y ∨ EsRat.mem x ys",
         "",
-        "instance (x : EsRat) : (xs : List EsRat) → Decidable (EsRat.mem x xs)",
+        "private def EsRat.memDecidable (x : EsRat) : (xs : List EsRat) → Decidable (EsRat.mem x xs)",
         "  | [] => isFalse id",
         "  | y :: ys =>",
         "    if h1 : EsRat.eq x y then isTrue (Or.inl h1)",
-        "    else if h2 : EsRat.mem x ys then isTrue (Or.inr h2)",
-        "    else isFalse (fun h => match h with | Or.inl a => h1 a | Or.inr b => h2 b)",
+        "    else match EsRat.memDecidable x ys with",
+        "      | isTrue h2 => isTrue (Or.inr h2)",
+        "      | isFalse h2 => isFalse (fun h => match h with | Or.inl a => h1 a | Or.inr b => h2 b)",
+        "termination_by xs => xs.length",
+        "decreasing_by all_goals simp_wf",
+        "",
+        "instance (x : EsRat) (xs : List EsRat) : Decidable (EsRat.mem x xs) :=",
+        "  EsRat.memDecidable x xs",
         "",
         "@[simp] def esIntAbs (x : Int) : Int := if x < 0 then -x else x",
         "@[simp] def esIntMin (a b : Int) : Int := if a ≤ b then a else b",
@@ -2746,25 +2759,85 @@ def emit_lean_source(source: str, *, folder=None, name=None, read=None, target_n
 _SORRY_RE = re.compile(r"\b(sorry|admit)\b", re.IGNORECASE)
 
 
-def _run_lean_file(lean_path: Path, lean_bin: str, timeout_seconds: float) -> tuple[bool, str]:
+def _run_lean_file_feedback(lean_path: Path, lean_bin: str, timeout_seconds: float) -> tuple[bool, str, dict]:
+    from ._lean_search import failure_feedback
+
     try:
         proc = subprocess.run(
             [lean_bin, str(lean_path)],
             capture_output=True,
             text=True,
-            timeout=max(1.0, float(timeout_seconds)),
+            encoding="utf-8",
+            errors="replace",
+            timeout=max(0.01, float(timeout_seconds)),
             check=False,
         )
-    except subprocess.TimeoutExpired:
-        return False, "Lean did not finish within the time limit."
+    except subprocess.TimeoutExpired as exc:
+        parts = []
+        for part in (exc.stdout, exc.stderr):
+            if isinstance(part, bytes):
+                part = part.decode("utf-8", errors="replace")
+            if part:
+                parts.append(str(part))
+        return False, "Lean did not finish within the time limit.", failure_feedback("timeout", "\n".join(parts).splitlines(), attempt=0)
     except OSError:
-        return False, "Lean could not be started on this machine."
+        return False, "Lean could not be started on this machine.", failure_feedback("unavailable", (), attempt=0)
     combined = (proc.stdout or "") + "\n" + (proc.stderr or "")
+    lines = combined.splitlines()
     if _SORRY_RE.search(combined):
-        return False, "Lean reported an unfinished proof."
+        return False, "Lean reported an unfinished proof.", failure_feedback("unfinished", lines, attempt=0)
     if proc.returncode != 0:
-        return False, "Lean could not confirm this promise."
-    return True, ""
+        return False, "Lean could not confirm this promise.", failure_feedback("kernel_rejected", lines, attempt=0)
+    return True, "", failure_feedback("kernel_accepted", (), attempt=0)
+
+
+def _search_tactic_with_model(
+    hdr: str,
+    ob: LeanObligation,
+    lean_path: Path,
+    lean_bin: str,
+    deadline: float,
+    model,
+    max_rounds: int,
+    initial_diagnostic: str,
+    initial_feedback: dict,
+) -> tuple[bool, str]:
+    from ._lean_search import append_tactic, failure_feedback, select_tactic
+
+    diagnostic = initial_diagnostic
+    feedback = initial_feedback
+    if model is None or max_rounds <= 0:
+        return False, diagnostic
+    if feedback["kind"] in {"timeout", "unavailable", "unfinished"}:
+        return False, diagnostic
+    tried: list[str] = []
+    current_code = ob.lean_code
+    for attempt in range(1, max_rounds + 1):
+        feedback = failure_feedback(feedback["kind"], feedback["diagnostics"], attempt=attempt)
+        tactic_id = select_tactic(
+            model,
+            goal_name=ob.name,
+            goal_code=ob.lean_code,
+            failure=feedback,
+            tried=tuple(tried),
+        )
+        if tactic_id is None:
+            return False, diagnostic
+        tried.append(tactic_id)
+        candidate = append_tactic(current_code, tactic_id)
+        if candidate is None:
+            return False, diagnostic
+        current_code = candidate
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False, "Lean did not finish within the time limit."
+        lean_path.write_text(hdr + "\n" + current_code + "\n", encoding="utf-8")
+        ok, diagnostic, feedback = _run_lean_file_feedback(lean_path, lean_bin, remaining)
+        if ok:
+            return True, ""
+        if feedback["kind"] in {"timeout", "unavailable", "unfinished"}:
+            return False, diagnostic
+    return False, diagnostic
 
 
 def check_with_lean(
@@ -2773,7 +2846,13 @@ def check_with_lean(
     lean_bin: str = "lean",
     timeout_seconds: int = 30,
     target_names: set[str] | None = None,
+    model=None,
+    model_attempts: int = 3,
 ) -> list[LeanVerdict]:
+    from ._lean_search import MAX_TACTIC_ROUNDS
+    if type(model_attempts) is not int:
+        raise ValueError("The number of tactic attempts must be a whole number.")
+    rounds = min(MAX_TACTIC_ROUNDS, max(0, model_attempts))
     resolved_bin = shutil.which(lean_bin)
     allow_grind = _detect_lean_supports_grind(resolved_bin) if resolved_bin is not None else False
     emitter = _LeanEmitter(program, target_names=target_names, allow_grind=allow_grind)
@@ -2852,7 +2931,7 @@ def check_with_lean(
                             owner_key=ob.owner_key,
                         )
                     continue
-                ok, diag = _run_lean_file(batch_path, resolved_bin, remaining)
+                ok, diag, batch_feedback = _run_lean_file_feedback(batch_path, resolved_bin, remaining)
                 if ok:
                     for idx, ob in group_items:
                         verdicts[idx] = LeanVerdict(
@@ -2869,11 +2948,17 @@ def check_with_lean(
                         )
                 elif len(group_items) == 1:
                     idx, ob = group_items[0]
+                    remaining = deadline - time.monotonic()
+                    search_ok, search_diag = _search_tactic_with_model(
+                        hdr, ob, batch_path, resolved_bin, deadline, model,
+                        rounds if remaining > 0 else 0,
+                        diag, batch_feedback,
+                    )
                     verdicts[idx] = LeanVerdict(
                         name=ob.name,
-                        status="unknown",
+                        status="holds" if search_ok else "unknown",
                         lean_file=str(batch_path),
-                        diagnostic=diag,
+                        diagnostic="" if search_ok else search_diag,
                         line_obj=ob.line_obj,
                         line=ob.line,
                         english_text=ob.english_text,
@@ -2900,12 +2985,20 @@ def check_with_lean(
                                 owner_key=ob.owner_key,
                             )
                             continue
-                        ob_ok, ob_diag = _run_lean_file(single_path, resolved_bin, remaining)
+                        ob_ok, ob_diag, ob_feedback = _run_lean_file_feedback(single_path, resolved_bin, remaining)
+                        if ob_ok:
+                            search_ok, search_diag = False, ""
+                        else:
+                            search_ok, search_diag = _search_tactic_with_model(
+                                hdr, ob, single_path, resolved_bin, deadline, model,
+                                rounds if remaining > 0 else 0,
+                                ob_diag, ob_feedback,
+                            )
                         verdicts[idx] = LeanVerdict(
                             name=ob.name,
-                            status="holds" if ob_ok else "unknown",
+                            status="holds" if (ob_ok or search_ok) else "unknown",
                             lean_file=str(single_path),
-                            diagnostic="" if ob_ok else ob_diag,
+                            diagnostic="" if (ob_ok or search_ok) else search_diag if model is not None else ob_diag,
                             line_obj=ob.line_obj,
                             line=ob.line,
                             english_text=ob.english_text,

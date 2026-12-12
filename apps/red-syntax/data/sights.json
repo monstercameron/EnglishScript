@@ -1,0 +1,200 @@
+[
+  {
+    "place": "Home",
+    "column": 3,
+    "row": 1,
+    "sight": "TEXT_REDSHOUSE1F_TV"
+  },
+  {
+    "place": "Pallet Town",
+    "column": 13,
+    "row": 13,
+    "sight": "TEXT_PALLETTOWN_OAKSLAB_SIGN"
+  },
+  {
+    "place": "Pallet Town",
+    "column": 7,
+    "row": 9,
+    "sight": "TEXT_PALLETTOWN_SIGN"
+  },
+  {
+    "place": "Pallet Town",
+    "column": 3,
+    "row": 5,
+    "sight": "TEXT_PALLETTOWN_PLAYERSHOUSE_SIGN"
+  },
+  {
+    "place": "Pallet Town",
+    "column": 11,
+    "row": 5,
+    "sight": "TEXT_PALLETTOWN_RIVALSHOUSE_SIGN"
+  },
+  {
+    "place": "Route 1",
+    "column": 9,
+    "row": 27,
+    "sight": "TEXT_ROUTE1_SIGN"
+  },
+  {
+    "place": "Viridian City",
+    "column": 17,
+    "row": 17,
+    "sight": "TEXT_VIRIDIANCITY_SIGN"
+  },
+  {
+    "place": "Viridian City",
+    "column": 19,
+    "row": 1,
+    "sight": "TEXT_VIRIDIANCITY_TRAINER_TIPS1"
+  },
+  {
+    "place": "Viridian City",
+    "column": 21,
+    "row": 29,
+    "sight": "TEXT_VIRIDIANCITY_TRAINER_TIPS2"
+  },
+  {
+    "place": "Viridian City",
+    "column": 30,
+    "row": 19,
+    "sight": "TEXT_VIRIDIANCITY_MART_SIGN"
+  },
+  {
+    "place": "Viridian City",
+    "column": 24,
+    "row": 25,
+    "sight": "TEXT_VIRIDIANCITY_POKECENTER_SIGN"
+  },
+  {
+    "place": "Viridian City",
+    "column": 27,
+    "row": 7,
+    "sight": "TEXT_VIRIDIANCITY_GYM_SIGN"
+  },
+  {
+    "place": "Route 2",
+    "column": 5,
+    "row": 65,
+    "sight": "TEXT_ROUTE2_SIGN"
+  },
+  {
+    "place": "Route 2",
+    "column": 11,
+    "row": 11,
+    "sight": "TEXT_ROUTE2_DIGLETTS_CAVE_SIGN"
+  },
+  {
+    "place": "Route 2",
+    "column": 13,
+    "row": 54,
+    "sight": "Moon Stone"
+  },
+  {
+    "place": "Route 2",
+    "column": 13,
+    "row": 45,
+    "sight": "HP Up"
+  },
+  {
+    "place": "Viridian Forest",
+    "column": 24,
+    "row": 40,
+    "sight": "TEXT_VIRIDIANFOREST_TRAINER_TIPS1"
+  },
+  {
+    "place": "Viridian Forest",
+    "column": 16,
+    "row": 32,
+    "sight": "TEXT_VIRIDIANFOREST_USE_ANTIDOTE_SIGN"
+  },
+  {
+    "place": "Viridian Forest",
+    "column": 26,
+    "row": 17,
+    "sight": "TEXT_VIRIDIANFOREST_TRAINER_TIPS2"
+  },
+  {
+    "place": "Viridian Forest",
+    "column": 4,
+    "row": 24,
+    "sight": "TEXT_VIRIDIANFOREST_TRAINER_TIPS3"
+  },
+  {
+    "place": "Viridian Forest",
+    "column": 18,
+    "row": 45,
+    "sight": "TEXT_VIRIDIANFOREST_TRAINER_TIPS4"
+  },
+  {
+    "place": "Viridian Forest",
+    "column": 2,
+    "row": 1,
+    "sight": "TEXT_VIRIDIANFOREST_LEAVING_SIGN"
+  },
+  {
+    "place": "Viridian Forest",
+    "column": 25,
+    "row": 11,
+    "sight": "Antidote"
+  },
+  {
+    "place": "Viridian Forest",
+    "column": 12,
+    "row": 29,
+    "sight": "Potion"
+  },
+  {
+    "place": "Viridian Forest",
+    "column": 1,
+    "row": 31,
+    "sight": "Poke Ball"
+  },
+  {
+    "place": "Pewter City",
+    "column": 19,
+    "row": 29,
+    "sight": "TEXT_PEWTERCITY_TRAINER_TIPS"
+  },
+  {
+    "place": "Pewter City",
+    "column": 33,
+    "row": 19,
+    "sight": "TEXT_PEWTERCITY_POLICE_NOTICE_SIGN"
+  },
+  {
+    "place": "Pewter City",
+    "column": 24,
+    "row": 17,
+    "sight": "TEXT_PEWTERCITY_MART_SIGN"
+  },
+  {
+    "place": "Pewter City",
+    "column": 14,
+    "row": 25,
+    "sight": "TEXT_PEWTERCITY_POKECENTER_SIGN"
+  },
+  {
+    "place": "Pewter City",
+    "column": 15,
+    "row": 9,
+    "sight": "TEXT_PEWTERCITY_MUSEUM_SIGN"
+  },
+  {
+    "place": "Pewter City",
+    "column": 11,
+    "row": 17,
+    "sight": "TEXT_PEWTERCITY_GYM_SIGN"
+  },
+  {
+    "place": "Pewter City",
+    "column": 25,
+    "row": 23,
+    "sight": "TEXT_PEWTERCITY_SIGN"
+  },
+  {
+    "place": "Route 22",
+    "column": 7,
+    "row": 11,
+    "sight": "TEXT_ROUTE22_POKEMON_LEAGUE_SIGN"
+  }
+]

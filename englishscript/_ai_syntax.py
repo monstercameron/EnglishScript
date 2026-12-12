@@ -189,8 +189,9 @@ def _parse_one_tool_line(c, line, allow_changes_actor):
             if not _match_tool_params(s, w.params):
                 s.fail(f'The roles listed for "the {w.name}" do not match its definition.', wtok, teach="verb_roles")
         c.end(s)
-        in_actor = allow_changes_actor is not None or c.in_actor_scope > 0
-        c.i4_tool_checks.append(("workout", w, allow_changes_actor is not None, in_actor, line, wtok))
+        caller_verb = c.verb
+        in_actor = allow_changes_actor is not None or c.in_actor_scope > 0 or getattr(caller_verb, "needs_actor", False)
+        c.i4_tool_checks.append(("workout", w, allow_changes_actor is not None, in_actor, caller_verb, line, wtok))
         c.needed_ability_calls.append((w, set(c._active_abilities()), c.verb or c.workout, line, wtok))
         if w.unit is not None and w.unit.kind == "library" and w.unit.name in EXTERNAL_LIBRARIES:
             s.fail(f'"The {w.name}" comes from the {w.unit.name} library, so it cannot be offered as a tool to a model.', wtok, teach="capability")
@@ -261,8 +262,9 @@ def _parse_one_tool_line(c, line, allow_changes_actor):
         c.call_edges.append((c.verb, chosen, {}, line))
     if c.current_reaction_effects is not None:
         c.current_reaction_effects.called_procs.append((chosen, line))
-    in_actor = allow_changes_actor is not None or c.in_actor_scope > 0
-    c.i4_tool_checks.append(("proc", chosen, allow_changes_actor is not None, in_actor, line, vtok))
+    caller_verb = c.verb
+    in_actor = allow_changes_actor is not None or c.in_actor_scope > 0 or getattr(caller_verb, "needs_actor", False)
+    c.i4_tool_checks.append(("proc", chosen, allow_changes_actor is not None, in_actor, caller_verb, line, vtok))
     c.needed_ability_calls.append((chosen, set(c._active_abilities()), c.verb or c.workout, line, vtok))
     c.authority_checks.append((chosen, allow_changes_actor is not None or c.in_actor_scope > 0, c.verb, line, vtok))
     if chosen.unit is not None and chosen.unit.kind == "library" and chosen.unit.name in EXTERNAL_LIBRARIES:
@@ -277,7 +279,7 @@ def _parse_one_tool_line(c, line, allow_changes_actor):
         s.fail(f'"{chosen.verb.capitalize()}" ends the program, so it cannot be offered as a tool to a model.', vtok, teach="capability")
     if chosen.returns_protected or (chosen.return_type is not None and c.type_contains_protected(chosen.return_type)):
         s.fail(f'"{chosen.verb.capitalize()}" returns private data, so it cannot be offered as a tool to a model.', vtok, teach="privacy")
-    if allow_changes_actor is None and c._proc_mutates_world(chosen):
+    if allow_changes_actor is None and _tool_proc_mutates(c, chosen):
         s.fail(
             f'"{chosen.verb.capitalize()}" changes world state, so a model cannot call it unless changes are explicitly permitted under an actor.',
             vtok,
@@ -336,6 +338,43 @@ def _triggered_reactions_for_effects(c, eff_obj, nonlocal_ids):
         if triggers:
             hit.append(rx_eff)
     return hit
+
+
+def _tool_proc_mutates(compiler, proc):
+    reachable, _ = _reachable_callables(compiler, proc)
+    return any(compiler._proc_mutates_world(item) for item in reachable)
+
+
+def _private_roles_for_tool(c, reachable, all_callables_by_id, global_tainted):
+    reachable_ids = {id(item) for item in reachable}
+    private_roles = set()
+    changed = True
+    while changed:
+        changed = False
+        for caller, callee, arg_info, _, _ in getattr(c, "privacy_call_sites", ()):
+            if caller is None or callee is None or id(caller) not in reachable_ids or id(callee) not in reachable_ids:
+                continue
+            for pname, info in arg_info.items():
+                is_protected, _, role_deps, _, global_deps, call_deps = info
+                is_private = bool(is_protected)
+                if not is_private and any(dep in global_tainted for dep in global_deps):
+                    is_private = True
+                if not is_private:
+                    for dep in call_deps:
+                        source = all_callables_by_id.get(dep)
+                        if source is not None and (
+                            getattr(source, "returns_protected", False)
+                            or any(gdep in global_tainted for gdep in getattr(source, "result_global_deps", ()))
+                        ):
+                            is_private = True
+                            break
+                if not is_private and any((id(caller), role) in private_roles for role in role_deps):
+                    is_private = True
+                key = (id(callee), pname)
+                if is_private and key not in private_roles:
+                    private_roles.add(key)
+                    changed = True
+    return private_roles
 
 
 def _resolve_verb_bindings(bindings):
@@ -446,9 +485,50 @@ def check_i4_tools_post(c, linting=False):
     for p in c._all_procs():
         all_callables_by_id[id(p)] = p
     errors = []
-    for kind, target, allow_changes, in_actor, line, tok in c.i4_tool_checks:
+    for kind, target, allow_changes, in_actor, caller_verb, line, tok in c.i4_tool_checks:
         label = f'"The {target.name}"' if kind == "workout" else f'"{target.verb.capitalize()}"'
         reachable, opaque_verb = _reachable_callables(c, target)
+        reachable_ids = {id(r) for r in reachable}
+        seed_targets = []
+        for item in tuple(reachable):
+            spends_expr = getattr(item, "spends_expr", None)
+            for dep in getattr(spends_expr, "call_deps", ()):
+                callee = all_callables_by_id.get(dep)
+                if callee is not None:
+                    seed_targets.append(callee)
+            spends_effects = getattr(spends_expr, "effects", None)
+            if spends_effects is not None:
+                seed_targets.append(spends_effects)
+            verb = getattr(item, "verb", None)
+            if verb is not None:
+                for rule in c.authority_rules.get(verb, ()):
+                    for dep in getattr(rule, "call_deps", ()):
+                        callee = all_callables_by_id.get(dep)
+                        if callee is not None:
+                            seed_targets.append(callee)
+                    effects = getattr(rule, "effects", None)
+                    if effects is not None:
+                        seed_targets.append(effects)
+        assumptions_checked = _mutated_kinds_for_reachable(c, reachable)[1] or any(
+            getattr(item, "spends_expr", None) is not None for item in reachable
+        )
+        if assumptions_checked:
+            for assumption in getattr(c, "assumptions", {}).values():
+                for dep in getattr(assumption, "call_deps", ()):
+                    callee = all_callables_by_id.get(dep)
+                    if callee is not None:
+                        seed_targets.append(callee)
+                effects = getattr(assumption, "effects", None)
+                if effects is not None:
+                    seed_targets.append(effects)
+        for seed in seed_targets:
+            extra, extra_opaque = _reachable_callables(c, seed)
+            opaque_verb = opaque_verb or extra_opaque
+            for item in extra:
+                if id(item) not in reachable_ids:
+                    reachable_ids.add(id(item))
+                    reachable.append(item)
+        private_roles = _private_roles_for_tool(c, reachable, all_callables_by_id, global_tainted)
         ext_lib = next(
             (r.unit.name for r in reachable if getattr(r, "unit", None) is not None and r.unit.kind == "library" and r.unit.name in EXTERNAL_LIBRARIES),
             None,
@@ -536,6 +616,7 @@ def check_i4_tools_post(c, linting=False):
                     ret_tainted = True
                     break
         oracle_tainted = False
+        authority_tainted = False
         for r in reachable:
             if getattr(r, "protected_oracle", False):
                 oracle_tainted = True
@@ -553,6 +634,41 @@ def check_i4_tools_post(c, linting=False):
                     break
             if oracle_tainted:
                 break
+        for item in reachable:
+            spends_expr = getattr(item, "spends_expr", None)
+            if spends_expr is not None and (
+                getattr(spends_expr, "protected", False)
+                or any(dep in global_tainted for dep in getattr(spends_expr, "global_deps", ()))
+                or any((id(item), role) in private_roles for role in getattr(spends_expr, "role_deps", ()))
+                or any(
+                    (callee := all_callables_by_id.get(dep)) is not None and (
+                        getattr(callee, "returns_protected", False)
+                        or any(gdep in global_tainted for gdep in getattr(callee, "result_global_deps", ()))
+                    )
+                    for dep in getattr(spends_expr, "call_deps", ())
+                )
+            ):
+                authority_tainted = True
+                break
+            verb = getattr(item, "verb", None)
+            rules = c.authority_rules.get(verb, ()) if verb is not None else ()
+            for rule in rules:
+                if (
+                    getattr(rule, "has_private_dep", False)
+                    or any(dep in global_tainted for dep in getattr(rule, "global_deps", ()))
+                    or any((id(item), role) in private_roles for role in getattr(rule, "role_deps", ()))
+                    or any(
+                        (callee := all_callables_by_id.get(dep)) is not None and (
+                            getattr(callee, "returns_protected", False)
+                            or any(gdep in global_tainted for gdep in getattr(callee, "result_global_deps", ()))
+                        )
+                        for dep in getattr(rule, "call_deps", ())
+                    )
+                ):
+                    authority_tainted = True
+                    break
+            if authority_tainted:
+                break
         mut_kinds, any_change = _mutated_kinds_for_reachable(c, reachable)
         if not oracle_tainted and any_change:
             if any(_kind_or_parent_has_private_rule(c, mk, global_tainted) for mk in mut_kinds):
@@ -560,17 +676,29 @@ def check_i4_tools_post(c, linting=False):
             elif any(
                 getattr(a, "has_private_dep", False)
                 or any(dep in global_tainted for dep in getattr(a, "global_deps", ()))
+                or any(
+                    (id(item), role) in private_roles
+                    for item in reachable
+                    for role in getattr(a, "role_deps", ())
+                )
+                or any(
+                    (callee := all_callables_by_id.get(dep)) is not None and (
+                        getattr(callee, "returns_protected", False)
+                        or any(gdep in global_tainted for gdep in getattr(callee, "result_global_deps", ()))
+                    )
+                    for dep in getattr(a, "call_deps", ())
+                )
                 for a in getattr(c, "assumptions", {}).values()
             ):
                 oracle_tainted = True
-        if ret_tainted or oracle_tainted:
+        if ret_tainted or oracle_tainted or authority_tainted:
             errors.append(EnglishError(
                 f'{label} depends on private data, so it cannot be offered as a tool to a model.',
                 line, tok.col, max(1, len(tok.text)), teach="privacy",
             ))
             continue
         if kind == "proc":
-            mutates = c._proc_mutates_world(target)
+            mutates = _tool_proc_mutates(c, target)
             if not allow_changes and mutates:
                 errors.append(EnglishError(
                     f'{label} changes world state, so a model cannot call it unless changes are explicitly permitted under an actor.',
@@ -578,7 +706,7 @@ def check_i4_tools_post(c, linting=False):
                 ))
                 continue
         if not in_actor:
-            if any(getattr(r, "needs_actor", False) for r in reachable):
+            if any(getattr(r, "needs_actor", False) for r in reachable) and not getattr(caller_verb, "needs_actor", False):
                 errors.append(EnglishError(
                     f'{label} needs an actor, so a model cannot call it without an actor in scope.',
                     line, tok.col, max(1, len(tok.text)), teach="authority",
@@ -755,7 +883,7 @@ def _validate_and_invoke_tool(compiler, env, tool_entry, raw_args, actor_obj, li
         if not ok_pre:
             return None, clean_args, f'The tool rejected those arguments because {pre_text}.'
 
-    is_mut = tool_entry["kind"] == "proc" and compiler._proc_mutates_world(target)
+    is_mut = tool_entry["kind"] == "proc" and _tool_proc_mutates(compiler, target)
     undo = world.snapshot(env) if is_mut else None
     saved_tainted = world.model_tainted
     world.model_tainted = True
@@ -802,10 +930,85 @@ def _validate_and_invoke_tool(compiler, env, tool_entry, raw_args, actor_obj, li
     return "done", clean_args, None
 
 
-def run_model_with_tools(compiler, env, asked, about, shape, tool_cfg, where_check=None, where_text=None, line=None):
-    from .compiler import ModelRequest, call_listener, _Answer
+async def _run_model_with_tools_async(compiler, env, asked, about, shape, tool_cfg, where_check, where_text, line, key):
+    from .compiler import ModelRequest, metered_answer
 
     world = env.world
+    listener = _model_tool_listener(world)
+    actor_obj = alive(tool_cfg["actor_expr"].fn(env)) if tool_cfg["actor_expr"] is not None else None
+    max_calls = tool_cfg["max_calls"]
+    tool_map = {}
+    tool_specs = []
+    for entry in tool_cfg["tools"]:
+        tool_specs.append(_json_safe(entry["spec"]))
+        for alias in entry["aliases"]:
+            tool_map[alias.lower()] = entry
+    request = ModelRequest(asked, about, shape, where_check=where_check, where_text=where_text)
+    tool_history = []
+    tool_trace = []
+    calls_used = 0
+    final_turn_sent = False
+    while True:
+        fresh, complaint = request.arguments()
+        fresh = _json_safe(fresh)
+        fresh["tools"] = [dict(ts) for ts in tool_specs]
+        fresh["max_tool_calls"] = 0 if final_turn_sent else max_calls - calls_used
+        fresh["tool_history"] = [dict(h) for h in tool_history]
+        raw_reply = await metered_answer(world, "model", listener, asked, about, fresh, complaint)
+        tc = _extract_tool_call(raw_reply)
+        if tc is not None:
+            tname, raw_args = tc
+            if final_turn_sent:
+                raise EnglishError(
+                    f"The model used all {max_calls} allowed tool calls without giving a final reply.",
+                    line, stage="run", recoverable=True, problem="model budget", teach="model_budget",
+                )
+            calls_used += 1
+            if calls_used > max_calls:
+                final_turn_sent = True
+                request.attempts = max(0, request.attempts - 1)
+                request.complaint = "No more tool calls are allowed; give your final reply now."
+                continue
+            entry = tool_map.get(tname.strip().lower())
+            if entry is None:
+                err_msg = f'"{tname}" is not an allowed tool.'
+                rec = {"tool": tname, "args": _json_safe(dict(raw_args)), "result": None, "error": err_msg}
+                tool_history.append(rec)
+                tool_trace.append(rec)
+                request.attempts = max(0, request.attempts - 1)
+                request.complaint = err_msg
+                if calls_used == max_calls:
+                    final_turn_sent = True
+                    request.complaint = err_msg + " No more tool calls are allowed; give your final reply now."
+                continue
+            res_text, clean_args, err_msg = _validate_and_invoke_tool(compiler, env, entry, raw_args, actor_obj, line)
+            rec = {"tool": entry["name"], "args": clean_args, "result": res_text, "error": err_msg}
+            tool_history.append(rec)
+            tool_trace.append(rec)
+            request.attempts = max(0, request.attempts - 1)
+            request.complaint = err_msg
+            if calls_used == max_calls:
+                final_turn_sent = True
+                if request.complaint:
+                    request.complaint += " No more tool calls are allowed; give your final reply now."
+                else:
+                    request.complaint = "No more tool calls are allowed; give your final reply now."
+            continue
+        read, value = request.read(raw_reply)
+        if read:
+            world.tool_traces.append({"kind": "ask_tools", "question": asked, "tool_trace": list(tool_trace)})
+            world.given[key] = value
+            return
+        if final_turn_sent:
+            raise EnglishError(
+                f"The model used all {max_calls} allowed tool calls without giving a final reply.",
+                line, stage="run", recoverable=True, problem="model budget", teach="model_budget",
+            )
+
+
+def _model_tool_listener(world):
+    from .compiler import _Answer
+
     active_m = world.active_handler("model")
     listener = world.model
     if active_m is not None:
@@ -819,20 +1022,35 @@ def run_model_with_tools(compiler, env, asked, about, shape, tool_cfg, where_che
                 or (next(iter(active_m.verbs.values())) if active_m.verbs else None)
             )
             if pverb is not None:
-                def prov_listener(q, st, sh, comp, pv=pverb):
+                def provider_listener(q, st, sh, comp, pv=pverb):
                     frame = Env(world.globals)
-                    vals = [q, st or ""]
-                    for p, v in zip(pv.params, vals):
+                    for p, v in zip(pv.params, [q, st or ""]):
                         frame.vars[p.name] = v
                     try:
-                        for st_step in pv.body:
-                            st_step(frame)
-                    except _Answer as ans:
-                        return ans.value
+                        for sentence in pv.body:
+                            sentence(frame)
+                    except _Answer as answer:
+                        return answer.value
                     return ""
-                listener = prov_listener
+                listener = provider_listener
         elif callable(active_m):
             listener = active_m
+    return listener
+
+
+def run_model_with_tools(compiler, env, asked, about, shape, tool_cfg, where_check=None, where_text=None, line=None):
+    from .compiler import ModelRequest, metered_call
+
+    world = env.world
+    if world.awaiting:
+        from .compiler import _NeedAnswer
+        key = ("model_tools", world.strands.current)
+        if key in world.given:
+            return world.given.pop(key)
+        raise _NeedAnswer(lambda: _run_model_with_tools_async(
+            compiler, env, asked, about, shape, tool_cfg, where_check, where_text, line, key,
+        ))
+    listener = _model_tool_listener(world)
 
     actor_obj = alive(tool_cfg["actor_expr"].fn(env)) if tool_cfg["actor_expr"] is not None else None
     max_calls = tool_cfg["max_calls"]
@@ -855,7 +1073,7 @@ def run_model_with_tools(compiler, env, asked, about, shape, tool_cfg, where_che
         fresh["tools"] = [dict(ts) for ts in tool_specs]
         fresh["max_tool_calls"] = 0 if final_turn_sent else (max_calls - calls_used)
         fresh["tool_history"] = [dict(h) for h in tool_history]
-        raw_reply = call_listener(listener, asked, about, fresh, complaint)
+        raw_reply = metered_call(world, "model", listener, asked, about, fresh, complaint)
         tc = _extract_tool_call(raw_reply)
         if tc is not None:
             tname, raw_args = tc

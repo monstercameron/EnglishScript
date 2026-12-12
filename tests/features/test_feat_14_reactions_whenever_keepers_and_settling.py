@@ -384,7 +384,8 @@ There is a dial called Right whose reading is 0.
 Keep Left's reading as Right's reading + 1.
 Keep Right's reading as Left's reading + 1.
 '''
-        assert_runtime_error(self, source, "settle")
+        assert_refused(self, source, "settle")
+        assert_runtime_error(self, "EnglishScript 1.13.\n" + source, "settle")
 
     def test_keep_refuses_direct_mutation_on_kept_target(self):
         assert_refused(

@@ -25,7 +25,8 @@ Whenever Clicker becomes pressed:
 | `panel` | A box that holds other elements, side by side where they fit | `title (text, if any)`, `look (text, if any)`, `panel (panel, if any)` | `hidden` |
 | `heading` | A title | `wording (text, starts as "")`, `look (text, if any)`, `panel (panel, if any)` | `hidden` |
 | `note` | A line of text, read aloud to a reader who cannot see it whenever it changes, unless it is quiet | `wording (text, starts as "")`, `look (text, if any)`, `panel (panel, if any)` | `hidden`, `quiet` |
-| `field` | A box to type in | `wording (text, starts as "")`, `hint (text, if any)`, `look (text, if any)`, `panel (panel, if any)` | `changed`, `entered`, `hidden` |
+| `field` | A box to type in | `wording (text, starts as "")`, `hint (text, if any)`, `label (text, if any)`, `format`, `look (text, if any)`, `panel (panel, if any)`; `value` is available when a type is expected | `changed`, `entered`, `valid` (worked out from the current wording), `hidden` |
+| `editor` | A box for longer text | `wording (text, starts as "")`, `hint (text, if any)`, `label (text, if any)`, `line count`, `look (text, if any)`, `panel (panel, if any)`; `value` is available when a type is expected | `changed`, `valid` (worked out from the current wording), `hidden` |
 | `button` | Something to press | `label (text)`, `look (text, if any)`, `panel (panel, if any)` | `pressed`, `chosen`, `hidden` |
 | `card` | A line with a tick box, words that can be edited where they stand, a tag, a star, and a cross to dismiss it | `wording (text)`, `tag (text, if any)`, `order (number, if any)`, `look (text, if any)`, `panel (panel, if any)` | `ticked`, `starred`, `reworded`, `dismissed`, `hidden` |
 | `gauge` | A bar that shows how far along something is | `level (number, starts at 0)`, `limit (number, starts at 1)`, `look (text, if any)`, `panel (panel, if any)` | `hidden` |
@@ -54,6 +55,29 @@ Inside Desk:
 ```
 
 This applies to things made directly in the block, including inside conditions and loops. A value or verb that makes things, or a reaction those things cause, is not part of the block. A thing cannot both be put inside this way and have its matching property given in a `whose` clause.
+
+For a one-off link or piece of text, write it directly inside the block. It is made there, with no name to invent and no separate `panel` property to repeat:
+
+```text
+There is a navigation called Top Nav.
+Inside Top Nav:
+  A level 2 heading saying "Menu".
+  A link to "/" saying "Home".
+  A link to "/help" saying "Help".
+  A divider.
+```
+
+This short form works inside `Inside <holder>:` for links, headings, paragraphs, notes, quotes, prose, badges, pictures and dividers. A picture must say `captioned "..."` or `decorative`. Add a name with the ordinary `There is ... called ...` form when later rules must refer to that particular element. These sentences compile to ordinary page things; they do not add runtime behavior.
+
+For example, a picture that carries information needs a caption, while a purely decorative mark can be left out of assistive technology:
+
+```text
+There is a panel called Content.
+Inside Content:
+  A picture from "/cart.png" captioned "A shopping cart".
+  There is a picture called Flourish whose source is "/flourish.svg".
+Now Flourish is decorative.
+```
 
 `Remove <thing> and everything inside it.` removes its contents first, working from the innermost things out. It removes things whose holder property points to the thing, and recursively their contents; the whole removal is undone if any part is refused.
 
@@ -181,6 +205,72 @@ If an answer runs into a problem, such as a rule that would be broken or a `Fail
 
 After every answer, the library compares the things with the elements and writes only what differs. An element stays the same element for as long as its thing exists, so a box that is being typed in is never rebuilt.
 
+## Accessibility checks
+
+Give a control a `label` for its accessible name. A `hint` is additional guidance and does not replace that name. Fields, editors and menus use their label as an accessible name. A picture's `caption` supplies its alternative text. A decorative picture has no alternative text and is hidden from assistive technology.
+
+These declarations ask the compiler to check the page's creations and looks:
+
+```text
+Use the page library.
+
+A palette called Paper has:
+  Surface is "#FFFFFF".
+Use the palette Paper.
+
+A look called Action Button has:
+  Background is "#292D28".
+  Text color is "#FFFFFF".
+
+Every look meets WCAG AA contrast.
+Every field has a label.
+Every picture is captioned or decorative.
+
+There is a field called Book Finder whose label is "Search titles" and whose hint is "Enter part of a title".
+There is a picture called Seal whose source is "https://example.com/seal.png" and whose caption is "The library seal".
+```
+
+The label requirement covers fields, editors and menus. The picture requirement accepts a caption or the `decorative` mark. Both check that the information is present. They cannot tell whether a label or caption is useful to a person.
+
+The contrast check evaluates declared text and background colors in the active palette, for light and dark modes and the declared base, hovered, focused and chosen states. It applies WCAG AA or AAA thresholds and skips colors it cannot resolve. It is a focused check of declared looks, not a complete accessibility audit. `--strict-a11y` makes accessibility warnings reported by lint stop the program command:
+
+```text
+python -m englishscript app.english --strict-a11y
+```
+
+## Domain types in fields
+
+Give a field or editor an existing value type or constrained value type with `expecting`. The same reader and refinement used elsewhere in EnglishScript decide whether its current wording has a value:
+
+```text
+Use the page library.
+A quantity is a whole number between 1 and 99.
+
+There is a field called Quantity whose label is "Quantity", expecting a quantity.
+There is a button called Submit whose label is "Order".
+Keep Submit disabled when Quantity is not valid.
+
+Whenever Submit becomes pressed:
+  Let amount be Quantity's value or else fail because "Enter a quantity from 1 to 99.".
+  Say "Ordered {amount}."
+```
+
+`Quantity is valid` is worked out from its latest wording. `Quantity's value` reads it again and returns a value of type `(quantity, if any)`. If the text cannot be read or fails the refinement, the result is `nothing`; a button handler must still handle that case, for example with `or else fail`. The property is read-only. Set `wording` to change what the person typed.
+
+The typed accessor needs `expecting` on a statically named field or editor declaration. An anonymous field or one reached only through an alias does not give the compiler enough information to type `.value`; use `wording` there. A page subtype that already declares its own `value` property cannot also use `expecting`, because the two meanings would conflict. Only readable value types are accepted. Browser input types are hints, not validation: the EnglishScript runtime reparses the text and applies the refinement before a handler receives a value. This checkout has no remote form server. Recheck values at a server boundary before storing or using them there.
+
+The browser may present a numeric keypad or number input for a numeric type, but this declaration does not set HTML `min` or `max` bounds. Client-side browser checks can be bypassed; the runtime refinement is the value check in this program, and a remote service must repeat its own authoritative validation.
+
+## Responsive looks
+
+Viewport rules and container rules answer different questions. `On a narrow screen:` follows the browser window. A `When its box is under ... pixels:` rule follows the width of the element's containing panel, so a component can adapt when it is placed in a narrow column on a wide page. See the checked example and current limits in [responsive looks](WEB.md#container-queries-and-reduced-motion).
+
+## Hidden and omitted content
+
+`hidden` keeps an element in the page and marks it hidden. Its text remains in the generated HTML. `omitted` leaves the element out of the rendered page. A static build therefore contains neither the omitted element nor its text in the page HTML.
+
+Neither mark protects information. A hidden value can be read from HTML. A browser app also receives its source and imported chapters so it can run them. Static and hybrid site builds refuse text under a `confidential panel` when that text would reach the page HTML. An interactive hybrid build also refuses page text under confidential or omitted elements when it packages the app source. `--build-web` checks confidential and omitted page text before creating its client app. `--build-app` embeds the complete source and does not apply these same refusals. Keep sensitive values on a server. These checks cover page text present at build time. They do not secure arbitrary program values, browser storage or network responses.
+
 ## Keeping the page true
 
 A page usually shows things that follow from other things: a count, a label, which lines are in sight. Those need not be set by hand after every change. The language can keep them (section 9.5 of [the reference](SYNTAX.md)):
@@ -195,7 +285,26 @@ After every change, each kept value is worked out again and the page follows. Wh
 
 ## Making several of something
 
-The library has no "component", and does not need one. A kind of your own holds the elements that belong together, and a verb makes them. `examples/web_counters.english` makes three counters this way:
+For a repeated layout, define a kind of panel and name the places where each instance supplies its own content.
+
+```text
+Use the page library.
+A notice is a kind of panel.
+A notice has slots body and actions.
+Inside each notice:
+  Place body here.
+  Place actions here.
+There is a notice called Reminder.
+Inside Reminder:
+  Inside body:
+    There is a paragraph called Message whose wording is "Your draft is ready.".
+  Inside actions:
+    There is a button called Review whose label is "Read the draft".
+```
+
+The panel declares and places each slot once. Each named instance fills every slot once. Placement and filling belong directly inside the corresponding blocks. A fill cannot wait for a reply. The example lays out a button. Handling a press requires a separate reaction.
+
+When a verb builds the elements, a kind of your own can hold the elements that belong together. `examples/web_counters.english` makes three counters this way:
 
 ```text
 A counter has a title (text), a count (number), a face (note), a raiser (button) and a lowerer (button).

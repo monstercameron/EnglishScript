@@ -1,0 +1,114 @@
+{
+  "Bulbasaur": {
+    "experience yield": 64,
+    "growth": "medium slow"
+  },
+  "Ivysaur": {
+    "experience yield": 141,
+    "growth": "medium slow"
+  },
+  "Charmander": {
+    "experience yield": 65,
+    "growth": "medium slow"
+  },
+  "Charmeleon": {
+    "experience yield": 142,
+    "growth": "medium slow"
+  },
+  "Squirtle": {
+    "experience yield": 66,
+    "growth": "medium slow"
+  },
+  "Wartortle": {
+    "experience yield": 143,
+    "growth": "medium slow"
+  },
+  "Caterpie": {
+    "experience yield": 53,
+    "growth": "medium fast"
+  },
+  "Metapod": {
+    "experience yield": 72,
+    "growth": "medium fast"
+  },
+  "Butterfree": {
+    "experience yield": 160,
+    "growth": "medium fast"
+  },
+  "Pidgey": {
+    "experience yield": 55,
+    "growth": "medium slow"
+  },
+  "Pidgeotto": {
+    "experience yield": 113,
+    "growth": "medium slow"
+  },
+  "Pidgeot": {
+    "experience yield": 172,
+    "growth": "medium slow"
+  },
+  "Rattata": {
+    "experience yield": 57,
+    "growth": "medium fast"
+  },
+  "Raticate": {
+    "experience yield": 116,
+    "growth": "medium fast"
+  },
+  "Nidoran F": {
+    "experience yield": 59,
+    "growth": "medium slow"
+  },
+  "Nidorina": {
+    "experience yield": 117,
+    "growth": "medium slow"
+  },
+  "Nidoran M": {
+    "experience yield": 60,
+    "growth": "medium slow"
+  },
+  "Nidorino": {
+    "experience yield": 118,
+    "growth": "medium slow"
+  },
+  "Weedle": {
+    "experience yield": 52,
+    "growth": "medium fast"
+  },
+  "Kakuna": {
+    "experience yield": 71,
+    "growth": "medium fast"
+  },
+  "Beedrill": {
+    "experience yield": 159,
+    "growth": "medium fast"
+  },
+  "Pikachu": {
+    "experience yield": 82,
+    "growth": "medium fast"
+  },
+  "Spearow": {
+    "experience yield": 58,
+    "growth": "medium fast"
+  },
+  "Fearow": {
+    "experience yield": 162,
+    "growth": "medium fast"
+  },
+  "Geodude": {
+    "experience yield": 86,
+    "growth": "medium slow"
+  },
+  "Onix": {
+    "experience yield": 108,
+    "growth": "medium fast"
+  },
+  "Diglett": {
+    "experience yield": 81,
+    "growth": "medium fast"
+  },
+  "Sandshrew": {
+    "experience yield": 93,
+    "growth": "medium fast"
+  }
+}

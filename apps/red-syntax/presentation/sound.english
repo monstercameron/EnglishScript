@@ -1,0 +1,47 @@
+Use structured English.
+Chapter Sound.
+This chapter shares only Score, soundtrack, cued, starting, ringing, crying, play and sound.
+
+A soundtrack has a music (text), a melody (text), a harmony (text), a bass (text) and a percussion (text).
+A soundtrack also has an intro melody (text), an intro harmony (text), an intro bass (text) and an intro percussion (text).
+A soundtrack also has an effect priority (number), a cry (text), a cry count (number), a tempo (number), an effect (text) and an effect count (number).
+A soundtrack starts with a music of "", a melody of "", a harmony of "", a bass of "" and a percussion of "".
+A soundtrack starts with an intro melody of "", an intro harmony of "", an intro bass of "" and an intro percussion of "".
+A soundtrack starts with an effect priority of 0, a cry of "", a cry count of 0, a tempo of 144, an effect of "" and an effect count of 0.
+There is a soundtrack called Score.
+A soundtrack can be cued.
+A soundtrack can be starting.
+A soundtrack can be ringing.
+A soundtrack can be crying.
+
+The scores are tempo (number), melody (text), intro melody (text), harmony (text), intro harmony (text), bass (text), intro bass (text), intro percussion (text) and percussion (text), in that order:
+  Read from scores.
+
+The sound effects are notes (text) and priority (number), in that order:
+  Read from sound effects.
+
+To play a title (text):
+  If Score's music is not the title:
+    Set Score's music to the title.
+    Let the score title be the title.
+    If the title is "battle":
+      Set the score title to "trainer".
+    Let the score sheet be the scores for the score title.
+    Set Score's tempo to the score sheet's tempo or else Score's tempo.
+    Set Score's melody to the score sheet's melody or else "".
+    Set Score's intro melody to the score sheet's intro melody or else "".
+    Set Score's harmony to the score sheet's harmony or else "".
+    Set Score's intro harmony to the score sheet's intro harmony or else "".
+    Set Score's bass to the score sheet's bass or else "".
+    Set Score's intro bass to the score sheet's intro bass or else "".
+    Set Score's intro percussion to the score sheet's intro percussion or else "".
+    Set Score's percussion to the score sheet's percussion or else "".
+    Now Score is starting.
+
+To sound a title (text):
+  Let the effect sheet be the sound effects for the title.
+  Set Score's effect to the effect sheet's notes or else "".
+  Set Score's effect priority to the effect sheet's priority or else 1.
+  Add 1 to Score's effect count.
+  Now Score is cued.
+  Now Score is ringing.

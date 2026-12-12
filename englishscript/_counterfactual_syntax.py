@@ -44,12 +44,17 @@ class CounterfactualBlock:
     touches_global: bool = False
     direct_waits: object = None
     direct_ends: object = None
+    is_imagined: bool = False
 
 
 def init_counterfactual_state(c):
     c.counterfactual_stack = []
     c.counterfactual_blocks = []
     c.counterfactual_return = None
+    c.imagined_call_sites = []
+    c.pc_imagined_stack = []
+    c.pc_exit_imagined = False
+    c._last_block_pc_exit_imagined = False
 
 
 def _sentence(line):
@@ -275,15 +280,23 @@ def record_counterfactual_end(c, line):
 
 
 def suppose_ahead(c, s):
-    if not s.line.tokens or not s.line.tokens[0].is_word("suppose"):
+    toks = s.line.tokens
+    if not toks:
+        return False
+    starts_suppose = toks[0].is_word("suppose")
+    starts_imagine = toks[0].is_word("imagine")
+    starts_long = len(toks) >= 4 and toks[0].is_word("in") and toks[1].is_word("an") and toks[2].is_word("imaginary") and toks[3].is_word("world")
+    if not (starts_suppose or starts_imagine or starts_long):
         return False
     if s.line.terminator != ":":
         return False
-    if "suppose" in c.procs:
+    proc_name = "suppose" if starts_suppose else ("imagine" if starts_imagine else None)
+    if proc_name is not None and proc_name in c.procs:
+        block_name = "Suppose:" if starts_suppose else "Imagine:"
         s.fail(
-            'This could be your verb "suppose" or a "Suppose:" dry-run block.',
+            f'This could be your verb "{proc_name}" or an "{block_name}" dry-run block.',
             s.toks[0],
-            hint='Rename your verb "suppose" so each sentence reads one way.',
+            hint=f'Rename your verb "{proc_name}" so each sentence reads one way.',
             teach="ambiguous_name",
         )
     return True
@@ -332,6 +345,37 @@ def is_if_none_fits_line(line):
         and toks[2].is_word("fits")
         and line.terminator == ":"
     )
+
+
+def check_imagined_effect_calls(c, linting=False):
+    """Reject imagined arguments at calls whose resolved effect graph changes reality."""
+    errors = []
+    for proc, imagined_args, line in getattr(c, "imagined_call_sites", ()):
+        effects = getattr(proc, "effects", None)
+        if effects is None:
+            continue
+        locals_ = set(effects.boundary.names.values()) if effects.boundary is not None else set()
+        changes_world = bool(getattr(effects, "direct_effects", {})) or bool(
+            getattr(proc, "actual_effects", {})
+        )
+        for key, _, _ in getattr(effects, "changes", ()):
+            if key[0] == "var" and (key[1] in locals_ or key[1].slot not in c.globals.names):
+                continue
+            changes_world = True
+            break
+        if not changes_world:
+            continue
+        text, span = imagined_args[0]
+        errors.append(EnglishError(
+            f'An imagined value ({text}) cannot be passed to "{proc.verb}" because it changes real state. Adapt it to reality first.',
+            line, span[0], max(1, span[1] - span[0]), teach="evidence",
+        ))
+    if errors:
+        if linting and c.lint is not None:
+            for error in errors:
+                c.lint.add(error, "error")
+        else:
+            raise errors[0]
 
 
 def _visible_binding_ids(scope):
@@ -393,39 +437,66 @@ def stmt_suppose(c, s):
     from .compiler import Effects, is_verified_type
     from .prover import SSuppose
 
-    s.next()
-    want_type = None
+    imagine = s.at_word("imagine") or s.at_words("in", "an", "imaginary", "world")
     bind_toks = None
     bind_name = None
-    if s.eat_punct(","):
-        s.expect_word("giving", hint='Write: Suppose, giving (<type>) and let <name> be the result:', teach="sentence_form")
+    want_type = None
+    if s.at_word("imagine"):
+        s.next()
+        s.eat_word("a", "an")
+        bind_toks = []
+        while s.peek().kind == "WORD" and not s.peek().is_punct("("):
+            bind_toks.append(s.next())
+        if not bind_toks:
+            s.fail('After "Imagine" comes a name and an inert value type, as in "Imagine ideal (plan):".',
+                   s.peek(), teach="counterfactual")
+        c.check_new_name(s, bind_toks, "a variable")
+        bind_name = " ".join(t.low for t in bind_toks)
         type_start = s.peek().col
         s.expect_punct("(")
         want_type = c.bracket_type(s)
         type_end = s.prev_end(type_start)
         if not is_inert_value_type(c, want_type):
             s.fail_span(
-                'Only inert values (numbers, money, text, records, choices, or collections of them without live things) may leave a "Suppose:" block.',
-                (type_start, type_end),
-                teach="counterfactual",
+                'Only inert values (numbers, money, text, records, choices, or collections of them without live things) may leave an imaginary world.',
+                (type_start, type_end), teach="counterfactual",
             )
-        s.expect_word("and", teach="sentence_form")
-        s.expect_word("let", teach="sentence_form")
-        s.eat_word("the")
-        bind_toks = []
-        while s.peek().kind == "WORD" and not s.at_word("be"):
-            bind_toks.append(s.next())
-        if not bind_toks:
-            s.fail('After "and let" comes a name for the result.', teach="sentence_form")
-        c.check_new_name(s, bind_toks, "a variable")
-        bind_name = " ".join(t.low for t in bind_toks)
-        s.expect_word("be", teach="sentence_form")
-        s.expect_word("the", teach="sentence_form")
-        s.expect_word("result", teach="sentence_form")
+    else:
+        if s.at_words("in", "an", "imaginary", "world"):
+            for _ in range(4):
+                s.next()
+            s.eat_punct(",")
+        else:
+            s.next()
+        if s.at_word("giving") or s.eat_punct(","):
+            s.expect_word("giving", hint='Write: Suppose, giving (<type>) and let <name> be the result:', teach="sentence_form")
+            type_start = s.peek().col
+            s.expect_punct("(")
+            want_type = c.bracket_type(s)
+            type_end = s.prev_end(type_start)
+            if not is_inert_value_type(c, want_type):
+                s.fail_span(
+                    'Only inert values (numbers, money, text, records, choices, or collections of them without live things) may leave a "Suppose:" block.',
+                    (type_start, type_end), teach="counterfactual",
+                )
+            s.expect_word("and", teach="sentence_form")
+            s.expect_word("let", teach="sentence_form")
+            s.eat_word("the")
+            bind_toks = []
+            while s.peek().kind == "WORD" and not s.at_word("be"):
+                bind_toks.append(s.next())
+            if not bind_toks:
+                s.fail('After "and let" comes a name for the result.', teach="sentence_form")
+            c.check_new_name(s, bind_toks, "a variable")
+            bind_name = " ".join(t.low for t in bind_toks)
+            s.expect_word("be", teach="sentence_form")
+            s.expect_word("the", teach="sentence_form")
+            s.expect_word("result", teach="sentence_form")
     c.needs_block(s, True)
     c.end(s)
 
-    cb = CounterfactualBlock("Suppose:", s.line, outer_binding_ids=_visible_binding_ids(c.scope))
+    cb = CounterfactualBlock("Imagine:" if imagine else "Suppose:", s.line,
+                             outer_binding_ids=_visible_binding_ids(c.scope), is_imagined=imagine)
     c.counterfactual_blocks.append(cb)
     saved_present = c.present
     saved_effects = c.effects
@@ -467,7 +538,7 @@ def stmt_suppose(c, s):
 
     if ret_owner is not None and not c.answers(body):
         s.fail(
-            'Every path through "Suppose, giving (...):" must end with "The answer is ...".',
+            f'Every path through "{cb.kind_label}" must end with "The answer is ...".',
             s.toks[0],
             hint='End each branch with "The answer is <value>.".',
             teach="answer_place",
@@ -500,6 +571,7 @@ def stmt_suppose(c, s):
             binding.call_deps = frozenset(ret_owner.result_call_deps)
             binding.field_deps = frozenset(ret_owner.result_field_deps)
             binding.source_deps = frozenset(ret_owner.read_sources)
+            binding.imagined = True
 
     run_block = c.run_block
     has_return = want_type is not None
@@ -547,7 +619,7 @@ def stmt_suppose(c, s):
         if has_return:
             if not got:
                 raise EnglishError(
-                    'A "Suppose, giving (...):" block finished without "The answer is ...".',
+                    f'A "{cb.kind_label}" block finished without "The answer is ...".',
                     s.line,
                     stage="run",
                     recoverable=False,
@@ -559,6 +631,74 @@ def stmt_suppose(c, s):
     step.sym = SSuppose(body_syms, bind_slot, bind_name or "", want_type, s.line)
     step.answers = False if has_return else c.answers(body)
     step.leaves = False if has_return else c.leaves(body)
+    return step
+
+
+def adapt_ahead(c, s):
+    toks = s.line.tokens
+    if not toks or not toks[0].is_word("adapt") or s.line.terminator != ".":
+        return False
+    if not any(
+        toks[i].is_word("to") and toks[i + 1].is_word("reality") and toks[i + 2].is_word("using")
+        for i in range(1, len(toks) - 2)
+    ):
+        return False
+    if "adapt" in c.procs:
+        s.fail(
+            'This could be your verb "adapt" or the built-in "Adapt ... to reality" boundary.',
+            s.toks[0], hint='Rename your verb "adapt" so each sentence reads one way.', teach="ambiguous_name",
+        )
+    return True
+
+
+def stmt_adapt(c, s):
+    from .prover import SAssign
+
+    s.next()
+    imagined = c.expr(s)
+    c.need(s, imagined)
+    if not getattr(imagined, "imagined", False):
+        s.fail_span('"Adapt" needs an imagined value. Adapt an imagined plan to reality first.', imagined.span,
+                    teach="evidence")
+    s.expect_word("to", teach="sentence_form")
+    s.expect_word("reality", teach="sentence_form")
+    s.expect_word("using", teach="sentence_form")
+    projection = c.expr(s)
+    c.need(s, projection)
+    if not is_inert_value_type(c, projection.type):
+        s.fail_span(
+            'Only inert values (numbers, money, text, records, choices, or collections of them without live things) may leave an imaginary world.',
+            projection.span, teach="counterfactual",
+        )
+    c.propagate_privacy(projection, imagined)
+    mode, slot, name, result_type, _, _ = c._parse_result_clause(s, projection.type, '"Adapt"', src_expr=imagined)
+    if mode != "let":
+        s.fail('"Adapt" returns a fresh real value; use "and let <name> be the result".', s.peek(), teach="verb_roles")
+    c.end(s)
+    c.adaptations.append({
+        "file": c.unit.file if c.unit else None,
+        "line": s.line.number,
+        "source": imagined.text,
+        "projection": projection.text,
+        "result": name,
+    })
+    binding = c.scope.names[name]
+    binding.imagined = False
+    binding.protected = projection.protected
+    binding.protected_from = projection.protected_from
+    binding.integrity = projection.integrity
+    binding.integrity_from = projection.integrity_from
+    binding.role_deps = projection.role_deps
+    binding.global_deps = projection.global_deps
+    binding.field_deps = projection.field_deps
+    binding.call_deps = projection.call_deps
+    binding.source_deps = projection.source_deps
+    pf = projection.fn
+
+    def step(env):
+        env.vars[slot] = pf(env)
+
+    step.sym = SAssign("var", slot, None, projection.sym, s.line, val_type=result_type, expr_text=projection.text)
     return step
 
 

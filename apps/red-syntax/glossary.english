@@ -1,0 +1,11 @@
+Use structured English.
+Glossary.
+
+Section Quantities and participants.
+
+A coin amount is a whole number of coins.
+A hit point amount is a whole number of HP.
+A flag is a whole number from 0 through 1.
+A byte is a whole number from 0 through 255.
+A stock count is a whole number of at least 0.
+A challenger is one of wild, rival, route rival, gym trainer, forest one, forest two, forest three or brock.

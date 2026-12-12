@@ -1,0 +1,114 @@
+{
+  "Bulbasaur": {
+    "first type": "grass",
+    "second type": "poison"
+  },
+  "Ivysaur": {
+    "first type": "grass",
+    "second type": "poison"
+  },
+  "Charmander": {
+    "first type": "fire",
+    "second type": ""
+  },
+  "Charmeleon": {
+    "first type": "fire",
+    "second type": ""
+  },
+  "Squirtle": {
+    "first type": "water",
+    "second type": ""
+  },
+  "Wartortle": {
+    "first type": "water",
+    "second type": ""
+  },
+  "Caterpie": {
+    "first type": "bug",
+    "second type": ""
+  },
+  "Metapod": {
+    "first type": "bug",
+    "second type": ""
+  },
+  "Butterfree": {
+    "first type": "bug",
+    "second type": "flying"
+  },
+  "Weedle": {
+    "first type": "bug",
+    "second type": "poison"
+  },
+  "Kakuna": {
+    "first type": "bug",
+    "second type": "poison"
+  },
+  "Beedrill": {
+    "first type": "bug",
+    "second type": "poison"
+  },
+  "Pidgey": {
+    "first type": "normal",
+    "second type": "flying"
+  },
+  "Pidgeotto": {
+    "first type": "normal",
+    "second type": "flying"
+  },
+  "Pidgeot": {
+    "first type": "normal",
+    "second type": "flying"
+  },
+  "Spearow": {
+    "first type": "normal",
+    "second type": "flying"
+  },
+  "Fearow": {
+    "first type": "normal",
+    "second type": "flying"
+  },
+  "Rattata": {
+    "first type": "normal",
+    "second type": ""
+  },
+  "Raticate": {
+    "first type": "normal",
+    "second type": ""
+  },
+  "Nidoran F": {
+    "first type": "poison",
+    "second type": ""
+  },
+  "Nidorina": {
+    "first type": "poison",
+    "second type": ""
+  },
+  "Nidoran M": {
+    "first type": "poison",
+    "second type": ""
+  },
+  "Nidorino": {
+    "first type": "poison",
+    "second type": ""
+  },
+  "Pikachu": {
+    "first type": "electric",
+    "second type": ""
+  },
+  "Geodude": {
+    "first type": "rock",
+    "second type": "ground"
+  },
+  "Onix": {
+    "first type": "rock",
+    "second type": "ground"
+  },
+  "Diglett": {
+    "first type": "ground",
+    "second type": ""
+  },
+  "Sandshrew": {
+    "first type": "ground",
+    "second type": ""
+  }
+}

@@ -1,9 +1,12 @@
 """Command line:  python -m englishscript [FILE] [--explain | --check | --lint [--json] | --test | --trace]
 [--model SPEC]"""
 import argparse
+from dataclasses import asdict
 import json
 import os
 import sys
+import unicodedata
+from pathlib import Path
 
 from . import EnglishError, __version__, build_app_file, compile_source, explain, lint, prove_source
 from .app_builder import DEFAULT_PYODIDE_URL
@@ -17,14 +20,78 @@ def main(argv=None):
             stream.reconfigure(encoding="utf-8")
         except (AttributeError, ValueError):
             pass
+    raw_input = list(sys.argv[1:] if argv is None else argv)
+    if raw_input and raw_input[0] == "causes":
+        from ._cause_cli import main as causes_main
+        return causes_main(raw_input[1:])
+    if raw_input and raw_input[0] == "check-upgrade":
+        from ._upgrade_cli import main as upgrade_main
+        return upgrade_main(raw_input[1:])
+    if raw_input and raw_input[0] == "native":
+        from .native.cli import main as native_main
+        return native_main(raw_input[1:])
+    if raw_input and raw_input[0] == "improve":
+        from ._evolution import improvement_cli
+        return improvement_cli(raw_input[1:])
+    from ._project_cli import COMMANDS, dispatch
+    if raw_input and raw_input[0] in COMMANDS:
+        return dispatch(raw_input, main)
+    cli_input = raw_input[:raw_input.index("--")] if "--" in raw_input else raw_input
+    if any(value == "--check-amendment" or value.startswith("--check-amendment=") for value in cli_input):
+        amendment_parser = argparse.ArgumentParser(
+            prog="python -m englishscript --check-amendment",
+            description="Check that a proposed constitution preserves every rule in the current constitution.",
+        )
+        amendment_parser.add_argument("--check-amendment", nargs=2, required=True,
+                                      metavar=("CURRENT", "PROPOSED"))
+        amendment_parser.add_argument("--json", action="store_true")
+        amendment_args = amendment_parser.parse_args(cli_input)
+        if "--" in raw_input and raw_input[raw_input.index("--") + 1:]:
+            amendment_parser.error("--check-amendment cannot be combined with program arguments after --")
+        return check_amendment_files(*amendment_args.check_amendment, as_json=amendment_args.json)
+    if any(value == "--mine-specs" or value.startswith("--mine-specs=") for value in cli_input):
+        mining_parser = argparse.ArgumentParser(
+            prog="python -m englishscript --mine-specs",
+            description="Propose deterministic empirical patterns from a strict JSONL event trace. Read-only and offline.",
+        )
+        mining_parser.add_argument("--mine-specs", required=True, metavar="JSONL")
+        mining_parser.add_argument("--min-support", type=int, default=3, metavar="N")
+        mining_parser.add_argument("--json", action="store_true")
+        mining_parser.add_argument("--against", metavar="FILE", help="check exact top-level numeric bindings against the program end state with the existing prover")
+        mining_args = mining_parser.parse_args(cli_input)
+        if "--" in raw_input and raw_input[raw_input.index("--") + 1:]:
+            mining_parser.error("--mine-specs cannot be combined with program arguments after --")
+        if mining_args.min_support < 1:
+            mining_parser.error("--min-support must be a positive whole number")
+        try:
+            from ._mine_specs import MiningInputError, mine_specs, format_report
+            report = mine_specs(mining_args.mine_specs, min_support=mining_args.min_support, against=mining_args.against)
+        except MiningInputError as error:
+            print(f"Spec mining refused the input: {error}", file=sys.stderr)
+            return 1
+        if mining_args.json:
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+        else:
+            print(format_report(report))
+        return 0
     parser = argparse.ArgumentParser(
         prog="python -m englishscript",
         description="Run a program written in EnglishScript. With no file, takes you on a tour.",
+        epilog="Project commands: run, check, test, prove, outline, install, update, add, build, build-hybrid, decision, describe, diff, questions, why, causes, check-upgrade, what-if-removed, eval, challenge, lint. Native compilation: python -m englishscript native --help.\nOffline trace analysis: python -m englishscript --mine-specs TRACE.jsonl [--min-support N] [--json] [--against FILE.english].",
     )
     parser.add_argument("--version", action="version", version=f"EnglishScript {__version__}")
     parser.add_argument("file", nargs="?", help="a .english file")
+    parser.add_argument("--language", choices=("en", "es"), help="parse a deterministic controlled-English or controlled-Spanish program")
+    parser.add_argument("--translate-to", choices=("en", "es"), help="render the controlled program in the other language")
+    parser.add_argument("--glossary", metavar="PATH", help="JSON mapping canonical names to English and/or Spanish forms")
+    parser.add_argument("--revision-ledger", metavar="PATH",
+                        help="with a program run: persist its explicit revision history in PATH; unkeyed unless ENGLISHSCRIPT_REVISION_LEDGER_KEY is set")
+    parser.add_argument("--synthesize", metavar="FILE", help="check and show an accepted indented body for an intended verb")
+    parser.add_argument("--candidate", metavar="FILE", help="with --synthesize: indented body to check without changing the file")
+    parser.add_argument("--target", metavar="VERB", help="with --synthesize: intended verb to check")
     parser.add_argument("--explain", action="store_true", help="show how each sentence was read; don't run it")
     parser.add_argument("--check", action="store_true", help="compile only; don't run it")
+    parser.add_argument("--outline", action="store_true", help="show files, sections, imports and action relationships as JSON without running")
     parser.add_argument("--prove", action="store_true", help="check every promise and never/always rule; don't run it")
     parser.add_argument("--prover", choices=("simplex", "lean", "auto"), default="simplex",
                         help="with --prove or --certificate: choose built-in simplex, Lean 4, or auto escalation")
@@ -40,7 +107,7 @@ def main(argv=None):
     parser.add_argument("--seed", metavar="VALUE", help="seed for the random library (whole number or text)")
     parser.add_argument("--model", metavar="SPEC",
                         help="who answers 'Ask the model' and 'Judge' (see englishscript/models.py); "
-                             "without it, nothing is listening. --test never connects one")
+                             "with --synthesize, proposes a body for proof checking. --test never connects one")
     parser.add_argument("--web", nargs="*", metavar="HOST",
                         help="open the web to the program: named hosts, or every public address with no host given")
     parser.add_argument("--web-key", action="append", default=[], metavar="HOST=ENVVAR",
@@ -51,6 +118,54 @@ def main(argv=None):
                         help="compile, prove and render a zero-JavaScript static site into DIR")
     parser.add_argument("--build-web", metavar="DIR",
                         help="compile, prove and emit a standalone HTML/CSS/JS web app into DIR")
+    parser.add_argument("--build-hybrid", metavar="DIR",
+                        help="compile, prove and emit prerendered routes with lazy Pyodide islands into DIR")
+    parser.add_argument("--interactive-routes", metavar="PATHS",
+                        help="with --build-hybrid: comma-separated routes to hydrate interactively")
+    parser.add_argument("--decision", metavar="NAME",
+                        help="render the read-only HTML decision view named NAME")
+    parser.add_argument("--describe", action="store_true",
+                        help="describe the program's compiled interface and effects without running it")
+    parser.add_argument("--actor", "--role", dest="actor", metavar="KIND",
+                        help="with --describe: describe the program as an actor or role of this kind")
+    parser.add_argument("--connect", nargs=2, metavar=("SOURCE", "TARGET"),
+                        help="compare two compiled interface contracts without running or generating code")
+    parser.add_argument("--simplify", metavar="FILE",
+                        help="suggest symbolically checked arithmetic simplifications without changing the source")
+    parser.add_argument("--diff", nargs=2, metavar=("OLD", "NEW"),
+                        help="compare the behavior and promises of two program versions")
+    parser.add_argument("--baseline-pin", metavar="SHA256",
+                        help="with --diff: require OLD and its imported chapters to match this sha256 AST pin")
+    parser.add_argument("--samples", type=int, default=500,
+                        help="with --diff: empirical comparison samples (default: 500)")
+    parser.add_argument("--questions", action="store_true",
+                        help="audit the program for missing requirements and unresolved design questions")
+    parser.add_argument("--critic", action="store_true",
+                        help="with --questions: add read-only model review questions (requires --model)")
+    parser.add_argument("--why", type=int, metavar="LINE",
+                        help="explain recorded rationale and history for a source line")
+    parser.add_argument("--what-if-removed", type=int, metavar="LINE",
+                        help="simulate removing a source line and report affected promises and examples")
+    parser.add_argument("--eval", action="store_true",
+                        help="evaluate each semantic concept against its held-out cases (requires --model)")
+    parser.add_argument("--replace-model", nargs=2, metavar=("OLD", "NEW"),
+                        help="with --eval: compare an incumbent and candidate on public held-out cases")
+    parser.add_argument("--public-synthetic", action="store_true",
+                        help="attest that concept package/evaluation text is public and synthetic")
+    parser.add_argument("--concept-package", metavar="PATH",
+                        help="export a versioned, privacy-screened package of concepts and held-out cases")
+    parser.add_argument("--challenge", action="store_true",
+                        help="search for verified counterexamples with proofs and seeded action-sequence tests")
+    parser.add_argument("--runs", type=int, default=500,
+                        help="with --challenge: number of generated sequences (default: 500)")
+    parser.add_argument("--max-depth", type=int, default=12,
+                        help="with --challenge: maximum calls per generated sequence (default: 12)")
+    parser.add_argument("--red-team", action="store_true",
+                        help="with --challenge: request additional candidate attacks from --model")
+    parser.add_argument("--style", choices=("mixed", "english-only", "ascii-only"), default=None,
+                        help="with --lint: enforce notation style")
+    parser.add_argument("--strict-a11y", action="store_true",
+                        help="treat accessibility requirement warnings as errors; don't run the program")
     parser.add_argument("--ai-proxy", metavar="URL",
                         help="with --build-web: server endpoint URL for browser AI calls")
     parser.add_argument("--certificate", action="store_true",
@@ -62,33 +177,440 @@ def main(argv=None):
     parser.add_argument("--allow-assumptions", nargs="?", const="*", default=None, metavar="FILE",
                         help="with --strict-guarantees: allow all assumptions, or only those listed in FILE")
     parser.add_argument("--pyodide", default=DEFAULT_PYODIDE_URL, metavar="URL_OR_PATH",
-                        help="with --build-app: Pyodide WASM base URL or local directory path")
+                        help="with --build-app or --build-hybrid: Pyodide WASM base URL or local directory path")
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     program_args = []
-    if "--" in raw_argv:
+    had_separator = "--" in raw_argv
+    if had_separator:
         sep = raw_argv.index("--")
         program_args = raw_argv[sep + 1:]
         raw_argv = raw_argv[:sep]
     args = parser.parse_args(raw_argv)
-    if args.json and not args.lint:
-        parser.error("--json goes with --lint")
-    if args.write_case and not args.prove:
-        parser.error("--write-case goes with --prove")
+    if args.translate_to and not args.language:
+        parser.error("--translate-to requires an explicit --language")
+    if args.glossary and not args.language:
+        parser.error("--glossary requires an explicit --language")
+    if args.language:
+        if not args.file:
+            parser.error("--language needs a program file")
+        controlled_options = {
+            "--language", "--translate-to", "--glossary", "--check", "--prove", "--test",
+            "--trace", "--seed", "--prover", "--write-case", "--strict-guarantees",
+            "--allow-assumptions",
+        }
+        used_options = {option.partition("=")[0] for option in raw_argv if option.startswith("-")}
+        unsupported = sorted(used_options - controlled_options)
+        if unsupported:
+            parser.error(f"controlled-language input does not support {', '.join(unsupported)}")
+        if program_args:
+            parser.error("controlled-language input does not accept arguments after --")
+        if sum((args.check, args.prove, args.test)) > 1:
+            parser.error("choose only one of --check, --prove, or --test with controlled-language input")
+        if args.translate_to and (args.prove or args.test or args.trace or args.seed is not None
+                                  or args.write_case or args.strict_guarantees or args.allow_assumptions):
+            parser.error("--translate-to is an output-only mode and cannot be combined with execution or proof options")
+    if args.simplify is not None or args.connect is not None:
+        command = "--simplify" if args.simplify is not None else "--connect"
+        allowed = {command, "--json"}
+        if program_args or args.file or any(arg.startswith("-") and arg.partition("=")[0] not in allowed
+                                            for arg in raw_argv):
+            parser.error(f"{command} accepts only its source paths and the optional --json flag")
+    if args.simplify is not None:
+        from ._compression import format_report, simplify_report
+        path = os.path.abspath(args.simplify)
+        try:
+            report = simplify_report(_read_cli_source(path), folder=os.path.dirname(path), name=path)
+        except EnglishError as error:
+            print(error.render(path), file=sys.stderr)
+            return 1
+        except (OSError, ValueError) as error:
+            print(f"I couldn't simplify {path}. {error}", file=sys.stderr)
+            return 1
+        print(json.dumps(report, ensure_ascii=False, indent=2) if args.json else format_report(report))
+        return 0
+    if args.synthesize is not None:
+        allowed = {"--synthesize", "--target"}
+        if args.candidate is not None:
+            allowed.add("--candidate")
+        if args.model is not None:
+            allowed.add("--model")
+        option_counts = {}
+        for argument in raw_argv:
+            if argument.startswith("-"):
+                option = argument.partition("=")[0]
+                option_counts[option] = option_counts.get(option, 0) + 1
+        if (args.file or program_args or had_separator
+                or any(arg.startswith("-") and arg.partition("=")[0] not in allowed for arg in raw_argv)):
+            parser.error("--synthesize accepts only --target and exactly one of --candidate or --model")
+        if (args.target is None or (args.candidate is None) == (args.model is None)
+                or option_counts.get("--synthesize") != 1 or option_counts.get("--target") != 1
+                or option_counts.get("--candidate", 0) + option_counts.get("--model", 0) != 1):
+            parser.error("--synthesize needs --target VERB and exactly one of --candidate FILE or --model SPEC")
+        try:
+            intent_path = os.path.abspath(args.synthesize)
+            with open(intent_path, encoding="utf-8", newline="") as handle:
+                intent_source = handle.read()
+            model_mode = args.candidate is None
+            if args.candidate is not None:
+                candidate_path = os.path.abspath(args.candidate)
+                with open(candidate_path, encoding="utf-8", newline="") as handle:
+                    review_body = handle.read()
+                from ._intent import verify_candidate
+                result = verify_candidate(intent_source, review_body, args.target,
+                                          folder=os.path.dirname(intent_path), name=intent_path)
+            else:
+                from ._intent import synthesize_candidate
+                proposed = []
+
+                def proposer(context):
+                    state = json.dumps(dict(context), ensure_ascii=False, sort_keys=True)
+                    prompt = ("Write only an indented implementation body for the intended verb. "
+                              "Use the purpose, signature and retained contracts in the supplied JSON state. "
+                              "Return plain text statements only: no code fences, no explanation, no tools, "
+                              "and no surrounding text. The body will be checked and will not be run.")
+                    from . import models
+                    listener = models.connect(args.model)[0]
+                    answer = listener(prompt, state, {"type": "text"}, None)
+                    if type(answer) is not str:
+                        raise ValueError("The listener did not return plain text.")
+                    proposed.append(answer)
+                    return answer
+
+                result = synthesize_candidate(intent_source, args.target, proposer,
+                                              folder=os.path.dirname(intent_path), name=intent_path)
+                review_body = proposed[0] if result.proofs_hold and len(proposed) == 1 else ""
+        except OSError:
+            print("I couldn't read a synthesis input.", file=sys.stderr)
+            return 1
+        except Exception:
+            print("The synthesis proposal could not be checked.", file=sys.stderr)
+            return 1
+        if result.proofs_hold:
+            if model_mode:
+                review_body = review_body.replace("\r\n", "\n")
+                if not review_body or any(unicodedata.category(char) == "Cc" and char != "\n"
+                                          or unicodedata.category(char) == "Cf" for char in review_body):
+                    print("The checked body contains no safe text to display.", file=sys.stderr)
+                    return 1
+                sys.stdout.write(review_body)
+            else:
+                print(f"Candidate checked: {len(result.proofs)} proof obligations hold for {args.target}. Source was not run.")
+            return 0
+        print("The synthesis body did not pass verification.", file=sys.stderr)
+        return 1
+    if args.candidate or args.target:
+        parser.error("--candidate and --target go with --synthesize")
+    if args.json and not (args.lint or args.diff or args.connect or args.questions or args.why or args.what_if_removed or args.eval or args.challenge):
+        parser.error("--json goes with --lint, --diff, --connect, --questions, --why, --what-if-removed, --eval, or --challenge")
+    if args.write_case and not (args.prove or args.challenge):
+        parser.error("--write-case goes with --prove or --challenge")
     if args.prover != "simplex" and not (args.prove or args.certificate):
         parser.error("--prover goes with --prove or --certificate")
+    if args.interactive_routes and not args.build_hybrid:
+        parser.error("--interactive-routes goes with --build-hybrid")
+    if args.actor and not (args.describe or args.challenge):
+        parser.error("--actor goes with --describe or --challenge")
+    if args.critic and not args.questions:
+        parser.error("--critic goes with --questions")
+    if args.critic and not args.model:
+        parser.error("--critic needs --model <spec> to ask for domain review questions.")
+    if args.samples < 1:
+        parser.error("--samples must be a positive whole number")
+    analysis_modes = [args.diff is not None, args.connect is not None, args.questions, args.why is not None,
+                      args.what_if_removed is not None, args.eval, args.challenge,
+                      args.concept_package is not None]
+    if sum(analysis_modes) > 1:
+        parser.error("Choose only one of --diff, --connect, --questions, --why, --what-if-removed, --eval, --concept-package, or --challenge")
+    if args.replace_model and not args.eval:
+        parser.error("--replace-model goes with --eval")
+    if args.replace_model and args.model:
+        parser.error("Choose --replace-model or --model with --eval, not both")
+    if args.replace_model and not args.public_synthetic:
+        parser.error("--replace-model needs --public-synthetic to attest the evaluation data")
+    if args.concept_package and not args.public_synthetic:
+        parser.error("--concept-package needs --public-synthetic to attest the exported data")
+    if args.public_synthetic and not (args.replace_model or args.concept_package):
+        parser.error("--public-synthetic goes with --replace-model or --concept-package")
+    if args.eval and not args.model and not args.replace_model:
+        parser.error("--eval needs --model <spec> to evaluate semantic concepts.")
+    if args.red_team and not args.challenge:
+        parser.error("--red-team goes with --challenge")
+    if args.red_team and not args.model:
+        parser.error("--red-team needs --model <spec> to request candidate attacks.")
+    if args.challenge and (args.runs < 0 or args.max_depth < 1):
+        parser.error("--runs must be nonnegative and --max-depth must be positive with --challenge")
+    if args.runs != 500 and not args.challenge:
+        parser.error("--runs goes with --challenge")
+    if args.max_depth != 12 and not args.challenge:
+        parser.error("--max-depth goes with --challenge")
+    if args.samples != 500 and not args.diff:
+        parser.error("--samples goes with --diff")
+    if args.diff and args.samples < 1:
+        parser.error("--samples must be a positive whole number")
+    if args.baseline_pin is not None and not args.diff:
+        parser.error("--baseline-pin goes with --diff")
+    if args.style and not args.lint:
+        parser.error("--style goes with --lint")
+    if args.revision_ledger and (not args.file or args.test or args.check or args.explain or args.lint or args.prove
+                                 or args.certificate or args.emit_lean or args.outline or args.describe
+                                 or args.decision or args.build_app or args.build_static or args.build_web
+                                 or args.build_hybrid or args.diff or args.connect or args.questions
+                                 or args.why is not None or args.what_if_removed is not None or args.eval
+                                 or args.challenge or args.concept_package or args.simplify
+                                 or args.synthesize):
+        parser.error("--revision-ledger PATH goes with an actual program run")
+    if args.strict_a11y and (args.diff or args.connect or args.questions or args.why is not None or
+                             args.what_if_removed is not None or args.eval or args.challenge or args.describe or args.decision):
+        parser.error("--strict-a11y goes with a program command, not a read-only analysis option")
+
+    if args.connect:
+        if args.file:
+            parser.error("--connect takes its two source paths as arguments and does not take a positional file")
+        left_path, right_path = (os.path.abspath(path) for path in args.connect)
+        try:
+            left_source = _read_cli_source(left_path)
+            right_source = _read_cli_source(right_path)
+            from ._connect import connect_sources
+            report = connect_sources(
+                left_source, right_source,
+                path_a=left_path, path_b=right_path,
+                folder_a=os.path.dirname(left_path), folder_b=os.path.dirname(right_path),
+            )
+        except (OSError, UnicodeError) as error:
+            path = getattr(error, "filename", None) or left_path
+            detail = getattr(error, "strerror", None) or str(error)
+            print(f"I couldn't open {path}: {detail}.", file=sys.stderr)
+            return 1
+        except EnglishError as error:
+            print("\n" + error.render(right_path), file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+        else:
+            print("Read-only connection report")
+            print(f"Status: {report['status']}")
+            for side, source_info in zip(("Source", "Target"), report["sources"]):
+                print(f"{side}: {source_info['path']} (SHA-256 {source_info['sha256']})")
+            for candidate in report["candidates"]:
+                print(f"\n{candidate['from']} -> {candidate['to']}: {candidate['status']}")
+                print(f"  {candidate['reason']}")
+                if candidate["counterexample"]:
+                    print(f"  Counterexample: {candidate['counterexample']}")
+            if report["reason"]:
+                print(report["reason"])
+            print("No authority is transferred. No code was generated or run.")
+        return 0 if report["status"] == "compatible" else 1
+
+    if args.diff:
+        old_path, new_path = args.diff
+        try:
+            old_source = _read_cli_source(old_path)
+            new_source = _read_cli_source(new_path)
+            try:
+                comparison_args = dict(
+                    old_folder=os.path.dirname(old_path) or ".",
+                    new_folder=os.path.dirname(new_path) or ".",
+                    samples=args.samples,
+                    seed=_integer_seed(args.seed, parser) if args.seed is not None else 0,
+                )
+                if args.baseline_pin is not None:
+                    from ._regression import compare_pinned_baseline
+                    report = compare_pinned_baseline(old_source, new_source, args.baseline_pin,
+                                                     **comparison_args)
+                else:
+                    from .describe import semantic_diff
+                    report = semantic_diff(old_source, new_source, **comparison_args)
+            except EnglishError as error:
+                print("\n" + error.render(new_path), file=sys.stderr)
+                return 1
+        except (OSError, UnicodeError) as error:
+            path = getattr(error, "filename", None) or old_path
+            detail = getattr(error, "strerror", None) or str(error)
+            print(f"I couldn't open {path}: {detail}.", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+        elif args.baseline_pin is not None:
+            print(f"Pinned baseline verified: {report['baseline_ast_sha256']}")
+            print(f"Behavior comparison: {report['status']}")
+            print(report["note"])
+            _print_diff_report(report["behavior"])
+        else:
+            _print_diff_report(report)
+        if args.baseline_pin is not None:
+            return 0 if report["status"] == "no_behavior_change_found" else 1
+        from ._regression import comparison_changed
+        return int(comparison_changed(report))
+
+    if args.questions or args.why is not None or args.what_if_removed is not None or args.eval or args.challenge or args.concept_package:
+        if not args.file:
+            parser.error("This analysis option needs a .english program file.")
+        try:
+            source = _read_cli_source(args.file)
+        except (OSError, UnicodeError) as error:
+            detail = getattr(error, "strerror", None) or str(error)
+            print(f"I couldn't open {args.file}: {detail}.", file=sys.stderr)
+            return 1
+        folder = os.path.dirname(args.file) or "."
+        try:
+            if args.concept_package:
+                from ._concept_package import build_concept_package, serialize_concept_package
+                package = build_concept_package(source, public_synthetic=True, folder=folder, name=args.file)
+                with open(args.concept_package, "x", encoding="utf-8") as handle:
+                    handle.write(serialize_concept_package(package))
+                print(f"Wrote {len(package['concepts'])} concept(s) to {args.concept_package}.")
+                print("Privacy screening is not proof of anonymity or absence of personal information.")
+                return 0
+            if args.challenge:
+                from .eval_challenge import challenge_program
+                red_team_model = None
+                if args.red_team:
+                    from . import models
+                    red_team_model = models.connect(args.model)[0]
+                seed = _integer_seed(args.seed, parser) if args.seed is not None else 0
+                report = challenge_program(source, folder=folder, name=args.file, actor=args.actor,
+                                           runs=args.runs, max_depth=args.max_depth, seed=seed,
+                                           red_team_model=red_team_model)
+                payload = {
+                    "immune_goals": report.immune_goals,
+                    "exploits": report.exploits,
+                    "survived_goals": report.survived_goals,
+                    "unsupported_actions": report.unsupported_actions,
+                    "interleaving_schedules": report.interleaving_schedules,
+                    "interleaving_worker_depth": report.interleaving_worker_depth,
+                    "seed": seed,
+                }
+                if args.json:
+                    print(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
+                else:
+                    _print_challenge_report(payload)
+                if args.write_case and report.exploits:
+                    try:
+                        with open(args.write_case, "w", encoding="utf-8") as handle:
+                            for exploit in report.exploits:
+                                handle.write(json.dumps(exploit, ensure_ascii=False, default=str) + "\n")
+                    except OSError as error:
+                        print(f"I couldn't write {args.write_case}: {error.strerror}.", file=sys.stderr)
+                        return 1
+                    print(f"Wrote {len(report.exploits)} verified challenge case(s) to {args.write_case}.",
+                          file=sys.stderr if args.json else sys.stdout)
+                return 1 if report.exploits else 0
+            from . import describe as describe_api
+            if args.questions:
+                critic_model = None
+                if args.critic:
+                    from . import models
+                    pair = models.connect(args.model)
+                    critic_model = pair[0]
+                report = describe_api.analyze_questions(source, folder=folder, name=args.file,
+                                                        critic_model=critic_model)
+                if args.json:
+                    print(json.dumps(report, ensure_ascii=False, indent=2))
+                else:
+                    _print_question_report(report)
+            elif args.why is not None:
+                report = describe_api.explain_why(source, args.why, folder=folder, name=args.file,
+                                                  repo_root=folder)
+                if args.json:
+                    print(json.dumps(report, ensure_ascii=False, indent=2))
+                else:
+                    _print_why_report(report)
+            elif args.what_if_removed is not None:
+                report = describe_api.simulate_removal(source, args.what_if_removed,
+                                                       folder=folder, name=args.file)
+                if args.json:
+                    print(json.dumps(report, ensure_ascii=False, indent=2))
+                else:
+                    _print_removal_report(report)
+            else:
+                if args.replace_model:
+                    from ._concept_package import compare_replacement
+                    report = compare_replacement(
+                        source, args.replace_model[0], args.replace_model[1],
+                        public_synthetic=True, folder=folder, name=args.file,
+                    )
+                    if args.json:
+                        payload = dict(report)
+                        payload["old_report"] = asdict(report["old_report"])
+                        payload["new_report"] = asdict(report["new_report"])
+                        print(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
+                    else:
+                        _print_replacement_report(report)
+                    return 0 if report["passed"] else 1
+                from .eval_challenge import evaluate_concepts
+                report = evaluate_concepts(source, folder=folder, name=args.file, listeners=args.model)
+                if args.json:
+                    print(json.dumps(asdict(report), ensure_ascii=False, indent=2, default=str))
+                else:
+                    _print_eval_report(report)
+                return 0 if report.passed else 1
+        except EnglishError as error:
+            print("\n" + error.render(args.file), file=sys.stderr)
+            return 1
+        except Exception as error:
+            print(f"Analysis failed: {error}", file=sys.stderr)
+            return 1
+        return 0
 
     if not args.file:
+        if args.strict_a11y:
+            parser.error("--strict-a11y needs a .english program file")
         tour()
         return 0
     try:
         with open(args.file, encoding="utf-8") as handle:
             source = handle.read()
+    except UnicodeError:
+        print(f"I couldn't read {args.file} as UTF-8.", file=sys.stderr)
+        return 1
     except OSError as error:
         print(f"I couldn't open {args.file}: {error.strerror}.", file=sys.stderr)
         return 1
     folder = os.path.dirname(args.file) or "."  # its chapters are beside it
+    if args.language:
+        from ._controlled_language import ControlledLanguageError, lower, parse, render
+        from ._controlled_diagnostics import remap_compiler_error
+        original_source = source
+        glossary = None
+        if args.glossary:
+            try:
+                with open(args.glossary, encoding="utf-8") as handle:
+                    glossary = json.load(handle, object_pairs_hook=_unique_json_object)
+            except (OSError, UnicodeError, ValueError, TypeError):
+                print("I couldn't read a valid controlled-language glossary.", file=sys.stderr)
+                return 1
+        try:
+            controlled_program = parse(source, args.language, glossary)
+            if args.translate_to:
+                from ._controlled_diagnostics import ControlledDiagnosticError, compile_controlled_with_diagnostics
+                try:
+                    compile_controlled_with_diagnostics(source, args.language, glossary)
+                except ControlledDiagnosticError as error:
+                    print(str(error), file=sys.stderr)
+                    return 1
+                translated = render(controlled_program, args.translate_to, glossary)
+                if parse(translated, args.translate_to, glossary) != controlled_program:
+                    print("The translated program did not preserve its meaning.", file=sys.stderr)
+                    return 1
+                sys.stdout.write(translated)
+                return 0
+            source = lower(controlled_program)
+        except ControlledLanguageError as error:
+            print(str(error), file=sys.stderr)
+            return 1
+        except (ValueError, TypeError):
+            print("The controlled-language glossary is invalid.", file=sys.stderr)
+            return 1
+    if args.strict_a11y:
+        accessibility = [problem for problem in lint(source, folder, args.file)
+                          if problem.kind == "warning" and problem.category == "accessibility"]
+        for problem in accessibility:
+            problem.kind = "error"
+            print(problem.render(args.file), file=sys.stderr)
+        if accessibility:
+            return 1
     if args.lint:
-        return lint_file(args.file, source, args.json, folder)
+        return lint_file(args.file, source, args.json, folder, style=args.style or "mixed")
     if args.emit_lean:
         from .lean_backend import emit_lean_source
         try:
@@ -131,9 +653,18 @@ def main(argv=None):
             return 1
         return rc
     if args.prove:
+        proved = None
+        if args.language:
+            from ._controlled_diagnostics import remap_proof_lines
+            try:
+                proved = prove_source(source, folder, args.file, prover=args.prover)
+                proved = remap_proof_lines(proved, original_source, args.language, glossary)
+            except EnglishError as error:
+                print(remap_compiler_error(error, original_source, controlled_program, args.language, glossary), file=sys.stderr)
+                return 1
         return prove_file(args.file, source, folder, args.write_case,
                           strict_guarantees=args.strict_guarantees, allow_assumptions=args.allow_assumptions,
-                          prover=args.prover)
+                          prover=args.prover, proved=proved)
     if args.build_static:
         from .web_targets import build_static_site, write_build_artifact
         try:
@@ -154,6 +685,21 @@ def main(argv=None):
             return 1
         print(f"Built web app in {args.build_web} ({len(written)} files).")
         return 0
+    if args.build_hybrid:
+        from .web_targets import build_hybrid_site, write_build_artifact
+        try:
+            routes = tuple(route.strip() for route in args.interactive_routes.split(",") if route.strip()) if args.interactive_routes else None
+            artifact = build_hybrid_site(source, folder=folder, name=args.file,
+                                         pyodide_url=args.pyodide, interactive_routes=routes,
+                                         allow_hosts=None if args.web == [] else tuple(args.web or ()))
+            written = write_build_artifact(artifact, args.build_hybrid)
+        except EnglishError as error:
+            print("\n" + error.render(args.file), file=sys.stderr)
+            return 1
+        print(f"Built hybrid site in {args.build_hybrid} ({len(written)} files, {len(artifact.routes)} routes).")
+        for warning in artifact.warnings:
+            print(f"Warning: {warning}", file=sys.stderr)
+        return 0
     if args.build_app:
         try:
             out_path = build_app_file(args.file, args.build_app, pyodide_url=args.pyodide)
@@ -166,7 +712,29 @@ def main(argv=None):
         if args.explain:
             print(explain(source, folder, args.file))
             return 0
+        if args.describe:
+            from .describe import describe_program
+            try:
+                rendered = describe_program(source, folder=folder, name=args.file,
+                                            fmt=args.format, actor=args.actor)
+            except EnglishError as error:
+                print("\n" + error.render(args.file), file=sys.stderr)
+                return 1
+            print(rendered)
+            return 0
         program = compile_source(source, folder, args.file)
+        if args.decision:
+            from ._decision_view import render_decision
+            try:
+                rendered = render_decision(program, args.decision)
+            except ValueError as error:
+                print(f"Decision view: {error}", file=sys.stderr)
+                return 1
+            print(rendered)
+            return 0
+        if args.outline:
+            print(json.dumps(program.outline(), ensure_ascii=False, indent=2))
+            return 0
         if args.check:
             print("Every sentence reads one way. Nothing was run.")
             return 0
@@ -222,11 +790,47 @@ def main(argv=None):
                 )
                 web_handler = web_lib.make_handler(policy)
         replaying = bool(args.model) and "replay:" in args.model
-        world = program.run(
-            trace=trace, model=model, judge=judge, judges=judges,
-            simulated=replaying, web=web_handler,
-            cli_args=program_args, blocked_env=blocked_env, seed=seed_val,
-        )
+        revision_ledger = None
+        revision_ledger_errors = ()
+        if args.revision_ledger:
+            from ._revision_ledger import RevisionLedger, RevisionLedgerError
+            revision_ledger_errors = (RevisionLedgerError,)
+            secret = os.environ.get("ENGLISHSCRIPT_REVISION_LEDGER_KEY")
+            if secret == "":
+                print("ENGLISHSCRIPT_REVISION_LEDGER_KEY must be nonempty when set.", file=sys.stderr)
+                return 1
+            minimum_epoch_text = os.environ.get("ENGLISHSCRIPT_REVISION_LEDGER_MINIMUM_EPOCH")
+            if minimum_epoch_text is None:
+                minimum_epoch = 0
+            elif minimum_epoch_text.isascii() and minimum_epoch_text.isdigit():
+                minimum_epoch = int(minimum_epoch_text)
+            else:
+                print("ENGLISHSCRIPT_REVISION_LEDGER_MINIMUM_EPOCH must be a nonnegative whole number.",
+                      file=sys.stderr)
+                return 1
+            ledger_path = os.path.abspath(args.revision_ledger)
+            source_paths = _compiled_source_paths(program, args.file)
+            if any(_paths_collide(ledger_path, path) for path in source_paths):
+                print("The revision ledger path must not replace the program or one of its chapters.", file=sys.stderr)
+                return 1
+            if _path_has_symlink_component(ledger_path):
+                print("The revision ledger path cannot pass through a symbolic link or junction.", file=sys.stderr)
+                return 1
+            try:
+                revision_ledger = RevisionLedger(ledger_path, secret=secret, minimum_epoch=minimum_epoch)
+            except (OSError, ValueError) as error:
+                print(f"I couldn't open revision ledger {ledger_path}: {error}.", file=sys.stderr)
+                return 1
+        try:
+            world = program.run(
+                trace=trace, model=model, judge=judge, judges=judges,
+                simulated=replaying, web=web_handler,
+                cli_args=program_args, blocked_env=blocked_env, seed=seed_val,
+                revision_ledger=revision_ledger,
+            )
+        except revision_ledger_errors as error:
+            print(f"The revision ledger refused this run: {error}", file=sys.stderr)
+            return 1
         sys.stdout.flush()
         if world.examples:
             noun = "example" if world.examples == 1 else "examples"
@@ -234,6 +838,9 @@ def main(argv=None):
         return world.exit_status
     except EnglishError as error:
         sys.stdout.flush()
+        if args.language:
+            print(remap_compiler_error(error, original_source, controlled_program, args.language, glossary), file=sys.stderr)
+            return 1
         print("\n" + error.render(args.file), file=sys.stderr)
         return 1
     except KeyboardInterrupt:  # Ctrl+C while the program waits for a reply
@@ -241,27 +848,261 @@ def main(argv=None):
         return 130
 
 
+def _unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON key")
+        result[key] = value
+    return result
+
+
+def _read_cli_source(path):
+    with open(path, encoding="utf-8") as handle:
+        return handle.read()
+
+
+def check_amendment_files(current_path, proposed_path, *, as_json=False):
+    paths = [os.path.abspath(current_path), os.path.abspath(proposed_path)]
+    sources = []
+    for path in paths:
+        try:
+            sources.append(_read_cli_source(path))
+        except (OSError, UnicodeError) as error:
+            detail = getattr(error, "strerror", None) or str(error)
+            message = f"I couldn't read constitution {path}: {detail}. Check that it exists and is UTF-8 text."
+            if as_json:
+                print(json.dumps({"accepted": False, "status": "input_error", "reasons": [message],
+                                  "current": paths[0], "proposed": paths[1]}, ensure_ascii=False, indent=2))
+            else:
+                print(message, file=sys.stderr)
+            return 1
+    from ._constitution import check_constitution_non_weakening
+    accepted, reasons = check_constitution_non_weakening(*sources)
+    report = {"accepted": bool(accepted), "status": "preserved" if accepted else "rejected",
+              "current": paths[0], "proposed": paths[1], "reasons": list(reasons)}
+    if as_json:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    elif accepted:
+        print(f"Amendment preserves the current constitution: {paths[0]} -> {paths[1]}.")
+    else:
+        print(f"Amendment rejected: {paths[1]} does not preserve {paths[0]}.", file=sys.stderr)
+        for reason in reasons:
+            print(f"  - {reason}", file=sys.stderr)
+        print("Restore or strengthen the cited rule, then check the amendment again.", file=sys.stderr)
+    return 0 if accepted else 1
+
+
+def _compiled_source_paths(program, root_path):
+    paths = {os.path.realpath(os.path.abspath(root_path))}
+    compiler = getattr(program, "compiler", None)
+    units = [getattr(compiler, "main", None), *getattr(compiler, "chapters", {}).values(),
+             *getattr(compiler, "library_units", {}).values()]
+    for unit in units:
+        if unit is None:
+            continue
+        path = getattr(unit, "path", None) or getattr(unit, "name", None)
+        if path and os.path.isfile(path):
+            paths.add(os.path.realpath(os.path.abspath(path)))
+    return paths
+
+
+def _paths_collide(left, right):
+    left_real = os.path.realpath(os.path.abspath(left))
+    right_real = os.path.realpath(os.path.abspath(right))
+    if left_real == right_real:
+        return True
+    try:
+        return os.path.samefile(left_real, right_real)
+    except OSError:
+        return False
+
+
+def _path_has_symlink_component(path):
+    current = Path(os.path.abspath(path))
+    for candidate in (current, *current.parents):
+        if candidate.is_symlink() or (hasattr(candidate, "is_junction") and candidate.is_junction()):
+            return True
+    return False
+
+
+def _integer_seed(value, parser):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        parser.error("--diff needs --seed to be a whole number")
+
+
+def _print_diff_report(report):
+    print("Semantic comparison")
+    print(f"Old syntax hash: {report.get('old_ast_sha256', 'unavailable')}")
+    print(f"New syntax hash: {report.get('new_ast_sha256', 'unavailable')}")
+    print(f"Identical syntax: {'yes' if report.get('identical_ast') else 'no'}")
+    for item in report.get("compared", []):
+        status = item.get("status", "unknown")
+        method = item.get("method", "unknown")
+        name = item.get("name", "unnamed behavior")
+        if status == "changed" and method == "symbolic":
+            witness = item.get("witness") or item.get("counterexample") or {}
+            print(f"Changed, exact counterexample for {name}: {json.dumps(witness, ensure_ascii=False)}")
+        elif status == "changed":
+            print(f"Changed in sampled runs for {name}; this is empirical, not an exact guarantee.")
+        elif status == "equivalent" and method == "symbolic":
+            print(f"Equivalent under the checked symbolic conditions: {name}")
+        elif status == "no_difference_found":
+            print(f"No difference found in sampled runs for {name}; this is not an exact guarantee.")
+        else:
+            print(f"{status.replace('_', ' ').capitalize()} for {name}: {item.get('note') or item.get('message', method)}")
+    for item in report.get("signature_changes", []):
+        print(f"Signature change: {item.get('message', item.get('name', 'unknown'))}")
+    for value in report.get("added_values", []):
+        print(f"Added worked-out value: {value}")
+    for value in report.get("removed_values", []):
+        print(f"Removed worked-out value: {value}")
+    for verb in report.get("added_verbs", []):
+        print(f"Added verb: {verb}")
+    for verb in report.get("removed_verbs", []):
+        print(f"Removed verb: {verb}")
+    for promise in report.get("broken_promises", []):
+        print(f"Promise no longer holds: {promise.get('claim')} ({promise.get('new_status')})")
+    print(f"Samples: {report.get('samples', 0)}; seed: {report.get('seed', 0)}")
+
+
+def _print_question_report(questions):
+    if not questions:
+        print("No specification questions were found.")
+        return
+    for item in questions:
+        location = item.get("file") or "<program>"
+        if item.get("line") is not None:
+            location += f":{item['line']}"
+        severity = item.get("severity", "question")
+        print(f"{location}: [{severity}] {item.get('question', 'Review this program.')}")
+        detail = item.get("detail")
+        if detail:
+            print(f"  {detail}")
+
+
+def _print_why_report(report):
+    print(f"{report.get('file', '<program>')}:{report.get('line', '?')}: {report.get('text', '')}")
+    print(report.get("summary") or "No recorded reason or incident explains why this rule was added.")
+    replay = report.get("replay")
+    if replay:
+        print(f"Replay: {replay.get('status', 'unknown')}" +
+              (f" — {replay['detail']}" if replay.get("detail") else ""))
+
+
+def _print_removal_report(report):
+    print(report.get("summary", "Removal simulation completed."))
+    for promise in report.get("flipped_promises", []):
+        print(f"Promise at line {promise.get('line')}: {promise.get('new_status')} — {promise.get('claim')}")
+    for rule in report.get("flipped_rules", []):
+        print(f"Rule at line {rule.get('line')}: no longer established — {rule.get('rule')}")
+    for test in report.get("broken_tests", []):
+        where = f"line {test['line']}" if test.get("line") is not None else "program"
+        print(f"Example no longer holds at {where}: {test.get('sentence') or test.get('detail', '')}")
+    if report.get("compile_error"):
+        print(f"Compilation after removal: {report['compile_error']}")
+
+
+def _print_eval_report(report):
+    for warning in report.warnings:
+        print(warning)
+    for concept in report.concepts:
+        print(f"Concept: {concept['name']} — {concept['passed_count']}/{concept['total']} cases passed; "
+              f"accuracy {concept['accuracy_percent']:.1f}%.")
+        if not concept.get("has_test_cases"):
+            print("  No held-out cases were declared for this concept.")
+        for case in concept.get("cases", []):
+            status = "passed" if case["passed"] else "did not pass"
+            print(f"  {status}: expected {case['expected']}, score {case['score']}, subject {case['subject']}")
+    print("Evaluation passed." if report.passed else "Evaluation did not pass.")
+
+
+def _print_replacement_report(report):
+    print("Model replacement: " + ("approved" if report["passed"] else "refused"))
+    print(f"Incumbent: {report['old_spec']}; candidate: {report['new_spec']}.")
+    print(f"Held-out exact agreement: {float(report['old_accuracy'] * 100):.1f}% → "
+          f"{float(report['new_accuracy'] * 100):.1f}%.")
+    print(f"Client-side p95 latency: {report['old_p95_ms']:.1f} ms → {report['new_p95_ms']:.1f} ms.")
+    print(f"Configured average cost per case: ${float(report['old_avg_cost_usd']):.6f} → "
+          f"${float(report['new_avg_cost_usd']):.6f}.")
+    for reason in report["reasons"]:
+        print("  " + reason)
+    for limit in report["evidence_limits"]:
+        print("  Evidence limit: " + limit)
+    for item in report["regressions"]:
+        print(f"  Regressed case {item['index'] + 1} for {item['concept']}: expected {item['expected']}.")
+
+
+def _print_challenge_report(report):
+    print(f"Challenge seed: {report.get('seed', 0)}")
+    if "interleaving_schedules" in report:
+        print(f"Two-worker interleavings checked: {report['interleaving_schedules']}; "
+              f"at most {report['interleaving_worker_depth']} calls per worker, with calls atomic.")
+    for item in report.get("unsupported_actions", []):
+        if "verb" in item:
+            print(f"[unsupported action] line {item.get('line')}: {item['verb']} — {item['reason']}")
+        else:
+            print(f"[unsupported scope] {item.get('reason')}")
+    for goal in report.get("immune_goals", []):
+        print(f"[proved immune] line {goal.get('line')}: {goal.get('text')}")
+    for exploit in report.get("exploits", []):
+        print(f"[verified exploit] stage {exploit.get('stage')}, line {exploit.get('line')}: {exploit.get('goal')}")
+        if exploit.get("message"):
+            print(f"  {exploit['message']}")
+        for step in exploit.get("steps", []):
+            print(f"  {step}")
+    for goal in report.get("survived_goals", []):
+        print(f"{goal.get('label', '[survived challenge runs — not universally proved]')} "
+              f"line {goal.get('line')}: {goal.get('text')}")
+    if not report.get("exploits"):
+        print("No verified exploit was found in the reported analysis.")
+
+
 def test_program(program, filename, seed=None):
     """--test: report every example; 1 if one did not hold or the program stopped."""
     try:
-        results = program.test(seed=seed)
+        base = list(program.test(seed=seed))
+        scenarios = program.test_examples(seed=seed)
     except EnglishError as error:
         print(error.render(filename), file=sys.stderr)
         return 1
-    failed = 0
-    for example in results:
-        where = f"{example.file}, line {example.line}" if example.file else f"line {example.line}"
-        if example.held:
-            print(f"{where}: holds: {example.sentence}")
-        else:
-            failed += 1
-            if example.fact and example.fact.startswith(f"line {example.line}: DOES NOT HOLD"):
-                prefix = f"{example.file}, " if example.file else ""
-                print(f"{prefix}{example.fact}")
+    results = []
+    groups = []
+
+    def is_property_case(example):
+        return "generated cases" in example.sentence.casefold()
+
+    def add_groups(prefix, examples):
+        property_cases = [example for example in examples if is_property_case(example)]
+        ordinary = [example for example in examples if not is_property_case(example)]
+        if ordinary:
+            groups.append((f"{prefix}Examples" if prefix else "Examples", ordinary))
+        if property_cases:
+            groups.append((f"{prefix}Property cases" if prefix else "Property cases", property_cases))
+
+    add_groups("", base)
+    for scenario, examples in scenarios.items():
+        title = scenario[-1] if isinstance(scenario, tuple) and scenario else scenario
+        groups.append((f"Scenario: {title}", []))
+        add_groups("  ", examples)
+    for label, examples in groups:
+        print(label + ":")
+        results.extend(examples)
+        for example in examples:
+            where = f"{example.file}, line {example.line}" if example.file else f"line {example.line}"
+            if example.held:
+                print(f"  {where}: holds: {example.sentence}")
             else:
-                print(f"{where}: DOES NOT HOLD: {example.sentence}")
-                if example.fact:
-                    print(f"    {example.fact}")
+                if example.fact and example.fact.startswith(f"line {example.line}: DOES NOT HOLD"):
+                    prefix = f"{example.file}, " if example.file else ""
+                    print(f"  {prefix}{example.fact}")
+                else:
+                    print(f"  {where}: DOES NOT HOLD: {example.sentence}")
+                    if example.fact:
+                        print(f"      {example.fact}")
+    failed = sum(not example.held for example in results)
     count = len(results)
     noun = "example" if count == 1 else "examples"
     print(f"\n{count} {noun}: {count - failed} held, {failed} did not.")
@@ -397,18 +1238,62 @@ def _strict_guarantee_violation(compiler, conditional_items, allow_assumptions):
     return False
 
 
-def lint_file(filename, source, as_json, folder=None):
+def lint_file(filename, source, as_json, folder=None, *, style="mixed"):
     """Print every problem in the program. 1 if there is an error, otherwise 0."""
     problems = lint(source, folder, filename)
     errors = sum(1 for p in problems if p.kind == "error")
+    style_items = _style_report_items(source, style)
     if as_json:
-        print(json.dumps([p.as_dict() for p in problems], ensure_ascii=False, indent=2))
+        combined = [p.as_dict() for p in problems] + style_items
+        combined.sort(key=lambda item: (item.get("line", 0), item.get("col") if item.get("col") is not None else -1))
+        print(json.dumps(combined, ensure_ascii=False, indent=2))
         return 1 if errors else 0
     for problem in problems:
         print(problem.render(filename))
         print()
+    for item in style_items:
+        where = f"{filename}, line {item['line']}"
+        print(f"{where}: [notation style] {item['message']}")
+        if item.get("hint"):
+            print(f"    {item['hint']}")
+        print()
     print(tally(problems))  # at the foot, as a teacher writes it
     return 1 if errors else 0
+
+
+def _style_report_items(source, style):
+    if style == "mixed":
+        return []
+    from ._math_notation import style_findings
+    from .lexer import read_source
+    parsed = read_source(source, problems=[], math_symbols=True)
+    found = []
+
+    def visit(line):
+        for item in style_findings(line.tokens, style):
+            replacement = f'Rewrite as "{item.replacement}".' if item.replacement else None
+            found.append({
+                "line": line.number,
+                "col": item.start,
+                "width": max(1, item.end - item.start),
+                "kind": "warning",
+                "message": item.message,
+                "hint": replacement,
+                "sentence": line.text,
+                "spelling": item.spelling,
+                "replacement": item.replacement,
+                "file": None,
+                "category": "style",
+                "rule": None,
+                "see": None,
+                "fix": None,
+            })
+        for child in line.children:
+            visit(child)
+
+    for line in parsed:
+        visit(line)
+    return found
 
 
 if __name__ == "__main__":

@@ -20,7 +20,7 @@ PYODIDE_CACHE_TAG = "cpython-312"
 EXCLUDED_MODULES = frozenset({
     "server.py", "rename.py", "tour.py", "app_builder.py",
     "vulkan.py", "_spirv.py", "_vk.py", "system.py",
-    "lean_backend.py", "web_targets.py",
+    "lean_backend.py", "web_targets.py", "_hybrid.py",
 })
 
 

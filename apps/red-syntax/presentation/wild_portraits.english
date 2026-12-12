@@ -1,0 +1,310 @@
+Use structured English.
+Chapter Wild Portraits.
+This chapter shares only draw the wild front view and draw the wild back view.
+
+Use the page library.
+From Adventure, use Foundation.
+
+To draw the pikachu body at an x (number) by a y (number):
+  Let the outline be the list of numbers at "draw the pikachu body / outline" in wild portraits.
+  Shade Screen at the x by the y with the outline as black.
+  Let the body be the list of numbers at "draw the pikachu body / body" in wild portraits.
+  Shade Screen at the x by the y with the body as light gray.
+  Let the near ear tip be the list of numbers at "draw the pikachu body / near ear tip" in wild portraits.
+  Shade Screen at the x by the y with the near ear tip as black.
+  Let the far ear tip be the list of numbers at "draw the pikachu body / far ear tip" in wild portraits.
+  Shade Screen at the x by the y with the far ear tip as black.
+  Let the tail outline be the list of numbers at "draw the pikachu body / tail outline" in wild portraits.
+  Shade Screen at the x by the y with the tail outline as black.
+  Let the tail light be the list of numbers at "draw the pikachu body / tail light" in wild portraits.
+  Shade Screen at the x by the y with the tail light as dark gray.
+
+To draw the metapod body at an x (number) by a y (number):
+  Let the cocoon outline be the list of numbers at "draw the metapod body / cocoon outline" in wild portraits.
+  Shade Screen at the x by the y with the cocoon outline as black.
+  Let the cocoon light be the list of numbers at "draw the metapod body / cocoon light" in wild portraits.
+  Shade Screen at the x by the y with the cocoon light as light gray.
+  Let the lower shell be the list of numbers at "draw the metapod body / lower shell" in wild portraits.
+  Shade Screen at the x by the y with the lower shell as dark gray.
+  Let the upper seam be the list of numbers at "draw the metapod body / upper seam" in wild portraits.
+  Shade Screen at the x by the y with the upper seam as black.
+  Let the lower seam be the list of numbers at "draw the metapod body / lower seam" in wild portraits.
+  Shade Screen at the x by the y with the lower seam as black.
+
+To draw the nidoran body at an x (number) by a y (number):
+  Let the outline be the list of numbers at "draw the nidoran body / outline" in wild portraits.
+  Shade Screen at the x by the y with the outline as black.
+  Let the body be the list of numbers at "draw the nidoran body / body" in wild portraits.
+  Shade Screen at the x by the y with the body as light gray.
+  Let the inner ear be the list of numbers at "draw the nidoran body / inner ear" in wild portraits.
+  Shade Screen at the x by the y with the inner ear as dark gray.
+  Let the shoulder spot be the list of numbers at "draw the nidoran body / shoulder spot" in wild portraits.
+  Shade Screen at the x by the y with the shoulder spot as dark gray.
+  Let the hind spot be the list of numbers at "draw the nidoran body / hind spot" in wild portraits.
+  Shade Screen at the x by the y with the hind spot as dark gray.
+
+To draw the spearow body at an x (number) by a y (number):
+  Let the outline be the list of numbers at "draw the spearow body / outline" in wild portraits.
+  Shade Screen at the x by the y with the outline as black.
+  Let the body be the list of numbers at "draw the spearow body / body" in wild portraits.
+  Shade Screen at the x by the y with the body as light gray.
+  Let the wing be the list of numbers at "draw the spearow body / wing" in wild portraits.
+  Shade Screen at the x by the y with the wing as dark gray.
+  Let the beak be the list of numbers at "draw the spearow body / beak" in wild portraits.
+  Shade Screen at the x by the y with the beak as white.
+  Let the near foot be the list of numbers at "draw the spearow body / near foot" in wild portraits.
+  Shade Screen at the x by the y with the near foot as black.
+  Let the far foot be the list of numbers at "draw the spearow body / far foot" in wild portraits.
+  Shade Screen at the x by the y with the far foot as black.
+
+To draw the butterfree body at an x (number) by a y (number):
+  Let the outline be the list of numbers at "draw the butterfree body / outline" in wild portraits.
+  Shade Screen at the x by the y with the outline as black.
+  Let the near upper wing be the list of numbers at "draw the butterfree body / near upper wing" in wild portraits.
+  Shade Screen at the x by the y with the near upper wing as white.
+  Let the far upper wing be the list of numbers at "draw the butterfree body / far upper wing" in wild portraits.
+  Shade Screen at the x by the y with the far upper wing as white.
+  Let the near lower wing be the list of numbers at "draw the butterfree body / near lower wing" in wild portraits.
+  Shade Screen at the x by the y with the near lower wing as light gray.
+  Let the far lower wing be the list of numbers at "draw the butterfree body / far lower wing" in wild portraits.
+  Shade Screen at the x by the y with the far lower wing as light gray.
+  Let the body outline be the list of numbers at "draw the butterfree body / body outline" in wild portraits.
+  Shade Screen at the x by the y with the body outline as black.
+  Let the body light be the list of numbers at "draw the butterfree body / body light" in wild portraits.
+  Shade Screen at the x by the y with the body light as light gray.
+  Let the near antenna be the list of numbers at "draw the butterfree body / near antenna" in wild portraits.
+  Shade Screen at the x by the y with the near antenna as black.
+  Let the far antenna be the list of numbers at "draw the butterfree body / far antenna" in wild portraits.
+  Shade Screen at the x by the y with the far antenna as black.
+
+To draw the beedrill body at an x (number) by a y (number):
+  Let the outline be the list of numbers at "draw the beedrill body / outline" in wild portraits.
+  Shade Screen at the x by the y with the outline as black.
+  Let the near wing be the list of numbers at "draw the beedrill body / near wing" in wild portraits.
+  Shade Screen at the x by the y with the near wing as white.
+  Let the far wing be the list of numbers at "draw the beedrill body / far wing" in wild portraits.
+  Shade Screen at the x by the y with the far wing as white.
+  Let the body be the list of numbers at "draw the beedrill body / body" in wild portraits.
+  Shade Screen at the x by the y with the body as light gray.
+  Let the upper stripe be the list of numbers at "draw the beedrill body / upper stripe" in wild portraits.
+  Shade Screen at the x by the y with the upper stripe as black.
+  Let the lower stripe be the list of numbers at "draw the beedrill body / lower stripe" in wild portraits.
+  Shade Screen at the x by the y with the lower stripe as black.
+  Let the near stinger be the list of numbers at "draw the beedrill body / near stinger" in wild portraits.
+  Shade Screen at the x by the y with the near stinger as white.
+  Let the far stinger be the list of numbers at "draw the beedrill body / far stinger" in wild portraits.
+  Shade Screen at the x by the y with the far stinger as white.
+
+To draw the rodent body at an x (number) by a y (number):
+  Let the outline be the list of numbers at "draw the rodent body / outline" in wild portraits.
+  Shade Screen at the x by the y with the outline as black.
+  Let the body be the list of numbers at "draw the rodent body / body" in wild portraits.
+  Shade Screen at the x by the y with the body as light gray.
+  Let the teeth be the list of numbers at "draw the rodent body / teeth" in wild portraits.
+  Shade Screen at the x by the y with the teeth as white.
+  Let the shoulder shadow be the list of numbers at "draw the rodent body / shoulder shadow" in wild portraits.
+  Shade Screen at the x by the y with the shoulder shadow as dark gray.
+
+To draw the evolved plant body at an x (number) by a y (number):
+  Let the outline be the list of numbers at "draw the evolved plant body / outline" in wild portraits.
+  Shade Screen at the x by the y with the outline as black.
+  Let the flower be the list of numbers at "draw the evolved plant body / flower" in wild portraits.
+  Shade Screen at the x by the y with the flower as dark gray.
+  Let the body be the list of numbers at "draw the evolved plant body / body" in wild portraits.
+  Shade Screen at the x by the y with the body as light gray.
+  Let the shoulder spot be the list of numbers at "draw the evolved plant body / shoulder spot" in wild portraits.
+  Shade Screen at the x by the y with the shoulder spot as dark gray.
+  Let the hind spot be the list of numbers at "draw the evolved plant body / hind spot" in wild portraits.
+  Shade Screen at the x by the y with the hind spot as dark gray.
+
+To draw the evolved fire body at an x (number) by a y (number):
+  Let the outline be the list of numbers at "draw the evolved fire body / outline" in wild portraits.
+  Shade Screen at the x by the y with the outline as black.
+  Let the body be the list of numbers at "draw the evolved fire body / body" in wild portraits.
+  Shade Screen at the x by the y with the body as light gray.
+  Let the flame be the list of numbers at "draw the evolved fire body / flame" in wild portraits.
+  Shade Screen at the x by the y with the flame as white.
+  Let the belly be the list of numbers at "draw the evolved fire body / belly" in wild portraits.
+  Shade Screen at the x by the y with the belly as white.
+
+To draw the evolved turtle body at an x (number) by a y (number):
+  Let the outline be the list of numbers at "draw the evolved turtle body / outline" in wild portraits.
+  Shade Screen at the x by the y with the outline as black.
+  Let the tail be the list of numbers at "draw the evolved turtle body / tail" in wild portraits.
+  Shade Screen at the x by the y with the tail as light gray.
+  Let the body be the list of numbers at "draw the evolved turtle body / body" in wild portraits.
+  Shade Screen at the x by the y with the body as light gray.
+  Let the shell rim be the list of numbers at "draw the evolved turtle body / shell rim" in wild portraits.
+  Shade Screen at the x by the y with the shell rim as dark gray.
+  Let the shell center be the list of numbers at "draw the evolved turtle body / shell center" in wild portraits.
+  Shade Screen at the x by the y with the shell center as white.
+
+To draw the geodude back at an x (number) by a y (number):
+  Let the outline be the list of numbers at "draw the geodude back / outline" in wild portraits.
+  Shade Screen at the x by the y with the outline as black.
+  Let the body be the list of numbers at "draw the geodude back / body" in wild portraits.
+  Shade Screen at the x by the y with the body as light gray.
+  Let the upper facet be the list of numbers at "draw the geodude back / upper facet" in wild portraits.
+  Shade Screen at the x by the y with the upper facet as dark gray.
+  Let the lower facet be the list of numbers at "draw the geodude back / lower facet" in wild portraits.
+  Shade Screen at the x by the y with the lower facet as dark gray.
+
+To draw the onix back at an x (number) by a y (number):
+  Let the outline be the list of numbers at "draw the onix back / outline" in wild portraits.
+  Shade Screen at the x by the y with the outline as black.
+  Let the body be the list of numbers at "draw the onix back / body" in wild portraits.
+  Shade Screen at the x by the y with the body as light gray.
+  Let the tail facet be the list of numbers at "draw the onix back / tail facet" in wild portraits.
+  Shade Screen at the x by the y with the tail facet as dark gray.
+  Let the lower facet be the list of numbers at "draw the onix back / lower facet" in wild portraits.
+  Shade Screen at the x by the y with the lower facet as dark gray.
+  Let the middle facet be the list of numbers at "draw the onix back / middle facet" in wild portraits.
+  Shade Screen at the x by the y with the middle facet as dark gray.
+  Let the head facet be the list of numbers at "draw the onix back / head facet" in wild portraits.
+  Shade Screen at the x by the y with the head facet as dark gray.
+
+To draw the pikachu face at an x (number) by a y (number):
+  Let the near eye be the list of numbers at "draw the pikachu face / near eye" in wild portraits.
+  Shade Screen at the x by the y with the near eye as black.
+  Let the far eye be the list of numbers at "draw the pikachu face / far eye" in wild portraits.
+  Shade Screen at the x by the y with the far eye as black.
+  Let the near cheek be the list of numbers at "draw the pikachu face / near cheek" in wild portraits.
+  Shade Screen at the x by the y with the near cheek as dark gray.
+  Let the far cheek be the list of numbers at "draw the pikachu face / far cheek" in wild portraits.
+  Shade Screen at the x by the y with the far cheek as dark gray.
+  Let the mouth be the list of numbers at "draw the pikachu face / mouth" in wild portraits.
+  Shade Screen at the x by the y with the mouth as black.
+
+To draw the metapod face at an x (number) by a y (number):
+  Let the eye outline be the list of numbers at "draw the metapod face / eye outline" in wild portraits.
+  Shade Screen at the x by the y with the eye outline as black.
+  Let the eye light be the list of numbers at "draw the metapod face / eye light" in wild portraits.
+  Shade Screen at the x by the y with the eye light as white.
+
+To draw the nidoran face at an x (number) by a y (number):
+  Let the eye be the list of numbers at "draw the nidoran face / eye" in wild portraits.
+  Shade Screen at the x by the y with the eye as black.
+  Let the eye light be the list of numbers at "draw the nidoran face / eye light" in wild portraits.
+  Shade Screen at the x by the y with the eye light as white.
+  Let the nose be the list of numbers at "draw the nidoran face / nose" in wild portraits.
+  Shade Screen at the x by the y with the nose as black.
+
+To draw the spearow face at an x (number) by a y (number):
+  Let the eye be the list of numbers at "draw the spearow face / eye" in wild portraits.
+  Shade Screen at the x by the y with the eye as black.
+  Let the eye light be the list of numbers at "draw the spearow face / eye light" in wild portraits.
+  Shade Screen at the x by the y with the eye light as white.
+
+To draw the butterfree face at an x (number) by a y (number):
+  Let the near eye be the list of numbers at "draw the butterfree face / near eye" in wild portraits.
+  Shade Screen at the x by the y with the near eye as black.
+  Let the far eye be the list of numbers at "draw the butterfree face / far eye" in wild portraits.
+  Shade Screen at the x by the y with the far eye as black.
+
+To draw the beedrill face at an x (number) by a y (number):
+  Let the near eye be the list of numbers at "draw the beedrill face / near eye" in wild portraits.
+  Shade Screen at the x by the y with the near eye as black.
+  Let the far eye be the list of numbers at "draw the beedrill face / far eye" in wild portraits.
+  Shade Screen at the x by the y with the far eye as black.
+
+To draw the rodent face at an x (number) by a y (number):
+  Let the eye be the list of numbers at "draw the rodent face / eye" in wild portraits.
+  Shade Screen at the x by the y with the eye as black.
+  Let the eye light be the list of numbers at "draw the rodent face / eye light" in wild portraits.
+  Shade Screen at the x by the y with the eye light as white.
+
+To draw the evolved plant face at an x (number) by a y (number):
+  Let the eye be the list of numbers at "draw the evolved plant face / eye" in wild portraits.
+  Shade Screen at the x by the y with the eye as black.
+  Let the eye light be the list of numbers at "draw the evolved plant face / eye light" in wild portraits.
+  Shade Screen at the x by the y with the eye light as white.
+
+To draw the evolved fire face at an x (number) by a y (number):
+  Let the eye be the list of numbers at "draw the evolved fire face / eye" in wild portraits.
+  Shade Screen at the x by the y with the eye as black.
+  Let the eye light be the list of numbers at "draw the evolved fire face / eye light" in wild portraits.
+  Shade Screen at the x by the y with the eye light as white.
+
+To draw the evolved turtle face at an x (number) by a y (number):
+  Let the eye be the list of numbers at "draw the evolved turtle face / eye" in wild portraits.
+  Shade Screen at the x by the y with the eye as black.
+  Let the eye light be the list of numbers at "draw the evolved turtle face / eye light" in wild portraits.
+  Shade Screen at the x by the y with the eye light as white.
+
+To draw the pikachu back at an x (number) by a y (number):
+  Let the near stripe be the list of numbers at "draw the pikachu back / near stripe" in wild portraits.
+  Shade Screen at the x by the y with the near stripe as dark gray.
+  Let the far stripe be the list of numbers at "draw the pikachu back / far stripe" in wild portraits.
+  Shade Screen at the x by the y with the far stripe as dark gray.
+
+To draw the nidoran back at an x (number) by a y (number):
+  Let the upper spot be the list of numbers at "draw the nidoran back / upper spot" in wild portraits.
+  Shade Screen at the x by the y with the upper spot as dark gray.
+  Let the lower spot be the list of numbers at "draw the nidoran back / lower spot" in wild portraits.
+  Shade Screen at the x by the y with the lower spot as dark gray.
+
+To draw the wild front view for a species (text) at an x (number) by a y (number):
+  If the species is "Pikachu":
+    Draw the pikachu body at the x by the y.
+    Draw the pikachu face at the x by the y.
+  If the species is "Metapod":
+    Draw the metapod body at the x by the y.
+    Draw the metapod face at the x by the y.
+  If the species is one of "Nidoran F", "Nidoran M", "Nidorina" or "Nidorino":
+    Draw the nidoran body at the x by the y.
+    Draw the nidoran face at the x by the y.
+    If the species is one of "Nidoran M" or "Nidorino":
+      Let the horn be the list of numbers at "draw the wild front view for a species (text) / horn" in wild portraits.
+      Shade Screen at the x by the y with the horn as black.
+    If the species is one of "Nidorina" or "Nidorino":
+      Let the spines be the list of numbers at "draw the wild front view for a species (text) / spines" in wild portraits.
+      Shade Screen at the x by the y with the spines as black.
+  If the species is one of "Spearow", "Fearow", "Pidgeotto" or "Pidgeot":
+    Draw the spearow body at the x by the y.
+    Draw the spearow face at the x by the y.
+  If the species is "Butterfree":
+    Draw the butterfree body at the x by the y.
+    Draw the butterfree face at the x by the y.
+  If the species is "Beedrill":
+    Draw the beedrill body at the x by the y.
+    Draw the beedrill face at the x by the y.
+  If the species is "Raticate":
+    Draw the rodent body at the x by the y.
+    Draw the rodent face at the x by the y.
+  If the species is "Ivysaur":
+    Draw the evolved plant body at the x by the y.
+    Draw the evolved plant face at the x by the y.
+  If the species is "Charmeleon":
+    Draw the evolved fire body at the x by the y.
+    Draw the evolved fire face at the x by the y.
+  If the species is "Wartortle":
+    Draw the evolved turtle body at the x by the y.
+    Draw the evolved turtle face at the x by the y.
+
+To draw the wild back view for a species (text) at an x (number) by a y (number):
+  If the species is "Pikachu":
+    Draw the pikachu body at the x by the y.
+    Draw the pikachu back at the x by the y.
+  If the species is "Metapod":
+    Draw the metapod body at the x by the y.
+  If the species is one of "Nidoran F", "Nidoran M", "Nidorina" or "Nidorino":
+    Draw the nidoran body at the x by the y.
+    Draw the nidoran back at the x by the y.
+    If the species is one of "Nidoran M" or "Nidorino":
+      Let the horn be the list of numbers at "draw the wild back view for a species (text) / horn" in wild portraits.
+      Shade Screen at the x by the y with the horn as black.
+    If the species is one of "Nidorina" or "Nidorino":
+      Let the spines be the list of numbers at "draw the wild back view for a species (text) / spines" in wild portraits.
+      Shade Screen at the x by the y with the spines as black.
+  If the species is one of "Spearow", "Fearow", "Pidgeotto" or "Pidgeot":
+    Draw the spearow body at the x by the y.
+  If the species is "Butterfree":
+    Draw the butterfree body at the x by the y.
+  If the species is "Beedrill":
+    Draw the beedrill body at the x by the y.
+  If the species is "Raticate":
+    Draw the rodent body at the x by the y.
+  If the species is "Geodude":
+    Draw the geodude back at the x by the y.
+  If the species is "Onix":
+    Draw the onix back at the x by the y.

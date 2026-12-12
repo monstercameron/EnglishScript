@@ -122,6 +122,11 @@ def lint(source, folder=None, name=None, notes=False, read=None):
             problems, compiler = _lint(source, folder, name, read)
     except RecursionError:
         problems, compiler = [_whole("This program nests more deeply than I can follow.", source)], None
+    except EnglishError as error:
+        collector = Collector(source)
+        collector.add(error, "error")
+        problems = collector.problems or [_whole(error.message, source)]
+        compiler = None
     except Exception as error:  # noqa: BLE001 - the linter must never raise
         problems = [_whole(f"The linter could not read this program: {type(error).__name__}: {error}", source)]
         compiler = None
@@ -183,7 +188,7 @@ def _lint(source, folder=None, name=None, read=None, compiler=None):
     collector = Collector(source)
     compiler = compiler if compiler is not None else Compiler(folder, name, read)
     layout = []
-    lines = read_source(source, problems=layout, unit=compiler.main)
+    lines = read_source(compiler.prepare_source(source, compiler.main), problems=layout, unit=compiler.main)
     for error in layout:
         collector.add(error, "error")
     compiler.lint = collector

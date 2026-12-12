@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date as _Date, timedelta as _TimeDelta
+from datetime import date as _Date, datetime as _DateTime, timedelta as _TimeDelta, timezone as _Timezone
 from fractions import Fraction
-import hashlib
 import json
 import math
 import re
@@ -26,6 +25,7 @@ from .compiler import (
     set_item_type,
 )
 from .lexer import EnglishError, read_source
+from ._teaching import TeachingConcept, concept_hash as teaching_concept_hash
 from .runtime import (
     BUILTIN_CURRENCIES,
     EMPTY_MAP,
@@ -47,7 +47,10 @@ from .runtime import (
 )
 
 MAX_SHRINK_STEPS = 256
+MAX_SHRINK_DEPTH = 32
 DEFAULT_MAX_RETRIES = 100
+MAX_CHALLENGE_INTERLEAVINGS = 256
+MAX_INTERLEAVING_WORKER_DEPTH = 4
 DEFAULT_CALL_COSTS = {
     "jev": Fraction(1, 10000),
     "openai": Fraction(2, 1000),
@@ -83,6 +86,9 @@ class EvalReport:
     concepts: list[dict]
     passed: bool
     warnings: list[str]
+    evaluated_at: str = ""
+    provider: str | None = None
+    provider_version: str | None = None
 
 
 @dataclass(frozen=True)
@@ -90,6 +96,9 @@ class ChallengeReport:
     immune_goals: list[dict]
     exploits: list[dict]
     survived_goals: list[dict]
+    unsupported_actions: list[dict]
+    interleaving_schedules: int
+    interleaving_worker_depth: int
 
 
 class SplitMix64Rng:
@@ -603,6 +612,27 @@ def _generate_choice(
     return display
 
 
+def _has_required_record_cycle(compiler, kind_name: str, visiting=None) -> bool:
+    kinds = getattr(compiler, "kinds", {})
+    kind_obj = kinds.get(kind_name)
+    if kind_obj is None or not kind_obj.is_record:
+        return False
+    if visiting is None:
+        visiting = set()
+    if kind_name in visiting:
+        return True
+    next_visiting = visiting | {kind_name}
+    for ftype in kind_obj.fields.values():
+        if is_opt(ftype) or is_list(ftype) or is_set(ftype) or is_map(ftype):
+            continue
+        child = base(ftype)
+        child_obj = kinds.get(child)
+        if child_obj is not None and child_obj.is_record:
+            if _has_required_record_cycle(compiler, child, next_visiting):
+                return True
+    return False
+
+
 def _generate_record(
     compiler,
     kind_obj,
@@ -612,7 +642,7 @@ def _generate_record(
     max_retries: int,
     depth: int,
 ):
-    if depth >= 5:
+    if depth >= 5 and _has_required_record_cycle(compiler, kind_obj.name):
         raise EnglishError(
             f'Could not generate a valid "{kind_obj.word}" because its properties cycle without a stopping point.',
             stage="run",
@@ -627,7 +657,9 @@ def _generate_record(
         try:
             pairs = []
             for fname, ftype in kind_obj.fields.items():
-                if bi == 0 and fname in kind_obj.starts:
+                if depth >= 5 and is_opt(ftype) and _choice_payload_references(compiler, ftype, kind_obj.name):
+                    fval = None
+                elif bi == 0 and fname in kind_obj.starts:
                     fval = kind_obj.starts[fname]
                 else:
                     fval = _generate_value_impl(
@@ -1170,14 +1202,16 @@ def _shrink_date(val: _Date, anchor: _Date = _DATE_ANCHOR):
             yield cand
 
 
-def shrink_value(compiler, type_: str, value):
+def shrink_value(compiler, type_: str, value, _depth: int = 0):
+    if _depth >= MAX_SHRINK_DEPTH:
+        return
     if value is None:
         return
     if isinstance(type_, str) and type_.startswith("\0verified:"):
         type_ = type_[len("\0verified:"):]
     if is_opt(type_):
         yield None
-        yield from shrink_value(compiler, base(type_), value)
+        yield from shrink_value(compiler, base(type_), value, _depth + 1)
         return
 
     refinements = getattr(compiler, "refinements", {})
@@ -1233,7 +1267,7 @@ def shrink_value(compiler, type_: str, value):
                 if check is None or check(cand):
                     yield cand
             return
-        for cand in shrink_value(compiler, ref.base_type, value):
+        for cand in shrink_value(compiler, ref.base_type, value, _depth + 1):
             if check is None or check(cand):
                 yield cand
         return
@@ -1251,7 +1285,7 @@ def shrink_value(compiler, type_: str, value):
             for i in range(n):
                 yield items[:i] + items[i + 1 :]
         for i, item in enumerate(items):
-            for shrunk in shrink_value(compiler, elem_t, item):
+            for shrunk in shrink_value(compiler, elem_t, item, _depth + 1):
                 yield items[:i] + (shrunk,) + items[i + 1 :]
         return
 
@@ -1264,7 +1298,7 @@ def shrink_value(compiler, type_: str, value):
         for i in range(len(items)):
             yield ESSet(items[:i] + items[i + 1 :])
         for i, item in enumerate(items):
-            for shrunk in shrink_value(compiler, elem_t, item):
+            for shrunk in shrink_value(compiler, elem_t, item, _depth + 1):
                 yield ESSet(items[:i] + (shrunk,) + items[i + 1 :])
         return
 
@@ -1277,9 +1311,9 @@ def shrink_value(compiler, type_: str, value):
         for i in range(len(pairs)):
             yield ESMap(pairs[:i] + pairs[i + 1 :])
         for i, (k, v) in enumerate(pairs):
-            for sv in shrink_value(compiler, val_t, v):
+            for sv in shrink_value(compiler, val_t, v, _depth + 1):
                 yield ESMap(pairs[:i] + ((k, sv),) + pairs[i + 1 :])
-            for sk in shrink_value(compiler, key_t, k):
+            for sk in shrink_value(compiler, key_t, k, _depth + 1):
                 yield ESMap(pairs[:i] + ((sk, v),) + pairs[i + 1 :])
         return
 
@@ -1317,7 +1351,11 @@ def shrink_value(compiler, type_: str, value):
                 ftype = payload_spec.get(fname)
                 if ftype is None:
                     continue
-                for sf in shrink_value(compiler, ftype, fval):
+                if base(ftype) == base(type_) and fval is not None:
+                    ref = refinements.get(ftype)
+                    if ref is None or ref.check is None or ref.check(fval):
+                        yield fval
+                for sf in shrink_value(compiler, ftype, fval, _depth + 1):
                     updated = tuple(fields_list[:i] + [(fname, sf)] + fields_list[i + 1 :])
                     yield TaggedValue(value.tag, updated)
         return
@@ -1332,7 +1370,7 @@ def shrink_value(compiler, type_: str, value):
                 ftype = kind_obj.fields.get(fname)
                 if ftype is None:
                     continue
-                for sf in shrink_value(compiler, ftype, fval):
+                for sf in shrink_value(compiler, ftype, fval, _depth + 1):
                     cand = value.copy_with({fname: sf})
                     if not rules:
                         yield cand
@@ -1351,7 +1389,7 @@ def shrink_value(compiler, type_: str, value):
                 plain_ft = base(ftype)
                 if plain_ft in choice_sets and _choice_initial_low(choice_sets[plain_ft]) is not None:
                     continue
-                for sf in shrink_value(compiler, ftype, value.fields[fname]):
+                for sf in shrink_value(compiler, ftype, value.fields[fname], _depth + 1):
                     new_fields = dict(value.fields)
                     new_fields[fname] = sf
                     cand = Thing(value.kind, value.name, new_fields, set(value.marks), value.serial)
@@ -1688,14 +1726,17 @@ def run_property_test(program, spec, *, seed: int = 0) -> PropertyTestResult:
                     for name, _, ftype in params:
                         if shrink_steps >= MAX_SHRINK_STEPS:
                             break
-                        for candidate in shrink_value(compiler, ftype, best_case[name]):
-                            if shrink_steps >= MAX_SHRINK_STEPS:
+                        candidates = iter(shrink_value(compiler, ftype, best_case[name]))
+                        while shrink_steps < MAX_SHRINK_STEPS:
+                            try:
+                                candidate = next(candidates)
+                            except StopIteration:
                                 break
+                            shrink_steps += 1
                             trial = dict(best_case)
                             trial[name] = candidate
                             if not _case_satisfies_unique(trial):
                                 continue
-                            shrink_steps += 1
                             trial_held, trial_reason = _run_case(trial, register_things=True)
                             if not trial_held:
                                 best_case = trial
@@ -1739,156 +1780,33 @@ def run_property_test(program, spec, *, seed: int = 0) -> PropertyTestResult:
 
 
 def _compute_concept_hash(definition: str, examples: list[str], counterexamples: list[str], borderline: list[str]) -> str:
-    payload = {
-        "definition": definition,
-        "examples": list(examples),
-        "counterexamples": list(counterexamples),
-        "borderline": list(borderline),
-    }
-    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
-    return hashlib.sha256(raw).hexdigest()
-
-
-def _extract_quoted_text(line_text: str) -> str | None:
-    stripped = line_text.strip()
-    if stripped.endswith("."):
-        stripped = stripped[:-1].strip()
-    if len(stripped) >= 2 and stripped[0] == '"' and stripped[-1] == '"':
-        return stripped[1:-1]
-    return None
-
-
-def _read_test_case_line(line_text: str) -> tuple[str, str] | None:
-    stripped = line_text.strip()
-    if stripped.endswith("."):
-        stripped = stripped[:-1].strip()
-    match = re.match(r'^"((?:[^"\\]|\\.)*)"\s+is\s+(yes|no|borderline)\s*$', stripped, re.I)
-    if match:
-        subject = match.group(1).replace('\\"', '"')
-        return subject, match.group(2).lower()
-    constructed = re.match(r"^(?:a|an)\s+(.+?)\s+is\s+(yes|no|borderline)\s*$", stripped, re.I)
-    if constructed:
-        body = constructed.group(1).strip()
-        expected = constructed.group(2).lower()
-        pairs = re.findall(r'whose\s+([a-zA-Z0-9_ ]+?)\s+is\s+"((?:[^"\\]|\\.)*)"', body, re.I)
-        if pairs:
-            formatted = "\n".join(f"{k.strip()}: {v}" for k, v in pairs)
-            return formatted, expected
-        return body, expected
-    return None
+    return teaching_concept_hash(definition, examples, counterexamples, borderline)
 
 
 def _extract_concepts_from_source(source: str, folder=None, name=None) -> list[dict]:
-    compiled_concepts = []
-    try:
-        with no_digit_limit():
-            compiler = Compiler(folder, name)
-            lines = read_source(source, unit=compiler.main)
-            compiler.program(lines)
-        raw_concepts = getattr(compiler, "concepts", None)
-        if raw_concepts:
-            items = raw_concepts.values() if isinstance(raw_concepts, dict) else raw_concepts
-            for item in items:
-                cname = getattr(item, "name", None) or (item.get("name") if isinstance(item, dict) else "")
-                skind = getattr(item, "subject_kind", None) or getattr(item, "kind", "text")
-                defn = getattr(item, "definition", "") or (item.get("definition", "") if isinstance(item, dict) else "")
-                exs = list(getattr(item, "examples", ()) or ())
-                cexs = list(getattr(item, "counterexamples", ()) or ())
-                bexs = list(getattr(item, "borderline", ()) or getattr(item, "borderline_examples", ()) or ())
-                tcs = list(getattr(item, "test_cases", ()) or ())
-                chash = getattr(item, "concept_hash", None) or _compute_concept_hash(defn, exs, cexs, bexs)
-                compiled_concepts.append(
-                    {
-                        "name": cname,
-                        "subject_kind": skind,
-                        "definition": defn,
-                        "examples": exs,
-                        "counterexamples": cexs,
-                        "borderline": bexs,
-                        "test_cases": tcs,
-                        "concept_hash": chash,
-                    }
-                )
-            if compiled_concepts:
-                return compiled_concepts
-    except EnglishError:
-        pass
-
-    concepts = []
-    raw_lines = source.splitlines()
-    header_re = re.compile(
-        r"^(?:A|An)\s+(.+?)\s+is\s+(?:(?:a|an)\s+)?(.+?)\s+according\s+to\s+a\s+judge\s*:\s*$",
-        re.I,
+    with no_digit_limit():
+        compiler = Compiler(folder, name)
+        lines = read_source(source, unit=compiler.main)
+        compiler.program(lines)
+    registry = getattr(compiler, "concepts", ())
+    items = registry.every() if hasattr(registry, "every") else (
+        registry.items() if isinstance(registry, dict) else registry
     )
-    i = 0
-    while i < len(raw_lines):
-        line = raw_lines[i]
-        m = header_re.match(line.strip())
-        if not m:
-            i += 1
-            continue
-        base_indent = len(line) - len(line.lstrip(" "))
-        subject_kind = m.group(1).strip()
-        concept_name = m.group(2).strip()
-        definition = ""
-        examples = []
-        counterexamples = []
-        borderline = []
-        test_cases = []
-        section = None
-        i += 1
-        while i < len(raw_lines):
-            sub = raw_lines[i]
-            if not sub.strip():
-                i += 1
-                continue
-            indent = len(sub) - len(sub.lstrip(" "))
-            if indent <= base_indent:
-                break
-            text = sub.strip()
-            low = text.lower()
-            if low.startswith("it means "):
-                quoted = _extract_quoted_text(text[len("it means ") :])
-                if quoted is not None:
-                    definition = quoted
-                section = None
-            elif low == "examples:":
-                section = "examples"
-            elif low == "counterexamples:":
-                section = "counterexamples"
-            elif low == "borderline examples:":
-                section = "borderline"
-            elif low == "test cases:":
-                section = "test_cases"
-            elif section == "examples":
-                q = _extract_quoted_text(text)
-                if q is not None:
-                    examples.append(q)
-            elif section == "counterexamples":
-                q = _extract_quoted_text(text)
-                if q is not None:
-                    counterexamples.append(q)
-            elif section == "borderline":
-                q = _extract_quoted_text(text)
-                if q is not None:
-                    borderline.append(q)
-            elif section == "test_cases":
-                tc = _read_test_case_line(text)
-                if tc is not None:
-                    test_cases.append(tc)
-            i += 1
-        concepts.append(
-            {
-                "name": concept_name,
-                "subject_kind": subject_kind,
-                "definition": definition,
-                "examples": examples,
-                "counterexamples": counterexamples,
-                "borderline": borderline,
-                "test_cases": test_cases,
-                "concept_hash": _compute_concept_hash(definition, examples, counterexamples, borderline),
-            }
-        )
+    concepts = []
+    for entry in items:
+        item = entry[1] if isinstance(entry, tuple) and len(entry) == 2 else entry
+        concept = item if isinstance(item, TeachingConcept) else TeachingConcept.from_mapping(item)
+        concepts.append({
+            "name": concept.name,
+            "subject_kind": concept.subject_kind,
+            "definition": concept.definition,
+            "examples": list(concept.examples),
+            "counterexamples": list(concept.counterexamples),
+            "borderline": list(concept.borderline),
+            "test_cases": list(concept.test_cases),
+            "concept_hash": concept.concept_hash,
+            "suite_hash": concept.suite_hash,
+        })
     return concepts
 
 
@@ -1942,16 +1860,7 @@ def _cost_for_listener(judge_fn, spec_label: str | None) -> tuple[Fraction, Frac
 
 
 def _build_concept_question(concept: dict) -> str:
-    parts = [f'Is this {concept["subject_kind"]} "{concept["name"]}"?']
-    if concept["definition"]:
-        parts.append(f'Meaning: {concept["definition"]}')
-    if concept["examples"]:
-        parts.append("Examples: " + "; ".join(f'"{e}"' for e in concept["examples"]))
-    if concept["counterexamples"]:
-        parts.append("Counterexamples: " + "; ".join(f'"{e}"' for e in concept["counterexamples"]))
-    if concept["borderline"]:
-        parts.append("Borderline examples: " + "; ".join(f'"{e}"' for e in concept["borderline"]))
-    return "\n".join(parts)
+    return TeachingConcept.from_mapping(concept).judge_question()
 
 
 def _score_to_probability(raw) -> float:
@@ -1960,8 +1869,16 @@ def _score_to_probability(raw) -> float:
             if key in raw:
                 return float(raw[key])
         if raw:
-            return float(next(iter(raw.values())))
-    return float(raw)
+            raw = next(iter(raw.values()))
+    if isinstance(raw, bool):
+        raise EnglishError("A judge's evaluation score must be a number from 0 to 1.", stage="run")
+    try:
+        score = float(raw)
+    except (TypeError, ValueError, OverflowError):
+        raise EnglishError("A judge's evaluation score must be a number from 0 to 1.", stage="run") from None
+    if not math.isfinite(score) or not 0 <= score <= 1:
+        raise EnglishError("A judge's evaluation score must be a number from 0 to 1.", stage="run")
+    return score
 
 
 def _verdict_passes(expected: str, score: float) -> bool:
@@ -1983,32 +1900,58 @@ def _percentile_95(values: list[float]) -> float:
     return float(ordered[max(0, idx)])
 
 
+def _judge_calibration_warning(judge_fn):
+    from .models import Claude, Jev, Transcript
+
+    owner = getattr(judge_fn, "__self__", None)
+    if isinstance(owner, Claude):
+        return ("Warning: the configured text-model judge returns uncalibrated probability estimates. "
+                "Evaluation cutoffs and thresholded recognition are deterministic, but confidence is not calibrated.")
+    if isinstance(owner, Jev):
+        return None
+    if isinstance(owner, Transcript):
+        return ("Warning: replayed judge scores do not record the original provider's calibration. "
+                "Threshold outcomes are deterministic, but their confidence is unverified.")
+    return ("Warning: this judge's score calibration is unverified. Threshold-based evaluation and recognition "
+            "are deterministic, but their confidence is unverified.")
+
+
 def evaluate_concepts(source: str, *, folder=None, name=None, listeners=None) -> EvalReport:
     judge_fn, judges_fn, spec_label = _resolve_judge_listener(listeners)
     concepts = _extract_concepts_from_source(source, folder=folder, name=name)
+    if not concepts:
+        raise EnglishError('This program has no concepts declared "according to a judge" to evaluate.', stage="compile")
     warnings = []
     reports = []
     all_passed = True
 
     actual_cost, worst_cost = _cost_for_listener(judge_fn or judges_fn, spec_label)
+    provider = None
+    provider_version = None
+    if spec_label:
+        provider = spec_label.strip().split("+", 1)[0].split(":", 1)[0] or None
+    else:
+        listener_owner = getattr(judge_fn or judges_fn, "__self__", None)
+        provider = type(listener_owner).__name__ if listener_owner is not None else None
+        raw_version = (getattr(listener_owner, "model", None) or getattr(listener_owner, "version", None)
+                       if listener_owner is not None else None)
+        provider_version = str(raw_version) if raw_version is not None else None
 
     for concept in concepts:
         cname = concept["name"]
         has_examples = bool(concept["examples"] or concept["counterexamples"] or concept["borderline"])
         test_cases = list(concept["test_cases"])
-        scored_prompt_only = False
+        if test_cases:
+            calibration_warning = _judge_calibration_warning(judge_fn or judges_fn)
+            if calibration_warning and calibration_warning not in warnings:
+                warnings.append(calibration_warning)
         if not test_cases and has_examples:
             warnings.append(
                 f'Warning: concept "{cname}" has no held-out "Test cases:". '
-                "Scoring only its prompt examples can hide overfitting."
+                "It was not scored; adding held-out cases is necessary to test generalization."
             )
-            scored_prompt_only = True
-            for ex in concept["examples"]:
-                test_cases.append((ex, "yes"))
-            for cex in concept["counterexamples"]:
-                test_cases.append((cex, "no"))
-            for bex in concept["borderline"]:
-                test_cases.append((bex, "borderline"))
+        elif not test_cases:
+            warnings.append(f'Warning: concept "{cname}" has no held-out "Test cases:" and cannot be evaluated.')
 
         question = _build_concept_question(concept)
         case_results = []
@@ -2030,6 +1973,11 @@ def evaluate_concepts(source: str, *, folder=None, name=None, listeners=None) ->
             t0 = time.perf_counter()
             raw_scores = judges_fn(requests)
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            if not isinstance(raw_scores, (list, tuple)) or len(raw_scores) != len(test_cases):
+                raise EnglishError(
+                    f'The judge returned {len(raw_scores) if hasattr(raw_scores, "__len__") else "an unknown number of"} '
+                    f'scores for {len(test_cases)} held-out cases.', stage="run"
+                )
             per_case_ms = elapsed_ms / len(test_cases)
             for (subject, expected), raw_score in zip(test_cases, raw_scores):
                 prob = _score_to_probability(raw_score)
@@ -2077,8 +2025,8 @@ def evaluate_concepts(source: str, *, folder=None, name=None, listeners=None) ->
 
         total = len(case_results)
         passed_count = sum(1 for item in case_results if item["passed"])
-        accuracy = Fraction(passed_count, total) if total else Fraction(1)
-        concept_passed = passed_count == total
+        accuracy = Fraction(passed_count, total) if total else Fraction(0)
+        concept_passed = bool(total) and passed_count == total
         if not concept_passed:
             all_passed = False
         avg_cost = total_actual_cost / total if total else Fraction(0)
@@ -2090,13 +2038,14 @@ def evaluate_concepts(source: str, *, folder=None, name=None, listeners=None) ->
                 "subject_kind": concept["subject_kind"],
                 "definition": concept["definition"],
                 "concept_hash": concept["concept_hash"],
+                "suite_hash": concept.get("suite_hash"),
                 "total": total,
                 "passed_count": passed_count,
                 "accuracy": accuracy,
                 "accuracy_percent": float(accuracy * 100),
                 "passed": concept_passed,
                 "has_test_cases": bool(concept["test_cases"]),
-                "scored_prompt_examples_only": scored_prompt_only,
+                "scored_prompt_examples_only": False,
                 "cases": case_results,
                 "p95_ms": _percentile_95(latencies),
                 "avg_cost_usd": avg_cost,
@@ -2105,14 +2054,21 @@ def evaluate_concepts(source: str, *, folder=None, name=None, listeners=None) ->
             }
         )
 
-    return EvalReport(concepts=reports, passed=all_passed, warnings=warnings)
+    return EvalReport(
+        concepts=reports,
+        passed=all_passed,
+        warnings=warnings,
+        evaluated_at=_DateTime.now(_Timezone.utc).isoformat(timespec="seconds"),
+        provider=provider,
+        provider_version=provider_version,
+    )
 
 
 def _aggregate_eval_metrics(report: EvalReport) -> dict:
     all_cases = [case for concept in report.concepts for case in concept["cases"]]
     total = len(all_cases)
     passed_count = sum(1 for case in all_cases if case["passed"])
-    accuracy = Fraction(passed_count, total) if total else Fraction(1)
+    accuracy = Fraction(passed_count, total) if total else Fraction(0)
     latencies = [float(case["latency_ms"]) for case in all_cases]
     total_cost = sum((Fraction(case["cost_usd"]) for case in all_cases), Fraction(0))
     avg_cost = total_cost / total if total else Fraction(0)
@@ -2294,6 +2250,79 @@ def _callable_procs(compiler, actor_kind: str | None) -> list:
                     continue
             procs.append(shape)
     return procs
+
+
+def _challenge_surface(compiler, actor_kind: str | None) -> tuple[list, list[dict]]:
+    procs = []
+    unsupported = []
+    seen = set()
+    for _, proc in compiler.procs.every():
+        for shape in proc.shapes:
+            if id(shape) in seen:
+                continue
+            seen.add(id(shape))
+            effects = set(getattr(shape, "actual_effects", {}).keys()) | set(getattr(shape, "direct_effects", {}).keys())
+            reason = None
+            if shape.is_contract_stub or not shape.body:
+                reason = "no executable local body"
+            elif effects & {"web", "files", "user", "model", "judge"}:
+                reason = "external or interactive effect"
+            elif getattr(shape, "actual_waits", None) or getattr(shape, "direct_waits", None):
+                reason = "wait or suspension"
+            elif actor_kind is not None and getattr(shape, "allowed_actors", None) is not None and actor_kind not in shape.allowed_actors:
+                reason = "actor is outside the declared permission"
+            if reason is not None:
+                unsupported.append({
+                    "verb": shape.verb,
+                    "line": getattr(getattr(shape, "line", None), "number", 0) or 0,
+                    "reason": reason,
+                })
+            else:
+                procs.append(shape)
+    unsupported.append({
+        "scope": "interleaving model",
+        "reason": "procedure calls are atomic; statements inside a call are not interleaved",
+    })
+    return procs, unsupported
+
+
+def _enumerate_two_worker_schedules(first_length: int, second_length: int, limit: int):
+    if first_length < 0 or second_length < 0 or limit < 0:
+        raise ValueError("worker lengths and schedule limit must be nonnegative")
+    emitted = 0
+    schedule = []
+
+    def visit(first_done: int, second_done: int):
+        nonlocal emitted
+        if emitted >= limit:
+            return
+        if first_done == first_length and second_done == second_length:
+            emitted += 1
+            yield tuple(schedule)
+            return
+        if first_done < first_length:
+            schedule.append(0)
+            yield from visit(first_done + 1, second_done)
+            schedule.pop()
+        if emitted < limit and second_done < second_length:
+            schedule.append(1)
+            yield from visit(first_done, second_done + 1)
+            schedule.pop()
+
+    yield from visit(0, 0)
+
+
+def _execute_two_worker_schedule(compiler, world: World, workers: list[list], schedule: tuple[int, ...]):
+    positions = [0, 0]
+    sequence = []
+    for worker in schedule:
+        if worker not in (0, 1) or positions[worker] >= len(workers[worker]):
+            raise ValueError("schedule does not preserve two-worker action order")
+        sequence.append(workers[worker][positions[worker]])
+        positions[worker] += 1
+    if positions != [len(workers[0]), len(workers[1])]:
+        raise ValueError("schedule must execute every worker action exactly once")
+    return _execute_challenge_sequence(compiler, world, sequence)
 
 
 def _audit_world_invariants(compiler, world: World) -> tuple[bool, str | None, int]:
@@ -2686,6 +2715,10 @@ def challenge_program(
     seed: int = 0,
     red_team_model=None,
 ) -> ChallengeReport:
+    if not isinstance(runs, int) or isinstance(runs, bool) or runs < 0:
+        raise EnglishError('The challenge run count must be a whole number of at least 0.', stage="run")
+    if not isinstance(max_depth, int) or isinstance(max_depth, bool) or max_depth < 1:
+        raise EnglishError('The challenge depth must be a whole number of at least 1.', stage="run")
     with no_digit_limit():
         compiler = Compiler(folder, name)
         lines = read_source(source, unit=compiler.main)
@@ -2773,7 +2806,6 @@ def challenge_program(
     for lib_name in compiler.libraries:
         world.libraries[lib_name] = {}
 
-    setup_failed = False
     with no_digit_limit(), using_currencies(world.currencies):
         try:
             for step in program.steps:
@@ -2784,26 +2816,26 @@ def challenge_program(
         except _EndProgram:
             pass
         except EnglishError as error:
-            setup_failed = True
-            ln = getattr(error.line, "number", 0) or 0
-            exploits.append(
-                {
-                    "stage": 2,
-                    "goal": error.message,
-                    "line": ln,
-                    "steps": ["<program start>"],
-                    "seed": seed,
-                    "run": 0,
-                    "message": error.message,
-                    "verified": True,
-                }
+            raise EnglishError(
+                f"The challenge could not start because program setup failed: {error.message}",
+                error.line,
+                error.col,
+                error.width,
+                error.hint,
+                stage="run",
+                recoverable=error.recoverable,
+                teach=error.key,
+                category=error.category,
+                problem=error.problem,
+                own=error.own,
             )
-            exploited_goal_texts.add(error.message)
 
-    procs = _callable_procs(compiler, actor_kind)
+    procs, unsupported_actions = _challenge_surface(compiler, actor_kind)
     seen_exploit_keys = {(e["goal"], e["line"]) for e in exploits}
+    interleaving_schedules = 0
+    interleaving_worker_depth = min(max_depth, MAX_INTERLEAVING_WORKER_DEPTH)
 
-    if not setup_failed and procs and unproved_goals and runs > 0:
+    if procs and unproved_goals and runs > 0:
         rng = SplitMix64Rng(seed)
         for run_idx in range(runs):
             depth = 1 + rng.next_below(max(1, max_depth))
@@ -2830,6 +2862,59 @@ def challenge_program(
                     )
                     exploited_goal_texts.add(s_goal)
 
+    if procs and unproved_goals and runs > 0:
+        worker_depth = interleaving_worker_depth
+        schedule_rng = SplitMix64Rng(_seed_to_u64(seed) ^ 0xA0761D6478BD642F)
+        workers = [
+            _generate_action_sequence(compiler, world, procs, schedule_rng, worker_depth, worker)
+            for worker in range(2)
+        ]
+        if all(workers):
+            for schedule in _enumerate_two_worker_schedules(
+                len(workers[0]), len(workers[1]), MAX_CHALLENGE_INTERLEAVINGS
+            ):
+                interleaving_schedules += 1
+                held, goal_text, msg, ln = _execute_two_worker_schedule(
+                    compiler, world, workers, schedule
+                )
+                if held:
+                    continue
+                ekey = (goal_text, ln)
+                positions = [0, 0]
+                interleaved_steps = []
+                for worker in schedule:
+                    proc, specs = workers[worker][positions[worker]]
+                    positions[worker] += 1
+                    interleaved_steps.append(_format_action_step(compiler, proc, specs))
+                exploit = {
+                    "stage": 4,
+                    "goal": goal_text,
+                    "line": ln,
+                    "steps": interleaved_steps,
+                    "seed": seed,
+                    "message": msg,
+                    "verified": True,
+                    "replay": {
+                        "seed": seed,
+                        "generation_seed": _seed_to_u64(seed) ^ 0xA0761D6478BD642F,
+                        "worker_depth": worker_depth,
+                        "schedule": list(schedule),
+                        "workers": [
+                            [_format_action_step(compiler, proc, specs) for proc, specs in worker_steps]
+                            for worker_steps in workers
+                        ],
+                    },
+                }
+                existing = next((item for item in exploits if (item.get("goal"), item.get("line")) == ekey), None)
+                if existing is None:
+                    exploit["stage"] = 4
+                    exploits.append(exploit)
+                    seen_exploit_keys.add(ekey)
+                else:
+                    existing["interleaving_replay"] = exploit["replay"]
+                    existing["interleaving_steps"] = interleaved_steps
+                exploited_goal_texts.add(goal_text)
+
     remaining_after_stage2 = [
         g for g in unproved_goals
         if not any(g["text"] in et or et in g["text"] for et in exploited_goal_texts)
@@ -2854,6 +2939,7 @@ def challenge_program(
                 "text": goal["text"],
                 "line": goal["line"],
                 "runs": runs,
+                "seed": seed,
                 "status": "survived",
                 "label": f"[survived {runs} challenge runs — not universally proved]",
             }
@@ -2863,4 +2949,7 @@ def challenge_program(
         immune_goals=immune_goals,
         exploits=exploits,
         survived_goals=survived_goals,
+        unsupported_actions=unsupported_actions,
+        interleaving_schedules=interleaving_schedules,
+        interleaving_worker_depth=interleaving_worker_depth,
     )

@@ -1,0 +1,68 @@
+{
+  "T": {
+    "word": "tree"
+  },
+  "G": {
+    "word": "meadow"
+  },
+  "R": {
+    "word": "roof"
+  },
+  "W": {
+    "word": "window"
+  },
+  "D": {
+    "word": "doorway"
+  },
+  "S": {
+    "word": "signpost"
+  },
+  "F": {
+    "word": "fence"
+  },
+  "L": {
+    "word": "ledge"
+  },
+  "A": {
+    "word": "water"
+  },
+  "H": {
+    "word": "panel"
+  },
+  "V": {
+    "word": "staircase"
+  },
+  "N": {
+    "word": "television"
+  },
+  "C": {
+    "word": "dark cabinet"
+  },
+  "K": {
+    "word": "light cabinet"
+  },
+  "X": {
+    "word": "console"
+  },
+  "Y": {
+    "word": "mattress"
+  },
+  "Z": {
+    "word": "flowerpot"
+  },
+  "Q": {
+    "word": "bed"
+  },
+  "P": {
+    "word": "plant"
+  },
+  "E": {
+    "word": "stairs"
+  },
+  "I": {
+    "word": "furnishing"
+  },
+  "B": {
+    "word": "boulder"
+  }
+}

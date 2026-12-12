@@ -1,0 +1,198 @@
+{
+  "Bulbasaur": {
+    "health": 45,
+    "attack": 49,
+    "defense": 49,
+    "special": 65,
+    "speed": 45
+  },
+  "Charmander": {
+    "health": 39,
+    "attack": 52,
+    "defense": 43,
+    "special": 50,
+    "speed": 65
+  },
+  "Squirtle": {
+    "health": 44,
+    "attack": 48,
+    "defense": 65,
+    "special": 50,
+    "speed": 43
+  },
+  "Ivysaur": {
+    "health": 60,
+    "attack": 62,
+    "defense": 63,
+    "special": 80,
+    "speed": 60
+  },
+  "Charmeleon": {
+    "health": 58,
+    "attack": 64,
+    "defense": 58,
+    "special": 65,
+    "speed": 80
+  },
+  "Wartortle": {
+    "health": 59,
+    "attack": 63,
+    "defense": 80,
+    "special": 65,
+    "speed": 58
+  },
+  "Caterpie": {
+    "health": 45,
+    "attack": 30,
+    "defense": 35,
+    "special": 20,
+    "speed": 45
+  },
+  "Metapod": {
+    "health": 50,
+    "attack": 20,
+    "defense": 55,
+    "special": 25,
+    "speed": 30
+  },
+  "Butterfree": {
+    "health": 60,
+    "attack": 45,
+    "defense": 50,
+    "special": 80,
+    "speed": 70
+  },
+  "Pidgey": {
+    "health": 40,
+    "attack": 45,
+    "defense": 40,
+    "special": 35,
+    "speed": 56
+  },
+  "Pidgeotto": {
+    "health": 63,
+    "attack": 60,
+    "defense": 55,
+    "special": 50,
+    "speed": 71
+  },
+  "Pidgeot": {
+    "health": 83,
+    "attack": 80,
+    "defense": 75,
+    "special": 70,
+    "speed": 91
+  },
+  "Rattata": {
+    "health": 30,
+    "attack": 56,
+    "defense": 35,
+    "special": 25,
+    "speed": 72
+  },
+  "Raticate": {
+    "health": 55,
+    "attack": 81,
+    "defense": 60,
+    "special": 50,
+    "speed": 97
+  },
+  "Nidoran F": {
+    "health": 55,
+    "attack": 47,
+    "defense": 52,
+    "special": 40,
+    "speed": 41
+  },
+  "Nidorina": {
+    "health": 70,
+    "attack": 62,
+    "defense": 67,
+    "special": 55,
+    "speed": 56
+  },
+  "Nidoran M": {
+    "health": 46,
+    "attack": 57,
+    "defense": 40,
+    "special": 40,
+    "speed": 50
+  },
+  "Nidorino": {
+    "health": 61,
+    "attack": 72,
+    "defense": 57,
+    "special": 55,
+    "speed": 65
+  },
+  "Weedle": {
+    "health": 40,
+    "attack": 35,
+    "defense": 30,
+    "special": 20,
+    "speed": 50
+  },
+  "Kakuna": {
+    "health": 45,
+    "attack": 25,
+    "defense": 50,
+    "special": 25,
+    "speed": 35
+  },
+  "Beedrill": {
+    "health": 65,
+    "attack": 80,
+    "defense": 40,
+    "special": 45,
+    "speed": 75
+  },
+  "Pikachu": {
+    "health": 35,
+    "attack": 55,
+    "defense": 30,
+    "special": 50,
+    "speed": 90
+  },
+  "Spearow": {
+    "health": 40,
+    "attack": 60,
+    "defense": 30,
+    "special": 31,
+    "speed": 70
+  },
+  "Fearow": {
+    "health": 65,
+    "attack": 90,
+    "defense": 65,
+    "special": 61,
+    "speed": 100
+  },
+  "Geodude": {
+    "health": 40,
+    "attack": 80,
+    "defense": 100,
+    "special": 30,
+    "speed": 20
+  },
+  "Onix": {
+    "health": 35,
+    "attack": 45,
+    "defense": 160,
+    "special": 30,
+    "speed": 70
+  },
+  "Diglett": {
+    "health": 10,
+    "attack": 55,
+    "defense": 25,
+    "special": 45,
+    "speed": 95
+  },
+  "Sandshrew": {
+    "health": 50,
+    "attack": 75,
+    "defense": 85,
+    "special": 30,
+    "speed": 40
+  }
+}

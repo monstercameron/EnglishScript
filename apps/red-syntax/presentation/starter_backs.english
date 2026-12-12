@@ -1,0 +1,256 @@
+Use structured English.
+Chapter Starter Backs.
+This chapter shares only draw the starter back view.
+
+Use the page library.
+From Adventure, use Foundation.
+
+To draw the bulbasaur back at an x (number) by a y (number):
+  Let the shape be the list of numbers at "draw the bulbasaur back / shape 01" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the bulbasaur back / shape 02" in starter backs.
+  Shade Screen at the x by the y with the shape as light gray.
+  Set the shape to the list of numbers at "draw the bulbasaur back / shape 03" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the bulbasaur back / shape 04" in starter backs.
+  Shade Screen at the x by the y with the shape as light gray.
+  Set the shape to the list of numbers at "draw the bulbasaur back / shape 05" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the bulbasaur back / shape 06" in starter backs.
+  Shade Screen at the x by the y with the shape as dark gray.
+  Set the shape to the list of numbers at "draw the bulbasaur back / shape 07" in starter backs.
+  Shade Screen at the x by the y with the shape as light gray.
+  Set the shape to the list of numbers at "draw the bulbasaur back / shape 08" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the bulbasaur back / shape 09" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the bulbasaur back / shape 10" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the bulbasaur back / shape 11" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+
+To draw the ivysaur back at an x (number) by a y (number):
+  Let the shape be the list of numbers at "draw the ivysaur back / shape 01" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the ivysaur back / shape 02" in starter backs.
+  Shade Screen at the x by the y with the shape as light gray.
+  Set the shape to the list of numbers at "draw the ivysaur back / shape 03" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the ivysaur back / shape 04" in starter backs.
+  Shade Screen at the x by the y with the shape as light gray.
+  Set the shape to the list of numbers at "draw the ivysaur back / shape 05" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the ivysaur back / shape 06" in starter backs.
+  Shade Screen at the x by the y with the shape as dark gray.
+  Set the shape to the list of numbers at "draw the ivysaur back / shape 07" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the ivysaur back / shape 08" in starter backs.
+  Shade Screen at the x by the y with the shape as dark gray.
+  Set the shape to the list of numbers at "draw the ivysaur back / shape 09" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the ivysaur back / shape 10" in starter backs.
+  Shade Screen at the x by the y with the shape as dark gray.
+  Set the shape to the list of numbers at "draw the ivysaur back / shape 11" in starter backs.
+  Shade Screen at the x by the y with the shape as light gray.
+  Set the shape to the list of numbers at "draw the ivysaur back / shape 12" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the ivysaur back / shape 13" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the ivysaur back / shape 14" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+
+To draw the venusaur back at an x (number) by a y (number):
+  Let the shape be the list of numbers at "draw the venusaur back / shape 01" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the venusaur back / shape 02" in starter backs.
+  Shade Screen at the x by the y with the shape as light gray.
+  Set the shape to the list of numbers at "draw the venusaur back / shape 03" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the venusaur back / shape 04" in starter backs.
+  Shade Screen at the x by the y with the shape as light gray.
+  Set the shape to the list of numbers at "draw the venusaur back / shape 05" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the venusaur back / shape 06" in starter backs.
+  Shade Screen at the x by the y with the shape as dark gray.
+  Set the shape to the list of numbers at "draw the venusaur back / shape 07" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the venusaur back / shape 08" in starter backs.
+  Shade Screen at the x by the y with the shape as dark gray.
+  Set the shape to the list of numbers at "draw the venusaur back / shape 09" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the venusaur back / shape 10" in starter backs.
+  Shade Screen at the x by the y with the shape as light gray.
+  Set the shape to the list of numbers at "draw the venusaur back / shape 11" in starter backs.
+  Shade Screen at the x by the y with the shape as dark gray.
+  Set the shape to the list of numbers at "draw the venusaur back / shape 12" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the venusaur back / shape 13" in starter backs.
+  Shade Screen at the x by the y with the shape as white.
+  Set the shape to the list of numbers at "draw the venusaur back / shape 14" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the venusaur back / shape 15" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+
+To draw the charmander back at an x (number) by a y (number):
+  Let the shape be the list of numbers at "draw the charmander back / shape 01" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the charmander back / shape 02" in starter backs.
+  Shade Screen at the x by the y with the shape as light gray.
+  Set the shape to the list of numbers at "draw the charmander back / shape 03" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the charmander back / shape 04" in starter backs.
+  Shade Screen at the x by the y with the shape as light gray.
+  Set the shape to the list of numbers at "draw the charmander back / shape 05" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the charmander back / shape 06" in starter backs.
+  Shade Screen at the x by the y with the shape as light gray.
+  Set the shape to the list of numbers at "draw the charmander back / shape 07" in starter backs.
+  Shade Screen at the x by the y with the shape as dark gray.
+  Set the shape to the list of numbers at "draw the charmander back / shape 08" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the charmander back / shape 09" in starter backs.
+  Shade Screen at the x by the y with the shape as white.
+  Set the shape to the list of numbers at "draw the charmander back / shape 10" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the charmander back / shape 11" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+
+To draw the charmeleon back at an x (number) by a y (number):
+  Let the shape be the list of numbers at "draw the charmeleon back / shape 01" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the charmeleon back / shape 02" in starter backs.
+  Shade Screen at the x by the y with the shape as light gray.
+  Set the shape to the list of numbers at "draw the charmeleon back / shape 03" in starter backs.
+  Shade Screen at the x by the y with the shape as dark gray.
+  Set the shape to the list of numbers at "draw the charmeleon back / shape 04" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the charmeleon back / shape 05" in starter backs.
+  Shade Screen at the x by the y with the shape as white.
+  Set the shape to the list of numbers at "draw the charmeleon back / shape 06" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the charmeleon back / shape 07" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+
+To draw the charizard back at an x (number) by a y (number):
+  Let the shape be the list of numbers at "draw the charizard back / shape 01" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the charizard back / shape 02" in starter backs.
+  Shade Screen at the x by the y with the shape as dark gray.
+  Set the shape to the list of numbers at "draw the charizard back / shape 03" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the charizard back / shape 04" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the charizard back / shape 05" in starter backs.
+  Shade Screen at the x by the y with the shape as light gray.
+  Set the shape to the list of numbers at "draw the charizard back / shape 06" in starter backs.
+  Shade Screen at the x by the y with the shape as dark gray.
+  Set the shape to the list of numbers at "draw the charizard back / shape 07" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the charizard back / shape 08" in starter backs.
+  Shade Screen at the x by the y with the shape as white.
+  Set the shape to the list of numbers at "draw the charizard back / shape 09" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the charizard back / shape 10" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the charizard back / shape 11" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the charizard back / shape 12" in starter backs.
+  Shade Screen at the x by the y with the shape as light gray.
+
+To draw the squirtle back at an x (number) by a y (number):
+  Let the shape be the list of numbers at "draw the squirtle back / shape 01" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the squirtle back / shape 02" in starter backs.
+  Shade Screen at the x by the y with the shape as light gray.
+  Set the shape to the list of numbers at "draw the squirtle back / shape 03" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the squirtle back / shape 04" in starter backs.
+  Shade Screen at the x by the y with the shape as dark gray.
+  Set the shape to the list of numbers at "draw the squirtle back / shape 05" in starter backs.
+  Shade Screen at the x by the y with the shape as light gray.
+  Set the shape to the list of numbers at "draw the squirtle back / shape 06" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the squirtle back / shape 07" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the squirtle back / shape 08" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the squirtle back / shape 09" in starter backs.
+  Shade Screen at the x by the y with the shape as white.
+  Set the shape to the list of numbers at "draw the squirtle back / shape 10" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the squirtle back / shape 11" in starter backs.
+  Shade Screen at the x by the y with the shape as light gray.
+
+To draw the wartortle back at an x (number) by a y (number):
+  Let the shape be the list of numbers at "draw the wartortle back / shape 01" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the wartortle back / shape 02" in starter backs.
+  Shade Screen at the x by the y with the shape as light gray.
+  Set the shape to the list of numbers at "draw the wartortle back / shape 03" in starter backs.
+  Shade Screen at the x by the y with the shape as dark gray.
+  Set the shape to the list of numbers at "draw the wartortle back / shape 04" in starter backs.
+  Shade Screen at the x by the y with the shape as dark gray.
+  Set the shape to the list of numbers at "draw the wartortle back / shape 05" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the wartortle back / shape 06" in starter backs.
+  Shade Screen at the x by the y with the shape as dark gray.
+  Set the shape to the list of numbers at "draw the wartortle back / shape 07" in starter backs.
+  Shade Screen at the x by the y with the shape as light gray.
+  Set the shape to the list of numbers at "draw the wartortle back / shape 08" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the wartortle back / shape 09" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the wartortle back / shape 10" in starter backs.
+  Shade Screen at the x by the y with the shape as white.
+  Set the shape to the list of numbers at "draw the wartortle back / shape 11" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the wartortle back / shape 12" in starter backs.
+  Shade Screen at the x by the y with the shape as light gray.
+  Set the shape to the list of numbers at "draw the wartortle back / shape 13" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+
+To draw the blastoise back at an x (number) by a y (number):
+  Let the shape be the list of numbers at "draw the blastoise back / shape 01" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the blastoise back / shape 02" in starter backs.
+  Shade Screen at the x by the y with the shape as light gray.
+  Set the shape to the list of numbers at "draw the blastoise back / shape 03" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the blastoise back / shape 04" in starter backs.
+  Shade Screen at the x by the y with the shape as light gray.
+  Set the shape to the list of numbers at "draw the blastoise back / shape 05" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the blastoise back / shape 06" in starter backs.
+  Shade Screen at the x by the y with the shape as light gray.
+  Set the shape to the list of numbers at "draw the blastoise back / shape 07" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the blastoise back / shape 08" in starter backs.
+  Shade Screen at the x by the y with the shape as dark gray.
+  Set the shape to the list of numbers at "draw the blastoise back / shape 09" in starter backs.
+  Shade Screen at the x by the y with the shape as light gray.
+  Set the shape to the list of numbers at "draw the blastoise back / shape 10" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the blastoise back / shape 11" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+  Set the shape to the list of numbers at "draw the blastoise back / shape 12" in starter backs.
+  Shade Screen at the x by the y with the shape as black.
+
+To draw the starter back view for a species (text) at an x (number) by a y (number):
+  If the species is "Bulbasaur":
+    Draw the bulbasaur back at the x by the y.
+  If the species is "Ivysaur":
+    Draw the ivysaur back at the x by the y.
+  If the species is "Venusaur":
+    Draw the venusaur back at the x by the y.
+  If the species is "Charmander":
+    Draw the charmander back at the x by the y.
+  If the species is "Charmeleon":
+    Draw the charmeleon back at the x by the y.
+  If the species is "Charizard":
+    Draw the charizard back at the x by the y.
+  If the species is "Squirtle":
+    Draw the squirtle back at the x by the y.
+  If the species is "Wartortle":
+    Draw the wartortle back at the x by the y.
+  If the species is "Blastoise":
+    Draw the blastoise back at the x by the y.

@@ -3,14 +3,15 @@ from fractions import Fraction
 import math
 
 from . import _policy_syntax as policy_syntax
+from . import _priority_syntax as priority_syntax
 from . import solver as solver_mod
 from .lexer import EnglishError
 from .runtime import ESMap, ESSet, Env, alive
 
 
-def _sentence(line):
+def _sentence(line, tokens=None):
     from .compiler import Sentence
-    return Sentence(line)
+    return Sentence(line, tokens)
 
 
 @dataclass
@@ -70,6 +71,61 @@ def is_if_none_exists_line(line):
         and toks[2].is_word("exists")
         and line.terminator == ":"
     )
+
+
+def is_find_guidance_line(line):
+    toks = line.tokens
+    return (
+        len(toks) >= 5
+        and toks[0].is_word("guided")
+        and toks[1].is_word("by")
+        and toks[2].is_word("a")
+        and toks[3].is_word("judge")
+        and toks[4].is_word("estimating")
+    )
+
+
+def _parse_find_guidance(c, lines, i, taint_acc):
+    line = lines[i]
+    sentence = _sentence(line)
+    for word in ("guided", "by", "a", "judge", "estimating"):
+        sentence.expect_word(word, teach="sentence_form")
+    question = c.expr(sentence)
+    c.need(sentence, question)
+    if c.base_prim(question.type) != "text":
+        sentence.fail_span("The judge's search question needs to be text.", question.span, teach="fit")
+    if not sentence.eat_punct(","):
+        sentence.fail(
+            'Search guidance needs "using at most <K> judge calls.".',
+            sentence.peek(), teach="count",
+        )
+    if not sentence.at_word("using"):
+        sentence.fail(
+            'Search guidance needs "using at most <K> judge calls.".',
+            sentence.peek(), teach="count",
+        )
+    for word in ("using", "at", "most"):
+        sentence.expect_word(word, teach="count")
+    count_token = sentence.next()
+    if count_token.kind != "NUMBER":
+        sentence.fail('Search guidance needs a whole number from 1 to 200 judge calls.', count_token,
+                      teach="count")
+    numeric = Fraction(count_token.text.replace(",", ""))
+    if numeric.denominator != 1:
+        sentence.fail('Search guidance needs a whole number from 1 to 200 judge calls.', count_token,
+                      teach="count")
+    count = int(numeric)
+    sentence.expect_word("judge", teach="count")
+    sentence.expect_word("calls", teach="count")
+    if not 1 <= count <= 200:
+        sentence.fail(
+            'Search guidance needs a whole number from 1 to 200 judge calls.',
+            count_token, teach="count",
+        )
+    c.end(sentence)
+    c.check_disclosure_sink(sentence, question, "a judge")
+    taint_acc.append(question)
+    return question, count
 
 
 def _sym_mentions_any(node, slots):
@@ -388,6 +444,10 @@ def _negate_op(op):
 
 def _extract_linear_constraints(node, scalar_slots, env, label="", c=None):
     from .prover import SBetween, SBool, SCmp, SNot
+    from ._distributions import normal_find_comparison
+    lowered_probability = normal_find_comparison(node)
+    if lowered_probability is not None:
+        return _extract_linear_constraints(lowered_probability, scalar_slots, env, label, c)
     if node is None:
         return None
     if isinstance(node, SBool) and node.op == "and":
@@ -427,6 +487,160 @@ def _extract_linear_constraints(node, scalar_slots, env, label="", c=None):
         op = "=" if node.op == "==" else node.op
         return [solver_mod.LinearConstraint(coeffs, op, rhs, label=label)]
     return None
+
+
+_STATIC_UNKNOWN = object()
+
+
+def _static_value(node, values):
+    from .prover import SBin, SConst, SNeg, SVar
+
+    if isinstance(node, SConst):
+        value = node.value
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, (int, Fraction)):
+            return Fraction(value)
+        if type(value) is str or value is None:
+            return value
+        return _STATIC_UNKNOWN
+    if isinstance(node, SVar):
+        return values.get(node.slot, _STATIC_UNKNOWN)
+    if isinstance(node, SNeg):
+        value = _static_value(node.inner, values)
+        if isinstance(value, Fraction):
+            return -value
+        return _STATIC_UNKNOWN
+    if isinstance(node, SBin):
+        left = _static_value(node.left, values)
+        right = _static_value(node.right, values)
+        if not isinstance(left, Fraction) or not isinstance(right, Fraction):
+            return _STATIC_UNKNOWN
+        if node.op == "+":
+            return left + right
+        if node.op == "-":
+            return left - right
+        if node.op == "*":
+            return left * right
+        if node.op == "/" and right:
+            return left / right
+    return _STATIC_UNKNOWN
+
+
+def _static_condition(node, values):
+    from .prover import SBetween, SBool, SCmp, SIsWhole, SNot
+
+    if isinstance(node, SBool):
+        parts = [_static_condition(part, values) for part in node.parts]
+        if any(part is _STATIC_UNKNOWN for part in parts):
+            return _STATIC_UNKNOWN
+        if node.op == "and":
+            return all(parts)
+        if node.op == "or":
+            return any(parts)
+        return _STATIC_UNKNOWN
+    if isinstance(node, SNot):
+        value = _static_condition(node.inner, values)
+        return not value if value is not _STATIC_UNKNOWN else _STATIC_UNKNOWN
+    if isinstance(node, SIsWhole):
+        value = _static_value(node.target, values)
+        return value.denominator == 1 if isinstance(value, Fraction) else _STATIC_UNKNOWN
+    if isinstance(node, SBetween):
+        value = tuple(_static_value(part, values) for part in (node.val, node.lo, node.hi))
+        if all(isinstance(part, Fraction) for part in value):
+            return value[1] <= value[0] <= value[2]
+        return _STATIC_UNKNOWN
+    if isinstance(node, SCmp):
+        left = _static_value(node.left, values)
+        right = _static_value(node.right, values)
+        if left is _STATIC_UNKNOWN or right is _STATIC_UNKNOWN:
+            return _STATIC_UNKNOWN
+        comparisons = {
+            "=": lambda a, b: a == b,
+            "==": lambda a, b: a == b,
+            "!=": lambda a, b: a != b,
+            "<": lambda a, b: a < b,
+            "<=": lambda a, b: a <= b,
+            ">": lambda a, b: a > b,
+            ">=": lambda a, b: a >= b,
+        }
+        compare = comparisons.get(node.op)
+        if compare is not None:
+            try:
+                return compare(left, right)
+            except (TypeError, ValueError):
+                return _STATIC_UNKNOWN
+    return _STATIC_UNKNOWN
+
+
+def _statically_feasible_find(var_defs, entries, all_diff_groups, where_syms, objectives_spec,
+                              priority_specs, guidance_spec):
+    from .prover import SCmp, SBool, SVar
+
+    if guidance_spec is not None or all_diff_groups or len(entries) != len(where_syms):
+        return False
+    if any(entry[0] != "cond" for entry in entries):
+        return False
+
+    slots = {vd.slot for vd in var_defs}
+    fixed = {}
+
+    def conjuncts(node):
+        if isinstance(node, SBool) and node.op == "and":
+            for part in node.parts:
+                yield from conjuncts(part)
+        else:
+            yield node
+
+    for condition in where_syms:
+        for part in conjuncts(condition):
+            if not isinstance(part, SCmp) or part.op not in ("=", "=="):
+                continue
+            if isinstance(part.left, SVar) and part.left.slot in slots:
+                slot, expression = part.left.slot, part.right
+            elif isinstance(part.right, SVar) and part.right.slot in slots:
+                slot, expression = part.right.slot, part.left
+            else:
+                continue
+            value = _static_value(expression, {})
+            if not isinstance(value, Fraction):
+                continue
+            if slot in fixed and fixed[slot] != value:
+                return False
+            fixed[slot] = value
+
+    if set(fixed) != slots:
+        return False
+    for vd in var_defs:
+        if vd.domain_fn is not None or vd.ref_check is not None:
+            return False
+        if vd.lo_expr is not None and vd.lo_sym is None or vd.hi_expr is not None and vd.hi_sym is None:
+            return False
+        value = fixed[vd.slot]
+        if vd.solver_kind not in ("int", "rat"):
+            return False
+        if vd.solver_kind == "int" and value.denominator != 1:
+            return False
+        for bound_expr, strict, lower in (
+            (vd.lo_sym, vd.strict_lo, True),
+            (vd.hi_sym, vd.strict_hi, False),
+        ):
+            if bound_expr is None:
+                continue
+            bound = _static_value(bound_expr, {})
+            if not isinstance(bound, Fraction):
+                return False
+            if lower and (value < bound or strict and value == bound):
+                return False
+            if not lower and (value > bound or strict and value == bound):
+                return False
+
+    objectives = [objective for _, objective, _ in objectives_spec]
+    objectives.extend(objective for _, tier in priority_specs for _, _, objective, _ in tier)
+    if any(_static_value(objective.sym, fixed) is _STATIC_UNKNOWN for objective in objectives):
+        return False
+
+    return all(_static_condition(condition, fixed) is True for condition in where_syms)
 
 
 def _parse_finite_source(c, s, allow_int_range=False):
@@ -768,6 +982,8 @@ def _parse_decision_type(c, s, name, toks):
 
 def _parse_find_header(c, s):
     s.expect_word("find", teach="sentence_form")
+    if not s.at_word("a", "an"):
+        return _parse_m6_find_header(c, s)
     var_defs = []
     seen_names = set()
     while True:
@@ -800,6 +1016,122 @@ def _parse_find_header(c, s):
         break
 
     max_steps = 100_000
+    if s.eat_word("within"):
+        st_expr = c.expr(s)
+        c.need(s, st_expr)
+        if not st_expr.literal or c.base_prim(st_expr.type) != "number":
+            s.fail_span('"within ... steps" needs a written whole number.', st_expr.span, teach="count")
+        nval = Fraction(st_expr.fn(None))
+        if nval.denominator != 1 or nval < 1:
+            s.fail_span('"within ... steps" needs a whole number of at least 1.', st_expr.span, teach="count")
+        max_steps = int(nval)
+        if not s.eat_word("steps", "step"):
+            s.expect_word("steps", teach="sentence_form")
+
+    s.expect_word("where", teach="sentence_form")
+    c.end(s)
+    return var_defs, max_steps
+
+
+def _m6_scalar_domain(c, s, name, toks, domain):
+    from .compiler import Expr
+    from .prover import SConst
+
+    domain_name = domain.text if hasattr(domain, "text") else domain
+    domains = {
+        "ℕ": ("int", Fraction(1)),
+        "Nat": ("int", Fraction(1)),
+        "ℕ₀": ("int", Fraction(0)),
+        "Nat0": ("int", Fraction(0)),
+        "ℤ": ("int", None),
+        "Int": ("int", None),
+        "ℚ": ("rat", None),
+        "Rat": ("rat", None),
+    }
+    spec = domains.get(domain_name)
+    if spec is None:
+        s.fail(f'"{domain_name}" is not a supported math domain in "Find".', domain if hasattr(domain, "text") else s.peek(), teach="types")
+    solver_kind, lo = spec
+    slot = c.slot(name, c.unit) if c.scope is c.globals else name
+    lo_expr = None
+    lo_sym = None
+    if lo is not None:
+        lo_expr = Expr("number", lambda _env, v=lo: v)
+        lo_sym = SConst(lo, "number")
+    return FindVarDef(
+        name=name,
+        slot=slot,
+        toks=toks,
+        var_type="number",
+        solver_kind=solver_kind,
+        lo_expr=lo_expr,
+        lo_sym=lo_sym,
+        is_whole=solver_kind == "int",
+    )
+
+
+def _parse_m6_find_header(c, s):
+    var_defs = []
+    max_steps = 100_000
+    plain_whole = s.at_words("whole", "numbers")
+    if plain_whole:
+        s.next()
+        s.next()
+
+    def read_name():
+        tok = s.peek()
+        if tok.kind != "WORD" or s.at_word("where", "within", "in", "at", "is"):
+            s.fail('After "Find" comes one or more names for the values to find.', tok, teach="sentence_form")
+        tok = s.next()
+        name = tok.text
+        c.check_new_name(s, [tok], "a variable")
+        c.name_is_new(s, name, tok, local=c.scope is not c.globals)
+        c.not_an_adjective(s, [tok], "the name of a variable")
+        return name, [tok]
+
+    names = [read_name()]
+    while s.eat_punct(",") or s.eat_word("and"):
+        names.append(read_name())
+
+    if plain_whole:
+        if not s.at_words("at", "least"):
+            s.fail('After whole-number names in "Find", write "at least" and a lower bound.', s.peek(), teach="sentence_form")
+        s.next()
+        s.next()
+        lo = c.expr(s)
+        c.need(s, lo)
+        if c.base_prim(lo.type) != "number":
+            s.fail_span("A whole-number lower bound must be a number.", lo.span, teach="fit")
+        for name, toks in names:
+            vd = _m6_scalar_domain(c, s, name, toks, "Nat0")
+            vd.lo_expr = lo
+            vd.lo_sym = lo.sym
+            vd.domain_deps = (lo,)
+            var_defs.append(vd)
+    else:
+        if s.eat_word("is"):
+            s.expect_word("in", teach="types")
+        else:
+            s.expect_word("in", teach="types")
+        domain = s.peek()
+        if domain.kind != "WORD":
+            s.fail('After "in" comes a math domain such as "Nat0" or "Rat".', domain, teach="types")
+        s.next()
+        for name, toks in names:
+            var_defs.append(_m6_scalar_domain(c, s, name, toks, domain))
+
+        while s.eat_word("and"):
+            name, toks = read_name()
+            if s.eat_word("is"):
+                s.expect_word("in", teach="types")
+            else:
+                s.expect_word("in", teach="types")
+            domain = s.peek()
+            if domain.kind != "WORD":
+                s.fail('After "in" comes a math domain such as "Nat0" or "Rat".', domain, teach="types")
+            s.next()
+            var_defs.append(_m6_scalar_domain(c, s, name, toks, domain))
+
     if s.eat_word("within"):
         st_expr = c.expr(s)
         c.need(s, st_expr)
@@ -933,6 +1265,7 @@ def _compile_where_lines(c, lines, var_defs, scalar_slots, decision_slots, taint
                 teach="working_out",
             )
         c.needs_block(cs, False)
+        cs.toks = _expand_math_products(cs.toks, set(scalar_slots.values()))
         ad = _try_parse_all_different(c, cs, var_defs)
         if ad is not None:
             all_diff_groups.append(ad)
@@ -957,6 +1290,7 @@ def _compile_where_lines(c, lines, var_defs, scalar_slots, decision_slots, taint
 
 
 def _parse_objective_expr(c, s, decision_slots, scalar_slots, has_rat, taint_acc):
+    s.toks = _expand_math_products(s.toks, set(scalar_slots.values()))
     val = c.expr(s)
     c.end(s)
     c.need(s, val)
@@ -970,6 +1304,25 @@ def _parse_objective_expr(c, s, decision_slots, scalar_slots, has_rat, taint_acc
     _check_nonlinear_sym(val.sym, decision_slots, s, val.span)
     taint_acc.append(val)
     return val
+
+
+def _expand_math_products(tokens, decision_names):
+    from .lexer import Token
+
+    expanded = []
+    previous = None
+    for token in tokens:
+        if (
+            previous is not None
+            and previous.kind == "NUMBER"
+            and token.kind == "WORD"
+            and token.text in decision_names
+            and previous.end == token.col
+        ):
+            expanded.append(Token("PUNCT", "*", previous.end, None, previous.end, ""))
+        expanded.append(token)
+        previous = token
+    return expanded
 
 
 def _check_strict_on_rat_objective(entries, rat_slots, var_defs, all_diff_groups, find_line, c):
@@ -1086,6 +1439,40 @@ def find_chain(c, lines, i):
     for vd in var_defs:
         taint_acc.extend(vd.domain_deps)
     where_syms = []
+    where_lines = []
+    priority_specs = []
+    priority_names = set()
+    priority_groups = []
+    for priority_line in line.children:
+        if not priority_syntax.is_priority_header(priority_line):
+            where_lines.append(priority_line)
+            continue
+        try:
+            priority_name, priority_mode = priority_syntax.parse_priority_header(priority_line)
+        except ValueError as exc:
+            c.recorders[:] = saved_rec
+            c.current_find_effects = saved_find_eff
+            _sentence(priority_line).fail(str(exc), priority_line.tokens[0], teach="sentence_form")
+        normalized_name = priority_name.casefold()
+        if normalized_name in priority_names:
+            c.recorders[:] = saved_rec
+            c.current_find_effects = saved_find_eff
+            _sentence(priority_line).fail(
+                f'The priority "{priority_name}" is named more than once.',
+                priority_line.tokens[0], teach="sentence_form",
+            )
+        priority_names.add(normalized_name)
+        if not priority_line.children:
+            c.recorders[:] = saved_rec
+            c.current_find_effects = saved_find_eff
+            _sentence(priority_line).fail(
+                f'The priority "{priority_name}" needs at least one rule.',
+                priority_line.tokens[0], teach="sentence_form",
+            )
+        if priority_mode == "hard":
+            where_lines.extend(priority_line.children)
+            continue
+        priority_groups.append((priority_name, priority_line))
 
     saved_scope = c.scope
     saved_in_find = c.in_find_where
@@ -1096,12 +1483,49 @@ def find_chain(c, lines, i):
     c.find_decision_slots = decision_slots
     c.asking = False
     try:
+        for priority_name, priority_line in priority_groups:
+            tier = []
+            for objective_line in priority_line.children:
+                c.line = objective_line
+                if c.linting(objective_line):
+                    c.lint.capital(objective_line)
+                if objective_line.children:
+                    _sentence(objective_line).fail(
+                        "A weighted objective cannot contain indented rules.",
+                        objective_line.tokens[0], teach="sentence_form",
+                    )
+                if not priority_syntax.is_weighted_objective_line(objective_line):
+                    _sentence(objective_line).fail(
+                        'Inside a weighted priority, write "Maximize <value> (weight N)." or "Minimize <value> (weight N).".',
+                        objective_line.tokens[0], teach="sentence_form",
+                    )
+                try:
+                    direction, weight, expression_tokens = priority_syntax.parse_weighted_objective(objective_line)
+                except ValueError as exc:
+                    _sentence(objective_line).fail(str(exc), objective_line.tokens[0], teach="count")
+                objective_sentence = _sentence(objective_line, expression_tokens)
+                objective = _parse_objective_expr(
+                    c, objective_sentence, decision_slots, scalar_slots, bool(rat_slots), taint_acc,
+                )
+                tier.append((direction, weight, objective, objective_line))
+            if not tier:
+                _sentence(priority_line).fail(
+                    f'The weighted priority "{priority_name}" needs at least one objective.',
+                    priority_line.tokens[0], teach="sentence_form",
+                )
+            priority_specs.append((priority_name, tier))
         entries, all_diff_groups = _compile_where_lines(
-            c, line.children, var_defs, scalar_slots, decision_slots, taint_acc, where_syms
+            c, where_lines, var_defs, scalar_slots, decision_slots, taint_acc, where_syms
         )
         i += 1
         objectives_spec = []
+        guidance_spec = None
         if i < len(lines) and is_find_objective_line(lines[i]):
+            if priority_names:
+                _sentence(lines[i]).fail(
+                    'Put all optimization goals inside named weighted priorities in the Find block.',
+                    lines[i].tokens[0], teach="sentence_form",
+                )
             oline = lines[i]
             c.line = oline
             if c.linting(oline):
@@ -1161,6 +1585,16 @@ def find_chain(c, lines, i):
                     lines[i].tokens[0],
                     teach="sentence_form",
                 )
+        if i < len(lines) and is_find_guidance_line(lines[i]):
+            c.line = lines[i]
+            guidance_question, guidance_calls = _parse_find_guidance(c, lines, i, taint_acc)
+            guidance_spec = (guidance_question, guidance_calls, lines[i])
+            i += 1
+            if priority_specs:
+                _sentence(guidance_spec[2]).fail(
+                    "Judge guided search cannot be combined with weighted priorities.",
+                    guidance_spec[2].tokens[0], teach="sentence_form",
+                )
     finally:
         c.recorders[:] = saved_rec
         c.current_find_effects = saved_find_eff
@@ -1185,7 +1619,10 @@ def find_chain(c, lines, i):
         )
     c.find_where_checks.append((find_eff, line))
 
-    if objectives_spec and rat_slots:
+    if guidance_spec is not None:
+        c.record_effect("judge", guidance_spec[2])
+
+    if (objectives_spec or priority_specs) and rat_slots:
         _check_strict_on_rat_objective(entries, rat_slots, var_defs, all_diff_groups, line, c)
 
     find_prot = False
@@ -1231,6 +1668,13 @@ def find_chain(c, lines, i):
     find_cdeps.update(ic)
     find_fdeps.update(ifd)
     find_sdeps.update(policy_syntax.current_pc_source_deps(c))
+
+    if guidance_spec is not None and find_prot:
+        guide_line = guidance_spec[2]
+        raise EnglishError(
+            "Search guidance cannot ask a judge to consider protected values from this Find.",
+            guide_line, guide_line.indent, max(1, len(guide_line.text.strip())), teach="privacy",
+        )
 
     if find_prot:
         policy_syntax.mark_try_protected(c, find_pfrom or "a Find rule", line.number)
@@ -1296,7 +1740,12 @@ def find_chain(c, lines, i):
                 )
         i += 1
 
-    if len(var_defs) > 1 and none_steps is None:
+    statically_feasible = (
+        none_steps is None
+        and _statically_feasible_find(var_defs, entries, all_diff_groups, where_syms, objectives_spec,
+                                      priority_specs, guidance_spec)
+    )
+    if len(var_defs) > 1 and none_steps is None and not statically_feasible:
         s.fail(
             'A "Find" with more than one value needs an "If none exists:" block.',
             line.tokens[0],
@@ -1304,7 +1753,7 @@ def find_chain(c, lines, i):
             teach="sentence_form",
         )
 
-    is_optional_out = not none_leaves
+    is_optional_out = not none_leaves and not statically_feasible
     for vd in var_defs:
         out_t = opt(vd.var_type) if is_optional_out else vd.var_type
         b = Binding(vd.name, out_t, let=True, slot=vd.slot)
@@ -1339,12 +1788,12 @@ def find_chain(c, lines, i):
                     dom = tuple(vd.domain_fn(env))
                     specs.append(solver_mod.VarSpec(vd.name, vd.solver_kind, domain=dom))
                 else:
-                    lo_v = Fraction(vd.lo_expr.fn(env))
-                    hi_v = Fraction(vd.hi_expr.fn(env))
+                    lo_v = Fraction(vd.lo_expr.fn(env)) if vd.lo_expr is not None else None
+                    hi_v = Fraction(vd.hi_expr.fn(env)) if vd.hi_expr is not None else None
                     specs.append(solver_mod.VarSpec(vd.name, vd.solver_kind, lo=lo_v, hi=hi_v))
-                    if vd.strict_lo:
+                    if vd.strict_lo and lo_v is not None:
                         extra_linear.append(solver_mod.LinearConstraint({vd.name: Fraction(1)}, ">", lo_v))
-                    if vd.strict_hi:
+                    if vd.strict_hi and hi_v is not None:
                         extra_linear.append(solver_mod.LinearConstraint({vd.name: Fraction(1)}, "<", hi_v))
                 if vd.ref_check is not None:
                     chk = vd.ref_check
@@ -1457,9 +1906,75 @@ def find_chain(c, lines, i):
             linear=linear_list,
             all_different=list(all_diff_groups),
             predicates=preds,
-            objectives=objs,
+            objectives=[] if priority_specs else objs,
         )
-        return solver_mod.solve_model(model, max_steps=max_steps)
+        solve_options = {"max_steps": max_steps}
+        if guidance_spec is not None:
+            from ._search_order import branch_scorer as make_branch_scorer
+            question, call_cap, _ = guidance_spec
+            guidance_text = question.fn(env)
+            score = make_branch_scorer(env.world, guidance_text)
+            if score is not None:
+                solve_options["branch_scorer"] = score
+                solve_options["max_guidance_calls"] = call_cap
+        if priority_specs:
+            from ._objectives import solve_priorities
+            tiers = []
+            for priority_name, objective_specs in priority_specs:
+                tier = []
+                for direction, weight, objective_expr, objective_line in objective_specs:
+                    affine = _extract_affine(objective_expr.sym, scalar_slots, env, c=c)
+                    if affine is None:
+                        raise EnglishError(
+                            'Each weighted goal must be a sum of values multiplied by fixed numbers, with an optional fixed amount.',
+                            objective_line, stage="run", recoverable=True, teach="arith",
+                        )
+                    tier.append((solver_mod.Objective(direction, affine[0], affine[1]), weight))
+                tiers.append(tier)
+            try:
+                result = solve_priorities(model, tiers, max_steps=max_steps)
+            except ValueError as exc:
+                raise EnglishError(
+                    f'This weighted Find is outside the supported numeric search: {exc}',
+                    line, stage="run", recoverable=True, teach="arith",
+                ) from exc
+        else:
+            result = solver_mod.solve_model(model, **solve_options)
+        if result.status in ("optimal", "feasible"):
+            if not solver_mod.verify_primal(model, result.assignment):
+                return solver_mod.SolveResult(
+                    "invalid", {}, (), result.steps_used, guidance_calls=result.guidance_calls,
+                )
+            return solver_mod.SolveResult(
+                result.status, result.assignment, result.objective_values, result.steps_used,
+                primal_verified=True, guidance_calls=result.guidance_calls,
+            )
+        return result
+
+    def record_solution_certificate(env, result):
+        if not result.primal_verified:
+            raise EnglishError(
+                'This "Find" did not return a solution with a verified primal assignment.',
+                line, stage="run", recoverable=True, teach="search_limit",
+            )
+        guidance = None
+        if guidance_spec is not None:
+            guidance = {
+                "category": "empirical",
+                "judge_calls": result.guidance_calls,
+                "scope": "candidate branch ordering only",
+                "claim": "Judge ordering has no role in validity and gives no guaranteed speedup.",
+            }
+        env.world.find_certificates.append({
+            "kind": "find_solution",
+            "status": "verified",
+            "guarantee": "unconditional",
+            "claim": "The returned assignment satisfies every hard constraint in this Find.",
+            "verification": "exact primal check of variable domains, hard constraints, and predicates",
+            "line": line.number,
+            "search_status": result.status,
+            "guidance": guidance,
+        })
 
     def step(env):
         res = _build_and_solve(env)
@@ -1474,10 +1989,24 @@ def find_chain(c, lines, i):
                 'This optimization has no finite best value.',
                 line, stage="run", recoverable=True, teach="unbounded_optimization",
             )
+        if res.status == "invalid":
+            raise EnglishError(
+                'This "Find" could not verify its candidate against every hard constraint.',
+                line, stage="run", recoverable=True, teach="search_limit",
+            )
         if res.status in ("optimal", "feasible"):
+            if not res.primal_verified:
+                raise EnglishError(
+                    'This "Find" did not return a verified solution.',
+                    line, stage="run", recoverable=True, teach="search_limit",
+                )
             for vd in var_defs:
                 env.vars[vd.slot] = _wrap_result_value(vd, res.assignment[vd.name])
+            record_solution_certificate(env, res)
             return
+        if statically_feasible:
+            raise EnglishError('The search failed to confirm the required values.',
+                               line, stage="run", recoverable=True, teach="search_limit")
         for vd in var_defs:
             env.vars[vd.slot] = None
         if none_steps is not None:
@@ -1499,9 +2028,20 @@ def find_chain(c, lines, i):
                     'This optimization has no finite best value.',
                     line, stage="run", recoverable=True, teach="unbounded_optimization",
                 )
+            if res.status == "invalid":
+                raise EnglishError(
+                    'This "Find" could not verify its candidate against every hard constraint.',
+                    line, stage="run", recoverable=True, teach="search_limit",
+                )
             if res.status in ("optimal", "feasible"):
+                if not res.primal_verified:
+                    raise EnglishError(
+                        'This "Find" did not return a verified solution.',
+                        line, stage="run", recoverable=True, teach="search_limit",
+                    )
                 for vd in var_defs:
                     env.vars[vd.slot] = _wrap_result_value(vd, res.assignment[vd.name])
+                record_solution_certificate(env, res)
                 return
             for vd in var_defs:
                 env.vars[vd.slot] = None

@@ -1,6 +1,7 @@
 import contextlib
 import io
 import os
+import shutil
 from pathlib import Path
 import sys
 import tempfile
@@ -224,6 +225,24 @@ class TestL1LeanBackend(unittest.TestCase):
             ok_bin = _make_fake_lean(Path(td), "lean_ok", "import sys\nsys.exit(0)\n")
             res_contra, _, _ = prove_source(src_contra, prover="lean", lean_bin=ok_bin)
             self.assertTrue(any(r.status == "fails" for r in res_contra))
+
+    def test_real_lean_checks_esrat_decidability_and_rational_lists(self):
+        lean_bin = shutil.which("lean.exe") or shutil.which("lean")
+        if lean_bin is None:
+            self.skipTest("Lean 4 is not installed")
+        cases = (
+            ("true", "EnglishScript 1.11.\nLet total be 3.\nIn every case, total is 3.\n", True),
+            ("false", "EnglishScript 1.11.\nLet total be 3.\nIn every case, total is 4.\n", False),
+            ("rational membership", "EnglishScript 1.11.\nLet xs be a list of 1/2, 3/4.\nIn every case, 1/2 is in xs.\n", True),
+        )
+        for label, source, expected_holds in cases:
+            with self.subTest(label=label):
+                results, _, _ = prove_source(source, prover="lean", lean_bin=lean_bin)
+                self.assertEqual(len(results), 1)
+                if expected_holds:
+                    self.assertEqual(results[0].status, "holds")
+                else:
+                    self.assertNotEqual(results[0].status, "holds")
 
     def test_c1_floored_remainder_uses_int_fmod(self):
         src = "\n".join([

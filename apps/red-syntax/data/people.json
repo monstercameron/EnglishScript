@@ -1,0 +1,374 @@
+[
+  {
+    "place": "Home",
+    "column": 5,
+    "row": 4,
+    "occupant": "Mom"
+  },
+  {
+    "place": "Oak's Lab",
+    "column": 4,
+    "row": 3,
+    "occupant": "Rival"
+  },
+  {
+    "place": "Oak's Lab",
+    "column": 5,
+    "row": 2,
+    "occupant": "Oak"
+  },
+  {
+    "place": "Oak's Lab",
+    "column": 1,
+    "row": 9,
+    "occupant": "Girl"
+  },
+  {
+    "place": "Pallet Town",
+    "column": 3,
+    "row": 8,
+    "occupant": "Girl"
+  },
+  {
+    "place": "Viridian City",
+    "column": 17,
+    "row": 9,
+    "occupant": "Girl"
+  },
+  {
+    "place": "Forest South Gate",
+    "column": 8,
+    "row": 4,
+    "occupant": "Girl"
+  },
+  {
+    "place": "Forest South Gate",
+    "column": 2,
+    "row": 4,
+    "occupant": "Girl"
+  },
+  {
+    "place": "Viridian School",
+    "column": 3,
+    "row": 5,
+    "occupant": "Girl"
+  },
+  {
+    "place": "Viridian House",
+    "column": 1,
+    "row": 4,
+    "occupant": "Girl"
+  },
+  {
+    "place": "Oak's Lab",
+    "column": 2,
+    "row": 10,
+    "occupant": "Scientist"
+  },
+  {
+    "place": "Oak's Lab",
+    "column": 8,
+    "row": 10,
+    "occupant": "Scientist"
+  },
+  {
+    "place": "Oak's Lab",
+    "column": 6,
+    "row": 3,
+    "occupant": "Charmander"
+  },
+  {
+    "place": "Oak's Lab",
+    "column": 7,
+    "row": 3,
+    "occupant": "Squirtle"
+  },
+  {
+    "place": "Oak's Lab",
+    "column": 8,
+    "row": 3,
+    "occupant": "Bulbasaur"
+  },
+  {
+    "place": "Viridian Mart",
+    "column": 0,
+    "row": 5,
+    "occupant": "Clerk"
+  },
+  {
+    "place": "Pewter Mart",
+    "column": 0,
+    "row": 5,
+    "occupant": "Clerk"
+  },
+  {
+    "place": "Viridian Center",
+    "column": 3,
+    "row": 1,
+    "occupant": "Nurse"
+  },
+  {
+    "place": "Pewter Center",
+    "column": 3,
+    "row": 1,
+    "occupant": "Nurse"
+  },
+  {
+    "place": "Viridian Forest",
+    "column": 30,
+    "row": 33,
+    "occupant": "Bug Catcher 1"
+  },
+  {
+    "place": "Viridian Forest",
+    "column": 30,
+    "row": 19,
+    "occupant": "Bug Catcher 2"
+  },
+  {
+    "place": "Viridian Forest",
+    "column": 2,
+    "row": 18,
+    "occupant": "Bug Catcher 3"
+  },
+  {
+    "place": "Pewter Gym",
+    "column": 4,
+    "row": 1,
+    "occupant": "Brock"
+  },
+  {
+    "place": "Pewter Gym",
+    "column": 3,
+    "row": 6,
+    "occupant": "Gym Trainer"
+  },
+  {
+    "place": "Pewter Gym",
+    "column": 7,
+    "row": 10,
+    "occupant": "Gym Guide"
+  },
+  {
+    "place": "Pallet Town",
+    "column": 11,
+    "row": 14,
+    "occupant": "Fisher"
+  },
+  {
+    "place": "Viridian City",
+    "column": 6,
+    "row": 23,
+    "occupant": "Fisher"
+  },
+  {
+    "place": "Route 1",
+    "column": 5,
+    "row": 24,
+    "occupant": "Youngster"
+  },
+  {
+    "place": "Route 1",
+    "column": 15,
+    "row": 13,
+    "occupant": "Youngster"
+  },
+  {
+    "place": "Viridian City",
+    "column": 13,
+    "row": 20,
+    "occupant": "Youngster"
+  },
+  {
+    "place": "Viridian City",
+    "column": 30,
+    "row": 25,
+    "occupant": "Youngster"
+  },
+  {
+    "place": "Viridian Mart",
+    "column": 5,
+    "row": 5,
+    "occupant": "Youngster"
+  },
+  {
+    "place": "Viridian Forest",
+    "column": 16,
+    "row": 43,
+    "occupant": "Youngster"
+  },
+  {
+    "place": "Viridian Forest",
+    "column": 27,
+    "row": 40,
+    "occupant": "Youngster"
+  },
+  {
+    "place": "Pewter City",
+    "column": 35,
+    "row": 16,
+    "occupant": "Youngster"
+  },
+  {
+    "place": "Pewter Mart",
+    "column": 3,
+    "row": 3,
+    "occupant": "Youngster"
+  },
+  {
+    "place": "Pewter House",
+    "column": 4,
+    "row": 5,
+    "occupant": "Youngster"
+  },
+  {
+    "place": "Viridian City",
+    "column": 30,
+    "row": 8,
+    "occupant": "Man"
+  },
+  {
+    "place": "Viridian House",
+    "column": 5,
+    "row": 3,
+    "occupant": "Man"
+  },
+  {
+    "place": "Pewter House",
+    "column": 2,
+    "row": 3,
+    "occupant": "Man"
+  },
+  {
+    "place": "Nidoran House",
+    "column": 1,
+    "row": 2,
+    "occupant": "Man"
+  },
+  {
+    "place": "Viridian City",
+    "column": 18,
+    "row": 9,
+    "occupant": "Old Man"
+  },
+  {
+    "place": "Viridian City",
+    "column": 17,
+    "row": 5,
+    "occupant": "Old Man"
+  },
+  {
+    "place": "Viridian Mart",
+    "column": 3,
+    "row": 3,
+    "occupant": "Customer"
+  },
+  {
+    "place": "Viridian Center",
+    "column": 10,
+    "row": 5,
+    "occupant": "Gentleman"
+  },
+  {
+    "place": "Pewter Center",
+    "column": 11,
+    "row": 7,
+    "occupant": "Gentleman"
+  },
+  {
+    "place": "Viridian Center",
+    "column": 4,
+    "row": 3,
+    "occupant": "Visitor"
+  },
+  {
+    "place": "Forest North Gate",
+    "column": 3,
+    "row": 2,
+    "occupant": "Visitor"
+  },
+  {
+    "place": "Pewter City",
+    "column": 8,
+    "row": 15,
+    "occupant": "Visitor"
+  },
+  {
+    "place": "Pewter City",
+    "column": 17,
+    "row": 25,
+    "occupant": "Visitor"
+  },
+  {
+    "place": "Pewter City",
+    "column": 27,
+    "row": 17,
+    "occupant": "Visitor"
+  },
+  {
+    "place": "Pewter City",
+    "column": 26,
+    "row": 25,
+    "occupant": "Visitor"
+  },
+  {
+    "place": "Pewter Mart",
+    "column": 5,
+    "row": 5,
+    "occupant": "Visitor"
+  },
+  {
+    "place": "Viridian Center",
+    "column": 11,
+    "row": 2,
+    "occupant": "Receptionist"
+  },
+  {
+    "place": "Pewter Center",
+    "column": 11,
+    "row": 2,
+    "occupant": "Receptionist"
+  },
+  {
+    "place": "Forest North Gate",
+    "column": 2,
+    "row": 5,
+    "occupant": "Gramps"
+  },
+  {
+    "place": "Route 22 Gate",
+    "column": 6,
+    "row": 2,
+    "occupant": "Guard"
+  },
+  {
+    "place": "Pewter Center",
+    "column": 1,
+    "row": 3,
+    "occupant": "Jigglypuff"
+  },
+  {
+    "place": "Viridian School",
+    "column": 4,
+    "row": 1,
+    "occupant": "Teacher"
+  },
+  {
+    "place": "Viridian House",
+    "column": 5,
+    "row": 5,
+    "occupant": "Speary"
+  },
+  {
+    "place": "Nidoran House",
+    "column": 4,
+    "row": 5,
+    "occupant": "Nidoran"
+  },
+  {
+    "place": "Nidoran House",
+    "column": 3,
+    "row": 5,
+    "occupant": "Boy"
+  }
+]

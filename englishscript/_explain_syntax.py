@@ -38,6 +38,14 @@ def init_explain_compiler(c):
     c.kinds[EXPLANATION_KIND] = expl_kind
     c.explain_checks = []
     c.explain_callables = []
+    c.explain_indirect_calls = []
+
+
+def record_indirect_call(c, caller, targets):
+    if caller is None:
+        return
+    for target in targets:
+        c.explain_indirect_calls.append((caller, target))
 
 
 def _resolve_owner_env(env, slot):
@@ -92,9 +100,11 @@ def _callable_has_external_effects(obj):
         return True
     if getattr(obj, "direct_ends", None) is not None or getattr(obj, "actual_ends", None) is not None:
         return True
-    if getattr(obj, "direct_asks_user", None) is not None:
+    if (getattr(obj, "direct_asks_user", None) is not None
+            or getattr(obj, "actual_asks_user", None) is not None
+            or getattr(obj, "explain_actual_asks_user", False)):
         return True
-    if getattr(obj, "direct_counterfactual_forbidden", ()):
+    if getattr(obj, "direct_counterfactual_forbidden", ()) or getattr(obj, "actual_counterfactual_forbidden", False):
         return True
     for eff_attr in ("direct_effects", "actual_effects"):
         effs = getattr(obj, eff_attr, None)
@@ -103,6 +113,33 @@ def _callable_has_external_effects(obj):
                 if cat in EXTERNAL_FORBIDDEN_CATS:
                     return True
     return False
+
+
+def _has_opaque_effectful_call(obj):
+    def visit(steps):
+        for step in steps or ():
+            cls = type(step).__name__
+            if cls == "SIndirectCall" and not getattr(step, "pure", False):
+                return True
+            if cls == "SSeq" and visit(getattr(step, "steps", ())):
+                return True
+            if cls == "SAtomic" and visit(getattr(step, "body", ())):
+                return True
+            if cls == "SLoop" and visit(getattr(step, "body", ())):
+                return True
+            if cls == "STry":
+                if visit(getattr(step, "body", ())) or visit(getattr(step, "always_steps", ())):
+                    return True
+                if any(visit(body) for _, body in getattr(step, "handlers", ())):
+                    return True
+            if cls == "SIf":
+                if any(visit(branch) for _, branch in getattr(step, "branches", ())):
+                    return True
+                if visit(getattr(step, "else_steps", ())):
+                    return True
+        return False
+
+    return visit(getattr(obj, "sym_body", ()))
 
 
 def begin_trace(world, callable_kind, callable_obj, frame_vars, arg_displays, arg_origins, invoke_fn, compiler_ref):
@@ -138,6 +175,21 @@ def end_trace(world, tf, result_value, reason=None):
     if reason is not None:
         tf.reason = str(reason)
     return tf
+
+
+def begin_indirect_trace(world, callable_obj, frame_vars, arg_displays, invoke_fn, compiler_ref):
+    if not world.trace_stack:
+        return None
+    return begin_trace(world, "verb", callable_obj, frame_vars, arg_displays, {}, invoke_fn, compiler_ref)
+
+
+def end_indirect_trace(world, tf, callable_obj, result_value, reason=None, include_events=True):
+    if tf is None:
+        return
+    parent = world.trace_stack[-2] if len(world.trace_stack) > 1 and world.trace_stack[-1] is tf else None
+    end_trace(world, tf, result_value, reason)
+    if include_events and parent is not None and not getattr(callable_obj, "explain_protected", False):
+        parent.events.extend(tf.events)
 
 
 def _collect_sym_reads(node, env, out, seen, kinds_map):
@@ -298,8 +350,9 @@ def _format_trace_explanation(binding_disp, binding_val, binding_type, tf, expec
     input_facts = []
     seen_facts = set()
     branch_notes = []
+    policy_events = []
     for ev in tf.events:
-        kind, text, taken, _, facts = ev
+        kind, text, taken, line_number, facts = ev
         for lbl, fval in facts:
             fact_s = f"{lbl} was {fval}"
             if fact_s not in seen_facts:
@@ -312,6 +365,8 @@ def _format_trace_explanation(binding_disp, binding_val, binding_type, tf, expec
                 branch_notes.append(f"{text} did not hold")
         elif kind == "case" and text:
             branch_notes.append(text)
+        elif kind == "policy" and text:
+            policy_events.append((text, bool(taken), line_number))
 
     if tf.reason:
         if input_facts:
@@ -321,6 +376,25 @@ def _format_trace_explanation(binding_disp, binding_val, binding_type, tf, expec
         return make_explanation(summary, input_facts)
 
     val_s = fmt(binding_val, binding_type)
+    if policy_events:
+        applied = [(tier, line) for tier, selected, line in policy_events if selected]
+        missed = [(tier, line) for tier, selected, line in policy_events if not selected]
+        sentences = [f"{binding_disp} is {val_s}."]
+        for tier, line in applied:
+            sentences.append(f"The {tier.lower()} on line {line} applied.")
+        if missed:
+            labels = [f"the {tier.lower()} on line {line}" for tier, line in missed]
+            if len(labels) == 1:
+                group = labels[0]
+            elif len(labels) == 2:
+                group = f"{labels[0]} and {labels[1]}"
+            else:
+                group = ", ".join(labels[:-1]) + f", and {labels[-1]}"
+            sentences.append(f"{group[0].upper() + group[1:]} did not apply.")
+        sentences.extend(f"{note}." for note in branch_notes)
+        sentences.extend(f"{fact}." for fact in input_facts)
+        factors = tuple(f"{tier.lower()} on line {line}" for tier, _, line in policy_events)
+        return make_explanation(" ".join(sentences), factors)
     if branch_notes and input_facts:
         summary = f"{binding_disp} is {val_s} because {'; '.join(branch_notes)} ({'; '.join(input_facts)})."
     elif branch_notes:
@@ -345,14 +419,42 @@ def _to_fraction(val):
     return None
 
 
-def _from_fraction(val, typ):
+def _from_fraction(val, typ, exemplar=None):
     b = typ[1:] if typ and typ.startswith("?") else (typ or "")
     if b == "money" or b.startswith("money:"):
-        num, den = val.numerator, val.denominator
-        if den == 1:
-            return Decimal(num)
-        return Decimal(num) / Decimal(den)
+        if isinstance(exemplar, Decimal):
+            num, den = val.numerator, val.denominator
+            if den == 1:
+                return Decimal(num)
+            return Decimal(num) / Decimal(den)
     return val
+
+
+def _is_whole_number_key(extractor, key):
+    typ = extractor.key_meta[key][3]
+    btyp = typ[1:] if typ and typ.startswith("?") else (typ or "")
+    refinement = extractor.c.refinements.get(btyp)
+    return bool(refinement is not None and refinement.whole)
+
+
+def _recourse_step(extractor, key):
+    if _is_whole_number_key(extractor, key):
+        return Fraction(1)
+    typ = extractor.key_types[key]
+    if typ == "money":
+        return Fraction(1, 100)
+    from .runtime import active_currencies
+    currency = active_currencies().get(typ)
+    if currency is not None:
+        return Fraction(1, 10 ** currency[1])
+    return None
+
+
+def _recourse_nudge(extractor, key):
+    step = _recourse_step(extractor, key)
+    if step is not None:
+        return step
+    return Fraction(1, 10000) if extractor.key_types[key] == "percent" else Fraction(1, 100)
 
 
 @dataclass
@@ -800,7 +902,13 @@ def _verify_candidate_in_snapshot(world, env, tf, extractor, deltas, desired_val
         for key, delta in deltas.items():
             kind_tag, obj, prop, typ = extractor.key_meta[key]
             new_frac = extractor.key_values[key] + delta
-            new_val = _from_fraction(new_frac, typ)
+            if kind_tag == "field":
+                exemplar = obj.fields.get(prop)
+            elif kind_tag == "global":
+                exemplar = world.globals.vars.get(obj)
+            else:
+                exemplar = test_args.get(obj)
+            new_val = _from_fraction(new_frac, typ, exemplar)
             btyp = typ[1:] if typ and typ.startswith("?") else (typ or "")
             R = extractor.c.refinements.get(btyp)
             if R is not None and not R.check(new_val):
@@ -905,7 +1013,36 @@ def _compute_recourse_explanation(world, env, binding_disp, binding_val, binding
     if not actionable:
         return make_explanation("I can't work out exact changes for this decision.", ())
 
-    candidates = es_solver.solve_min_l1_recourse(extractor.key_values, actionable, matching_paths)
+    bounded_paths = []
+    for path in matching_paths:
+        bounded = list(path)
+        for key in sorted(actionable):
+            meta = extractor.key_meta.get(key)
+            if meta is None:
+                continue
+            raw_type = meta[3]
+            base_type = raw_type[1:] if raw_type and raw_type.startswith("?") else (raw_type or "")
+            refinement = tf.compiler_ref.refinements.get(base_type)
+            bounds = getattr(refinement, "bounds", None) if refinement is not None else None
+            if bounds is None:
+                continue
+            lo, lo_inclusive, hi, hi_inclusive = bounds
+            if lo is not None:
+                lo_frac = _to_fraction(lo)
+                if lo_frac is not None:
+                    bounded.append(es_solver.LinearConstraint({key: Fraction(1)}, ">=" if lo_inclusive else ">", lo_frac))
+            if hi is not None:
+                hi_frac = _to_fraction(hi)
+                if hi_frac is not None:
+                    bounded.append(es_solver.LinearConstraint({key: Fraction(1)}, "<=" if hi_inclusive else "<", hi_frac))
+        bounded_paths.append(bounded)
+    matching_paths = bounded_paths
+
+    integer_vars = {key for key in actionable if _is_whole_number_key(extractor, key)}
+    integer_steps = {key: step for key in actionable if (step := _recourse_step(extractor, key)) is not None}
+    candidates = es_solver.solve_min_l1_recourse(
+        extractor.key_values, actionable, matching_paths, integer_vars, integer_steps
+    )
     if not candidates:
         return make_explanation("I can't work out exact changes for this decision.", ())
 
@@ -929,9 +1066,9 @@ def _compute_recourse_explanation(world, env, binding_disp, binding_val, binding
             for path in expanded_paths:
                 if es_solver._recourse_satisfies_path(extractor.key_values, deltas, path):
                     has_strict = any(es_solver._normalize_op(c.op) in ("<", ">") for c in path)
-                    if has_strict:
+                    if has_strict and key not in integer_vars:
                         b_sol = es_solver._solve_single_recourse_path(
-                            extractor.key_values, sorted(actionable), path, Fraction(0)
+                            extractor.key_values, sorted(actionable), path, Fraction(0), integer_vars, integer_steps
                         )
                         if b_sol is not None and not es_solver._recourse_satisfies_path(extractor.key_values, b_sol, path):
                             strict_open = True
@@ -940,7 +1077,9 @@ def _compute_recourse_explanation(world, env, binding_disp, binding_val, binding
 
             is_exact_eq = False
             if not strict_open:
-                nudge = Fraction(1, 100) if delta > 0 else Fraction(-1, 100)
+                nudge = _recourse_nudge(extractor, key)
+                if delta < 0:
+                    nudge = -nudge
                 nudged = dict(deltas)
                 nudged[key] = delta + nudge
                 if not _verify_candidate_in_snapshot(world, env, tf, extractor, nudged, desired_val):
@@ -1237,7 +1376,26 @@ def stmt_explain(c, s):
     cdeps.update(pc_ic)
     fdeps.update(pc_if)
 
+    if out_mode == "print" and prot:
+        s.fail(
+            f"You cannot print this explanation because it contains private data ({prot_from or bdisp}). Keep it as a value, filter it to public facts, or explicitly release the explanation as public first.",
+            s.toks[0],
+            teach="privacy",
+        )
+
     owner_cur = c.workout or c.verb
+    if out_mode == "print":
+        if gdeps or cdeps:
+            c.privacy_global_sinks.append((
+                "sink", s.line, (s.toks[0].col, s.toks[0].end),
+                "the user-facing explanation", frozenset(gdeps), frozenset(cdeps),
+            ))
+        if owner_cur is not None:
+            for role_name in rdeps:
+                owner_cur.disclosed_roles.add(role_name)
+                owner_cur.disclosed_role_info.setdefault(
+                    role_name, ("the user-facing explanation", s.line)
+                )
     if out_binding is not None:
         if out_mode == "set" and out_binding.slot in c.globals.names:
             is_priv_g = out_binding.protected or c.type_contains_protected(out_binding.type)
@@ -1261,6 +1419,11 @@ def stmt_explain(c, s):
             policy_syntax.record_opinion_write(c, "global", out_binding.slot, out_binding.integrity_from or bdisp, s.line.number)
     elif out_target is not None and out_target.target[0] == "field":
         _, fname, K = out_target.target[1], out_target.target[2], out_target.target[3]
+        if c.structured:
+            writer_kinds = tuple(c.kinds[k] for k in c.ancestors(K.name) if k in c.kinds)
+            c.structured.writer_guard.authorize(
+                writer_kinds, fname, c.unit, c.verb, out_target.text, out_target.span, s.fail_span
+            )
         fkey = (K.name, fname)
         is_priv_f = fname in K.private_fields or c.type_contains_protected(out_target.declared)
         policy_syntax.check_pc_mutation(c, s, is_priv_f, out_target.text, span=out_target.span)
@@ -1351,6 +1514,8 @@ def propagate_explain_flags(c):
     call_adj = {}
     for caller, callee, _, _ in getattr(c, "call_edges", ()):
         call_adj.setdefault(id(caller), []).append(callee)
+    for caller, callee in getattr(c, "explain_indirect_calls", ()):
+        call_adj.setdefault(id(caller), []).append(callee)
 
     queue = list(getattr(c, "explain_callables", ()))
     seen = set()
@@ -1376,6 +1541,23 @@ def propagate_explain_flags(c):
         if id(w) not in seen_objs:
             seen_objs.add(id(w))
             all_objs.append(w)
+
+    for obj in all_objs:
+        obj.actual_counterfactual_forbidden = bool(getattr(obj, "direct_counterfactual_forbidden", ())) or _has_opaque_effectful_call(obj)
+        obj.explain_actual_asks_user = getattr(obj, "direct_asks_user", None) is not None or getattr(obj, "actual_asks_user", None) is not None
+
+    changed = True
+    while changed:
+        changed = False
+        for obj in all_objs:
+            callees = list(call_adj.get(id(obj), ())) + [cw for cw, _ in getattr(obj, "called_workouts", ())]
+            for sub in callees:
+                if getattr(sub, "actual_counterfactual_forbidden", False) and not obj.actual_counterfactual_forbidden:
+                    obj.actual_counterfactual_forbidden = True
+                    changed = True
+                if getattr(sub, "explain_actual_asks_user", False) and not obj.explain_actual_asks_user:
+                    obj.explain_actual_asks_user = True
+                    changed = True
 
     changed = True
     while changed:
@@ -1425,3 +1607,15 @@ def propagate_explain_flags(c):
             if getattr(orig, "explain_integrity", "verified") == "opinion" or getattr(orig, "returns_integrity", "verified") == "opinion":
                 out_b.integrity = "opinion"
                 out_b.integrity_from = out_b.integrity_from or getattr(orig, "explain_integrity_from", None) or getattr(orig, "returns_integrity_from", None) or bdisp
+
+
+def protected_explanation_source(c, expr):
+    if not (c.is_value_protected(expr) or getattr(expr, "protected", False)):
+        return None
+    explained = {id(obj): obj for obj in getattr(c, "explain_callables", ()) if obj is not None}
+    for dep in getattr(expr, "call_deps", ()):
+        if isinstance(dep, tuple) and len(dep) == 2 and dep[0] == "explain":
+            origin = explained.get(dep[1])
+            if origin is not None and getattr(origin, "explain_protected", False):
+                return getattr(origin, "explain_protected_from", None) or "private information"
+    return None

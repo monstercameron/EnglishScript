@@ -1,0 +1,685 @@
+Use structured English.
+Chapter Battle.
+This chapter shares only status, outcome, duel, Combat, ally, fighter, learned move, roster, Team, count, reporting, decided, party slot, grid position, move slot, seeded, biding, enlist, heal, calm, recalculate, teach, challenge, confront, encounter, fight, respond, roll, announce, report, proceed, experience needed and capacity.
+
+From Adventure, use Foundation.
+From Presentation, use Sound and Cries.
+Use Learnsets, Encounters and Matchups.
+
+Section Fighters and duels.
+
+A status is one of healthy, poisoned, burned or paralyzed.
+An outcome is one of win, loss, fainted, caught or escaped.
+
+A grid position is a whole number from 1 through 4.
+A move slot is a grid position.
+A party slot is a whole number from 1 through 6.
+A stat stage is a whole number from -6 through 6.
+A learned move is a record with a label (text) and a pp (stock count).
+
+
+A fighter has its own identity.
+
+A fighter has:
+  A first form (text), a species (text), a level (number) and an experience (number).
+  A health (hit point amount), a maximum health (hit point amount) and a status (status).
+  An attack (number), a defense (number), a special (number) and a speed (number).
+  Some moves (list of at most 4 learned moves).
+  An attack stage (stat stage), a defense stage (stat stage), a speed stage (stat stage) and an accuracy stage (stat stage).
+  Some bide turns (number) and a stored damage (hit point amount).
+
+A fighter starts with a first form of "", a species of "", a level of 0 and an experience of 0.
+A fighter starts with a health of 0 HP, a maximum health of 1 HP, an attack of 1, a defense of 1, a special of 1 and a speed of 1.
+A fighter starts with a status of healthy, an attack stage of 0, a defense stage of 0, a speed stage of 0 and an accuracy stage of 0.
+A fighter starts with some bide turns of 0 and a stored damage of 0 HP.
+A fighter's health is always between 0 HP and its maximum health.
+A fighter's stored damage is always at least 0 HP.
+A fighter can be seeded.
+A fighter is biding when its bide turns is more than 0.
+There is a fighter called Empty Ally.
+There is a fighter called Empty Foe.
+
+A side is one of ally or foe.
+
+A roster has its own identity.
+A roster has some members (list of at most 6 distinct fighters), a selected (party slot) and a notice (text).
+A duel has a battle id (stock count).
+A duel also has a team (roster), a foe (fighter), a challenger (challenger) and a trainer (text).
+A duel also has a foe position (number), some trainer full heals (number), an active (flag) and an outcome (outcome, if any).
+A duel also has a message (text), some later lines (queue of text), a choice (move slot), a turn (number) and a seed (byte).
+A duel starts with a battle id of 0.
+A duel starts with a challenger of wild, a trainer of "", a foe position of 0, some trainer full heals of 0 and an active of 0.
+A duel starts with a message of "", a choice of 1, a turn of 0 and a seed of 47.
+A duel starts with an outcome of nothing.
+
+There is a roster called Team whose selected is 1 and whose notice is "".
+There is a duel called Combat whose team is Team and whose foe is Empty Foe.
+The count of a roster is the number of items in its members.
+
+
+Section Battle reference.
+
+The base stats are health (number), attack (number), defense (number), special (number) and speed (number) for a species (text), in that order:
+  Read from base stats.
+
+A growth is one of medium fast or medium slow.
+
+The species traits are experience yield (number) and growth (growth) for a species (text), in that order:
+  Read from species traits.
+
+The evolutions are species (text) for a first form (text) from a level (number), in that order:
+  Read from evolutions.
+
+The battle moves are pp (number), power (number), type (text), accuracy (number), effect (text) and chance (number) for a move (text), in that order:
+  Read from battle moves.
+
+The trainer teams give a species (text), a level (number), a trainer (text) and a taught move (text) for a challenger (challenger) at a position (number):
+  Read from trainer teams.
+
+The trainer supplies give some full heals (number) for a challenger (challenger):
+  Read from trainer supplies.
+
+The effect immunities are immune type (text) for an effect (text), in that order:
+  Read from effect immunities.
+
+Section Battle state.
+
+To work out the ally (fighter) of a duel:
+  Let the roster be the duel's team.
+  If the roster's count is 0, answer Empty Ally.
+  Let the slot be the roster's selected.
+  Expect the slot to be at most the roster's count.
+  Let the member be item the slot of the roster's members or else fail because "Empty party slot {the slot}.".
+  The answer is the member.
+
+A duel is reporting when the number of items in its later lines is more than 0.
+A duel is decided when its ally's health is 0 HP or its foe's health is 0 HP.
+
+A condition is one of standing or down.
+An opposition is one of foe standing, reserve waiting or last foe down.
+
+To work out the opposing side (opposition) for a duel:
+  If the duel's foe's health is more than 0 HP, answer foe standing.
+  Let the next position be the duel's foe position + 1.
+  Let the reserve be the trainer teams for the duel's challenger at the next position.
+  If the reserve is nothing, answer last foe down.
+  The answer is reserve waiting.
+
+To work out the condition (condition) of a fighter:
+  If the fighter's health is 0 HP, answer down.
+  The answer is standing.
+
+To work out the stat (number) from a base (number) at a level (number):
+  Let the result be (((the base + 8) * 2 * the level / 100) rounded down) + 5.
+  The answer is the result.
+
+To work out the health stat (hit point amount) from a base (number) at a level (number):
+  Let the result be (((the base + 8) * 2 * the level / 100) rounded down) + the level + 10.
+  The answer is the result * 1 HP.
+
+To work out the experience needed (number) for a species (text) at a level (number):
+  Let the traits be the species traits for the species or else fail because "No growth rate for {the species}.".
+  If the traits's growth is medium slow:
+    The answer is ((6 * the level * the level * the level / 5) rounded down) - 15 * the level * the level + 100 * the level - 140.
+  The answer is the level * the level * the level.
+
+To work out the capacity (number) of a move (text):
+  Let the entry be the battle moves for the move or else fail because "No PP capacity for {the move}.".
+  The answer is the entry's pp.
+
+A category is one of physical, special or status.
+
+To work out the category (category) of a move (text):
+  Let the entry be the battle moves for the move or else fail because "No battle data for {the move}.".
+  If the entry's power is 0, answer status.
+  If the entry's type is one of "fire", "water", "grass", "electric", "psychic", "ice" or "dragon":
+    The answer is special.
+  The answer is physical.
+
+To work out the adjusted (number) of a value (number) at a stage (stat stage):
+  Let the result be (the value * (2 + the stage) / 2) rounded down.
+  If the stage is less than 0:
+    Set the result to (the value * 2 / (2 - the stage)) rounded down.
+  The answer is the larger of 1 and the result.
+
+To work out the clamped stage (stat stage) from a stage (stat stage) by a change (number):
+  The answer is the larger of -6 and (the smaller of 6 and (the stage + the change)).
+
+To work out the effective attack (number) of a fighter:
+  Let the result be the adjusted of the fighter's attack at the fighter's attack stage.
+  If the fighter's status is burned:
+    Set the result to the larger of 1 and ((the result / 2) rounded down).
+  The answer is the result.
+
+To work out the effective defense (number) of a fighter:
+  The answer is the adjusted of the fighter's defense at the fighter's defense stage.
+
+To work out the effective speed (number) of a fighter:
+  Let the result be the adjusted of the fighter's speed at the fighter's speed stage.
+  If the fighter's status is paralyzed:
+    Set the result to the larger of 1 and ((the result / 4) rounded down).
+  The answer is the result.
+
+To work out the hit chance (number) of a move (text) for an attacker (fighter):
+  Let the entry be the battle moves for the move or else fail because "No battle data for {the move}.".
+  The answer is the adjusted of the entry's accuracy at the attacker's accuracy stage.
+
+To work out the critical chance (number) of a fighter:
+  Let the profile be the base stats for the fighter's species or else fail because "No base stats for {the fighter's species}.".
+  The answer is the profile's speed / 2.
+
+To work out the damage (hit point amount) from a level (number) with a power (number) by an attack (number) against a defense (number):
+  Let the step be (2 * the level / 5) rounded down.
+  Set the step to the step + 2.
+  Set the step to (the step * the power * the attack / the defense) rounded down.
+  Set the step to (the step / 50) rounded down.
+  The answer is (the step + 2) * 1 HP.
+
+To work out the base damage (hit point amount) of a move (text) from an attacker (fighter) against a defender (fighter) with a critical (yes or no):
+  Let the entry be the battle moves for the move or else fail because "No battle data for {the move}.".
+  Let the strike level be the attacker's level.
+  Let the strength be the effective attack of the attacker.
+  Let the guard be the effective defense of the defender.
+  If the critical is yes:
+    Set the strike level to the attacker's level * 2.
+    Set the strength to the attacker's attack.
+    Set the guard to the defender's defense.
+  If the category of the move is special:
+    Set the strength to the attacker's special.
+    Set the guard to the defender's special.
+  Let the hit be the damage from the strike level with the entry's power by the strength against the guard.
+  If the entry's type is in the types of the attacker's species:
+    Set the hit to (the hit * 3 / 2) rounded down.
+  The answer is (the hit * (the effectiveness of the entry's type against the defender's species)) rounded down.
+
+To work out the varied damage (hit point amount) from a hit (hit point amount) with a seed (number):
+  Let the variation be 217 + the remainder of the seed divided by 39.
+  Let the result be (the hit * the variation / 255) rounded down.
+  The answer is the larger of 1 HP and the result.
+
+A fighter is immune to an effect (text) when the immune type of (the effect immunities for the effect) or else "" is in the types of its species.
+
+To work out the move picked (text) by a fighter with a roll (number):
+  Let the count be the number of items in the fighter's moves.
+  If the count is 0, answer "Struggle".
+  Let the position be (the remainder of the roll divided by the count) + 1.
+  Let the chosen be item the position of the fighter's moves or else fail because "No move at {the position}.".
+  The answer is the chosen's label.
+
+To work out the move priority (number) of a move (text):
+  Let the entry be the battle moves for the move.
+  If the entry is not nothing and the entry's effect is "strike first", answer 1.
+  The answer is 0.
+
+A fighter is quicker with a move (text) against a counter move (text) when the move priority of the move is more than the move priority of the counter move or (the move priority of the move is the move priority of the counter move and the effective speed of the fighter is at least the effective speed of Combat's foe).
+
+To work out the experience reward (number):
+  Let the traits be the species traits for Combat's foe's species or else fail because "No experience yield for {Combat's foe's species}.".
+  Let the reward be (the traits's experience yield * Combat's foe's level / 7) rounded down.
+  If Combat's challenger is wild, answer the reward.
+  The answer is (the reward * 3 / 2) rounded down.
+
+To clear a duel:
+  Set the duel's message to "".
+  Set the duel's later lines to an empty queue of text.
+
+To announce a line (text):
+  If Combat's message is "":
+    Set Combat's message to the line.
+  Otherwise:
+    Add the line to the back of Combat's later lines.
+
+To report a line (text):
+  Clear Combat.
+  Announce the line.
+
+To proceed with a duel:
+  If the duel is not reporting, stop.
+  Take the first of the duel's later lines as the next line.
+  Set the duel's message to the next line.
+
+Section Random draws and damage.
+
+To roll:
+  Let the previous seed be Combat's seed.
+  Let the product be the previous seed * 109 + 89.
+  Set Combat's seed to the remainder of the product divided by 256.
+
+To recalculate a fighter:
+  Let the profile be the base stats for the fighter's species or else fail because "No base stats for {the fighter's species}.".
+  Set the fighter's maximum health to the health stat from the profile's health at the fighter's level.
+  Set the fighter's attack to the stat from the profile's attack at the fighter's level.
+  Set the fighter's defense to the stat from the profile's defense at the fighter's level.
+  Set the fighter's special to the stat from the profile's special at the fighter's level.
+  Set the fighter's speed to the stat from the profile's speed at the fighter's level.
+
+To work out the full move (learned move) for a label (text):
+  Let the uses be the capacity of the label.
+  The answer is a learned move whose label is the label and whose pp is the uses.
+
+Section Learning and recovery.
+
+To teach a fighter:
+  Let the names be the moves known by the fighter's first form at the fighter's level.
+  Let the old moves be the fighter's moves.
+  Let the updated moves be an empty list of learned moves.
+  For each entry in the names with their positions:
+    Let the slot be the entry's position.
+    Let the label be the entry's value.
+    Let the old move be item the slot of the old moves.
+    If the old move is not nothing and the old move's label is the label:
+      Add the old move to the updated moves.
+    Otherwise:
+      Let the added move be the full move for the label.
+      Add the added move to the updated moves.
+  For each learned move in the updated moves:
+    Expect the learned move's pp to be at most the capacity of the learned move's label.
+  Set the fighter's moves to the updated moves.
+
+To heal a fighter:
+  Let the restored moves be an empty list of learned moves.
+  For each move in the fighter's moves:
+    Let the restored move be the full move for the move's label.
+    Add the restored move to the restored moves.
+  Set the fighter's health to the fighter's maximum health.
+  Set the fighter's status to healthy.
+  Set the fighter's moves to the restored moves.
+
+To calm a fighter:
+  Set the fighter's attack stage to 0.
+  Set the fighter's defense stage to 0.
+  Set the fighter's speed stage to 0.
+  Set the fighter's accuracy stage to 0.
+  Set the fighter's bide turns to 0.
+  Set the fighter's stored damage to 0 HP.
+  Now the fighter is not seeded.
+
+To raise a species (text) at a level (number) as a side (side):
+  Let the newcomer be a new fighter whose first form is the species, whose species is the species and whose level is the level.
+  Recalculate the newcomer.
+  Teach the newcomer.
+  Heal the newcomer.
+  Depending on the side:
+    For ally:
+      Set the newcomer's experience to the experience needed for the species at the level.
+      Add the newcomer to Team's members.
+      Set Team's selected to Team's count.
+    For foe:
+      Set Combat's foe to the newcomer.
+
+To enlist a species (text):
+  If Team's count is at least 6:
+    Fail because "The team is full, so {the species} cannot join.".
+  Raise the species at 5 as ally.
+
+Section Starting a battle.
+
+To prepare for a challenger (challenger):
+  Add 1 to Combat's battle id.
+  Sound "encounter".
+  Set Combat's challenger to the challenger.
+  Set Combat's trainer to "".
+  Set Combat's foe position to 0.
+  Let the supplies be the trainer supplies for the challenger.
+  Set Combat's trainer full heals to the supplies's full heals or else 0.
+  Set Combat's active to 1.
+  Set Combat's outcome to nothing.
+  Set Combat's choice to 1.
+  Set Combat's turn to 0.
+  Calm Combat's ally.
+  Clear Combat.
+
+To summon:
+  Add 1 to Combat's foe position.
+  Let the member be the trainer teams for Combat's challenger at Combat's foe position or else fail because "No trainer team member {Combat's foe position} for {Combat's challenger}.".
+  Let the species be the member's species.
+  If the species is "rival starter":
+    Set the species to Journey's rival starter.
+  If the species is "":
+    Fail because "The rival has not chosen a starter yet.".
+  Raise the species at the member's level as foe.
+  If the member's taught move is not "" and the number of items in Combat's foe's moves is less than 4:
+    Let the extra move be the full move for the member's taught move.
+    Add the extra move to Combat's foe's moves.
+  Set Combat's trainer to the member's trainer.
+  Announce "{Combat's trainer} sent out {Combat's foe's species}!".
+  Cry Combat's foe's species.
+
+To challenge a challenger (challenger):
+  Prepare for the challenger.
+  Summon.
+
+To confront a species (text) at a level (number):
+  Prepare for wild.
+  Raise the species at the level as foe.
+  Announce "A wild {Combat's foe's species} appeared!".
+  Cry Combat's foe's species.
+
+To encounter a place (text):
+  Roll.
+  Let the slot be the wild slot for Combat's seed.
+  Let the meeting be the wild encounters for the place at the slot or else the wild encounters for the place at 1 or else fail because "No wild encounter for {the place} in slot {the slot}.".
+  Confront the meeting's species at the meeting's level.
+
+Section Damage and status effects.
+
+To wound a fighter by an amount (hit point amount):
+  Require the amount to be at least 0 HP.
+  Let the old health be the fighter's health.
+  Let the remaining health be the old health - the amount.
+  Set the fighter's health to the larger of 0 HP and the remaining health.
+  If the fighter is biding:
+    Add the amount to the fighter's stored damage.
+
+To afflict a fighter with an effect (text):
+  Depending on the effect:
+    For "poison":
+      Set the fighter's status to poisoned.
+      Announce "{the fighter's species} was poisoned!".
+    For "burn":
+      Set the fighter's status to burned.
+      Announce "{the fighter's species} was burned!".
+    For "paralyze":
+      Set the fighter's status to paralyzed.
+      Announce "{the fighter's species} is paralyzed!".
+
+To bring about an effect (text) from an attacker (fighter) on a defender (fighter):
+  Depending on the effect:
+    For "poison", "burn" or "paralyze":
+      Afflict the defender with the effect.
+    For "seed":
+      Now the defender is seeded.
+      Announce "{the defender's species} was seeded!".
+    For "lower attack":
+      Set the defender's attack stage to the clamped stage from the defender's attack stage by -1.
+      Announce "{the defender's species}'s Attack fell!".
+    For "lower defense":
+      Set the defender's defense stage to the clamped stage from the defender's defense stage by -1.
+      Announce "{the defender's species}'s Defense fell!".
+    For "sharply lower defense":
+      Set the defender's defense stage to the clamped stage from the defender's defense stage by -2.
+      Announce "{the defender's species}'s Defense greatly fell!".
+    For "lower speed":
+      Set the defender's speed stage to the clamped stage from the defender's speed stage by -1.
+      Announce "{the defender's species}'s Speed fell!".
+    For "lower accuracy":
+      Set the defender's accuracy stage to the clamped stage from the defender's accuracy stage by -1.
+      Announce "{the defender's species}'s accuracy fell!".
+    For "raise defense":
+      Set the attacker's defense stage to the clamped stage from the attacker's defense stage by 1.
+      Announce "{the attacker's species}'s Defense rose!".
+    For "bide":
+      Set the attacker's bide turns to 2 + the remainder of Combat's seed divided by 2.
+      Set the attacker's stored damage to 0 HP.
+      Announce "{the attacker's species} began to Bide!".
+
+A fighter is protected from an effect (text) when it is immune to the effect or (the effect is one of "poison", "burn" or "paralyze" and its status is not healthy) or (the effect is "seed" and it is seeded).
+
+To complete a move (text) from an attacker (fighter) on a defender (fighter) with a hit (hit point amount):
+  Let the entry be the battle moves for the move or else fail because "No battle data for {the move}.".
+  If the entry's effect is "recoil":
+    Wound the attacker by the larger of 1 HP and ((the hit / 2) rounded down).
+    Announce "{the attacker's species} is hit with recoil!".
+  If the entry's chance is 0 or the defender's health is less than 1 HP, stop.
+  If the defender is protected from the entry's effect, stop.
+  Roll.
+  If Combat's seed is less than the entry's chance:
+    Bring about the entry's effect from the attacker on the defender.
+
+To strike a defender (fighter) with a move (text) from an attacker (fighter):
+  Let the entry be the battle moves for the move or else fail because "No battle data for {the move}.".
+  Let the multiplier be the effectiveness of the entry's type against the defender's species.
+  If the multiplier is 0:
+    Announce "It doesn't affect {the defender's species}!".
+    Stop.
+  Roll.
+  Let the critical be whether (Combat's seed is less than the critical chance of the attacker).
+  Let the hit be the base damage of the move from the attacker against the defender with the critical.
+  Roll.
+  Set the hit to the varied damage from the hit with Combat's seed.
+  Wound the defender by the hit.
+  If the critical is yes:
+    Announce "A critical hit!".
+  If the multiplier is more than 1:
+    Announce "It's super effective!".
+  If the multiplier is less than 1:
+    Announce "It's not very effective...".
+  Complete the move from the attacker on the defender with the hit.
+
+To perform a move (text) from an attacker (fighter) against a defender (fighter):
+  Let the entry be the battle moves for the move or else fail because "No battle data for {the move}.".
+  Announce "{the attacker's species} used {the move}!".
+  Roll.
+  If Combat's seed is at least the hit chance of the move for the attacker:
+    Announce "But it missed!".
+    Stop.
+  If the category of the move is not status:
+    Strike the defender with the move from the attacker.
+  Otherwise if the defender is protected from the entry's effect:
+    Announce "But it failed!".
+  Otherwise:
+    Bring about the entry's effect from the attacker on the defender.
+
+To bide for an attacker (fighter) against a defender (fighter):
+  Subtract 1 from the attacker's bide turns.
+  If the attacker is biding:
+    Announce "{the attacker's species} is storing energy!".
+    Stop.
+  If the attacker's stored damage is more than 0 HP:
+    Set the defender's health to the larger of 0 HP and (the defender's health - the attacker's stored damage * 2).
+    Announce "{the attacker's species} unleashed Bide!".
+  Otherwise:
+    Announce "{the attacker's species}'s Bide failed!".
+  Set the attacker's stored damage to 0 HP.
+
+To work out the ailment harm (hit point amount) of a fighter:
+  The answer is the larger of 1 HP and ((the fighter's maximum health / 16) rounded down).
+
+To harm a fighter:
+  If the fighter's status is poisoned:
+    Wound the fighter by the ailment harm of the fighter.
+    Announce "{the fighter's species} was hurt by poison!".
+  If the fighter's status is burned:
+    Wound the fighter by the ailment harm of the fighter.
+    Announce "{the fighter's species} was hurt by its burn!".
+
+To sap a fighter for a seeder (fighter):
+  Let the drain be the ailment harm of the fighter.
+  Wound the fighter by the drain.
+  Set the seeder's health to the smaller of the seeder's maximum health and (the seeder's health + the drain).
+  Announce "Leech Seed saps {the fighter's species}!".
+
+To execute a move (text) from an attacker (fighter) against a defender (fighter):
+  If the attacker is biding:
+    Bide for the attacker against the defender.
+    Stop.
+  If the attacker's status is paralyzed:
+    Roll.
+  If the attacker's status is paralyzed and Combat's seed is less than 64:
+    Announce "{the attacker's species} is fully paralyzed!".
+    Stop.
+  Perform the move from the attacker against the defender.
+
+To act with a move (text) from an attacker (fighter) against a defender (fighter):
+  Execute the move from the attacker against the defender.
+  If Combat is decided, stop.
+  Harm the attacker.
+  If Combat is decided, stop.
+  If the attacker is seeded:
+    Sap the attacker for the defender.
+
+To counter with a move (text):
+  If Combat's foe's status is not healthy and Combat's trainer full heals is more than 0:
+    Subtract 1 from Combat's trainer full heals.
+    Set Combat's foe's status to healthy.
+    Announce "{Combat's trainer} used Full Heal on {Combat's foe's species}!".
+    Stop.
+  Act with the move from Combat's foe against Combat's ally.
+
+To grow a fighter:
+  Let the former species be the fighter's species.
+  Let the former maximum be the fighter's maximum health.
+  Add 1 to the fighter's level.
+  Let the evolution be the evolutions for the fighter's first form at the fighter's level.
+  Set the fighter's species to the evolution's species or else the fighter's species.
+  Recalculate the fighter.
+  Teach the fighter.
+  Add the fighter's maximum health - the former maximum to the fighter's health.
+  Announce "{the former species} grew to level {the fighter's level}!".
+  If the fighter's species is not the former species:
+    Announce "{the former species} evolved into {the fighter's species}!".
+
+Section Rewards and knockouts.
+
+To reward a fighter with an amount (number):
+  Add the amount to the fighter's experience.
+  Announce "{the fighter's species} gained {the amount} EXP. Points!".
+  While the fighter's level is less than 100 and the fighter's experience is at least the experience needed for the fighter's species at (the fighter's level + 1):
+    Grow the fighter.
+
+To win:
+  Set Combat's active to 0.
+  Set Combat's outcome to win.
+  Sound "victory".
+  Announce "You won the battle!".
+
+To send the reserve:
+  Summon.
+  Sound "faint".
+
+To faint a fighter:
+  Set the fighter's health to 0 HP.
+  Set Combat's active to 0.
+  Set Combat's outcome to fainted.
+  Announce "{the fighter's species} fainted!".
+  Sound "faint".
+
+Section Resolving a turn.
+
+To settle the exchange:
+  Require Combat's active to be 1.
+  Let the ally be Combat's ally.
+  Let the old foe be Combat's foe.
+  Let the condition be the condition of the ally.
+  Let the opposition (opposition) be the opposing side for Combat.
+
+  On return:
+    If the condition is down:
+      Expect the ally's experience to be unchanged.
+    If the opposition is last foe down:
+      Expect Combat's outcome to be win.
+      Expect Combat's active to be 0.
+    If the opposition is reserve waiting:
+      Expect Combat's foe position to have increased by 1.
+      Expect Combat's foe not to be the same fighter as the old foe.
+    If the opposition is reserve waiting and the condition is down:
+      Expect Combat's outcome to be fainted.
+    Expect Combat's turn to be unchanged.
+
+  If the opposition is not foe standing:
+    Announce "{the old foe's species} fainted!".
+  If the condition is standing and the opposition is not foe standing:
+    Let the reward be the experience reward.
+    Reward the ally with the reward.
+  Depending on the condition and the opposition, covering every case:
+    For standing and foe standing:
+      Stop.
+    For down and foe standing:
+      Faint the ally.
+    For standing and reserve waiting:
+      Send the reserve.
+    For down and reserve waiting:
+      Send the reserve.
+      Faint the ally.
+    For standing and last foe down:
+      Win.
+    For down and last foe down:
+      Win.
+
+To respond:
+  If Combat's active is 0, stop.
+  Let the old health be Combat's ally's health.
+  Clear Combat.
+  Add 1 to Combat's turn.
+  Roll.
+  Let the counter move be the move picked by Combat's foe with Combat's seed.
+  Counter with the counter move.
+  If Combat is not decided and Combat's ally's health is less than the old health:
+    Sound "hit".
+  Settle the exchange.
+
+A turn order is one of ally first or foe first.
+
+To clash with a move (text) against a counter move (text):
+  Let the order (turn order) be foe first.
+  If Combat's ally is quicker with the move against the counter move:
+    Set the order to ally first.
+  If the order is ally first:
+    Act with the move from Combat's ally against Combat's foe.
+  Otherwise:
+    Counter with the counter move.
+  If Combat is decided, stop.
+  If the order is ally first:
+    Counter with the counter move.
+  Otherwise:
+    Act with the move from Combat's ally against Combat's foe.
+
+To fight:
+  If Combat's active is 0, stop.
+  Let the ally be Combat's ally.
+  Let the slot be Combat's choice.
+  Let the chosen be item the slot of the ally's moves.
+  Let the available uses be the total of (the pp of each learned move in the ally's moves).
+  Let the move be "Struggle".
+  If the available uses is more than 0 and the chosen is nothing:
+    Report "Choose a learned move.".
+    Stop.
+  If the available uses is more than 0 and the chosen is not nothing and the chosen's pp is 0:
+    Report "That move has no PP left!".
+    Stop.
+  If the available uses is more than 0 and the chosen is not nothing:
+    Set the move to the chosen's label.
+    Let the remaining be the chosen's pp - 1.
+    Set item the slot of the ally's moves to a copy of the chosen whose pp is the remaining.
+  Let the old health be the ally's health.
+  Let the old foe health be Combat's foe's health.
+  Clear Combat.
+  Add 1 to Combat's turn.
+  Roll.
+  Let the counter move be the move picked by Combat's foe with Combat's seed.
+  Clash with the move against the counter move.
+  If Combat is decided:
+    Settle the exchange.
+    Stop.
+  If the ally's health is less than the old health or Combat's foe's health is less than the old foe health:
+    Sound "hit".
+  Settle the exchange.
+
+Example "Releasing Bide uses the whole action":
+  Enlist "Bulbasaur".
+  Confront "Pidgey" at 3.
+  Let the attacker be Combat's ally.
+  Let the defender be Combat's foe.
+  Set the attacker's bide turns to 1.
+  Set the attacker's stored damage to 1 HP.
+  Let the old health be the defender's health.
+  Let the old seed be Combat's seed.
+  Act with "Tackle" from the attacker against the defender.
+  Expect the attacker's bide turns to be 0.
+  Expect the defender's health to be the old health - 2 HP.
+  Expect Combat's seed to be the old seed.
+
+Example "A faster foe can end the exchange before the ally acts":
+  Enlist "Bulbasaur".
+  Confront "Pidgey" at 3.
+  Set Combat's ally's speed to 1.
+  Set Combat's foe's speed to 20.
+  Set Combat's ally's health to 1 HP.
+  Set Combat's foe's bide turns to 1.
+  Set Combat's foe's stored damage to 1 HP.
+  Let the old health be Combat's foe's health.
+  Let the old seed be Combat's seed.
+  Clash with "Tackle" against "Tackle".
+  Expect Combat's ally's health to be 0 HP.
+  Expect Combat's foe's health to be the old health.
+  Expect Combat's seed to be the old seed.

@@ -1,0 +1,125 @@
+Use structured English.
+Chapter Panel.
+
+Use the page library.
+Use the Main chapter.
+From Adventure, use Foundation.
+From Presentation, use Sound.
+
+When the program starts:
+  Refresh the scene.
+  Update the page.
+
+Section The adventure log.
+
+A stage is one of connecting, restoring, choosing, playing or watching.
+A version is one of same, older or changed.
+A session has a stage (stage) and a version (version).
+A session can be saving.
+
+There is a session called Visit whose stage is connecting and whose version is same.
+
+There is a quiet note called Display whose wording is "LIVE".
+There is a quiet note called Curtain whose wording is "".
+There is a note called Connection whose wording is "".
+There is a quiet note called Location whose wording is "".
+There is a quiet note called Goal whose wording is "".
+There is a quiet note called Partner whose wording is "".
+There is a quiet note called Award whose wording is "".
+There is a note called Narration whose wording is "".
+There is a quiet note called Tune whose wording is "".
+There is a note called Question whose wording is "".
+There is a button called Continuer whose label is "Continue anyway".
+There is a button called Restarter whose label is "Start fresh".
+
+A progress display has a page mode (text), an objective (text), a badge (flag) and a tm34 (flag).
+A progress display starts with a page mode of "", an objective of "", a badge of 0 and a tm34 of 0.
+There is a progress display called Bridge view.
+
+Section Labels and messages.
+
+To work out the entry (text) for a detail (text):
+  If the detail is "", answer "—".
+  The answer is the detail.
+
+To work out the badge line (text):
+  If Journey's badge is 1, answer "Boulder Badge earned".
+  The answer is "Not yet earned".
+
+To work out the song (text) for a music (text):
+  Choose the answer by the music:
+    For "intro duel", use "Opening duel".
+    For "opening", use "Title theme".
+    For "oak speech", use "Professor Oak".
+    For "pallet", use "Pallet Town".
+    For "lab", use "Oak’s lab".
+    For "route", use "Routes 1 & 2".
+    For "route west", use "Route 22".
+    For "city", use "Viridian & Pewter City".
+    For "center", use "Pokémon Center".
+    For "forest", use "Viridian Forest".
+    For "gym", use "Pokémon Gym".
+    For "wild", use "Wild Pokémon battle".
+    For "trainer", use "Trainer battle".
+    For "leader", use "Gym Leader battle".
+    Otherwise, use "".
+
+To work out the screen caption (text):
+  If Journey's place is "", answer "Game screen. Opening. {Journey's message}".
+  The answer is "Game screen. {Journey's place}. {Journey's message}".
+
+To work out the curtain line (text):
+  Choose the answer by Visit's stage:
+    For connecting, use "Preparing your adventure…".
+    For restoring, use "Continuing your adventure…".
+    Otherwise, use "".
+
+To work out the connection line (text):
+  If Visit's stage is playing and Visit is saving:
+    The answer is "Playing · progress saved in this browser".
+  Choose the answer by Visit's stage:
+    For playing, use "Playing · browser save unavailable".
+    For restoring, use "Restoring your adventure…".
+    For choosing, use "Choose whether to continue your saved adventure.".
+    For watching, use "Loading the Boulder Badge run…".
+    Otherwise, use "Connecting to the game…".
+
+To work out the save question (text):
+  If Visit's version is older:
+    The answer is "This save is from an older version of the game and may not match it. Continuing may put you somewhere unexpected or stop the game.".
+  The answer is "The game has changed since this save was made. Continuing may put you somewhere unexpected or stop the game.".
+
+To work out the page label (text) for a mode (mode):
+  If the mode is main menu, answer "menu".
+  If the mode is trainer card, answer "card".
+  The answer is "{the mode}".
+
+Section Updating the page.
+
+To update the page:
+  Set Bridge view's page mode to the page label for Journey's mode.
+  Set Bridge view's objective to Journey's objective.
+  Set Bridge view's badge to Journey's badge.
+  Set Bridge view's tm34 to Journey's tm34.
+  Set Location's wording to the entry for Journey's place.
+  Set Goal's wording to the entry for Journey's objective.
+  Set Partner's wording to the entry for Journey's starter.
+  Set Award's wording to the badge line.
+  Set Narration's wording to Journey's message.
+  Set Tune's wording to the song for Score's music.
+  Set Screen's caption to the screen caption.
+  Set Curtain's wording to the curtain line.
+  Set Connection's wording to the connection line.
+  Set Question's wording to the save question.
+
+Whenever everything has settled:
+  If Controls is drawing:
+    Update the page.
+
+Whenever Continuer becomes pressed:
+  If Visit's stage is choosing:
+    Set Visit's stage to restoring.
+
+Whenever Restarter becomes pressed:
+  If Visit's stage is choosing:
+    Set Visit's stage to connecting.

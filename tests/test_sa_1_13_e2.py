@@ -259,7 +259,63 @@ class TestE2ExplainableProgramming(unittest.TestCase):
             compile_source(src_type)
         self.assertEqual(ctx_t.exception.key, "fit")
 
+    def test_deferred_private_dependencies_block_explain_print_but_public_helpers_work(self):
+        src_private = "\n".join([
+            "EnglishScript 1.13.",
+            "A person has a private pin (number).",
+            "There is a person called Alice whose pin is 1234.",
+            "Let secret holder be 0.",
+            "To decide, giving (text):",
+            "  If secret holder is 1234:",
+            '    The answer is "yes" because "Matched.".',
+            '  The answer is "no".',
+            "Decide and let verdict be the result.",
+            "Explain verdict.",
+            "Set secret holder to Alice's pin.",
+        ])
+        with self.assertRaises(EnglishError) as ctx:
+            compile_source(src_private)
+        self.assertEqual(ctx.exception.key, "privacy")
+
+        src_public_helper = "\n".join([
+            "EnglishScript 1.13.",
+            "To decide verdict for a score (number), giving (text):",
+            "  If score is more than 0:",
+            '    The answer is "yes" because "Positive.".',
+            '  The answer is "no".',
+            "Decide verdict for 5 and let result be the result.",
+            "Explain result.",
+        ])
+        out, _ = _run(src_public_helper)
+        self.assertEqual(len(out), 1)
+        self.assertTrue(out[0].startswith("Positive."))
+        self.assertIn("5", out[0])
+
     def test_p11_spark_privacy_and_e5_biba_integrity_on_explanations(self):
+        src_priv_print = "\n".join([
+            "EnglishScript 1.13.",
+            "A person has a private pin (number).",
+            "There is a person called Alice whose pin is 1234.",
+            "To check a p (person), giving (text):",
+            "  If p's pin is 1234:",
+            '    The answer is "ok" because "PIN matched.".',
+            '  The answer is "no".',
+            "Check Alice and let verdict be the result.",
+            'Explain why verdict is "ok".',
+        ])
+        with self.assertRaises(EnglishError) as ctx_print:
+            compile_source(src_priv_print)
+        self.assertEqual(ctx_print.exception.key, "privacy")
+
+        # Explicitly saying a private value remains a deliberate user output.
+        out_pin, _ = _run("\n".join([
+            "EnglishScript 1.13.",
+            "A person has a private pin (number).",
+            "There is a person called Alice whose pin is 1234.",
+            "Say Alice's pin.",
+        ]))
+        self.assertEqual(out_pin, ["1,234"])
+
         src_priv_branch = "\n".join([
             "EnglishScript 1.13.",
             "A person has a private pin (number).",
@@ -519,6 +575,152 @@ class TestE2ExplainableProgramming(unittest.TestCase):
         ])
         out_m1, _ = _run(src_m1)
         self.assertEqual(out_m1, ["No decision trace is recorded for verdict."])
+
+    def test_whole_number_recourse_and_currency_local_assignment(self):
+        src_strict_lattice = "\n".join([
+            "EnglishScript 1.13.",
+            "A count is a whole number that is never negative.",
+            "An order has a count (count).",
+            "A decision is one of approved or declined.",
+            "To decide an order, giving (decision):",
+            "  If 3 * the order's count is at most 7:",
+            "    The answer is declined.",
+            "  The answer is approved.",
+            "There is an order called Purchase whose count is 0.",
+            "Decide Purchase and let verdict be the result.",
+            "Explain what would have to change in Purchase's count for verdict to be approved and let fix be the explanation.",
+            "Say fix's summary.",
+        ])
+        self.assertEqual(_run(src_strict_lattice)[0], ["Increase Purchase's count by at least 3."])
+
+        src_whole_nudge = "\n".join([
+            "EnglishScript 1.13.",
+            "A count is a whole number that is never negative.",
+            "An order has a count (count).",
+            "A decision is one of approved or declined.",
+            "To decide an order, giving (decision):",
+            "  If the order's count is at least 5:",
+            "    The answer is approved.",
+            "  The answer is declined.",
+            "There is an order called Purchase whose count is 4.",
+            "Decide Purchase and let verdict be the result.",
+            "Explain what would have to change in Purchase's count for verdict to be approved and let fix be the explanation.",
+            "Say fix's summary.",
+        ])
+        self.assertEqual(_run(src_whole_nudge)[0], ["Increase Purchase's count by at least 1."])
+
+        src_refinement_limit = "\n".join([
+            "EnglishScript 1.13.",
+            "A count is a whole number between 0 and 10.",
+            "An order has a count (count).",
+            "A decision is one of approved or declined.",
+            "To decide an order, giving (decision):",
+            "  If the order's count is at most 10:",
+            "    The answer is declined.",
+            "  The answer is approved.",
+            "There is an order called Purchase whose count is 9.",
+            "Decide Purchase and let verdict be the result.",
+            "Explain what would have to change in Purchase's count for verdict to be approved and let fix be the explanation.",
+            "Say fix's summary.",
+        ])
+        self.assertEqual(_run(src_refinement_limit)[0], ["I can't work out exact changes for this decision."])
+
+        src_usd_local = "\n".join([
+            "EnglishScript 1.13.",
+            "An order has a total (USD) and a credit limit (USD).",
+            "A decision is one of approved or declined.",
+            "To decide an order, giving (decision):",
+            "  Let gap be the order's total - the order's credit limit.",
+            "  Add $50 to gap.",
+            "  If gap is more than $0:",
+            "    The answer is declined.",
+            "  The answer is approved.",
+            "There is an order called Purchase whose total is $1,000 and whose credit limit is $900.",
+            "Decide Purchase and let verdict be the result.",
+            "Explain what would have to change in Purchase's credit limit for verdict to be approved and let fix be the explanation.",
+            "Say fix's summary.",
+        ])
+        self.assertEqual(_run(src_usd_local)[0], ["Increase Purchase's credit limit by at least $150."])
+
+        src_usd_lattice = "\n".join([
+            "EnglishScript 1.13.",
+            "An order has a total (USD).",
+            "A decision is one of approved or declined.",
+            "To decide an order, giving (decision):",
+            "  If 3 * the order's total is at least $10:",
+            "    The answer is approved.",
+            "  The answer is declined.",
+            "There is an order called Purchase whose total is $3.",
+            "Decide Purchase and let verdict be the result.",
+            "Explain what would have to change in Purchase's total for verdict to be approved and let fix be the explanation.",
+            "Say fix's summary.",
+        ])
+        self.assertEqual(_run(src_usd_lattice)[0], ["Increase Purchase's total by at least $0.34."])
+
+        src_yen_step = "\n".join([
+            "EnglishScript 1.13.",
+            "A payment has a balance (JPY).",
+            "A decision is one of approved or declined.",
+            "To decide a payment, giving (decision):",
+            "  If the payment's balance is at least ¥100:",
+            "    The answer is approved.",
+            "  The answer is declined.",
+            "There is a payment called Purchase whose balance is ¥99.",
+            "Decide Purchase and let verdict be the result.",
+            "Explain what would have to change in Purchase's balance for verdict to be approved and let fix be the explanation.",
+            "Say fix's summary.",
+        ])
+        self.assertEqual(_run(src_yen_step)[0], ["Increase Purchase's balance by at least ¥1."])
+
+    def test_explain_refuses_transitive_user_and_counterfactual_effects(self):
+        src = "\n".join([
+            "EnglishScript 1.13.",
+            "To prompt, giving (text):",
+            '  Ask "Continue?" and let note (text) be the reply.',
+            "  The answer is note.",
+            "To forward, giving (text):",
+            "  Prompt and let note be the result.",
+            "  The answer is note.",
+            "To decide, giving (text):",
+            "  Forward and let note be the result.",
+            "  The answer is note.",
+            "Decide and let verdict be the result.",
+            "Explain what would have to change in verdict for verdict to be \"yes\" and let fix be the explanation.",
+            "Say fix's summary.",
+        ])
+        out, _ = _run(src, ask=lambda _: "no")
+        self.assertEqual(out, ["I can't work out exact changes for this decision."])
+        prog = compile_source(src)
+        decide = prog.compiler.procs["decide"]
+        self.assertTrue(decide.explain_actual_asks_user)
+        self.assertTrue(decide.actual_counterfactual_forbidden)
+
+        src_opaque = "\n".join([
+            "EnglishScript 1.13.",
+            "To prompt, giving (text):",
+            '  Ask "Continue?" and let note (text) be the reply.',
+            "  The answer is note.",
+            "To invoke an action (verb taking nothing, giving (text)), giving (text):",
+            '  Let outcome be "".',
+            "  Repeat 1 times:",
+            "    Perform the action and set outcome to the result.",
+            "  The answer is outcome.",
+        ])
+        src_opaque = src_opaque + "\n" + "\n".join([
+            "Let action (verb taking nothing, giving (text)) be the verb prompt.",
+            "Invoke action and let verdict be the result.",
+            "Explain what would have to change in verdict for verdict to be \"yes\" and let fix be the explanation.",
+            "Say fix's summary.",
+        ])
+        ask_calls = []
+        opaque_out, opaque_world = _run(src_opaque, ask=lambda question: ask_calls.append(question) or "no")
+        self.assertEqual(opaque_out, ["I can't work out exact changes for this decision."])
+        self.assertEqual(len(ask_calls), 1)
+        opaque_frame = opaque_world.globals.provenance["verdict"]
+        self.assertTrue(opaque_frame.disallowed_for_recourse)
+        opaque_prog = compile_source(src_opaque)
+        opaque_decide = opaque_prog.compiler.procs["invoke"]
+        self.assertTrue(opaque_decide.actual_counterfactual_forbidden)
 
 
 if __name__ == "__main__":

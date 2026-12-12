@@ -1,0 +1,218 @@
+{
+  "Tackle": {
+    "pp": 35,
+    "power": 35,
+    "type": "normal",
+    "accuracy": 242,
+    "effect": "",
+    "chance": 0
+  },
+  "Scratch": {
+    "pp": 35,
+    "power": 40,
+    "type": "normal",
+    "accuracy": 255,
+    "effect": "",
+    "chance": 0
+  },
+  "Gust": {
+    "pp": 35,
+    "power": 40,
+    "type": "normal",
+    "accuracy": 255,
+    "effect": "",
+    "chance": 0
+  },
+  "Peck": {
+    "pp": 35,
+    "power": 35,
+    "type": "flying",
+    "accuracy": 255,
+    "effect": "",
+    "chance": 0
+  },
+  "Horn Attack": {
+    "pp": 25,
+    "power": 65,
+    "type": "normal",
+    "accuracy": 255,
+    "effect": "",
+    "chance": 0
+  },
+  "Hyper Fang": {
+    "pp": 15,
+    "power": 80,
+    "type": "normal",
+    "accuracy": 230,
+    "effect": "",
+    "chance": 0
+  },
+  "Fury Attack": {
+    "pp": 20,
+    "power": 15,
+    "type": "normal",
+    "accuracy": 216,
+    "effect": "",
+    "chance": 0
+  },
+  "Quick Attack": {
+    "pp": 30,
+    "power": 40,
+    "type": "normal",
+    "accuracy": 255,
+    "effect": "strike first",
+    "chance": 0
+  },
+  "Struggle": {
+    "pp": 10,
+    "power": 50,
+    "type": "normal",
+    "accuracy": 255,
+    "effect": "recoil",
+    "chance": 0
+  },
+  "Poison Sting": {
+    "pp": 35,
+    "power": 15,
+    "type": "poison",
+    "accuracy": 255,
+    "effect": "poison",
+    "chance": 52
+  },
+  "Ember": {
+    "pp": 25,
+    "power": 40,
+    "type": "fire",
+    "accuracy": 255,
+    "effect": "burn",
+    "chance": 26
+  },
+  "Thundershock": {
+    "pp": 30,
+    "power": 40,
+    "type": "electric",
+    "accuracy": 255,
+    "effect": "paralyze",
+    "chance": 26
+  },
+  "Vine Whip": {
+    "pp": 10,
+    "power": 35,
+    "type": "grass",
+    "accuracy": 255,
+    "effect": "",
+    "chance": 0
+  },
+  "Water Gun": {
+    "pp": 25,
+    "power": 40,
+    "type": "water",
+    "accuracy": 255,
+    "effect": "",
+    "chance": 0
+  },
+  "Bubble": {
+    "pp": 30,
+    "power": 20,
+    "type": "water",
+    "accuracy": 255,
+    "effect": "",
+    "chance": 0
+  },
+  "Confusion": {
+    "pp": 25,
+    "power": 50,
+    "type": "psychic",
+    "accuracy": 255,
+    "effect": "",
+    "chance": 0
+  },
+  "Growl": {
+    "pp": 40,
+    "power": 0,
+    "type": "normal",
+    "accuracy": 255,
+    "effect": "lower attack",
+    "chance": 0
+  },
+  "Tail Whip": {
+    "pp": 30,
+    "power": 0,
+    "type": "normal",
+    "accuracy": 255,
+    "effect": "lower defense",
+    "chance": 0
+  },
+  "Leer": {
+    "pp": 30,
+    "power": 0,
+    "type": "normal",
+    "accuracy": 255,
+    "effect": "lower defense",
+    "chance": 0
+  },
+  "Screech": {
+    "pp": 40,
+    "power": 0,
+    "type": "normal",
+    "accuracy": 216,
+    "effect": "sharply lower defense",
+    "chance": 0
+  },
+  "String Shot": {
+    "pp": 40,
+    "power": 0,
+    "type": "bug",
+    "accuracy": 242,
+    "effect": "lower speed",
+    "chance": 0
+  },
+  "Sand Attack": {
+    "pp": 15,
+    "power": 0,
+    "type": "normal",
+    "accuracy": 255,
+    "effect": "lower accuracy",
+    "chance": 0
+  },
+  "Harden": {
+    "pp": 30,
+    "power": 0,
+    "type": "normal",
+    "accuracy": 255,
+    "effect": "raise defense",
+    "chance": 0
+  },
+  "Defense Curl": {
+    "pp": 40,
+    "power": 0,
+    "type": "normal",
+    "accuracy": 255,
+    "effect": "raise defense",
+    "chance": 0
+  },
+  "Leech Seed": {
+    "pp": 10,
+    "power": 0,
+    "type": "grass",
+    "accuracy": 230,
+    "effect": "seed",
+    "chance": 0
+  },
+  "Thunder Wave": {
+    "pp": 20,
+    "power": 0,
+    "type": "electric",
+    "accuracy": 255,
+    "effect": "paralyze",
+    "chance": 0
+  },
+  "Bide": {
+    "pp": 10,
+    "power": 0,
+    "type": "normal",
+    "accuracy": 255,
+    "effect": "bide",
+    "chance": 0
+  }
+}

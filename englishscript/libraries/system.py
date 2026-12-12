@@ -24,6 +24,11 @@ To work out the sha256 (text) of a content (text) is done by the library.
 To make the folder a target (text) is done by the library.
 """
 
+_RESERVED_ENVIRONMENT_KEYS = frozenset((
+    "ENGLISHSCRIPT_REVISION_LEDGER_KEY",
+    "ENGLISHSCRIPT_REVISION_LEDGER_MINIMUM_EPOCH",
+))
+
 
 def value_command_line_arguments(world):
     return tuple(world.cli_args)
@@ -35,7 +40,8 @@ def value_current_folder(world):
 
 def value_environment_value(world, key):
     norm = key.casefold() if sys.platform == "win32" else key
-    if norm in world.blocked_env:
+    reserved = {name.casefold() for name in _RESERVED_ENVIRONMENT_KEYS} if sys.platform == "win32" else _RESERVED_ENVIRONMENT_KEYS
+    if norm in world.blocked_env or norm in reserved:
         return None
     return os.environ.get(key)
 

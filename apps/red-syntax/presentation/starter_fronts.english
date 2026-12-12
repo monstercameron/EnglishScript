@@ -1,0 +1,284 @@
+Use structured English.
+Chapter Starter Fronts.
+This chapter shares only draw the starter front view.
+
+Use the page library.
+From Adventure, use Foundation.
+
+To draw the bulbasaur at an x (number) by a y (number):
+  Let the left be the x + 4.
+  Let the top be the y + 3.
+  Let the bulb silhouette be the list of numbers at "draw the bulbasaur / bulb silhouette" in starter fronts.
+  Shade Screen at the left by the top with the bulb silhouette as black.
+  Let the outer husk be the list of numbers at "draw the bulbasaur / outer husk" in starter fronts.
+  Shade Screen at the left by the top with the outer husk as dark gray.
+  Let the back glint be the list of numbers at "draw the bulbasaur / back glint" in starter fronts.
+  Shade Screen at the left by the top with the back glint as white.
+  Let the central fold be the list of numbers at "draw the bulbasaur / central fold" in starter fronts.
+  Shade Screen at the left by the top with the central fold as light gray.
+  Let the central light be the list of numbers at "draw the bulbasaur / central light" in starter fronts.
+  Shade Screen at the left by the top with the central light as white.
+  Let the leaf seam be the list of numbers at "draw the bulbasaur / leaf seam" in starter fronts.
+  Shade Screen at the left by the top with the leaf seam as black.
+  Let the upright leaf be the list of numbers at "draw the bulbasaur / upright leaf" in starter fronts.
+  Shade Screen at the left by the top with the upright leaf as light gray.
+  Let the leaf glint be the list of numbers at "draw the bulbasaur / leaf glint" in starter fronts.
+  Shade Screen at the left by the top with the leaf glint as white.
+  Let the outer fold be the list of numbers at "draw the bulbasaur / outer fold" in starter fronts.
+  Shade Screen at the left by the top with the outer fold as dark gray.
+  Let the outer glint be the list of numbers at "draw the bulbasaur / outer glint" in starter fronts.
+  Shade Screen at the left by the top with the outer glint as light gray.
+  Let the back husk seam be the list of numbers at "draw the bulbasaur / back husk seam" in starter fronts.
+  Shade Screen at the left by the top with the back husk seam as dark gray.
+  Let the inner fold shadow be the list of numbers at "draw the bulbasaur / inner fold shadow" in starter fronts.
+  Shade Screen at the left by the top with the inner fold shadow as dark gray.
+  Let the leaf edge be the list of numbers at "draw the bulbasaur / leaf edge" in starter fronts.
+  Shade Screen at the left by the top with the leaf edge as black.
+  Let the hindquarters be the list of numbers at "draw the bulbasaur / hindquarters" in starter fronts.
+  Shade Screen at the left by the top with the hindquarters as black.
+  Let the flank be the list of numbers at "draw the bulbasaur / flank" in starter fronts.
+  Shade Screen at the left by the top with the flank as dark gray.
+  Let the chest be the list of numbers at "draw the bulbasaur / chest" in starter fronts.
+  Shade Screen at the left by the top with the chest as light gray.
+  Let the chest light be the list of numbers at "draw the bulbasaur / chest light" in starter fronts.
+  Shade Screen at the left by the top with the chest light as white.
+  Let the thigh be the list of numbers at "draw the bulbasaur / thigh" in starter fronts.
+  Shade Screen at the left by the top with the thigh as light gray.
+  Let the thigh glint be the list of numbers at "draw the bulbasaur / thigh glint" in starter fronts.
+  Shade Screen at the left by the top with the thigh glint as white.
+  Let the flank spot be the list of numbers at "draw the bulbasaur / flank spot" in starter fronts.
+  Shade Screen at the left by the top with the flank spot as black.
+  Trace Screen from (the left + 22) by (the top + 26) to (the left + 23) at (the top + 28) with black.
+  Let the head outline be the list of numbers at "draw the bulbasaur / head outline" in starter fronts.
+  Shade Screen at the left by the top with the head outline as black.
+  Let the cheek shadow be the list of numbers at "draw the bulbasaur / cheek shadow" in starter fronts.
+  Shade Screen at the left by the top with the cheek shadow as dark gray.
+  Let the brow be the list of numbers at "draw the bulbasaur / brow" in starter fronts.
+  Shade Screen at the left by the top with the brow as light gray.
+  Let the forehead light be the list of numbers at "draw the bulbasaur / forehead light" in starter fronts.
+  Shade Screen at the left by the top with the forehead light as white.
+  Let the near ear be the list of numbers at "draw the bulbasaur / near ear" in starter fronts.
+  Shade Screen at the left by the top with the near ear as light gray.
+  Let the ear light be the list of numbers at "draw the bulbasaur / ear light" in starter fronts.
+  Shade Screen at the left by the top with the ear light as white.
+  Let the forehead marking be the list of numbers at "draw the bulbasaur / forehead marking" in starter fronts.
+  Shade Screen at the left by the top with the forehead marking as black.
+  Let the bulb base shadow be the list of numbers at "draw the bulbasaur / bulb base shadow" in starter fronts.
+  Shade Screen at the left by the top with the bulb base shadow as dark gray.
+  Let the far eye be the list of numbers at "draw the bulbasaur / far eye" in starter fronts.
+  Shade Screen at the left by the top with the far eye as black.
+  Trace Screen from (the left + 6) by (the top + 20) to (the left + 7) at (the top + 21) with white.
+  Let the near eye be the list of numbers at "draw the bulbasaur / near eye" in starter fronts.
+  Shade Screen at the left by the top with the near eye as black.
+  Let the near sclera be the list of numbers at "draw the bulbasaur / near sclera" in starter fronts.
+  Shade Screen at the left by the top with the near sclera as white.
+  Trace Screen from (the left + 16) by (the top + 21) to (the left + 16) at (the top + 22) with dark gray.
+  Let the open mouth be the list of numbers at "draw the bulbasaur / open mouth" in starter fronts.
+  Shade Screen at the left by the top with the open mouth as black.
+  Let the tongue be the list of numbers at "draw the bulbasaur / tongue" in starter fronts.
+  Shade Screen at the left by the top with the tongue as light gray.
+  Let the near foreleg be the list of numbers at "draw the bulbasaur / near foreleg" in starter fronts.
+  Shade Screen at the left by the top with the near foreleg as black.
+  Let the near foreleg skin be the list of numbers at "draw the bulbasaur / near foreleg skin" in starter fronts.
+  Shade Screen at the left by the top with the near foreleg skin as light gray.
+  Let the near foreleg light be the list of numbers at "draw the bulbasaur / near foreleg light" in starter fronts.
+  Shade Screen at the left by the top with the near foreleg light as white.
+  Let the near paw shadow be the list of numbers at "draw the bulbasaur / near paw shadow" in starter fronts.
+  Shade Screen at the left by the top with the near paw shadow as light gray.
+  Let the far foreleg be the list of numbers at "draw the bulbasaur / far foreleg" in starter fronts.
+  Shade Screen at the left by the top with the far foreleg as black.
+  Let the far foreleg light be the list of numbers at "draw the bulbasaur / far foreleg light" in starter fronts.
+  Shade Screen at the left by the top with the far foreleg light as white.
+  Let the underjaw be the list of numbers at "draw the bulbasaur / underjaw" in starter fronts.
+  Shade Screen at the left by the top with the underjaw as light gray.
+  Let the underjaw light be the list of numbers at "draw the bulbasaur / underjaw light" in starter fronts.
+  Shade Screen at the left by the top with the underjaw light as white.
+  Trace Screen from (the left + 14) by (the top + 24) to (the left + 13) at (the top + 25) with light gray.
+  Trace Screen from (the left + 7) by (the top + 24) to (the left + 13) at (the top + 24) with light gray.
+  Trace Screen from (the left + 24) by (the top + 30) to (the left + 23) at (the top + 33) with black.
+  Trace Screen from (the left + 18) by (the top + 32) to (the left + 16) at (the top + 33) with dark gray.
+  Trace Screen from (the left + 22) by (the top + 22) to (the left + 23) at (the top + 20) with black.
+  Trace Screen from (the left + 11) by (the top + 32) to (the left + 11) at (the top + 34) with white.
+  Trace Screen from (the left + 2) by (the top + 28) to (the left + 4) at (the top + 30) with black.
+  Trace Screen from (the left + 5) by (the top + 30) to (the left + 6) at (the top + 31) with dark gray.
+  Trace Screen from (the left + 6) by (the top + 30) to (the left + 7) at (the top + 29) with light gray.
+  Trace Screen from (the left + 8) by (the top + 30) to (the left + 9) at (the top + 30) with dark gray.
+  Trace Screen from (the left + 14) by (the top + 13) to (the left + 14) at (the top + 15) with black.
+  Trace Screen from (the left + 15) by (the top + 12) to (the left + 16) at (the top + 11) with black.
+  Trace Screen from (the left + 16) by (the top + 16) to (the left + 17) at (the top + 17) with black.
+  Trace Screen from (the left + 21) by (the top + 21) to (the left + 22) at (the top + 22) with black.
+  Trace Screen from (the left + 16) by (the top + 29) to (the left + 17) at (the top + 30) with dark gray.
+  Trace Screen from (the left + 17) by (the top + 30) to (the left + 19) at (the top + 31) with dark gray.
+  Trace Screen from (the left + 16) by (the top + 34) to (the left + 21) at (the top + 34) with black.
+
+To draw the charmander at an x (number) by a y (number):
+  Let the left be the x + 4.
+  Let the top be the y + 3.
+  Let the tail plume be the list of numbers at "draw the charmander / tail plume" in starter fronts.
+  Shade Screen at the left by the top with the tail plume as light gray.
+  Let the fire shadow be the list of numbers at "draw the charmander / fire shadow" in starter fronts.
+  Shade Screen at the left by the top with the fire shadow as dark gray.
+  Let the tail be the list of numbers at "draw the charmander / tail" in starter fronts.
+  Shade Screen at the left by the top with the tail as black.
+  Let the tail light be the list of numbers at "draw the charmander / tail light" in starter fronts.
+  Shade Screen at the left by the top with the tail light as dark gray.
+  Let the feet be the list of numbers at "draw the charmander / feet" in starter fronts.
+  Shade Screen at the left by the top with the feet as black.
+  Let the near foot be the list of numbers at "draw the charmander / near foot" in starter fronts.
+  Shade Screen at the left by the top with the near foot as light gray.
+  Let the far foot be the list of numbers at "draw the charmander / far foot" in starter fronts.
+  Shade Screen at the left by the top with the far foot as dark gray.
+  Let the body be the list of numbers at "draw the charmander / body" in starter fronts.
+  Shade Screen at the left by the top with the body as black.
+  Let the back be the list of numbers at "draw the charmander / back" in starter fronts.
+  Shade Screen at the left by the top with the back as dark gray.
+  Let the hip be the list of numbers at "draw the charmander / hip" in starter fronts.
+  Shade Screen at the left by the top with the hip as light gray.
+  Let the belly be the list of numbers at "draw the charmander / belly" in starter fronts.
+  Shade Screen at the left by the top with the belly as white.
+  Let the left paw be the list of numbers at "draw the charmander / left paw" in starter fronts.
+  Shade Screen at the left by the top with the left paw as light gray.
+  Let the right paw be the list of numbers at "draw the charmander / right paw" in starter fronts.
+  Shade Screen at the left by the top with the right paw as black.
+  Let the right arm be the list of numbers at "draw the charmander / right arm" in starter fronts.
+  Shade Screen at the left by the top with the right arm as light gray.
+  Let the head be the list of numbers at "draw the charmander / head" in starter fronts.
+  Shade Screen at the left by the top with the head as black.
+  Let the head shade be the list of numbers at "draw the charmander / head shade" in starter fronts.
+  Shade Screen at the left by the top with the head shade as dark gray.
+  Let the snout be the list of numbers at "draw the charmander / snout" in starter fronts.
+  Shade Screen at the left by the top with the snout as light gray.
+  Let the forehead light be the list of numbers at "draw the charmander / forehead light" in starter fronts.
+  Shade Screen at the left by the top with the forehead light as white.
+  Let the eye be the list of numbers at "draw the charmander / eye" in starter fronts.
+  Shade Screen at the left by the top with the eye as black.
+  Let the eye glint be the list of numbers at "draw the charmander / eye glint" in starter fronts.
+  Shade Screen at the left by the top with the eye glint as white.
+  Let the smile be the list of numbers at "draw the charmander / smile" in starter fronts.
+  Shade Screen at the left by the top with the smile as black.
+
+To draw the squirtle at an x (number) by a y (number):
+  Let the left be the x + 4.
+  Let the top be the y + 3.
+  Let the curled tail be the list of numbers at "draw the squirtle / curled tail" in starter fronts.
+  Shade Screen at the left by the top with the curled tail as black.
+  Let the tail shadow be the list of numbers at "draw the squirtle / tail shadow" in starter fronts.
+  Shade Screen at the left by the top with the tail shadow as dark gray.
+  Let the tail light be the list of numbers at "draw the squirtle / tail light" in starter fronts.
+  Shade Screen at the left by the top with the tail light as light gray.
+  Let the spiral groove be the list of numbers at "draw the squirtle / spiral groove" in starter fronts.
+  Shade Screen at the left by the top with the spiral groove as black.
+  Let the spiral highlight be the list of numbers at "draw the squirtle / spiral highlight" in starter fronts.
+  Shade Screen at the left by the top with the spiral highlight as white.
+  Let the tail tip be the list of numbers at "draw the squirtle / tail tip" in starter fronts.
+  Shade Screen at the left by the top with the tail tip as white.
+  Let the tail base light be the list of numbers at "draw the squirtle / tail base light" in starter fronts.
+  Shade Screen at the left by the top with the tail base light as white.
+  Let the shell outline be the list of numbers at "draw the squirtle / shell outline" in starter fronts.
+  Shade Screen at the left by the top with the shell outline as black.
+  Let the shell plates be the list of numbers at "draw the squirtle / shell plates" in starter fronts.
+  Shade Screen at the left by the top with the shell plates as dark gray.
+  Let the top scute be the list of numbers at "draw the squirtle / top scute" in starter fronts.
+  Shade Screen at the left by the top with the top scute as light gray.
+  Let the top shine be the list of numbers at "draw the squirtle / top shine" in starter fronts.
+  Shade Screen at the left by the top with the top shine as white.
+  Let the shell stripe be the list of numbers at "draw the squirtle / shell stripe" in starter fronts.
+  Shade Screen at the left by the top with the shell stripe as light gray.
+  Let the side scute be the list of numbers at "draw the squirtle / side scute" in starter fronts.
+  Shade Screen at the left by the top with the side scute as white.
+  Let the far foot be the list of numbers at "draw the squirtle / far foot" in starter fronts.
+  Shade Screen at the left by the top with the far foot as black.
+  Let the far foot skin be the list of numbers at "draw the squirtle / far foot skin" in starter fronts.
+  Shade Screen at the left by the top with the far foot skin as dark gray.
+  Let the far foot light be the list of numbers at "draw the squirtle / far foot light" in starter fronts.
+  Shade Screen at the left by the top with the far foot light as light gray.
+  Let the far toe be the list of numbers at "draw the squirtle / far toe" in starter fronts.
+  Shade Screen at the left by the top with the far toe as white.
+  Let the belly outline be the list of numbers at "draw the squirtle / belly outline" in starter fronts.
+  Shade Screen at the left by the top with the belly outline as black.
+  Let the belly shade be the list of numbers at "draw the squirtle / belly shade" in starter fronts.
+  Shade Screen at the left by the top with the belly shade as dark gray.
+  Let the belly be the list of numbers at "draw the squirtle / belly" in starter fronts.
+  Shade Screen at the left by the top with the belly as light gray.
+  Let the upper plates be the list of numbers at "draw the squirtle / upper plates" in starter fronts.
+  Shade Screen at the left by the top with the upper plates as white.
+  Let the middle plate be the list of numbers at "draw the squirtle / middle plate" in starter fronts.
+  Shade Screen at the left by the top with the middle plate as white.
+  Let the left plate be the list of numbers at "draw the squirtle / left plate" in starter fronts.
+  Shade Screen at the left by the top with the left plate as white.
+  Let the left hip plate be the list of numbers at "draw the squirtle / left hip plate" in starter fronts.
+  Shade Screen at the left by the top with the left hip plate as white.
+  Let the lower belly plate be the list of numbers at "draw the squirtle / lower belly plate" in starter fronts.
+  Shade Screen at the left by the top with the lower belly plate as white.
+  Let the lower belly seam be the list of numbers at "draw the squirtle / lower belly seam" in starter fronts.
+  Shade Screen at the left by the top with the lower belly seam as dark gray.
+  Let the shell lip be the list of numbers at "draw the squirtle / shell lip" in starter fronts.
+  Shade Screen at the left by the top with the shell lip as dark gray.
+  Let the near leg be the list of numbers at "draw the squirtle / near leg" in starter fronts.
+  Shade Screen at the left by the top with the near leg as black.
+  Let the near knee be the list of numbers at "draw the squirtle / near knee" in starter fronts.
+  Shade Screen at the left by the top with the near knee as dark gray.
+  Let the near leg light be the list of numbers at "draw the squirtle / near leg light" in starter fronts.
+  Shade Screen at the left by the top with the near leg light as light gray.
+  Let the near toe be the list of numbers at "draw the squirtle / near toe" in starter fronts.
+  Shade Screen at the left by the top with the near toe as white.
+  Let the far arm be the list of numbers at "draw the squirtle / far arm" in starter fronts.
+  Shade Screen at the left by the top with the far arm as black.
+  Let the far arm skin be the list of numbers at "draw the squirtle / far arm skin" in starter fronts.
+  Shade Screen at the left by the top with the far arm skin as light gray.
+  Let the far paw be the list of numbers at "draw the squirtle / far paw" in starter fronts.
+  Shade Screen at the left by the top with the far paw as white.
+  Let the near arm be the list of numbers at "draw the squirtle / near arm" in starter fronts.
+  Shade Screen at the left by the top with the near arm as black.
+  Let the near arm skin be the list of numbers at "draw the squirtle / near arm skin" in starter fronts.
+  Shade Screen at the left by the top with the near arm skin as light gray.
+  Let the near paw be the list of numbers at "draw the squirtle / near paw" in starter fronts.
+  Shade Screen at the left by the top with the near paw as white.
+  Let the head silhouette be the list of numbers at "draw the squirtle / head silhouette" in starter fronts.
+  Shade Screen at the left by the top with the head silhouette as black.
+  Let the head shade be the list of numbers at "draw the squirtle / head shade" in starter fronts.
+  Shade Screen at the left by the top with the head shade as dark gray.
+  Let the crown be the list of numbers at "draw the squirtle / crown" in starter fronts.
+  Shade Screen at the left by the top with the crown as light gray.
+  Let the crown glint be the list of numbers at "draw the squirtle / crown glint" in starter fronts.
+  Shade Screen at the left by the top with the crown glint as white.
+  Let the muzzle be the list of numbers at "draw the squirtle / muzzle" in starter fronts.
+  Shade Screen at the left by the top with the muzzle as light gray.
+  Let the smile be the list of numbers at "draw the squirtle / smile" in starter fronts.
+  Shade Screen at the left by the top with the smile as dark gray.
+  Let the eye shadow be the list of numbers at "draw the squirtle / eye shadow" in starter fronts.
+  Shade Screen at the left by the top with the eye shadow as dark gray.
+  Let the chin shadow be the list of numbers at "draw the squirtle / chin shadow" in starter fronts.
+  Shade Screen at the left by the top with the chin shadow as dark gray.
+  Let the far eye be the list of numbers at "draw the squirtle / far eye" in starter fronts.
+  Shade Screen at the left by the top with the far eye as black.
+  Let the near eye be the list of numbers at "draw the squirtle / near eye" in starter fronts.
+  Shade Screen at the left by the top with the near eye as black.
+  Paint Screen at (the left + 8) by (the top + 13) with white.
+  Paint Screen at (the left + 15) by (the top + 13) with white.
+  Trace Screen from (the left + 8) by (the top + 17) to (the left + 9) at (the top + 17) with black.
+  Paint Screen at (the left + 9) by (the top + 18) with black.
+  Trace Screen from (the left + 18) by (the top + 16) to (the left + 19) at (the top + 15) with dark gray.
+  Trace Screen from (the left + 11) by (the top + 25) to (the left + 12) at (the top + 26) with dark gray.
+  Trace Screen from (the left + 12) by (the top + 27) to (the left + 13) at (the top + 28) with dark gray.
+  Trace Screen from (the left + 11) by (the top + 30) to (the left + 11) at (the top + 32) with dark gray.
+  Trace Screen from (the left + 22) by (the top + 25) to (the left + 22) at (the top + 29) with light gray.
+  Trace Screen from (the left + 19) by (the top + 17) to (the left + 17) at (the top + 19) with black.
+  Trace Screen from (the left + 9) by (the top + 20) to (the left + 15) at (the top + 20) with black.
+  Paint Screen at (the left + 7) by (the top + 15) with dark gray.
+  Paint Screen at (the left + 14) by (the top + 15) with dark gray.
+  Trace Screen from (the left + 5) by (the top + 25) to (the left + 7) at (the top + 23) with dark gray.
+  Trace Screen from (the left + 13) by (the top + 24) to (the left + 14) at (the top + 25) with light gray.
+  Trace Screen from (the left + 9) by (the top + 28) to (the left + 10) at (the top + 28) with black.
+  Trace Screen from (the left + 12) by (the top + 30) to (the left + 12) at (the top + 32) with dark gray.
+  Trace Screen from (the left + 18) by (the top + 30) to (the left + 16) at (the top + 32) with black.
+  Trace Screen from (the left + 22) by (the top + 31) to (the left + 22) at (the top + 33) with black.
+  Trace Screen from (the left + 32) by (the top + 30) to (the left + 33) at (the top + 31) with black.
+
+To draw the starter front view for a species (text) at an x (number) by a y (number):
+  If the species is "Bulbasaur":
+    Draw the bulbasaur at the x by the y.
+  If the species is "Charmander":
+    Draw the charmander at the x by the y.
+  If the species is "Squirtle":
+    Draw the squirtle at the x by the y.

@@ -1,11 +1,18 @@
-# EnglishScript 1.0.0 syntax
+# EnglishScript syntax reference
 
-This document describes every sentence the EnglishScript 1.0.0 compiler accepts. Sections 1 to 11 and 15 to 18 describe the language as implemented in `englishscript/`. Sections 12 and 13 are proposed extensions that have been designed but not built; the parts of them that have since been built are described in sections 2 to 9, and 16 to 18, and sections 12 and 13 say which they are. Section 14 lists what has not been defined yet.
+This guide covers the EnglishScript 1.0.0 reference and the compiler in this checkout. Development additions begin in section 18.7. Their presence here does not imply a published release. Sections 12 and 13 retain design proposals and point to the sections that describe their implemented forms. Section 14 lists open questions.
 
 The examples are checked by the test suite:
 
 - A block marked `englishscript` is compiled and run. A comment starting `#>` states a line the program says, and the test compares them.
+- A block marked `english` is source for the opt-in `Use structured English.` front end. It is compiled or checked by its feature tests, which lower these readable forms into ordinary EnglishScript constructs before the compiler checks them.
+- A block marked `englishscript-ai` is direct EnglishScript that needs a judge or model callback. Its example states the callback result used for the check.
+- A block marked `englishscript-dev` is direct source for this development branch. Examples that need a listener or a tool are checked through the public compiler and the named feature tests.
 - A block marked `refused` must be rejected by the compiler (or stopped while running).
+
+The standard documentation test runs `englishscript` blocks with the small world above. AI examples are compiled and run with the listener described beside each example. Structured examples are checked by their focused feature tests.
+
+Sections 12 and 13 are design notes, not accepted source. The newer structured forms in section 18.7 are implemented behind `Use structured English.` and are checked by the focused tests for those forms. Their concise spelling is a front-end convention, not a promise that arbitrary natural-language paraphrases are accepted.
 
 In the sentence forms, `<angle brackets>` mark something you supply, `[square brackets]` mark an optional part, `a | b` is a choice, and `...` means the part before it may repeat.
 
@@ -30,6 +37,19 @@ There is a knight called Robin whose purse is $20 and whose courage is 2.
 ```
 
 ## 1. Layout
+
+### Reading the same rules in English and Spanish
+
+The ordinary compiler reads EnglishScript. With `--language en` or `--language es`, the command instead reads a shared subset with explicit types, named values, fields, arithmetic, simple verbs, output and promises. For example, save these four sentences in `price.english`.
+
+```text
+Un producto tiene un precio (dinero).
+Hay un producto llamado Widget cuyo precio es $19.95.
+Diga el precio de Widget.
+En todos los casos, el precio de Widget es $19.95.
+```
+
+Run `python -m englishscript price.english --language es` to see `$19.95`. Add `--prove` to check the last sentence. For English names, put `{"product":{"en":"product","es":"producto"},"price":{"en":"price","es":"precio"}}` in `terms.json`. Use `--glossary terms.json --translate-to en` with the original command. Translation compiles the input and checks that reading the output recovers the same declarations and expressions. It does not run the program. Supply the same glossary when reading either version. A glossary names concepts. It cannot add grammar or change a rule.
 
 - **One sentence per line, or wrapped with indented continuations.** A sentence ends with a period. A long sentence that does not end with `.` or `:` may wrap onto further lines indented more deeply than its first line (section 18.1).
 - **A colon opens a block.** The sentences that belong to it are indented further, with spaces. Tabs are refused. Any depth of indent works, but sentences in the same block must line up.
@@ -2182,6 +2202,7 @@ A role is written in one of two ways:
 ```
 
 - The first role, if it has no preposition, is the verb's object.
+- After a typed role, `within` can introduce another role, as in `To review a quote (number) within a period (time):`. It stays available in names such as `the cost within budget`.
 - Each further role is introduced by a preposition from the list in section 3, and each preposition may be used once.
 - Two roles cannot share a name. Two knights must be told apart as, say, `a giver (knight)` and `a taker (knight)`.
 - Inside the block, a role is referred to as `the <role>`. Roles that are things are in view for pronouns.
@@ -2638,6 +2659,7 @@ A stored property or a stored adjective that is kept in step with something else
 
 - This is a definition, allowed only at the top level, and it applies from its sentence on. In the `each` forms the thing is in view as `the <kind>` and `its`. In the form with a named thing, nothing is in view.
 - **At the end of every turn in which something changed**, before the settled blocks, each kept property is worked out and set if it differs, and each kept adjective is stored or cleared to match its condition. If that changed anything, they are all worked out again, up to ten rounds; if they are still changing after that, the program stops with a problem that names the ones that would not settle. The sentence that says `Keep` is a turn of its own, so the value is kept from then.
+- The compiler also refuses certain cycles before the program runs. It recognizes a chain of kept numeric properties where each is another property's value plus or minus exact constants, and the constants around the cycle add up to a nonzero amount. It names the cycle. This check applies to files without a version header and to `EnglishScript 1.14.` or later; files with an earlier version retain the runtime check. It does not analyze every expression or every kind of dependency. A cycle it cannot decide still uses the ten-round runtime limit. A cycle that can settle is allowed, as are two-way keeps.
 - A change made this way sets off reactions as any change does, and the kind's rules still hold for it.
 - A kept property or adjective can't be changed any other way: `Set`, `Add` and the rest, and `Now`, are refused when the program is compiled, with the `Keep` sentence named. For the form with a named thing, that is a change written with the thing's name; a change made through a variable that holds the thing is put right at the end of the turn.
 - A kept property may still be given when a thing is made, which it must be if it is not `if any`; it is put right at the end of the turn.
@@ -2665,6 +2687,89 @@ Set Milk's line to "- eggs"
 ```
 
 ### 9.6 Chapters and books
+
+#### What belongs to the project?
+
+An optional `project.english` beside the entry file describes the whole project. Each line declares a fact. A section groups related facts for readers. The manifest cannot call actions or shell commands.
+
+```english
+Project Reports.
+Version 1.0.0.
+Requires EnglishScript 1.13.0 or later.
+
+The main program is Main.
+Use the glossary.
+The author is text, initially "Ada".
+The maximum is 5.
+The rates come from "data/rates.json".
+Allow reading the data folder.
+Deny network access.
+```
+
+Put shared vocabulary in `glossary.english`. Begin with `Use structured English.` and `Glossary.` on separate lines, followed by definitions such as `A rating is one of low or high.` Each structured chapter in the program receives the same definitions. Keep actions and mutable objects in chapters.
+
+For a file containing `{"standard":{"fee":3}}`, the chapter owns the types and the file supplies the values.
+
+```english
+Use structured English.
+Chapter Main.
+
+The rates give a fee (number) for a service (text):
+  Read from rates.
+
+Let the rate be the rates for "standard".
+Say the author argument.
+Say the maximum setting.
+Say the rate's fee or else 0.
+```
+
+A single text key can index a JSON object. For composite keys use an array of objects with named key and value fields. Duplicate keys, undeclared columns and wrongly typed cells are errors. JSON text is literal. Embedded expressions and line breaks are rejected. For numeric arrays in a named resource, write `Let the points be the list of numbers at "outline" in shapes.` or assign to an existing list with `Set`. The compiler reads these inputs when compiling the chapter. Runtime file access has separate grants. Ordinary project reads and writes require their respective folder grants. Network denial covers the language's web operations. Native libraries and the host process remain trusted.
+
+Run `python -m englishscript run . --author Sam` in the project folder. Arguments support text, bounded numbers, percentages, optional files and on/off switches. Settings are fixed. The commands `check`, `outline` and `prove` select the main program. `test` uses the test program when declared. `run . --program browser` selects a declared browser program.
+
+Declare a bundled dependency with `Use the Random library.` or a local source dependency with `Use the Commerce library version 1.4.0 or later.` under `libraries/commerce`. The command `add random` validates and appends a declaration. Run `install` to write or verify `dependencies.lock` and `update` to accept changed sources. Resolution is offline. The `build` command compiles declared entries and writes a portable source ZIP with imported chapters, declared resources, the manifest and any lock and local sources. The destination still needs EnglishScript and the declared native libraries.
+
+#### Reading a structured program
+
+Files beginning with `Use structured English.` also accept a short form for imports and optional headings. These examples describe an entry file called `main.english` and a chapter called `sales/billing.english`.
+
+```text
+Use structured English.
+Chapter Main.
+From Sales, use Billing.
+
+When the program starts:
+  Issue the receipt.
+```
+
+```text
+Use structured English.
+Chapter Billing.
+This chapter shares only issue the receipt.
+
+Section Receipts.
+
+To issue the receipt:
+  Say "Receipt issued".
+```
+
+Run the entry to issue one receipt. A file may have one top-level `When the program starts` block. It runs after the entry's ordinary top-level setup, even when written near the top of the file. An imported file's startup block is checked but does not run. Its ordinary top-level sentences still run on first import. Place any work intended only for direct execution in the startup block.
+
+| Write in structured English | Locate |
+| --- | --- |
+| `Use Billing.` | `billing.english` beside this file |
+| `Use Billing and Taxes.` | Two sibling chapters in order |
+| `From Sales, use Billing and Tax Rates.` | `sales/billing.english` and `sales/tax_rates.english` |
+| `Use Billing from Sales as Bills.` | The same billing chapter, qualified as in `In Bills, issue the receipt.` |
+| `From the Sales book of the Commerce library, use Billing.` | `libraries/commerce/sales/billing.english` under the entry folder |
+
+Capitalize each chapter name in the bare `Use` form. A source library is a folder of books. Name its chapters explicitly. Native libraries such as `Use the page library.` keep their original syntax. Both spellings of a chapter import use the same visibility, cycle, duplicate and ambiguity checks.
+
+`Chapter` names the file and must match its stem when known. It can be omitted. A `Section` is a top-level reading heading with a unique name in its file. It creates no scope. Each top-level construct and its indented body form a paragraph. Paragraphs and sentences need no extra keywords.
+
+`python -m englishscript main.english --outline` prints JSON without running the program. The same information is available from `program.outline()`. It lists the entry, files, direct imports, aliases, sharing, original section and paragraph line spans in structured sources, and action relationships. The read and change lists summarize stored targets found by the compiler. They can include effects of calls and are not proof that a particular path executes. Use explicit permissions and proof obligations to state what must hold.
+
+#### Standard chapter imports
 
 A program can be split over several files. A **chapter** is a file `<name>.english`, and a **book** is a folder of chapters.
 
@@ -3124,7 +3229,8 @@ value       = NUMBER [ unit ] | MONEY | PERCENT | TEXT | "(" expression ")" | "n
             | "the" KIND "called" value
             | "the" ( PATTERN | PATTERNS ) "in" value
             | "the problem"                                          (inside If that fails)
-unit        = "second" | "seconds" | "minute" | "minutes" | "hour" | "hours"
+unit        = "millisecond" | "milliseconds" | "second" | "seconds" | "minute" | "minutes"
+            | "hour" | "hours" | "day" | "days" | "week" | "weeks"
 group       = [ "all" ] { ADJECTIVE } KINDS [ "of" value ] [ filter ]
             | ( "its" | "their" ) { ADJECTIVE } KINDS [ filter ]
             | value "'s" { ADJECTIVE } KINDS [ filter ]
@@ -3143,10 +3249,12 @@ Sentences still happen one after another unless the program says otherwise. Ther
 ### 12.1 Lengths of time
 
 ```text
-<number> second | seconds | minute | minutes | hour | hours
+<number> millisecond | milliseconds | second | seconds | minute | minutes | hour | hours | day | days | week | weeks
 ```
 
 This adds a type, `time`, which can be used in brackets like any other type.
+
+A day lasts 24 hours and a week lasts seven days. These are fixed durations. Use a `date` for a calendar day.
 
 - The number is written out: `3 seconds`, `0.5 seconds`, `1 minute`. To get a time from a value, multiply: `the count * 1 second`.
 - The unit words are recognised only straight after a number written out, so `second`, `minute` and the rest stay free for names (`the second guess`).
@@ -3223,13 +3331,25 @@ A waiting `Try` in a program with strands holds its changes until it succeeds, s
 For each [<adjective>]... <kind> [of <thing>] [whose <property> <comparison>] at the same time:
 ```
 
-This is `For each` (section 8.2) with one strand per thing. The sentence after the block is reached when all of them have finished.
+Each thing gets a strand of its own. The next sentence waits until every strand has finished. If a list names the same thing twice, the entire loop runs in list order so one visit can see what the previous visit changed. Two different things with equal fields still get separate strands.
 
 ```text
 For each knight at the same time:
   Wait the knight's courage * 1 second.
   Say "{the knight} is ready."
 ```
+
+To limit the number of unfinished iterations, put the limit beside the collection.
+
+```text
+Before running, let the window always be 2.
+Let documents be a list of "A", "B", "C", and "D".
+For each document in documents, at most the window at a time:
+  Ask the model "Review {the document}" and let note (text) be the reply.
+  Say "{the document}: {note}".
+```
+
+The first two reviews can start together. As soon as either finishes, the third can start. The program prints the replies in list order. A limit can be a positive whole literal, a known constant, or a value whose type guarantees a positive whole number. The limit controls simultaneous work. A spending allowance still applies to the calls.
 
 ### 12.5 Every
 
@@ -3245,6 +3365,18 @@ Every 10 seconds until the rounds is 3:
   Add 1 to the rounds.
   Say "All quiet."
 ```
+
+Within an `Every` block, `the value of <value> at the start of this tick` reads a snapshot from the start of the current tick, before that tick's block runs. The first tick sees the initial value. Repeated reads during the tick see the same snapshot, even after changes or a wait; separate timers keep their own snapshots.
+
+```englishscript
+Let ticks be 0.
+Every 1 second until ticks is 2:
+  Add 1 to ticks.
+  Say the value of ticks at the start of this tick.  #> 0
+  #> 1
+```
+
+The value must be a non-optional scalar variable that existed before the `Every` block, or a stored scalar property of a thing available at the start of the tick. Supported scalar types are number, money, percent, text, time, date and yes or no. The form is allowed inside the block, not in its `until` condition or outside an `Every` block. A thing that did not yet exist at the start of the tick cannot be read from its snapshot. Privacy rules still apply; the proof system treats a value at the start of the tick as unknown.
 
 ### 12.6 Whenever
 
@@ -3291,7 +3423,8 @@ No word becomes reserved (section 3: the list is frozen). `Wait`, `Wait until`, 
 ```text
 type         = ... | "time"
 value        = ... | NUMBER unit
-unit         = "second" | "seconds" | "minute" | "minutes" | "hour" | "hours"
+unit         = "millisecond" | "milliseconds" | "second" | "seconds" | "minute" | "minutes"
+             | "hour" | "hours" | "day" | "days" | "week" | "weeks"
 
 action       = ... | wait
 wait         = "Wait" expression "." | "Wait until" condition "."
@@ -3704,7 +3837,6 @@ Sections 12 and 13 settle most of what used to be listed here. These remain open
 
 **Values**
 - Times of day, time zones, and calendar arithmetic such as "a month from now" or "every Monday".
-- Physical measures and compound measures built from other measures, such as speed (multi-currency money and exchange-rate conversion are built in section 18.6).
 - Bit operations on whole numbers: and, or, exclusive-or and shifts. They can be built today from halving and `is divisible by`, as `examples/sha256.english` does, but there are no words for them.
 - Choosing how many decimal places a value is said with, beyond rounding it first.
 
@@ -4386,3 +4518,1792 @@ Refused because different currencies cannot be added without explicit conversion
 ```refused
 Say $10 + €10.
 ```
+
+### 18.7 Structured English and other development branch additions
+
+This section documents the checked-out development branch. It does not claim that these additions are part of a published release.
+
+`Use structured English.` enables a set of fixed sentence forms. The front end reads the file and its imported chapters, then turns these forms into regular EnglishScript definitions and actions. The compiler checks the result for names, types, effects, and proof obligations. These forms are tested source, but they are not unrestricted prose. Lowering alone proves no business rule. A rule is proved only when it becomes a regular compiler promise and System 3 proves it.
+
+The examples below cover related patterns. Each block is a small program with its own declarations, so it can be read on its own.
+
+#### Named relationships and event history
+
+A named relationship describes an existing reference. Ownership and custody remain separate even when the people have the same label. The optional keeper may be missing. Returning the device clears its keeper and does not change its owner.
+
+```englishscript-dev
+Use structured English.
+A person has a label (text).
+A device has an owner (person) and a keeper (person, if any).
+A person owns a device when the person is the device's owner.
+A person looks after a device when the person is the device's keeper.
+There is a person called Alice whose label is "Alex".
+There is a person called Bob whose label is "Alex".
+There is a device called Tablet whose owner is Alice and whose keeper is Bob.
+Say the number of devices Alice owns.
+Say the number of devices Bob owns.
+Say the number of devices Bob looks after.
+Set Tablet's keeper to nothing.
+Say the number of devices Alice owns.
+Say the number of devices Bob looks after.
+```
+
+The program prints `1`, `0`, `1`, `1`, then `0`. Both people have the label “Alex”. The program can still tell them apart because each reference points to a particular person. A device has one owner and at most one keeper. A person may own or look after many devices.
+
+Before the return, the program can ask both questions in one sentence. Write each relationship in full so a reader can see who does what.
+
+```text
+If Alice owns Tablet and Bob looks after Tablet:
+  Say "Ask Bob to return the device to Alice."
+```
+
+Use `Alice owns Tablet or Alice owns Phone` when either would do. The shorter `Alice owns Tablet or Phone` leaves the second test unwritten and is refused.
+
+Record each event explicitly. Give it an identity, a time with a timezone, a sequence number and the declared roles. Replaying the same occurrence counts once. Reusing its identity with different data is refused. Write the time with seconds and up to six fractional digits, followed by `Z` or a known offset such as `-05:00`. The date is taken in UTC. If two events happen at the same instant, give them different sequence numbers. Use a nonnegative whole number of up to twenty digits.
+
+```englishscript-dev
+Use structured English.
+A visit event is called visited with guest (text).
+The visit history is complete.
+Record a visit with identity "v1", event time "2026-01-01T10:00:00Z", sequence 1, guest "Alex".
+Try:
+  Record a visit with identity "v2", event time "2026-01-02T10:00:00Z", sequence 2, guest "Alex".
+  Fail because "cancel this attempt".
+If that fails:
+  Say "The attempt was rolled back".
+Suppose:
+  Record a visit with identity "v3", event time "2026-01-03T10:00:00Z", sequence 3, guest "Alex".
+Say how many visit occurrences match guest "Alex".
+Let the last visit date with guest "Sam" be last date.
+Say whether last date is nothing.
+```
+
+Only the first visit counts. The program prints `The attempt was rolled back`, `1`, then `yes`. The failed attempt and the hypothetical visit inside `Suppose` leave no record. Sam has no recorded visit, so the optional date is `nothing`. The author takes responsibility for declaring the history complete.
+
+If you omit `The visit history is complete.`, the program can still say `yes` when it finds a visit. If it finds none, it says `unknown`. Counts and last dates also print `unknown` because earlier visits may be missing. Binding a last date to a variable or using `If` to decide whether a visit ever occurred requires complete history.
+
+#### Domain terms, units, and closed choices
+
+Give a business quantity a named type and a unit. This keeps measures such as distance and mass from being silently compared or added. The unit name is a type label. The stored value is still numeric, so include the unit in the text shown to a person.
+
+```english
+Use structured English.
+A distance amount is a whole number of metres.
+A mass amount is a whole number of grams.
+A priority is one of normal or urgent.
+A delivery mode is one of pickup or shipment.
+
+Let route length be 3,000 metres.
+Let parcel mass be 20 grams.
+Say "{route length} metres and {parcel mass} grams".
+
+Let priority be urgent.
+Let delivery mode be pickup.
+Depending on the priority and the delivery mode, covering every case:
+  For normal and pickup or shipment:
+    Say "queue for payment".
+  For urgent and pickup:
+    Say "prepare pickup".
+  For urgent and shipment:
+    Say "dispatch".
+```
+
+Closed choices have a finite, declared set of values. `covering every case` requires branches for every combination, with no overlap. `For A and B or C:` groups alternatives in one arm. It means A paired with B, or A paired with C. A finite whole-number range can also be matched in full. The compiler checks these cases before the program runs. System 3 can use exhaustive branches in a proof.
+
+#### Records, bounded lists, and table-shaped data
+
+Use records when each row has named fields. Put a size or membership rule on the list property. The front end checks that rule when the list is initialized or changed. That runtime check is not itself a System 3 theorem. An append-only list preserves earlier entries and can require every new row to have a unique field value.
+
+```english
+Use structured English.
+A component is a record with a label (text).
+A kit has some components (list of at most 4 distinct components).
+There is a kit called Field Kit.
+Let radio be a component whose label is "Radio".
+Add radio to Field Kit's components.
+Say the number of items in Field Kit's components.
+```
+
+For a fact table, declare the row shape and key together. `Each entry reads` names each column. Rows are grouped under `For <key>`, in the order they are written. The front end checks row counts and duplicate keys while compiling. It then emits ordinary record, list, and lookup definitions. A lookup that may be absent can state its failure reason where the value is used.
+
+```english
+Use structured English.
+A session is a record with a course (text) and a level (number).
+
+The sessions give 1 to 3 sessions in order for a program (text):
+  Each entry reads "{course} at level {level}".
+  For "Design":
+    "Sketching" at level 1.
+    "Color Theory" at level 2.
+    "Typography" at level 4.
+  For "History":
+    "Sources" at level 1.
+    "Archives" at level 3.
+
+To work out the courses offered (list of text) by a program (text) at a level (number):
+  Let the schedule be the sessions for the program or else fail because "No schedule for {the program}.".
+  Let the available sessions be the schedule where its level is at most the level.
+  The answer is the course of each session in the available sessions.
+
+Let available be the courses offered by "Design" at 2.
+Say available joined with ", ".
+```
+
+The result is `Sketching, Color Theory`. A lookup for `"Music"` stops with `No schedule for Music.` The row limit applies separately to each key. Column names and value types must match the record shape.
+
+#### Derived values and direct questions
+
+Define a derived value with `To work out` and use it like a property of its owner. A computed path can continue through the value to a stored field. Changing that last field changes the original record. Stored properties with the same name still belong to their declared kind.
+
+```english
+Use structured English.
+A profile has a score (number).
+A review has a subject (profile).
+To work out the author (profile) of a review:
+  The answer is the review's subject.
+To work out the report (text) of a review:
+  The answer is "Reviewed".
+
+There is a profile called Research Lead whose score is 12.
+There is a review called Annual Audit whose subject is Research Lead.
+Say "{Annual Audit's author's score}: {Annual Audit's report}".
+Set Annual Audit's author's score to 7.
+Say Research Lead's score.
+```
+
+A direct question declares the answer's type and gives a body that computes it. Its wording becomes a named, read-only value that can take the declared arguments. This form computes a value. To ask a person or a model, use `Ask` or `Ask the model`. Question declarations need a unique wording and an `Answer with` clause.
+
+```english
+Use structured English.
+A request is a kind of thing.
+There is a request called Request One.
+
+Who reviews a request for an amount (number)?
+  Answer with text.
+  The answer is "approved".
+
+Say whoever reviews Request One for 25.
+```
+
+#### Checks, examples, and explicit failure
+
+`Require` states what must be true before an action proceeds. If the requirement fails, the action stops with a readable reason. `Expect` checks a condition when the program runs. A failed expectation raises a recoverable problem. `Example "<name>":` defines a named scenario. Each scenario starts from a fresh world and uses the same program definitions. `program.test_examples()` reports whether each expectation held. These examples check selected cases. They do not prove a rule for every possible input.
+
+`On return:` checks an action's exit state, including an early `Stop.`. Expectations can compare values with the state at entry, such as requiring a value to be unchanged or increased by an amount. `Finish with:` applies a short list of updates together. Each update uses the values from the start of the block. `Expect` and `Leave` check the resulting state. The block cannot contain nested control flow or another early exit.
+
+```english
+Use structured English.
+Let total be 0.
+To increment:
+  Add 1 to total.
+
+Example "One increment":
+  Increment.
+  Let observed be total.
+  Expect observed to be 1.
+Example "Fresh state":
+  Let observed be total.
+  Expect observed to be 0.
+
+A ledger has a balance (number).
+There is a ledger called Central whose balance is 5.
+To credit a ledger by an amount (number):
+  Require the amount to be more than 0.
+  On return:
+    Expect the ledger's balance to have increased by the amount.
+  Change only the ledger.
+  Add the amount to the ledger's balance.
+Credit Central by 2.
+```
+
+`Change only <thing-or-kind>.` limits which stored properties an action can write. A kind means its declared fields. A named thing means that instance. The compiler includes changes from called actions and triggered reactions. `Directly change only` leaves reaction effects out of the check. The compiler checks both forms across reachable action effects. The longer form is `This verb changes only ...`.
+
+A failure carries a reason. Use `Fail because "...".` to stop an action, or `value or else fail because "..."` when a value may be missing. `Try:` can catch recoverable failures. Privacy checks prevent confidential values from appearing in failure text.
+
+#### Saved continuations
+
+`Pause and save the rest in <property>.` saves the remaining steps of an action. A later action can continue them with `Resume <value>.` The owner needs a property of type `continuation, if any`. Clear it before resuming when the saved action should run only once. Values computed before the pause are saved with that run. A pause must be at the top level of an action, outside an `If` or loop. The continuation lives in memory. It does not persist across process restarts.
+
+```english
+Use structured English.
+A category is one of first or second.
+A counter has an amount (number), a category (category), and a pending action (continuation, if any).
+A counter starts with an amount of 0, a category of first, and a pending action of nothing.
+There is a counter called Main.
+
+To update a category (category):
+  Let the previous amount be Main's amount.
+  Say "paused".
+  Pause and save the rest in Main's pending action.
+  Set Main's amount to the previous amount + 5.
+  Set Main's category to category.
+
+To continue the counter:
+  Let the pending step be Main's pending action.
+  Set Main's pending action to nothing.
+  If the pending step is nothing:
+    Stop.
+  Resume the pending step.
+
+Update second.
+Continue the counter.
+```
+
+#### Projects and the executable boundary
+
+Section 9.6, `What belongs to the project?` and `Reading a structured program`, describes manifests, glossaries, arguments, resources, imports, permissions, and commands. Manifests set application details and compile-time inputs. Chapters hold actions and business rules. Settings and command-line arguments are separate from mutable world state. File access follows the declared grants. `Deny network access.` blocks the language's web operations. Native libraries and the host process remain outside the proof checker.
+
+```text
+project.english
+Project Reports.
+Version 1.0.0.
+Requires EnglishScript 1.13.0 or later.
+The main program is Main.
+The author is text, initially "Ada".
+The maximum is 5.
+The rates come from "data/rates.json".
+Allow reading the data folder.
+Deny network access.
+```
+
+Run it with `python -m englishscript run . --author Sam`. The front end reads the manifest, then compiles and runs the selected entry. `check`, `outline`, and `prove` inspect the main program. `test` uses a declared test program. `build` packages declared chapters and resources into a portable source archive. The destination still needs EnglishScript and its declared native libraries.
+
+#### AI-assisted work and proof boundaries in versions 1.14–1.19
+
+The following features are present on this development branch. The version labels identify branch milestones. They are not release claims.
+
+**Recognize (1.14)** asks a judge to score a closed set of labels. Confidence and margin thresholds can make the result `nothing`. The optional likelihood is the top score. With a 65% threshold and no margin, a score of 64% leaves the label absent and 65% qualifies. The guarantee covers this decision. Whether the judge is right remains an empirical question. Evaluation warns about uncalibrated or unverified scores. A certificate records the distinction.
+
+```englishscript-ai
+A sentiment is one of positive, neutral or negative.
+Let note be "The parcel arrived late, and the charge was wrong.".
+Recognize the sentiment of note with at least 65% confidence and a margin of at least 10% and let mood be the result and let certainty (percent) be the likelihood.
+Say "{mood}: {certainty}".
+```
+
+For this example, the test judge returns `positive: 80%`, `neutral: 10%`, and `negative: 10%`. The program says `positive: 80%`. If no label meets both thresholds, `mood` is `nothing`. `Recognize all applicable topics` can return several labels. It uses a confidence threshold but does not accept a margin or return one likelihood.
+
+**Extract (1.15)** asks a model to fill a typed record and attach evidence to each field. `passage` must be copied exactly from the source. `start` and `end` count characters from 1 and include both ends. For example, the quoted passage `March 13, 2026` supports the date `2026-03-13`. An impossible date or a different day fails the check. After three unsuccessful attempts the program raises a recoverable extraction problem. A grounded quotation identifies a source. It cannot tell you whether the source is true.
+
+```englishscript-ai
+An invoice info is a record with:
+  an invoice code (text).
+  an amount (USD).
+  a due date (date).
+Let raw be "Invoice #INV-42 for $250.00 due 2026-05-01.".
+Extract an invoice info from raw and let found be the result.
+Say "{found's amount's value}|{found's amount's passage}|{found's amount's start}|{found's amount's end}".
+```
+
+The test model returns `$250` with `$250.00` as its passage at offsets 21 through 27. The program says `$250|$250.00|21|27`. A present field carries sealed `provenance` with an `origin` and both offsets. The origin is `sha256:` followed by the SHA-256 digest of the full source text encoded as UTF-8. It identifies the text without authenticating its author. An absent field has `nothing` for its value and evidence. A private source cannot be extracted, and a private extracted field cannot be sent to another model.
+
+**Role views (1.16)** create a typed record that contains only the fields named in the view. A field omitted from the view is not available through that value. A view cannot expose a private field, a private nested kind, or a derived field that depends on information it is forbidden to reveal.
+
+```englishscript
+An order has a code (text), a total (money), and a private cost (money).
+A customer view of an order shows:
+  Its code.
+  Its total.
+There is an order called First whose code is "ORD-1", whose total is $80, and whose cost is $50.
+Let public order be the customer view of First.
+Say "{public order's code}: {public order's total}".  #> ORD-1: $80
+```
+
+This says `ORD-1: $80`. `public order's cost` is a compile error because the customer view has no such field. A view controls the fields carried into its projection. Other privacy rules still apply to other values.
+
+**Semantic filters (1.17)** check ordinary conditions before asking a judge. `Judge at most <count> <plural>.` sets a hard ceiling on the surviving items. You can omit it inside `Within an allowance of` if the judge declares a cost profile. The runtime checks that the allowance can pay for every uncached batch before sending the first request. A missing profile or insufficient allowance stops the scan. Results carry the judge's opinion. Private fields stay out of the request and cannot appear in the judged condition.
+
+```englishscript-ai
+An article has a status (text).
+There is an article called A1 whose status is "published".
+Let matches be all articles where:
+  The article's status is "published".
+  According to a judge, the article is useful with at least 80% confidence.
+  Judge at most 1 articles.
+Say "{the number of items in matches}".
+```
+
+For this example, the judge returns `90%` and the program says `1`. The filter result remains an opinion-bearing set. The confidence threshold guides this query. It does not prove that the article is useful.
+
+**Hybrid sites (1.18)** are built from regular page-library source. The builder prerenders the page. If interactive routes are requested, it adds the lazy runtime needed to hydrate those routes in the browser. This is a build target rather than a new business-rule sentence form.
+
+```englishscript-ai
+Use the page library.
+Title the page "Policy Guide".
+There is a heading called Title whose wording is "Policy Guide".
+There is a paragraph called Body whose wording is "Read the policy before proceeding.".
+```
+
+Build a static page with `python -m englishscript guide.english --build-hybrid dist`. A page with no interactive route has no browser runtime in its output. To request hydration, add `--interactive-routes /` to the build command and define an interactive control on that route. Generated browser code is not a System 3 proof.
+
+**Verified calculations and rules (1.19)** let a model propose an expression over named inputs. The compiler rejects extra variables, loops and effects. The prover checks the expression against the declared input bounds and result promise. If the prover finds a counterexample or cannot decide, the model can try again. After three failed attempts the caller receives a recoverable problem. Reusing an accepted expression checks the inputs again and requires no further model call.
+
+A date can pass through unchanged or be compared by calendar order. A proof of date equality gives no assurance about unsupported date arithmetic. The digest binds the checked expression to its contract. It cannot establish who wrote that contract.
+
+```englishscript-ai
+Ask the model for a verified calculation (money) called loyalty cut for "tiered loyalty discount":
+  Inputs:
+    The subtotal (money, at least $0).
+    The years (number, between 0 and 50).
+  In every case, the answer is between $0 and 25% of the subtotal.
+
+Let saved be loyalty cut with subtotal as $600 and years as 5.
+Say saved.
+```
+
+For this example, the model proposes `10% of the subtotal` and the program says `$60`. To expose a result to System 3, a caller must state its own contract. The following return promise is proved only if the verified calculation's declared rule entails it.
+
+```englishscript-ai
+Ask the model for a verified calculation (money) called loyalty cut for "tiered loyalty discount":
+  Inputs:
+    The subtotal (money, at least $0).
+    The years (number, between 0 and 50).
+  In every case, the answer is between $0 and 25% of the subtotal.
+
+To work out the capped discount (money) of a subtotal (money) with a duration (number):
+  This value works only when the subtotal is at least $0 and the duration is between 0 and 50.
+  By the end, the answer is at most 25% of the subtotal.
+  The answer is loyalty cut with subtotal as subtotal and years as duration.
+```
+
+The test prover establishes that postcondition for this call. The proof is conditional on the written inputs and verified rule. It does not establish that the rule is the correct business policy. It also does not turn a fallible model request into a `This value never fails.` promise.
+
+#### Make meaning review explicit for a rewrite
+
+`Rewrite ... without changing its meaning` asks a model for a candidate rewrite and requires a configured judge. The program sends both the source and candidate for a meaning check. That check must score at least `4/5` (`80%`) or the rewrite raises a recoverable quality-goal failure. If no judge is configured, the rewrite raises a recoverable missing-judge failure instead of returning an unchecked candidate.
+
+```englishscript-ai
+EnglishScript 1.36.
+Let message be "The deadline is Friday.".
+Rewrite the message without changing its meaning and let rewritten (text) be the result.
+Say rewritten.
+```
+
+With a model that returns `The deadline remains Friday.` and a configured judge that returns `90%`, the program says `The deadline remains Friday.`. The judge sees the source and candidate together. A score below `80%`, or a missing judge, triggers a recoverable failure that the program can handle with `Try`. The score is an empirical judgment. It is not a proof that the candidate preserves meaning.
+
+#### How to read the new forms
+
+| Form | Business reader sees | Compiler actually checks |
+| --- | --- | --- |
+| Named units and finite choices | Measures, statuses, and decision branches | Distinct types, declared values, and (when requested) exhaustive, non-overlapping cases |
+| Records and tables | Named fields and rows | Field types, key uniqueness, declared row bounds, and ordinary lookup expressions |
+| Derived values and direct questions | A computed fact with a business name | A typed `To work out` definition and its argument/return checks |
+| `Require`, `Expect`, and `Example` | Entry conditions and review scenarios | Runtime conditions and repeatable, isolated example runs, not a universal proof |
+| `Change only` | The data an action is allowed to update | Static effect analysis over calls and reactions |
+| Saved continuation | Work that can resume later | A generated state value and explicit resume steps, within the current top-level pause limit |
+| `project.english` | Application metadata and operating boundaries | Manifest parsing, argument validation, dependency/resource resolution, and declared file/network permissions |
+| `Recognize` | A label chosen from a finite set | A judge score, optional thresholds, and an opinion-valued result |
+| `Extract` | A typed answer with quoted source spans | Field types and verbatim span offsets, not the truth of the source |
+| Role view | A role-specific record | The explicit projected fields and disclosure restrictions |
+| Semantic filter | Records matching facts and a judged meaning | A bounded judge call and an opinion-valued collection |
+| Verified calculation | A model-suggested calculation with stated rules | Candidate checking within declared constraints, with recoverable failure if unavailable or rejected |
+
+Each construct expands into the language or a checked project declaration. Generated names are implementation details. Write and review business rules in the original structured source. A passing example shows only the case that ran. A System 3 result establishes only the proposition it names under the compiler's assumptions. Neither examples nor proofs discover requirements that were never written down.
+
+### 18.8 Integrated examples from development milestones 1.20–1.36
+
+This checkout accepts version headers through `EnglishScript 1.41.`. The numbered examples below document the matching development milestones. The header sets the syntax version a file requests. It does not mark a published release.
+
+#### A public page with visual and disclosure rules
+
+The page library checks static color contrast when a program declares a contrast requirement. The example also gives a form field a visible label and removes a panel from the page tree. Omitting a parent also omits its children. `omitted` means the element is absent from the page. It does not mean hidden with a style.
+
+```englishscript-dev
+EnglishScript 1.21.
+Use the page library.
+A palette called Paper has:
+  Surface is "#F7F5EF".
+  Ink is "#292D28".
+  Accent is "#477A62".
+  Accent Ink is "#FFFFFF".
+  In dark mode:
+    Surface is "#181C19".
+    Ink is "#EDF2EC".
+    Accent is "#8EC5A4".
+    Accent Ink is "#132119".
+Use the palette Paper.
+Every look meets WCAG AA contrast.
+A look called Primary Button has:
+  Background is accent.
+  Text color is accent ink.
+Every field has a label.
+There is a field called Contact whose label is "Contact email".
+There is a panel called Vault.
+There is a note called Secret whose panel is Vault and whose wording is "classified".
+Now Vault is omitted.
+```
+
+The compiler accepts the palette in both light and dark modes. The page contains the labelled field and excludes the text `classified`. Static contrast checks do not assess whether a page is understandable or easy to use. A dynamic color such as `current` cannot be resolved statically, so it produces an accessibility warning for linting instead of a proved contrast ratio.
+
+To see which operations a customer can request, run `python -m englishscript support.english --describe --role customer`. The description includes public conditions and withholds private details. `--actor` is another spelling of `--role`. Add `--format mcp-tools` for a tool description. A customer may still fail a condition when the operation runs.
+
+```englishscript-dev
+EnglishScript 1.23.
+A customer has a label (text) and a private pin (number).
+A customer starts with a pin of 271828.
+A customer view of a customer shows:
+  Its label.
+A customer view of a customer may never reveal its pin.
+There is a customer called Ada whose label is "Ada" and whose pin is 314159.
+A manager is a kind of customer.
+To greet a customer:
+  Say the customer's label.
+A customer may greet when the customer's pin is 314159.
+To inspect a customer:
+  Say the customer's label.
+Only a manager may inspect.
+```
+
+The MCP-tools description exposes `greet` with the customer's public label. It omits both pin values and does not list the restricted `inspect` action for a customer. Its authority note records that the private condition is withheld. The description is an audit view of declarations, not proof that every call path obeys the intended policy.
+
+#### Teaching examples and held-out checks
+
+The concept block separates the explanation a judge sees from examples reserved for checking it. The evaluator keeps held-out cases out of the question it sends. The evaluation result is a score on those supplied cases. It is not evidence about every message the program may receive.
+
+```englishscript-dev
+EnglishScript 1.22.
+A message has a body (text).
+A message is frustrated according to a judge:
+  It means "dissatisfaction caused by an unresolved delay".
+  Examples:
+    "I called three times.".
+  Counterexamples:
+    "Thanks for the update.".
+  Borderline examples:
+    "I hope this is resolved soon.".
+  Test cases:
+    "Still waiting for two weeks." is yes.
+    "Can you share the tracking number?" is no.
+```
+
+Evaluate this chapter with `python -m englishscript support.english --eval --model replay:answers.jsonl --json`. The two test cases are scored separately from the teaching examples. A passing score records how the configured judge handled this small suite. It does not prove the concept definition is complete.
+
+If you have verified that the material is public and synthetic, `python -m englishscript support.english --concept-package support.json --public-synthetic` exports the definitions and cases to a new file. The exporter checks for common identifiers and credentials. A passing screen cannot establish anonymity. The package includes fingerprints to detect edits.
+
+Use `--eval --replace-model OLD NEW --public-synthetic` with two configured model names to compare them on those held-out cases. The candidate must avoid quality and cost regressions and keep measured 95th-percentile latency below 200 milliseconds. Costs come from configured prices. The report describes this run and leaves deployment to the caller.
+
+#### Assess an anchored scale
+
+An anchored scale tells the judge what the endpoints and middle point mean. `Assess` combines the returned scores with those anchors to produce an expected rating. The result remains an opinion from the judge.
+
+```englishscript-dev
+EnglishScript 1.26.
+An urgency scale is a scale from 0 to 100 where:
+  0 means "no rush".
+  50 means "needs attention today".
+  100 means "immediate emergency".
+Let ticket be "Production database is down.".
+Assess ticket on the urgency scale and let score be the result.
+Say score.
+```
+
+With scores `0: 20%`, `50: 30%`, and `100: 50%`, the program says `65`. System 3 can prove that the result stays within the declared scale bounds. It cannot prove that the judge's score describes the ticket correctly.
+
+If no judge is connected, a scale assessment normally stops with `No model is listening`. A program can explicitly opt into a plain-text model fallback. The model must return a JSON integer within the scale bounds; decimals, booleans, objects, extra words and out-of-range numbers are rejected as a bad reply. A connected judge always takes priority, even when the fallback is written.
+
+```englishscript-dev
+EnglishScript 1.26.
+An urgency scale is a scale from 0 to 100 where:
+  0 means "no rush".
+  50 means "needs attention today".
+  100 means "immediate emergency".
+Let ticket be "The production database is down.".
+Assess ticket on the urgency scale using the plain text model only when no judge is connected and let score be the result.
+Say score.
+```
+
+With no judge and a model reply of `73`, this says `73`. The exact opt-in phrase is required; the fallback does not silently change who is asked. It cannot send a private subject to the model. A transcript can replay the fallback result without making another model call. The accepted integer is still a model opinion, not a verified description of the ticket. `tests/test_scale_fallback.py` checks the input boundary, listener priority, privacy refusal and replay.
+
+#### Keep exact values, approximate values, and units distinct
+
+Ordinary decimal arithmetic remains exact. Functions such as square root return a `real`, which is an approximation. Convert it back to an exact number only with explicit rounding. Math symbols are available from header 1.25 onward. English comparison and logic words remain available.
+
+```englishscript-dev
+EnglishScript 1.25.
+Let exact total be 0.1 + 0.2.
+Let approximate root be the square root of 2.
+Let rounded root (number) be approximate root rounded to 4 decimal places.
+If 1 ≤ 2 ∧ 3 ≠ 4:
+  Say "{exact total} | {approximate root} | {rounded root}".
+```
+
+This says `0.3 | 1.4142135623730951 | 1.4142`. A `real` cannot be compared for exact equality or assigned to an exact number without rounding. The checker also refuses exact money calculations that use an approximate rate.
+
+For a comparison such as `left value plus right value is more than limit`, the prover can bound a single addition of real values. It rounds the lower bound down and the upper bound up. If the interval straddles the limit, the answer is `unknown`.
+
+Physical units keep unlike quantities separate. Compound units use exact scale factors and simplify to base units.
+
+```englishscript-dev
+EnglishScript 1.27.
+A metre is a unit of length.
+A kilometre is 1,000 metres.
+A second is a unit of time.
+An hour is 3,600 seconds.
+A speed is length per time.
+Let pace (speed) be 5 kilometres per hour.
+Say pace.
+```
+
+The stored speed is `25/18` metres per second. Adding distance to time is refused. To show a value in a particular compound unit, write `shown in` and the unit. This converts only the displayed value. `in` without `shown` gives the converted number without a unit label.
+
+```englishscript-dev
+EnglishScript 1.27.
+A metre is a unit of length.
+A kilometre is 1,000 metres.
+A second is a unit of time.
+An hour is 3,600 seconds.
+A speed is length per time.
+Let pace (speed) be 5 kilometres per hour.
+Say pace shown in kilometres per hour.
+```
+
+The output is `5 kilometres per hour`. The conversion uses exact unit factors. It checks dimensions and conversion arithmetic, not whether this is the most useful unit for a reader.
+
+An **affine unit** names an absolute point on a scale with an offset, such as Celsius relative to Kelvin. Conversion applies both scale and zero point, and negative coordinates are allowed. This language does not define arithmetic on absolute points: they cannot be added, subtracted, multiplied, divided, negated as values, or used in products or powers. An interval may have negative endpoints; they are converted into the same base coordinate system:
+
+```englishscript-dev
+EnglishScript 1.35.
+A kelvin is an affine unit of temperature.
+A degree Celsius (plural degrees Celsius) is 1 kelvin with zero at 273.15 kelvins.
+Let reading ([-10 degrees Celsius, 0 degrees Celsius)) be 263.15 kelvins.
+```
+
+The stored base-coordinate value is `263.15` kelvins, which is `-10 degrees Celsius`. Interval endpoints include or exclude their boundaries according to `[`/`]` and `(`/`)`. `tests/test_offset_units.py` and `tests/test_unit_domains.py` check conversions, proof typing, negative coordinates and rejected point arithmetic.
+
+#### Write policy tiers and let the checker find conflicts
+
+A closed policy has explicit priority. `Refuse when` rules run first. `However` rules override the ordinary conditions. `Normally` supplies exactly one default answer. The compiler checks overlapping same-tier rules and rules that can never run. Uncertainty in those checks fails closed.
+
+```englishscript-dev
+EnglishScript 1.28.
+An expense has an amount (USD).
+Policy for the approval needed (yes or no) of an expense:
+  Refuse when the expense's amount is more than $100 because "The limit is $100.".
+  However, if the expense's amount is more than $50, the answer is yes.
+  If the expense's amount is less than $10, the answer is no.
+  Normally, the answer is no.
+There is an expense called Purchase whose amount is $75.
+Let verdict be the approval needed of Purchase.
+Explain verdict.
+In every case, verdict is yes.
+```
+
+For this $75 purchase, the explanation says that the mandatory exception on line 5 applied and that the refusal on line 4 did not. The prover checks the answer against the same rules. A purchase above $100 causes a recoverable refusal. Choosing the limit remains a business decision.
+
+#### Compare an imagined outcome with a real change
+
+`Imagine` runs a counterfactual against a copy of the world. Its changes and new things are discarded when the block ends. `Adapt` makes a separate value using an explicit rule. It does not apply the imagined changes to live state.
+
+```englishscript-dev
+EnglishScript 1.29.
+An account has a balance (USD).
+A budget plan is a record with a spend (USD).
+There is an account called Alice whose balance is $100.
+Imagine ideal (budget plan):
+  Subtract $40 from Alice's balance.
+  The answer is a budget plan whose spend is Alice's balance.
+Adapt ideal to reality using (a budget plan whose spend is the smaller of ideal's spend and $30)
+  and let actual be the result.
+Say "Preview {ideal's spend}; allowed plan {actual's spend}; live balance {Alice's balance}".
+```
+
+The values are `$60`, `$30`, and `$100`. Imagined values cannot be stored into real state. Counterfactual blocks refuse unmocked external effects. An adaptation records the chosen projection. It is not a proof that the real world now has that value.
+
+#### Challenge actions with repeatable attacks
+
+The challenge tool checks promises, runs seeded action sequences, and reports counterexamples that it actually executed. It distinguishes a proved-immune promise from one that merely survived the sampled sequences.
+
+```englishscript-dev
+EnglishScript 1.30.
+A box has a size (number).
+A box's size is always at least 0.
+There is a box called B1 whose size is 0.
+To resize a box to a size (number):
+  Set the box's size to the size.
+```
+
+Run `python -m englishscript guard.english --challenge --runs 10 --max-depth 3 --seed 1 --json`. In the feature test, the generated counterexample is `Resize box #1 to -1.` and the violated promise is reported. A verified exploit makes the command exit with status 1. A finite run that finds no attack is not a proof of immunity. The challenge sandbox also suppresses file writes during generation and execution.
+
+#### Find the best plan under stated limits
+
+`Find` makes decision variables visible by name. State their domains, the limits and the objective. For a search with several variables, write `If none exists:` to handle an infeasible problem. You can omit that branch when exact equalities fix every numeric variable and the compiler can check all bounds, constraints and objectives with those values. A search limit can still interrupt the calculation.
+
+```englishscript-dev
+EnglishScript 1.31.
+Find whole numbers x and y at least 0 where:
+  3 * x + 2 * y is at most 120.
+  2 * x + 4 * y is at most 160.
+Maximize 50 * x + 40 * y.
+If none exists:
+  Fail because "No feasible production plan.".
+In every case, 3 * x + 2 * y is at most 120.
+In every case, 2 * x + 4 * y is at most 160.
+Say "x = {x}, y = {y}".
+```
+
+The exact solution is `x = 20, y = 30`. The solver can handle the supported linear constraints and objectives. It refuses nonlinear expressions such as multiplying two unknown decision values. A mathematically valid optimum only meets the model that was written.
+
+#### Name hard limits and weighted priorities
+
+Inside a `Find` block, name hard limits with `Priority <name> (must hold):` and goals with `Priority <name> (weighted):`. All hard limits apply before any weighted goal, regardless of their position. Weighted priorities are considered in their written order: a later priority cannot worsen the best score of an earlier one. Names must be distinct.
+
+Both loads count boxes.
+
+```englishscript-standalone
+Find an urgent load (whole number between 0 and 10) and a regular load (whole number between 0 and 10) where:
+  Priority van capacity (must hold):
+    urgent load + regular load is at most 10.
+  Priority service (weighted):
+    Maximize urgent load (weight 2).
+    Maximize regular load (weight 1).
+If none exists:
+  Fail because "No delivery plan.".
+Say urgent load.   #> 10
+Say regular load.  #> 0
+```
+
+Each weighted goal needs a positive weight. Within a tier, the solver finds each goal's minimum and maximum over the feasible plans remaining after earlier tiers, scales its favorable direction from 0 to 1, and combines the scores in proportion to their weights using exact arithmetic. A goal with no range contributes zero. After all tiers, ties are broken by minimizing decision values in alphabetical name order. The supported weighted form uses bounded numeric decision values and linear goals; unsupported forms are refused. If no plan meets the hard limits, `If none exists` handles it. A search limit or an unbounded search is reported as a problem rather than a solution.
+
+#### Ask for the smallest proposed changes
+
+`Wish for changes:` names stored values that may be proposed and the conditions the proposals must satisfy. The solver minimizes the sum of each absolute change multiplied by its positive weight. A larger weight makes a change more expensive. The names after `Propose` hold the proposed values; the original variables and properties are not changed.
+
+```englishscript-standalone
+Let budget be $4.
+Wish for changes:
+  Propose planned budget for budget with weight 1.
+  Require planned budget is at least $7.
+Say planned budget.  #> $7
+Say budget.          #> $4
+```
+
+List proposals before requirements. Values in a wish can have different units. A weight sets the cost of one unit of change in that proposal. A dollar and a minute can each have a cost, but you cannot add a dollar to a minute. Each requirement must be a closed linear condition with compatible types. Exact numbers, money, percentages and time are supported. Plain percentages can exceed 100% or be negative. Bounded whole-number refinements retain their bounds and integrality. Other refinements and optional values are refused. Each stored value can appear in only one proposal, including through aliases.
+
+An impossible wish raises a recoverable problem that `Try` can handle. The solver checks whether removing each requirement would resolve the conflict. If the search runs out of time or checks, the report can include extra requirements. A proposal leaves the original value alone. Each later write needs its usual permissions.
+
+#### Put a ceiling on model spending
+
+`Within an allowance` reserves a worst-case amount before the listener runs. A metered provider can return validated usage so the program refunds the unused reserve. If the provider does not supply a supported cost profile, the call is refused before it runs. An unmetered reply keeps the full reserve charged. A named allowance applies during this program run. It does not renew monthly or persist as a balance across runs.
+
+```englishscript-dev
+EnglishScript 1.32.
+An allowance called Run AI has a limit of $0.05.
+Within an allowance of $0.02 from Run AI:
+  Ask the model "Review" and let response (text) be the reply.
+  Say response.
+If Run AI's remaining allowance is $0.0498:
+  Say "The measured cost was charged".
+```
+
+With a test listener that reports 10 input tokens and 10 output tokens under its declared metering profile, the reply is `ok` and the remaining allowance is `$0.0498`. The recorded external spend survives a later `Try` rollback. The allowance enforces the declared ceiling against reported usage. It does not prove that the provider's billing statement matches its report.
+
+#### What the integrated checks establish
+
+| Milestone | Checked result | Limit of the result |
+| --- | --- | --- |
+| 1.20–1.21 | Static contrast, required labels, page omission, and private-data boundaries | No complete accessibility audit or browser confidentiality guarantee |
+| 1.22–1.23 | Held-out judge scores and redacted interface descriptions | No universal concept definition or approval of unchecked behavior |
+| 1.24–1.27 | Exact arithmetic, explicit approximation, anchored judge bounds, and dimensional compatibility | Approximate values and human choice of units still need review |
+| 1.28–1.31 | Policy conflicts, executed counterexamples, and exact optimization under stated constraints | No proof that the policy or mathematical model captures the true requirement |
+| 1.32 | Worst-case reservation and checked usage within an allowance | Provider-reported usage is still an external input |
+| 1.35 | Exact number domains and interval bounds | A declared type or range does not establish that the business chose the right bounds |
+| 1.36 | Two-order comparison and independent per-item score ranking | The result records a judge's opinion, not a proof of quality or ordering |
+
+#### Distinguish a report from verified evidence
+
+In `Ask "What is your ID?" and let claim (self-reported evidence of text) be the reply.`, the variable `claim` holds what the person told you. Copying it or returning it from a helper supplies no additional evidence. A helper called only because the claim matched cannot use that match to establish a verified identity. A format check can confirm how an ID is written. It cannot confirm whose ID it is.
+
+#### Ask for a decision and read it later
+
+The project can name a local store with `The decision store is "state/approvals".` The host supplies a workflow ID, signing key, actor identities and authentication. Use a distinct key for each request. Retrying the program with the same key finds the original request. Using it twice in one run is an error. Keep the directory private and out of version control. The log records prompts and replies in plain text.
+
+```englishscript-dev
+Use the decisions library.
+Let the request id be the current approval request id.
+If the request id is "":
+  Request approval for "Laptop purchase" from "manager" with "Approve this purchase?" within 3 days as "purchase-review-2026".
+Otherwise:
+  Take the decision for the request id.
+  Let the decision be the recorded decision for the request id.
+  If the decision is not nothing:
+    Say the decision.
+```
+
+After authenticating the response, the host runs the same compiled program again with `program.run(session=store.session(workflow_id, request_id))`. The store checks the main source and its imported chapters. `Take` reserves an available answer for this run. The answer can be read repeatedly. When the program succeeds, it consumes that answer. If the run fails, another run can try again. Each run starts at the beginning. Other external effects may repeat on retry.
+
+Requests survive a `Try` rollback. Both requesting and taking a decision access files. A helper around either action carries the same effects. A library can declare them once in `LIBRARY_EFFECTS`, keyed by `verbs` or `values` and the source name. The `effects` list names the operations and `reads_external` records whether the value depends on outside state.
+
+A host can pass `session=store.resumable_session(workflow_id)` to `run` or `run_async`. Write `Wait for the decision on the request id.` after requesting approval. A later process replays saved inputs and continues when the answer is available. Replay rejects operations such as reading a file, asking a model or starting a timer before the program runs. The host records output after delivery. A crash between delivery and recording can repeat that output.
+
+#### Match typed web paths with `At` routes
+
+The page library can match a path to a route. A route parameter declares its type in the path. Here, the order route accepts a whole-number identifier. Other paths use the explicit fallback. Route patterns with overlapping path shapes are rejected so one request cannot select two routes.
+
+```englishscript-dev
+EnglishScript 1.36.
+Use the page library.
+There is a heading called Page whose wording is "Start".
+At "/orders/{order id (whole number)}":
+  Set Page's wording to "Order {order id}".
+  Title the page "Order {order id}".
+At any other path:
+  Set Page's wording to "Missing".
+  Title the page "Page not found".
+```
+
+The page shows `Order 42` at `/orders/42` and `Missing` at `/orders/not-a-number`. To restrict a route, write `At "/admin", when administrator is yes:`. A delayed mount checks both the original path and the current permission. The next page synchronization removes mounted content if permission has been revoked, even if the URL stayed the same. A server must check access independently.
+
+#### Constrain values with exact domains and intervals
+
+The 1.35 header adds exact domains for natural, integer, rational, and bounded values. A declaration checks the initial value and each later assignment. Square-bracket intervals include their endpoints. Parentheses exclude the adjacent endpoint. These refinements are checked at runtime where a value can change.
+
+```englishscript-dev
+EnglishScript 1.35.
+A probability belongs to [0, 1].
+Let positive count (ℕ) be 2.
+Let signed adjustment (ℤ) be -3.
+Let share (probability) be 3 / 4.
+Say "{positive count}, {signed adjustment}, {share}".
+```
+
+The output is `2, -3, 0.75`. `ℕ` excludes zero. Use `ℕ₀` when zero is allowed. These declarations check membership in the named domains. They do not infer a range from surrounding business rules.
+
+#### Interpret uncertain date wording explicitly
+
+An exact date string can be read directly without calling a model. `Interpret` is an explicit fallback for wording the exact date reader cannot parse. It returns either a date or nothing, and marks a nonempty model result as inferred. This makes the extra judgment visible in the source and lets later rules distinguish an inferred date from an exact read or a user-confirmed date.
+
+```englishscript-dev
+EnglishScript 1.36.
+Let raw be "the Thursday after Memorial Day".
+Let chosen (date, if any) be nothing.
+Interpret raw as a date using a model and set chosen to the result.
+If chosen was inferred:
+  Say "inferred".
+```
+
+With the test model returning `"2026-05-28"`, the output is `inferred`, and the model is called once with the original wording. If the model cannot return a date, `chosen` remains nothing and is not marked inferred. This tests tagging and optional-value behavior. It does not verify that the model interpreted the phrase correctly. Confirm the date with a person when the decision requires it.
+
+#### Compare two candidates and rank a list
+
+`Compare` asks a judge to assess two values against a stated criterion. The system sends both candidate orders and combines the returned preference scores for the original first value. An exact tie abstains, even when no margin was requested. `Rank` asks for a separate score for each item against the criterion, then sorts by those scores and returns the original values. It does not compare every pair. Both need a judge connected at run time. A declared allowance can refuse a call before it reaches the provider.
+
+```englishscript-dev
+EnglishScript 1.36.
+Compare "Short clear reply." and "Long vague reply."
+  by "clarity and directness"
+  and let winner be the result and let certainty be the likelihood.
+Say "{winner}: {certainty}".
+```
+
+With the test judge returning `80%` preference for the first item in both presentation orders, the output is `Short clear reply.: 80%`. With conflicting order-sensitive scores, the two results are averaged. An exact 50/50 result leaves `winner` as `nothing`. A requested margin can also leave it as `nothing` when the evidence does not separate the choices enough.
+
+```englishscript-dev
+EnglishScript 1.36.
+Compare "A" and "B" by "clarity" and let winner be the result.
+If winner is nothing:
+  Say "Send for review".
+Otherwise:
+  Say winner.
+```
+
+When both presentation orders return a 50/50 tie, this says `Send for review` even without a requested margin.
+
+```englishscript-dev
+EnglishScript 1.36.
+Let drafts be a list of "Draft A", "Draft B" and "Draft C".
+Rank drafts by "clarity and directness" and let ordered be the result.
+```
+
+The test judge scores `Draft A` and `Draft C` equally above `Draft B`. Ties keep their original order, giving `Draft A, Draft C, Draft B`. Ranking keeps every input position exactly once, including duplicates. It sends one scoring request per item for lists of 2 through 250 items. Shorter lists return without a call. Longer lists fail before any item is sent. System 3 can prove equal length and membership in both directions. It leaves the winner unknown because the judge decides the order.
+
+#### Limit a group of model calls
+
+```englishscript-dev
+Quick consideration is a thinking profile with:
+  at most 2 model calls.
+  at most 100 generated tokens.
+  within 1.5 seconds.
+  effort low.
+With quick consideration:
+  Ask the model "Summarize the delivery delay." and let response (text) be the reply.
+  Say response.
+```
+
+Each block starts a fresh budget. A nested call counts against every active profile. The listener must declare a maximum reply size and report actual usage. The program refuses a call if the largest possible reply would exceed the remaining budget. `within` is a positive time limit for the whole block; the call is refused before dispatch if the deadline has passed, and a reply that arrives after it is refused too. A nested profile shares the outer deadline, and the lowest active effort setting is sent to the provider. Time and effort are optional: if omitted, there is no profile time limit and effort defaults to `medium`. Each may be declared at most once. `tests/test_profile_limits.py` checks expired calls, late replies, nested limits and provider-context isolation.
+
+#### Read a record from a message
+
+```englishscript-dev
+A complaint is a record with:
+  a customer issue (text).
+  an urgency (percent).
+A complaint is understood from a message (text), grounded in its passages, where:
+  its urgency must be between 20% and 80%.
+  it should faithfully represent the message (at least 85%).
+Let message be "The delivery is late. Urgency is 70%.".
+Understand message as a complaint and let extracted be the result.
+Say extracted's customer issue's value.
+```
+
+`Understand` uses the same source text for extraction and assessment. Each extracted value needs a supporting passage. The range check is exact. The assessment of faithfulness is the judge's opinion. Either check can prevent the program from accepting the result.
+
+#### Compare meanings and sort by more than one property
+
+Use a judge when the relation is a matter of interpretation. The question and threshold are visible at the decision.
+
+```englishscript-dev
+If according to a judge, "replace the seal" resembles "repair the gasket" with at least 80% confidence:
+  Say "Review these requests together."
+```
+
+In a standalone `If` or `Otherwise if`, choose `resembles`, `means the same as`, `discusses`, `is relevant to`, `contradicts`, `satisfies the intention of` or `is preferable to … by …`. Preference checks both presentation orders. An identical cached question about the same literal texts can reuse its confidence. A proof about a threshold says nothing about whether two texts are equal. A judgment cannot establish verified evidence.
+
+To use several sort keys, name them in priority order. Each key has its own direction.
+
+```englishscript-dev
+A supplier has a cost (number) and a rating (number).
+There is a supplier called Alpha whose cost is 2 and whose rating is 5.
+There is a supplier called Beta whose cost is 1 and whose rating is 8.
+There is a supplier called Gamma whose cost is 1 and whose rating is 6.
+Let candidates be a list of Alpha, Gamma and Beta.
+Let results be candidates in order of cost ascending then rating descending.
+For each supplier in results:
+  Say the supplier's name.
+```
+
+Beta and Gamma cost the same, so the higher rating puts Beta first. Alpha comes last. Ties on every key keep the original list order. Use stored fields for this form. Sorting by a recorded judge score makes no further judge calls and the resulting order still depends on an opinion. A missing key sorts last in ascending order and first in descending order.
+
+#### Keep a purpose beside the promises that can be checked
+
+```englishscript-dev
+To increment a count (number), giving (number):
+  This verb changes nothing.
+  This verb produces no external effects.
+  This verb never fails.
+  On success, the answer is the count + 1.
+  The answer is the count + 1.
+The purpose of increment is "Count the next arrival.".
+```
+
+The purpose explains why a person wants this calculation. The postcondition says exactly what it must return. A person still decides whether counting by one meets the stated purpose.
+
+Save the example as `counter.english`. Put `  The answer is 1 + the count.` in `body.english` with the same indentation as the original body. Run `python -m englishscript --synthesize counter.english --target increment --candidate body.english`. The checker accepts the reversed addition and rejects a body that adds two or always fails. Both files stay unchanged.
+
+To ask a configured model for a replacement, use `--model SPEC` in place of `--candidate body.english`. The request includes the purpose, signature, written contracts and formatting instructions. Review those sentences before sharing them with a provider. The current body and other verbs stay out of the request. The command prints a proposal only after the retained proof obligations hold. It never runs or installs the proposed body.
+
+A target must be a single verb in the entry file with an existing body, a success promise, a promise of no failure and explicit limits on changes and external effects. The development checker refuses proposals that add assumptions or rewrite the contracts. It checks the written promises. It cannot determine whether the author omitted a requirement.
+
+To trace an existing decision without a provider, run `python -m englishscript apps/maintenance/desk.english --decision assess`. The HTML view shows the $200 boundary and the later calls skipped when the estimate exceeds it. It links to the visible source, declared purpose and available proof results. Recompile after changing a chapter. The view withholds stale proof results and reports when it has no evidence.
+
+#### Follow a chain of facts
+
+```englishscript-dev
+A finite relation named reports from text to text has facts:
+  "Maya" and "Lin".
+  "Lin" and "Rin".
+  A rule says reports(employee, manager) when reports(employee, middle) and reports(middle, manager).
+If the reports relation contains ("Maya", "Rin"):
+  Say "Maya reports to Rin through Lin."
+```
+
+The rule adds indirect reporting relationships until it finds no new pairs. This form uses local, two-column facts and literal queries over text and numbers. Each variable must be bound by a positive premise before a negative premise can use it. A cycle through negation is refused. Exceeding a work limit raises a problem. A missing pair is meaningful only within the supplied facts and rules.
+
+#### Ask several perspectives to review one proposal
+
+Give the panel a threshold and keep the decision and vote counts in separate variables. Two people who approve a change are enough to carry it. If each person chooses a different answer, there is no decision.
+
+```englishscript-dev
+An approval is one of approve, reject or defer.
+A review panel has perspectives:
+  "financial advisor".
+  "customer advocate".
+  "operations manager".
+Let the proposal be "Extend the support desk hours."
+Assess the proposal with the review panel requiring at least 2 of 3 in agreement
+  and let decision (approval, if any) be the consensus
+  and let totals (map from approval to number) be the vote counts.
+In every case, if the entry for approve in totals or else 0 is at least 2, decision is approve.
+```
+
+The map includes every choice, even those with zero votes. An abstention adds no vote. Add `and let votes (list of text) be the breakdown` to see each perspective’s response. The decision is `nothing` when no choice reaches the threshold. All three outputs carry the status of an opinion.
+
+The proof checks how the program counts votes. It says nothing about the quality or independence of the judgments. Ask for vote counts to make a consensus rule available to the prover. It can follow individual outcomes through 1,024 combinations. For larger panels it checks the possible vote totals, including any allowed abstentions. A count alone cannot reconstruct an individual vote.
+
+By default, one judge supplies all three perspectives. To request a particular provider, write `"customer advocate" using "second reader".` in the declaration. The host gives `program.run` or `program.run_async` a `panel_providers` dictionary keyed by the exact alias. Each `PanelJudgeBinding` receives a perspective request and returns a declared choice, a distribution over the choices or `None` to abstain. A missing binding stops the assessment before any provider call. An explicitly scoped mock takes precedence. The certificate reports the aliases the program asks for. It cannot establish who answered at runtime.
+
+#### Check rules over a finite request lifecycle
+
+These examples use the `1.36` syntax header. A `Once` rule checks whether a forbidden state is reachable after the trigger. A `Check` asks whether every permitted path from the named starting state reaches one of the goal states within the given number of state changes.
+
+```englishscript-dev
+EnglishScript 1.36.
+A request status is one of draft, submitted, shipped, or cancelled.
+A request status begins as draft.
+A request status may move from draft to submitted.
+A request status may move from submitted to shipped.
+A request status may move from draft to cancelled.
+A request is a kind of thing.
+A request has a status (request status).
+Once a request is shipped, it may never become cancelled.
+```
+
+The rule holds for this graph. If the permitted transition from `draft` to `cancelled` is changed to a transition from `shipped` to `cancelled`, the checker reports that path as a counterexample. The check covers every transition in the declared finite lifecycle. It cannot cover transitions missing from the declaration.
+
+```englishscript-dev
+EnglishScript 1.36.
+A request status is one of submitted, assigned, or escalated.
+A request status begins as submitted.
+A request status may move from submitted to assigned.
+A request status may move from submitted to escalated.
+A request is a kind of thing.
+A request has a status (request status).
+Check the request lifecycle for up to 1 state change:
+  Start from submitted.
+  Reach assigned or escalated.
+```
+
+This check holds because both allowed next states meet the goal in one change. If a goal is reachable only after more changes than the limit, the result is `unknown`; the tool does not call that a failure. A reachable repeating cycle or a path that stops before the goal disproves the claim. These checks reason over the stated lifecycle graph and its finite bound. They do not prove real-world timing or behavior outside that model.
+
+### 18.9 More checked development-branch forms: 1.37–1.41
+
+These are development-checkout examples, not claims about a published release. Each example below has been compiled or exercised by the named public test suite. The proof boundary matters: a passing sample is evidence for that sample; a symbolic result covers only the supported fragment and stated assumptions.
+
+#### Compare a new chapter with its predecessor (1.37)
+
+`Compared with` checks a named pure worked-out value in a project-local earlier chapter. It aligns argument roles by name position and type, then checks the stated relation over the old input domain. The earlier chapter's preconditions remain in force; a new precondition that rejects an input the old version accepted is itself a change.
+
+```englishscript-dev
+EnglishScript 1.37.
+Compared with "pricing_v1.english":
+  For every order (USD),
+    the new discount of the order is at least the previous discount of the order.
+
+To work out the discount (USD) of an order (USD):
+  This value works only when the order is at least $0.
+  The answer is 15% of the order.
+```
+
+With `pricing_v1.english` defining a 10% discount for every nonnegative order, the compatibility promise holds symbolically. A 5% replacement produces a counterexample. The focused tests cover both outcomes. The separate `--diff` command can use seeded samples when symbolic comparison is unsupported, but labels those results empirical; a finite sample cannot prove equivalence. Worked-out values are the supported comparison target: matching actions are skipped, and unsupported calculations are not promoted to universal proofs. The public `--diff` behavior is covered by `tests/test_cli_integration.py` and `tests/test_sa_1_37_e12.py`.
+
+#### Keep exact ranges and shared dependencies (1.38)
+
+`from <low> to <high>` creates an exact interval. An `always` comparison makes a universal claim; `could` asks whether a supported possibility exists. If two expressions share the same interval source, affine reasoning can preserve that dependency.
+
+```englishscript-dev
+EnglishScript 1.38.
+Let renovation be from $8,000 to $12,000.
+Let furniture be from $2,000 to $3,000.
+Let budget be $16,000.
+Let remaining be budget - renovation - furniture.
+
+In every case, remaining is always more than $0.
+If remaining could be less than $2,000:
+  Say "Request firmer quotes.".
+```
+
+The exact enclosure is `$1,000` to `$6,000`; the positivity claim holds and the branch runs. Subtracting one interval variable from itself gives exactly zero, while two independently declared intervals with identical endpoints are not assumed to be the same value. Reversed bounds and division by a range containing zero are refused. Nonlinear or otherwise unsupported possibility claims remain `unknown`, rather than being inferred from a conservative enclosure. `tests/test_intervals.py` covers these cases.
+
+#### Let a judge order search, while exact search decides (1.39)
+
+Guidance may reorder candidate branches in a bounded exact `Find` search. It cannot supply a candidate, remove a candidate, or decide the optimum. The call cap is a positive compile-time whole number no greater than 200.
+
+```englishscript-dev
+EnglishScript 1.39.
+Find x, y ∈ ℕ₀ where:
+  x + y ≤ 6.
+Maximize 3x + 2y.
+Guided by a judge estimating "which next value has more promise",
+  using at most 2 judge calls.
+If none exists:
+  Fail because "No solution.".
+Say "{x}, {y}.".
+```
+
+The exact optimum is `6, 0` whether the judge's advice is valid, malformed, or unavailable. Guidance is skipped if no judge is configured. Protected state cannot be sent as guidance. Tests in `tests/test_search_order.py` exercise reordered search, malformed advice, privacy refusals, and the async fallback; they do not establish that guidance improves speed.
+
+#### Pin the root authority chapter (1.40)
+
+A program may import one constitution first and pin it to a canonical source digest. The imported file starts with `This chapter is a constitution.`. Its pin is checked before the program uses other chapters. In this checkout, loading and selected authority checks are exercised; amendment checking is a Python API, not an EnglishScript sentence or CLI command.
+
+```text
+This chapter is a constitution.
+To purchase:
+  Stop.
+Nobody may purchase.
+```
+
+The main program uses the digest computed for that exact canonical chapter:
+
+```englishscript-dev
+EnglishScript 1.40.
+Use the constitution chapter as the constitution pinned to "<canonical-sha256>".
+```
+
+The test computes the pin with `englishscript._constitution.canonical_sha256`, writes the root chapter into the project folder, and imports it as the first chapter. Changed content, authority added outside the pinned root, and unruled writes or external effects are refused in the tested paths. `check_constitution_non_weakening(old_source, new_source)` checks only a limited authority-rule fragment; it does not prove general policy equivalence. See `tests/test_constitution.py`.
+
+#### Verify and install a procedure revision (1.41)
+
+`This verb may be rewritten.` opts a pure, total workout into in-language revision. State the input conditions, effects, failure behavior and result bounds as the contract. `A revision called <name> for <verb>:` declares a candidate body, which is checked against that contract at compile time. `Verify a revision called <name> for <verb>:` is also accepted for the same declaration. Either form makes the checked candidate available; neither installs it.
+
+```englishscript-dev
+EnglishScript 1.41.
+To calculate discount for a purchase (money), giving (money):
+  This verb may be rewritten.
+  This verb works only when the purchase is at least $0.
+  This verb changes nothing.
+  This verb produces no external effects.
+  This verb never fails.
+  By the end, the answer is at least $0.
+  By the end, the answer is at most 20% of the purchase.
+  The answer is 10% of the purchase.
+A revision called summer rates for calculate discount:
+  The answer is 5% of the purchase.
+Install summer rates.
+Calculate discount for $100 and let first be the result.
+Say first.
+Let current be the active revision of calculate discount.
+Say current.
+Restore calculate discount to the original.
+Calculate discount for $100 and let second be the result.
+Say second.
+```
+
+This says `$5`, `2`, then `$10`. Revision 1 is the original body. `Install` makes the named revision active. `Restore <verb> to the original.` selects revision 1; `Restore <verb> to revision <number>.` can select any existing revision by number. The active revision can be read as a number. Calls through a first-class verb value use the active body too. If the same verified body is declared and installed again after restoring another revision, it reuses its existing revision ID instead of adding a duplicate. Verification checks the declared contract and is not a claim that the contract captures every business requirement.
+
+Suppose a strand calculates a 10% discount on `$600` and waits for confirmation. While it waits, the host installs a new rule that gives 5% below `$500` and 20% from `$500` upward. The waiting strand still calculates `$60` when it resumes. A new strand calculates `$120`. Each strand keeps the revision it first used for each verb until it finishes or is cancelled. Calls outside a strand use the current revision.
+
+Each outer revision call has a budget of 100,000 counted steps, shared with nested calls. Executing a statement and entering a loop iteration both consume steps. Exhaustion stops the call. This limit does not measure elapsed time or memory.
+
+A host can supply a candidate rule and signed evidence in `Program.run(checked_rules=...)` or `run_async`. The program chooses where the rule applies and when to stop using it.
+
+```text
+Admit the checked rule "weekday rate" for calculate discount.
+Calculate discount for $100 and let savings be the result.
+Say savings.
+Withdraw the checked rule "weekday rate" for calculate discount.
+```
+
+The name selects a host-supplied `CheckedRuleEvidence` entry for a rewritable verb. Admission checks the signatures, the separate training and holdout sets, the candidate guard, the verb's contract and agreement with its active revision on applicable examples. A proof covers the contract. Agreement on examples only covers those examples. Calls outside the guard use the ordinary verb. Withdrawal removes the route for this world. The host cannot combine this binding with a revision ledger or a recording transcript. See the [checked rule program tests](../tests/test_checked_rule_program.py) for the trusted host setup.
+
+An install or restore is an explicit program action, not a host approval at `world.settle()`. It must be a top-level sentence; putting it inside a conditional, loop, reaction, `Try` or `Suppose` is refused. A failed `Try` cannot roll back the action. Installation can happen after an asynchronous wait, and subsequent calls use the installed body. Without `--revision-ledger`, revisions live only in memory for the current run; the CLI ledger can persist them across runs, subject to the trust limits below.
+
+```python
+from englishscript._revision import offer_revision, restore_revision
+
+result = offer_revision(world, "calculate discount", candidate_source)
+if result.error is None:
+    world.settle()
+restore_revision(world, "calculate discount", 1)
+world.settle()
+```
+
+
+The CLI can persist the verified revision history and active selection across program runs:
+
+```text
+python -m englishscript run . --revision-ledger state/revisions.json
+```
+
+The ledger's default seal is an unkeyed SHA-256 checksum. It detects accidental damage, but it does not authenticate the file: someone who can edit it can also make a new checksum. Set `ENGLISHSCRIPT_REVISION_LEDGER_KEY` in the process environment to authenticate the ledger with HMAC-SHA-256. An older, previously valid ledger can still be replayed, so set `ENGLISHSCRIPT_REVISION_LEDGER_MINIMUM_EPOCH` to a trusted nonnegative minimum when rollback must be blocked. The minimum must be protected outside the ledger; an unkeyed ledger alone cannot provide authenticity or anti-rollback protection. The CLI reads these settings from the environment, not program code. `--revision-ledger` is for an actual program run.
+
+The Python API remains available to hosts, and both it and the source forms use the limited pure, deterministic verifier, which fails closed on effects, shape changes, failures, or unknown proof obligations. In-language installation is restricted to rewritable verbs declared in the entry program; it cannot rewrite a target imported from another chapter. Revision names cannot collide with program names, and an ambiguous `Install` that could call a user verb is refused. `tests/test_revision_syntax.py` checks both declaration spellings, installation, active-version query, restore, ID reuse and rejection cases; `tests/test_revision_ledger.py` and `tests/test_amendment_cli.py` check persistence, authentication and the minimum epoch.
+
+#### Additional checked forms on this branch
+
+**Guard a numeric calculation with ordered cases.** A piecewise definition tries its rows in order. If the compiler can prove the guards cover the entire required numeric input range, an `otherwise` row is not needed. A later row that can never be reached is rejected. A numeric partition does not prove that an optional input exists; check or require that separately.
+
+```englishscript-dev
+EnglishScript 1.25.
+A order is a record with a total (money).
+The shipping cost of an order is:
+  $0 when its total < $50.
+  $5 when its total ≥ $50.
+Let the cheaper shipment be an order whose total is $49.99.
+Let the boundary shipment be an order whose total is $50.
+Say the shipping cost of the cheaper shipment.
+Say the shipping cost of the boundary shipment.
+```
+
+This says `$0` and `$5`. The first matching row wins, including when rows overlap. The compiler refuses a fully shadowed row because its guard cannot contribute a result. In a `To work out` body, a guard also refines the value range available to the proof checker. `tests/test_equation_guards.py` checks boundaries, ordering, shadowing, optional inputs and a proved return range.
+
+**Match records with a bounded pair scan.** `Match each` uses `Only pair when` before asking the judge. Equality on stored fields selects matching groups. A single inequality between exact numeric fields can select a range. Both preserve source order. Other conditions use a broader scan. `Judge at most` bounds candidate pairs. Exceeding the limit stops the scan before any judgement.
+
+```englishscript-dev
+EnglishScript 1.13.
+A charge has a merchant (text) and an amount (USD).
+A receipt has a vendor (text) and an amount (USD).
+There is a charge called C1 whose merchant is "Shop A" and whose amount is $10.
+There is a receipt called R1 whose vendor is "Shop A" and whose amount is $10.
+Match each c in all charges to at most one r in all receipts:
+  Only pair when r's amount is c's amount.
+  Judge whether they are "the same purchase" with at least 80% confidence.
+  Judge at most 200 pairs.
+  Let paired be the matches, missing be the unmatched and unclear be the ambiguous.
+```
+
+The exact-key check narrows the candidate set before judgement. If several records share a key, all resulting pairs still count toward the limit. The condition must remain an ordinary conjunct to be used as a key; putting it under `or` would omit valid matches. `tests/test_join_blocking.py` checks candidate counts and confirms that over-budget scans do not call the judge.
+
+These smaller constructs illustrate the same discipline: readable declarations compile to explicit behavior, while claims must be proved from the compiled rule.
+
+**`Before leaving`** registers cleanup for the current scope. Cleanups run last-in, first-out on ordinary completion, a returned answer, or recoverable failure; a loop's cleanup runs at the end of each iteration. Cleanup also participates in proof. It cannot contain a nonlocal exit, and `End the program.` does not run it.
+
+```englishscript-dev
+EnglishScript 1.41.
+Before leaving:
+  Say "first".
+Say "body".
+Before leaving:
+  Say "second".
+Say "end".
+```
+
+Output is `body`, `end`, `second`, `first`. `tests/test_defer.py` covers ordinary, failing, returning, loop, and async cleanup paths.
+
+**Result multiplicity** states how many answers a workout is allowed or required to produce. The promise must fit the declared result type; for example, a list can promise at least one answer, while an optional scalar can promise at most one. An explicit failure is not counted as an absent answer.
+
+```englishscript-dev
+EnglishScript 1.41.
+To find values, giving (list of numbers):
+  This verb gives at least one answer.
+  The answer is a list of 1 and 2.
+
+To look up, giving (number, if any):
+  This verb gives at most one answer.
+  The answer is nothing.
+```
+
+`tests/test_multiplicity.py` proves the nonempty list promise and the optional no-answer case, and rejects promises that contradict the result type or each other. When a workout proves it gives at least one answer, `first`, `last`, `smallest`, `largest` and `average` selections from its result are definite values. An empty, mutable, or unproved list keeps those selections optional; the promise cannot make a runtime-empty list safe.
+
+**Compile-time calculation** uses `Before running` on a top-level `always` declaration. The compiler calculates the value once from earlier constants and supported pure workouts. Keep approximate `real` calculations in an ordinary `Let` declaration so they use the same rounding as the rest of the program.
+
+```englishscript-dev
+EnglishScript 1.41.
+Before running, let x always be 3.
+Before running, let y always be x * 4.
+Say y.
+```
+
+This prints `12`. Runtime values, effects, unsupported expressions, divide-by-zero, and violated refinements are rejected before the program runs. `tests/test_compile_time.py` exercises these checks.
+
+**Which checks need a judge?** A `must` clause applies every time someone supplies a value of the declared type. A `should` clause supplies a goal for an explicit assessment. Creating the response makes no external call.
+
+```englishscript-dev
+EnglishScript 1.41.
+A customer response is text where:
+  it must contain "ORD-42".
+  the number of words in it must be at most 12.
+  it should be respectful (at least 85%).
+Let response (customer response) be "We received your return for ORD-42.".
+Assess the quality goals of response and let confidence (percent) be the result.
+Say confidence.
+```
+
+The last two sentences require a judge. A missing judge or a score below the requested minimum raises a recoverable problem. With several goals, the result is the lowest passing score. This is an opinion. The prover cannot establish that the reply is respectful.
+
+**When does a commitment become overdue?** The clock can advance while a program waits. Keep the particular obligation in a variable so a later action can refer to it unambiguously.
+
+```englishscript-dev
+EnglishScript 1.41.
+A party has a title (text).
+There is a party called Store whose title is "Shop".
+There is a party called Alice whose title is "Alice".
+Whenever an obligation becomes overdue:
+  Say "Check the delivery.".
+Record that Store owes Alice a delivery within 2 seconds and let commitment be the obligation.
+Wait 5 seconds.
+Say commitment's status.
+```
+
+The reminder runs at two seconds. The final sentence prints `overdue` at five seconds. Insert `Discharge commitment.` before the wait to finish the obligation on time. A pending deadline alone cannot keep a finished program running.
+
+**Which field can I edit?** A two-way `Keep` lets the writer supply either of two measurements. The calculation must have one exact inverse.
+
+```englishscript-dev
+EnglishScript 1.41.
+A reading has a celsius (number) and a fahrenheit (number).
+There is a reading called Meter whose celsius is 0 and whose fahrenheit is 32.
+Keep Meter's fahrenheit as Meter's celsius * 1.8 + 32, flowing in both directions.
+Set Meter's fahrenheit to 86.
+Say Meter's celsius.
+Set Meter's celsius to 20.
+Say Meter's fahrenheit.
+```
+
+This prints `30` and `68`. If a rule refuses either value, both fields keep their earlier values. When a calculation depends on two inputs, name the one that should change. For example, `Keep Meter's total as Meter's subtotal + Meter's tax, flowing in both directions, adjusting subtotal and preserving tax.` Setting the total to 50 with tax fixed at 5 makes the subtotal 45. These updates apply to top-level edits of mutable number fields on one named thing. Proofs about the inverse calculation can return `unknown`.
+
+**Page rules and proofs.** A `Keep` rule describes the state the page should maintain. A `provably` claim asks System 3 to check the rule. Adding the claim alone cannot change what the page shows.
+
+```englishscript-dev
+EnglishScript 1.41.
+Use the page library.
+Let item count be 0.
+Let admin access be no.
+There is a button called Checkout whose label is "Pay now".
+There is a button called Wipe whose label is "Delete all".
+Keep Checkout disabled when item count is 0.
+Keep Wipe omitted unless admin access is yes.
+Checkout is provably disabled when item count is 0.
+Wipe is provably omitted unless admin access is yes.
+```
+
+The two matching proof results hold. Removing a corresponding `Keep` or changing its condition causes the compiler to reject the promise with a counterexample; an unsupported condition fails closed as unknown. The public proof tests `tests/test_ui_proof.py` exercise these relationships. Separate W4 tests exercise DOM omission, detach/remount behavior, and privacy; they do not establish every certificate claim described in the broader proposal.
+
+### 18.10 Single-use values, generators, attributed accounts, and time-bounded knowledge
+
+#### Make a value single-use
+
+A `single-use record` represents something that must be handed off or disposed of exactly once, such as a prescription token. A procedure role marked `consuming` takes responsibility for that handoff. At the call site, the value is used up and cannot be read or passed again.
+
+```englishscript-dev
+EnglishScript 1.41.
+A prescription token is a single-use record with:
+  a patient code (text).
+  a medicine (text).
+
+To dispense a prescription (consuming prescription token) at a pharmacy (text):
+  Say "Dispensing {the prescription's medicine} at {the pharmacy}."
+
+Let rx be a prescription token whose patient code is "P-14" and whose medicine is "Amoxicillin".
+Dispense rx at "North Wing".
+```
+
+This says `Dispensing Amoxicillin at North Wing.` The consuming procedure must use its role exactly once. Every branch must agree on whether a local value was consumed, and a local single-use value must be consumed before leaving its scope. It cannot be copied, returned as an ordinary value, or stored in a field or collection. A borrowed role cannot pass it to a consuming procedure. A loop cannot consume an outer value, and a linear value cannot cross a strand boundary. `Before leaving` can consume a local value during cleanup. These checks enforce ownership flow in the written program; they do not provide transactional recovery for external effects.
+
+#### Produce a stream one value at a time
+
+A verb ending `, giving each (<type>)` is a pull generator. It produces one value at each `Give the next value` sentence. Consume it with `For each <name> in <generator call>:`.
+
+```englishscript-dev
+EnglishScript 1.41.
+To produce letters, giving each (text):
+  Give the next value "A".
+  Give the next value "B".
+For each letter in produce letters:
+  Say the letter.
+  Stop repeating.
+```
+
+The output is only `A`: the generator is lazy, so stopping the loop does not evaluate the second yield. It closes when exhausted, stopped, or failed. `Give the next value` belongs directly in the generator body or directly inside one `For each` loop; nested yield blocks are refused. The generator's calls and effects remain part of the procedure. In particular, a file write inside a generator still breaks a promise that the consuming procedure has no external effects. System 3 treats yielded values as unknown rather than assuming the generator's runtime output.
+
+#### Keep a person's account separate from the program's state
+
+`According to` records what a speaker claims about a stored property or adjective. The subject’s actual state stays unchanged.
+
+```englishscript-dev
+EnglishScript 1.41.
+A package can be delivered.
+A package has a delivery status (text).
+A participant has a role (text).
+Let parcel be a new package whose delivery status is "pending".
+Let customer be a new participant whose role is "customer".
+Let courier be a new participant whose role is "courier".
+
+According to the customer, the parcel is delivered.
+According to the courier, the parcel is not delivered.
+According to the customer, the parcel's delivery status is "lost".
+According to the courier, the parcel's delivery status is "arrived".
+Let review be "pending".
+If the customer and the courier disagree about whether the parcel is delivered:
+  Set review to "manual".
+  Say "The reports disagree".
+In every case, if the customer and the courier disagree about whether the parcel is delivered, review is "manual".
+Let report be the accounts of the parcel.
+For each account in the report:
+  If the account's speaker is the customer and the account's claimed value is "lost":
+    Say "Customer reports lost".
+  If the account's speaker is the courier and the account's claimed value is "arrived":
+    Say "Courier reports arrived".
+```
+
+This says `The reports disagree`, `Customer reports lost`, and `Courier reports arrived`. The parcel's delivery status remains `pending`. A missing account yields `nothing`. Disagreement requires accounts from both speakers. A private claim stays private when it appears in a report. Removing a speaker or subject removes their accounts. Rolling back a `Try` also rolls back claims.
+
+The program can prove how it responds to a disagreement while leaving the delivery itself in doubt. Setting `review` to `"denied"` breaks that promise. A proof about a reported fact never establishes that the report is true.
+
+#### Mark a typed value's source and expiry
+
+`Known <value> from "<source>" [for <duration>]` wraps a typed value with a source label, the time it was recorded, and optionally an expiry. The source must be a quoted text literal. It is provenance written by the program author, not authentication that the named source actually supplied the value.
+
+```englishscript-dev
+EnglishScript 1.41.
+Let debt be known no from "credit report" for 1 day.
+Whenever debt is no longer current:
+  Say "Refresh the report".
+Say the current value of debt.
+Wait 1 day.
+```
+
+The program first says `no`, then `Refresh the report`. At the exact expiry time the value is stale. `The current value of` unwraps only a current `known` value; it fails recoverably for `unknown`, `disputed`, or stale values instead of treating them as false. The `Whenever <name> is no longer current:` reaction is top-level and runs when a timed known value expires. Replacing the value reschedules expiry for the new fact. Expiry and source metadata do not prove the source's accuracy or refresh the information automatically. The public tests are `tests/test_knowledge.py`.
+
+### 18.11 Bounded proposals, reassessment, supervision, and schema upgrades
+
+#### Ask for drafts, a typed plan, or a revision
+
+`Propose N` asks for a list of exactly `N` distinct typed items. A malformed count, duplicate item, or wrong-shaped reply is retried with a complaint. The count is from 1 through 20.
+
+```englishscript-dev
+EnglishScript 1.41.
+Propose 2 "Draft two distinct names." and let drafts (list of text) be the result.
+Say item 1 of drafts.
+```
+
+With a listener that first replies `alpha` twice and then replies `alpha` and `beta`, this says `alpha` after two calls. The result is a model proposal, not verified evidence.
+
+`Plan` requests one value of a declared type. An optional `where` condition checks the returned value deterministically and retries a bad reply.
+
+```englishscript-dev
+EnglishScript 1.41.
+A delivery plan is a record with a load (number).
+Plan "Plan this delivery." and let schedule (delivery plan) be the result where schedule's load is at most 10.
+Say schedule's load.
+```
+
+With replies whose loads are `15` and `8`, the program says `8`. The limit constrains the load. It cannot establish that the plan is useful. `Imagine N` returns a list like `Propose N` and marks its values imagined. `Revise` allows up to five rounds. Each accepted draft must keep every required term. You can supply quoted words or text variables. The program reads those variables once, before the first critique.
+
+```englishscript-dev
+EnglishScript 1.41.
+Let draft be "ACME order 42 ships tomorrow".
+Let order code be "42".
+Revise draft using "accuracy and clarity" up to 3 rounds preserving "ACME" and the order code and let polished (text) be the result.
+Say polished.
+```
+
+If a later draft drops `ACME` or the order code, the earlier valid draft survives. To compare acceptable drafts, end the request with `, scored by the number of items in the words of polished.` The highest score wins and the earlier draft wins a tie. A score never turns a model’s opinion into verified evidence.
+
+#### Retry a proposal with a typed fallback
+
+`Propose until accepted` repeats its indented request and checks the named result against exact conditions. It allows 1 through 8 attempts. After the limit, `Otherwise` must assign the result variable a value of the same type or end the program. The rejected candidate is not available in `Otherwise`, and the fallback value is not rechecked by `Accept when`.
+
+```englishscript-dev
+EnglishScript 1.41.
+Propose until accepted, at most 2 times:
+  Ask the model "Propose a monthly schedule." about "the loan" and let plan (text) be the reply.
+Accept when:
+  plan is "complete".
+Otherwise:
+  Set plan to "officer-reviewed".
+Say "{plan}".
+```
+
+If both replies are `short`, the program says `officer-reviewed` after two requests. Checks run in order and stop at the first failure. This lets an earlier check rule out zero before a later division. The next request includes the failed public condition, here `plan is "complete".` The compiler refuses protected or judge-based acceptance checks.
+
+The fallback sets its own value. It can read `plan` after replacing it. A promise after the block must hold both when a reply passes and when the fallback continues. Even a check such as `offer is offer` cannot rule out an unreadable reply. A missing model or a failed fallback can still interrupt the program.
+
+#### Remember a confirmed answer during this run
+
+```englishscript-dev
+A confirmed cache called Discounts maps text to percent.
+Ask the model "Suggest a discount." and let rate (percent) be the reply.
+Confirm rate with the user.
+Try:
+  Save confirmed rate for "standard" in Discounts.
+If that fails:
+  Say "No discount saved.".
+Look up "standard" in Discounts and let saved rate be the result.
+If saved rate is not nothing:
+  Say saved rate.
+```
+
+A missing key gives `nothing`. A confirmed value can be looked up again without calling the model. If the user declines, the save fails and the program says “No discount saved.” Changing the suggestion clears its confirmation. An exact value such as `5%` can be saved directly.
+
+The cache belongs to this chapter and this run. A failed `Try` and a completed `Suppose` restore the earlier entries. Restoring a public snapshot is refused if a confirmation has changed since the snapshot. Confirmation evidence does not follow a value through a procedure parameter.
+
+#### Reconsider a stored assessment
+
+Declare the assessment field with the standard record shape, then name the judged adjective, the evidence, and the field to update. `Reconsider` calls a judge and stores its result; it cannot be replaced by an ordinary write to the assessment field.
+
+```englishscript-dev
+EnglishScript 1.41.
+An assessment of any value type is a record with:
+  a value (value type).
+  a likelihood (percent, if any).
+  a fingerprint (text).
+  an assessment time (text).
+  a judge provider (text).
+  a superseded mark (yes or no).
+
+A transaction has an evidence statement (text) and a suspicion (assessment of percent, if any).
+A transaction is suspicious according to a judge when:
+  "It requests a secret."
+  "It creates time pressure."
+There is a transaction called T whose evidence statement is "Send your password now.".
+Reconsider whether T is suspicious about T's evidence statement and set T's suspicion to the assessment.
+```
+
+The stored record includes the judge's value, evidence fingerprint, time, and provider. A later reassessment archives the previous one as superseded and asks the judge again. The subject named after `set` must be the same subject whose evidence was assessed. Reconsidering the same subject and field is limited to five calls per minute. The judgment is an opinion, not a proof that the predicate is true.
+
+#### Restart a supervised worker within a bound
+
+At the top level, `Supervise worker "<name>"` runs an independent worker body. The restart allowance is the maximum restarts during the stated failure window; the delay is the wait before another attempt.
+
+```englishscript-dev
+Supervise worker "feed" with up to 1 restart in 10 seconds, waiting 1 second between attempts:
+  Say "attempt".
+  Wait 1 second.
+  Wait -1 seconds.
+Wait 5 seconds.
+Say "done".
+```
+
+With the simulated clock, the worker starts twice, reports the failed negative wait after the restart allowance is used, and the main program continues to say `done`. Only recoverable worker failures are offered to the restart handler; nonrecoverable programming errors still fail the run. The worker finishes when its body completes, and then its handler is removed. This syntax supervises one named worker with a one-for-one restart policy; it is not a general cluster manager.
+
+#### Supervise workers with dependencies
+
+Declare each worker by name and put any dependencies in its header. The selected strategy determines which workers restart after a failure. Workers start in dependency order. The restart budget is shared across the group and applies within the stated sliding window.
+
+```englishscript-dev
+Supervise workers with up to 1 restart in 10 seconds, waiting 1 second between attempts, restarting the failed worker and every worker depending on it:
+  Worker "feed":
+    Say "feed".
+    Wait 1 second.
+    Wait -1 seconds.
+  Worker "router" depending on "feed":
+    Say "router".
+    Wait 5 seconds.
+  Worker "audit":
+    Say "audit".
+    Wait 5 seconds.
+Wait 4 seconds.
+Say "done".
+```
+
+Here `feed` and `router` restart together, while `audit` keeps running. The other supported policies are `restarting only the failed worker` and `restarting every worker together`. A failure beyond the shared allowance stops that worker and invokes escalation; reaching a window boundary expires the old failure at that boundary. This is supervised asynchronous execution in one program run, not a durable process manager. `tests/test_supervision_groups.py` checks all three policies, dependency order, dependent restart, shared budget and boundary behavior.
+
+#### Upgrade a pinned dataset schema
+
+An `Upgrade` block declares old and new record shapes, copies fields, and states the invariants that System 3 must check. The pin is made from the exact previous schema with the host helper `schema_pin`. Current mappings copy fields of the same supported type; the other special mapping is an optional scalar to a list of that scalar.
+
+```englishscript-dev
+Upgrade customer from version 1.0 to version 2.0 pinned "sha256:d7d05fa1db665bee9428654217752565a6fba19dab2461fbd7442ab3d13c865e":
+  Previously, a customer had permanent id (text) and address (text).
+  Now, a customer has permanent key (text) and location (text).
+  Copy the previous "permanent id" to the migrated "permanent key".
+  Copy the previous "address" to the migrated "location".
+  By the end, the migrated "permanent key" is the previous "permanent id".
+  By the end, the migrated "location" is the previous "address".
+```
+
+The pin above is `schema_pin("Previously, a customer had permanent id (text) and address (text).")`. Upgrade declarations are metadata for the host migration API; running the EnglishScript program does not migrate a dataset. For a matching `Dataset`, `program.migrate(dataset, to_version="2.0")` returns a new dataset and leaves the input unchanged. Entity, source version, schema pin, record shape, and types must match exactly. If any record fails validation, the batch is refused without changing the original dataset. A numeric field can also be calculated from old numeric fields. State the expected mapping as an invariant so System 3 checks the formula before the host applies it:
+
+```englishscript-dev
+Upgrade bill from version 1.0 to version 2.0 pinned "sha256:43a3532c61bea8b0555e8c59ab467409dbdf6fff5660e0d0443155f500268865":
+  Previously, a bill had permanent id (text) and amount (number).
+  Now, a bill has permanent id (text) and original amount (number) and amount (number).
+  Copy the previous "permanent id" to the migrated "permanent id".
+  Copy the previous "amount" to the migrated "original amount".
+  Calculate the migrated "amount" as the previous "amount" * 100.
+  By the end, the migrated "permanent id" is the previous "permanent id".
+  By the end, the migrated "original amount" is the previous "amount".
+  By the end, the migrated "amount" is the previous "amount" * 100.
+```
+
+The pin is for the exact old schema shown. The expression uses exact arithmetic, so an old amount of `1.25` becomes `125`; the input dataset remains unchanged and a new record set is returned. Every new required field must be supplied, and every mapping or calculation must satisfy its `By the end` condition. Calculations are limited to supported, pure numeric expressions over declared previous fields. Unknown names, unproved expressions, missing invariants or a division that may divide by zero are refused. `tests/test_migration_calculations.py` checks exact calculations, source-data preservation and these refusal cases. See `tests/test_migrations.py` for supported types and optional-to-list handling.
+
+The host can also review a change before applying it. In `englishscript._staged_migration`, put a versioned `make_record_set` in one ordinary global and call `stage_migration(program, world, slot, dataset)`. The proposal shows the old and new rows. `activate_migration(proposal)` rechecks the world snapshot, the original records and the proof, then replaces that global once. A failed installation rolls back. This path only copies or renames scalar fields in an idle, isolated world. It rejects shared records, active rules and callbacks. It does not reload code or update a database.
+
+
+### 18.12 Snapshots, forgetting, and tensors
+
+#### Inspect and reverse a change
+
+A snapshot captures a world state. A patch describes the differences between that snapshot and the current world; its summary reports the kind and number of changes. Restoring, applying, and reversing a patch are changes to the world and remain subject to writer control.
+
+```englishscript-standalone
+Use structured English.
+A dial has a reading (number).
+Only calibrate may change a dial's reading after creation.
+There is a dial called Gauge whose reading is 0.
+To calibrate a dial:
+  This verb changes only each dial's reading.
+  Let saved be a snapshot of the world.
+  Set the dial's reading to 1.
+  Let patch be the differences from saved to the world.
+  Say the summary of patch.             #> 1 field change
+  Restore the world to saved.
+  Apply patch to the world.
+  Reverse patch on the world.
+  Say the world is the same as saved.  #> yes
+Calibrate Gauge.
+```
+
+An edit to a field the patch expects to change can cause a recoverable conflict. An unrelated edit survives a reversal. The source operations here change public stored fields under the same writer rules as an ordinary assignment, including rules inherited from a parent kind. Whole-world comparisons and summaries are unavailable if they could reveal protected data. A program with forgettable fields cannot capture a snapshot. See [the proof example](PROOFS.md#what-does-reversing-a-patch-prove) for the conditions under which a reversal can be checked before running.
+
+#### Forget an optional field
+
+```englishscript-standalone
+Use structured English.
+A person has a forgettable note (text, if any).
+There is a person called Alice whose note is "private".
+Forget Alice's note.
+```
+
+The field becomes `nothing`. Once forgotten, the field cannot be filled again, even if a surrounding `Try` rolls back. The compiler restricts copies and disclosures. This guarantee concerns live, controlled program storage. It says nothing about external systems or earlier exports.
+
+For automatic expiry, write `A code has a forgettable digest (text, if any), expiring after 5 minutes.` Replacing a live value starts a new five-minute interval on the program clock. If an ordinary `Try` rolls that change back at minute four, the original value still expires at minute five. A `Try` that holds changes across a wait cannot write an expiring field or create an entity with a nonempty expiring field.
+
+#### Check tensor shapes
+
+The tensors library is opt-in. Tensor names bind actual runtime values, while a shape assertion can be checked separately by the proof system.
+
+```englishscript-standalone
+EnglishScript 1.25.
+Use the tensors library.
+Let X be a matrix of size 2 by 3 filled with 2.
+Let W be a matrix of size 3 by 2 filled with 3.
+Let Y be X @ W.
+In every case, shape(Y) is 2 by 2.
+```
+
+The shape obligation holds for this example. Tensor calculations use approximate values, so the shape proof leaves numerical accuracy open.
+
+A Python host can request `tensors.relu(vector, backend="xdsl")` from `englishscript.libraries.tensors`. This optional backend accepts a vector of up to 4,096 elements. It builds and verifies a concrete xDSL module, runs it in the xDSL interpreter and preserves the vector's declared shape. The default backend does not load xDSL. Other tensor operations and higher ranks are outside this backend's scope.
+
+### 18.13 Measured calculations and text grammars
+
+#### Work out a rate of change
+
+The calculus library requires EnglishScript 1.24 or later. One question returns a symbolic formula as text. The other returns an approximate `real` that the next calculation can use.
+
+```englishscript-standalone
+EnglishScript 1.24.
+Use the calculus library.
+Let the formula be "x^2 + 3*x".
+Let the derivative be the symbolic derivative of the formula for "x".
+Let the slope be the approximate slope of the formula for "x" at 4.
+For example, the derivative is "2 * x + 3".
+For example, the slope is at least 10.99.
+For example, the slope is at most 11.01.
+```
+
+The formula uses a limited arithmetic grammar with named variables, powers and elementary functions. The numerical calculation carries the rate of change alongside each value. It can refuse a point where the derivative is undefined. Compare an approximate answer to bounds.
+
+#### Calculate motion over a stated interval
+
+The dynamics library assumes constant acceleration for one interval. Keep the units on the inputs and the duration visible.
+
+```englishscript-standalone
+Use structured English.
+Use the dynamics library.
+Let the velocity be 3 metres per second.
+Let the acceleration be 4 metres per second per second.
+Let the duration be 1 second.
+Let the position be the resulting position from 2 metres with the velocity under the acceleration for the duration.
+For example, the position is 7 metres.
+```
+
+The calculation uses exact fractions. An interval can last from zero to 24 hours. A boundary counts as reached even if the position just touches it and turns back. Each calculation returns a value. The program decides when to assign the new position and velocity or advance the clock. These calculations describe the idealized motion only.
+
+For a user-written differential equation, `the simulated value of "<rate>" for "<state>" from <initial value> over <duration> at <step>` numerically integrates the rate, which must have dimensions of state per time. It returns approximate `real` values using fourth-order Runge–Kutta; the step must be positive, with at most 100,000 steps over at most 24 hours.
+
+```englishscript-dev
+EnglishScript 1.24.
+Use the dynamics library.
+Use the calculus library.
+Let growth be the simulated value of "state / duration" for "state" from 1 over 1 second at 0.1 seconds.
+Let decay be the simulated value of "-state / duration" for "state" from 1 over 1 second at 0.1 seconds.
+Let combined be growth + decay.
+Say "{the growth}; {the decay}; {the combined}".
+```
+
+This says `2.718279744135166; 0.3678797744124984; 3.0861595185476642`. These are approximate values from two independent simulations and their sum. `tests/test_dynamics_ode.py` checks typed rates, convergence, sampled crossings and solver bounds.
+
+For probability calculations, `independent sum of` combines two sources with matching units. Normal distributions add their means and variances and need an exactly rational combined standard deviation. Discrete and uniform distributions can be mixed. Reusing a source or mixing a Normal distribution with another family is refused.
+
+```englishscript-dev
+EnglishScript 1.25.
+Say P(independent sum of Normal(10 minutes, 3 minutes) and Normal(20 minutes, 4 minutes), 35 minutes).
+```
+
+This gives a Normal distribution with mean 30 minutes and standard deviation 5 minutes. The program reports an analytical lower bound.
+
+A parcel may wait for the next collection. What is the chance that the wait plus an independent handling delay takes at most three minutes?
+
+```englishscript-dev
+EnglishScript 1.25.
+Let delay be Discrete(0 minutes at 25%, 2 minutes at 75%).
+Say P(independent sum of delay and Uniform(0 minutes, 2 minutes), 3 minutes).
+```
+
+The answer is exactly `5/8`. Handling always fits if collection is immediate. After a two-minute wait, only half of the handling times fit. The weights in `Discrete` must be literal percentages that total 100%.
+
+#### Group a list by a shared value
+
+A depot sends one batch to each destination. Each batch includes every parcel for that city, in the order in which it was added.
+
+```englishscript-standalone
+Use structured English.
+A delivery is a record with a destination (text).
+When the program starts:
+  Let manifest be an empty list of deliveries.
+  Let parcel be a delivery whose destination is "Leeds".
+  Add parcel to manifest.
+  For each batch of the manifest grouped by destination:
+    In every case, the number of items in batch's items is at least 1.
+    In every case, for every delivery in batch's items, the delivery's destination is batch's key.
+    Let city be batch's key.
+    Let count be the number of items in batch's items.
+    Say "{city} receives {count}.".  #> Leeds receives 1.
+```
+
+The loop visits destinations in the order they first appear. An empty list produces no batches. At the start of each visit, the prover checks that the batch has at least one delivery and that every delivery goes to the same destination. With a running count that starts at zero, adding the size of each unchanged batch proves that the final count equals the length of the manifest. Removing deliveries can empty a batch and invalidate that proof.
+
+#### Read text with a grammar
+
+A grammar belongs to its file. The first rule describes the whole input. Each part of a successful parse has a symbol, its matched text, an alternative number and a list of smaller parts.
+
+```englishscript-standalone
+Use structured English.
+A grammar for part codes matches:
+  A code is one or more letters followed by "-" followed by one or more digits.
+Let the tree be the parse of "ABC-123" with part codes.
+For example, the tree's symbol is "code".
+```
+
+The parser tries different lengths for a run of digits or letters. It needs one complete reading. No match, two readings or a work limit raises a recoverable problem. A rule can start with itself when another alternative can match on its own and each extension consumes input. Indirect left recursion remains unsupported. Use `looks like` for a single pattern.
+
+### 18.14 Policies and decisions
+
+#### Make one exception to an existing policy
+
+Name the earlier yes-or-no policy after `follows`. The new policy keeps its input roles, refusals and default. The compiler checks the combined rules for conflicting answers.
+
+```englishscript-standalone
+Use structured English.
+An expense has an amount (money).
+Policy for whether approval needed of an expense:
+  Refuse when the expense's amount is less than $0 because "Check the amount".
+  If the expense's amount is less than $50, the answer is no.
+  Normally, the answer is yes.
+Policy for whether travel approval needed of an expense follows approval needed, except that:
+  If the expense's amount is less than $250, the answer is no.
+There is an expense called Fare whose amount is $100.
+For example, the approval needed of Fare is yes.
+For example, the travel approval needed of Fare is no.
+```
+
+To change a default, write `Replace the default rule with:` and indent one `Normally` rule beneath it. Each policy can follow one earlier policy, up to two levels deep. The original policy keeps its original answers.
+
+#### Agree on a value
+
+Everyone's requirements must hold. Preferences help choose among the remaining values. The two `Call` lines name the variables the rest of the program can read.
+
+```englishscript-standalone
+Use structured English.
+Find agreement for delivery day from 1 through 14:
+  Alice wants the delivery day to be at least 3.
+  Bob wants the delivery day to be at most 12.
+  Alice prefers the smallest delivery day.
+  Bob prefers the largest delivery day.
+  Balance everyone's preferences.
+  Call the result chosen day.
+  Call the conflicts objections.
+In every case, the chosen day is 7.
+For example, the number of items in objections is 0.
+```
+
+The compiler searches the declared integers. It scores each preference from zero to one and averages each person's scores. By default it maximizes the lowest average, then the sum of the averages, then chooses the smaller value. Days 7 and 8 tie here, so day 7 wins. To change priorities, write `Give priority to Alice, then Bob.` or `Satisfy the most preferences.`
+
+The result has type `number, if any`. If the requirements conflict, the result is `nothing`. The objections list gives one conflict that becomes feasible when any one listed requirement is removed. An agreement can cover one or two integers with up to 256 possible values each, eight participants and 32 requirements and preferences combined. A requirement can constrain either value or their sum. For two results, name each target explicitly, as in `Call the result chosen quantity for quantity.` The promise above checks the chosen day. It makes no general claim about fairness.
+
+#### Compare possible accounts of the same world
+
+A snapshot records one possibility. Evidence rules out candidates without changing the live order. An action qualifies only if its requirement holds in all surviving snapshots.
+
+```englishscript-standalone
+Use structured English.
+A parcel has a status (text).
+There is a parcel called Order whose status is "delivered".
+Let the first report be a snapshot of the world.
+Set Order's status to "returned".
+Let the second report be a snapshot of the world.
+Let delivery cases be these realities:
+  "At the address" uses the first report.
+  "At the depot" uses the second report.
+Keep the realities in delivery cases where the status of Order is "delivered", according to "Signed receipt".
+Let safe choices be the actions appropriate in every reality in delivery cases:
+  "Close the order" requires the status of Order to be "delivered".
+  "Arrange delivery" requires the status of Order to be "returned".
+For example, the number of items in safe choices is 1.
+For example, Order's status is "returned".
+```
+
+The result here contains only "Close the order". The live order still says "returned". If evidence rules out every possibility, `Try` can handle the problem. A set accepts at most 16 snapshots from the same world. Printing, exporting or comparing sets uses only the surviving labels in order. An action check reads public stored fields. It neither performs the action nor turns a report into verified evidence.
+
+#### Decide whether a question is worth asking
+
+An investigation plan takes the probabilities, costs and possible earnings you declare. It recommends the first question and reports the expected gain over acting immediately, after costs.
+
+```englishscript-standalone
+Use structured English.
+Within an allowance of $2:
+  Plan investigations, giving the next question (text, if any) and the expected gain (money):
+    The prior for "wet" is 50%.
+    The prior for "dry" is 50%.
+    "Water" earns $0 under "wet".
+    "Water" earns $10 under "dry".
+    "Wait" earns $10 under "wet".
+    "Wait" earns $0 under "dry".
+    "Check soil" costs $1.
+    "Damp" has a 90% chance under "wet" when "Check soil".
+    "Damp" has a 10% chance under "dry" when "Check soil".
+    "Dry" has a 10% chance under "wet" when "Check soil".
+    "Dry" has a 90% chance under "dry" when "Check soil".
+    Search at most 10 states.
+  For example, the next question is "Check soil".
+  For example, the expected gain is $3.
+```
+
+Without a reading, either choice earns $5 on average. Following the reading earns $9 on average. Subtract the $1 cost and the original $5 expectation to get a $3 gain. Planning spends nothing. If asking cannot improve the decision after costs, the question is `nothing` and the gain is zero.
+
+To look ahead, write `Consider up to 2 questions.` and state `Assume results are conditionally independent given the cause.` This allows each answer to change which question comes next. The maximum depth is four. Exceeding the search limit or computing a gain that includes a fraction of a cent raises a recoverable problem before either result is stored. These estimates depend on the declared model.
+
+#### Look ahead before choosing an action
+
+Publishing immediately earns two points. Asking for review costs one point now and earns five at publication. How far ahead should the decision look?
+
+```englishscript-standalone
+EnglishScript 1.36.
+Look 2 steps ahead from "draft", giving the next action (text, if any) and the score (number, if any):
+  State "draft" is safe.
+  State "reviewed" is safe.
+  State "published" is safe and terminal.
+  "Publish now" takes "draft" to "published" and earns 2 because "The draft is usable".
+  "Ask for review" takes "draft" to "reviewed" and earns -1 because "Review takes time".
+  "Publish" takes "reviewed" to "published" and earns 5 because "Review improves accuracy".
+  Search at most 10 states.
+For example, the next action is "Ask for review".
+For example, the score is 4.
+```
+
+At one step the program would choose to publish immediately. At two steps it sees the benefit of review. The search stops at a terminal state or at the stated depth. It skips unsafe states and rejects routes that get stuck before either stopping point. A route can still run into trouble beyond the search depth. Equal scores use action names in alphabetical order to break ties.
+
+The program only recommends a first action. It does not carry it out. Both variables are `nothing` when no safe route reaches a stopping point. Running out of search space raises a recoverable problem before either variable is set. The host result records each step, its stated reason and where the search stopped. The prover treats these decisions as unknown.
+
+#### Check a proposed transfer
+
+```englishscript-standalone
+A report is a kind of thing.
+A report lives on the server for a transfer plan.
+A report may travel from the server to the archive in a transfer plan.
+There is a report called Summary.
+The transfer plan for Summary from the server to the archive is permitted.
+```
+
+The last sentence asks the compiler to check this plan against every declaration, even one that appears later. Replace the permission with `A report may never leave the server in a transfer plan.` and the plan fails to compile. A nested object or a possible subtype can also prevent a transfer. These checks cover explicit plans for named things. They neither send data nor police the program's other output channels.
+
+#### Read one calculation in two languages
+
+The experimental Python interface in `englishscript._controlled_language` reads a limited grammar shared by English and Spanish. Choose the language explicitly. The same tree can be read back in either language.
+
+```python
+from englishscript._controlled_language import parse, render, prove_controlled
+
+source = """Sea total (número) igual a 2 más 3 por 4.
+Diga total.
+En todos los casos, total es 14."""
+program = parse(source, "es")
+english = render(program, "en")
+assert parse(english, "en") == program
+assert prove_controlled(source, "es")[0][0].status == "holds"
+```
+
+Both readings use the same compiler and prover. This interface accepts integer arithmetic, text, output, equality claims, simple kinds, single-argument display verbs and numeric worked-out values. An optional glossary maps names explicitly. It cannot translate arbitrary chapters. The main compiler still reads English.

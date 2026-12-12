@@ -20,7 +20,7 @@ If the asking is at least 80%:
 
 "Every case" means every value the program can't know before it runs: what a judge, a model or a person answers, and what a verb is given. The compiler shows that the promise holds for all of them, or shows a case where it doesn't, or says what stopped it from telling. A promise can't be switched off. It may stop a program from being accepted, but it never changes what a program does once it runs.
 
-The selling point is one sentence: **whatever a judge or a model says, this decision holds.** On the systems page that would be a fourth layer under Systems 0, 1 and 2: models advise, the program decides, and promises show the decision is right in every case.
+When a promise holds, the stated condition holds for every answer the proof models. This checks the program's rule; it does not establish that a judge's or model's opinion is true. On the systems page, System 3 checks the rules the program applies to answers from Systems 1 and 2.
 
 ## Why it fits
 
@@ -36,8 +36,8 @@ The check for nothing is the model. It refuses `Say Tom's mount's speed + 1.` un
 
 Two more things help:
 
-- **Arithmetic is exact** (section 2), except square roots and powers that aren't whole, which section 5.3 approximates. A proof about the rest of the arithmetic is a proof about what the program actually does.
-- **A judge's answer has a known shape.** A chance is from 0% to 100%; a verdict is one of a set. So "whatever the judge says" is a range the compiler can cover completely, without asking any model.
+- **Ordinary arithmetic is exact** (section 2). Some functions return an explicitly approximate `real`, including square roots and non-whole powers (section 18.7); operations on those values round at runtime, so the prover returns `I can't tell` when it cannot certify the real calculation soundly.
+- **A judge's answer has a known shape.** Each chance is from 0% to 100%; a verdict is one of a set. Chances are checked independently and need not add up to 100%. Even an all-zero set of chances is valid, so a likelihood can be 0%. The prover covers that range without asking a model.
 
 ## The forms
 
@@ -108,7 +108,7 @@ This verb changes only <target>, <target> ... and <target>.
 By the end, <condition>.
 ```
 
-These may open the block of a verb, in this order, each at most once. The block of a `To work out` may open with `This value works only when` and `By the end`.
+Several `works only when` sentences may open a verb or worked-out value block. A verb may then have at most one `This verb changes only` or `This verb changes nothing` sentence, followed by any number of `By the end` sentences. A `To work out` block may use `This value works only when` and `By the end` in the same order.
 
 **`This verb works only when`** is what the verb needs.
 
@@ -119,9 +119,10 @@ These may open the block of a verb, in this order, each at most once. The block 
 
 **`This verb changes only`** names what the verb may change.
 
-- A target is a stored property of a role or of a named thing (`the giver's purse`, `Gawain's purse`), `each <kind>'s <property>`, a top-level variable, or `the file <text>`. A chain such as `the giver's mount's speed` is not a target. The targets are separated by commas and `and`, which no name can contain.
-- Anything else the verb changes is refused, naming the sentence that changes it, and the mark offers the target to add. A verb that changes a stored adjective (`Now`), or makes or removes a thing, can't have this sentence yet: there are no targets for those in this plan.
+- A target is a stored property of a role or of a named thing (`the giver's purse`, `Gawain's purse`), `each <kind>'s <property>`, a top-level variable, or `the file <text>`. In the opt-in `Use structured English.` front end, a known named thing or role can also be listed as a whole-object target; that covers its stored properties and adjectives. A chain such as `the giver's mount's speed` is not a target. The targets are separated by commas and `and`, which no name can contain.
+- Anything else the verb changes is refused, naming the sentence that changes it, and the mark offers the target to add. In the regular syntax, stored adjective changes cannot be listed separately; the structured front end can cover them through a whole-object target. Neither form lets a target cover making or removing a thing.
 - What counts is everything the verb sets off while it is carried out, once the whole program has been read: the verbs it uses, and the reactions to its changes, written anywhere, before or after it. So a `Whenever` added later can make an earlier verb's promise false. The program is then refused at the `Whenever`, naming the verb and the target to add. Where there is no such target, because the reaction changes a stored adjective or makes or removes a thing, the mark says so: `This verb changes only` in that verb can't cover the change, so either the sentence comes out of the verb, or the verb leaves out `This verb changes only`. That is the cost of a promise that means what it says: one reaction can mean editing several verbs.
+- `This verb changes nothing.` promises no stored changes. `Directly change only` checks the verb's direct changes and intentionally excludes changes caused by reactions; use it only when that narrower promise is the one intended.
 - Kept values and settled blocks (section 9.5) are carried out at the end of a turn, not inside the verb, so they belong to the turn and are not counted here.
 - This is the same reckoning of reads and changes that section 12.7 needs for `At the same time`. It is built once, for both.
 
@@ -161,12 +162,12 @@ With that added, a use of `Move` must show the purse is large enough, as `If Rob
 
 ### 3. Rules the compiler proves
 
-A `never` or `always` rule (section 4.5) stays exactly as it is: checked while running. The compiler also tries to prove that each sentence that changes a stored property keeps it, and the linter says what it found:
+A plain `never` or `always` rule (section 4.5) remains checked while the program runs. The compiler also checks whether each creation or change can preserve it, and the linter reports what it found:
 
 - a rule kept by every sentence that changes it is reported as proved;
 - a sentence that can break it gets a suggestion, with a case, as above.
 
-The check while running is never left out. A library, an event from a page, a reply or a file can change a property in ways no proof sees, and a mistake in the prover must stop the program, not let it go on broken.
+For a mandatory compile-time guarantee, write `provably` in the rule. For example, `A knight's purse is provably never less than $0.` must be proved across every creation and reachable mutation; a counterexample or an unknown proof refuses the program. `Provably, no two members may have the same badge.` similarly requires proof that live instances keep distinct badges. These forms must appear in the kind's defining file before instances are created or changed. Runtime rule checks remain active as a backstop.
 
 ### 4. Loops
 
@@ -174,12 +175,13 @@ The check while running is never left out. A library, an event from a page, a re
 Each time round, <condition>.
 ```
 
-The first sentence of a `Repeat` or `While` block. (`Each` is reserved and starts no sentence today.)
+One or more of these sentences may open a `Repeat`, `While` or `For each` block. (`Each` is reserved and starts no sentence today.)
 
 - It must hold when the loop starts, and at every point a round can end: its last sentence, `Skip this round` and `Stop repeating`.
 - After a `While`, the program may rely on it, and on the `While`'s condition being false.
-- A `For each` may have it too, but only about what doesn't depend on how far the loop has gone, since there are no words yet for "the items so far".
+- In a `For each`, it may describe only what doesn't depend on how far the loop has gone, since there are no words yet for "the items so far".
 - Without it, a promise that depends on what a loop did gets "I can't tell", naming the loop, with this sentence as the hint.
+- To establish termination of a `While`, add `Each time round, <measure> gets smaller.` The verifier checks that the measure is nonnegative on entry and drops by at least 1 on every path that continues the loop. Recursive verbs and worked-out values can use `Each recursive call uses a smaller <measure>.` for numeric measures or a strict structural sub-part of an immutable record or choice. These are proofs for the declared cases, not general time bounds; a path that cannot be shown to decrease fails or remains unknown.
 
 Euclid's own method (`examples/euclid.english`), with promises:
 
@@ -206,7 +208,8 @@ At each promise, the compiler knows:
 
 - every `never` and `always` rule, for every thing of its kind;
 - variables made with `always`;
-- the range of each type: a chance from 0% to 100%, a choice of its set, `yes` or `no`;
+- the range of each type: a chance from 0% to 100%, a choice of its set, `yes` or `no`; the prover does not add a positive lower bound to judge likelihoods;
+- an approximate `real` is finite and follows runtime floating-point behavior; exact-number reasoning does not silently treat it as a fraction;
 - the `works only when` of the verb or value it is in, and the `Each time round` of the loops around it;
 - what the sentences before it did, on every path to it, including the failure path of a `Try`, after which the world is as it was (section 8.5);
 - after a top-level sentence that changed something and ended without a problem, that every kept value and settled block (section 9.5) has been carried out, with what they changed. After a problem, in `If that fails:`, the world is put back and nothing has settled. Inside a verb, a reaction or a loop, kept values may be out of date, so nothing is assumed about them there.
@@ -216,12 +219,113 @@ Adjectives and worked-out properties are worked out from their definitions.
 Each of these is **any value of its type**, unless the list above says more:
 
 - a reply to `Ask` or `Ask the model`, which can be any number, not only one from 0 to 100;
-- a judge's chances for a verdict or a grade, which need not add up to 1 (section 7.8). A verdict is the choice with the highest chance, the first on a tie, and that is used. A grade is worked out from all the chances and is any choice of its set;
+- a judge's chances for a verdict or a grade, each from 0 to 1 and not required to add up to 1 (section 7.8). A verdict is the choice with the highest chance, the first on a tie, and that is used. A grade is worked out from all the chances and is any choice of its set. If every chance is 0, the reported highest chance is 0;
 - a square root, or a power that isn't whole;
 - what a library gives back or changes;
 - each use of a worked-out value, constrained only by its `By the end`, because it may read a file and give another answer next time (section 9.3).
 
 **One answer per question.** The same question about the same thing gets one answer in a run (section 7.8), and the question and the thing are compared as text, after rounding. Two sentences whose questions differ once their fill-ins are known are different questions, whatever they are about, and get different unknowns. Two `Judge` sentences whose question and subject are written the same way, about values the compiler knows exactly, are given the same unknown. Where the question is the same but it or its subject depends on an unknown, two questions might or might not be the same once written out, so the compiler says "I can't tell" and names both sentences. It never assumes two answers are the same, or different, without knowing.
+
+## Facts for AI-backed forms
+
+These checks describe only what the compiler has modeled and tested. A proof about a judge or model's output does not prove the output is factually correct.
+
+### Recognition and judge likelihoods
+
+Each chance is an independent value from 0 to 1. The answers need not sum to 1, and an all-zero answer is valid. A returned likelihood can therefore be 0. For example, a recognition that reports the highest chance can return `0%` when every choice has chance zero.
+
+For single-label recognition with an optional result and a reported likelihood, System 3 proves that a nonempty result meets the requested confidence threshold:
+
+```text
+A sentiment is one of positive, neutral or negative.
+Let note be "Mixed feedback.".
+Recognize the sentiment of note with at least 65% confidence and let mood be the result and let confidence be the likelihood.
+If mood is not nothing:
+  In every case, confidence is at least 65%.
+```
+
+The implication is conditional. A confidence margin can also cause abstention, so an empty result does not prove that confidence fell below the threshold. If the choice set includes the literal choice `unknown`, a low-confidence result can be that nonempty choice; the prover does not treat it as absence or apply the optional-result implication. A multi-label result has the declared choice-set type, so each member is from that set. The prover does not establish which topics the judge should have selected.
+
+`Judge`, `Recognize`, and their likelihoods may fail when a judge is unavailable or returns a bad answer. A `This verb never fails` promise accounts for that possibility. A `Try` can catch it; the failure path has no new result value. A promised likelihood lower bound that contradicts a valid all-zero answer is refused.
+
+This is valid at runtime and prints `0%`:
+
+```text
+A rating is one of low, medium or high.
+Let note be "Mixed feedback.".
+Judge "Rate it" about the note and let rating (rating) be the verdict and confidence (percent) be the likelihood.
+Say confidence.
+```
+
+Failure handling uses the ordinary `Try` rules:
+
+```text
+A sentiment is one of positive, neutral or negative.
+To inspect safely:
+  This verb never fails.
+  Let note be "Mixed feedback.".
+  Try:
+    Recognize the sentiment of note with at least 65% confidence and let mood be the result.
+  If that fails:
+    Say "no judge".
+Inspect safely.
+```
+
+### Grounded extraction
+
+`Extract` asks a model for values and quoted evidence. At runtime, EnglishScript checks that each nonempty quoted passage appears verbatim in the source and that supported typed values match the passage. It retries a bad reply up to three times, then raises a recoverable extraction error. These runtime checks establish the evidence for the particular reply; System 3 does not prove the text-to-value relationship by inspecting arbitrary text.
+
+When a grounded field's value is present, System 3 tracks that its passage and offsets are present, the passage is nonempty, the start is at least 1, the start is at most the end, and the end is within the source text's length. Those bounds are conditional on the value being present:
+
+```text
+An invoice info is a record with:
+  an amount (USD).
+Let raw be "Invoice for $250.".
+Extract an invoice info from raw and let found be the result.
+If found's amount's value is not nothing:
+  In every case, found's amount's start is at least 1.
+  In every case, found's amount's start is at most found's amount's end.
+  In every case, found's amount's end is at most the length of raw.
+```
+
+The prover does not derive a quote's contents from its offsets or prove the substring match itself. Unsupported extraction details stay unknown; the runtime grounding check remains in force.
+
+### Semantic collection filters
+
+A semantic filter combines ordinary pure conditions with judge decisions. System 3 can prove that each result item came from the source and passed the pure conditions. It bounds the result length by the source length and by `Keep the N most relevant` when that top-k limit is present. It does not prove judge decisions, that a result is nonempty, or an exact result count. `Judge at most N items` limits the work and can fail if too many items reach the judge.
+
+For example, a pure rule can still be checked for every returned article:
+
+```text
+EnglishScript 1.13.
+An article has a status (text).
+There is an article called Alpha whose status is "published".
+There is an article called Beta whose status is "draft".
+Let matches be all articles where:
+  The article's status is "published".
+  According to a judge, the article is useful with at least 80% confidence.
+  Judge at most 2 articles.
+  Keep the 1 most relevant.
+In every case, the number of items in matches is at most 1.
+In every case, for every candidate in matches, candidate's status is "published".
+```
+
+The operation may fail if an item reaches the judge or the scan limit can be exceeded. If the prover can establish that the source is empty, or that all exact source items fail the pure conditions, it does not add a judge-failure path. Otherwise it stays conservative. A surrounding `Try` can catch a semantic filter failure.
+
+### Verified rules and calculations
+
+A verified rule or calculation is accepted only after its model-authored candidate compiles in isolation and its input bounds, no-failure obligation, and stated postconditions are proved. A verified call checks its inputs at runtime and makes the proved postcondition available to System 3. This proves the returned value satisfies the written contract; it does not prove that an external claim or a judge's opinion is true. Failure to establish the candidate leaves no verified value to call, and a verified call does not by itself satisfy a `never fails` promise.
+
+```text
+Ask the model for a verified rule called eligible for "eligibility":
+  Inputs:
+    The years (number, between 0 and 50).
+  In every case, the answer is yes or the answer is no.
+Let valid be eligible with years as 5.
+Say valid.
+```
+
+For a shorter version of a calculation, the host can call `englishscript._evolution.verify_optimization`. It checks both versions against the same contract, then proves that they give the same answer for the same inputs and shared state. Two different fields or globals must stay distinct even if their starting values happen to match. This check covers pure, straight-line exact arithmetic. Acceptance also requires fewer arithmetic operations and local assignments in the symbolic program. The result is a review decision. It neither installs the change nor predicts elapsed time.
 
 ## What the compiler says
 
@@ -235,79 +339,212 @@ Every promise gets one of three answers:
 
 "I can't tell" refuses the program when it is run or tested. In the playground and the linter, while a program is being written, it is a warning, so that writing a promise doesn't stop the rest of the page from working. So a program can lint with no errors and still be refused when it runs; the linter's tally counts these warnings on their own (`2 promises I can't tell about`) to make that plain. A promise that might not hold promises nothing.
 
-**Things the compiler can't tell about, at first:** text beyond being equal to other text; lists, groups and counts; `is divisible by`, remainders and rounding; how many times `Repeat` goes round; two unknowns multiplied together; anything inside a loop without `Each time round`; anything after a sentence that uses a library.
+**Things the compiler can't tell about, at first:** arbitrary text contents beyond equality and known lengths; general collection contents or exact results of a semantic judge; `is divisible by`, remainders and some rounding; uncertified operations on approximate `real` values; how many times `Repeat` goes round without a suitable measure; two unrelated unknowns multiplied together; anything inside a loop without `Each time round`; anything after a sentence that uses a library. Exact collection literals, finite membership, semantic-filter bounds, and the specific extraction facts described above are handled where tested. Other unsupported cases remain `I can't tell` rather than being treated as true.
 
 **A case is checked by running it.** It is written as a transcript (section 7.8, record and replay), and the program is run with it before the case is shown. Answers in the transcript are short decimals, because a judge's answer is read as one. A case that can't be written that way, or that doesn't break the promise when run, becomes "I can't tell". `--prove --write-case case.txt` keeps the transcript, so `--model replay:case.txt` shows the failure happen.
 
-**A verb is proved as if it ends.** `By the end` says what holds if the verb ends, not that it does. A `While` that never ends is stopped after 1,000,000 rounds (section 8.3), as now.
+**A verb is proved as if it ends.** `By the end` says what holds if the verb ends, not that it does. At runtime, a `While` that passes 1,000,000 rounds ends with a program fault (section 8.3); a static termination proof does not remove that safety cap.
 
-**The same answer every time.** The prover's limits are counted in the program's own terms, never in time or in the solver's steps: at most so many ways through the sentences before a promise, and so many unknowns. Past either, the answer is "I can't tell", naming the limit. Because the limits are counted in the program, a faster solver can't change which programs are accepted, and every computer, the playground included, gives the same answers. The figures are stated in section 15.
+**The same answer every time.** The prover's limits are counted in the program's own terms, never in time or in solver steps: at most 1,024 paths before a promise and 512 unknown values at once. Past either limit, the answer is "I can't tell", naming the limit. A faster solver therefore cannot change which programs pass.
 
-A new category of mistake, **Promises**, is added to section 10 and to the `category` field of `--lint --json`.
+Promise failures use the **Promises** error category in section 10 and the `category` field of `--lint --json`.
 
 ## What a promise doesn't cover
 
 - **It proves what is written, not what is meant.** A missing promise checks nothing.
 - **It says nothing about whether a judge is right**, only what the program does with any answer it could give.
-- **It doesn't say a loop ends**, or how long anything takes.
+- **It doesn't guarantee every loop ends or say how long anything takes.** The declared numeric and structural termination measures above prove only loops and recursive calls that meet those checks; they provide no general time or resource bound.
 
-## How to build it
+## How the verifier works
 
-### The prover
+The default prover uses Python's standard library and EnglishScript's own constraint solver; an external Lean prover is optional. The compiler builds executable steps and symbolic forms for proof checking side by side. The verifier follows those forms through symbolic states, splitting uncertain values into possible cases and keeping exact rational arithmetic where supported. Unsupported operations and exceeded limits stay `I can't tell`; they are not assumed true. A counterexample is run against the compiled program before it is reported.
 
-**No dependencies.** The compiler runs in a browser (Pyodide) and promises "nothing to install". So a small solver of our own: exact fractions (`fractions.Fraction`, as the runtime uses), linear arithmetic by the simplex method with strict comparisons handled exactly, and a case split for `or`, `is not` and choices.
-
-### Reading the program
-
-The compiler turns each sentence straight into Python closures (`Expr.fn`), with no tree to reason about afterwards. There are two ways to give the prover something to read.
-
-**1. Run the real closures on unknowns.** This is tried first.
-
-- A judge's answer becomes a symbolic value, whose arithmetic builds a term instead of a number. When the program has to decide something about a symbolic value, the solver says which answers are possible, and the program is run again from the start down each one, with the real things, properties and rules. So what is proved is what runs.
-- This goes through the ways one by one, so it is limited by how many ways there are: twelve `If`s in a row about unknowns may be 4,096. The limit on ways (above) applies, and past it the answer is "I can't tell".
-- It runs only for a program with at least one promise, after the whole program is compiled, so other programs pay nothing.
-
-Python decides many things silently, and each must be found and made safe before this way is trusted. An audit of the compiler and runtime comes first, and covers at least:
-
-- **Yes or no, and equality.** A symbolic value asked `if x`, `x == y`, `x in (...)`, or used in `all(...)` must go down each possible way, never take Python's own answer. `isinstance(x, Fraction)` and the like must not misjudge it.
-- **Things.** A verb's roles are unknown things. The prover makes them from a small world it builds, and goes through each way they could be the same or different things (the giver is the taker, or is not), since `is` compares real objects.
-- **Text.** A symbolic value written into text (`Say`, a fill-in, `fmt`) gives unknown text, so that no later comparison is decided on a stand-in.
-- **Problems.** Dividing by an unknown goes both ways: it is zero, and the problem `a division by zero` follows; or it is not. A Python error from a symbolic value that isn't supported is "I can't tell", never taken for a problem of the language.
-- **`Try`.** A failed `Try` puts the world back, but keeps what the run has learnt about the unknowns.
-- **Answers kept for a run.** A question that depends on an unknown is "I can't tell", as above, never looked up in the run's answers.
-- **Libraries.** A library's state can't be made again for each way, so the prover stops at a library's first sentence.
-- **Loops.** A loop with `Each time round` is not run round by round. The prover enters its closure, sets everything the block may change, its own variables included, to unknowns, assumes the `Each time round`, runs the block once, and checks it at each way the round can end. It then goes on after the loop with the `Each time round` and, for a `While`, its condition being false. This needs the loop closures to let the prover in, and the reckoning of changes from phase 0, widened to a block's own variables.
-
-**2. A second, symbolic form beside each closure.** This is the fallback if (1) can't be made safe. It costs a second version of every sentence form, roughly 70 kinds of value and as many steps, which will drift from the first unless each test runs both. In return, values can be merged where the ways meet ("if the risk is at least 60%, kept out, otherwise ..."), so the work grows with the program, not with the number of ways.
-
-Phase 1 starts with a prototype of (1). It is kept if it proves and refuses the spam filter and the `Move` verb as shown here, and proves `the common measure` with its `Each time round` as above, with no change to how any value is compiled (`Expr` and the sentence forms), and passes the audit above. Otherwise phase 1 builds (2).
-
-### Phases
-
-Each ends with something the compiler must accept or refuse (`AGENTS.md`). No program without promises may change in meaning or speed.
-
-0. **`This verb changes only`.** It needs no solver: only the reckoning of reads and changes, which section 12 needs too. Done when a verb that changes a property it doesn't list is refused, naming the sentence and offering the target, including a change made by a reaction written after the verb.
-1. **`In every case`**, outside loops, over judges', models' and people's answers, with numbers, money, percentages, yes or no, choices and linear arithmetic. Done when the spam filter is refused with that case, the mended one is accepted, a promise after a `While` gets "I can't tell" naming the loop, and every case in the tests replays to a real failure.
-2. **`works only when` and `By the end`**, with `as it was` and `the answer`. Done when the `Move` example behaves as shown, a use inside a `Try` that doesn't show the condition is refused, and a `Whenever` added after `Move` that changes a knight's courage is refused, naming `Move`.
-3. **Rules proved, as a report.** Done when the linter reports a rule as proved where every change keeps it, and suggests the condition to add for `Move`.
-4. **`Each time round`.** Done when the Euclid promises above are proved, and the same `By the end` without the `Each time round` gets "I can't tell" naming the loop.
-5. **The site.** Section 15 of `docs/SYNTAX.md`, with its examples run by the tests; promises on the systems page; the playground showing a case under the promise it breaks.
+The original phases 0–5 were delivery milestones, not a current feature backlog. All are complete, and the supported extensions described in this guide and in section 15 of `docs/SYNTAX.md` have their own tested boundaries.
 
 ### Testing the prover
 
 A prover that is wrong is worse than none.
 
 - Every case it shows is replayed, and must break the promise.
-- Every promise the tests prove is also run many times with answers chosen at the edges: 0%, 100%, and each number written in the program, a little each side. None may break it.
-- Each new kind of sentence the prover follows gets a test of both kinds: a promise it must prove and one it must refuse.
+- Feature tests include promises that should hold and promises that should fail or remain unknown. Boundary cases such as 0% and 100% are tested where the feature requires them; test coverage is selected, not exhaustive.
+- Runtime validation remains active for the behaviors the prover models, including the exact grounding checks for extracted evidence. A proof does not replace those checks or make a judge's answer more reliable.
+
+### Additional fragments the prover checks
+
+The original promise examples above are not the whole implemented proof surface. The following fragments are supported today, within the limits below; they still use `In every case` and the same three outcomes.
+
+**Rewritable verbs.** `This verb may be rewritten.` opts a verb into a sealed contract. A candidate body is compiled in isolation and proved against the same input conditions, result bounds, no-failure promise, change limits and external-effect limits. The proof is of that contract for the new body; it is not a proof that the new body is equivalent to the previous one or that the contract states every business requirement. An unproved obligation, unsupported shape, effect, or failure is refused; an obligation the prover cannot settle is reported as `I can't tell` and fails closed. After installation, later calls use the checked body and the active revision number is not treated as a constant in promises:
+
+```text
+To calculate rate for a base (number), giving (number):
+  This verb may be rewritten.
+  This verb works only when the base is at least 0.
+  This verb changes nothing.
+  This verb produces no external effects.
+  This verb never fails.
+  By the end, the answer is at least 0 and the answer is at most the base times 2.
+  The answer is the base times 1.
+
+Verify a revision called doubled rate for calculate rate:
+  The answer is the base times 2.
+Install doubled rate.
+Calculate rate for 10 and let result be the result.
+In every case, result is at most 20.
+```
+
+Here the candidate is accepted because it meets the sealed range, although it changes the answer from 10 to 20 for input 10. The bound holds after installation; a promise that the result is still 10 then fails. The tests also check rejection of an unproved original, unknown arithmetic, contract drift, effectful candidates and malformed input shapes. This is a deterministic, pure, straight-line arithmetic fragment, not general program equivalence or a proof that the model selected the intended policy. See [revision proof tests](../tests/test_revision_proofs.py) and [revision tests](../tests/test_revision.py).
+
+**Finite decisions.** In `Use structured English.`, `Depending on ... , covering every case:` is expanded using the finite values declared for each subject. Every combination must appear exactly once: a gap, overlap, undeclared domain or unresolvable subject is rejected before compilation. The resulting ordinary branches refine a choice value, so System 3 can prove facts about the branch results. For example, this tested two-choice decision proves that its delay is at most 2; changing the bound to 0 makes the promise fail:
+
+```text
+Use structured English.
+A priority is one of normal or urgent.
+Let the level (priority) be urgent.
+Let delay be 0.
+Depending on the level, covering every case:
+  For normal:
+    Set delay to 2.
+  For urgent:
+    Set delay to 1.
+In every case, delay is at most 2.
+```
+
+The same front end checks finite products of declared choices and bounded whole-number domains. It does not infer a domain from the arms or prove that a decision is wise; it proves properties of the exhaustive cases that were written. See [finite-choice tests](../tests/test_full_choices.py).
+
+**Schema migrations.** An `Upgrade` is accepted only when its source version and SHA-256 schema pin match its declared old schema, every old field is copied once, every new field is supplied once, and System 3 proves the stated end-state invariant for each mapping or calculation. Supported mappings preserve field types, except an optional scalar may be lifted to a matching list when both present and absent cases are specified. Calculated fields are numeric and allow only exact pure arithmetic over declared previous numeric fields and literals. Missing invariants, mismatched types, effects, unsupported calculations, or an unknown proof refuse the migration; no partial batch is returned. At application time, each input record is checked against the complete old schema and each result against the new schema. The migration is tied to the exact entity, version and schema pin, and the original dataset is not mutated.
+
+```text
+Upgrade invoice from version 1.0 to version 2.0 pinned "sha256:4abcc55de16ac3edb1cc9b6f023228be1debe827ffea468c2ca74d0eb5dc25c3":
+  Previously, an invoice had permanent id (text) and amount (number).
+  Now, an invoice has permanent id (text) and original amount (number) and amount (number).
+  Copy the previous "permanent id" to the migrated "permanent id".
+  Copy the previous "amount" to the migrated "original amount".
+  Calculate the migrated "amount" as the previous "amount" * 100.
+  By the end, the migrated "permanent id" is the previous "permanent id".
+  By the end, the migrated "original amount" is the previous "amount".
+  By the end, the migrated "amount" is the previous "amount" * 100.
+```
+
+A divide-by-an-expression that may be zero stays unproved and is refused. The staged API also makes activation a single checked world change: any intervening world change makes the proposal stale, and a proposal can be activated only once. These are tested runtime safeguards, not additional mathematical theorems. See [migration tests](../tests/test_migrations.py), [calculation tests](../tests/test_migration_calculations.py), and [staged migration tests](../tests/test_staged_migration.py).
+
+Run `python -m englishscript check-upgrade current.english proposed.english --reaction 2` to check the second top-level reaction. The chapter must be self-contained. Only that reaction's body can change. Its trigger, sibling reactions, declarations and their order must stay fixed. The command checks initialization in isolation, shows the diff and both pins, and stops before activation. An accepted preview does not prove that a later live world still matches it.
+
+**Ordered numeric guards.** A piecewise numeric value uses its first matching guard, even when guards overlap. A fully shadowed row is rejected as unreachable. If the guards prove a full partition of the input range, an `otherwise` row is unnecessary. If a property may be nothing, a numeric partition does not prove it is present. The lowered conditions refine the path, allowing `By the end` result bounds to be proved.
+
+```text
+EnglishScript 1.25.
+A order is a record with a total (money).
+The shipping cost of an order is:
+  $0 when its total ≥ $50.
+  $5 when its total ≥ $20.
+  $8 otherwise.
+```
+
+For a total of $60, the result is $0 because the first guard wins; for $30, it is $5. The prover can establish a declared return range from lowered guarded branches, while an optional input still needs an explicit presence check. See [equation tests](../tests/test_equations.py) and [guard tests](../tests/test_equation_guards.py).
+
+**Numeric intervals.** `from ... to ...` introduces one value whose bounds are exact. `is always` asks whether every represented value satisfies a comparison; `could` asks whether at least one does. The prover tracks shared affine sources, so a value minus itself is exactly zero, while two separately introduced ranges remain independent:
+
+```text
+Let estimate be from 8 to 12.
+Let same estimate be estimate - estimate.
+In every case, same estimate is always at least 0.
+In every case, same estimate is always at most 0.
+In every case, estimate is always at least 8.
+In every case, estimate could be more than 11.
+```
+
+The bounds are sound even when an operation gives only an enclosure. A universal comparison can use a sufficient bound; an existential `could` claim needs the interval to describe attainable values closely enough. For example, multiplication of an interval by itself has a supported square bound, but general nonlinear expressions may only have a wider enclosure. If that enclosure cannot settle the requested comparison, the result is `I can't tell`; the prover does not treat the bounds as if every value between them were attainable. Division by an interval containing zero is refused at runtime. See [the interval tests](../tests/test_intervals.py) for correlated, independent, nonlinear, and money cases.
+
+**Finite pair quantifiers.** A universal claim over a known finite list or set can bind two independent items. The current bounded form checks the ordered Cartesian product, including each item paired with itself:
+
+```text
+Let values be a list of 0 and 1.
+In every case, ∀ a, b ∈ values, a is not b ⇒ a + b is at least 1.
+```
+
+The prover unrolls this only when it can follow the collection's exact members, and only up to 64 items; proof path limits still apply. Unknown collection contents, unsupported body conditions, or exceeded budgets produce `I can't tell`. A failed claim reports a pair witness. At runtime, the same quantifier means the condition must hold for every ordered pair; an empty collection makes the universal claim true. The English `for every a and b in values, ...` form is also available. The mathematical glyphs require the versioned math-notation opt-in. This does not yet cover quantified index ranges, unbounded domains, general existential quantifiers, or permutation proofs.
+
+**Answer multiplicity.** A value-returning verb or worked-out value can declare whether it gives one answer, at most one optional answer, at least one item in a list or set, or may give several. For example:
+
+```text
+To find values, giving (list of numbers):
+  This verb gives at least one answer.
+  The answer is a list of 1 and 2.
+```
+
+System 3 checks the declared result shape, the nonempty obligation for “at least one,” and the associated no-failure promise. An empty result fails the nonempty obligation. “May give several answers” permits a collection result but makes no nonempty claim. A failed call is not counted as an empty answer: failure and absence are separate outcomes.
+
+**Cached empirical scores.** A judged adjective can explicitly store a judge's confidence as an optional percentage on the subject. Once present, System 3 knows the score lies between 0% and 100%:
+
+```text
+A message has a body (text), a judged suspicion (percent, if any).
+A message is suspicious according to a judge when:
+  "It asks for a password."
+There is a message called Alpha whose body is "Send the password now.".
+Judge whether Alpha is suspicious and set Alpha's judged suspicion to the assessment.
+If Alpha has a judged suspicion:
+  In every case, Alpha's judged suspicion is at least 0% and Alpha's judged suspicion is at most 100%.
+```
+
+The cache is written by the explicit `Judge` action, cannot be forged by an ordinary `Set`, and does not silently trigger another judge call when read. The proof establishes only the declared numeric range and program behavior; it does not establish that the judge's score is accurate, calibrated, or factually correct. See [the judged-adjective tests](../tests/test_judged_adjectives.py).
+
+## What does reversing a patch prove?
+
+The following program saves a reading, changes it, then restores the starting point. It asks whether applying the recorded change and its inverse leaves the world as it was.
+
+```englishscript
+Use structured English.
+A dial has a reading (number).
+There is a dial called Gauge whose reading is 0.
+Let saved be a snapshot of the world.
+Set Gauge's reading to 1.
+Let change be the changes from saved to the world.
+Restore the world to saved.
+Apply change to the world.
+Reverse change on the world.
+In every case, the world is the same as saved.
+```
+
+The promise concerns paths that reach the last sentence. The runtime checks permission and conflicts before changing the stored fields. An unsuccessful operation can raise a recoverable problem. The proof depends on the identity of the saved state and the patch, the writer's authority, and the uninterrupted reversal. Replacing the snapshot or making a separate change can invalidate that reasoning. The [regressions](../tests/test_patch_proof.py) include an intervening edit that survives the reversal.
+
+The runtime refuses to restore a world with reactive callbacks. For that case the checker reports `unknown`, even if the changes would cancel out on a plain record.
+
+Run `python -m englishscript causes FILE` for a trace of observed mark changes and the nested changes they trigger. Add `--event 4` to follow only the effects reachable from the fourth event. The trace gives line numbers and event IDs. It omits values and refuses programs with imports, protected fields or external effects. An event without a recorded link may still depend on an earlier action. This trace alone cannot justify undoing an action.
+
+If an action also caused other actions, the host can ask `englishscript._causal_repair.plan_repair` for a preview. The caller supplies the events and the evidence connecting them. Without an explicit statement that the history is complete, the planner supplies no reversal. Even with that statement, the preview remains unverified. It checks for conflicting writes and prepares inverse changes in reverse causal order. Applying a change still requires authorization and a check of the live rules. If any event in the chain had an irreversible effect, the result instead lists compensation tasks for review. It executes none of them.
+
+Other forms have different limits. A tensor shape can be proved even though the elements are approximate. The checker treats a knowledge assumption as uncertain.
+
+### What if the model never gives a usable answer?
+
+```englishscript-dev
+Propose until accepted, at most 2 times:
+  Ask the model "How many seats?" and let seats (number) be the reply.
+Accept when:
+  seats is at least 1.
+Otherwise:
+  Set seats to 1.
+In every case, seats is at least 1.
+```
+
+There are two ways to reach the promise. Either the reply passed the check or the program set the number of seats to 1. Change the fallback to 0 and the promise fails. A malformed reply can reach the fallback even when every correctly typed reply would pass. The checker represents that possibility separately. It does not predict the number of requests or the usefulness of an answer.
+
+## What does Lean check?
+
+With `--prover lean`, the compiler translates supported obligations into Lean theorems. A successful check establishes the translated claim. If Lean cannot finish the proof, the claim stays open. For instance, after `Let total be 3.`, Lean can confirm `In every case, total is 3.` Failure to prove `total is 4` by itself supplies no counterexample.
+
+[Core.lean](../lean/Core.lean) is a separate executable model of integer expressions, assignments, branches and promises. Its theorem says that whenever its checker accepts a command from an initial state, every promise in the model's execution holds at the point where it appears. An assignment later in the program cannot repair an earlier failed promise. [Differential tests](../tests/test_lean_core.py) compare that fragment with the Python interpreter and prover. The theorem covers the model. The comparison with Python is empirical.
+
+The experimental `build_native_lean` function in `englishscript.native.lean` accepts a smaller fragment. It translates closed integer assignments and assumption-free promises into that model. A Lake build must first prove that the model accepts the translated commands and that all their obligations hold. The resulting executable prints `verified` and each variable's final value in order of first assignment. The [native test](../tests/test_native_lean.py) starts a total at 3, adds 2 and checks the result against the interpreter. This does not prove that the translator itself preserves every program.
+
+For an optional second attempt, a host can pass a synchronous `model` callback to `check_with_lean`. It receives the generated goal, a bounded diagnostic and a list of permitted tactic names. It can choose a tactic by returning a value such as `{"tactic": "trivial"}`. The host appends that fixed tactic to the proof and asks Lean to check the same theorem again. The limit is three suggestions per obligation. Sending the generated goal to an outside service is a decision for the host.
 
 ## Left for later
 
-- A rule that must be proved, not only checked. `A knight's purse is provably never less than $0.` reads well and is recognised by place (after `is`, only `never` or `always` can follow today). It waits until phase 3 shows how often rules can be proved.
-- Targets for `This verb changes only` that are stored adjectives, new things and removed things.
-- Rules about several things, from section 14. These need reasoning about whole groups, which this plan doesn't cover.
-- Promises about text, lists and groups.
-- Promises that a loop ends.
+- Targets for `This verb changes only` that cover making or removing things. In the structured front end, a whole-object target already covers its stored adjectives and properties.
+- General relationships among several things remain outside the prover's rule language. The special `No two <kind> may have the same <property>` invariant, including its mandatory `Provably` form, is supported.
+- General promises about arbitrary text, collection contents and groups. The finite list and set fragments above are supported; arbitrary contents, semantic results, and full multiset or permutation reasoning are not.
+- A termination measure proves only the loop or recursive call patterns described above. The prover does not guarantee termination for all programs or establish execution-time bounds.
 
 ## Open questions
 

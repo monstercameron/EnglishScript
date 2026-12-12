@@ -1,0 +1,138 @@
+Use structured English.
+Chapter Foundation.
+Use the page library.
+
+Section Victories.
+
+A victory is a record with:
+  A battle id (stock count).
+  An opponent (challenger).
+  A place (text).
+
+Section Modes and presentation.
+
+A mode is one of opening, title, main menu, intro, naming, custom naming, rival naming, custom rival naming, walk, dialogue, starter, battle, battle party, battle bag, field menu, party, bag, trainer card, town map or shop.
+
+A key handler is one of introduction keys, walking keys, dialogue keys, starter keys, battle keys, equipment keys, menu keys or map keys.
+A screen kind is one of opening scene, landscape, captioned landscape, battle scene, menu screen or map screen.
+A selection source is one of hidden cursor, story cursor, battle cursor, menu cursor or shop cursor.
+
+The mode rules give a handler (key handler) and a scene (screen kind) and a selection (selection source) for each mode (mode):
+  opening gives introduction keys and opening scene and hidden cursor.
+  title gives introduction keys and opening scene and hidden cursor.
+  main menu gives introduction keys and opening scene and story cursor.
+  intro gives introduction keys and opening scene and hidden cursor.
+  naming gives introduction keys and opening scene and story cursor.
+  custom naming gives introduction keys and opening scene and story cursor.
+  rival naming gives introduction keys and opening scene and story cursor.
+  custom rival naming gives introduction keys and opening scene and story cursor.
+  walk gives walking keys and landscape and hidden cursor.
+  dialogue gives dialogue keys and captioned landscape and hidden cursor.
+  starter gives starter keys and opening scene and story cursor.
+  battle gives battle keys and battle scene and battle cursor.
+  battle party gives equipment keys and menu screen and menu cursor.
+  battle bag gives equipment keys and menu screen and menu cursor.
+  field menu gives menu keys and menu screen and menu cursor.
+  party gives menu keys and menu screen and menu cursor.
+  bag gives menu keys and menu screen and menu cursor.
+  trainer card gives menu keys and menu screen and menu cursor.
+  town map gives map keys and map screen and hidden cursor.
+  shop gives menu keys and menu screen and shop cursor.
+
+Section Adventure progress.
+
+A milestone is one of before departure, find oak, choose starter, rival battle,
+  collect parcel, carry parcel, pokedex, boulder badge or received tm.
+
+An adventure has:
+  A mode (mode), a place (text), a column (number), a row (number) and a facing (text).
+  A trainer (text), a rival (text), a starter (text) and a rival starter (text).
+  A wallet (coin amount), a stage (milestone) and a town map (flag).
+  A blue house entered (flag) and a daisy walking (flag).
+  Some victories (append-only list of victories, unique by battle id).
+  A message (text), a selection (number) and an animation (number).
+
+An adventure starts with:
+  A mode of opening, a place of "", a column of 0, a row of 0 and a facing of "down".
+  A trainer of "", a rival of "BLUE", a starter of "" and a rival starter of "".
+  A wallet of 3,000 coins, a stage of before departure and a town map of 0.
+  A blue house entered of 0 and a daisy walking of 0.
+  A message of "", a selection of 0 and an animation of 0.
+
+An adventure's wallet is always at least 0 coins.
+
+The milestones give a previous stage (milestone, if any) and a goal (text) for each stage (milestone):
+  before departure gives nothing and "".
+  find oak gives before departure and "Find PROFESSOR OAK in PALLET TOWN.".
+  choose starter gives find oak and "Choose a Pokemon from Oak's table.".
+  rival battle gives choose starter and "Choose a Pokemon from Oak's table.".
+  collect parcel gives rival battle and "Visit the Viridian City MART.".
+  carry parcel gives collect parcel and "Deliver OAK's PARCEL to his lab in PALLET TOWN.".
+  pokedex gives carry parcel and "Travel through Viridian Forest to Pewter Gym.".
+  boulder badge gives pokedex and "Receive the BOULDERBADGE and TM34 from BROCK.".
+  received tm gives boulder badge and "Brock awarded you the Boulder Badge and TM34.".
+
+To work out the objective (text) of an adventure:
+  Let the entry be the milestones for the adventure's stage.
+  The answer is the entry's goal.
+
+To work out the parcel (flag) of an adventure:
+  If the adventure's stage is carry parcel, answer 1.
+  The answer is 0.
+
+To work out the dex (flag) of an adventure:
+  If the adventure's stage is one of pokedex, boulder badge or received tm, answer 1.
+  The answer is 0.
+
+To work out the badge (flag) of an adventure:
+  If the adventure's stage is one of boulder badge or received tm, answer 1.
+  The answer is 0.
+
+To work out the tm34 (flag) of an adventure:
+  If the adventure's stage is received tm, answer 1.
+  The answer is 0.
+
+To validate the milestones for an adventure:
+  If the parcel of the adventure is 1:
+    Expect the dex of the adventure to be 0.
+  If the tm34 of the adventure is 1:
+    Expect the badge of the adventure to be 1.
+
+To advance an adventure to a destination (milestone):
+  Change only the adventure's stage.
+  Let the current stage be the adventure's stage.
+  Let the entry be the milestones for the destination.
+  If the entry's previous stage is not the current stage:
+    Fail because "Cannot go from {the current stage} to {the destination}.".
+  Finish with:
+    Set the adventure's stage to the destination.
+    Validate the milestones for the adventure.
+
+Only advance may change an adventure's stage after creation.
+
+To work out the wins (list of victories) of an adventure against a challenger (challenger):
+  The answer is the adventure's victories where each victory's opponent is the challenger.
+
+To work out the victory counts (map from text to stock count) of an adventure:
+  Let the counts be an empty map from text to stock count.
+  For each group of the adventure's victories grouped by place:
+    Let the place be the group's key.
+    Let the count be the number of items in the group's items.
+    Set the entry for the place in the counts to the count.
+  The answer is the counts.
+
+An adventure is victorious against a challenger (challenger) when the number of items in (the wins of the adventure against the challenger) is more than 0.
+
+To work out the route rival beaten (flag) of an adventure:
+  If the adventure is victorious against route rival, answer 1.
+  The answer is 0.
+
+Section Controller.
+
+A controller has an action (text) and a rendering (number).
+A controller is drawing when its rendering is 1.
+A controller is ready when its action is not "".
+
+There is a canvas called Screen whose width is the screen width setting and whose height is the screen height setting.
+There is an adventure called Journey whose trainer is the player argument.
+There is a controller called Controls whose action is "" and whose rendering is 1.

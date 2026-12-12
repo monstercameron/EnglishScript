@@ -1,8 +1,10 @@
+Use structured English.
+
 EnglishScript 0.1.
 
 A shipment is one of:
     queued.
-    packing with a boxes (number) and a courier (text).
+    packing with a box count (number) and a courier (text).
     delivered with a receipt (text).
     cancelled with a reason (text).
 
@@ -18,13 +20,13 @@ Let audit (list of text) be an empty list of text.
 To describe a current (shipment):
     Depending on the current:
         For queued:
-            Say "Shipment queued.".
+            Say "Shipment queued."
         For packing:
-            Say "Packing {the current's boxes} boxes via {the current's courier}.".
+            Say "Packing {the current's box count} boxes via {the current's courier}."
         For delivered:
-            Say "Delivered (receipt {the current's receipt}).".
+            Say "Delivered (receipt {the current's receipt})."
         For cancelled:
-            Say "Cancelled: {the current's reason}.".
+            Say "Cancelled: {the current's reason}."
 
 To reserve a sku (text) with a quantity (number):
     Let available be the entry for the sku in stock or else 0.
@@ -35,9 +37,13 @@ To reserve a sku (text) with a quantity (number):
         Set the entry for the sku in stock to remaining.
         Add "reserved {the quantity} {the sku}" to audit.
     Either way:
-        Say "Checked {the sku}.".
+        Say "Checked {the sku}."
 
-Let status (shipment) be packing whose boxes is 3 and whose courier is "NorthPost".
+To decide the stock note for an amount (number), giving (text):
+    If the amount is more than 0, answer "in stock".
+    The answer is "sold out".
+
+Let status (shipment) be packing whose box count is 3 and whose courier is "NorthPost".
 Describe status.
 
 Reserve "lantern" with 2.
@@ -48,7 +54,7 @@ If that fails:
 
 Describe status.
 Let lanterns be the entry for "lantern" in stock or else 0.
-Let note be "in stock" if lanterns is more than 0, otherwise "sold out".
+Decide the stock note for lanterns and let note be the result.
 Say "Lanterns: {lanterns} ({note})."
 Let tag summary be (tags in order) joined with ", ".
 Say "Tags: {tag summary}."
@@ -59,6 +65,5 @@ Let restored be encoded from json as (map from text to number).
 If restored is not nothing:
     For example, (the entry for "lantern" in restored or else 0) is 3.
     For example, (the entry for "compass" in restored or else 0) is 2.
-
 For example, the number of items in tags is 3.
 For example, the number of items in audit is 1.

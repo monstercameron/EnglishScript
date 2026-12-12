@@ -22,7 +22,7 @@ with a message that says what is unclear and how to mend it.
 
 <p align="center">❦</p>
 
-Nothing to install: **[the playground](https://monstercameron.github.io/EnglishScript/playground.html)** runs this same compiler in your browser, underlines what it cannot read as you write, and offers the correction.
+Nothing to install: **[the playground](https://monstercameron.github.io/EnglishScript/playground.html)** runs a browser build, underlines what it cannot read as you write, and offers a correction. A hosted build may have a different feature set from this checkout.
 
 ```
 A dragon has an age (number).
@@ -43,7 +43,13 @@ Say "{Smaug's name} now sits on {Smaug's hoard}."
 For example, the hoard of Smaug is $2,700.
 ```
 
-The compiler is plain Python with no dependencies, and there is no AI in it. The same program always means the same thing.
+The compiler is plain Python with no third-party dependencies, and it uses no AI. Its reading of the source is deterministic. A program that calls a model still depends on the model's reply.
+
+Run `python -m englishscript` from the checkout or install the development package in a virtual environment with `python -m pip install .`. The installed command is `englishscript`. The wheel includes the native runtime sources and the Lean model. The site, example projects and study tools stay in the checkout.
+
+Optional Python backends have separate dependencies. Install only the one you need, for example `python -m pip install ".[mlir]"` for the [vector calculation](docs/SYNTAX.md#check-tensor-shapes). The `gpu` extra provides WebGPU for explicitly approximate matrix multiplication. The `llvm` extra provides the LLVM binding for the experimental [JIT runner](docs/CONTINUATION.md#native-runtime-status). These experiments require a compatible Python environment and, for GPU execution, an available adapter.
+
+The version in [`CHANGELOG.md`](CHANGELOG.md) records releases. A development checkout may accept newer syntax. Run `python -m englishscript --version` to see the parser's current syntax-header ceiling. That number describes the parser in this checkout. It does not mark a release.
 
 ## The idea
 
@@ -60,10 +66,93 @@ English is easy to read because it leaves things unsaid. The compiler allows tha
 | "$5", "10%" | Money, numbers and percentages are different kinds of value and do not mix. |
 | "never", "always" | A rule checked every time the property changes (and proved where the compiler can). |
 | "For example, ..." | A test that runs with the program. |
-| "In every case, ..." | A promise proved for every input and every answer a judge or model could give, before the program runs. |
+| "In every case, ..." | A promise submitted to the prover. It proves supported cases under stated assumptions and reports when it cannot establish the claim. |
 | "if any" | A value that may be missing cannot be used until the program has checked it is there. |
 
 The argument at length is **[the treatise](https://monstercameron.github.io/EnglishScript/)**.
+
+The [development examples](docs/SYNTAX.md#1810-single-use-values-generators-attributed-accounts-and-time-bounded-knowledge) show how programs distinguish a current fact, a person's account and a model's proposal. Each can lead to a different decision. The program names the variable, the acceptance test and the action that changes stored state. The [proof guide](docs/PROOFS.md#what-does-reversing-a-patch-prove) shows how to check that an action leaves the world as it was.
+
+## A compact tour of the working language
+
+Run `python -m englishscript` for the guided tour. The current checkout also has an experimental project book in [apps/red-syntax](apps/red-syntax/README.md). From the repository root, check its locked dependency and run its examples with:
+
+```bash
+python -m englishscript install apps/red-syntax
+python -m englishscript test apps/red-syntax
+```
+
+[Follow the story as a state machine](apps/red-syntax/progress.md). Losing the first rival battle still advances the story. The badge and TM34 arrive at different times. The campaign tests check the arrows against the action that changes the stage, then compare the timing with three recorded playthroughs.
+
+For a business decision, try `python -m englishscript apps/maintenance/desk.english --decision assess`. It prints an HTML review of the [ticket assessment](apps/maintenance/desk.english#L47). At exactly $200 the approval check lets the ticket continue. At $200.01 it stops the assessment before the first judge call. The review links those outcomes to the condition and the early exit.
+
+The [relationships and history examples](docs/SYNTAX.md#named-relationships-and-event-history) show how to answer two different questions. Who looks after this device today? Has this person ever visited? The first answer comes from a current reference. The second needs recorded events and can be unknown.
+
+The [review panel](docs/SYNTAX.md#ask-several-perspectives-to-review-one-proposal) keeps the decision and the number of votes visible. A proof checks that two approvals carry a three-person vote. The accuracy of a judge needs separate evidence. The [proposal example](docs/PROOFS.md#what-if-the-model-never-gives-a-usable-answer) shows why the fallback must satisfy the same promise as a successful reply. A [confirmed cache](docs/SYNTAX.md#remember-a-confirmed-answer-during-this-run) can reuse an approved answer during one run.
+
+Each project has a plain-English `project.english` manifest. It names entry programs, dependencies, settings, JSON data files and file/network permissions; it is not a JSON configuration file. A shared glossary can define the application's types once. Chapters hold the rules and actions. `Use structured English.` opts a chapter into fixed readable patterns. The compiler translates those patterns into typed rules and checks them; it does not accept arbitrary paraphrases. [Manifest details](docs/SYNTAX.md#what-belongs-to-the-project).
+
+For a business reader, a question can state a domain decision directly:
+
+```english
+Who guards this square in Viridian Forest?
+  Answer with a forest guard, if any.
+  If Journey's place is not "Viridian Forest", answer nothing.
+  Let the column be Journey's column.
+  Let the row be Journey's row.
+  Let the watchers be the forest guards where it is watching at the column by the row.
+  Let the candidates be the watchers where it is undefeated.
+  The answer is the only one of the candidates, if any.
+```
+
+The question returns a typed optional answer and reads state without changing it. Its caller is `whoever guards this square in Viridian Forest`. The same pattern works for invoices, permissions and other business decisions. The domain team defines names such as `forest guard` and `undefeated` in the glossary and chapters.
+
+Programmers can compose that decision with types, records, tables and JSON values. For example, a table can map typed values to offers, while `the json of stock` and `encoded from json as (map from text to number)` state the interchange type.
+
+### Bound model work and review revisions
+
+A thinking profile sets per-block limits on model calls and generated tokens, with an optional time limit and effort level. Nested profiles all apply, and each use of `With` starts a fresh budget. The configured model listener must declare its maximum reply size and report actual usage for these limits to be enforced. A budget does not establish that a model's answer is correct. [Profile syntax and limits](docs/SYNTAX.md#limit-a-group-of-model-calls).
+
+```english
+Quick consideration is a thinking profile with:
+  at most 2 model calls.
+  at most 100 generated tokens.
+  within 5 seconds.
+  effort low.
+
+With quick consideration:
+  Ask the model "Summarize the delivery delay." and let response (text) be the reply.
+```
+
+The [revision lab example](examples/revision_lab.english) shows a different boundary: a pure, total verb declares its contract, a candidate revision must satisfy that contract, and only an explicit `Install` changes the active implementation. `Restore ... to revision 1` returns to the original. The verifier's supported proof obligations are described in [the revision reference](docs/SYNTAX.md#gate-host-proposed-procedure-revisions-by-a-proved-contract-141); this is not a general mechanism for rewriting arbitrary program code.
+
+The four-system model connects exact rules with AI and proof. System 0 applies typed rules, permissions and state changes. System 1 can judge a label with explicit confidence and margin thresholds:
+
+```english
+A sentiment is one of positive, neutral or negative.
+Let note be "The parcel arrived late, and the charge was wrong.".
+Recognize the sentiment of note with at least 65% confidence and a margin of at least 10% and let mood be the result.
+If mood is nothing:
+  Say "Ask a person to review the note.".
+Otherwise:
+  Say "The sentiment is {mood}.".
+```
+
+The result remains a judge's opinion. System 2 can propose typed text or an extraction with source evidence. A verified calculation can state input bounds and a result promise:
+
+```english
+Ask the model for a verified calculation (money) called loyalty cut for "tiered loyalty discount":
+  Inputs:
+    The subtotal (money, at least $0).
+    The years (number, between 0 and 50).
+  In every case, the answer is between $0 and 25% of the subtotal.
+
+Let saved be loyalty cut with subtotal as $600 and years as 5.
+```
+
+System 0 checks the model's candidate against the declared shape and promise. System 3 can prove only propositions expressible in its supported logic and under the stated assumptions. Examples check particular runs. The prover reports when it cannot establish a promise. See [Four systems](https://monstercameron.github.io/EnglishScript/systems.html), [proof examples](https://monstercameron.github.io/EnglishScript/proofs.html), and the project book's [scope guide](apps/red-syntax/README.md#one-assertion-five-scopes).
+
+This is a development checkout. Some syntax and project features shown here are newer than the latest release recorded in the changelog. The parser version command reports the accepted header ceiling. The number alone does not certify each feature, its integrations, or the release process.
 
 ## The site
 
@@ -71,7 +160,7 @@ The argument at length is **[the treatise](https://monstercameron.github.io/Engl
 |---|---|
 | **[The treatise](https://monstercameron.github.io/EnglishScript/)** | The argument for the language, with examples that run where they stand, and a chapter on agents and what a program means. |
 | **[The playground](https://monstercameron.github.io/EnglishScript/playground.html)** | An editor that marks your program as a teacher would, with corrections you can accept, thirty examples (including a self-hosted mini expression compiler, 4-system provable guardrails, value records, maps, sets, tagged unions, dates, reusable components, and Pyodide async), and a list of how to say things. |
-| **[Demos & new syntax](https://monstercameron.github.io/EnglishScript/demos.html)** | Live runnable walkthrough of EnglishScript 0.1.0: value records, recursive ADTs, returning verbs, text/lexing/rational math, typed maps and sets, calendar dates, catchless `Try:`/`Either way:` cleanup, JSON, qualified chapter aliases, encapsulated components, keyed lists, and debounced async. |
+| **[Demos & new syntax](https://monstercameron.github.io/EnglishScript/demos.html)** | Public runnable walkthrough of records, recursive tagged unions, returning verbs, typed maps and sets, dates, cleanup, JSON, chapter aliases, components, keyed lists, and debounced async. The hosted examples may lag this development checkout. |
 | **[Async & components app](https://monstercameron.github.io/EnglishScript/async_demo.html)** | A standalone single-HTML Pyodide WebAssembly app demonstrating debounced search with automatic cancellation, live browser fetch (`pyfetch`), background clock ticks, dates, tagged unions, and encapsulated keyed components. |
 | **[EnglishScript Studio](https://monstercameron.github.io/EnglishScript/studio.html)** | A standalone single-HTML web application written entirely in EnglishScript — markup, palettes, looks, hash routing, dialogs, and System 3 proofs. |
 | **[A page](https://monstercameron.github.io/EnglishScript/todo.html)** | A to-do list for the web written in EnglishScript, as a book of four chapters, with its files and the things behind the page shown beside it. |
@@ -101,7 +190,7 @@ Run `python -m unittest tests.test_red_campaign` for the controller replay and `
 
 **[Maintenance Desk](apps/maintenance/README.md)** is a complete application written in EnglishScript. It takes a facilities inbox, gets a trade and urgency from System 1, asks System 2 for handoffs and second opinions, and applies System 0 budget and crew limits to produce a shift plan. Its Windows launcher includes a replayable six-ticket demo.
 
-It needs Python 3 and nothing else. It has been tested on Python 3.12.
+The compiler needs Python 3 and has no third-party Python dependencies.
 
 ```bash
 python -m englishscript
@@ -115,16 +204,50 @@ python -m englishscript examples/invoices.english
 
 | Option | What it does |
 |---|---|
-| `--version` | Prints `EnglishScript 0.1.0`. Programs may also pin `EnglishScript 0.1.` on line 1. |
+| `--version` | Prints the parser version in this checkout. The syntax-header ceiling can move during development. |
+| `--outline` | Lists the program's chapters, sections, imports, actions and relationships as JSON without running it. |
 | `--` | Passes the remaining command-line arguments to `the command line arguments` in `Use the system library.`. |
 | `--explain` | Shows how each sentence was read, and runs nothing. |
 | `--check` | Compiles only. |
+| `--connect SOURCE TARGET [--json]` | Compares pairs of operations with matching parameter types and positions. It checks whether the sender's guarantees meet the receiver's requirements and can show input values that fail. A match says nothing about shared intent or permission to act. |
+| `--simplify FILE [--json]` | Suggests shorter numeric expressions for self-contained files. Each suggestion needs a symbolic equivalence check. The command leaves the file untouched. |
+| `--diff OLD NEW --baseline-pin sha256:…` | Checks the earlier program and its chapters against the supplied digest before comparing behavior. A changed or inconclusive result exits with a nonzero status. |
+| `--check-amendment CURRENT PROPOSED` | Checks whether the proposed constitution preserves supported rules, including those from imported chapters. |
+| `--describe --role KIND` | Lists operations available to a role and shows public conditions without disclosing private details. |
+| `--language en` or `--language es` | Reads the shared English and Spanish subset. Add `--glossary FILE.json` for project names or `--translate-to en` or `--translate-to es` to print a checked translation without running the program. |
+| `causes FILE [--event N] [--json]` | Runs a self-contained program and reports observed links between a change and the reactions it triggered. Omits state values. |
+| `check-upgrade CURRENT CANDIDATE --reaction N [--pin DIGEST] [--json]` | Checks a proposed change to one reaction body in isolation. Shows both chapter pins and the changed lines. Leaves files and live programs alone. |
+| `--revision-ledger PATH` | Saves verified verb changes between runs. Read the [ledger settings](docs/SYNTAX.md) before relying on a file supplied by someone else. |
+| `improve ORIGINAL CANDIDATE --spec SPEC.json` | Checks and measures a proposed replacement for a pure calculation. To apply it, repeat the command with `--accept` and the review digest. The command rechecks the sources and specification before writing. |
 | `--lint` | Lists every problem at once, with advice and warnings, and runs nothing. The exit status is 1 if there is an error. |
 | `--lint --json` | The same, as data, for an editor or an agent. |
 | `--test` | Carries the program out with nothing said, asked or written, and reports every `For example`, going on past one that does not hold. |
 | `--prove` | Checks every promise (`In every case`, `works only when`, `By the end`, `Each time round`) and every `never`/`always` rule before running, and prints a ledger of what held, failed or could not be told. |
 | `--prove --write-case FILE` | Also writes the first failing case to `FILE` (a replayable JSON transcript for `Judge` failures, or plain-English case notes for verb and value failures). |
 | `--trace` | Says each sentence as it is carried out, indented by depth, and what set off each reaction. |
+
+The [calculation and grammar examples](docs/SYNTAX.md#1813-measured-calculations-and-text-grammars) cover measured inputs, approximate slopes and structured text. The [decision examples](docs/SYNTAX.md#1814-policies-and-decisions) show how to vary a policy, compare conflicting reports and decide whether a question is worth its cost.
+
+### Propose patterns from a trace
+
+`--mine-specs` reads strict JSONL records with exactly three fields: a string or integer `cycle`, a non-empty `event`, and a `state` object whose values are finite numbers. Field names are simple identifiers. For example, `warehouse.jsonl` can contain:
+
+```jsonl
+{"cycle":"R1","event":"ordered","state":{"demand":2,"replenished":3}}
+{"cycle":"R1","event":"shipped","state":{"demand":2,"replenished":3}}
+{"cycle":"R2","event":"ordered","state":{"demand":4,"replenished":4}}
+{"cycle":"R2","event":"shipped","state":{"demand":4,"replenished":4}}
+{"cycle":"R3","event":"ordered","state":{"demand":1,"replenished":2}}
+{"cycle":"R3","event":"shipped","state":{"demand":1,"replenished":2}}
+```
+
+Run `python -m englishscript --mine-specs warehouse.jsonl --min-support 3 --json` to propose fixed-template patterns such as `demand <= replenished` and `"ordered" precedes "shipped"`. A proposal requires 100% support among its observed rows or eligible cycles; it remains an empirical candidate, never a promise or an installed rule.
+
+Add `--against warehouse.english` to check numeric candidates against matching top-level variables. For a sequence of simple assignments, the prover can check a candidate after each assignment where its variables exist. For other programs the report states when only the final state was checked. An observed pattern is a suggestion. It cannot prove event order or behavior outside the checked states.
+
+Project commands read the fixed-English `project.english` manifest and accept a project folder or manifest path. For example, `python -m englishscript check apps/red-syntax`, `python -m englishscript outline apps/red-syntax`, and `python -m englishscript test apps/red-syntax` check, inspect, or run the declared test program. `install` creates a dependency lock when absent and checks it when present; `update` refreshes it. `build` creates a project bundle. These are project subcommands, not flags for an arbitrary `.english` file. See `python -m englishscript --help` for the current public project-command list.
+
+A source file can pin a compatible syntax line with `EnglishScript MAJOR.MINOR.`. Check `--version` for the highest header this checkout accepts. The changelog records releases.
 
 From Python, `englishscript.compile_file(path).run()` runs a program and `englishscript.lint(source)` gives its problems as a list.
 
@@ -245,13 +368,15 @@ Types are `number`, `money`, `text`, `percent`, `yes or no`, `date`, any kind or
 
 </details>
 
-## What it does not do
+## Scope and limits
 
-- **It does not accept loose English.** Every sentence must fit one of the forms above.
-- **It is slow.** Each sentence costs about a millionth of a second and numbers are exact fractions, which cost many times what a processor's own numbers do. The SHA-256 example, written before the language had lists or remainders, manages about 300 bytes a second.
-- **Dimensional units and native compilation are still ahead.** Maps, sets, dates, sorting, projection, tagged unions, sub-kinds, encapsulated components, keyed lists, and live Pyodide async concurrency are built and tested; dimensional units and an ahead-of-time native backend remain future work.
-- **Plurals are formed by rule** ("dragons", "ponies", "foxes"). An irregular one is not guessed: it has to be stated where the kind is described, as in `A child (plural children) has ...`.
-- **No external package registry.** The compiler ships its own `page`, `web`, `sandbox`, and `vulkan` libraries with zero third-party Python dependencies.
+- **EnglishScript is controlled English.** Each sentence must match a declared language form. `Use structured English.` adds fixed front-end patterns, not arbitrary paraphrases.
+- **Model features need a provider.** A `Recognize` result is a judge's opinion. `Extract` checks evidence against its source. Other model replies need their own declared validation before the program can rely on them.
+- **Proofs cover a defined fragment.** System 3 proves stated propositions within the logic it supports and under visible assumptions. An example tests one execution. Neither discovers missing requirements.
+- **Native builds are experimental.** The C11 and LLVM backends support a scalar subset. `python -m englishscript native program.english --backend c11 --workers 4 -o program` enables worker dispatch for eligible counted integer sums. Other supported loops run sequentially. Full applications still require the interpreter.
+- **Physical units carry their dimensions.** Declare `A speed is length per time.` and the compiler can check a calculation in kilometres per hour. It rejects an attempt to add a distance to a time. See the [worked example](docs/SYNTAX.md#188-integrated-examples-from-development-milestones-120136).
+- **Plurals follow a rule.** An irregular form must be declared, as in `A child (plural children) has ...`.
+- **No general external package registry.** The compiler includes `page`, `web`, `sandbox` and `vulkan`, with no third-party Python runtime dependencies.
 
 Where the design will strain has been looked at properly. Forty-two concerns were measured against the compiler one by one, and an adversarial review of the reference found twenty-four more things to settle. The verdicts, the figures and what matters most are in **[docs/CONCERNS.md](docs/CONCERNS.md)**.
 

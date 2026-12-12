@@ -1,0 +1,38 @@
+{
+  "select": {
+    "notes": "84:1 96:1",
+    "priority": 1
+  },
+  "bump": {
+    "notes": "noise:1 42:1",
+    "priority": 1
+  },
+  "hit": {
+    "notes": "noise:2 45:1 38:2",
+    "priority": 2
+  },
+  "heal": {
+    "notes": "72:1 76:1 79:1 84:3",
+    "priority": 3
+  },
+  "badge": {
+    "notes": "72:2 76:2 79:2 84:4 79:2 84:6",
+    "priority": 3
+  },
+  "faint": {
+    "notes": "67:1 63:1 60:1 55:3",
+    "priority": 3
+  },
+  "encounter": {
+    "notes": "noise:1 0:1 79:1 84:1 79:1 84:2",
+    "priority": 2
+  },
+  "item": {
+    "notes": "72:1 76:1 79:1 84:2",
+    "priority": 1
+  },
+  "victory": {
+    "notes": "72:1 72:1 72:1 72:3 68:3 70:3 72:1 0:1 70:1 72:5",
+    "priority": 3
+  }
+}

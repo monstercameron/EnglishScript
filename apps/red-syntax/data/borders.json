@@ -1,0 +1,62 @@
+[
+  {
+    "place": "Pallet Town",
+    "direction": "north",
+    "neighbour": "Route 1",
+    "shift": 0
+  },
+  {
+    "place": "Route 1",
+    "direction": "south",
+    "neighbour": "Pallet Town",
+    "shift": 0
+  },
+  {
+    "place": "Route 1",
+    "direction": "north",
+    "neighbour": "Viridian City",
+    "shift": 10
+  },
+  {
+    "place": "Viridian City",
+    "direction": "south",
+    "neighbour": "Route 1",
+    "shift": -10
+  },
+  {
+    "place": "Viridian City",
+    "direction": "north",
+    "neighbour": "Route 2",
+    "shift": -10
+  },
+  {
+    "place": "Route 2",
+    "direction": "south",
+    "neighbour": "Viridian City",
+    "shift": 10
+  },
+  {
+    "place": "Route 2",
+    "direction": "north",
+    "neighbour": "Pewter City",
+    "shift": 10
+  },
+  {
+    "place": "Pewter City",
+    "direction": "south",
+    "neighbour": "Route 2",
+    "shift": -10
+  },
+  {
+    "place": "Viridian City",
+    "direction": "west",
+    "neighbour": "Route 22",
+    "shift": -8
+  },
+  {
+    "place": "Route 22",
+    "direction": "east",
+    "neighbour": "Viridian City",
+    "shift": 8
+  }
+]

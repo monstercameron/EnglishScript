@@ -1,10 +1,12 @@
 """EnglishScript: a strict, compilable subset of English."""
-from .compiler import KEYWORDS, Program, compile_file, compile_source, prove_source
+from .compiler import KEYWORDS, SYNTAX_MAJOR, SYNTAX_MINOR, Program, compile_file, compile_source, prove_source
 from .lexer import CATEGORIES, RULES, EnglishError
 from .linter import Problem, lint, names
+from ._intent import CandidateCheck, Intent, synthesize, synthesize_candidate, verify_candidate
+from ._checked_rules import CheckedRuleEvidence
 
-__version__ = "1.13.0"
-SYNTAX_VERSION = "1.13.0"
+__version__ = f"{SYNTAX_MAJOR}.{SYNTAX_MINOR}.0"
+SYNTAX_VERSION = __version__
 
 # The heading word of each category of mistake, as a mark shows it: {"spelling": "Spelling", ...}
 CATEGORY_HEADINGS = {category: heading for category, (heading, _) in CATEGORIES.items()}
@@ -12,7 +14,8 @@ CATEGORY_HEADINGS = {category: heading for category, (heading, _) in CATEGORIES.
 __all__ = ["compile_source", "compile_file", "prove_source", "build_app_html", "build_app_file",
            "Program", "EnglishError", "run_source", "explain", "lint",
            "Problem", "names", "KEYWORDS", "CATEGORIES", "CATEGORY_HEADINGS", "RULES",
-           "__version__", "SYNTAX_VERSION"]
+           "__version__", "SYNTAX_VERSION", "Intent", "CandidateCheck", "synthesize", "synthesize_candidate", "verify_candidate",
+           "CheckedRuleEvidence"]
 
 
 def run_source(source, out=print, ask=None, folder=None, name=None, model=None, judge=None, judges=None, seed=None):

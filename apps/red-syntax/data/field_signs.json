@@ -1,0 +1,59 @@
+{
+  "TEXT_REDSHOUSE1F_TV": {
+    "wording": "There's a movie on TV. Four boys are walking on railroad tracks."
+  },
+  "TEXT_PALLETTOWN_OAKSLAB_SIGN": {
+    "wording": "OAK POKEMON RESEARCH LAB"
+  },
+  "TEXT_PALLETTOWN_SIGN": {
+    "wording": "PALLET TOWN: Shades of your journey await!"
+  },
+  "TEXT_ROUTE1_SIGN": {
+    "wording": "ROUTE 1: PALLET TOWN - VIRIDIAN CITY"
+  },
+  "TEXT_VIRIDIANCITY_SIGN": {
+    "wording": "VIRIDIAN CITY: The eternally green paradise"
+  },
+  "TEXT_VIRIDIANCITY_MART_SIGN": {
+    "wording": "POKE MART: Shop for useful items."
+  },
+  "TEXT_PEWTERCITY_MART_SIGN": {
+    "wording": "POKE MART: Shop for useful items."
+  },
+  "TEXT_VIRIDIANCITY_POKECENTER_SIGN": {
+    "wording": "POKEMON CENTER: Heal your POKEMON!"
+  },
+  "TEXT_PEWTERCITY_POKECENTER_SIGN": {
+    "wording": "POKEMON CENTER: Heal your POKEMON!"
+  },
+  "TEXT_VIRIDIANCITY_GYM_SIGN": {
+    "wording": "VIRIDIAN CITY POKEMON GYM"
+  },
+  "TEXT_ROUTE2_SIGN": {
+    "wording": "ROUTE 2: VIRIDIAN CITY - PEWTER CITY"
+  },
+  "TEXT_ROUTE2_DIGLETTS_CAVE_SIGN": {
+    "wording": "DIGLETT'S CAVE"
+  },
+  "TEXT_VIRIDIANFOREST_USE_ANTIDOTE_SIGN": {
+    "wording": "If a POKEMON is poisoned, use an ANTIDOTE!"
+  },
+  "TEXT_VIRIDIANFOREST_LEAVING_SIGN": {
+    "wording": "Leaving VIRIDIAN FOREST. PEWTER CITY ahead."
+  },
+  "TEXT_PEWTERCITY_SIGN": {
+    "wording": "PEWTER CITY: A stone gray city"
+  },
+  "TEXT_PEWTERCITY_MUSEUM_SIGN": {
+    "wording": "PEWTER MUSEUM OF SCIENCE"
+  },
+  "TEXT_PEWTERCITY_GYM_SIGN": {
+    "wording": "PEWTER CITY POKEMON GYM: LEADER BROCK"
+  },
+  "TEXT_PEWTERCITY_POLICE_NOTICE_SIGN": {
+    "wording": "NOTICE: Report suspicious activity to the police."
+  },
+  "TEXT_ROUTE22_POKEMON_LEAGUE_SIGN": {
+    "wording": "POKEMON LEAGUE: Front gate"
+  }
+}

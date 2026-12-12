@@ -1,0 +1,99 @@
+Use structured English.
+Chapter Learnsets.
+This chapter shares only moves known.
+
+A lesson is a record with a move (text) and a level (number).
+
+The lessons give 1 to 4 lessons in order for a first form (text):
+  Each entry reads "{move} at level {level}".
+
+  For "Charmander":
+    "Scratch" at level 1.
+    "Growl" at level 1.
+    "Ember" at level 9.
+    "Leer" at level 15.
+
+  For "Squirtle":
+    "Tackle" at level 1.
+    "Tail Whip" at level 1.
+    "Bubble" at level 8.
+    "Water Gun" at level 15.
+
+  For "Bulbasaur":
+    "Tackle" at level 1.
+    "Growl" at level 1.
+    "Leech Seed" at level 7.
+    "Vine Whip" at level 13.
+
+  For "Caterpie":
+    "Tackle" at level 1.
+    "String Shot" at level 1.
+    "Confusion" at level 12.
+
+  For "Metapod":
+    "Harden" at level 1.
+    "Confusion" at level 12.
+
+  For "Weedle":
+    "Poison Sting" at level 1.
+    "String Shot" at level 1.
+    "Fury Attack" at level 12.
+
+  For "Kakuna":
+    "Harden" at level 1.
+    "Fury Attack" at level 12.
+
+  For "Pidgey":
+    "Gust" at level 1.
+    "Sand Attack" at level 5.
+    "Quick Attack" at level 12.
+
+  For "Rattata":
+    "Tackle" at level 1.
+    "Tail Whip" at level 1.
+    "Quick Attack" at level 7.
+    "Hyper Fang" at level 14.
+
+  For "Nidoran F":
+    "Growl" at level 1.
+    "Tackle" at level 1.
+    "Scratch" at level 8.
+    "Poison Sting" at level 14.
+
+  For "Nidoran M":
+    "Leer" at level 1.
+    "Tackle" at level 1.
+    "Horn Attack" at level 8.
+    "Poison Sting" at level 14.
+
+  For "Pikachu":
+    "Thundershock" at level 1.
+    "Growl" at level 1.
+    "Thunder Wave" at level 9.
+    "Quick Attack" at level 16.
+
+  For "Spearow":
+    "Peck" at level 1.
+    "Growl" at level 1.
+    "Leer" at level 9.
+    "Fury Attack" at level 15.
+
+  For "Geodude":
+    "Tackle" at level 1.
+    "Defense Curl" at level 1.
+
+  For "Onix":
+    "Tackle" at level 1.
+    "Screech" at level 1.
+
+  For "Diglett":
+    "Scratch" at level 1.
+
+  For "Sandshrew":
+    "Scratch" at level 1.
+    "Sand Attack" at level 10.
+
+To work out the moves known (list of text) by a first form (text) at a level (number):
+  Let the course be the lessons for the first form or else fail because "No move set for {the first form}.".
+  Let the available lessons be the course where its level is at most the level.
+  The answer is the move of each lesson in the available lessons.

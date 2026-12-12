@@ -1,0 +1,102 @@
+Use structured English.
+Chapter Rock Portraits.
+This chapter shares only draw the geodude and draw the onix.
+
+Use the page library.
+From Adventure, use Foundation.
+
+To draw the geodude at an x (number) by a y (number):
+  Let the top be the y + 16.
+  Let the raised forearm be the list of numbers at "draw the geodude / raised forearm" in rock portraits.
+  Shade Screen at the x by the top with the raised forearm as black.
+  Let the raised wrist be the list of numbers at "draw the geodude / raised wrist" in rock portraits.
+  Shade Screen at the x by the top with the raised wrist as light gray.
+  Let the high knuckles be the list of numbers at "draw the geodude / high knuckles" in rock portraits.
+  Shade Screen at the x by the top with the high knuckles as dark gray.
+  Let the finger light be the list of numbers at "draw the geodude / finger light" in rock portraits.
+  Shade Screen at the x by the top with the finger light as light gray.
+  Let the folded fingers be the list of numbers at "draw the geodude / folded fingers" in rock portraits.
+  Shade Screen at the x by the top with the folded fingers as black.
+  Let the lower arm be the list of numbers at "draw the geodude / lower arm" in rock portraits.
+  Shade Screen at the x by the top with the lower arm as black.
+  Let the shoulder shadow be the list of numbers at "draw the geodude / shoulder shadow" in rock portraits.
+  Shade Screen at the x by the top with the shoulder shadow as dark gray.
+  Let the knuckles be the list of numbers at "draw the geodude / knuckles" in rock portraits.
+  Shade Screen at the x by the top with the knuckles as light gray.
+  Let the rock silhouette be the list of numbers at "draw the geodude / rock silhouette" in rock portraits.
+  Shade Screen at the x by the top with the rock silhouette as black.
+  Let the face plane be the list of numbers at "draw the geodude / face plane" in rock portraits.
+  Shade Screen at the x by the top with the face plane as light gray.
+  Let the crown ridge be the list of numbers at "draw the geodude / crown ridge" in rock portraits.
+  Shade Screen at the x by the top with the crown ridge as dark gray.
+  Let the crown glint be the list of numbers at "draw the geodude / crown glint" in rock portraits.
+  Shade Screen at the x by the top with the crown glint as white.
+  Let the center facet be the list of numbers at "draw the geodude / center facet" in rock portraits.
+  Shade Screen at the x by the top with the center facet as white.
+  Let the side facet be the list of numbers at "draw the geodude / side facet" in rock portraits.
+  Shade Screen at the x by the top with the side facet as dark gray.
+  Let the chin shadow be the list of numbers at "draw the geodude / chin shadow" in rock portraits.
+  Shade Screen at the x by the top with the chin shadow as dark gray.
+  Let the far brow be the list of numbers at "draw the geodude / far brow" in rock portraits.
+  Shade Screen at the x by the top with the far brow as black.
+  Let the near brow be the list of numbers at "draw the geodude / near brow" in rock portraits.
+  Shade Screen at the x by the top with the near brow as black.
+  Let the far eye be the list of numbers at "draw the geodude / far eye" in rock portraits.
+  Shade Screen at the x by the top with the far eye as white.
+  Let the near eye be the list of numbers at "draw the geodude / near eye" in rock portraits.
+  Shade Screen at the x by the top with the near eye as white.
+  Let the far pupil be the list of numbers at "draw the geodude / far pupil" in rock portraits.
+  Shade Screen at the x by the top with the far pupil as black.
+  Let the near pupil be the list of numbers at "draw the geodude / near pupil" in rock portraits.
+  Shade Screen at the x by the top with the near pupil as black.
+  Let the mouth be the list of numbers at "draw the geodude / mouth" in rock portraits.
+  Shade Screen at the x by the top with the mouth as black.
+
+To draw the outcrop at a left (number) by a top (number) with a breadth (number) over a height (number):
+  Let the middle be (the breadth / 2) rounded down.
+  Let the ledge be (the height / 2) rounded down.
+  Let the edge be a list of 0, the ledge, 2, 2, the middle, 0, (the breadth - 2), 1, the breadth, the ledge, (the breadth - 2), (the height - 1), the middle, the height, 1, (the height - 2).
+  Shade Screen at the left by the top with the edge as black.
+  Let the dark face be a list of 1, the ledge, 3, 2, the middle, 1, (the middle + 1), the ledge, the middle, (the height - 2), 2, (the height - 3).
+  Shade Screen at the left by the top with the dark face as dark gray.
+  Let the light face be a list of the middle, (the ledge - 1), (the breadth - 2), 3, (the breadth - 1), the ledge, (the breadth - 2), (the height - 3), (the middle + 1), (the height - 2).
+  Shade Screen at the left by the top with the light face as light gray.
+  Trace Screen from (the left + the middle + 1) by (the top + the ledge) to (the left + the breadth - 3) at (the top + the ledge - 1) with white.
+
+To draw the onix at an x (number) by a y (number):
+  Draw the outcrop at (the x + 5) by (the y + 20) with 5 over 8.
+  Draw the outcrop at (the x + 3) by (the y + 25) with 7 over 9.
+  Draw the outcrop at (the x + 3) by (the y + 31) with 9 over 10.
+  Draw the outcrop at (the x + 5) by (the y + 38) with 10 over 11.
+  Draw the outcrop at (the x + 12) by (the y + 43) with 11 over 11.
+  Draw the outcrop at (the x + 21) by (the y + 43) with 14 over 12.
+  Draw the outcrop at (the x + 30) by (the y + 37) with 15 over 12.
+  Draw the outcrop at (the x + 36) by (the y + 27) with 15 over 14.
+  Draw the outcrop at (the x + 37) by (the y + 15) with 15 over 16.
+  Draw the outcrop at (the x + 28) by (the y + 6) with 17 over 20.
+  Let the skull be the list of numbers at "draw the onix / skull" in rock portraits.
+  Shade Screen at the x by the y with the skull as black.
+  Let the crown be the list of numbers at "draw the onix / crown" in rock portraits.
+  Shade Screen at the x by the y with the crown as light gray.
+  Let the horn be the list of numbers at "draw the onix / horn" in rock portraits.
+  Shade Screen at the x by the y with the horn as dark gray.
+  Let the horn glint be the list of numbers at "draw the onix / horn glint" in rock portraits.
+  Shade Screen at the x by the y with the horn glint as white.
+  Let the brow ridge be the list of numbers at "draw the onix / brow ridge" in rock portraits.
+  Shade Screen at the x by the y with the brow ridge as dark gray.
+  Let the near eye be the list of numbers at "draw the onix / near eye" in rock portraits.
+  Shade Screen at the x by the y with the near eye as black.
+  Let the near sclera be the list of numbers at "draw the onix / near sclera" in rock portraits.
+  Shade Screen at the x by the y with the near sclera as white.
+  Let the eye slit be the list of numbers at "draw the onix / eye slit" in rock portraits.
+  Shade Screen at the x by the y with the eye slit as black.
+  Let the far eye be the list of numbers at "draw the onix / far eye" in rock portraits.
+  Shade Screen at the x by the y with the far eye as white.
+  Let the snout be the list of numbers at "draw the onix / snout" in rock portraits.
+  Shade Screen at the x by the y with the snout as light gray.
+  Let the cheek be the list of numbers at "draw the onix / cheek" in rock portraits.
+  Shade Screen at the x by the y with the cheek as dark gray.
+  Let the lower lip be the list of numbers at "draw the onix / lower lip" in rock portraits.
+  Shade Screen at the x by the y with the lower lip as dark gray.
+  Let the jaw glint be the list of numbers at "draw the onix / jaw glint" in rock portraits.
+  Shade Screen at the x by the y with the jaw glint as white.

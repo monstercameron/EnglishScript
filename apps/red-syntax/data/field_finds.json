@@ -1,0 +1,32 @@
+{
+  "PC Potion": {
+    "place": "Bedroom",
+    "supply": "potion",
+    "found message": "Withdrew a POTION from the PC!"
+  },
+  "Potion": {
+    "place": "Viridian Forest",
+    "supply": "potion",
+    "found message": "Found a POTION!"
+  },
+  "Antidote": {
+    "place": "Viridian Forest",
+    "supply": "antidote",
+    "found message": "Found an ANTIDOTE!"
+  },
+  "Poke Ball": {
+    "place": "Viridian Forest",
+    "supply": "ball",
+    "found message": "Found a POKE BALL!"
+  },
+  "Moon Stone": {
+    "place": "Route 2",
+    "supply": "moon stone",
+    "found message": "Found a MOON STONE!"
+  },
+  "HP Up": {
+    "place": "Route 2",
+    "supply": "hp up",
+    "found message": "Found an HP UP!"
+  }
+}

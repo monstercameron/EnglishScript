@@ -1,0 +1,174 @@
+Use structured English.
+Chapter Main.
+
+Use the page library.
+From Adventure, use Foundation and Story.
+From Battles, use Battle and Commands.
+From World, use Maps, People and Conversation.
+From Inventory, use Pack.
+From Presentation, use Overworld, Lettering, Opening, Arena, Sound and Town Map.
+
+Section Starting the adventure.
+
+When the program starts:
+  Refresh the scene.
+
+Section Sending each key to one handler.
+
+A controller event is one of:
+  clock tick.
+  key press with a key (text).
+
+To work out the input (controller event) for an action (text):
+  If the action is "tick", answer clock tick.
+  The answer is key press whose key is the action.
+
+To forward a key (text) from an initial mode (mode):
+  Require Journey's mode to be the initial mode.
+  Let the rule be the mode rules for the initial mode.
+  Let the handler (key handler) be the rule's handler.
+  Depending on the handler, covering every case:
+    For introduction keys:
+      Guide the introduction with the key.
+    For walking keys:
+      If the key is "start":
+        Navigate the menus with the key.
+      Otherwise:
+        Explore with the key.
+    For dialogue keys:
+      Turn the page with the key.
+    For starter keys:
+      Confirm the starter with the key.
+    For battle keys:
+      Navigate the battle menu with the key.
+      Resolve the battle outcome.
+    For equipment keys:
+      Navigate the menus with the key.
+      Resolve the battle outcome.
+    For menu keys:
+      Navigate the menus with the key.
+    For map keys:
+      Move the map cursor with the key.
+
+Section Drawing the current screen.
+
+To draw the screen:
+  If Talk is open:
+    Draw the landscape.
+    Draw the talk box.
+    Stop.
+  Let the rule be the mode rules for Journey's mode.
+  Let the scene (screen kind) be the rule's scene.
+  Depending on the scene, covering every case:
+    For opening scene:
+      Fill Screen from 0 by 0 with the screen width setting over the screen height setting as 0.
+      Draw the opening.
+    For landscape:
+      Draw the landscape.
+    For captioned landscape:
+      Draw the landscape.
+      Caption Journey's message.
+    For battle scene:
+      Draw the battle screen.
+    For menu screen:
+      Draw the menu.
+    For map screen:
+      Draw the town map.
+
+Section Music.
+
+To work out the travel music (text) for a place (text):
+  Choose the answer by the place:
+    For "", use "oak speech".
+    For "Pallet Town", "Bedroom", "Home" or "Blue's House", use "pallet".
+    For "Oak's Lab", use "lab".
+    For "Viridian Center", "Pewter Center", "Viridian Mart" or "Pewter Mart", use "center".
+    For "Route 1" or "Route 2", use "route".
+    For "Route 22", use "route west".
+    For "Viridian Forest" or "Route 22 Gate", use "forest".
+    For "Pewter Gym", use "gym".
+    Otherwise, use "city".
+
+To work out the scene music (text) for an adventure with a duel:
+  If the duel's active is 1:
+    Choose the answer by the duel's challenger:
+      For brock, use "leader".
+      For wild, use "wild".
+      Otherwise, use "trainer".
+  Choose the answer by the adventure's mode:
+    For opening, use "intro duel".
+    For title or main menu, use "opening".
+    Otherwise, use the travel music for the adventure's place.
+
+Section Selection sounds.
+
+A menu position is one of:
+  unselected.
+  highlighted with a mode (mode) and a row (number).
+  battling with a phase (view) and a cursor (number) and a choice (number).
+
+To work out the battle position (menu position) for a commandboard with a duel:
+  The answer is battling whose phase is the commandboard's phase and whose cursor is the commandboard's cursor and whose choice is the duel's choice.
+
+To work out the cursor position (menu position) for an adventure with a pack:
+  Let the mode be the adventure's mode.
+  Let the rule be the mode rules for the mode.
+  Let the source (selection source) be the rule's selection.
+  Depending on the source, covering every case:
+    For hidden cursor:
+      The answer is unselected.
+    For story cursor:
+      The answer is highlighted whose mode is the mode and whose row is the adventure's selection.
+    For menu cursor:
+      The answer is highlighted whose mode is the mode and whose row is the pack's cursor.
+    For shop cursor:
+      The answer is highlighted whose mode is the mode and whose row is the pack's shop item.
+    For battle cursor:
+      The answer is the battle position for Orders with Combat.
+
+To signal movement from a previous position (menu position) to a current position (menu position):
+  Change only Score.
+  Let the prior cue be whether (Score is cued).
+  On return:
+    If the prior cue is yes:
+      Expect Score's effect count to be unchanged.
+      Expect Score's effect to be unchanged.
+  If the previous position is the current position, stop.
+  If Score is not cued:
+    Sound "select".
+
+Section Responding to input.
+
+To press a key (text):
+  Require Talk not to be open.
+  Let the initial mode be Journey's mode.
+  Let the previous position be the cursor position for Journey with Stock.
+  Now Score is not cued.
+  Forward the key from the initial mode.
+  Let the current position be the cursor position for Journey with Stock.
+  Signal movement from the previous position to the current position.
+
+To refresh the scene:
+  Let the music be the scene music for Journey with Combat.
+  Play the music.
+  If Controls is drawing:
+    Draw the screen.
+
+To handle an event (controller event):
+  Depending on the event:
+    For clock tick:
+      If Journey is not animated, stop.
+      Animate Journey.
+    For key press:
+      Press the event's key.
+  Refresh the scene.
+
+Whenever Controls becomes ready:
+  Let the event be the input for Controls's action.
+  Set Controls's action to "".
+  If Talk is not open:
+    Handle the event.
+
+Whenever Talk becomes commanded:
+  Heed Talk.
+  Draw the screen.

@@ -53,6 +53,7 @@ next time the page is opened.
 from __future__ import annotations
 
 import base64
+from contextlib import contextmanager
 import itertools
 import json
 import functools
@@ -62,13 +63,18 @@ import weakref
 from fractions import Fraction
 
 from ..lexer import EnglishError
+from .. import _form_validation
+from .. import _accessibility
 from . import _web_style as web_style
 
 SOURCE = '''
 A panel has a title (text, if any), a look (text, if any), an anchor (text, if any), a pointer x (number), a pointer y (number), and a panel (panel, if any).
 A panel starts with a pointer x of 0 and a pointer y of 0.
 A panel can be hidden.
+A panel can be omitted.
 A panel can be pressed.
+
+A confidential panel is a kind of panel.
 
 A header is a kind of panel.
 A navigation is a kind of panel.
@@ -118,19 +124,21 @@ A note can be quiet.
 
 A format is one of plain, password, email, search, numeric, date or url.
 
-A field has a wording (text), a hint (text, if any), a format (format), a look (text, if any), and a panel (panel, if any).
+A field has a wording (text), a hint (text, if any), a label (text, if any), a format (format), a look (text, if any), and a panel (panel, if any).
 A field starts with a wording of "" and a format of plain.
 A field can be entered.
 A field can be changed.
 A field can be disabled.
 A field can be invalid.
+A field is valid when the field's value is not nothing.
 A field can be hidden.
 
-An editor has a wording (text), a hint (text, if any), a line count (number), a look (text, if any), and a panel (panel, if any).
+An editor has a wording (text), a hint (text, if any), a label (text, if any), a line count (number), a look (text, if any), and a panel (panel, if any).
 An editor starts with a wording of "" and a line count of 4.
 An editor can be changed.
 An editor can be disabled.
 An editor can be invalid.
+An editor is valid when the editor's value is not nothing.
 An editor can be hidden.
 
 A button has a label (text), a look (text, if any), and a panel (panel, if any).
@@ -138,6 +146,8 @@ A button can be pressed.
 A button can be chosen.
 A button can be disabled.
 A button can be hidden.
+
+A dialog has an opener (button, if any).
 
 A toggle has a label (text), a look (text, if any), and a panel (panel, if any).
 A toggle can be checked.
@@ -183,6 +193,7 @@ A canvas's height is never more than 1024.
 
 A picture has a source (text), a caption (text, if any), a look (text, if any), and a panel (panel, if any).
 A picture can be hidden.
+A picture can be decorative.
 
 A link has a wording (text), a target (text), a look (text, if any), and a panel (panel, if any).
 A link can be outbound.
@@ -197,7 +208,7 @@ A row can be pressed.
 A row can be hidden.
 A cell has a wording (text), a row (row), and a look (text, if any).
 
-A menu has a hint (text, if any), a look (text, if any), and a panel (panel, if any).
+A menu has a hint (text, if any), a label (text, if any), a look (text, if any), and a panel (panel, if any).
 A menu can be disabled.
 A menu can be hidden.
 An option has a wording (text), a menu (menu), and a look (text, if any).
@@ -240,6 +251,33 @@ To mount a source (text) into a target (panel) is done by the library.
 To clear the mount on a target (panel) is done by the library.
 To work out the current route (text) is done by the library.
 To work out the current theme (theme) is done by the library.
+
+A heading can be omitted.
+A paragraph can be omitted.
+A quote can be omitted.
+A prose can be omitted.
+A badge can be omitted.
+A divider can be omitted.
+A note can be omitted.
+A field can be omitted.
+An editor can be omitted.
+A button can be omitted.
+A toggle can be omitted.
+A checkbox can be omitted.
+A slider can be omitted.
+A card can be omitted.
+A gauge can be omitted.
+A picture can be omitted.
+A link can be omitted.
+A table can be omitted.
+A row can be omitted.
+A cell can be omitted.
+A menu can be omitted.
+An option can be omitted.
+A canvas can be omitted.
+A code can be omitted.
+A keyboard can be omitted.
+A router can be omitted.
 '''
 
 NAME = "page"
@@ -715,6 +753,12 @@ class Backend:
         node.setAttribute("data-leaving", "true")
         js.setTimeout(create_once_callable(gone), LEAVING)
 
+    def detach(self, parent, node):
+        if self.remote_page is not None:
+            self.remote_page.leave(parent, node)
+        else:
+            parent.removeChild(node)
+
     def active(self):
         """Whatever on the page has the reader's attention, if this is a browser."""
         if not self.browser:
@@ -1077,8 +1121,93 @@ def _state(world):
     return state
 
 
+def _runtime_contrast(world, state):
+    level = state.get("contrast_level")
+    active = world.globals.vars.get("\0page:palette")
+    palette = (state.get("palettes") or {}).get(active)
+    if not level or not palette:
+        state["runtime_contrast"] = ()
+        return
+    theme = world.globals.vars.get("\0page:theme", "system")
+    modes = ("light", "dark") if theme == "system" else (theme,)
+    findings = []
+    for mode in modes:
+        tokens = palette.get(mode) or {}
+        selected = {"light": tokens, "dark": tokens}
+        findings.extend(
+            finding for finding in _accessibility.check_contrast(state.get("looks"), selected, level)
+            if finding.mode == mode and not finding.empirical
+        )
+    active_tokens = palette.get("dark" if "dark" in modes else "light") or {}
+    token_values = {web_style.token_var(name): value for name, value in active_tokens.items()}
+    for binding in state.get("bound", {}).values():
+        thing = binding.thing
+        if "hidden" in thing.marks or _omitted_in_tree(world, thing):
+            continue
+        props = {}
+        look_names = ([thing.fields.get("look")] if thing.fields.get("look") else []) + list(thing.fields.get("\0layers") or ())
+        for name in look_names:
+            definition = (state.get("looks") or {}).get(name)
+            if definition:
+                props.update({str(key).lower(): value for key, value in definition.get("base", ())})
+                if "dark" in modes:
+                    props.update({str(key).lower(): value for key, value in definition.get("dark", ())})
+        props.update({str(key).lower(): value for key, value in thing.fields.get("\0style", ())})
+        if "color" not in props or not ("background-color" in props or "background" in props):
+            continue
+        bg_spec = props.get("background-color", props.get("background"))
+        def color_value(spec):
+            resolved = _accessibility._color(spec, active_tokens, "#ffffff")
+            if resolved is not None:
+                return resolved
+            match = re.fullmatch(r"var\((--es-token-[a-z0-9-]+)\)", str(spec).strip(), re.I)
+            return token_values.get(match.group(1)) if match else None
+        fg, bg = color_value(props["color"]), color_value(bg_spec)
+        if fg is None or bg is None:
+            continue
+        ratio = _accessibility.contrast_ratio(fg, bg)
+        if ratio is None:
+            continue
+        size = str(props.get("font-size", "")).lower().removesuffix("px")
+        weight = str(props.get("font-weight", "")).lower()
+        try:
+            large = float(size) >= 24 or (weight in {"bold", "bolder", "700", "800", "900"} and float(size) >= 18.67)
+        except ValueError:
+            large = False
+        threshold = (3.0 if large else 4.5) if level == "AA" else (4.5 if large else 7.0)
+        if ratio + 1e-12 < threshold:
+            name = getattr(thing, "display", None) or f"{binding.kind} {thing.serial}"
+            message = f'In {binding.kind} "{name}" ({"dark" if "dark" in modes else "light"} mode), inline text and background have contrast {ratio:.2f}:1, below WCAG {level} (needs {threshold:.1f}:1).'
+            findings.append(_accessibility.Finding(message, subject=str(name), mode="dark" if "dark" in modes else "light", ratio=ratio, threshold=threshold))
+    current = tuple(finding.message for finding in findings)
+    reported = state.setdefault("runtime_contrast_reported", set())
+    for message in current:
+        if message not in reported:
+            state.setdefault("problems", []).append(message)
+            world.out(f"Accessibility warning: {message}")
+            reported.add(message)
+    state["runtime_contrast"] = current
+
+
+def require_contrast(world, level):
+    state = _state(world)
+    state["contrast_level"] = str(level).upper()
+    state["runtime_contrast_reported"] = set()
 def _kind(world, thing):
     return world.base_kind(thing.kind, KINDS) or thing.kind
+
+
+def _omitted_in_tree(world, thing):
+    seen = set()
+    current = thing
+    while current is not None and current.serial not in seen:
+        if "omitted" in current.marks:
+            return True
+        seen.add(current.serial)
+        kind = _kind(world, current)
+        holder = current.fields.get(INSIDE.get(kind, "panel"))
+        current = holder if holder is not None and not holder.removed else None
+    return False
 
 
 def _look_class(value):
@@ -1092,6 +1221,7 @@ class Binding:
         self.node = node
         self.parts = parts
         self.inside = None
+        self.container = None
         self.home = None
         self.choice = False
         self.shown = {}
@@ -1516,13 +1646,46 @@ def _sync_inline_styles(binding, backend):
 def _show(world, binding, backend, state):
     thing, node, parts = binding.thing, binding.node, binding.parts
     fields, marks, kind = thing.fields, thing.marks, binding.kind
+    form_spec = _form_validation.spec_for(world, thing)
     look = _look_class(fields.get("look"))
     layers = [web_style.layer_class(name) for name in (fields.get("\0layers") or ()) if name]
+    container_looks = []
+    for name in ([fields.get("look")] + list(fields.get("\0layers") or ())):
+        definition = (state.get("looks") or {}).get(str(name).lower()) if name else None
+        if definition and definition.get("containers"):
+            container_looks.append(str(name).lower())
+    kind_looks = dict(world.globals.vars.get("\0page:kind_looks") or ())
+    for ancestor in world.ancestors(thing.kind):
+        name = kind_looks.get(ancestor)
+        definition = (state.get("looks") or {}).get(str(name).lower()) if name else None
+        if definition and definition.get("containers"):
+            container_looks.append(str(name).lower())
+    container_classes = [web_style.container_class(name) for name in container_looks]
+    container_classes = list(dict.fromkeys(container_classes))
+    look_definitions = [(state.get("looks") or {}).get(name) for name in container_looks]
+    host_container = web_style.can_host_container_query(kind, look_definitions)
+    if container_classes and not host_container:
+        if binding.container is None:
+            binding.container = backend.document.createElement("div")
+            binding.container.className = "es-self-container"
+            binding.container.appendChild(node)
+            binding.inside = None
+        binding.container.className = "es-self-container " + " ".join(container_classes)
+    elif binding.container is not None:
+        if binding.inside is not None:
+            binding.inside.insertBefore(node, binding.container)
+            binding.inside.removeChild(binding.container)
+        else:
+            binding.container.removeChild(node)
+        binding.container = None
+        binding.inside = None
     clickable = kind in ("panel", "header", "navigation", "sidebar", "article", "footer", "row", "canvas") and _watches_pressed(world, thing, kind)
     classes = [f"es-{kind}"]
     if look:
         classes.append(look)
     classes.extend(layers)
+    if host_container:
+        classes.extend(container_classes)
     if clickable:
         classes.append("es-clickable")
     css = " ".join(classes)
@@ -1561,7 +1724,17 @@ def _show(world, binding, backend, state):
         if title is not None:
             binding.tell("aria_label", title, lambda value: node.setAttribute("aria-label", value))
         opened = "opened" in marks
-        binding.tell("opened", opened, lambda value: backend.sync_dialog(node, value))
+        was_open = bool(binding.shown.get("opened", False))
+
+        def sync_opened(value):
+            backend.sync_dialog(node, value)
+            if was_open and not value:
+                opener = fields.get("opener")
+                opener_binding = state["bound"].get(getattr(opener, "serial", None)) if opener is not None else None
+                if opener_binding is not None:
+                    opener_binding.node.focus()
+
+        binding.tell("opened", opened, sync_opened)
     elif kind == "expander":
         binding.tell("summary", fields.get("summary") or "", _text(parts["summary"]))
         opened = "opened" in marks
@@ -1581,15 +1754,31 @@ def _show(world, binding, backend, state):
             node.value = wording
         fmt_choice = fields.get("format") or "plain"
         html_type = "text" if fmt_choice == "plain" else ("number" if fmt_choice == "numeric" else str(fmt_choice))
+        if form_spec is not None and form_spec.input_type != "text":
+            html_type = form_spec.input_type
+        if form_spec is not None:
+            binding.tell("validation:inputmode", form_spec.input_mode, lambda value: (
+                node.setAttribute("inputmode", value) if value is not None else node.removeAttribute("inputmode")))
         if html_type != "text" or binding.shown.get("type") not in (None, "text"):
             binding.tell("type", html_type, lambda value: node.setAttribute("type", value))
+        if form_spec is not None:
+            for name, value in (("min", form_spec.minimum), ("max", form_spec.maximum),
+                                ("step", form_spec.step), ("pattern", form_spec.pattern),
+                                ("minlength", form_spec.minimum_length),
+                                ("maxlength", form_spec.maximum_length)):
+                binding.tell("validation:" + name, value, lambda value, name=name: (
+                    node.setAttribute(name, value) if value is not None else node.removeAttribute(name)))
         binding.tell("hint", fields.get("hint") or "", lambda value: (
-            node.setAttribute("placeholder", value),
-            node.setAttribute("aria-label", value) if value else node.removeAttribute("aria-label")))
+            node.setAttribute("placeholder", value) if value else node.removeAttribute("placeholder"),
+            node.setAttribute("aria-label", fields.get("label") or value)
+            if fields.get("label") or value else node.removeAttribute("aria-label")))
+        binding.tell("label", fields.get("label") or "", lambda value: (
+            node.setAttribute("aria-label", value or fields.get("hint") or "")
+            if value or fields.get("hint") else node.removeAttribute("aria-label")))
         disabled = "disabled" in marks
         if disabled or binding.shown.get("disabled"):
             binding.tell("disabled", disabled, lambda value: setattr(node, "disabled", value))
-        invalid = "invalid" in marks
+        invalid = "invalid" in marks or (form_spec is not None and _form_validation.value_for(world, thing) is None)
         if invalid or binding.shown.get("invalid"):
             binding.tell("invalid", invalid, lambda value: (
                 node.setAttribute("aria-invalid", "true") if value else node.removeAttribute("aria-invalid")))
@@ -1597,15 +1786,24 @@ def _show(world, binding, backend, state):
         wording = fields["wording"]
         if str(node.value) != wording:
             node.value = wording
+        if form_spec is not None and form_spec.input_type == "text":
+            for name, value in (("minlength", form_spec.minimum_length),
+                                ("maxlength", form_spec.maximum_length)):
+                binding.tell("validation:" + name, value, lambda value, name=name: (
+                    node.setAttribute(name, value) if value is not None else node.removeAttribute(name)))
         binding.tell("hint", fields.get("hint") or "", lambda value: (
-            node.setAttribute("placeholder", value),
-            node.setAttribute("aria-label", value) if value else node.removeAttribute("aria-label")))
+            node.setAttribute("placeholder", value) if value else node.removeAttribute("placeholder"),
+            node.setAttribute("aria-label", fields.get("label") or value)
+            if fields.get("label") or value else node.removeAttribute("aria-label")))
+        binding.tell("label", fields.get("label") or "", lambda value: (
+            node.setAttribute("aria-label", value or fields.get("hint") or "")
+            if value or fields.get("hint") else node.removeAttribute("aria-label")))
         rows = max(1, _as_whole(fields.get("line count") or 4) or 4)
         binding.tell("rows", rows, lambda value: node.setAttribute("rows", value))
         disabled = "disabled" in marks
         if disabled or binding.shown.get("disabled"):
             binding.tell("disabled", disabled, lambda value: setattr(node, "disabled", value))
-        invalid = "invalid" in marks
+        invalid = "invalid" in marks or (form_spec is not None and _form_validation.value_for(world, thing) is None)
         if invalid or binding.shown.get("invalid"):
             binding.tell("invalid", invalid, lambda value: (
                 node.setAttribute("aria-invalid", "true") if value else node.removeAttribute("aria-invalid")))
@@ -1666,7 +1864,12 @@ def _show(world, binding, backend, state):
             node.setAttribute("aria-label", value) if value else node.removeAttribute("aria-label")))
     elif kind == "picture":
         binding.tell("source", _safe(fields["source"], pictures=True), lambda value: node.setAttribute("src", value))
-        binding.tell("caption", fields.get("caption") or "", lambda value: node.setAttribute("alt", value))
+        decorative = "decorative" in marks
+        binding.tell("caption", fields.get("caption") or "", lambda value: (
+            node.setAttribute("alt", "" if decorative else value)))
+        binding.tell("decorative", decorative, lambda value: (
+            node.setAttribute("alt", "") if value else node.setAttribute("alt", fields.get("caption") or ""),
+            node.setAttribute("aria-hidden", "true") if value else node.removeAttribute("aria-hidden")))
     elif kind == "link":
         binding.tell("wording", fields["wording"], _text(node))
         raw_target = fields["target"]
@@ -1721,7 +1924,11 @@ def _show(world, binding, backend, state):
         hint = fields.get("hint") or ""
         binding.tell("hint", hint, lambda value: (
             setattr(parts["blank"], "textContent", value),
-            node.setAttribute("aria-label", value) if value else node.removeAttribute("aria-label")))
+            node.setAttribute("aria-label", fields.get("label") or value)
+            if fields.get("label") or value else node.removeAttribute("aria-label")))
+        binding.tell("label", fields.get("label") or "", lambda value: (
+            node.setAttribute("aria-label", value or fields.get("hint") or "")
+            if value or fields.get("hint") else node.removeAttribute("aria-label")))
         disabled = "disabled" in marks
         if disabled or binding.shown.get("disabled"):
             binding.tell("disabled", disabled, lambda value: setattr(node, "disabled", value))
@@ -2360,6 +2567,7 @@ def _flush_actions(world, state, backend):
 
 def sync(world):
     state = _state(world)
+    _invalidate_guarded_route_mounts(world, state)
     backend, bound, order = state["backend"], state["bound"], state["order"]
     keyboards = sorted(
         (thing for thing in world.things.get("keyboard", ()) if not thing.removed),
@@ -2375,6 +2583,8 @@ def sync(world):
                 by_serial[thing.serial] = thing
     things = sorted(by_serial.values(), key=lambda thing: thing.serial)
     for thing in things:
+        if _omitted_in_tree(world, thing):
+            continue
         if thing.serial not in bound:
             bound[thing.serial] = _make(world, state, thing)
         else:
@@ -2383,20 +2593,30 @@ def sync(world):
                 lvl = max(1, min(6, _as_whole(thing.fields.get("level") or 1) or 1))
                 if existing.shown.get("level") != lvl:
                     if existing.inside is not None:
-                        existing.inside.removeChild(existing.node)
+                        existing.inside.removeChild(existing.container or existing.node)
                         existing.inside = None
                     bound[thing.serial] = _make(world, state, thing)
     present = {thing.serial for thing in things}
     for serial in [serial for serial in bound if serial not in present]:
         binding = bound.pop(serial)
         if binding.inside is not None:
-            backend.discard(binding.inside, binding.node)
+            backend.discard(binding.inside, binding.container or binding.node)
         order.pop(serial, None)
         state["lists"].pop(serial, None)
         state["choices"].discard(serial)
+    renderable = [thing for thing in things if not _omitted_in_tree(world, thing)]
+    renderable_serials = {thing.serial for thing in renderable}
     wanted = {ROOT: []}
-    wanted.update((thing.serial, []) for thing in things if bound[thing.serial].kind in HOLDERS)
+    wanted.update((thing.serial, []) for thing in renderable if bound[thing.serial].kind in HOLDERS)
     for thing in things:
+        if thing.serial not in renderable_serials:
+            binding = bound.get(thing.serial)
+            if binding is not None:
+                binding.home = None
+                if binding.inside is not None:
+                    backend.detach(binding.inside, binding.container or binding.node)
+                    binding.inside = None
+            continue
         binding = bound[thing.serial]
         bkind = binding.kind
         holder = thing.fields.get(INSIDE.get(bkind, "panel"))
@@ -2415,13 +2635,13 @@ def sync(world):
         binding.home = home
         if home is None:
             if binding.inside is not None:
-                binding.inside.removeChild(binding.node)
+                binding.inside.removeChild(binding.container or binding.node)
                 binding.inside = None
             continue
         wanted[home].append(binding)
         if bkind == "button" and "chosen" in thing.marks:
             state["choices"].add(home)
-    for thing in things:
+    for thing in renderable:
         binding = bound[thing.serial]
         binding.choice = binding.kind == "button" and binding.home in state["choices"]
         _show(world, binding, backend, state)
@@ -2438,16 +2658,17 @@ def sync(world):
             binding.thing.serial,
         ))
         now = [binding for binding in order.get(home, ())
-               if binding.thing.serial in present and binding.home == home and binding.inside is parent]
+               if binding.thing.serial in renderable_serials and binding.home == home and binding.inside is parent]
         for index, binding in enumerate(bindings):
+            display_node = binding.container or binding.node
             if index < len(now) and now[index] is binding:
                 continue
             if binding in now:
                 now.remove(binding)
             if index < len(now):
-                parent.insertBefore(binding.node, now[index].node)
+                parent.insertBefore(display_node, now[index].container or now[index].node)
             else:
-                parent.appendChild(binding.node)
+                parent.appendChild(display_node)
             now.insert(index, binding)
             binding.inside = parent
         order[home] = bindings
@@ -2458,19 +2679,20 @@ def sync(world):
                 parent.setAttribute("role", "list")
             else:
                 parent.removeAttribute("role")
-    for thing in things:
+    for thing in renderable:
         if bound[thing.serial].kind == "menu":
             binding = bound[thing.serial]
             blank = binding.parts["blank"]
             none = not any("picked" in each.thing.marks for each in order.get(thing.serial, ()))
             if bool(blank.selected) != none:
                 blank.selected = none
-    for thing in things:
+    for thing in renderable:
         if bound[thing.serial].kind == "canvas":
             _show_canvas(state, bound[thing.serial])
-    for serial in set(state["canvases"]) - present:
+    for serial in set(state["canvases"]) - renderable_serials:
         del state["canvases"][serial]
     _flush_actions(world, state, backend)
+    _runtime_contrast(world, state)
     backend.attend(active)
     if backend.remote_page is not None:
         backend.remote_page.flush()
@@ -2861,6 +3083,64 @@ def _teardown_mount(state, serial):
         sub_backend.teardown()
 
 
+def _clear_mount(state, serial):
+    _teardown_mount(state, serial)
+    state.setdefault("guarded_route_mounts", {}).pop(serial, None)
+    binding = state.get("bound", {}).get(serial)
+    if binding is None:
+        return
+    mount = binding.parts.get("body") or binding.node
+    backend = state["backend"]
+    if backend.browser:
+        mount.textContent = ""
+    else:
+        for child in list(mount.children):
+            mount.removeChild(child)
+
+
+def begin_route_boundary(world, path):
+    state = _state(world)
+    normalized = _normalize_route(str(path))
+    if state.get("guarded_route_path") == normalized:
+        return
+    for serial in tuple(state.get("guarded_route_mounts", ())):
+        _clear_mount(state, serial)
+    state["guarded_route_mounts"] = {}
+    state["guarded_route_path"] = normalized
+
+
+def _route_mount_scope_holder(world):
+    strands = getattr(world, "strands", None)
+    current = getattr(strands, "current", None) if strands is not None else None
+    return current if current is not None else world
+
+
+@contextmanager
+def route_mount_scope(world, owner, allowed):
+    holder = _route_mount_scope_holder(world)
+    name = "_page_guarded_route_mount_scope"
+    previous = getattr(holder, name, None)
+    scope = (world, owner, allowed) if owner is not None else None
+    setattr(holder, name, scope)
+    try:
+        yield
+    finally:
+        if previous is None:
+            delattr(holder, name)
+        else:
+            setattr(holder, name, previous)
+
+
+def _invalidate_guarded_route_mounts(world, state):
+    for serial, (_, allowed) in tuple(state.get("guarded_route_mounts", {}).items()):
+        try:
+            remains_allowed = allowed is None or bool(allowed(world))
+        except Exception:
+            remains_allowed = False
+        if not remains_allowed:
+            _clear_mount(state, serial)
+
+
 def _mount_node_for(world, state, target):
     binding = state["bound"].get(target.serial)
     if binding is None:
@@ -2873,22 +3153,18 @@ def verb_clear_the_mount(world, target):
     from ..runtime import alive
     t = alive(target)
     state = _state(world)
-    _teardown_mount(state, t.serial)
-    binding = state["bound"].get(t.serial)
-    if binding is None:
-        return
-    mount = binding.parts.get("body") or binding.node
-    backend = state["backend"]
-    if backend.browser:
-        mount.textContent = ""
-    else:
-        for child in list(mount.children):
-            mount.removeChild(child)
+    _clear_mount(state, t.serial)
 
 
 def verb_mount(world, source, target):
     from .. import compile_source
     from ..runtime import alive
+    holder = _route_mount_scope_holder(world)
+    route_scope = getattr(holder, "_page_guarded_route_mount_scope", None)
+    if route_scope is not None and route_scope[0] is world:
+        allowed = route_scope[2]
+        if allowed is not None and not allowed(world):
+            return
     t = alive(target)
     try:
         program = compile_source(str(source), folder=_shelf_folder())
@@ -2905,6 +3181,10 @@ def verb_mount(world, source, target):
     finally:
         _MOUNT_STACK.pop()
     state.setdefault("mounts", {})[t.serial] = sub_world
+    if route_scope is not None and route_scope[0] is world:
+        state.setdefault("guarded_route_mounts", {})[t.serial] = (route_scope[1], route_scope[2])
+    else:
+        state.setdefault("guarded_route_mounts", {}).pop(t.serial, None)
 
 
 def value_current_route(world):
@@ -3070,7 +3350,7 @@ def sketch(world):
 
     def draw(binding, indent):
         thing = binding.thing
-        if "hidden" in thing.marks:
+        if "hidden" in thing.marks or _omitted_in_tree(world, thing):
             return
         fields, marks, kind = thing.fields, thing.marks, binding.kind
         pad = "  " * indent
@@ -3086,7 +3366,7 @@ def sketch(world):
                 lines.append(f"{pad}-- {fields['title']} --")
             row, inner = [], state["order"].get(thing.serial, [])
             for child in inner:
-                if "hidden" in child.thing.marks:
+                if "hidden" in child.thing.marks or _omitted_in_tree(world, child.thing):
                     continue
                 if child.kind == "note" and not child.thing.fields["wording"]:
                     continue
@@ -3108,7 +3388,7 @@ def sketch(world):
             if fields.get("title") is not None:
                 lines.append(f"{pad}-- {fields['title']} --")
             for row in state["order"].get(thing.serial, []):
-                if "hidden" in row.thing.marks:
+                if "hidden" in row.thing.marks or _omitted_in_tree(world, row.thing):
                     continue
                 words = row.thing.fields.get("words")
                 cells = list(words) if words else [cell.thing.fields["wording"] for cell in state["order"].get(row.thing.serial, [])]

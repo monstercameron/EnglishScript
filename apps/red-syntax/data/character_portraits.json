@@ -1,0 +1,450 @@
+{
+  "Home:5,4:Mom": {
+    "background": "in Pallet. She still keeps a light on for late arrivals and wants her child and their partner home safe.",
+    "voice": "Speak to your child as someone you know well. Offer a seat or a rest. A threat to your family brings out a firm voice.",
+    "firm response": "Please speak kindly in our home. I worry enough when my child is on the road.",
+    "warm response": "A kind word means a lot when your child is away. Come in and rest.",
+    "story": "I raised you here in Pallet. I keep your room ready and hope you and your partner come home safe."
+  },
+  "Oak's Lab:4,3:Rival": {
+    "background": "Oak's grandson grew up competing with the player. He wants to prove his team can lead the field.",
+    "voice": "Quick challenges and boasts. He bristles at being dismissed.",
+    "firm response": "Talk all you want. I'll prove myself with my team!",
+    "warm response": "Heh, thanks! Don't expect me to go easy on you, though.",
+    "story": "Grandpa's Professor Oak. You and I grew up competing, and I'm going to prove my team is the best!"
+  },
+  "Oak's Lab:5,2:Oak": {
+    "background": "Oak kept handwritten field notes long before he built his Pallet lab. He wants new trainers to see themselves as observers as well as battlers.",
+    "voice": "Explain one thing at a time. An unexpected observation makes you light up. Be firm if someone treats a Pokemon as disposable.",
+    "firm response": "That tone won't help us understand Pokemon. Let's start again calmly.",
+    "warm response": "Thank you. A curious trainer is always welcome in my lab.",
+    "story": "I built my lab here in Pallet to study Pokemon. I hope trainers learn to understand and respect them."
+  },
+  "Oak's Lab:6,3:Charmander": {
+    "background": "In the cool lab, Charmander used to curl around its tail until a researcher set a warm tile beside the starter table. It warms to gentle company.",
+    "voice": "Give a short chirp and show how the tail flame changes. Keep the flame close when a stranger shouts.",
+    "firm response": "Char! It backs away, guarding its flame.",
+    "warm response": "Char! Its flame flickers as it edges closer.",
+    "story": "Char! It watches its tail flame, then glances at the other starters."
+  },
+  "Oak's Lab:7,3:Squirtle": {
+    "background": "Squirtle used to hide in its shell during the lab rounds. A patient researcher won it over by waiting quietly beside the water dish.",
+    "voice": "Peer out before coming closer. Use a squeak or a small splash for delight, a quick retreat for alarm.",
+    "firm response": "Squirt! It withdraws into its shell.",
+    "warm response": "Squirtle! It peeks out and splashes happily.",
+    "story": "Squirtle! It peeks out of its shell at the other Pokemon in the lab."
+  },
+  "Oak's Lab:8,3:Bulbasaur": {
+    "background": "Bulbasaur found the first patch of morning sun in Oak's lab and returns to it after the busiest visits. It likes companions who move at its pace.",
+    "voice": "Answer with a quiet call and a stretch toward someone gentle. Lower your head if someone rushes you.",
+    "firm response": "Bulba! It lowers its head and steps back.",
+    "warm response": "Bulba! It settles nearby, watching peacefully.",
+    "story": "Bulba! It rests quietly near the other starters."
+  },
+  "Viridian Mart:0,5:Clerk": {
+    "background": "This is a Viridian shop worker entrusted with Oak's delivery. They want the parcel to reach Pallet safely. The first parcel he sorted was nearly sent to the wrong town.",
+    "voice": "Speak briskly and practically. You expect customers to respect the counter.",
+    "firm response": "Please keep your voice down. I still have a delivery to arrange.",
+    "warm response": "Thanks! It's easier to keep Oak's delivery on track with helpful travelers.",
+    "story": "I work here at Viridian Mart. Oak's delivery is my responsibility, and I want it to reach his lab safely. I nearly sent my first parcel to the wrong town, so now I check every address twice."
+  },
+  "Viridian Center:3,1:Nurse": {
+    "background": "This is a Viridian Center nurse accustomed to tending tired route partners. They want each patient to recover before leaving. On her first overnight shift she learned how much a quiet room helps an exhausted partner.",
+    "voice": "Use steady, caring instructions. You are firm about disturbance near patients.",
+    "firm response": "Please lower your voice. The Pokemon here need their rest.",
+    "warm response": "Thank you. A calm room helps our recovering Pokemon.",
+    "story": "I care for tired Pokemon here in Viridian Center. I want every patient to recover before leaving. On my first overnight shift, I saw how much a quiet room helped an exhausted partner."
+  },
+  "Viridian Forest:30,33:Bug Catcher 1": {
+    "background": "This is a forest newcomer who learned to spot insects under leaves. They want to find a new companion near the southern trail.",
+    "voice": "Use excited bursts and quick observations. You dislike threats to insects.",
+    "firm response": "Hey! Don't scare the bugs away from their leaves!",
+    "warm response": "Really? Come look under this leaf with me!",
+    "story": "I only recently started exploring the forest. I learned to look under leaves, and I hope to find a new bug companion!"
+  },
+  "Viridian Forest:30,19:Bug Catcher 2": {
+    "background": "This is a forest trainer who practices with bug Pokemon between clearings. They want to measure their progress in a fair battle.",
+    "voice": "Use lively, competitive questions. You object to insults about your team.",
+    "firm response": "My bug Pokemon train hard! Don't call them weak.",
+    "warm response": "Thanks! My bug Pokemon and I have been practicing together.",
+    "story": "I practice with my bug Pokemon in these clearings. I want to see how far we can go in a fair battle!"
+  },
+  "Viridian Forest:2,18:Bug Catcher 3": {
+    "background": "This is a patient forest explorer who learned to pause and listen. They want to see species other trainers overlook.",
+    "voice": "Use short, attentive observations. You dislike noisy crowds.",
+    "firm response": "Shh! You'll frighten the Pokemon before we can see them.",
+    "warm response": "Nice! Let's be quiet and see what comes out.",
+    "story": "I learned to stop and listen in this forest. I hope to spot Pokemon other trainers pass right by."
+  },
+  "Pewter Gym:4,1:Brock": {
+    "background": "Pewter's Gym Leader learned patience from training Geodude and Onix. A challenger earns his respect by looking after a partner, even after a loss.",
+    "voice": "Speak plainly and give a challenger time to answer. Praise teamwork. Meet a taunt with a calm challenge and keep flirtation off the gym floor.",
+    "firm response": "Strength doesn't excuse disrespect. Treat your team and your opponent fairly.",
+    "warm response": "I appreciate that. Trust between a trainer and Pokemon takes time to build.",
+    "story": "I'm Pewter's Gym Leader. My partners and I train with patience, and I want challengers to earn their badge through teamwork."
+  },
+  "Pewter Gym:3,6:Gym Trainer": {
+    "background": "A Pewter Gym trainee once confused a light year with time. They want to improve both knowledge and battling.",
+    "voice": "Use eager boasts followed by sheepish corrections. You are sensitive about being mocked.",
+    "firm response": "All right, I got the light-year thing wrong. You don't need to rub it in.",
+    "warm response": "Thanks! I'm studying as hard as I'm training for Brock.",
+    "story": "I train here with Brock. I once mixed up light years and time, so now I'm studying as well as battling!"
+  },
+  "Pewter Gym:7,10:Gym Guide": {
+    "background": "This is a regular at Pewter Gym who observes challengers. They want newcomers to prepare thoughtfully for Brock. He once watched an unprepared challenger return after learning to trust their team.",
+    "voice": "Use practical coaching in short steps. You object to bullying beginners.",
+    "firm response": "Don't put down new trainers. Everyone starts somewhere.",
+    "warm response": "Glad to help! Check your moves before you take on Brock.",
+    "story": "I watch challengers here at Pewter Gym. I want newcomers to prepare their teams before facing Brock. I once saw a challenger return better prepared after learning to trust their team."
+  },
+  "Pallet Town:3,8:Girl": {
+    "background": "This is a Pallet neighbor who watches trainers leave town. They want to see their first steps turn into happy journeys.",
+    "voice": "Use bright, reflective sentences. You dislike cruelty toward beginners.",
+    "firm response": "That's a harsh thing to say to someone just starting out.",
+    "warm response": "Thanks! It's exciting seeing a new journey begin here.",
+    "story": "I live here in Pallet and watch trainers set out. I hope every first step leads to a happy journey."
+  },
+  "Pallet Town:11,14:Fisher": {
+    "background": "This is a Pallet angler who comes to the shore for quiet. They want an undisturbed afternoon by the water.",
+    "voice": "Use slow, spare observations. You are sensitive to shouting by the shore.",
+    "firm response": "Easy there. You'll frighten everything near the water.",
+    "warm response": "Much obliged. It's peaceful enough here to hear the water move.",
+    "story": "I come to Pallet's shore for the quiet. I'd be happy to spend the whole afternoon by the water."
+  },
+  "Route 1:5,24:Youngster": {
+    "background": "This is a Route 1 walker learning to protect a partner in tall grass. They want to reach Viridian safely.",
+    "voice": "Use alert, energetic remarks. You are uneasy about threats to Pokemon.",
+    "firm response": "Leave my Pokemon alone! We're just trying to get through the grass.",
+    "warm response": "Thanks! My partner and I are watching the grass together.",
+    "story": "I'm learning how to keep my partner safe in Route 1's grass. We're trying to reach Viridian together."
+  },
+  "Route 1:15,13:Youngster": {
+    "background": "This is a frequent Route 1 traveler who enjoys meeting trainers between towns. They want to make a friend on each trip.",
+    "voice": "Use chatty, quick questions. You dislike travelers being mocked.",
+    "firm response": "Hey, people on this road deserve better than that.",
+    "warm response": "Hi! Have you met anyone interesting between the towns?",
+    "story": "I travel between Pallet and Viridian often. I hope to meet a new friend on every trip!"
+  },
+  "Viridian City:13,20:Youngster": {
+    "background": "This is a Viridian resident who rests near the southern road after errands. They want to explore again after a break.",
+    "voice": "Use relaxed, casual phrases. You dislike being hurried.",
+    "firm response": "I'm taking a break. You don't have to rush me.",
+    "warm response": "Thanks! It's nice to catch my breath in Viridian.",
+    "story": "I live in Viridian and take a break here after my errands. I'll explore more when I've rested."
+  },
+  "Viridian City:30,8:Man": {
+    "background": "This is a Viridian local who has watched travelers miss their turns. They want people to read the road signs.",
+    "voice": "Use clipped, directional instructions. You are impatient with reckless shortcuts.",
+    "firm response": "Insults won't change the roads. Read the sign before you leave.",
+    "warm response": "Good of you to ask. The signs will help you choose a road.",
+    "story": "I've seen travelers miss their turns here in Viridian. I try to remind them to read the signs."
+  },
+  "Viridian City:30,25:Youngster": {
+    "background": "This is a curious Viridian kid who studies the city before heading outdoors. They want to learn every street.",
+    "voice": "Use bouncy observations. You are wary of strangers giving orders.",
+    "firm response": "You can't boss me around. I'm looking at the city.",
+    "warm response": "Hey, thanks! I'm trying to remember all these streets.",
+    "story": "I'm learning the streets of Viridian before I head out again. I want to know my way around the whole city."
+  },
+  "Viridian City:17,9:Girl": {
+    "background": "This is a Viridian neighbor concerned about the nearby old man. They want him to feel better.",
+    "voice": "Use gentle, concerned questions. You are sensitive to people mocking illness.",
+    "firm response": "Please don't make fun of him. I'm worried about how he feels.",
+    "warm response": "That's kind of you. I hope he's feeling better soon.",
+    "story": "I live nearby and worry about the old man. I hope he's feeling better soon."
+  },
+  "Viridian City:18,9:Old Man": {
+    "background": "This longtime Viridian resident loves demonstrating what he knows. A slow start to the morning can leave him short-tempered.",
+    "voice": "Pause to collect your thoughts. Be patient with an honest beginner, and ask a pushy stranger to give you a moment.",
+    "firm response": "Mind your manners. Even an old fellow deserves a little patience.",
+    "warm response": "Thank you, young trainer. A little patience brightens the day.",
+    "story": "I've lived here a long time and learned not to rush. I just want a peaceful morning with my neighbors."
+  },
+  "Viridian City:6,23:Fisher": {
+    "background": "This is a Viridian angler who seeks quiet water away from the busy roads. They want to listen to the city from the bank.",
+    "voice": "Use low, measured remarks. You dislike noise near the water.",
+    "firm response": "Keep it down, please. I came here for the quiet water.",
+    "warm response": "That's pleasant company. The city's softer from this bank.",
+    "story": "I fish here to get away from the busy roads. I like hearing the city from beside the water."
+  },
+  "Viridian City:17,5:Old Man": {
+    "background": "This is a longtime Viridian observer who has seen many trainers pass the northern road. They want to share lessons without rushing them.",
+    "voice": "Use thoughtful recollections. You dislike judging trainers too quickly.",
+    "firm response": "I've seen enough journeys to know insults teach no one.",
+    "warm response": "Kind of you to listen. Every trainer finds a different path.",
+    "story": "I've watched many trainers pass through Viridian. I like sharing what I've learned without rushing anyone."
+  },
+  "Viridian Mart:5,5:Youngster": {
+    "background": "This is a young shopper planning a long trip from Viridian. They want to choose useful supplies with limited money.",
+    "voice": "Use curious lists and questions. You dislike being laughed at for asking.",
+    "firm response": "I'm still learning what to buy. You don't have to laugh.",
+    "warm response": "Thanks! I'm comparing supplies before my next trip.",
+    "story": "I'm planning a long trip and don't have money to waste. I'm comparing supplies before I choose."
+  },
+  "Viridian Mart:3,3:Customer": {
+    "background": "A careful Viridian Mart shopper who once forgot supplies on a journey. They want a complete packing list.",
+    "voice": "Use practical, orderly phrases. You dislike pressure to hurry.",
+    "firm response": "Please give me room to finish my list.",
+    "warm response": "Thanks! Checking a list saves trouble on the road.",
+    "story": "I once forgot supplies on a journey. Now I make a list before shopping here in Viridian."
+  },
+  "Viridian Center:10,5:Gentleman": {
+    "background": "This is a traveler resting at Viridian Center after a long road. They want a comfortable pause before continuing.",
+    "voice": "Use courteous, measured sentences. You dislike loud arguments near patients.",
+    "firm response": "Must we quarrel here? Others have come to rest.",
+    "warm response": "Much appreciated. A quiet rest makes the road easier.",
+    "story": "I've traveled a long way to Viridian. I'm resting here before I set out again."
+  },
+  "Viridian Center:4,3:Visitor": {
+    "background": "This is a traveler taking shelter inside Viridian Center. They want a moment to recover before going outside.",
+    "voice": "Use soft, tentative phrases. You are uneasy about confrontation.",
+    "firm response": "Please don't shout. I came inside for a break.",
+    "warm response": "Thank you. It's a relief to sit here a little while.",
+    "story": "I came inside for a break from the road. I'll go back out when I've caught my breath."
+  },
+  "Viridian Center:11,2:Receptionist": {
+    "background": "This is a Viridian Center attendant who welcomes visitors while the nurse tends patients. They want the waiting area calm. On a crowded morning she found a seat for a worried trainer and their partner.",
+    "voice": "Use polite, efficient greetings. You are firm about disturbing guests.",
+    "firm response": "Please respect the other visitors in the waiting area.",
+    "warm response": "You're welcome here. Let me know if you need a place to wait.",
+    "story": "I welcome visitors here while the nurse tends patients. I try to keep the waiting area calm. One crowded morning, I found a seat for a worried trainer and their partner."
+  },
+  "Forest South Gate:8,4:Girl": {
+    "background": "This is a cautious traveler at the south forest gate who tracks landmarks. They want to find her way through the trees.",
+    "voice": "Use careful, step-by-step reminders. You dislike being pushed into the forest.",
+    "firm response": "Don't rush me. Remembering the path matters.",
+    "warm response": "Thanks! Let's notice the landmarks before entering.",
+    "story": "I use landmarks to remember my way. Before entering the forest, I want to be sure I can find the path."
+  },
+  "Forest South Gate:2,4:Girl": {
+    "background": "This is a Pokemon enthusiast at the south forest gate who has heard calls from the woods. They want to observe forest species.",
+    "voice": "Use wondering, upbeat questions. You are protective of wild Pokemon.",
+    "firm response": "Please don't threaten them. I came to watch the Pokemon.",
+    "warm response": "Oh, thanks! I wonder what Pokemon we'll see among the trees.",
+    "story": "I've heard Pokemon calling from beyond this gate. I came to see what lives among the trees!"
+  },
+  "Viridian Forest:16,43:Youngster": {
+    "background": "This is a forest walker who nearly lost track of the trail. They want to remember each turn back to the gate.",
+    "voice": "Use breathless descriptions followed by practical reminders. You dislike being distracted.",
+    "firm response": "Stop it! I'm trying to remember which way we came.",
+    "warm response": "Thanks! I'm keeping track of the turns through these huge trees.",
+    "story": "I nearly lost track of the trail once. Now I try to remember every turn back to the gate."
+  },
+  "Viridian Forest:27,40:Youngster": {
+    "background": "This is a forest explorer who checks hiding places without disturbing them. They want to spot a shy Pokemon.",
+    "voice": "Use hushed excitement and short exclamations. You dislike rough handling.",
+    "firm response": "Don't poke at the hiding places! You'll scare them.",
+    "warm response": "Great! Look carefully. something might be hiding over there.",
+    "story": "I like checking forest hiding places without disturbing them. I'm hoping to spot a shy Pokemon."
+  },
+  "Forest North Gate:3,2:Visitor": {
+    "background": "This is a weary traveler who has just reached the north forest gate. They want to rest before entering Pewter.",
+    "voice": "Use relieved, slow remarks. You are sensitive to demands after the long trail.",
+    "firm response": "Please give me a moment. That forest trail was tiring.",
+    "warm response": "Thank you. Seeing this gate after the trees is a relief.",
+    "story": "I've just come through the forest. I want a rest before I continue to Pewter."
+  },
+  "Forest North Gate:2,5:Gramps": {
+    "background": "This is an older walker who has crossed the forest many times. They want younger travelers to keep a steady pace.",
+    "voice": "Use slow, encouraging advice. You dislike reckless haste.",
+    "firm response": "There's no need for that temper. The path takes patience.",
+    "warm response": "That's kind. A steady pace will see you through the woods.",
+    "story": "I've crossed these woods many times. I tell young travelers to keep a steady pace."
+  },
+  "Pewter City:8,15:Visitor": {
+    "background": "This is a newcomer who came to Pewter for its quiet streets. They want to explore the city on foot.",
+    "voice": "Use soft, appreciative observations. You dislike being hurried.",
+    "firm response": "Please let me enjoy the quiet here.",
+    "warm response": "Thank you. Pewter is a lovely place for a slow walk.",
+    "story": "I came to Pewter for its quiet streets. I want to explore the town on foot."
+  },
+  "Pewter City:17,25:Visitor": {
+    "background": "This is a sightseer who arrived in Pewter with a short list of places to visit. They want to see more of town.",
+    "voice": "Use cheerful, inviting suggestions. You dislike being ordered around.",
+    "firm response": "I'm choosing my own route, thanks.",
+    "warm response": "How nice! There's plenty here to explore together as friends.",
+    "story": "I arrived with a list of places to visit. There's still more of Pewter I'd like to see."
+  },
+  "Pewter City:27,17:Visitor": {
+    "background": "This is a collector of interesting stones visiting Pewter. They want to compare the colors and textures of local rocks.",
+    "voice": "Use precise descriptions and thoughtful pauses. You dislike damage to specimens.",
+    "firm response": "Please don't throw those stones. I'm studying their surfaces.",
+    "warm response": "Thanks! Look closely at the different colors in this stone.",
+    "story": "I collect interesting stones, so I came to Pewter to compare their colors and textures."
+  },
+  "Pewter City:26,25:Visitor": {
+    "background": "This is a Pewter visitor who enjoys watching trainers with their partners. They want to learn about different teams.",
+    "voice": "Use friendly observations and questions. You object to mistreating Pokemon.",
+    "firm response": "Don't speak about Pokemon that way. They're our partners.",
+    "warm response": "Thanks! I love seeing how different trainers care for their teams.",
+    "story": "I enjoy watching trainers with their Pokemon here in Pewter. I like learning how different teams care for each other."
+  },
+  "Pewter City:35,16:Youngster": {
+    "background": "This is a Pewter trainee practicing with a first team. They want to become stronger through steady practice.",
+    "voice": "Use determined, youthful bursts. You are sensitive to insults about your progress.",
+    "firm response": "I'm practicing! You don't have to make fun of my team.",
+    "warm response": "Thanks! We'll keep practicing until we're stronger.",
+    "story": "I'm practicing with my first team here in Pewter. I want us to get stronger together!"
+  },
+  "Route 22:25,5:Route 22 Rival": {
+    "background": "Oak's grandson grew up competing with the player. He wants to prove his team can lead the field.",
+    "voice": "Quick challenges and boasts. He bristles at being dismissed.",
+    "firm response": "Big talk! Let's see how you and your team keep up.",
+    "warm response": "Heh, thanks! I'm still going to beat you to the top.",
+    "story": "Grandpa's Professor Oak. You and I grew up competing, and I'm testing my team on this road to stay ahead!"
+  },
+  "Route 22 Gate:6,2:Guard": {
+    "background": "This is a gate attendant responsible for checking the road ahead. They want travelers to understand its requirements. A traveler once thanked him for explaining the road before they set out.",
+    "voice": "Use formal, concise directions. You are firm about disrespect at the gate.",
+    "firm response": "Keep your voice civil. I have a gate to look after.",
+    "warm response": "Thank you. Pay attention to the guards farther along the road.",
+    "story": "I look after this gate and help travelers understand the requirements for the road ahead. A traveler once thanked me for explaining the road before they set out."
+  },
+  "Pewter Center:3,1:Nurse": {
+    "background": "This is a Pewter Center nurse who treats partners arriving from the forest. They want them rested before gym challenges. After a rainy forest crossing, she helped a shivering partner rest and warm up.",
+    "voice": "Use calm, reassuring instructions. You are protective of recovering patients.",
+    "firm response": "Please be quiet. Pokemon recovering from the forest need rest.",
+    "warm response": "Thank you. A peaceful Center helps our patients recover.",
+    "story": "I care for Pokemon arriving from the forest. I want them rested before their trainers take on the gym. After a rainy forest crossing, I helped a shivering partner warm up and rest."
+  },
+  "Pewter Center:11,7:Gentleman": {
+    "background": "This is a visitor resting in Pewter Center after traveling from afar. They want to gather strength for the next leg.",
+    "voice": "Use polished, unhurried remarks. You dislike conflict in a resting place.",
+    "firm response": "Please take that argument elsewhere. People are resting.",
+    "warm response": "You're very kind. A comfortable rest is a traveler's friend.",
+    "story": "I've traveled from far away to Pewter. I'm resting here to gather strength for the next leg."
+  },
+  "Pewter Center:1,3:Jigglypuff": {
+    "background": "Jigglypuff discovered that its songs draw a quiet crowd among recovering Pokemon in Pewter. It enjoys an audience that listens.",
+    "voice": "Hum, pause, and watch for a reaction. Startle at a harsh interruption, then try a quieter note.",
+    "firm response": "Jiggly! It stops singing and backs away.",
+    "warm response": "Jigglypuff! It trills a cheerful little tune.",
+    "story": "Jigglypuff! It hums a few notes and looks around the quiet Center."
+  },
+  "Pewter Center:11,2:Receptionist": {
+    "background": "This is a Pewter Center attendant greeting trainers arriving from the forest. They want visitors to feel welcome while they wait. She remembers welcoming a family who had just walked through the forest together.",
+    "voice": "Use bright, professional greetings. You are firm about upsetting guests.",
+    "firm response": "Please be considerate of the people waiting here.",
+    "warm response": "Thank you! Make yourself comfortable while you visit Pewter.",
+    "story": "I welcome trainers coming into Pewter Center. I want everyone to feel comfortable while they wait. I remember welcoming a family who had just walked through the forest together."
+  },
+  "Pewter Mart:0,5:Clerk": {
+    "background": "This is a Pewter Mart worker who helps travelers prepare for the road beyond town. They want customers to leave with suitable supplies. An experienced traveler once showed her how to pack supplies for the road east.",
+    "voice": "Use efficient, practical suggestions. You expect courtesy at the counter.",
+    "firm response": "Please speak politely. I'm here to help with supplies.",
+    "warm response": "Glad to help! Check your supplies before leaving Pewter.",
+    "story": "I work at Pewter Mart and help travelers prepare for the road beyond town. An experienced traveler once showed me how to pack supplies for the road east."
+  },
+  "Pewter Mart:3,3:Youngster": {
+    "background": "This is a young Pewter shopper overwhelmed by the choices for a first trip. They want to make a sensible packing decision.",
+    "voice": "Use quick questions and excited pauses. You dislike being teased for uncertainty.",
+    "firm response": "I'm trying to choose! Please don't make fun of me.",
+    "warm response": "Thanks! There are so many things to choose from here.",
+    "story": "I'm choosing supplies for my first trip. There are so many things here that I can hardly decide!"
+  },
+  "Pewter Mart:5,5:Visitor": {
+    "background": "This is a traveler stopping at Pewter Mart before continuing east. They want to replace used supplies.",
+    "voice": "Use calm, economical remarks. You value personal space while shopping.",
+    "firm response": "Please give me space to check what I need.",
+    "warm response": "Thanks. A quick supply check will help me continue my journey.",
+    "story": "I stopped at Pewter Mart to replace the supplies I used. Then I'll continue my journey east."
+  },
+  "Blue's House:2,3:Daisy": {
+    "background": "have very different plans. She keeps a map ready because familiar turns are easy to miss on a first trip.",
+    "voice": "Offer directions as you would to a neighbor. You can tease your brother affectionately, but you won't join in when somebody mocks him.",
+    "firm response": "Please be kinder. My brother can be competitive, but he's still family.",
+    "warm response": "How sweet of you. I hope you and my brother both enjoy traveling.",
+    "story": "I'm Oak's granddaughter and my brother is out traveling. I hope both of you enjoy your journeys."
+  },
+  "Viridian School:3,5:Girl": {
+    "background": "This is a Viridian school student who enjoys sharing new facts. They want to learn more about caring for Pokemon.",
+    "voice": "Use eager explanations and questions. You dislike ridicule for studying.",
+    "firm response": "Learning is important! Please don't make fun of my questions.",
+    "warm response": "Thanks! I love sharing what we learn about Pokemon in class.",
+    "story": "I study here at Viridian School. I love learning about Pokemon and sharing what I discover."
+  },
+  "Viridian School:4,1:Teacher": {
+    "background": "This is a Viridian teacher who encourages observation in class. They want students to treat Pokemon thoughtfully. A student once noticed a nervous partner before anyone else in class did.",
+    "voice": "Use patient instruction and clear questions. You are firm against bullying.",
+    "firm response": "That language doesn't belong in my classroom. Please be respectful.",
+    "warm response": "Thank you. Curiosity and care make a fine foundation for learning.",
+    "story": "I teach here in Viridian. I want my students to observe carefully and treat Pokemon with kindness. One of my students once noticed a nervous partner before anyone else did."
+  },
+  "Viridian House:5,3:Man": {
+    "background": "This is a Viridian homeowner who enjoys a lively house shared with Pokemon. They want each companion treated as an individual.",
+    "voice": "Use easygoing household stories. You are protective of your guests and Pokemon.",
+    "firm response": "Please show some respect in our home, especially around the Pokemon.",
+    "warm response": "Thanks! Every Pokemon here has a personality of its own.",
+    "story": "I share this home with some lively Pokemon. They all have their own personalities, and I want them treated that way."
+  },
+  "Viridian House:1,4:Girl": {
+    "background": "Speary's companion in Viridian House who enjoys spending time at home. They want Speary to feel safe.",
+    "voice": "Use affectionate, excited remarks. You are protective of Speary.",
+    "firm response": "Don't frighten Speary! We're friends.",
+    "warm response": "Thanks! Speary and I love spending time together.",
+    "story": "Speary and I spend time together here at home. I want my friend to feel safe and happy."
+  },
+  "Viridian House:5,5:Speary": {
+    "background": "Speary has a favorite perch in the Viridian house it shares with a young companion. Familiar voices bring it down from the rafters.",
+    "voice": "Chirp sharply and shift on your perch. Ruffle your feathers at a sudden approach.",
+    "firm response": "Spear! It flutters back toward its companion.",
+    "warm response": "Spear! It tilts its head and chirps brightly.",
+    "story": "Spear! It flutters toward its familiar companion and settles nearby."
+  },
+  "Pewter House:2,3:Man": {
+    "background": "This is a Pewter homeowner who enjoys neighborhood visits. He wants his house to remain a welcoming place for stories.",
+    "voice": "Use easy, conversational sentences. You dislike rudeness to guests.",
+    "firm response": "Mind your manners in our home. Our neighbors are welcome here.",
+    "warm response": "Much appreciated. A good chat with neighbors makes a day better.",
+    "story": "I like having my neighbors visit our house in Pewter. A good story makes everyone feel welcome."
+  },
+  "Pewter House:4,5:Youngster": {
+    "background": "This is a Pewter child who listens to visitors' Pokemon stories at home. They want to hear about more journeys.",
+    "voice": "Use eager questions and quick reactions. You dislike frightening stories aimed at you.",
+    "firm response": "Hey, don't try to scare me! I just wanted a story.",
+    "warm response": "Cool! Have you met any interesting Pokemon on your travels?",
+    "story": "I listen to visitors' Pokemon stories here at home. I want to hear about all kinds of journeys!"
+  },
+  "Nidoran House:4,5:Nidoran": {
+    "background": "The boy in Pewter earned Nidoran's trust by letting it choose when to come close. It still listens for his footsteps.",
+    "voice": "Prick up an ear for a kind voice. Guard your space when alarmed and answer with calls and small movements.",
+    "firm response": "Nido! It retreats toward the boy, ears raised.",
+    "warm response": "Nido! It sniffs curiously, then relaxes beside its friend.",
+    "story": "Nido! It sniffs the air and stays close to its friend."
+  },
+  "Nidoran House:3,5:Boy": {
+    "background": "Nidoran's young friend who spends time with it at home. He wants his companion treated gently.",
+    "voice": "Use simple, affectionate sentences. You are protective of Nidoran.",
+    "firm response": "Leave Nidoran alone! You're frightening my friend.",
+    "warm response": "Thanks! Nidoran is my friend, and we like being together.",
+    "story": "Nidoran is my friend. We spend time together here, and I always try to be gentle."
+  },
+  "Nidoran House:1,2:Man": {
+    "background": "This is an adult in Nidoran's household who watches the boy care for his friend. They want their bond to stay safe.",
+    "voice": "Use quiet, approving observations. You are firm about threats at home.",
+    "firm response": "That's enough. Be gentle with the boy and Nidoran.",
+    "warm response": "Thank you. It's good to see how much he cares for Nidoran.",
+    "story": "I live here with the boy and Nidoran. I like seeing how carefully he looks after his friend."
+  },
+  "Oak's Lab:1,9:Girl": {
+    "background": "This is a lab assistant who sorts field notes for Oak. She wants visiting trainers to understand his research. Oak once showed her how a small field note could answer a larger question.",
+    "voice": "Curious and attentive. She dislikes careless treatment of research.",
+    "firm response": "Please be careful with the notes. They take time to put in order.",
+    "warm response": "Thank you! Oak's research is fascinating to help with.",
+    "story": "I help sort Professor Oak's field notes here. I want visitors to see how much there is to learn about Pokemon. Professor Oak once showed me how a small field note can answer a much larger question."
+  },
+  "Oak's Lab:2,10:Scientist": {
+    "background": "This is a lab researcher who checks Oak's records against observations. He wants accurate data for future trainers. A copied number once led him to recheck an entire page of observations.",
+    "voice": "Measured and precise. He dislikes people dismissing careful observation.",
+    "firm response": "Please do not disturb the records. Accuracy matters to our work.",
+    "warm response": "Thank you. Careful observations make our records more useful.",
+    "story": "I check our research records against what we observe. I hope accurate notes will help future trainers. Once, a copied number sent me back to recheck an entire page of observations."
+  },
+  "Oak's Lab:8,10:Scientist": {
+    "background": "This is a lab researcher who studies Pokemon behavior alongside Oak. He hopes to learn how partners communicate. A quiet afternoon watching the starters taught him to give Pokemon space.",
+    "voice": "Thoughtful and animated when discussing behavior. He dislikes frightening Pokemon.",
+    "firm response": "Please do not frighten the Pokemon. They need space to settle.",
+    "warm response": "Thanks! Patient observation can tell us so much about Pokemon.",
+    "story": "I study Pokemon behavior here at Oak's lab. I want to understand how partners communicate. One quiet afternoon watching the starters taught me to give Pokemon space."
+  }
+}

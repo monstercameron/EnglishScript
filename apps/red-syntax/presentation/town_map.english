@@ -1,0 +1,80 @@
+Use structured English.
+Chapter Town Map.
+This chapter shares only move the map cursor, draw the town map and town pin.
+
+Use the page library.
+From Adventure, use Foundation.
+Use the Lettering chapter.
+
+An atlas has a current (number), a horizontal (number), a vertical (number) and a label (text).
+There is an atlas called Navigator whose current is 0 and whose horizontal is 0 and whose vertical is 0 and whose label is "".
+
+Let the map towns be a list of "PALLET TOWN", "ROUTE 1", "VIRIDIAN CITY", "ROUTE 22", "ROUTE 2", "VIRIDIAN FOREST", "PEWTER CITY", "CERULEAN CITY", "LAVENDER TOWN", "VERMILION CITY", "CELADON CITY", "FUCHSIA CITY", "CINNABAR ISLAND", "INDIGO PLATEAU" and "SAFFRON CITY".
+Let the last selection be (the number of items in the map towns) - 1.
+Let the square size be 4.
+Let the square spacing be 6.
+Let the square left be 29.
+Let the square top be 23.
+
+The map locations are horizontal (number) and vertical (number), in that order:
+  Read from map locations.
+
+The town map selections are selection (number), in that order:
+  Read from town map selections.
+
+To work out the town pin (number) for a place (text):
+  Let the visit be the town map selections for the place or else fail because "No town map selection for {the place}.".
+  The answer is the visit's selection.
+
+To locate an index (number):
+  Let the town be item (the index + 1) of the map towns or else fail because "No town for map selection {the index}.".
+  Let the location be the map locations for the town or else fail because "No map location for {the town}.".
+  Set Navigator's horizontal to the location's horizontal.
+  Set Navigator's vertical to the location's vertical.
+  Set Navigator's label to the town.
+
+To move the map cursor with a key (text):
+  If the key is "b":
+    Set Journey's mode to bag.
+    Stop.
+  If the key is one of "up" or "left":
+    Subtract 1 from Journey's selection.
+    If Journey's selection is less than 0:
+      Set Journey's selection to the last selection.
+  If the key is one of "down" or "right":
+    Add 1 to Journey's selection.
+    If Journey's selection is more than the last selection:
+      Set Journey's selection to 0.
+
+To plot the towns:
+  Let the index be 0.
+  While the index is at most the last selection:
+    Locate the index.
+    Let the left be the square left + Navigator's horizontal * the square spacing.
+    Let the top be the square top + Navigator's vertical * the square spacing.
+    Fill Screen from the left by the top with the square size over the square size as black.
+    Add 1 to the index.
+
+To draw the town map:
+  Set Navigator's current to the town pin for Journey's place.
+  Fill Screen from 0 by 0 with 160 over 144 as white.
+  Inscribe "TOWN MAP" at 10 by 4.
+  Fill Screen from 23 by 19 with 114 over 100 as light gray.
+  Fill Screen from 26 by 22 with 108 over 94 as dark gray.
+  Fill Screen from 39 by 34 with 4 over 66 as light gray.
+  Fill Screen from 39 by 33 with 60 over 4 as light gray.
+  Fill Screen from 39 by 51 with 85 over 4 as light gray.
+  Fill Screen from 87 by 33 with 4 over 65 as light gray.
+  Fill Screen from 39 by 97 with 65 over 4 as light gray.
+  Fill Screen from 39 by 109 with 52 over 4 as light gray.
+  Plot the towns.
+  Locate Navigator's current.
+  Let the player x be 28 + Navigator's horizontal * 6.
+  Let the player y be 22 + Navigator's vertical * 6.
+  Fill Screen from the player x by the player y with 6 over 6 as white.
+  Locate Journey's selection.
+  Let the cursor x be 27 + Navigator's horizontal * 6.
+  Let the cursor y be 21 + Navigator's vertical * 6.
+  Fill Screen from the cursor x by the cursor y with 1 over 8 as white.
+  Inscribe Navigator's label at 8 by 121.
+  Inscribe "ARROWS B BACK" at 8 by 133.

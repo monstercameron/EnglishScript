@@ -6,7 +6,15 @@ def import_parts(tokens):
         return None
     nouns = ("chapter", "chapters", "library", "libraries")
     marker = None
-    if tokens[end - 1].low in nouns:
+    if tokens[end - 1].low == "library" and any(
+            t.low == "book" and tokens[i + 1].low == "of" for i, t in enumerate(tokens[:end - 1])):
+        for i in range(1, end - 3):
+            if tokens[i].low in ("chapter", "chapters") and tokens[i + 1].low == "of" and tokens[i + 2].low == "the":
+                marker = i
+                break
+        if marker is None:
+            marker = end - 1
+    elif tokens[end - 1].low in nouns:
         marker = end - 1
     elif tokens[end - 1].low == "book":
         for i in range(1, end - 3):

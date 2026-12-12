@@ -1,0 +1,150 @@
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from pathlib import Path
+
+from ..compiler import compile_file
+from ..lexer import EnglishError
+from ..project import ProjectError, load_project
+from .build import NativeBuildError, build_native
+from .c11 import C11EmissionError, emit_c11
+from .ir import IRValidationError, UnsupportedSemanticsError, lower_program
+from .llvm import LLVMEmissionError, emit_llvm
+from .report import render_performance_report
+
+
+def _resolve_source(source: str) -> Path:
+    path = Path(source).expanduser().resolve()
+    if path.is_dir():
+        return path
+    if not path.exists():
+        raise FileNotFoundError(f"The source or project does not exist: {source}")
+    return path
+
+
+def _load_program(source: Path):
+    if source.is_dir() or source.name.casefold() == "project.english":
+        project = load_project(source if source.is_dir() else source.parent)
+        if "main" not in project.programs:
+            declared = ", ".join(sorted(project.programs)) or "none"
+            raise ProjectError(f"The project has no main program. Declared programs: {declared}.")
+        selected = project.programs["main"]
+        program = compile_file(selected)
+        protected = [project.root / "project.english", *project.programs.values(), *_program_sources(program)]
+        return program, selected, protected
+    if source.suffix.casefold() != ".english":
+        raise ProjectError("Native source must be a .english file, a project folder, or project.english.")
+    program = compile_file(source)
+    return program, source, [source, *_program_sources(program)]
+
+
+def _program_sources(program) -> list[Path]:
+    chapters = getattr(getattr(program, "compiler", None), "chapters", {})
+    return [Path(path) for path in chapters]
+
+
+def _same_file(left: Path, right: Path) -> bool:
+    try:
+        if os.path.samefile(left, right):
+            return True
+    except OSError:
+        pass
+    return left.resolve(strict=False) == right.resolve(strict=False)
+
+
+def _check_destinations(inputs, output, emitted_source):
+    destinations = []
+    for label, raw in (("executable", output), ("emitted source", emitted_source)):
+        if raw is None:
+            continue
+        target = Path(raw).expanduser()
+        for source in inputs:
+            if _same_file(target, source):
+                raise NativeBuildError(f"The {label} path would overwrite the EnglishScript source: {source}")
+        for previous_label, previous in destinations:
+            if _same_file(target, previous):
+                raise NativeBuildError(f"The {label} path aliases the {previous_label} path: {target}")
+        destinations.append((label, target))
+
+
+def _emit(module, backend: str) -> str:
+    if backend == "c11":
+        return emit_c11(module)
+    return emit_llvm(module)
+
+
+def main(argv=None):
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
+    parser = argparse.ArgumentParser(
+        prog="python -m englishscript native",
+        description="Lower one EnglishScript program to native IR and build it with Clang or Zig.",
+    )
+    parser.add_argument("source", help="a .english file, project folder, or project.english")
+    parser.add_argument("-o", "--output", help="path for the native executable")
+    parser.add_argument("--backend", choices=("c11", "llvm"), default="c11")
+    parser.add_argument("--workers", type=int, default=0, help="use up to 64 workers for eligible C11 counted sums")
+    parser.add_argument("--compiler", help="Clang or Zig compiler name or executable path")
+    parser.add_argument("--target", help="Clang or Zig target triple")
+    parser.add_argument("--optimize", choices=("O0", "O1", "O2", "O3", "Os", "Oz"), default="O0")
+    parser.add_argument("--emit-source", metavar="PATH", help="write generated C11 or LLVM source")
+    parser.add_argument("--report-perf", action="store_true", help="report native IR facts and compiler optimization remarks")
+    args = parser.parse_args(argv)
+    if not args.output and not args.emit_source:
+        parser.error("-o/--output is required unless --emit-source is used")
+
+    try:
+        source = _resolve_source(args.source)
+        program, program_path, protected_sources = _load_program(source)
+        _check_destinations(protected_sources, args.output, args.emit_source)
+        if not 0 <= args.workers <= 64 or (args.workers > 1 and args.backend != "c11"):
+            raise ProjectError("Choose 0 through 64 workers. Parallel sums require the C11 backend.")
+        module = lower_program(program, source_name=str(program_path), parallel_workers=args.workers,
+                               fold_constants=args.optimize != "O0")
+        if args.emit_source and not args.output:
+            generated = _emit(module, args.backend)
+            target = Path(args.emit_source).expanduser().resolve()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(generated, encoding="utf-8", newline="\n")
+            print(f"Wrote {args.backend.upper()} source to {target}.")
+            if args.report_perf:
+                print()
+                print(render_performance_report(module, backend=args.backend, optimize=args.optimize,
+                                                compiler=args.compiler, compiled=False))
+            return 0
+        build = build_native(
+            module,
+            args.output,
+            backend=args.backend,
+            compiler=args.compiler,
+            target=args.target,
+            optimize=args.optimize,
+            source_output=args.emit_source,
+            report_perf=args.report_perf,
+        )
+        print(f"Built {build.backend.upper()} program at {build.output}.")
+        if args.report_perf:
+            print()
+            generated_source = next((part for part in build.command
+                                     if Path(part).name in {"module.c", "module.ll"}), None)
+            print(render_performance_report(module, backend=build.backend, optimize=args.optimize,
+                                            compiler=build.compiler,
+                                            diagnostics=getattr(build, "diagnostics", ""), compiled=True,
+                                            generated_source=generated_source))
+        return 0
+    except EnglishError as error:
+        print("\n" + error.render(args.source), file=sys.stderr)
+        return 1
+    except (OSError, ProjectError, NativeBuildError, IRValidationError,
+            UnsupportedSemanticsError, C11EmissionError, LLVMEmissionError) as error:
+        print(f"Native build error: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

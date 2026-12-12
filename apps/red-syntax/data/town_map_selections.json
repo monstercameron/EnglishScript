@@ -1,0 +1,71 @@
+{
+  "Bedroom": {
+    "selection": 0
+  },
+  "Home": {
+    "selection": 0
+  },
+  "Pallet Town": {
+    "selection": 0
+  },
+  "Oak's Lab": {
+    "selection": 0
+  },
+  "Blue's House": {
+    "selection": 0
+  },
+  "Route 1": {
+    "selection": 1
+  },
+  "Viridian City": {
+    "selection": 2
+  },
+  "Viridian Mart": {
+    "selection": 2
+  },
+  "Viridian Center": {
+    "selection": 2
+  },
+  "Viridian School": {
+    "selection": 2
+  },
+  "Viridian House": {
+    "selection": 2
+  },
+  "Route 22": {
+    "selection": 3
+  },
+  "Route 22 Gate": {
+    "selection": 3
+  },
+  "Route 2": {
+    "selection": 4
+  },
+  "Forest South Gate": {
+    "selection": 4
+  },
+  "Forest North Gate": {
+    "selection": 4
+  },
+  "Viridian Forest": {
+    "selection": 5
+  },
+  "Pewter City": {
+    "selection": 6
+  },
+  "Pewter Gym": {
+    "selection": 6
+  },
+  "Pewter Mart": {
+    "selection": 6
+  },
+  "Pewter Center": {
+    "selection": 6
+  },
+  "Pewter House": {
+    "selection": 6
+  },
+  "Nidoran House": {
+    "selection": 6
+  }
+}

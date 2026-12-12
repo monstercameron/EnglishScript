@@ -1,19 +1,21 @@
-# EnglishScript 1.1–1.53 Unified Syntax & Architecture Specification (All 53 Tier S + Tier A Features)
+# Proposed EnglishScript 1.1–1.53 Unified Syntax & Architecture Specification
 
-**Release Span:** `1.1.0` through `1.53.0` (`+0.1.0` per feature in exact Master Impact Rank order)
+**Proposed version labels:** `1.1.0` through `1.53.0` (`+0.1.0` per feature in the intended impact-rank order)
 **Baseline:** EnglishScript `1.0.0` (`docs/V1_DESIGN.md`, `docs/SYNTAX.md`, `docs/PROOFS.md`, `englishscript/compiler.py`, `prover.py`, `runtime.py`, `lexer.py`, `models.py`, `libraries/page.py`, `app_builder.py`)
 **Source Research:** `docs/RESEARCH.md` (§46 Master Impact Ranking & Pillars I–IX deep dives)
+
+**Status note (2026-12-12):** This document combines proposed design with checkout evidence. The version numbers and feature schedule are roadmap labels, not evidence of published releases. The checkout reports EnglishScript `1.41.0`; source and public CLI already contain some later roadmap features, but that does not change the reported package version or imply a release. The table below summarizes focused evidence through `1.53.0`. Status is development evidence only. A design goal or example does not imply an implemented sentence form, CLI command, or proof guarantee; untested portions remain proposed, and finite tests do not establish universal behavior.
 
 ---
 
 ## 1. Core Architectural Invariants & Backward Compatibility
 
-Every feature from `1.1.0` through `1.53.0` obeys six inviolable laws enforced by the existing test suite (`python -m unittest discover -s tests`):
+The proposed design follows six shared principles. They are acceptance goals for the roadmap, not claims that every feature through `1.53.0` is implemented or covered by the current test suite:
 
 1. **Frozen `KEYWORDS` (Zero Reserved-Word Bloat) & Lexer Discipline:**
-   - `KEYWORDS` in `englishscript/compiler.py` (lines 79–86) gains **zero** new entries across all 53 releases.
+   - **Design goal:** Add no entries to `KEYWORDS` for these contextual forms. Check this goal separately for each implementation.
    - Every new construct is recognized strictly by **position** (top-level vs. verb-head vs. block-body vs. expression tail) and **surrounding structure** (leading phrase + terminating `:` or `.` + required linking words).
-   - **Collision Rule (Single-Reading Axiom):** Whenever a new contextual starter (`Using`, `Find`, `Suppose`, `Imagine`, `Explain`, `Recognize`, `Assess`, `Compare`, `Rank`, `Extract`, `Establish`, `Match`, `Propose`, `Provided`, `Release`, `Acting`, `Authorize`, `Revoke`, `Record`, `Discharge`, `Waive`, `Escalate`, `Interpret`, `Confirm`, `Policy`, `Restore`, `Verify`, `Install`, `Request`, `Consider`, `Adapt`, `Compose`, `Save`, `Look`) collides with a user-defined verb, kind, variable, or role in scope at that site, the compiler **refuses the sentence showing both readings** rather than silently guessing.
+   - **Design goal:** A contextual form should refuse an ambiguous reading when it conflicts with a user-defined name. Each implemented form needs its own compiler and test evidence. PGRE's `Verify a revision called ...`, `A revision called ...`, `Install`, both `Restore` forms, and active-revision reads are implemented as development syntax in this checkout and have focused coverage in `tests/test_revision_syntax.py`; they are not evidence of a published release.
    - **Dispatch Order vs. `BORROWED`, `FILLERS`, `borrowed_advice`, & `read_type_name` (`compiler.py:133–188, 2939–2948, 10501–10560`):**
      - `Using` (`BORROWED["using"] = "use"`) and `Show` (`BORROWED["show"] = "say"`) live in `BORROWED`. Contextual parsers for `Using <provider> as the <contract>:` (`P2`) and `Show <panel>.` (`W1`, active only inside `At` route blocks when `page` is loaded) run **before** `start_advice`/`BORROWED` fallback, AND `borrowed_advice` (used by `advise_inside` during linting) exempts valid `Using ... as the ...:` and `Show <panel>.` forms. Invalid forms like `Using math.` or `Show "hi".` still fall through cleanly to `BORROWED` so every existing linter test passes unchanged.
      - `table_advice` adds explicit `||` detection (since `|` joins `TOKEN_RE`) so `If x == 1 || y == 2:` inside refused blocks keeps exact `test_linter.py:189–197` and `385` advice.
@@ -57,15 +59,15 @@ Every feature from `1.1.0` through `1.53.0` obeys six inviolable laws enforced b
    - Concise new `PROBLEM_KINDS` in `lexer.py`: `an unauthorized action`, `an ungrounded extraction`, `an exhausted allowance`, `a missing solution`, `a search limit`, `a broken assumption`, `a forbidden policy action`, `an unmet quality goal`, `an ambiguous obligation`, `a missing obligation`, `a scan limit`, `a model budget`, `an unbounded optimization`.
 
 4. **Semver, Per-File Header Compatibility & Canonical Program Digest (`ast_sha256`):**
-   - Each completed feature bumps `englishscript/__init__.py` (`__version__ = "1.<N>.0"`, `SYNTAX_VERSION = "1.<N>.0"`), `englishscript/compiler.py` (`SYNTAX_MAJOR = 1`, `SYNTAX_MINOR = <N>`), and `CHANGELOG.md` by `+0.1.0`, from `1.1.0` (`N=1`) to `1.53.0` (`N=53`).
-   - `compiler.py:version_header` accepts `EnglishScript 1.<k>.` whenever `0 <= k <= SYNTAX_MINOR`, and continues accepting `EnglishScript 0.1.` and headerless files. Mixed-version chapters remain valid per file.
-   - **Canonical Program Digest (`ast_sha256`, shared by `E15`, `G3`, `F3`, `PGRE-1`):** SHA-256 over the normalized token stream of the main file and every transitively loaded chapter/constitution in deterministic import order (stripping comments and trailing whitespace, preserving token kind, normalized text, and `INDENT`/`DEDENT`/`END` structure).
+   - **Proposed versioning plan:** A completed feature would bump package and syntax versions by `+0.1.0`, up to the planned `1.53.0` label. The checkout still reports package version `1.41.0` even though some later-labeled development features are present; this schedule does not assert that later versions have shipped.
+   - The current `version_header` accepts major-version-1 headers up to the checked-out `SYNTAX_MINOR`, plus `EnglishScript 0.1.` and headerless files. This describes the implementation in the checkout, not every planned version label.
+   - **Proposed Canonical Program Digest (`ast_sha256`, intended for `E15`, `G3`, `F3`, and `PGRE-1`):** The target digest is SHA-256 over the normalized token stream of the main file and every transitively loaded chapter/constitution in deterministic import order (stripping comments and trailing whitespace, preserving token kind, normalized text, and `INDENT`/`DEDENT`/`END` structure). Current PGRE revision checks instead hash the sealed contract payload and candidate source separately; they do not use this whole-program digest.
 
 5. **Unified Output Binding, Confidence & Intentional Breaking Improvements:**
-   - **Unified Output Inference Rule:** Whenever an AI/async/verification sentence names the output type (`Recognize`, `Extract`, `Assess`, `Compare`, `Rank`, `Compose`, `Interpret`, `Verify ... as a rewrite of`, `Request`), the compiler **infers the result type automatically** (an explicit `(<type>)` annotation is optional, never forced for synthesized types like `grounded <record>` or `verified implementation of <verb>`). All such sentences support `and let [the] <name> [(<type>)] be the result [and [let] <aux> be the likelihood | report]` and `and set <target> to the result`.
-   - **Unified Confidence/Margin Phrasing:** `with at least <pct> confidence [and a margin of at least <pct>]` across `C1`, `C3`, `I2`, and `I7`.
-   - **Documented Intentional Breaking Improvements Across `1.1.0`–`1.53.0`:**
-     | Release | ID | Breaking Improvement | Affected Legacy Code / Tests to Update |
+   - **Planned output-binding convention:** Implemented AI forms infer their own declared result types and auxiliary values. This does not imply one shared grammar for every proposal. PGRE uses the implemented `Verify a revision called <name> for <verb>:` form; the alternate `Verify ... as a rewrite of` wording is not the current sentence form.
+   - **Planned threshold phrasing:** Similar confidence and margin wording is intended across judge-driven features. `Compare` currently accepts an optional margin and returns an optional winner; it does not accept a confidence threshold.
+   - **Proposed and documented Intentional Breaking Improvements Across labels `1.1.0`–`1.53.0`:**
+     | Planned label | ID | Breaking Improvement | Affected Legacy Code / Tests to Update |
      |---|---|---|---|
      | `1.1.0` | `P11` | `private` and `confidential` enforce **implicit control-flow non-interference (`pc_protected`)** universally (closing `V1_DESIGN.md:428`), including `Try:`, loop exits, and non-private state mutations. | Any code branching on a secret before an external sink or public mutation must avoid the sink or explicitly audit with `Release ... as public because "..."`. |
      | `1.2.0` | `P6` | Kind-shorthand lifecycles forbid `Now <thing> is not <state>.` (a lifecycle thing is always in exactly one state). | Lifecycle code uses `Now <thing> is <target-state>.` only. |
@@ -78,15 +80,15 @@ Every feature from `1.1.0` through `1.53.0` obeys six inviolable laws enforced b
 
 6. **Four-System Epistemic Honesty & Fail-Closed Soundness:**
    - **System 0** owns control flow, exact arithmetic (`Fraction`), state mutations, privacy/integrity/modal firewalls, authority, budgets, and runtime enforcement.
-   - **System 1** (`Judge`, `Recognize`, `Assess`, `Compare`, `Rank`) returns calibrated probabilities/scores tagged `opinion`; never silently impersonates `verified` evidence or formal probability distributions.
+   - **System 1** (`Judge`, `Recognize`, `Assess`, `Compare`, `Rank`) returns judge-provided probabilities or scores tagged `opinion`. Calibration is not guaranteed. These results never silently become `verified` evidence or formal probability distributions.
    - **System 2** (`Ask the model`, `Extract`, `Compose`, `Propose`) produces untrusted proposals validated deterministically by System 0 (`where`, verbatim span grounding, constrained types, tool allow-lists).
-   - **System 3** (`--prove`, `provably`, `P6`, `P11`, `E7`, `PGRE-1`, `I10`, `L1`, `G3`) is sound: whenever a check exceeds decidability or budgets, it reports `"I can't tell"` (`status="unknown"`). Mandatory compile-time gates (`provably`, `P6`, `E7`, `I10`, `PGRE-1`, `G3`) are **strictly fail-closed** (`unknown` = refuse).
+   - **System 3 design requirement:** Checks should report `"I can't tell"` when they exceed their supported fragment. Implemented gates and their limits are described in their feature sections. PGRE supports source-authored revisions and host APIs, within a limited proof fragment; G3 amendment checking covers a limited authority fragment rather than a general `C' ∧ ¬C` proof.
 
 ---
 
-## 2. Modular Architecture & Interface Contracts (Zero Circular Imports)
+## 2. Proposed Modular Architecture & Interface Contracts
 
-To keep `compiler.py`, `prover.py`, and `runtime.py` maintainable across 53 releases, heavy subsystems live in **six new focused modules** plus **three lightweight syntax helper modules** (`_math_syntax.py`, `_ai_syntax.py`, `_policy_syntax.py`, mirroring `libraries/_web_syntax.py`).
+The target design keeps `compiler.py`, `prover.py`, and `runtime.py` maintainable through focused modules. This architecture section is a design map. It does not claim that every planned module responsibility is complete in the current checkout.
 
 ### Dependency DAG (Strictly Acyclic)
 ```text
@@ -107,25 +109,25 @@ stdlib only
                     └── lean_backend.py   (CLI-only; excluded from Pyodide zip)
                           └── app_builder.py & __main__.py
 ```
-`app_builder.py:EXCLUDED_MODULES` adds ONLY truly CLI-only modules (`"lean_backend.py"`, `"web_targets.py"`), keeping pure-Python `solver.py`, `pgre.py`, `describe.py`, `eval_challenge.py`, and `_*_syntax.py` inside Pyodide bundles so `S13`, `E11`, `E12`, `I10`, and `PGRE-1` work natively in browser apps and the Playground!
+The intended app-builder arrangement excludes CLI-only modules while keeping shared pure-Python modules available to browser bundles. Feature-specific sections and tests determine which parts of that target are implemented in this checkout.
 
-### 2.1 Existing Module Responsibilities
+### 2.1 Intended Module Responsibilities
 
-| Module | Owned Responsibilities Across `1.1.0`–`1.53.0` |
+| Module | Planned Responsibilities Across the Roadmap |
 |---|---|
 | `englishscript/lexer.py` | `CATEGORIES`, `RULES`, concise `PROBLEM_KINDS`; Unicode/ASCII math symbols, `..`/`..<`, `[` `]`, `~`, zero-whitespace `.` metadata, balanced `()`/`[]` `_paren_depth`, all new block openers (`M1`, `M2`, `M5`). |
 | `englishscript/compiler.py` + `_*_syntax.py` | Frozen `KEYWORDS`; relaxed verb-head ordering; contextual parsing & type-checking for all 53 constructs; `pc_protected` & `pc_sources` (`P11`); `ChoiceSet.lifecycle` (`P6`); effect-row abilities & `Using` (`P2`); monotonic `E9` authority; Biba integrity & `origin` (`E5`, `I11`); modal `imagined` tag (`G14`); dimensional types (`P7`); orthogonal `real` exactness flag (`M0`); `interval` (`F12`); `Distribution` (`M9`); canonical `ast_sha256`; `SYNTAX_MINOR`; compiled `program.ir` for `W5`. |
 | `englishscript/runtime.py` | Per-strand handler/actor/allowance stacks in `Strands` (`P2`, `E9`, `F4`); snapshot-immune monotonic spend ledger (`F4`); `World.revisions`, `code_epoch`, unconditional `_commit_pending_swaps()` (`PGRE-1`); `ProvenanceLog` with call-time input snapshots (`E2`); `RealValue` (NaN/Inf/complex-trapping float64, `M0`); `IntervalValue` with monotonic unique IDs (`F12`); `DistributionValue` with unique IDs (`M9`); `VerifiedCalculation` (`I10`); `DurableCheckpoint` event-sourced replay (`F3`); typed `ConfirmedCache` (`I13`). |
-| `englishscript/prover.py` | Re-exports `SimplexSolver`/`InfVal`/`LinTerm` from `solver.py`; `PathState` extensions (lifecycle state sets & dynamic RHS + reaction invalidation, `Assumptions`, `provenance`/`origin`, `real` outward intervals, `Interval` correlated linear variables, `Distribution` outward-bracketed LP quantile lowering, `Ratio Bounds Lemma`, polarized `∀`/`∃` Skolemization `M5`, strict pure-loop-free 2-run self-composition `P11`/`E12`, same-tier disjointness `E7`, `C' ∧ ¬C` UNSAT check `G3`, UI settle invariants `W4`, `I4` tool havoc). |
+| `englishscript/prover.py` | Planned re-exports and proof responsibilities. Current G3 checks only a limited authority-rule fragment through a Python API; it does not prove general `C' ∧ ¬C` non-weakening. See §1.40. |
 | `englishscript/models.py` | Preserves 4-arg `(question, state, shape, complaint)` listener contract (`I4` passes tools via `shape["tools"]`); `Transcript` (`tool_trace`, `code_swap`, `concept_hash`); `Recognize`/multi-label/score (zero-sum guard)/swap-debiased `Compare`/`Rank` (`C1`, `C2`, `C3`); grounded `Extract` (`C5`); `F4` worst-case cost escrow hook. |
 | `englishscript/libraries/page.py` + `_web_syntax.py` + `_web_style.py` | WCAG 2.1 `0.04045` luminance/contrast & a11y checkers in `_web_style.py` (`W3`); `omitted` DOM exclusion & `confidential panel` (`W4`); `label`, `decorative`, `opened from` (`W3`); `At` route table & normalized dead-link checker (`W1`); `Inside` unnamed markup (`W2`); `valid` replacing `invalid` + `expecting a <type>` + `<field>'s value` (`W8`). |
 | `englishscript/app_builder.py` & `__main__.py` | CLI flags dispatch; adds CLI-only modules to `EXCLUDED_MODULES`; delegates heavy work to the 6 new modules. |
 
-### 2.2 Six New Focused Modules (Exact Public Interfaces)
+### 2.2 Proposed Focused Module Interfaces
 
-All six modules are 100% pure Python stdlib (zero circular imports), with optional external tool invocation isolated to `lean_backend.py` (CLI-only `lean` subprocess) and `models.py` (network listeners).
+The following module interfaces are proposed architecture, not a claim that all six modules or interfaces exist in the checkout. The target keeps shared logic in Python stdlib and isolates optional external tools in `lean_backend.py` and model listeners in `models.py`.
 
-#### 1. `englishscript/solver.py` (Pure-Stdlib Leaf — Powers `prover.py`, `P4`, `M6`, `F12`, `I7`, `I9`, `M9`, `E2` recourse)
+#### 1. `englishscript/solver.py` (Planned pure-stdlib leaf — intended to support `prover.py`, `P4`, `M6`, `F12`, `I7`, `I9`, `M9`, and `E2` recourse)
 ```python
 class InfVal: ...
 class LinTerm: ...
@@ -349,7 +351,9 @@ def check_constitution_non_weakening(old_constitution_src: str, new_constitution
 
 ---
 
-## 3. Master Release Schedule (`1.1.0` → `1.53.0`)
+## 3. Proposed Feature Roadmap (`1.1.0` → `1.53.0`)
+
+The version labels below preserve the intended feature order and module plan. They are not release history. Checkout evidence for labels `1.36.0`–`1.53.0` is summarized after the roadmap. Focused sections provide supporting detail where available.
 
 | Version | ID | Feature | Tier | Primary Modules |
 |---|---|---|---|---|
@@ -388,12 +392,12 @@ def check_constitution_non_weakening(old_constitution_src: str, new_constitution
 | `1.33.0` | `W1` | Declarative Web Routing (`At "/": ...`, Typed Params, Guards, Dead-Link Checks) | A | `libraries/_web_syntax.py`, `page.py`, `compiler.py`, `prover.py` |
 | `1.34.0` | `I11` | Deterministic-First Semantic Fallbacks & Method-of-Origin Provenance | A | `compiler.py`, `runtime.py`, `prover.py` |
 | `1.35.0` | `M2` | Mathematical Domain & Interval Refinement Types (`ℕ ℕ₀ ℤ ℚ ℝ ℝ≥0 [a, b]`) | A | `lexer.py`, `_math_syntax.py`, `compiler.py`, `prover.py` |
-| `1.36.0` | `C3` | System 1 `Compare` (Swap-Debiased) & Exact-Permutation `Rank` | A | `_ai_syntax.py`, `compiler.py`, `models.py`, `prover.py` |
+| `1.36.0` | `C3` | System 1 two-order `Compare` and independent per-item `Rank` | A | `_ai_syntax.py`, `compiler.py`, `models.py`, `prover.py` |
 | `1.37.0` | `E12` | Semantic Version Control (`--diff` & `Compared with "<file>":`) | A | `describe.py`, `compiler.py`, `prover.py`, `__main__.py` |
-| `1.38.0` | `F12` | Exact Rational Interval Arithmetic (`from $8,000 to $12,000` + Dependency Elimination) | A | `compiler.py`, `runtime.py`, `solver.py`, `prover.py` |
+| `1.38.0` | `F12` | Exact Rational Intervals with Selected Affine Dependency Checks | A | `compiler.py`, `runtime.py`, `solver.py`, `prover.py` |
 | `1.39.0` | `I9` | AI-Guided Exact Search Acceleration (Soundness-Preserving Branch Ordering) | A | `compiler.py`, `solver.py`, `models.py` |
-| `1.40.0` | `G3` | Core Executable Constitutions (Frozen OCap Root + Non-Weakening `C' ∧ ¬C`) | A | `_policy_syntax.py`, `compiler.py`, `pgre.py`, `prover.py` |
-| `1.41.0` | `PGRE-1` | PGRE Phase 1: Level-1 Pure-Linear Proof-Gated Hot Swapping | A | `pgre.py`, `compiler.py`, `runtime.py`, `prover.py`, `models.py` |
+| `1.40.0` | `G3` | Pinned Root Constitutions and Authority Limits | A | `_policy_syntax.py`, `compiler.py`, `pgre.py`, `prover.py` |
+| `1.41.0` | `PGRE-1` | Proof-Gated Procedure Revisions | A | `_revision_syntax.py`, `_revision.py`, `pgre.py`, `compiler.py`, `runtime.py`, `prover.py` |
 | `1.42.0` | `C8` | Semantic Types (`must` Hard Invariants vs. `should` Soft Quality Goals) | A | `_ai_syntax.py`, `compiler.py`, `models.py`, `prover.py` |
 | `1.43.0` | `E8` | Obligation-Oriented Programming (`Record that ... owes`, `Discharge`, `overdue`) | A | `_policy_syntax.py`, `compiler.py`, `runtime.py`, `prover.py` |
 | `1.44.0` | `I7` | Semantic Joins & Entity Matching (Blocking + Batched Jev + 1-to-1 Matching) | A | `_ai_syntax.py`, `compiler.py`, `models.py`, `solver.py`, `prover.py` |
@@ -406,6 +410,31 @@ def check_constitution_non_weakening(old_constitution_src: str, new_constitution
 | `1.51.0` | `G11` | Transplanting Intelligence (PII-Free Portable `C11` Packages + `--eval --replace-model`) | A | `eval_challenge.py`, `compiler.py`, `__main__.py` |
 | `1.52.0` | `G12` | Executable Development Memory (`--why` & `--what-if-removed`) | A | `describe.py`, `compiler.py`, `__main__.py` |
 | `1.53.0` | `I13` | Minimal Composable Cognitive Combinators (`Propose ... up to K times`, `A confirmed cache`) | A | `_ai_syntax.py`, `compiler.py`, `runtime.py`, `models.py`, `prover.py` |
+
+### Checkout Status for Roadmap Labels `1.36.0`–`1.53.0`
+
+| Proposed label | What this checkout exercises | Important limit |
+|---|---|---|
+| `1.36.0` (`C3`) | Two-order Compare, tie abstention, and Rank by independent item scores | Rank's index sort preserves entries in the runtime; no formal permutation proof is emitted |
+| `1.37.0` (`E12`) | `--diff` and project-local `Compared with` checks in supported numeric/equality fragments | Sampling is empirical; procedures and unsupported calculations are not proved equivalent |
+| `1.38.0` (`F12`) | Exact interval endpoints and selected affine dependency reasoning | Nonlinear or unsupported possibility claims return `unknown` |
+| `1.39.0` (`I9`) | Capped judge advice that reorders exact search branches | Search still determines correctness; performance improvement is not guaranteed |
+| `1.40.0` (`G3`) | Pinned root loading, selected authority checks, and `--check-amendment CURRENT PROPOSED [--json]` | CLI and Python API share a limited authority-rule fragment; no general `C' ∧ ¬C` proof exists |
+| `1.41.0` (`PGRE-1`) | Source-authored revisions, host-submitted revisions, optional `--revision-ledger` persistence, and `record:`/`replay:` code-swap transcripts | Focused tests cover these paths; ledger persistence is opt-in, its HMAC key and minimum epoch are optional environment settings, and this is not production hot-deploy or distributed rollout |
+| `1.42.0` (`C8`) | Semantic text types with hard rules, explicit quality assessment, and compose-time checking | Focused tests cover implemented paths; judge-scored quality is empirical and is not a formal guarantee |
+| `1.43.0` (`E8`) | Obligation recording, discharge, lifecycle/deadline behavior | Covered by `tests/test_obligations.py`; this does not implement the separate `1.46.0` checkpoint protocol |
+| `1.44.0` (`I7`) | Blocking, batched semantic joins with margin abstention | `tests/test_semantic_join.py` covers selected matching paths; this is not a general-purpose entity-resolution proof |
+| `1.45.0` (`W2`) | Unnamed page markup under a concrete parent | `tests/test_markup.py` covers compiler/runtime and static output cases; broad browser accessibility is not established by that suite |
+| `1.46.0` (`F3`) | The decisions library can request approval and take a recorded decision in a later run. `tests/test_decisions.py` exercises authenticated responses, deadlines and retry. | A host supplies the workflow and store. Suspending a running strand across restarts remains a proposal. |
+| `1.47.0` (`W8`) | Page field validation using refinements, `expecting`, and derived `valid` | `tests/test_form_validation.py` covers selected field/server-boundary behavior; it does not establish every proposed proof or web integration |
+| `1.48.0` (`E11`) | `--questions` runs static checks. Optional `--critic --model <spec>` submits a structural summary and static questions for advisory review. | `tests/test_question_critic.py` exercises offline replay and refusal of malformed responses. A model is never a proof of completeness. |
+| `1.49.0` (`M5`) | Selected finite quantified proof forms | `tests/test_quantified.py` covers bounded finite domains and fail-closed cases; it does not establish every proposed Lean, Skolemization, or ratio-bound claim |
+| `1.50.0` (`M9`) | Analytical distribution values and selected probability calculations | `tests/test_distributions.py` covers the implemented forms; analytical probability is separate from judge confidence and not a general statistical inference system |
+| `1.51.0` (`G11`) | `--concept-package` export and `--eval --replace-model` comparison are present | `tests/test_concept_package.py` covers screening and empirical gates. Public-synthetic attestation plus pattern screening is not proof of anonymity; configured costs are estimates, latency is measured, and no model is installed or swapped by this command |
+| `1.52.0` (`G12`) | `--why` and `--what-if-removed` development queries | `tests/test_executable_memory.py` and `tests/test_cli_integration.py` cover selected paths. Removal checks compilation, proofs, and safe `For example` tests; it does not run `--diff` or linked incident transcripts |
+| `1.53.0` (`I13`) | Bounded proposals, acceptance checks, explicit fallback and chapter-local typed caches work on the development branch. | Cache reads may return `nothing`. An unconfirmed model reply cannot be saved. Confirmation is local to the current value and run. |
+
+For a verb with a stated purpose, `--synthesize` checks a proposed body against the original signature and contracts. `--candidate` reads an indented body from a local file. `--model` requests a body from a configured provider using the target declaration and contracts. Neither command executes or installs the proposal. See `tests/test_intent.py` and `tests/test_intent_cli.py`.
 
 ---
 
@@ -1144,7 +1173,7 @@ Prints `Preview balance: $60.` then `Actual balance: $100.`.
   `"Consider these possibilities:" must be followed by "Carry out the possibility with the smallest|largest ...".`
 
 #### Runtime & System 3 Behavior
-- **`Suppose:`:** Calls `restore = world._snapshot(env)` (snapshotting reversible `World` registries — things, vars, marks, answers cache, revisions, pending_swaps, obligations, confirmed caches — while keeping `F4`'s monotonic external-spend ledger strictly **outside** `_snapshot()` so real API spend is never rolled back!), permits `Say` and mocked `P2` handlers (`$0` cost), and unconditionally calls `restore()` on every exit (normal end, `The answer is`, `Stop.`, or failure).
+- **`Suppose`** restores reversible world state when the block ends, including on failure or an early return. `World._snapshot` covers things, variables, obligations and confirmed caches. External spending and host-approved code revisions survive rollback. A hypothetical action cannot undo an approved revision or cancel a pending change.
 - **`Consider:`:** Evaluates each possibility in an isolated snapshot with `Say` buffered, filters by `provided <cond>`, picks the optimal branch (ties broken deterministically in written order), and **commits the winning branch's snapshotted state and buffered output directly** (never double-executing the winning branch, preventing non-determinism with `random` or mocked handlers!). If no branch qualifies, restores `World` and runs `If none fits:` (or raises `a missing solution` if absent).
 - **System 3:** `Suppose:` leaves `PathState` 100% unchanged after exiting (automatically proving zero real-world side effects); after `Carry out`, `provided <cond>` is assumed on the feasible path.
 
@@ -1212,6 +1241,8 @@ Prints the exact trigger (`The total exceeds the credit limit. (order's total wa
 **Modules:** `englishscript/_ai_syntax.py`, `englishscript/compiler.py`, `englishscript/models.py`, `englishscript/prover.py`
 **Depends on:** `1.1.0` (`P11`), `1.9.0` (`E5`), `1.0.0` `Judge`.
 
+**Status in this checkout (2026-12-12):** This is implemented development behavior, not a release claim. `tests/test_sa_1_14_c1.py` passes, and the concrete example below was copied from this section and run with test listeners. Tests cover single and multi-label results, thresholds, margins, tie order, abstention, privacy and control-flow refusal, listener capability, sync/async listeners, and transcript replay. The System 3 claims below remain specification requirements; this focused test file does not prove them.
+
 #### Canonical Syntax (Zero New `KEYWORDS`; Unified Confidence & Inferred Output Types!)
 1. **Single-Label Recognition with Deterministic Abstention:**
    ```text
@@ -1264,6 +1295,8 @@ Recognize all applicable topics in note
 **Modules:** `englishscript/_ai_syntax.py`, `englishscript/compiler.py`, `englishscript/models.py`, `englishscript/prover.py`
 **Depends on:** `1.1.0` (`P11`), `1.9.0` (`E5`).
 
+**Status in this checkout (2026-12-12):** This is implemented development behavior, not a release claim. `tests/test_sa_1_15_c5.py` passes, and the concrete example below was copied and run with a deterministic model listener. Tests cover exact spans and offsets, retries and recoverable refusal, sync/async listeners, absent fields, numeric and currency matching, immutable evidence, and privacy. A protected source is refused by the normal disclosure check; a focused test bypasses only that check to verify that the resulting evidence remains tainted and cannot be sent to another model. The System 3 claims below remain requirements and are not established by this focused test file.
+
 #### Canonical Syntax (Zero New `KEYWORDS`; Grounded by Default + Inferred Type!)
 ```text
 Extract a | an <record-kind> from <source-text>
@@ -1309,6 +1342,8 @@ If found's amount's value is not nothing:
 ### `1.16.0` — `F8`: Semantic Role-Projected Views (`A <role> view of a <kind> shows:` / `may never reveal`)
 **Modules:** `englishscript/compiler.py`, `englishscript/runtime.py`, `englishscript/prover.py`
 **Depends on:** `1.1.0` (`P11`).
+
+**Status in this checkout (2026-12-12):** This is implemented development behavior, not a release claim. `tests/test_sa_1_16_f8.py` passes, and the concrete example below was copied and run. Tests cover omission from the resulting record, inaccessible omitted fields, direct and derived disclosure refusal, nested protected values, duplicate declarations, top-level placement, and overlapping role names. They do not independently establish every downstream JSON, web, or model-boundary guarantee stated below.
 
 #### Canonical Syntax (Zero New `KEYWORDS`; Zero `Show` Collision!)
 One single clean top-level noun-style syntax:
@@ -1360,6 +1395,8 @@ Say public order's total.
 **Modules:** `englishscript/_ai_syntax.py`, `englishscript/compiler.py`, `englishscript/models.py`, `englishscript/prover.py`
 **Depends on:** `1.14.0` (`C1`), `1.0.0` §18A (`where`).
 
+**Status in this checkout (2026-12-12):** This is implemented development behavior, not a release claim. `tests/test_sa_1_17_i2.py` passes, and the concrete example below was copied and run with a deterministic judge listener. Tests cover pure-filter-before-limit ordering, refusing before any judge call when the scan cap is exceeded, batches capped at 32, exact thresholding, deterministic top-K tie order, duplicate-question caching, set results, malformed listener replies, privacy, and asynchronous batching. The System 3 claims below remain requirements and are not proved by this focused test file.
+
 #### Canonical Syntax (Zero New `KEYWORDS`; Uniform Capitalized Block!)
 Multi-line `where:` query block (distinct from single-line 1.0 `<coll> where <cond>` by the trailing `:`):
 ```text
@@ -1399,7 +1436,7 @@ Let matches be all articles where:
   1. **Predicate Pushdown (S0 First):** Partition conjuncts by `Effects`; execute ALL pure System 0 predicates first (`$0`, exact).
   2. **Fan-Out Guard:** Verify `len(survivors) <= N` (else raise `a scan limit`).
   3. **Batched System 1 (`Jev.judges`):** Chunk survivors into batches (size 32), deduplicate via `World.answers`, filter deterministically by exact `Fraction` probability `>= threshold`.
-  4. **Deterministic Top-K:** When `Keep the <K> most relevant.` is present, sort descending by exact calibrated score (ties broken by `Thing.serial`) and slice `[:K]`.
+  4. **Deterministic Top-K:** When `Keep the <K> most relevant.` is present, sort descending by judge-provided score (ties broken by `Thing.serial`) and slice `[:K]`.
 - **System 3:** Proves every item in `<name>` satisfies every Stage-1 S0 predicate, `len(result) <= min(len(source), K)`, and `result ⊆ source`. Stage-2 relevance is listed under **Empirical** in Guarantee Certificates.
 
 ---
@@ -1408,15 +1445,31 @@ Let matches be all articles where:
 **Modules:** `englishscript/web_targets.py`, `englishscript/app_builder.py`, `englishscript/__main__.py`
 **Depends on:** `1.5.0` (`W5`), `1.33.0` (`W1` optional — works with both `Depending on the router's path:` and `At` routes).
 
+**Status in this checkout (2026-12-12):** This is implemented development behavior, not a release claim. `tests/test_sa_1_18_w6.py` passes; it exercises `build_hybrid_site` and generated artifacts, not a deployed browser or network-loaded Pyodide session. The copied examples in the test file establish static prerendering, lazy-runtime artifact generation for an interactive button, missing-route warnings, relative/safe payload paths, and generated-script checks when Node.js is available. The latency, first-contentful-paint, gzip-size, search-indexing, and production hydration outcomes below are design targets, not results established by these tests.
+
 #### Canonical Syntax & CLI Interface (Zero New Language Syntax)
 ```text
-python -m englishscript site/main.english --build-hybrid dist/ [--pyodide <url>] [--interactive-routes /playground,/proofs,/studio]
+python -m englishscript site/main.english --build-hybrid dist/ [--pyodide <url-or-path>] [--interactive-routes /playground,/proofs,/studio]
 ```
-Python API: `build_hybrid_site(source, folder=..., name=..., pyodide_url=...)`.
+Python API: `englishscript.web_targets.build_hybrid_site(source, folder=..., name=..., pyodide_url=..., interactive_routes=...)`.
 
 #### Concrete Runnable Example
-- Running `--build-hybrid dist/` on `site/main.english` prerenders every static route (`/`, `/systems`, `/research`, `/reference`, etc.) into standalone HTML+CSS pages (`<50 ms` First Contentful Paint, 0 KB Pyodide loaded on arrival, full search-engine indexability, `<2 KB` theme-toggle + route-prefetch script).
-- Only when the reader visits an interactive route using `sandbox` or live proving (`/playground`, `/proofs`, `/studio`) — or clicks an embedded `"Run live"` trigger — does the tiny loader fetch Pyodide + `es-runtime.zip` and hydrate ONLY the interactive panel!
+The focused test uses the public Python builder API to create a static page and check its emitted files:
+```python
+from englishscript.web_targets import build_hybrid_site
+
+source = '''EnglishScript 1.18.
+Use the page library.
+Title the page "Policy Guide".
+There is a heading called Title whose wording is "Policy Guide".
+There is a paragraph called Body whose wording is "Read the policy before proceeding.".
+'''
+artifact = build_hybrid_site(source, name="guide.english")
+assert artifact.routes == ("/",)
+assert "index.html" in artifact.files and "style.css" in artifact.files
+assert "es-runtime.zip" not in artifact.files
+```
+The test suite also covers an interactive button artifact. Hydration in a deployed browser is not demonstrated by this example.
 
 #### Exact Refusal & Error Cases (Zero Banned Jargon)
 - **Uses `system` library:** Same refusal as `--build-app` (`The "system" library accesses local files...`).
@@ -1432,6 +1485,8 @@ Python API: `build_hybrid_site(source, folder=..., name=..., pyodide_url=...)`.
 ### `1.19.0` — `I10`: System 0 Verified Calculation & Rule Isolation
 **Modules:** `englishscript/compiler.py`, `englishscript/pgre.py`, `englishscript/models.py`, `englishscript/prover.py`
 **Depends on:** `1.1.0` (`P11`), `1.6.0` (`E15`).
+
+**Status in this checkout (2026-12-12):** This is implemented development behavior, not a release claim. `tests/test_sa_1_19_i10.py` passes, and the concrete example below was copied and run with a deterministic model listener. Tests cover calculation and yes/no rule calls, sync/async listeners, unavailable listeners, bounded inputs, type and argument checks, retry/refusal after three bad replies, imported calculations, and transfer of a proved postcondition to System 3. They do not cover every candidate-language construct or every soundness claim in the implementation description; keep the supported candidate subset and fail-closed proof behavior as requirements.
 
 #### Canonical Syntax (Zero New `KEYWORDS`; Capitalized Uniform Block + Idiomatic Call!)
 ```text
@@ -1488,6 +1543,8 @@ Say saved.
 ### `1.20.0` — `W3`: Static & Structural Accessibility Guarantees + Exact WCAG 2.1 Contrast
 **Modules:** `englishscript/libraries/page.py`, `englishscript/libraries/_web_syntax.py`, `englishscript/libraries/_web_style.py`, `englishscript/__main__.py`
 **Depends on:** `1.0.0` `page` library.
+
+**Status in this checkout (2026-12-12):** Implemented development behavior, not a release claim. `tests/test_sa_1_20_w3.py` passes. It checks WCAG boundary/alpha handling, static modifiers, the documented palette in light and dark modes, a reported contrast failure, structural requirement presence/order, dialog opener identity, labels versus hints, decorative images, and heading-skip lint. Broader color syntax, all control types, and every accessibility declaration are not covered by this focused suite; the declarations remain acceptance requirements.
 
 #### Canonical Syntax (Zero New `KEYWORDS`)
 1. **Structural `page.py` Upgrades:**
@@ -1549,6 +1606,8 @@ There is a field called Book Search whose label is "Search books" and whose hint
 **Modules:** `englishscript/libraries/page.py`, `englishscript/compiler.py`, `englishscript/prover.py`, `englishscript/web_targets.py`
 **Depends on:** `1.1.0` (`P11`), `1.2.0` (`P6`), `1.20.0` (`W3`).
 
+**Status in this checkout (2026-12-12):** Implemented development behavior, not a release claim. `tests/test_sa_1_21_w4.py` passes. It exercises omission versus hidden state, detached and remounted DOM nodes, omitted descendants, confidentiality propagation through copies/subkinds, public sinks and reparenting, and fail-closed handling of uncertain panel context. The focused suite does not demonstrate the example's `provably disabled/omitted` proof assertions or certificate wording; those remain acceptance requirements.
+
 #### Canonical Syntax (Zero New `KEYWORDS`)
 1. **DOM Omission State on all `page` elements (distinct from CSS `hidden`):**
    - Every `page` element `can be omitted.` (never created in / removed from DOM and never serialized into HTML!).
@@ -1600,6 +1659,8 @@ Wipe is provably omitted unless admin access is yes.
 **Modules:** `englishscript/compiler.py`, `englishscript/models.py`, `englishscript/eval_challenge.py`, `englishscript/__main__.py`
 **Depends on:** `1.14.0` (`C1`), `1.6.0` (`E15`).
 
+**Status in this checkout (2026-12-12):** Implemented development behavior, not a release claim. `tests/test_sa_1_22_c11.py` passes. It covers separation of teaching and held-out material, source parsing, prompt context, fingerprints, listener verdict validation, existing `Recognize` integration, privacy, and CLI evaluation with a replay listener. It does not establish general model quality or the stated performance thresholds on an external model.
+
 #### Canonical Syntax (Zero New `KEYWORDS`)
 ```text
 A | An <kind-or-text> is [a | an] <concept-name> according to a judge:
@@ -1642,7 +1703,7 @@ A message is frustrated according to a judge:
 - **No silent property calls:** A judge-defined concept is queried explicitly via `Recognize` / `Judge` / `according to a judge` / `Compose` (never silently on ordinary property reads).
 
 #### Runtime & System 3 Behavior
-- Computes a canonical `concept_hash = sha256(definition + examples + counterexamples)` included in `judge_key()` and `Transcript` so editing any definition/example automatically invalidates stale caches.
+- Computes a prompt `concept_hash` from the definition, examples, counterexamples, and borderline examples; held-out test cases have a separate suite hash and do not enter the judge prompt identity. Editing prompt material invalidates stale judge caches.
 - `Test cases:` are NEVER sent to the model as prompt examples; `--eval` scores held-out cases (`yes >= 75%`, `no <= 25%`, `borderline in 30%..70%`) and exports results into `GuaranteeCertificate.empirical`.
 
 ---
@@ -1651,6 +1712,8 @@ A message is frustrated according to a judge:
 **Modules:** `englishscript/describe.py`, `englishscript/compiler.py`, `englishscript/__main__.py`
 **Depends on:** `1.4.0` (`E9`), `1.6.0` (`E15`), `1.16.0` (`F8`).
 
+**Status in this checkout (2026-12-12):** Implemented development behavior, not a release claim. `tests/test_sa_1_23_f13.py` exercises the public `describe_program(source, fmt=..., actor=...)` API for Markdown, JSON, OpenAPI, and MCP tool output, plus redaction, constrained schemas, path privacy, authority filtering, guarantee tiers, unknown options, and recorded adaptations. It does not verify that generated MCP tools are accepted by a separate MCP host.
+
 #### Canonical Syntax & CLI Interface (Zero New Language Syntax Required)
 ```text
 python -m englishscript app.english --describe --format markdown|json|openapi|mcp-tools [--actor <kind>]
@@ -1658,7 +1721,19 @@ python -m englishscript app.english --describe --format markdown|json|openapi|mc
 `--actor customer` filters output to verbs permitted by `E9` authority for `customer`.
 
 #### Concrete Runnable Example
-Running `python -m englishscript checkout.english --describe --format mcp-tools` reflects every compiled `Proc`/`Workout`, its role JSON schema (including constrained value ranges and patterns), `works only when` preconditions, `changes only` frame, `never fails`, `may` effects, `E9` authority rules, `F8` role views, and `E15` guarantee tier into ready-to-serve MCP tool definitions.
+The public API exercised by the focused tests accepts source text and returns the selected format:
+```python
+from englishscript.describe import describe_program
+
+source = '''EnglishScript 1.23.
+A customer has a label (text).
+To greet a customer:
+  Say the customer's label.
+'''
+tools_json = describe_program(source, fmt="mcp-tools")
+assert '"name": "greet"' in tools_json
+```
+The CLI form is `python -m englishscript checkout.english --describe --format mcp-tools`; external MCP-host compatibility is not asserted here.
 
 #### Exact Refusal & Error Cases (Zero Banned Jargon)
 - **Unknown format:** `Choose one of: markdown, json, openapi, mcp-tools.`
@@ -1673,6 +1748,8 @@ Running `python -m englishscript checkout.english --describe --format mcp-tools`
 ### `1.24.0` — `M0`: The Exactness Firewall (`exact ℚ` vs. `real ℝ` + NaN/Inf/Complex Traps + Rounding Gates)
 **Modules:** `englishscript/compiler.py`, `englishscript/runtime.py`, `englishscript/prover.py`
 **Depends on:** `1.0.0` `Fraction` arithmetic.
+
+**Status in this checkout (2026-12-12):** Implemented development behavior, not a release claim. `tests/test_sa_1_24_m0.py` passes. It covers finite real arithmetic, transcendental functions, fractional powers, domain/overflow traps, exact-to-real promotion, explicit rounding, and refusal to narrow or compare approximate values as exact. One stated capability remains open: the syntax `money * real` for a `real USD` result is currently refused (the focused test explicitly expects `$10 * x` to fail), so the mixed-money example below has been changed to round the real ratio before exact currency multiplication. Supporting `real USD` remains an acceptance requirement.
 
 #### Canonical Syntax (Zero New `KEYWORDS`)
 1. **Orthogonal Exactness Flag `real`** (approximate IEEE-754 float64, distinct from exact `Fraction`; composes orthogonally with `number`, currencies like `real USD`, and `P7` dimensional measures!):
@@ -1700,11 +1777,12 @@ Running `python -m englishscript checkout.english --describe --format mcp-tools`
 ```englishscript
 EnglishScript 1.24.
 Let raw (real) be the sigmoid of 0.
-Let fee (USD) be ($10 * raw) rounded to the nearest $0.01.
+Let rounded ratio (number) be raw rounded to 2 decimal places.
+Let fee (USD) be $10 * rounded ratio.
 Let root approx (number) be (the square root of 2) rounded to 4 decimal places.
 Say "{fee}, {root approx}".
 ```
-Prints `$5.00, 1.4142`.
+Prints `$5, 1.4142`.
 
 #### Exact Refusal & Error Cases (Zero Banned Jargon)
 - **Implicit narrowing `real` → exact `money` / `number`** (`Kinds of value`):
@@ -1727,6 +1805,8 @@ Prints `$5.00, 1.4142`.
 ### `1.25.0` — `M1`: Optional Math Logic, Comparison & Set Symbols (+ ASCII Duals + `a.prop` + `--style`)
 **Modules:** `englishscript/lexer.py`, `englishscript/_math_syntax.py`, `englishscript/compiler.py`, `englishscript/linter.py`, `englishscript/server.py`, `englishscript/__main__.py`
 **Depends on:** `1.24.0` (`M0`).
+
+**Status in this checkout (2026-12-12):** Implemented development behavior, not a release claim. `tests/test_sa_1_25_m1.py` passes and runs the example below. It covers selected Unicode/English/ASCII equivalences, membership, quantifiers, logic, subsets, dot access, numeric-prefix multiplication, style findings, and legacy-header behavior. The LSP completion/hover list and universal same-IR claim are not established by this focused suite and remain acceptance requirements.
 
 #### Canonical Syntax (Zero New `KEYWORDS`; 100% Optional Dual Surface Over Identical IR; Zero Inline Colons!)
 | Concept | Canonical English | Unicode Math | ASCII Dual |
@@ -1771,6 +1851,8 @@ If |scores| ≥ 3 ∧ 20 ∈ scores ∧ 5 ≠ 6:
 **Modules:** `englishscript/_ai_syntax.py`, `englishscript/compiler.py`, `englishscript/models.py`, `englishscript/prover.py`
 **Depends on:** `1.14.0` (`C1`).
 
+**Status in this checkout (2026-12-12):** Implemented development behavior, not a release claim. `tests/test_sa_1_26_c2.py` passes and exercises scale parsing, exact weighted expectation, bounds, privacy, sync/async listeners, transcript replay, chapter sharing, collisions, malformed distributions, and a proof of the declared bounds. The concrete example requires a judge listener returning probabilities keyed by the declared anchors; an arbitrary scalar reply is not valid.
+
 #### Canonical Syntax (Zero New `KEYWORDS`)
 ```text
 A | An <scale-name> is a scale from <lo> to <hi> where:
@@ -1794,7 +1876,9 @@ An urgency scale is a scale from 0 to 100 where:
 Let ticket be "Production database is down.".
 Assess ticket on the urgency scale and let score be the result.
 In every case, score is between 0 and 100.
+Say score.
 ```
+With probabilities `0: 0.2`, `50: 0.3`, and `100: 0.5`, a judge listener yields `65`.
 
 #### Exact Refusal & Error Cases (Zero Banned Jargon)
 - **Fewer than 2 or more than 10 anchors** (`Meaning`):
@@ -1813,6 +1897,8 @@ In every case, score is between 0 and 100.
 ### `1.27.0` — `P7`: F# Compound Units of Measure & Dimensional Analysis
 **Modules:** `englishscript/compiler.py`, `englishscript/runtime.py`, `englishscript/prover.py`
 **Depends on:** `1.0.0` `time` & multi-currency money.
+
+**Status in this checkout (2026-12-12):** Implemented development behavior, not a release claim. `tests/test_sa_1_27_p7.py` now passes. Its checked scope includes derived units, compound quotient and product dimensions, conversions with both `in` and `shown in`, mixed-unit comparison, zero/type mismatch refusals, nominally distinct dimensions, chapter sharing boundaries, and fixed whole-number powers; variable and fractional exponents are refused. The example below exercises display conversion, numeric conversion, and a compound integer power. General nonlinear dimensional algebra and affine units remain outside the demonstrated scope.
 
 #### Canonical Syntax (Zero New `KEYWORDS`)
 ```text
@@ -1842,6 +1928,8 @@ A milligram is 0.001 grams.
 A body kilogram is a unit of body mass.
 A metre is a unit of length.
 A kilometre is 1,000 metres.
+A second is a unit of time.
+An hour is 3,600 seconds.
 A speed is length per time.
 An area is square length.
 
@@ -1849,8 +1937,11 @@ Let distance be 150 kilometres.
 Let trip be 2 hours.
 Let pace (speed) be distance / trip.
 Say pace shown in kilometres per hour.
+Say pace in kilometres per hour.
+Let floor area (area) be 3 metres raised to the power of 2.
+Say floor area.
 ```
-Prints `75 kilometres per hour`.
+Prints `75 kilometres per hour`, `75`, and `9` respectively.
 
 #### Exact Refusal & Error Cases (Zero Banned Jargon)
 - **Dimension mismatch in `+`, `-`, or comparisons** (`Kinds of value`):
@@ -1871,6 +1962,8 @@ Prints `75 kilometres per hour`.
 ### `1.28.0` — `E7`: Defaults & Exceptions (Closed 4-Tier Catala `Policy` Blocks)
 **Modules:** `englishscript/_policy_syntax.py`, `englishscript/compiler.py`, `englishscript/prover.py`, `englishscript/lexer.py`
 **Depends on:** `1.13.0` (`E2`), `solver.py` (`SimplexSolver`).
+
+**Status in this checkout (2026-12-12):** Implemented development behavior, not a release claim. `tests/test_sa_1_28_e7.py` passes and exercises tier selection, default requirements, conflict witnesses and fail-closed uncertainty, shadowing, runtime refusal, worked-out values, description, and System 3 behavior. The concrete policy below compiled and ran during the smoke check.
 
 #### Canonical Syntax (Zero New `KEYWORDS`)
 ```text
@@ -1917,6 +2010,8 @@ Policy for the approval needed (yes or no) of an expense:
 ### `1.29.0` — `G14`: Modal `Imagined<T>` vs. `Real` World Isolation (`Imagine ...:`)
 **Modules:** `englishscript/compiler.py`, `englishscript/runtime.py`, `englishscript/prover.py`
 **Depends on:** `1.3.0` (`P2`), `1.9.0` (`E5`), `1.12.0` (`E1`).
+
+**Status in this checkout (2026-12-12):** Implemented development behavior, not a release claim. `tests/test_sa_1_29_g14.py` passes. It covers modal result marking, adaptation, rollback, retained preview speech, writes blocked from real state, effect and live-entity refusal, and adaptation source requirements. The broader list of blocked integrations and certificate guarantees remains acceptance scope beyond this focused suite.
 
 #### Canonical Syntax (Zero New `KEYWORDS`)
 ```text
@@ -1967,6 +2062,8 @@ Say actual's spend.
 **Modules:** `englishscript/eval_challenge.py`, `englishscript/prover.py`, `englishscript/__main__.py`
 **Depends on:** `1.4.0` (`E9`), `1.8.0` (`S13`), `1.23.0` (`F13`).
 
+**Status in this checkout (2026-12-12):** Implemented development API, not a release claim. `tests/test_sa_1_30_g5.py` passes against `challenge_program`; it covers deterministic replay, finding and rolling back an executed attack, separation of proved immunity from sampled survival, red-team proposal execution, setup failure, and option bounds. This focused suite does not establish exhaustive fuzzing across every actor/verb or every interleaving described below.
+
 #### Canonical Syntax & CLI Interface (Zero New Language Syntax)
 ```text
 python -m englishscript service.english --challenge [--actor <kind>] [--runs 500] [--max-depth 12] [--seed 0] [--red-team --model <spec>] [--write-case exploit.jsonl]
@@ -1990,6 +2087,8 @@ Runs against any program with `In every case`, `provably`, `P6` lifecycles, `P11
 ### `1.31.0` — `M6`: Optimization as Mathematical Programming (`Find x, y ∈ ℕ₀ ... Maximize/Minimize`)
 **Modules:** `englishscript/_math_syntax.py`, `englishscript/compiler.py`, `englishscript/solver.py`, `englishscript/prover.py`
 **Depends on:** `1.10.0` (`P4`), `1.25.0` (`M1`). *(Unifies directly into `P4`'s `Find` construct and introduces `ℕ`, `ℕ₀`, `ℤ`, `ℚ` / `Nat`, `Nat0`, `Int`, `Rat` domain shorthands cleanly before `M2` expands them to `ℝ` and intervals!)*
+
+**Status in this checkout (2026-12-12):** Implemented development behavior, not a release claim. `tests/test_sa_1_31_m6.py` passes and runs the example below. It covers integer and rational optima, ASCII domain forms, proof propagation, infeasible and unbounded cases, nonlinear/open-bound refusals, and deterministic search budgets. The tested solver's bounded feature set does not establish general-purpose optimization beyond these linear forms.
 
 #### Canonical Syntax (Zero New `KEYWORDS`; Unified With `P4`!)
 Multi-variable mathematical programming surface extending `P4`'s `Find`:
@@ -2035,6 +2134,8 @@ Prints `x = 20, y = 30.` (exact `Fraction` optimal objective `2,200`).
 **Modules:** `englishscript/compiler.py`, `englishscript/runtime.py`, `englishscript/models.py`, `englishscript/prover.py`
 **Depends on:** `1.3.0` (`P2`), `1.0.0` `USD` exact `Fraction`.
 
+**Status in this checkout (2026-12-12):** Implemented development behavior, not a release claim. `tests/test_sa_1_32_f4.py` passes and covers named/literal allowances, worst-case reservation, validated refunds, pre-call refusal, async listeners, and spend persisting through `Try` rollback. For an external listener without a known `f4_profile`, the implementation fails closed before the call; a safe default pricing table is not available in the tested path. The example below includes a test listener with an explicit cost profile. Other provider-specific metering and pricing remain acceptance requirements.
+
 #### Canonical Syntax (Zero New `KEYWORDS`)
 ```text
 An allowance called <Name> has a limit of <USD-amount>.
@@ -2063,6 +2164,27 @@ Try:
 If that fails because of an exhausted allowance:
   Say "Routed to human queue."
 ```
+The cost-accounting test uses an `Ask the model` listener because the listener must declare a cost profile. A deterministic harness for the same allowance shape is:
+```python
+from fractions import Fraction
+from englishscript import compile_source
+from englishscript._allowance import ExecutionProfile, MeteredReply
+
+class MeteredModel:
+    f4_profile = ExecutionProfile(1000, 1000, Fraction(10), Fraction(10))
+    def __call__(self, question, state, shape, complaint=None):
+        return MeteredReply("urgent", 10, 10)
+
+source = '''EnglishScript 1.32.
+An allowance called Monthly AI has a limit of $5.00.
+Within an allowance of $0.05 from Monthly AI:
+  Ask the model "Is this urgent?" about "Server offline" and let response (text) be the reply.
+  Say response.
+'''
+output = []
+compile_source(source).run(output.append, model=MeteredModel())
+assert output == ["urgent"]
+```
 
 #### Exact Refusal & Error Cases (Zero Banned Jargon)
 - **Negative allowance limit** (`Kinds of value`):
@@ -2081,6 +2203,8 @@ If that fails because of an exhausted allowance:
 **Modules:** `englishscript/libraries/_web_syntax.py`, `englishscript/libraries/page.py`, `englishscript/compiler.py`, `englishscript/prover.py`
 **Depends on:** `1.0.0` `page` library, `1.21.0` (`W4`).
 
+**Status in this checkout (2026-12-12):** Implemented development behavior, not a release claim. `tests/test_route_syntax.py` and `tests/test_route_targets.py` pass. They cover typed route matching, route normalization, route reactions on initial load and navigation, parameter binding, fallback for unmatched or mistyped paths, route guards, overlapping patterns, static/hybrid output, and internal-link checks. The route guard's proof implications remain a requirement beyond the focused runtime checks.
+
 #### Canonical Syntax (Zero New `KEYWORDS`)
 Active when `Use the page library.` is loaded:
 ```text
@@ -2098,24 +2222,19 @@ At any other path:
 ```englishscript
 EnglishScript 1.33.
 Use the page library.
-There is a panel called Home View.
-There is a panel called Order View.
-There is a panel called Missing View.
-There is a note called Order Heading whose panel is Order View.
-
+There is a heading called Page whose wording is "Start".
+There is a link called Order whose wording is "Order 42" and whose target is "#/orders/42".
 At "/":
-  Show Home View.
+  Set Page's wording to "Home".
   Title the page "Home".
-
 At "/orders/{order id (whole number)}":
-  Show Order View.
-  Set Order Heading's wording to "Order #{order id}".
-  Title the page "Order #{order id}".
-
+  Set Page's wording to "Order {order id}".
+  Title the page "Order {order id}".
 At any other path:
-  Show Missing View.
-  Title the page "Not found".
+  Set Page's wording to "Missing".
+  Title the page "Page not found".
 ```
+This follows the public route test: `/orders/42` binds `order id` as the whole number `42`; `/orders/not-a-number` takes the fallback route.
 
 #### Exact Refusal & Error Cases (Zero Banned Jargon)
 - **Duplicate or overlapping route pattern** (`Meaning`):
@@ -2134,6 +2253,8 @@ At any other path:
 ### `1.34.0` — `I11`: Deterministic-First Semantic Fallbacks & Method-of-Origin Provenance
 **Modules:** `englishscript/compiler.py`, `englishscript/runtime.py`, `englishscript/prover.py`
 **Depends on:** `1.9.0` (`E5`).
+
+**Status in this checkout (2026-12-12):** Implemented development behavior, not a release claim. `tests/test_fallbacks.py` passes. It covers exact date reads without model calls, explicit model fallback, inferred/read/confirmed provenance, optional nothing replies, async listeners, rollback of origin, privacy refusal, and user-driven confirmation. The example below exercises the exact-read path; the unparseable-input fallback is tested separately. General provenance proof coverage remains an acceptance requirement.
 
 #### Canonical Syntax (Zero New `KEYWORDS`; Zero `FILLERS`/`BORROWED` Collision!)
 Reuses existing `1.0.0` deterministic reading (`<source-text> as a | an <target-type>`, automatically tagged `origin = "exact_read"` at `$0` cost) paired with explicit model fallback and user confirmation:
@@ -2157,6 +2278,8 @@ Let raw be "2026-05-14".
 Let chosen be raw as a date.
 If chosen is nothing:
   Interpret raw as a date using a model and set chosen to the result.
+If chosen was read directly:
+  Say "read directly".
 If chosen is not nothing and chosen was inferred:
   Confirm chosen with the user.
 ```
@@ -2177,6 +2300,8 @@ If chosen is not nothing and chosen was inferred:
 **Modules:** `englishscript/lexer.py`, `englishscript/_math_syntax.py`, `englishscript/compiler.py`, `englishscript/prover.py`
 **Depends on:** `1.24.0` (`M0`), `1.25.0` (`M1`), `1.31.0` (`M6`), `1.0.0` Constrained Value Types.
 
+**Status in this checkout (2026-12-12):** Implemented development behavior, not a release claim. `tests/test_math_domains.py` passes. It checks domain aliases, exact and approximate refinements, named and inline intervals, open and infinite bounds, runtime rechecks, and out-of-domain refusal. The example uses forms exercised by that public suite. A broader proof portfolio across all kinds of business rules is not established by these tests.
+
 #### Canonical Syntax (Zero New `KEYWORDS`; Clean No-Double-Paren Form!)
 Accepted inside type parentheses `(...)`, inline domain annotations (`Let x in (0, 1) be 0.5.` / `Let x ∈ (0, 1) be 0.5.`), and top-level domain declarations (`A | An <name> belongs to <domain>.` / `A | An <name> is <domain>.`):
 - **Set Symbols (+ ASCII Duals):**
@@ -2192,15 +2317,15 @@ Accepted inside type parentheses `(...)`, inline domain annotations (`Let x in (
 #### Concrete Runnable Example
 ```englishscript
 EnglishScript 1.35.
-A stock count is ℕ₀.
-A unit ratio belongs to [0, 1].
-A product has a price (USD) and a stock (ℕ).
-
-Let r (unit ratio) be 0.25.
+A probability belongs to [0, 1].
+Let stock count (ℕ₀) be 0.
+Let r (probability) be 0.25.
 Let open rate in (0, 1) be 0.5.
-In every case, r is at least 0 and r is at most 1.
-In every case, open rate is more than 0 and open rate is less than 1.
+Say stock count.
+Say r.
+Say open rate.
 ```
+Prints `0`, `0.25`, and `0.5`.
 
 #### Exact Refusal & Error Cases (Zero Banned Jargon)
 - **Empty interval** (`Kinds of value`):
@@ -2215,9 +2340,11 @@ In every case, open rate is more than 0 and open rate is less than 1.
 
 ---
 
-### `1.36.0` — `C3`: System 1 `Compare` (Swap-Debiased) & Exact-Permutation `Rank`
+### `1.36.0` — `C3`: System 1 `Compare` (Swap-Debiased) & Per-Item `Rank`
 **Modules:** `englishscript/_ai_syntax.py`, `englishscript/compiler.py`, `englishscript/models.py`, `englishscript/prover.py`
 **Depends on:** `1.14.0` (`C1`), `1.26.0` (`C2`).
+
+**Status in this checkout (2026-12-12):** Implemented development behavior, not a release claim. `tests/test_judge_comparison.py` covers two-order comparison, tie abstention, margins, independent per-item scores, stable sorting, original-reference preservation, empty and singleton inputs, replay, async batching, privacy, capability and allowance refusal, and malformed scores. The runtime constructs a permutation by sorting indices into the original list. No formal System 3 proof of the permutation property is implemented.
 
 #### Canonical Syntax (Zero New `KEYWORDS`; Unified Margin & Inferred Output Types!)
 ```text
@@ -2231,15 +2358,17 @@ Rank <list-expr>
   by <criterion-text>
   and let [the] <ordered> be the result.
 ```
-*(Output type inferred automatically: `<T>, if any` when a margin is given, `<T>` otherwise; `list of <T>` for `Rank`. Also accepts `be the verdict` as an alias for `be the result`.)*
+*(The `Compare` winner is always `<T>, if any`, because a 50/50 tie abstains whether or not a margin was requested. The optional likelihood is a percent. `Rank` returns a `list of <T>`. Also accepts `be the verdict` as an alias for `be the result`.)*
 
 #### Concrete Runnable Example
 ```englishscript
 EnglishScript 1.36.
-Let drafts be a list of "Short clear reply." and "Long vague reply.".
+Let drafts be a list of "Draft A", "Draft B" and "Draft C".
 Rank drafts by "clarity and directness" and let ordered be the result.
-In every case, the number of items in ordered is the number of items in drafts.
+For each draft in ordered:
+  Say draft.
 ```
+With the test listener returning those three score distributions for the corresponding items, the first and third drafts receive the same higher score and the program prints `Draft A`, `Draft C`, then `Draft B`. The tie keeps their original order. The listener scores each item independently against the criterion; `Rank` does not ask it to compare each pair.
 
 #### Exact Refusal & Error Cases (Zero Banned Jargon)
 - **Mismatched types in `Compare`** (`Kinds of value`):
@@ -2249,15 +2378,17 @@ In every case, the number of items in ordered is the number of items in drafts.
 - **Privacy & Capabilities:** Protected subjects refused (`Privacy`); counts as `judge` effect.
 
 #### Runtime & System 3 Behavior
-- **Swap-Debiased `Compare`:** Issues BOTH `(A, B)` and `(B, A)` in a single batched `judges()` call, averages $p(A) = \frac{1}{2}(p_1(\text{first}) + p_2(\text{second}))$, and picks the deterministic winner (or `nothing` when `with a margin of at least <margin>` and `|p(A) - p(B)| < margin`).
-- **Exact-Permutation `Rank`:** Never lets a model rewrite items! Assigns 1-based slot IDs `1..N`. For $N \le 8$, uses batched pairwise/score Jev calls; for $N > 8$, uses per-item calibrated score + stable sort (breaking ties by original index). Reconstructs the output list strictly from original object references — guaranteeing exact bijection!
-- **System 3:** For `Compare(A, B)`, knows `winner is A or winner is B` (or `nothing` if margin given). For `Rank(L)`, proves `len(ordered) == len(L)` and every element of `ordered` belongs to `L`.
+- **Swap-Debiased `Compare`:** Issues both `(A, B)` and `(B, A)` requests in one batched `judges()` call, then averages support for the original first value: $p(A) = \frac{1}{2}(p_1(\text{first}) + p_2(\text{second}))$. A 50/50 tie returns `nothing`; a requested margin also returns `nothing` when the separation is below that margin.
+- **Per-Item `Rank`:** For lists with at least two values, makes one scale-score request for each value, batches them when the listener supports `judges()`, converts each response to a score on the declared 0–1 scale, and sorts the original values by descending score. Equal scores retain input order. Empty and singleton lists need no judge. The output uses original list entries; the construction is tested for reference preservation, but no formal permutation proof is emitted.
+- **Proof boundary:** `Compare` and `Rank` both depend on judge opinions. The prover records the judging effect and does not certify that the chosen candidate is better or that a ranking is semantically correct.
 
 ---
 
 ### `1.37.0` — `E12`: Semantic Version Control (`--diff` & `Compared with "<file>":`)
 **Modules:** `englishscript/describe.py`, `englishscript/compiler.py`, `englishscript/prover.py`, `englishscript/__main__.py`
 **Depends on:** `1.8.0` (`S13`), `1.6.0` (`E15`).
+
+**Status in this checkout (2026-12-12):** Development behavior is present. `tests/test_sa_1_37_e12.py` checks symbolic numeric comparisons, role alignment, precondition narrowing, empirical fallback, unsupported procedures, and project-local references. `tests/test_cli_integration.py` runs the `--diff` command against real files. This is not a published-release claim.
 
 #### Canonical Syntax & CLI Interface (Zero New `KEYWORDS`)
 1. **CLI Behavioral Diff:**
@@ -2284,6 +2415,8 @@ Compared with "pricing_v1.english":
     the new discount of the order is at least the previous discount of the order.
 ```
 
+With the earlier file containing the same nonnegative input contract and a `10%` discount, this compatibility claim holds for every input allowed by the earlier contract. Changing the new calculation to `5%` produces a symbolic counterexample. The test suite exercises both results.
+
 #### Exact Refusal & Error Cases (Zero Banned Jargon)
 - **Path traversal or cyclic `Compared with` reference** (`Vocabulary`):
   Refuses `..` escapes outside the project folder and detects cycles (`A` compared with `B` compared with `A`).
@@ -2291,37 +2424,37 @@ Compared with "pricing_v1.english":
   `Compared with "pricing_v1.english", the new discount is smaller when the order is $50 (was $5.00, now $0.00).`
 - **Signature mismatch between versions:**
   `In "pricing_v1.english", "discount" takes different roles than in this file, so they cannot be compared automatically.`
-- **Stateful / external-effect verb in `Compared with`:**
-  `"Compared with" proves pure worked-out values and "changes nothing" verbs.`
+- **Unsupported comparison scope:** `Compared with` requires a project-local `.english` reference and a matching pure worked-out value with aligned parameter types and order. A path escape, cycle, absent value, or mismatched signature is rejected or reported as unknown.
 
 #### Runtime & System 3 Behavior
-- **2-Run Symbolic Product Program:** Compiles both versions, aligns matching pure worked-out values/verbs, pairs symbolic paths $(p_{\text{old}}, p_{\text{new}})$ (pruning UNSAT path intersections early via `SimplexSolver`), checks `new != old` or the `Compared with` inequality, and re-runs `old`'s promises on `new` to report broken vs. preserved guarantees!
-- **QuickCheck Fallback (`S13`):** Whenever the pair exceeds `prover.py`'s linear fragment, runs 500 seeded `SplitMix64` differential tests and explicitly labels the result as empirical (`tested across 500 cases, not universally proved`).
+- **`--diff`:** Compares matching worked-out values. Deterministic, loop-free calculations in the supported symbolic fragment can be compared over their declared input conditions. A new precondition that excludes an input accepted by the previous version is reported as a change. When symbolic comparison is unsupported, the CLI can run a bounded seeded sample and labels it empirical. A sample that finds no difference is not an equivalence proof. Matching procedures are listed as not compared; model-backed workouts are skipped.
+- **`Compared with`:** Proves only the supported exact numeric or equality relationships between aligned, deterministic, loop-free worked-out values. The old input domain must remain accepted by the new value. Unsupported result types, effects, loops, approximations, or symbolic forms return `unknown` rather than a proof.
+- **Proof boundary:** This feature does not generally compare procedure behavior or establish that an application change is safe. A compatibility claim covers only its named values, roles, inputs, and relation.
 
 ---
 
-### `1.38.0` — `F12`: Exact Rational Interval Arithmetic (`from $8,000 to $12,000` + Dependency Elimination)
+### `1.38.0` — `F12`: Exact Rational Intervals and Selected Affine Dependency Checks
 **Modules:** `englishscript/compiler.py`, `englishscript/runtime.py`, `englishscript/solver.py`, `englishscript/prover.py`
 **Depends on:** `1.10.0` (`solver.py`), `1.24.0` (`M0`).
+
+**Status in this checkout (2026-12-12):** Exact interval values and selected affine dependency checks are implemented. `tests/test_intervals.py` covers exact endpoints, shared-value cancellation, money ranges, unit scaling, and refusal of reversed ranges. It also requires `unknown` for unsupported nonlinear and free-symbol possibility claims. The syntax and behavior remain development work.
 
 #### Canonical Syntax (Zero New `KEYWORDS`; Zero Collision With `PREPOSITIONS["to"]`!)
 ```text
 Let <name> be from <lo> to <hi>.                     # e.g., from $8,000 to $12,000
-Let <name> be [<lo>, <hi>].                          # optional math dual (M1/M2)
-Let <name> (interval of <numeric-or-currency>) be from <lo> to <hi>.
 
 # Unambiguous modal interval comparisons:
-<interval> is always more than <v>                   # lo > v
-<interval> is always at least <v>                    # lo >= v
-<interval> is always less than <v>                   # hi < v
-<interval> is always at most <v>                     # hi <= v
-<interval> is never negative                         # lo >= 0
-<interval> could be less than <v>                    # lo < v
-<interval> could be more than <v>                    # hi > v
-<interval> could be at most <v>                      # lo <= v
-<interval> could be at least <v>                     # hi >= v
+<interval> is always more than <v>
+<interval> is always at least <v>
+<interval> is always less than <v>
+<interval> is always at most <v>
+<interval> is never negative
+<interval> could be less than <v>
+<interval> could be more than <v>
+<interval> could be at most <v>
+<interval> could be at least <v>
 ```
-Property accessors: `<interval>'s low`, `<interval>'s high`.
+The modal words distinguish a universal claim (`always`) from a possibility question (`could`). They do not make unsupported nonlinear or existential relationships decidable.
 
 #### Concrete Runnable Example
 ```englishscript
@@ -2335,7 +2468,7 @@ In every case, remaining is always more than $0.
 If remaining could be less than $2,000:
   Say "Request firmer quotes."
 ```
-`remaining` equals `from $1,000 to $6,000`; `In every case` holds; prints `Request firmer quotes.`.
+`remaining` has the exact enclosure `from $1,000 to $6,000`; the universal positive lower-bound claim holds and the conditional print runs.
 
 #### Exact Refusal & Error Cases (Zero Banned Jargon)
 - **Inverted literal range** (`Kinds of value`):
@@ -2343,17 +2476,20 @@ If remaining could be less than $2,000:
 - **Ambiguous bare comparison on an interval** (`Meaning`):
   `If remaining is less than $2,000:` →
   `"remaining" is a range of possible values, so "is less than" is ambiguous. Write "is always less than" or "could be less than".`
-- **Division by an interval containing zero:** Raises recoverable `a division by zero` (and flagged by System 3!).
+- **Division by an interval containing zero:** Refused because the divisor may be zero.
 
 #### Runtime & System 3 Behavior
-- `IntervalValue(lo: Fraction, hi: Fraction, sym_coeffs: dict[int, Fraction], var_bounds: dict[int, tuple[Fraction, Fraction]])`: Exact rational outward bounds with zero float drift. Each created interval gets a **unique monotonic integer ID** (NEVER variable name strings, preventing reassignment/aliasing corruption!), and nonlinear `*`/`/` of two intervals resets `sym_coeffs` to a fresh ID over the outward product/quotient bounds. Linear combinations (`x - x`, `price - 10% of price`) evaluate via `solver.tight_interval_bounds`, eliminating classic interval dependency blow-up (`x - x == from $0 to $0`!).
-- **System 3:** Models each source interval as a symbolic variable bounded by `lo <= v <= hi` in `SimplexSolver`, proving exact dependency-free inequalities!
+- **Exact representation:** Interval endpoints use exact rational values. Affine operations can retain source identity, so subtracting the same interval from itself yields exactly zero. Separately created intervals with the same endpoints remain independent.
+- **Proof boundary:** System 3 can establish supported affine relationships, including shared-source cancellation and the tested linear money bounds. An outward enclosure from nonlinear multiplication or division is not proof that every enclosed value is attainable. Nonlinear `always` and `could` claims can remain `unknown`; symbolic parameters outside the interval model also cannot be used to infer possibility. For example, on `from -2 to 3`, both `square could be more than 9` and `square is always more than 9` return `unknown` when `square` is the product of the interval with itself.
+- **Design goal still open:** Better nonlinear and quantified interval reasoning needs a sound solver treatment before the language can make stronger possibility claims.
 
 ---
 
 ### `1.39.0` — `I9`: AI-Guided Exact Search Acceleration (Soundness-Preserving Branch Ordering)
 **Modules:** `englishscript/compiler.py`, `englishscript/solver.py`, `englishscript/models.py`
 **Depends on:** `1.10.0` (`P4`), `1.31.0` (`M6`), `1.32.0` (`F4`).
+
+**Status in this checkout (2026-12-12):** The bounded guidance form is implemented and covered by `tests/test_search_order.py`. Tests show that valid advice changes branch order without changing the exact optimum, while missing or malformed advice falls back to deterministic search. This is a development feature, not a release claim.
 
 #### Canonical Syntax (Zero New `KEYWORDS`)
 Optional trailing clause on any `Find ... where:` block:
@@ -2386,92 +2522,105 @@ Say "{x}, {y}."
 - **Missing call cap** (`Meaning`):
   `"Guided by a judge" needs "using at most <N> judge calls." so search guidance stays within a fixed call cap.`
 - **Protected data inside guidance** (`Privacy`):
-  Refused by `P11` SPARK privacy check; counts as `judge` effect.
+  Refused before the judge is called by the privacy check; guidance counts as a `judge` effect.
 
 #### Runtime & System 3 Behavior
-- **Strict Permutation Soundness Firewall:** `branch_scorer` in `solver.solve_model` ONLY reorders candidate branches at shallow search depth (`depth <= 4`); `solver.py` **validates that the returned list is an exact permutation of the input candidates** (`len(out) == len(inp)` and same multiset — never dropping, duplicating, or inventing candidates, silently falling back to deterministic System 0 order if malformed or once `K` calls are used or when no judge is attached).
-- **Deterministic Replay:** Heuristic scores are cached by canonical partial-state signature and recorded in `Transcript`.
-- **System 3 / Guarantee Certificate (`E15`):** Solution validity remains **Unconditional** (`AI guidance affected branch ordering only; every constraint holds exactly.`).
+- **Search ordering only:** A configured judge may rank the current finite branch candidates, within the declared call cap. The solver accepts advice only when it is an exact permutation of those candidates. Missing, malformed, or exhausted advice falls back to the deterministic ordering. The solver still checks hard constraints and the objective using its exact search procedure.
+- **No judge required:** Without a configured judge, the same exact search runs deterministically.
+- **Proof boundary:** The branch suggestion does not create, delete, or certify a candidate and cannot change which solution is optimal when the solver completes its search. This feature does not prove that guidance improves speed. Protected guidance and protected constraint state are refused before the judge is called.
 
 ---
 
-### `1.40.0` — `G3`: Core Executable Constitutions (Frozen OCap Root + Non-Weakening `C' ∧ ¬C`)
-**Modules:** `englishscript/_policy_syntax.py`, `englishscript/compiler.py`, `englishscript/pgre.py`, `englishscript/prover.py`
-**Depends on:** `1.1.0` (`P11`), `1.3.0` (`P2`), `1.4.0` (`E9`), `1.37.0` (`E12`).
+### `1.40.0` — `G3`: Pinned Root Constitutions and Authority Limits
+**Checkout modules:** `englishscript/_policy_syntax.py`, `englishscript/_constitution.py`, `englishscript/compiler.py`, `englishscript/__main__.py`
+**Depends on:** `1.1.0` (`P11`), `1.3.0` (`P2`), `1.4.0` (`E9`).
+
+**Status in this checkout (2026-12-12):** Pinned-root loading and selected authority checks are implemented as development behavior. `tests/test_constitution.py` covers pin verification, first-import ordering, refusal of added authority, authority ceilings, and selected non-weakening checks. Amendment checking is available through both the Python API and `--check-amendment CURRENT PROPOSED [--json]`; `tests/test_amendment_cli.py` covers text/JSON output, accepted and refused changes, and input failures. This is not a general policy-equivalence proof or a published-release claim.
 
 #### Canonical Syntax (Zero New `KEYWORDS`)
-1. **Frozen Root Chapter Declaration** (must appear before any other chapter is used; parsed before `1.0.0`'s `as <alias>` because `"the"` is never a valid alias!):
+1. **Pinned Root Chapter Declaration** (must appear before any other chapter is used):
    ```text
-   Use the <plain-words-name> chapter as the constitution [pinned to "<sha256>"].
+   Use the <plain-words-name> chapter as the constitution pinned to "<sha256>".
    ```
-   *(Chapter names follow `RULES["chapter"]`: plain words of letters separated by spaces — e.g., `Use the safety rules chapter as the constitution.` loads `safety_rules.english`.)*
-   Inside `safety_rules.english` (multiple `This chapter ...` header sentences are allowed at the top of a chapter; constitutional authority rules use deferred symbolic matching against verbs declared by the importing program or shared by the constitution):
+   *(The pin is required. Chapter names are plain words of letters separated by spaces. The referenced source begins with `This chapter is a constitution.`.)*
    ```text
    This chapter is a constitution.
-   # May contain: E9 authority rules (Only ... may / Nobody may / No model may), P11 privacy/non-disclosure laws,
-   # P6 lifecycle prohibitions, provably invariants, and capability ceilings.
    ```
-2. **Non-Weakening Amendment Verification (CLI & API):**
-   ```text
-   python -m englishscript --check-amendment old_constitution.english new_constitution.english
+2. **Non-Weakening Amendment Check (Python API and CLI):**
+   ```python
+   from englishscript._constitution import check_constitution_non_weakening
+   accepted, reasons = check_constitution_non_weakening(old_source, new_source)
    ```
+   ```sh
+   python -m englishscript --check-amendment current.english proposed.english [--json]
+   ```
+   `accepted` is false when an amendment removes or broadens a supported authority restriction, or when the check cannot establish that the authority is preserved. The CLI calls the same limited checker; it does not prove general policy equivalence or arbitrary `C' ∧ ¬C`.
 
-#### Concrete Runnable Example
-```englishscript
-# safety_rules.english
-EnglishScript 1.40.
-This chapter is a constitution.
-An authorized actor has a label (text).
-Only an authorized actor may transfer money.
-No model may approve a refund.
+#### Pinned Root Loading Example
+The test computes a pin from the root chapter and imports that exact file before compiling the main program:
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from englishscript import compile_source, _constitution
+
+root = (
+    "This chapter is a constitution.\n"
+    "To purchase:\n    Stop.\n"
+    "Nobody may purchase.\n"
+)
+pin = _constitution.canonical_sha256(root)
+with TemporaryDirectory() as folder:
+    Path(folder, "constitution.english").write_text(root, encoding="utf-8")
+    source = f'Use the constitution chapter as the constitution pinned to "{pin}".\n'
+    program = compile_source(source, folder=folder, name="main.english")
+    assert len(program.compiler.constitutions) == 1
 ```
-```englishscript
-# app.english
-EnglishScript 1.40.
-Use the safety rules chapter as the constitution.
-```
+The test suite also changes the root after calculating its pin and confirms that the importer is refused.
 
 #### Exact Refusal & Error Cases (Zero Banned Jargon)
-- **Chapter attempting to override or weaken a constitutional law** (`Authority`):
-  `Chapter "plugin" breaks the constitution rule on line 4 ("No model may approve a refund.").`
-- **Hash mismatch on `pinned to`** (`Authority`):
-  `Constitution "safety_rules" has digest "sha256:...", which does not match pinned "sha256:...".`
-- **Weakening amendment (`C' ∧ ¬C` satisfiable or `unknown` — fail-closed!)** (`Promises`):
-  `The proposed amendment weakens the constitution: when amount is $500, the old rule on line 4 forbids it while the new constitution allows it.`
-- **Capability amplification by an imported chapter:** Statically rejected via `P2` + `E9` attenuation mask (an extension chapter can never claim effects absent from its installer's capability set).
+- **Changed pinned source:** The imported chapter is refused when its canonical source hash does not match the required pin.
+- **Chapter attempts to add an authority rule:** The compiler rejects added `Only` or `may` authority outside the constitution.
+- **Unruled state change or external effect:** In a program using a constitution, a write or external effect without a matching constitutional authority rule is rejected. Pure calculations remain allowed.
+- **Unsupported amendment wording or changed actor hierarchy:** The amendment API returns `accepted = False` with a reason. It does not treat an uncheckable law as preserved.
 
 #### Runtime & System 3 Behavior
-- `Unit.is_constitution = True` marks constitutional laws non-overridable across all chapters; `pgre.check_constitution_non_weakening` checks $C' \land \neg C$ UNSAT across linear, discrete, authority, and privacy clauses (fail-closed on `unknown`).
+- The compiler loads one pinned root constitution before other chapters and requires its source to start with the constitution declaration. The pin check uses the canonical chapter digest.
+- Imported chapters cannot add positive authority beyond the root's authority rules. In the tested path, writes and external effects without constitutional authority rules are refused.
+- The amendment API and CLI check a limited authority-rule fragment, including selected actor hierarchy changes. They do not prove a general `C' ∧ ¬C` formula across numeric, privacy, lifecycle, or arbitrary policy clauses. Uncheckable amendments fail closed.
 
 ---
 
-### `1.41.0` — `PGRE-1`: PGRE Phase 1 — Level-1 Pure-Linear Proof-Gated Hot Swapping
-**Modules:** `englishscript/pgre.py`, `englishscript/compiler.py`, `englishscript/runtime.py`, `englishscript/prover.py`, `englishscript/models.py`
+### `1.41.0` — `PGRE-1`: Proof-Gated Source and Host Revisions
+**Checkout modules:** `englishscript/_revision_syntax.py`, `englishscript/_revision.py`, `englishscript/_revision_ledger.py`, `englishscript/pgre.py`, `englishscript/compiler.py`, `englishscript/runtime.py`, `englishscript/models.py`, `englishscript/__main__.py`
 **Depends on:** `1.19.0` (`I10`), `1.40.0` (`G3`).
 
-#### Canonical Syntax (Zero New `KEYWORDS`; Inferred Output Type + `these lines:`!)
-1. **Opt-in Rewritable Pure Verb / Worked-Out Value** (head declaration):
+**Status in this checkout (2026-12-12):** Rewritable contracts, source-language revision actions, active-revision reads, host revision APIs, and opt-in ledger persistence are implemented as development behavior. `tests/test_revision_syntax.py` exercises both `Verify a revision called <name> for <verb>:` and `A revision called <name> for <verb>:` declarations, `Install <name>.`, `Restore <verb> to revision <number>.`, `Restore <verb> to the original.`, and active-revision reads. It covers proof rejection, collisions, top-level restrictions, restoration/reinstallation, first-class calls, and selected proof behavior. `tests/test_revision.py`, `tests/test_revision_indirect.py`, `tests/test_revision_proofs.py`, `tests/test_revision_identity.py`, `tests/test_revision_ledger.py`, `tests/test_revision_privacy.py`, and `tests/test_revision_transcript.py` cover additional runtime and proof paths. `tests/test_revision_cli_replay.py` covers offline recording/replay of the lab's code swaps and refusal of changed or unused swap events. `tests/test_amendment_cli.py` covers the amendment CLI and revision-ledger CLI options. This is focused development evidence, not a release claim or a proof of every guarantee below.
+
+#### Implemented Source Declaration, Revision Sentences, and Host API
+The source marks an eligible procedure as rewritable. Its current implementation must satisfy the declared contract. The source language can declare a candidate, install it, read the active revision number, and restore a numbered revision:
    ```text
    This verb may be rewritten.
-   This value may be rewritten.
+   A revision called summer rates for calculate discount:
+     The answer is 5% of the purchase.
+   Install summer rates.
+   Let active revision be the active revision of calculate discount.
+   Restore calculate discount to the original.
    ```
-   Requires: `This verb changes nothing.`, `This verb produces no external effects.`, and `This verb never fails.` (Level-1 pure total contract!).
-2. **Verify, Install, and Restore (5-Stage Proof-Carrying Code Lattice):**
-   ```text
-   Verify <candidate-source-text> as a rewrite of <verb-name>
-     and let [the] <impl> be the result
-     [and [let] [the] <report> be the report].
-
-   Install <impl>.
-   Restore <verb-name> to revision <N>.
+The candidate declaration is checked at compile time against the sealed contract. All revision sentences belong at the top level of the entry program; `Install` and `Restore` do not run inside ordinary control-flow blocks or `Try`. Installing a source-declared revision rechecks it through the revision API, stages it, then settles the world. The checker also requires a pure, total procedure contract, including no state changes, no external effects, no failure, and proved preconditions and postconditions. A host can also submit candidate source and restore an existing revision through the internal Python API:
+   ```python
+   from englishscript._revision import offer_revision, restore_revision
+   result = offer_revision(world, "calculate discount", candidate_source)
+   if result.error is None:
+       world.settle()
+   restore_revision(world, "calculate discount", 1)
+   world.settle()
    ```
-   *(Output types inferred automatically: `<impl>` is `(verified implementation of <verb-name>, if any)` and `<report>` is `text`!)*
-   Query current revision number: `the active revision of <verb-name>` (`number`).
+`offer_revision` returns an accepted revision or a rejection reason. These remain host calls, not EnglishScript sentences. Without an explicitly supplied ledger, revisions live only in the current in-memory `World`. The CLI can opt in to persisting the revision history with `--revision-ledger PATH`; this ledger loads and re-verifies recorded candidates against the current compiled originals and contracts.
 
-#### Concrete Runnable Example (Live Discount Mutation Lab — MVE #1)
+#### Exercised Rewritable Contract
 ```englishscript
 EnglishScript 1.41.
-To calculate the discount for a purchase (USD), giving (USD):
+To calculate discount for a purchase (money), giving (money):
   This verb may be rewritten.
   This verb works only when the purchase is at least $0.
   This verb changes nothing.
@@ -2480,36 +2629,20 @@ To calculate the discount for a purchase (USD), giving (USD):
   By the end, the answer is at least $0.
   By the end, the answer is at most 20% of the purchase.
   The answer is 10% of the purchase.
-
-Let candidate be these lines:
-  "If the purchase is at least $500:"
-  "  The answer is 20% of the purchase."
-  "The answer is 5% of the purchase."
-
-Verify candidate as a rewrite of calculate the discount
-  and let verified be the result
-  and let notes be the report.
-If verified is not nothing:
-  Install verified.
-Otherwise:
-  Say notes.
-Calculate the discount for $600 and let cut be the result.
-Say cut.
 ```
-Prints `$120.00` (and rejects `"The answer is 30% of the purchase."` with `When the purchase is $1, the answer is $0.30.`).
+The `tests/test_revision.py` host test submits a piecewise replacement that returns 5% below `$500` and 20% at or above `$500`. The candidate is accepted against the sealed contract; after the world settles, a `$600` call returns `$120`. `examples/revision_lab.english` demonstrates the source-authored workflow with tiered and capped discounts, active-revision reads, and restoration. `tests/test_revision_cli_replay.py` copies the example, records three `code_swap` events with `--model record:<file>:<listener>`, then replays offline with `--model replay:<file>`. It checks event order, epoch, source hash, timestamp, and that every recorded swap is consumed; modified or unused swap records are refused. `tests/test_revision_ledger.py` covers committed revision recovery after restart, stored-body and original-identity checks, optional keyed authentication, minimum-epoch replay rejection, and stale-writer refusal. The CLI ledger is opt-in: without `--revision-ledger PATH`, revisions remain in memory. With it, the current process writes and reloads only the checked revision history; it does not make application state durable or deploy code to other running workers. These are focused local mechanisms, not proof of production hot-deploy behavior. The focused syntax tests cover the source forms; the full example was compiled and run during this status check. It is development-language syntax.
 
-#### Exact Refusal & Error Cases (Zero Banned Jargon)
-- **Marking a stateful or effectful verb as rewritable in Level-1** (`Policy`):
-  `"This verb may be rewritten." requires "This verb changes nothing.", "This verb produces no external effects.", and "This verb never fails.".`
-- **Attempting to `Install` raw text or another verb's verified implementation** (`Kinds of value`):
-  `"Install" requires a verified implementation of the same verb, not plain text.`
-- **Fail-closed verification gate:** Compiles candidate in a **fresh isolated `Compiler()`** and rejects on ANY compile error, effect violation, privacy violation, `Release ... as public` declassification (candidates may NEVER introduce unaudited declassifications!), `[fails]` proof, OR `[unknown]` proof (`_CantTell`, loop without decreasing variant, nonlinear product, `MAX_PATHS` exhaustion) — returning `nothing` + plain-English `report` (never crashing the live service!).
-- **Restoring nonexistent revision at runtime:** Raises recoverable `a bad number`.
+#### Refusal and Limits
+- The candidate is refused if it changes the procedure's signature, uses effects or state changes, or fails to prove the sealed contract.
+- An unsupported proof obligation returns an `I can't tell` rejection. It does not install an unproved implementation.
+- The candidate may be declared in source with either `Verify a revision called ... for ...:` or `A revision called ... for ...:`, or supplied through the host API. `Install` and `Restore` are source actions; `Restore ... to the original.` selects revision 1. The CLI has no separate install or deployment command.
+- By default, revisions and pending swaps live in a `World` and are not persisted across processes. `--revision-ledger PATH` opts into persisting explicit revision history. `ENGLISHSCRIPT_REVISION_LEDGER_KEY` optionally uses HMAC authentication; without it, the file uses an unkeyed SHA-256 integrity seal, which does not authenticate its author. `ENGLISHSCRIPT_REVISION_LEDGER_MINIMUM_EPOCH` optionally rejects a ledger older than the configured nonnegative epoch. The ledger checks current contract/original identities, re-verifies stored bodies, serializes commits, and rejects stale concurrent writes in the tested paths. This is not a claim of production-grade key management, deployment, distributed coordination, or hot replacement across running processes.
 
 #### Runtime & System 3 Behavior
-- **Zero Overhead on Immutable Verbs:** Ordinary verbs keep direct `proc.body` calls; only `mutable == True` verbs dispatch through `World.revisions[slot_id]` (`VerbSlot`).
-- **Unconditional Atomic Quiescent Swap & Snapshot/Replay:** `Install` stages `world.pending_swaps[slot_id] = rev_id`, committed **unconditionally** at every quiescent turn boundary (`World.settle()`, NOT gated by `if world.settlers or world.keepers:`) with `world.code_epoch += 1` and a `Transcript` `"code_swap"` entry (supported in `Transcript._entry`) for bit-exact historical replay. Both `active_rev` and `pending_swaps` are snapshotted in `World._snapshot()`.
-- **Zero Caller Re-Proofs Required:** Because `prover.py` verifies callers modularly against `SealedContract`, every caller proof remains 100% sound under every admitted rewrite!
+- The original procedure is compiled and checked against a sealed signature, input conditions, result type, and postconditions. Candidate code is checked in a fresh compiler and compared against that contract.
+- A passing candidate is staged. Host submissions switch when `world.settle()` commits the pending swap; a source `Install`/`Restore` action settles immediately. A rejected candidate leaves the active revision unchanged. Restoring selects a retained revision; reinstalling an identical declared candidate reuses its existing revision in the tested syntax path.
+- **Proof boundary:** The supported verifier accepts only its current pure, deterministic proof fragment. Effects, shape drift, failures, and `unknown` obligations fail closed. A passing candidate proves conformance to the written contract; it does not prove that the contract describes the intended business policy.
+- **Design work remaining:** Durable revision storage; multi-process coordination; operational approval and rollout controls; and broader verified-function domains. The implemented source sentences do not provide those deployment controls.
 
 ---
 
@@ -2702,7 +2835,9 @@ Inside Top Nav:
 **Modules:** `englishscript/compiler.py`, `englishscript/runtime.py`, `englishscript/models.py`
 **Depends on:** `1.4.0` (`E9`), `1.9.0` (`E5`), `1.43.0` (`E8` `days`/`weeks`), `1.0.0` `Strands`.
 
-#### Canonical Syntax (Zero New `KEYWORDS`; Clean Article + `asking` + Optional Handle!)
+The development checkout supports `Request approval` and `Take the decision` through `Use the decisions library.` A host creates the signed workflow, authenticates the respondent and invokes the program again. A successful run consumes its claim. A failed run releases the claim for retry. See `tests/test_decisions.py`. The suspended wait and `checkpoint_file` interface below remain proposals.
+
+#### Proposed Canonical Syntax (Not Runnable in This Checkout)
 ```text
 Request a | an <decision-choice-set> on <subject> from <actor> [asking <prompt-text>]
   [and let [the] <req> be the request].
@@ -2812,7 +2947,7 @@ Running `--questions` on a loan policy deterministically audits **7 structural s
 
 #### Exact Refusal & Error Cases (Zero Banned Jargon)
 - **`--critic` without `--model`:** `--critic needs --model <spec> to ask for domain review questions.`
-- **Read-Only Safety Invariant:** `--critic` is strictly advisory; it NEVER modifies source files or injects assumptions into compilation.
+- The critic sees a serialized structural summary including public names and static questions. Source locations, raw evidence and private fields are omitted. Never put credentials in public names. The model must return a JSON array of up to 20 plain-text questions, each no longer than 500 characters. An empty array means the critic added no questions. An empty response, malformed array, invalid Unicode or provider failure is an error. A critic adds advisory questions and cannot edit the program or change its proof assumptions.
 
 #### Runtime & System 3 Behavior
 - Pure static analysis over compiled AST + `Verifier` summaries; zero runtime overhead.
@@ -2930,16 +3065,20 @@ Lowers analytically via certified outward `solver.normal_quantile_bounds(99/100)
 **Modules:** `englishscript/eval_challenge.py`, `englishscript/compiler.py`, `englishscript/__main__.py`
 **Depends on:** `1.1.0` (`P11`), `1.22.0` (`C11`), `1.32.0` (`F4`).
 
+**Status in this checkout (2026-12-12):** `--concept-package` and `--eval --replace-model` are implemented development commands and covered by `tests/test_concept_package.py`. The export requires `--public-synthetic`; screening is pattern-based plus an author attestation, not proof that data is anonymous. Replacement results are empirical. The CLI has a fixed 200 ms candidate p95 limit and uses configured per-call cost profiles; it does not accept the threshold flags in the earlier proposed command, and the reported cost is not vendor-billed exact spend. It compares models but does not deploy or install the candidate.
+
 #### Canonical Syntax & CLI Interface (Zero New `KEYWORDS`)
 1. **Portable Concept Chapter Declaration** (multiple `This chapter ...` headers allowed at top of chapter):
    ```text
    This chapter is a portable concept package.
    ```
-   Statically verifies that every concept definition, `Examples:`, `Counterexamples:`, and `Test cases:` exported by the chapter contains **zero references to `private`/`confidential` data** (enforced by `P11` SPARK).
+   **Normative target:** refuse export when a concept package exposes protected data. **Current implementation:** requires an author attestation that the material is public and synthetic, then applies pattern screening to exported text. This is not a proof that the material contains no personal or confidential information.
 2. **Automated Model Replacement Gate (CLI):**
    ```text
-   python -m englishscript app.english --eval --replace-model <old-spec> <new-spec> [--max-p95-ms 200] [--max-cost-usd 0.01] [--json]
+   python -m englishscript app.english --eval --replace-model <old-spec> <new-spec> --public-synthetic [--json]
+   python -m englishscript app.english --concept-package <output.json> --public-synthetic
    ```
+   These command forms are implemented in this checkout. The two threshold options shown in earlier drafts, `--max-p95-ms` and `--max-cost-usd`, are not accepted CLI flags.
 
 #### Concrete Runnable Example
 ```englishscript
@@ -2955,7 +3094,7 @@ A ticket is a billing issue according to a judge:
     "You billed my card twice." is yes.
     "How do I reset my password?" is no.
 ```
-Running `--eval --replace-model replay:old.jsonl replay:new.jsonl --max-p95-ms 200` verifies candidate accuracy `>=` incumbent, p95 latency `<= 200 ms`, and exact `F4` average/worst-case cost `<=` incumbent, exiting non-zero with a per-case diff on any regression!
+The implemented `--eval --replace-model replay:old.jsonl replay:new.jsonl --public-synthetic` path compares held-out agreement, measured client-side p95 latency (candidate must be strictly below the fixed 200 ms limit), and average/worst-case cost from configured provider call profiles. It exits non-zero on a detected regression or missing evidence. These are observations from the evaluated cases, not a guarantee on unseen data; cost is profile-based, not an exact vendor invoice.
 
 #### Exact Refusal & Error Cases (Zero Banned Jargon)
 - **Confidential data referenced inside a portable concept package** (`Privacy`):
@@ -2971,6 +3110,8 @@ Running `--eval --replace-model replay:old.jsonl replay:new.jsonl --max-p95-ms 2
 ### `1.52.0` — `G12`: Executable Development Memory (`--why` & `--what-if-removed`)
 **Modules:** `englishscript/describe.py`, `englishscript/compiler.py`, `englishscript/__main__.py`
 **Depends on:** `1.6.0` (`E15`), `1.30.0` (`G5`), `1.37.0` (`E12`).
+
+**Status in this checkout (2026-12-12):** `--why` and `--what-if-removed` are present in CLI help and have focused coverage in `tests/test_executable_memory.py` and `tests/test_cli_integration.py`. Removal analysis recompiles the edited in-memory source, compares proved promises/rules, and runs `For example` checks only when compiled operations pass its inert replay-safety check. It does not run semantic `--diff` or linked incident transcripts.
 
 #### Canonical Syntax & CLI Interface (Zero New `KEYWORDS`; Zero Line-Number Mismatch!)
 1. **Optional Trailing Rule/Contract Provenance Metadata** (directly on any `In every case`, `provably`, `E9` `may`/`Nobody may`, `works only when`, or `By the end` sentence!):
@@ -2991,7 +3132,7 @@ An account's balance is provably never less than $0
   because "Prevent negative balances after double-refund bug (Incident #412)".
 ```
 - `--why 3` prints the linked `because` rationale, optional `verified by` replay result, and Git blame commit summary (when in a Git repo) — or honestly prints `"No recorded reason or incident explains why this rule was added."` (never fabricates history!).
-- `--what-if-removed 3` deletes the entire sentence (or entire indented block if `<line>` opens a block) in an in-memory copy of the source, runs `prover.py` + `E12` `--diff` + `For example` tests + linked incident transcripts, and lists every promise that flips from `holds` to `DOES NOT HOLD` and every test/incident that starts failing!
+- `--what-if-removed 3` deletes the sentence or opened block from an in-memory copy, recompiles it, compares promise/rule results, and checks prior passing `For example` cases when safe. It does not execute linked incident transcripts or invoke the `E12` behavioral diff.
 
 #### Exact Refusal & Error Cases (Zero Banned Jargon)
 - **Line out of range:** `File "app.english" has only 18 lines (asked for line 42).`
@@ -3006,61 +3147,38 @@ An account's balance is provably never less than $0
 **Modules:** `englishscript/_ai_syntax.py`, `englishscript/compiler.py`, `englishscript/runtime.py`, `englishscript/models.py`, `englishscript/prover.py`
 **Depends on:** `1.7.0` (`I4`), `1.17.0` (`I2`), `1.34.0` (`I11`).
 
-#### Canonical Syntax (Zero New `KEYWORDS`; Zero Shadowing + Zero `page.py` `Remember` Collision!)
-Completes the 4-combinator cognitive core (alongside `I11` deterministic-first `as a <type>` and `I2` batched `where:`):
-1. **Bounded Generate-Validate Loop with Counterexample Feedback (`The proposal is ...`):**
-   ```text
-   Propose a | an <name> (<type>) up to <K> times:
-     <proposal sentences ending with The proposal is <expr>.>
-   Accept when:
-     <Pure S0 condition sentence 1>.
-     <Pure S0 condition sentence 2>.
-   Otherwise:
-     <Mandatory fallback sentences ending with The proposal is <fallback-expr>.>
-   ```
-   Where `1 <= K <= 8` is a compile-time whole-number constant. `<name>` is cleanly bound in `Accept when:` and after the construct (zero triple-declaration shadowing!), and definite assignment of `The proposal is ...` is statically verified on every path of both the proposal body and `Otherwise:`!
-2. **Statically Typed Confirmed Cache** (distinct from `page.py`'s `Remember <thing>`):
-   ```text
-   A confirmed cache called <CacheName> maps <key-type> to <value-type>.
-   Save confirmed <value> for <key> in <CacheName>.
-   Look up <key> in <CacheName> and let [the] <name> be the result.
-   ```
-   *(Output type of `Look up` inferred automatically as `(<value-type>, if any)`!)*
+One bounded block names the result at the point where it is requested. The same name is available in the checks, in the fallback and after the block. The fallback must replace the result before reading it or end the program. The compiler accepts one through eight attempts.
 
-#### Concrete Runnable Example
-```englishscript
-EnglishScript 1.53.
+#### Development example
+
+```englishscript-dev
+EnglishScript 1.41.
 A confirmed cache called Loyalty Discounts maps text to percent.
 
-Propose a discount (percent) up to 3 times:
-  Ask the model "Suggest a loyal customer discount." and let candidate (percent) be the reply.
-  The proposal is candidate.
+Propose until accepted, at most 3 times:
+  Ask the model "Suggest a discount." and let discount (percent) be the reply.
 Accept when:
-  The discount is at least 5%.
-  The discount is at most 25%.
+  discount is at least 5%.
+  discount is at most 25%.
 Otherwise:
-  The proposal is 10%.
+  Set discount to 10%.
 
-In every case, the discount is between 5% and 25%.
+In every case, discount is between 5% and 25%.
+Confirm discount with the user.
+Save confirmed discount for "gold-tier" in Loyalty Discounts.
 Look up "gold-tier" in Loyalty Discounts and let saved rate be the result.
-If saved rate is nothing:
-  Say discount.
+If saved rate is not nothing:
+  Say saved rate.
 ```
 
-#### Exact Refusal & Error Cases (Zero Banned Jargon)
-- **Attempt cap outside `1..8`** (`Kinds of value`):
-  `"up to <K> times" in "Propose" must be a whole number between 1 and 8.`
-- **Missing `Accept when:`, `Otherwise:`, or `The proposal is ...`** (`Layout` / `Meaning`):
-  `"Propose ... up to K times:" must be followed by "Accept when:" and "Otherwise:", and every path must end with "The proposal is ...".`
-- **AI or mutation inside `Accept when:`** (`Meaning`):
-  `Only pure System 0 checks may appear inside "Accept when:".`
-- **Caching unconfirmed `opinion` in `Save confirmed`** (`Evidence`):
-  `"Save confirmed" accepts verified or user-confirmed values, not an unconfirmed model opinion.`
+A reply of 20% passes the checks. Three replies of 50% take the explicit 10% fallback. Both paths satisfy the range promise. The proof covers replies of the requested type and allows an unreadable reply to exhaust the attempts. It cannot establish that the user agrees. If the user declines, the attempted save of an unconfirmed value raises a recoverable error.
 
-#### Runtime & System 3 Behavior
-- On each failed `Accept when:` clause, feeds the exact failing clause wording (plus evaluated values) into the next attempt's `ModelRequest.complaint`, rolling back each failed attempt cleanly via `World._snapshot()`.
-- `Save confirmed` persists to `World.confirmed_caches[name]` (statically typed, snapshotted on `Try:`, recorded in `Transcript`), giving `$0` exact cache hits on repeat keys.
-- **System 3:** Termination is proved unconditionally ($\le K$ iterations); on the accepted path, every `Accept when:` condition is assumed unconditionally, and the mandatory `Otherwise:` path keeps `This verb never fails.` provable even if all $K$ attempts fail!
+#### Limits of the guarantee
+
+- The request must produce one typed model result. Acceptance conditions must be deterministic and public. The next request can include the failed condition. Provider errors remain distinct from a reply that failed a check.
+- A cache belongs to its declaring chapter and the current run. A lookup gives a value of the declared type or `nothing`. A confirmed model value loses its approval when replaced. Passing a value as a procedure argument does not pass evidence of its confirmation.
+- A failing `Try` or the end of `Suppose` rolls back speculative cache writes. An older public snapshot cannot overwrite a newer confirmation.
+- An exact cache hit requires no further model request. A proof must not assume that a key was saved or that an observed reply is correct.
 
 ---
 
@@ -3076,11 +3194,11 @@ If saved rate is nothing:
 | `At ...` | `At the same time:` (`0.1`), `At "<path>":` (`W1`), `At any other path:` (`W1`) | `At` followed by `the same time:` → concurrency; `At` followed by `TEXT` or `any other path:` (with `page` library) → `W1`. |
 | `If none ...:` | `P4`/`M6`/`I9`/`M9` (`If none exists:`), `E1` (`If none fits:`), `VALUE_WORDS["none"]` (`compiler.py:158`) | `block()` intercepts `If none exists:` (immediately after `Find`) and `If none fits:` (immediately after `Consider`/`Carry out`) BEFORE `If` condition parsing (so `VALUE_WORDS["none"]` is never triggered on them; standalone uses outside `Find`/`Consider` are rejected with a layout error like `Otherwise:`). |
 | `Otherwise:` | `1.0` `If`/`Depending on` vs. `I13` (`Propose ... Accept when: ... Otherwise:`) | `block()` and `RULES["otherwise"]` accept `Otherwise:` straight after `Accept when:` in `Propose`, in addition to `If` and `Depending on`. |
-| `Use ... as ...` | `1.0` `Use the <name> chapter as <alias>.` vs. `G3` `Use the <name> chapter as the constitution [pinned to "..."].` | Checked before `as <alias>` in `use_chapter`: completely unambiguous because `"the"` is a keyword and never a valid chapter alias! |
+| `Use ... as ...` | `1.0` `Use the <name> chapter as <alias>.` vs. `G3` `Use the <name> chapter as the constitution pinned to "...".` | G3 requires the pin. Its contextual handling is covered by `tests/test_constitution.py`; the claimed general collision behavior is not a design guarantee for unrelated future forms. |
 | `from ... to ...` | `F12` (`from $8,000 to $12,000`), `1.0` `Subtract x from y`, `P6` `may move from a to b` | `from <lo> to <hi>` as a value expression starts with `from` and parses two numeric/currency operands; `Subtract ... from` and `may move from` consume `from` in their own verb/rule grammar first — zero collision with `PREPOSITIONS["to"]`! |
 | `day` / `days` | `E8`/`F3` (`within 2 days`, `for up to 3 days`) vs. `1.0` `10 days after d1` / `1 day before d1` | `compiler.py:4431` guards `TIME_UNITS` on `day`/`days` with `not s.peek(2).is_word("after", "before")` so `1.0` date arithmetic stays 100% untouched! |
 | `in` | `P7` (`<measure> in <unit>`), `M1` (`x in S`), `M2` (`Let x in (0, 1) be ...`), `I13` (`in <CacheName>`) | `P7` `<measure> in <unit>` triggers ONLY when the RHS is a declared unit name and LHS is a dimensional measure; `M1` `x in S` triggers when RHS is a collection (`list`/`set`/`map`/`text`); `M2` `in <domain>` appears only in `Let <name> in <domain> be ...` / `Find ... in <domain> where:`; `I13` appears only in `Save confirmed ... in <Cache>` / `Look up ... in <Cache>`. Collisions are refused clearly! |
-| `[a, b]` vs `a..b` | `M2` (`[0, 1]` continuous interval type), `F12` (`[$8,000, $12,000]` interval literal), `M5` (`1..5` / `1..<5` discrete whole-number range), `list[i]` (`M5` 1-based index) | `[a, b]` always means continuous interval (type or `F12` value); `a..b` / `a..<b` always means discrete whole-number range; `expr[idx]` (zero-whitespace or immediately after a list expression) always means 1-based indexing. |
+| `[a, b]` vs `a..b` | `M2` (`[0, 1]` continuous interval type), `M5` (`1..5` / `1..<5` discrete whole-number range), `list[i]` (`M5` 1-based index) | In the documented M2 type position, `[a, b]` means a continuous interval type. `a..b` / `a..<b` denotes a discrete whole-number range; `expr[idx]` denotes 1-based indexing. Do not infer an F12 bracket-literal form from this table. |
 | `.` (period) | Sentence terminator, decimal `3.14`, `a..b` (`M5`), `a.prop` (`M1`) | Trailing `.` popped first; `..` / `..<` lexed as range tokens before single `.`; `NUMBER` regex captures `3.14`; interior `.` is member access ONLY with zero whitespace on BOTH sides (`prev.end == tok.col` and `after.col == tok.end`) on a `Thing`/`Record`. |
 | `\|` (pipe) | `\|x\|` / `\|S\|` (`M1`), `P(A \| B)` (`M9`), `\|\|` refused (`test_linter.py:385`) | Inside `P(...)`, term parser consumes paired `\|...\|` BEFORE condition-level conditioning `\|` splits `A` and `B` (so `P(\|x\| ≤ 1 \| y > 0)` parses unambiguously!); `\|\|` in condition-combinator position keeps its exact `test_linter.py:385` refusal (`"\|"`, `"or"`); `\|\|` in value-prefix position advises brackets around nested `\|...\|`! |
 | `P11` SPARK Privacy × Downstream Features | `E2`, `P4`/`M6`, `F8`, `W4`, `I4`, `I2`, `I7`, `I9`, `G11`, `C1`/`C2`/`C3`/`C5` | Every AI sink (even mocked via `P2`), public `page` panel (`W4`, including reparenting), `F8` view, and `G11` concept package rejects `protected` inputs; `E2` explanations and `P4` solutions inherit `protected = True` if any branch/constraint touched protected data; `Try:` and loop exits propagate `pc_protected`. |
@@ -3089,9 +3207,10 @@ If saved rate is nothing:
 
 ---
 
-## 7. Consolidated CLI Flag Matrix & Per-Release Verification Checklist
+## 7. CLI Roadmap & Proposed Release Verification Checklist
 
-### 7.1 CLI Flags Added Across `1.1.0` – `1.53.0` (`englishscript/__main__.py`)
+### 7.1 CLI Flag Catalog and Roadmap (`englishscript/__main__.py`)
+This table preserves roadmap origins and adds relevant current checkout interfaces. The checkout package version remains `1.41.0`; commands associated with later roadmap labels exist as development behavior and are not release claims. Public `--help` confirms command presence, while the cited tests establish only the narrower behavior exercised.
 
 | Flag | Introduced | Purpose |
 |---|---|---|
@@ -3106,17 +3225,24 @@ If saved rate is nothing:
 | `--describe --format markdown\|json\|openapi\|mcp-tools [--actor <K>]` | `1.23.0` (`F13`) | Emit verified self-description / OpenAPI / MCP tool schemas. |
 | `--style mixed\|english-only\|ascii-only` | `1.25.0` (`M1`) | With `--lint`: enforce team notation style. |
 | `--challenge [--actor <K>] [--runs N] [--max-depth D] [--red-team]` | `1.30.0` (`G5`) | Run 3-stage Artificial Immune System (static + stateful fuzz + S2 red-team). |
-| `--diff <OLD> <NEW> [--samples N] [--json]` | `1.37.0` (`E12`) | Run 2-run symbolic + QuickCheck semantic version diff. |
-| `--check-amendment <OLD> <NEW>` | `1.40.0` (`G3`) | Prove non-weakening (`C' ∧ ¬C` UNSAT) for constitutional amendments. |
+| `--diff <OLD> <NEW> [--samples N] [--seed N] [--json]` | `1.37.0` (`E12`) | Compare supported worked-out values symbolically; use labeled empirical samples when symbolic comparison is unsupported. See §1.37 for skipped and unknown cases. |
+| `--check-amendment <CURRENT> <PROPOSED> [--json]` | `1.40.0` (`G3`) | Check a proposed constitution with the limited authority-rule preservation checker; JSON output is machine-readable, but this is not general policy equivalence. |
+| `--revision-ledger <PATH>` | `1.41.0` (`PGRE-1` development interface) | Opt into local revision-history persistence for a program run; optional environment key and minimum epoch settings control ledger authentication and stale-history rejection. |
+| `--model record:<FILE>:<SPEC>` / `--model replay:<FILE>` | Existing CLI listener form; PGRE-1 records code swaps | Record/replay model responses and, in the tested PGRE path, ordered code-swap events with contract/source hashes and epochs. Replay is an audit/reproduction path, not deployment. |
 | `--questions [--critic] [--json]` | `1.48.0` (`E11`) | Run 7-check specification-gap linter (+ optional read-only AI critic). |
-| `--replace-model <OLD> <NEW> [--max-p95-ms N] [--max-cost-usd X]` | `1.51.0` (`G11`) | With `--eval`: gate model swap on quality, p95 latency, and exact cost. |
+| `--replace-model <OLD> <NEW> --public-synthetic` | `1.51.0` (`G11`) | With `--eval`: empirically compare held-out agreement, client-side p95 latency, and configured cost profiles; candidate p95 must be below a fixed 200 ms. This compares models; it does not deploy one. |
+| `--concept-package <PATH> --public-synthetic` | `1.51.0` (`G11`) | Export a versioned, pattern-screened concept package; attestation and pattern checks are not an anonymity proof. |
 | `--why <LINE>` / `--what-if-removed <LINE>` | `1.52.0` (`G12`) | Query development memory / incident replay / counterfactual rule deletion. |
+| `--synthesize <FILE> --target <VERB>` with either `--candidate <FILE>` or `--model <SPEC>` | Unversioned checkout interface | Check a supplied or proposed implementation. The original verb must declare its purpose, success condition, failure guarantee and effect limits. |
 
-### 7.2 Per-Release Definition of Done (Every Bump `1.1.0` → `1.53.0`)
-1. Bump `__version__` and `SYNTAX_VERSION` in `englishscript/__init__.py` and `SYNTAX_MINOR` in `englishscript/compiler.py` by `+0.1.0`.
-2. Add the feature's release entry to `CHANGELOG.md`.
+`--replace-model` and `--concept-package` require `--public-synthetic`; replacement also requires `--eval`. The checkout does not accept `--max-p95-ms` or `--max-cost-usd`. `--help` confirms command presence, not behavior beyond the focused tests cited above. For `1.36.0`–`1.41.0`, C3 has no dedicated CLI command; E12 provides the tested `--diff`; F12 and I9 have no corresponding EnglishScript CLI commands. G3 has `--check-amendment`, a CLI for the same limited authority checker as its Python API. PGRE-1 has `--revision-ledger` for optional local revision-history persistence and supports `record:`/`replay:` model-listener transcripts for code swaps. These options do not provide a production hot-deploy or distributed rollout service.
+
+### 7.2 Proposed Release Definition of Done (For Future Version Bumps)
+The following steps describe the planned release gate. They do not assert that every roadmap row has been released or that the whole suite currently passes.
+1. When a feature is ready to ship, bump `__version__` and `SYNTAX_VERSION` in `englishscript/__init__.py` and `SYNTAX_MINOR` in `englishscript/compiler.py` by `+0.1.0`.
+2. Add the feature's release entry to `CHANGELOG.md` only when it is released.
 3. Update `docs/SYNTAX.md` if any new `RULES` key is added to `englishscript/lexer.py` (so `test_every_rule_names_a_real_section` passes).
 4. Verify `KEYWORDS` in `englishscript/compiler.py` is unchanged (`len` and exact members identical to `1.0.0`).
 5. Add dedicated feature tests in the wave's test suite (`tests/test_sa_p01_tier_s_wave1.py` through `tests/test_sa_p08_tier_a_wave5.py`) covering: canonical happy path, every refusal/error case, System 3 proof/honesty behavior, and zero-collision with existing `0.1.0`/`1.0.0` vocabulary.
 6. Verify zero comments in Python host code and zero `BANNED` words across all user-facing messages.
-7. Run `python -m unittest discover -s tests` — 100% green including `test_no_compiler_words_in_any_message`, `test_every_rule_names_a_real_section`, `test_englishscript.py`, `test_v1_*.py`, `test_sa_*.py`, and Pokémon Red tests!
+7. Run `python -m unittest discover -s tests` as a release gate and report the actual result. This document does not claim that the full suite is green.

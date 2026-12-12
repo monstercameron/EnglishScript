@@ -1,0 +1,443 @@
+{
+  "A": {
+    "first stripe": ".###.",
+    "second stripe": "#...#",
+    "third stripe": "#...#",
+    "fourth stripe": "#####",
+    "fifth stripe": "#...#",
+    "sixth stripe": "#...#",
+    "seventh stripe": "#...#"
+  },
+  "B": {
+    "first stripe": "####.",
+    "second stripe": "#...#",
+    "third stripe": "#...#",
+    "fourth stripe": "####.",
+    "fifth stripe": "#...#",
+    "sixth stripe": "#...#",
+    "seventh stripe": "####."
+  },
+  "C": {
+    "first stripe": ".####",
+    "second stripe": "#....",
+    "third stripe": "#....",
+    "fourth stripe": "#....",
+    "fifth stripe": "#....",
+    "sixth stripe": "#....",
+    "seventh stripe": ".####"
+  },
+  "D": {
+    "first stripe": "####.",
+    "second stripe": "#...#",
+    "third stripe": "#...#",
+    "fourth stripe": "#...#",
+    "fifth stripe": "#...#",
+    "sixth stripe": "#...#",
+    "seventh stripe": "####."
+  },
+  "E": {
+    "first stripe": "#####",
+    "second stripe": "#....",
+    "third stripe": "#....",
+    "fourth stripe": "####.",
+    "fifth stripe": "#....",
+    "sixth stripe": "#....",
+    "seventh stripe": "#####"
+  },
+  "F": {
+    "first stripe": "#####",
+    "second stripe": "#....",
+    "third stripe": "#....",
+    "fourth stripe": "####.",
+    "fifth stripe": "#....",
+    "sixth stripe": "#....",
+    "seventh stripe": "#...."
+  },
+  "G": {
+    "first stripe": ".####",
+    "second stripe": "#....",
+    "third stripe": "#....",
+    "fourth stripe": "#.###",
+    "fifth stripe": "#...#",
+    "sixth stripe": "#...#",
+    "seventh stripe": ".####"
+  },
+  "H": {
+    "first stripe": "#...#",
+    "second stripe": "#...#",
+    "third stripe": "#...#",
+    "fourth stripe": "#####",
+    "fifth stripe": "#...#",
+    "sixth stripe": "#...#",
+    "seventh stripe": "#...#"
+  },
+  "I": {
+    "first stripe": "#####",
+    "second stripe": "..#..",
+    "third stripe": "..#..",
+    "fourth stripe": "..#..",
+    "fifth stripe": "..#..",
+    "sixth stripe": "..#..",
+    "seventh stripe": "#####"
+  },
+  "J": {
+    "first stripe": "#####",
+    "second stripe": "...#.",
+    "third stripe": "...#.",
+    "fourth stripe": "...#.",
+    "fifth stripe": "...#.",
+    "sixth stripe": "#..#.",
+    "seventh stripe": ".##.."
+  },
+  "K": {
+    "first stripe": "#..##",
+    "second stripe": "#.#..",
+    "third stripe": "#.#..",
+    "fourth stripe": "##...",
+    "fifth stripe": "#.#..",
+    "sixth stripe": "#.#..",
+    "seventh stripe": "#..##"
+  },
+  "L": {
+    "first stripe": "#....",
+    "second stripe": "#....",
+    "third stripe": "#....",
+    "fourth stripe": "#....",
+    "fifth stripe": "#....",
+    "sixth stripe": "#....",
+    "seventh stripe": "#####"
+  },
+  "M": {
+    "first stripe": "#...#",
+    "second stripe": "##.##",
+    "third stripe": "#.#.#",
+    "fourth stripe": "#...#",
+    "fifth stripe": "#...#",
+    "sixth stripe": "#...#",
+    "seventh stripe": "#...#"
+  },
+  "N": {
+    "first stripe": "#...#",
+    "second stripe": "##..#",
+    "third stripe": "##..#",
+    "fourth stripe": "#.#.#",
+    "fifth stripe": "#..##",
+    "sixth stripe": "#..##",
+    "seventh stripe": "#...#"
+  },
+  "O": {
+    "first stripe": ".###.",
+    "second stripe": "#...#",
+    "third stripe": "#...#",
+    "fourth stripe": "#...#",
+    "fifth stripe": "#...#",
+    "sixth stripe": "#...#",
+    "seventh stripe": ".###."
+  },
+  "P": {
+    "first stripe": "####.",
+    "second stripe": "#...#",
+    "third stripe": "#...#",
+    "fourth stripe": "####.",
+    "fifth stripe": "#....",
+    "sixth stripe": "#....",
+    "seventh stripe": "#...."
+  },
+  "Q": {
+    "first stripe": ".###.",
+    "second stripe": "#...#",
+    "third stripe": "#...#",
+    "fourth stripe": "#...#",
+    "fifth stripe": "#...#",
+    "sixth stripe": "#..##",
+    "seventh stripe": ".####"
+  },
+  "R": {
+    "first stripe": "####.",
+    "second stripe": "#...#",
+    "third stripe": "#...#",
+    "fourth stripe": "####.",
+    "fifth stripe": "#.#..",
+    "sixth stripe": "#..#.",
+    "seventh stripe": "#...#"
+  },
+  "S": {
+    "first stripe": ".####",
+    "second stripe": "#....",
+    "third stripe": "#....",
+    "fourth stripe": ".###.",
+    "fifth stripe": "....#",
+    "sixth stripe": "....#",
+    "seventh stripe": "####."
+  },
+  "T": {
+    "first stripe": "#####",
+    "second stripe": "..#..",
+    "third stripe": "..#..",
+    "fourth stripe": "..#..",
+    "fifth stripe": "..#..",
+    "sixth stripe": "..#..",
+    "seventh stripe": "..#.."
+  },
+  "U": {
+    "first stripe": "#...#",
+    "second stripe": "#...#",
+    "third stripe": "#...#",
+    "fourth stripe": "#...#",
+    "fifth stripe": "#...#",
+    "sixth stripe": "#...#",
+    "seventh stripe": ".###."
+  },
+  "V": {
+    "first stripe": "#...#",
+    "second stripe": "#...#",
+    "third stripe": "#...#",
+    "fourth stripe": "#...#",
+    "fifth stripe": ".#.#.",
+    "sixth stripe": ".#.#.",
+    "seventh stripe": "..#.."
+  },
+  "W": {
+    "first stripe": "#...#",
+    "second stripe": "#...#",
+    "third stripe": "#...#",
+    "fourth stripe": "#...#",
+    "fifth stripe": "#.#.#",
+    "sixth stripe": "##.##",
+    "seventh stripe": "#...#"
+  },
+  "X": {
+    "first stripe": "#...#",
+    "second stripe": "#...#",
+    "third stripe": ".#.#.",
+    "fourth stripe": "..#..",
+    "fifth stripe": ".#.#.",
+    "sixth stripe": "#...#",
+    "seventh stripe": "#...#"
+  },
+  "Y": {
+    "first stripe": "#...#",
+    "second stripe": "#...#",
+    "third stripe": ".#.#.",
+    "fourth stripe": "..#..",
+    "fifth stripe": "..#..",
+    "sixth stripe": "..#..",
+    "seventh stripe": "..#.."
+  },
+  "Z": {
+    "first stripe": "#####",
+    "second stripe": "....#",
+    "third stripe": "...#.",
+    "fourth stripe": "..#..",
+    "fifth stripe": ".#...",
+    "sixth stripe": "#....",
+    "seventh stripe": "#####"
+  },
+  "0": {
+    "first stripe": ".###.",
+    "second stripe": "#...#",
+    "third stripe": "#...#",
+    "fourth stripe": "#.#.#",
+    "fifth stripe": "#...#",
+    "sixth stripe": "#...#",
+    "seventh stripe": ".###."
+  },
+  "1": {
+    "first stripe": "..#..",
+    "second stripe": ".##..",
+    "third stripe": "..#..",
+    "fourth stripe": "..#..",
+    "fifth stripe": "..#..",
+    "sixth stripe": "..#..",
+    "seventh stripe": "#####"
+  },
+  "2": {
+    "first stripe": "####.",
+    "second stripe": "....#",
+    "third stripe": "....#",
+    "fourth stripe": ".###.",
+    "fifth stripe": "#....",
+    "sixth stripe": "#....",
+    "seventh stripe": "#####"
+  },
+  "3": {
+    "first stripe": "####.",
+    "second stripe": "....#",
+    "third stripe": "....#",
+    "fourth stripe": ".###.",
+    "fifth stripe": "....#",
+    "sixth stripe": "....#",
+    "seventh stripe": "####."
+  },
+  "4": {
+    "first stripe": "#...#",
+    "second stripe": "#...#",
+    "third stripe": "#...#",
+    "fourth stripe": "#####",
+    "fifth stripe": "....#",
+    "sixth stripe": "....#",
+    "seventh stripe": "....#"
+  },
+  "5": {
+    "first stripe": "#####",
+    "second stripe": "#....",
+    "third stripe": "#....",
+    "fourth stripe": "####.",
+    "fifth stripe": "....#",
+    "sixth stripe": "....#",
+    "seventh stripe": "####."
+  },
+  "6": {
+    "first stripe": ".####",
+    "second stripe": "#....",
+    "third stripe": "#....",
+    "fourth stripe": "####.",
+    "fifth stripe": "#...#",
+    "sixth stripe": "#...#",
+    "seventh stripe": ".###."
+  },
+  "7": {
+    "first stripe": "#####",
+    "second stripe": "....#",
+    "third stripe": "....#",
+    "fourth stripe": "...#.",
+    "fifth stripe": "...#.",
+    "sixth stripe": "..#..",
+    "seventh stripe": "..#.."
+  },
+  "8": {
+    "first stripe": ".###.",
+    "second stripe": "#...#",
+    "third stripe": "#...#",
+    "fourth stripe": ".###.",
+    "fifth stripe": "#...#",
+    "sixth stripe": "#...#",
+    "seventh stripe": ".###."
+  },
+  "9": {
+    "first stripe": ".###.",
+    "second stripe": "#...#",
+    "third stripe": "#...#",
+    "fourth stripe": ".####",
+    "fifth stripe": "....#",
+    "sixth stripe": "....#",
+    "seventh stripe": "####."
+  },
+  ".": {
+    "first stripe": "",
+    "second stripe": "",
+    "third stripe": "",
+    "fourth stripe": "",
+    "fifth stripe": "",
+    "sixth stripe": "",
+    "seventh stripe": "..#"
+  },
+  ",": {
+    "first stripe": "",
+    "second stripe": "",
+    "third stripe": "",
+    "fourth stripe": "",
+    "fifth stripe": "",
+    "sixth stripe": "..#",
+    "seventh stripe": ".##"
+  },
+  ":": {
+    "first stripe": "",
+    "second stripe": "",
+    "third stripe": "..#",
+    "fourth stripe": "",
+    "fifth stripe": "",
+    "sixth stripe": "..#",
+    "seventh stripe": ""
+  },
+  ";": {
+    "first stripe": "",
+    "second stripe": "",
+    "third stripe": "..#",
+    "fourth stripe": "",
+    "fifth stripe": "",
+    "sixth stripe": "..#",
+    "seventh stripe": ".##"
+  },
+  "!": {
+    "first stripe": "..#",
+    "second stripe": "..#",
+    "third stripe": "..#",
+    "fourth stripe": "..#",
+    "fifth stripe": "..#",
+    "sixth stripe": "",
+    "seventh stripe": "..#"
+  },
+  "?": {
+    "first stripe": ".###.",
+    "second stripe": "#...#",
+    "third stripe": "....#",
+    "fourth stripe": "..##.",
+    "fifth stripe": "",
+    "sixth stripe": "..#..",
+    "seventh stripe": ""
+  },
+  "-": {
+    "first stripe": "",
+    "second stripe": "",
+    "third stripe": "",
+    "fourth stripe": ".###",
+    "fifth stripe": "",
+    "sixth stripe": "",
+    "seventh stripe": ""
+  },
+  "'": {
+    "first stripe": "..#",
+    "second stripe": "..#",
+    "third stripe": "",
+    "fourth stripe": "",
+    "fifth stripe": "",
+    "sixth stripe": "",
+    "seventh stripe": ""
+  },
+  "/": {
+    "first stripe": "....#",
+    "second stripe": "....#",
+    "third stripe": "...#.",
+    "fourth stripe": "..#..",
+    "fifth stripe": ".#...",
+    "sixth stripe": "#....",
+    "seventh stripe": "#...."
+  },
+  "(": {
+    "first stripe": "..##",
+    "second stripe": ".#..",
+    "third stripe": ".#..",
+    "fourth stripe": ".#..",
+    "fifth stripe": ".#..",
+    "sixth stripe": ".#..",
+    "seventh stripe": "..##"
+  },
+  ")": {
+    "first stripe": ".##.",
+    "second stripe": "...#",
+    "third stripe": "...#",
+    "fourth stripe": "...#",
+    "fifth stripe": "...#",
+    "sixth stripe": "...#",
+    "seventh stripe": ".##."
+  },
+  "♂": {
+    "first stripe": "...##",
+    "second stripe": "....#",
+    "third stripe": "...#.",
+    "fourth stripe": "###..",
+    "fifth stripe": "#.#..",
+    "sixth stripe": "#.#..",
+    "seventh stripe": "###.."
+  },
+  "♀": {
+    "first stripe": ".###.",
+    "second stripe": "#...#",
+    "third stripe": "#...#",
+    "fourth stripe": ".###.",
+    "fifth stripe": "..#..",
+    "sixth stripe": ".###.",
+    "seventh stripe": "..#.."
+  }
+}

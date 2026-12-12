@@ -1,0 +1,226 @@
+Use structured English.
+Chapter Maps.
+This chapter shares only terrain, map width, map height, map blockset, person, person ahead, feature, feature ahead, counter, column ahead, row ahead, conversation column, conversation row and travel.
+
+From Adventure, use Foundation.
+
+The map layouts are width (number), height (number), blockset (text), raw tiles (text) and collision tiles (text), in that order:
+  Read from map layouts.
+
+To work out the map width (number):
+  Let the layout be the map layouts for Journey's place.
+  The answer is the layout's width or else 0.
+
+To work out the map height (number):
+  Let the layout be the map layouts for Journey's place.
+  The answer is the layout's height or else 0.
+
+To work out the map blockset (text):
+  Let the layout be the map layouts for Journey's place.
+  The answer is the layout's blockset or else "".
+
+To work out the map markings (text):
+  Let the layout be the map layouts for Journey's place.
+  The answer is the layout's raw tiles or else "".
+
+To work out the tile mark (text) at a column (number) by a row (number):
+  If the column is less than 0 or the row is less than 0:
+    The answer is "".
+  If the column is at least the map width or the row is at least the map height:
+    The answer is "".
+  Let the marks be the map markings.
+  Let the position be (the row * the map width + the column) * 2.
+  Let the high digit be letter (the position + 1) of the marks or else "".
+  Let the low digit be letter (the position + 2) of the marks or else "".
+  The answer is "{the high digit}{the low digit}".
+
+The tile meanings give a meaning (text) for a mark (text) on a blockset (text):
+  Read from tile meanings.
+
+To work out the tile meaning (text) at a column (number) by a row (number):
+  Let the mark be the tile mark at the column by the row.
+  Let the tile be the tile meanings for the mark on the map blockset.
+  The answer is the tile's meaning or else "".
+
+To work out the counter (yes or no) at a column (number) by a row (number):
+  If the tile meaning at the column by the row is "counter":
+    The answer is yes.
+  The answer is no.
+
+The ledge hops give an across (number) and a down (number) for a facing (text) from an origin (text) to a destination (text):
+  Read from ledge hops.
+
+To work out the map tiles (text):
+  Let the layout be the map layouts for Journey's place.
+  The answer is the layout's collision tiles or else "".
+
+To work out the terrain (text) at a column (number) by a row (number):
+  If the column is less than 0 or the row is less than 0:
+    The answer is "wall".
+  If the column is at least the map width or the row is at least the map height:
+    The answer is "wall".
+  Let the tiles be the map tiles.
+  Let the position be the row * the map width + the column.
+  Let the mark be letter (the position + 1) of the tiles or else "".
+  If the mark is "#":
+    The answer is "wall".
+  If the mark is "g":
+    The answer is "grass".
+  If the mark is "d":
+    The answer is "door".
+  The answer is "floor".
+
+The people give an occupant (text) for a place (text) at a column (number) by a row (number):
+  Read from people.
+
+To work out the person (text) at a column (number) by a row (number):
+  If Journey's place is "Route 22" and the column is 25 and the row is 5 and Journey's badge is 0 and Journey's route rival beaten is 0:
+    The answer is "Route 22 Rival".
+  If Journey's place is "Blue's House" and the column is 2 and the row is 3 and Journey's daisy walking is 0:
+    The answer is "Daisy".
+  If Journey's place is "Blue's House" and the column is 6 and the row is 4 and Journey's daisy walking is 1:
+    The answer is "Daisy".
+  Let the spot be the people for Journey's place at the column by the row.
+  The answer is the spot's occupant or else "".
+
+The sights give a sight (text) for a place (text) at a column (number) by a row (number):
+  Read from sights.
+
+To work out the feature (text) at a column (number) by a row (number):
+  Let the spot be the sights for Journey's place at the column by the row.
+  The answer is the spot's sight or else "".
+
+To work out the forward column (number) by a distance (number):
+  If Journey's facing is "west":
+    The answer is Journey's column - the distance.
+  If Journey's facing is "east":
+    The answer is Journey's column + the distance.
+  The answer is Journey's column.
+
+To work out the forward row (number) by a distance (number):
+  If Journey's facing is "north":
+    The answer is Journey's row - the distance.
+  If Journey's facing is "south":
+    The answer is Journey's row + the distance.
+  The answer is Journey's row.
+
+To work out the column ahead (number):
+  The answer is the forward column by 1.
+
+To work out the row ahead (number):
+  The answer is the forward row by 1.
+
+To work out the conversation distance (number):
+  Let the column be the column ahead.
+  Let the row be the row ahead.
+  If the person at the column by the row is "" and the counter at the column by the row is yes:
+    The answer is 2.
+  The answer is 1.
+
+To work out the conversation column (number):
+  The answer is the forward column by the conversation distance.
+
+To work out the conversation row (number):
+  The answer is the forward row by the conversation distance.
+
+To work out the feature ahead (text):
+  The answer is the feature at the column ahead by the row ahead.
+
+To work out the person ahead (text):
+  Let the column be the column ahead.
+  Let the row be the row ahead.
+  Let the nearby be the person at the column by the row.
+  If the nearby is not "":
+    The answer is the nearby.
+  If the counter at the column by the row is yes:
+    The answer is the person at (the forward column by 2) by (the forward row by 2).
+  The answer is "".
+
+The doorways give an arrival place (text), an arrival column (number) and an arrival row (number) for a place (text) at a column (number) by a row (number):
+  Read from doorways.
+
+To cross:
+  Let the doorway be the doorways for Journey's place at Journey's column by Journey's row.
+  If the doorway is nothing:
+    Stop.
+  Set Journey's place to the doorway's arrival place.
+  Set Journey's column to the doorway's arrival column.
+  Set Journey's row to the doorway's arrival row.
+
+The borders give a neighbour (text) and a shift (number) for a place (text) toward a direction (text):
+  Read from borders.
+
+To work out the side crossed (text) at a column (number) by a row (number):
+  If the row is less than 0:
+    The answer is "north".
+  If the row is at least the map height:
+    The answer is "south".
+  If the column is less than 0:
+    The answer is "west".
+  If the column is at least the map width:
+    The answer is "east".
+  The answer is "".
+
+To depart at a column (number) by a row (number):
+  Let the side be the side crossed at the column by the row.
+  Let the border be the borders for Journey's place toward the side.
+  If the border is nothing:
+    Stop.
+  Let the old place be Journey's place.
+  Let the landing column be the column.
+  Let the landing row be the row.
+  Set Journey's place to the border's neighbour.
+  Depending on the side:
+    For "north":
+      Set the landing row to the map height - 1.
+      Add the border's shift to the landing column.
+    For "south":
+      Set the landing row to 0.
+      Add the border's shift to the landing column.
+    For "west":
+      Set the landing column to the map width - 1.
+      Add the border's shift to the landing row.
+    For "east":
+      Set the landing column to 0.
+      Add the border's shift to the landing row.
+  If the terrain at the landing column by the landing row is "wall" or the person at the landing column by the landing row is not "":
+    Set Journey's place to the old place.
+    Stop.
+  Set Journey's column to the landing column.
+  Set Journey's row to the landing row.
+
+To travel a direction (text):
+  Let the column be Journey's column.
+  Let the row be Journey's row.
+  Depending on the direction:
+    For "north" or "up":
+      Set Journey's facing to "north".
+      Subtract 1 from the row.
+    For "south" or "down":
+      Set Journey's facing to "south".
+      Add 1 to the row.
+    For "west" or "left":
+      Set Journey's facing to "west".
+      Subtract 1 from the column.
+    For "east" or "right":
+      Set Journey's facing to "east".
+      Add 1 to the column.
+    Otherwise:
+      Stop.
+  If the side crossed at the column by the row is not "":
+    Depart at the column by the row.
+    Stop.
+  If Journey's place is one of "Route 1" or "Route 22":
+    Let the origin be the tile meaning at Journey's column by Journey's row.
+    Let the destination be the tile meaning at the column by the row.
+    Let the hop be the ledge hops for Journey's facing from the origin to the destination.
+    If the hop is not nothing:
+      Add the hop's across to the column.
+      Add the hop's down to the row.
+  If the terrain at the column by the row is "wall":
+    Stop.
+  If the person at the column by the row is not "":
+    Stop.
+  Set Journey's column to the column.
+  Set Journey's row to the row.
+  Cross.

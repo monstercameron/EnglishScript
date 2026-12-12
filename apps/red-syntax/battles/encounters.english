@@ -1,0 +1,13 @@
+Use structured English.
+Chapter Encounters.
+This chapter shares only wild encounters and wild slot.
+
+The wild encounters give a species (text) and a level (number) for a place (text) at a slot (number):
+  Read from wild encounters.
+
+The grass slots are slot (number) for a terrain (text) from a roll (number), in that order:
+  Read from grass slots.
+
+To work out the wild slot (number) for a roll (number):
+  Let the match be the grass slots for "grass" at the roll.
+  The answer is the match's slot or else 0.

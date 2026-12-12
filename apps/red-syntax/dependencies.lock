@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "libraries": [
+    {
+      "name": "page",
+      "kind": "native",
+      "sources": {
+        "_web_style.py": "31ddb538a2896b70f7227b775d895fa1ea908e1b885d3d10759b74738fa108b7",
+        "page.py": "583692b4131d07f1bb69bdac1a9621e2f84ef4ee7eb1a5a56110b37b04457f7d",
+        "sandbox.py": "87f7221bdc41664cab855099a436dc5258404d3d325e4a640d87b7b4159eaa60"
+      }
+    }
+  ]
+}

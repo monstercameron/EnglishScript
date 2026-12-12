@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "englishscript"
+version = "1.41.0.dev0"
+description = "A strict, compilable subset of English"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+gpu = ["wgpu>=0.33,<0.34"]
+llvm = ["llvmlite>=0.50,<0.51"]
+mlir = ["xdsl>=0.79,<0.80"]
+
+[project.scripts]
+englishscript = "englishscript.__main__:main"
+
+[tool.setuptools]
+packages = ["englishscript", "englishscript.libraries", "englishscript.native", "englishscript._runtime", "englishscript._lean"]
+
+[tool.setuptools.package-dir]
+"englishscript._runtime" = "runtime"
+"englishscript._lean" = "lean"
+
+[tool.setuptools.package-data]
+"englishscript._runtime" = ["*.c", "*.h"]
+"englishscript._lean" = ["Core.lean"]

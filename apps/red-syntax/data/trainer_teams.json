@@ -1,0 +1,106 @@
+[
+  {
+    "challenger": "rival",
+    "position": 1,
+    "species": "rival starter",
+    "level": 5,
+    "trainer": "RIVAL",
+    "taught move": ""
+  },
+  {
+    "challenger": "route rival",
+    "position": 1,
+    "species": "Pidgey",
+    "level": 9,
+    "trainer": "RIVAL",
+    "taught move": ""
+  },
+  {
+    "challenger": "route rival",
+    "position": 2,
+    "species": "rival starter",
+    "level": 8,
+    "trainer": "RIVAL",
+    "taught move": ""
+  },
+  {
+    "challenger": "forest one",
+    "position": 1,
+    "species": "Weedle",
+    "level": 6,
+    "trainer": "BUG CATCHER",
+    "taught move": ""
+  },
+  {
+    "challenger": "forest one",
+    "position": 2,
+    "species": "Caterpie",
+    "level": 6,
+    "trainer": "BUG CATCHER",
+    "taught move": ""
+  },
+  {
+    "challenger": "forest two",
+    "position": 1,
+    "species": "Weedle",
+    "level": 7,
+    "trainer": "BUG CATCHER",
+    "taught move": ""
+  },
+  {
+    "challenger": "forest two",
+    "position": 2,
+    "species": "Kakuna",
+    "level": 7,
+    "trainer": "BUG CATCHER",
+    "taught move": ""
+  },
+  {
+    "challenger": "forest two",
+    "position": 3,
+    "species": "Weedle",
+    "level": 7,
+    "trainer": "BUG CATCHER",
+    "taught move": ""
+  },
+  {
+    "challenger": "forest three",
+    "position": 1,
+    "species": "Weedle",
+    "level": 9,
+    "trainer": "BUG CATCHER",
+    "taught move": ""
+  },
+  {
+    "challenger": "gym trainer",
+    "position": 1,
+    "species": "Diglett",
+    "level": 11,
+    "trainer": "JR.TRAINER",
+    "taught move": ""
+  },
+  {
+    "challenger": "gym trainer",
+    "position": 2,
+    "species": "Sandshrew",
+    "level": 11,
+    "trainer": "JR.TRAINER",
+    "taught move": ""
+  },
+  {
+    "challenger": "brock",
+    "position": 1,
+    "species": "Geodude",
+    "level": 12,
+    "trainer": "BROCK",
+    "taught move": ""
+  },
+  {
+    "challenger": "brock",
+    "position": 2,
+    "species": "Onix",
+    "level": 14,
+    "trainer": "BROCK",
+    "taught move": "Bide"
+  }
+]

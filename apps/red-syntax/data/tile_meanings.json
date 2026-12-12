@@ -1,0 +1,67 @@
+[
+  {
+    "mark": "3a",
+    "blockset": "gym",
+    "meaning": "counter"
+  },
+  {
+    "mark": "18",
+    "blockset": "pokecenter",
+    "meaning": "counter"
+  },
+  {
+    "mark": "19",
+    "blockset": "pokecenter",
+    "meaning": "counter"
+  },
+  {
+    "mark": "1e",
+    "blockset": "pokecenter",
+    "meaning": "counter"
+  },
+  {
+    "mark": "17",
+    "blockset": "gate",
+    "meaning": "counter"
+  },
+  {
+    "mark": "32",
+    "blockset": "gate",
+    "meaning": "counter"
+  },
+  {
+    "mark": "2c",
+    "blockset": "overworld",
+    "meaning": "ground"
+  },
+  {
+    "mark": "39",
+    "blockset": "overworld",
+    "meaning": "lawn"
+  },
+  {
+    "mark": "37",
+    "blockset": "overworld",
+    "meaning": "ledge"
+  },
+  {
+    "mark": "36",
+    "blockset": "overworld",
+    "meaning": "ledge edge"
+  },
+  {
+    "mark": "27",
+    "blockset": "overworld",
+    "meaning": "west ledge"
+  },
+  {
+    "mark": "0d",
+    "blockset": "overworld",
+    "meaning": "east ledge"
+  },
+  {
+    "mark": "1d",
+    "blockset": "overworld",
+    "meaning": "east ledge edge"
+  }
+]

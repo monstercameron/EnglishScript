@@ -1,0 +1,14 @@
+{
+  "poison": {
+    "immune type": "poison"
+  },
+  "burn": {
+    "immune type": "fire"
+  },
+  "paralyze": {
+    "immune type": "ground"
+  },
+  "seed": {
+    "immune type": "grass"
+  }
+}

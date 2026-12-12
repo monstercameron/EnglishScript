@@ -4,6 +4,7 @@ todo.txt
 gpu_triangle.png
 .claude/launch.json
 .venv/
+.englishscript/decisions/
 .env.*
 !.env.example
 /shared/

@@ -1,0 +1,112 @@
+Use structured English.
+Chapter Conversation.
+This chapter shares only discussion, request, envelope, Incoming, commanded, open, Talk, heed and draw the talk box.
+
+Use the page library.
+From Adventure, use Foundation.
+Use Maps and People.
+From Presentation, use Lettering.
+
+Section Conversation state.
+
+A phase is one of closed, composing, waiting or answering.
+A request is one of opening, asking, replying, paging or closing.
+A session id is a whole number of at least 0.
+A question id is a whole number of at least 0.
+
+An envelope has:
+  A request (request), a session (session id) and a question id (question id).
+  A question (text), a transcript (text) and a wording (text).
+
+An envelope starts with a request of opening, a session of 0, a question id of 0, a question of "", a transcript of "" and a wording of "".
+There is an envelope called Incoming whose request is opening.
+
+A discussion has:
+  A command (envelope, if any), a phase (phase) and an actor (text).
+  A session (session id) and a last question (question id).
+  A question (text), a wording (text), a transcript (text), a page (text) and a remainder (text).
+
+A discussion starts with:
+  A command of nothing, a phase of closed, a session of 0 and a last question of 0.
+  An actor of "", a question of "", a wording of "", a transcript of "", a page of "" and a remainder of "".
+
+A discussion is commanded when it has a command.
+A discussion is open when its phase is not closed.
+There is a discussion called Talk.
+
+Section Request handling.
+
+An envelope is stale for an expected session (session id) with an expected question (question id) when
+  its request is replying and (its session is not the expected session or its question id is not the expected question).
+
+To heed a discussion:
+  Directly change only the discussion and Speaker.
+  Let the packet be the discussion's command or else Incoming.
+  Let the current session be the discussion's session.
+  Let the last question id be the discussion's last question.
+  On return:
+    Expect the discussion's command to be nothing.
+    If the packet is stale for the current session with the last question id:
+      Expect the discussion to be unchanged except for its command.
+
+  If the discussion is not commanded, stop.
+  Set the discussion's command to nothing.
+  If the packet's request is not opening and (the discussion is not open or the packet's session is not the current session), stop.
+  Depending on the packet's request, covering every case:
+    For opening:
+      If the discussion is open, stop.
+      If Journey's mode is not one of walk or dialogue, stop.
+      Let the guest be the person ahead.
+      If the guest is "", stop.
+      Add 1 to the discussion's session.
+      Set the discussion's last question to 0.
+      Set the discussion's actor to the guest.
+      Set the discussion's phase to composing.
+    For asking:
+      If the discussion's phase is not composing, stop.
+      If the packet's question id is at most the last question id, stop.
+      Let the trimmed question be the packet's question trimmed.
+      If the trimmed question is "", stop.
+      Let the question be the first 200 letters of the packet's question.
+      Set the discussion's last question to the packet's question id.
+      Set the discussion's question to the question.
+      Converse with the discussion's actor about the question.
+      Set the discussion's phase to waiting.
+    For replying:
+      If the discussion's phase is not waiting, stop.
+      If the packet's question id is not the last question id, stop.
+      Set the discussion's transcript to the first 2000 letters of the packet's transcript.
+      Set the discussion's wording to the first 2000 letters of the packet's wording.
+      Set the discussion's page to the discussion's wording.
+      Set the discussion's remainder to the caption remainder for the discussion's page.
+      Set the discussion's phase to answering.
+    For paging:
+      If the discussion's phase is not answering, stop.
+      Let the rest be the discussion's remainder.
+      If the rest is "":
+        Set the discussion's phase to composing.
+      Otherwise:
+        Set the discussion's page to the rest.
+        Set the discussion's remainder to the caption remainder for the rest.
+    For closing:
+      Set the discussion's phase to closed.
+      Set the discussion's actor to "".
+      Set the discussion's question to "".
+      Set the discussion's wording to "".
+      Set the discussion's transcript to "".
+      Set the discussion's page to "".
+      Set the discussion's remainder to "".
+
+Section Presentation.
+
+To draw the talk box:
+  Fill Screen from 0 by 80 with 160 over 16 as 3.
+  Fill Screen from 2 by 82 with 156 over 14 as 0.
+  Inscribe (the first 23 letters of Talk's actor) at 8 by 85.
+  Depending on Talk's phase:
+    For composing:
+      Caption "What would you like to ask?".
+    For waiting:
+      Caption "Thinking...".
+    Otherwise:
+      Caption Talk's page.

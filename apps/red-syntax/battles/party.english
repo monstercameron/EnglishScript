@@ -1,0 +1,120 @@
+Use structured English.
+Chapter Party.
+This chapter shares only switch, replace, revive, catch result and attempt the catch.
+
+From Adventure, use Foundation.
+Use the Battle chapter.
+
+Section Catch rates.
+
+The catch rates are rate, in that order:
+  "Pidgey" has 255.
+  "Rattata" has 255.
+  "Spearow" has 255.
+  "Caterpie" has 255.
+  "Weedle" has 255.
+  "Metapod" has 120.
+  "Kakuna" has 120.
+  "Pikachu" has 190.
+  "Nidoran F" has 235.
+  "Nidoran M" has 235.
+
+Section Party selection.
+
+To send a member (fighter) from a slot (party slot):
+  Let the occupant be item the slot of Team's members or else fail because "That slot is empty.".
+  Require the member to be the same fighter as the occupant.
+  Set Team's selected to the slot.
+  Calm the member.
+
+To switch to a choice (number):
+  If the choice is less than 1 or the choice is more than 6 or the choice is not (the choice rounded down):
+    Set Team's notice to "NO POKEMON".
+    Stop.
+  Let the slot (party slot) be the choice.
+  Let the candidate be item the slot of Team's members.
+  If the candidate is nothing:
+    Set Team's notice to "NO POKEMON".
+    Stop.
+  If the candidate's health is 0 HP:
+    Set Team's notice to "FAINTED".
+    Stop.
+  Send the candidate from the slot.
+  Set Team's notice to "READY".
+
+To revive:
+  For each member in Team's members:
+    Heal the member.
+
+To replace:
+  Require Combat's outcome to be fainted.
+  Let the slots be Team's members with their positions.
+  Let the other slots be the slots where its position is not Team's selected.
+  Let the reserves be the other slots where its value's health is more than 0 HP.
+  Let the first reserve be the first of the reserves.
+  If the first reserve is not nothing:
+    Let the slot (party slot) be the first reserve's position.
+    Let the candidate be the first reserve's value.
+    Send the candidate from the slot.
+    Set Combat's active to 1.
+    Set Combat's outcome to nothing.
+    Announce "Go! {Combat's ally's species}!".
+    Stop.
+  Heal Combat's ally.
+  Set Combat's active to 0.
+  Set Combat's outcome to loss.
+
+Section Catching.
+
+To recruit a fighter:
+  Require Team's count to be less than 6.
+  Calm the fighter.
+  Set the fighter's experience to the experience needed for the fighter's species at the fighter's level.
+  Add the fighter to Team's members.
+
+To work out the catch limit (byte) for a fighter:
+  Let the current HP be the fighter's health / 1 HP.
+  Let the maximum HP be the fighter's maximum health / 1 HP.
+  Let the divisor be the larger of 1 and ((the current HP / 4) rounded down).
+  Let the allowance be (the maximum HP * 255 / 12) rounded down.
+  Let the limit be (the allowance / the divisor) rounded down.
+  The answer is the smaller of 255 and the limit.
+
+A catch result is one of ineligible, full party, broke free or caught.
+
+To attempt the catch, giving a result (catch result):
+  On return:
+    If the result is caught:
+      Expect Team's count to have increased by 1.
+      Expect the last of Team's members to be the same fighter as Combat's foe.
+      Expect Combat's outcome to be caught.
+    Otherwise:
+      Expect Team's members to be unchanged.
+      Expect Combat's outcome to be unchanged.
+    If the result is one of ineligible or full party:
+      Expect Combat's seed to be unchanged.
+
+  If Combat's active is 0 or Combat's challenger is not wild:
+    Set the result to ineligible.
+    Stop.
+  If Team's count is at least 6:
+    Set the result to full party.
+    Stop.
+  Let the target be Combat's foe.
+  Let the entry be the catch rates for the target's species or else fail because "No catch rate for {the target's species}.".
+  Roll.
+  Let the first draw be Combat's seed.
+  If the first draw is more than the entry's rate:
+    Set the result to broke free.
+    Stop.
+  Let the limit be the catch limit for the target.
+  Roll.
+  Let the second draw be Combat's seed.
+  If the second draw is more than the limit:
+    Set the result to broke free.
+    Stop.
+  Recruit the target.
+  Set Combat's active to 0.
+  Set Combat's outcome to caught.
+  Set the result to caught.
+  Report "Caught {the target's species}!".

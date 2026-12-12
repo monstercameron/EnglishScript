@@ -490,22 +490,38 @@ class EnglishError(Exception):
         line, text = found if isinstance(found, tuple) else (self.line, found)
         if line is None:
             return None
-        return {"line": line.number, "text": text}
+        if line.source_map is None:
+            number = line.number
+        else:
+            origin = line.original_at(0, len(line.text))
+            if origin is None or origin.synthetic:
+                return None
+            number = origin.line
+        return {"line": number, "text": text}
 
     def render(self, filename=None, location=True):
         chapter = chapter_of(self.line)
         where, sentence = None, None
         col, width = self.col, self.width
         if self.line is not None:
-            phys_num, phys_text, col, width = self.line.physical_at(self.col, self.width)
-            where = f"line {phys_num}"
-            if self.line.library:
-                where = f"{where} of the {self.line.library} library"
-            elif chapter is not None:
-                where = f"{chapter.file}, {where}"
-            elif filename:
-                where = f"{filename}, {where}"
-            sentence = phys_text
+            if self.line.source_map is None:
+                line_number, sentence, col, width = self.line.physical_at(self.col, self.width)
+            else:
+                original = self.line.original_at(self.col, self.width)
+                if original is not None:
+                    line_number = original.line
+                    sentence = self.line.source_map.line_text(original.line)
+                    col, width = original.column, original.width
+                else:
+                    line_number, sentence, col, width = None, None, None, 1
+            if line_number is not None:
+                where = f"line {line_number}"
+                if self.line.library:
+                    where = f"{where} of the {self.line.library} library"
+                elif chapter is not None:
+                    where = f"{chapter.file}, {where}"
+                elif filename:
+                    where = f"{filename}, {where}"
         notes = [f"(while doing {place(caller)}: {caller.text.strip()})" for caller in self.trace]
         if chapter is not None and chapter.used_at is not None:
             used = chapter.used_at
@@ -544,6 +560,8 @@ class Token:
     text: str
     col: int
     value: object = None
+    span_end: int | None = None
+    source_text: str | None = None
 
     @property
     def low(self):
@@ -551,7 +569,7 @@ class Token:
 
     @property
     def end(self):
-        return self.col + len(self.text)
+        return self.span_end if self.span_end is not None else self.col + len(self.text)
 
     def is_word(self, *words):
         return self.kind == "WORD" and self.low in words
@@ -579,6 +597,9 @@ class Line:
     question: bool = False
     end_number: int = 0
     segments: list = field(default_factory=list, repr=False)
+    source_map: object = field(default=None, repr=False)
+    source_offsets: list = field(default_factory=list, repr=False)
+    math_symbols: bool = False
 
     def physical_at(self, col, width=1):
         default_text = self.raw if self.raw is not None else self.text
@@ -592,6 +613,35 @@ class Line:
         phys_num, phys_raw, j_start, j_end, phys_indent = self.segments[-1]
         phys_col = min(len(phys_raw), phys_indent + max(0, col - j_start))
         return phys_num, phys_raw, phys_col, max(1, width or 1)
+
+    def original_at(self, col, width=1):
+        if self.source_map is None:
+            return None
+        if col is None:
+            origins = [self.source_map.locate(offset, 1) for offset in self.source_offsets if offset is not None]
+            origins = [origin for origin in origins if origin is not None]
+            if not origins or len({origin.line for origin in origins}) != 1:
+                return None
+            line = origins[0].line
+            source_line = self.source_map.line_text(line)
+            if source_line is None:
+                return None
+            return type(origins[0])(line, 0, len(source_line), any(origin.synthetic for origin in origins))
+        if col < 0:
+            return None
+        if col >= len(self.source_offsets):
+            return self.source_map.locate(len(self.source_map.text), 0)
+        offsets = self.source_offsets[col:min(len(self.source_offsets), col + max(1, width))]
+        if not offsets or offsets[0] is None:
+            return None
+        span = self.source_map.locate(offsets[0], len(offsets))
+        if span is None:
+            return None
+        if len(offsets) > 1:
+            expected = list(range(offsets[0], offsets[0] + len(offsets)))
+            if offsets != expected:
+                return None
+        return span
 
 
 _RESERVED_S_WORDS = frozenset({
@@ -725,7 +775,9 @@ TOKEN_RE = re.compile(
   | (?P<NUMBER>[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?|[0-9]+(?:\.[0-9]+)?)
   | (?P<POS>'s\b)
   | (?P<WORD>[^\W\d_]\w*)
-  | (?P<PUNCT><=|>=|[()+\-*/<>=,.:])
+  | (?P<MATH_DOMAIN>∞)
+  | (?P<MATH><=>|!=|=>|\|\||[@×√≤≥≠∧∨¬∈∉⊆⇒⇔∀∃∏→·|])
+  | (?P<PUNCT><=|>=|[()\[\]+\-*/<>=,.:])
   | (?P<WS>\s+)
     """,
     re.VERBOSE,
@@ -815,7 +867,7 @@ def _symbol_advice(text, pos, line):
             ". , : ( ) + - * / $ %.", "marks", pos, 1, None)
 
 
-def tokenize(text, line, start, end, partial=None):
+def tokenize(text, line, start, end, partial=None, *, math_symbols=False):
     """Tokens for text[start:end]. Columns are positions in the whole line.
 
     If `partial` is a list, the tokens read before a problem are left in it.
@@ -840,6 +892,11 @@ def tokenize(text, line, start, end, partial=None):
             message, hint, rule, at, width, fix = _symbol_advice(text, pos, line)
             raise EnglishError(message, line, at, width, hint, teach=rule, fix=fix)
         kind, raw = m.lastgroup, m.group()
+        if math_symbols and raw == "Σ" and re.match(r"\s*(?:\(|[^\W\d_]\w*\s+∈)", text[m.end():end]):
+            kind = "MATH"
+        if not math_symbols and (kind in ("MATH", "MATH_DOMAIN") or raw in ("[", "]")):
+            message, hint, rule, at, width, fix = _symbol_advice(text, pos, line)
+            raise EnglishError(message, line, at, width, hint, teach=rule, fix=fix)
         if kind in ("NUMBER", "MONEY", "PERCENT") and "," in raw and raw.lstrip("$€£¥").startswith("0"):
             raise EnglishError(f'"{raw}" has a comma in the wrong place: a comma marks thousands, as in 1,000.',
                                line, pos, len(raw), "Write the number without the comma.", teach="number_form",
@@ -861,6 +918,9 @@ def tokenize(text, line, start, end, partial=None):
                 value = raw[1:-1].replace('""', '"')
             tokens.append(Token(kind, raw, pos, value))
         pos = m.end()
+    if math_symbols:
+        from ._math_notation import normalize
+        tokens[:] = normalize(tokens)
     return tokens
 
 
@@ -895,7 +955,8 @@ def _straight_apostrophes(line):
     return "".join(chars)
 
 
-def read_source(source, library=None, problems=None, unit=None):
+def read_source(source, library=None, problems=None, unit=None, source_map=None, math_symbols=None,
+                inherited_version=None):
     """Source text -> top-level Lines, each with its indented children.
 
     `library` names the library whose SOURCE this is, so that its lines are
@@ -917,30 +978,52 @@ def read_source(source, library=None, problems=None, unit=None):
     # as written, so `raw` keeps them. Each is one character for one, so the columns agree.
     # Inside a quoted text, a curly apostrophe stays as it was written.
     as_written = source.splitlines()
+    if math_symbols is None:
+        header = None
+        for physical in source.splitlines():
+            first = _strip_comment(physical).strip()
+            if not first:
+                continue
+            header = re.fullmatch(r"EnglishScript\s+([0-9]+)\.([0-9]+)\.", first, re.IGNORECASE)
+            break
+        math_symbols = (tuple(map(int, header.groups())) >= (1, 25) if header
+                        else getattr(inherited_version, "math_symbols", False))
+    if source_map is not None and source_map.text != source:
+        raise ValueError("The source map text must match the source passed to read_source.")
     source = "\n".join(_straight_apostrophes(line) for line in
                        source.replace("“", '"').replace("”", '"').split("\n"))
+    source_line_offsets = []
+    if source_map is not None:
+        source_offset = 0
+        for physical in source.splitlines(keepends=True):
+            source_line_offsets.append(source_offset)
+            source_offset += len(physical)
+        if source and not source.endswith(("\n", "\r", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029")):
+            source_line_offsets.append(source_offset)
     written = []
     blank_since = False
     for number, straight in enumerate(source.splitlines(), 1):
+        line_offset = source_line_offsets[number - 1] if source_map is not None else 0
         if not straight.strip():
             blank_since = True
             continue
         text = _strip_comment(straight).rstrip()
         if text.strip():
             raw = as_written[number - 1] if number <= len(as_written) else straight
-            written.append((number, raw, text, blank_since))
+            written.append((number, raw, text, blank_since, line_offset))
             blank_since = False
     lines = []
     k = 0
     while k < len(written):
-        number, raw, text, _ = written[k]
+        number, raw, text, _, line_offset = written[k]
         indent = len(text) - len(text.lstrip())
         end_number = number
         joined_any = False
         segments = [(number, raw, indent, len(text), indent)]
+        source_offsets = list(range(line_offset, line_offset + len(text))) if source_map is not None else []
         if "\t" not in text[:indent]:
             while k + 1 < len(written):
-                nxt_num, nxt_raw, nxt_text, nxt_blank = written[k + 1]
+                nxt_num, nxt_raw, nxt_text, nxt_blank, nxt_offset = written[k + 1]
                 nxt_indent = _indent_of(nxt_text)
                 nxt_tab = "\t" in nxt_text[:nxt_indent]
                 if nxt_tab and _can_continue_onto(text, indent, nxt_text, nxt_blank, False):
@@ -950,6 +1033,8 @@ def read_source(source, library=None, problems=None, unit=None):
                     j_start = len(text) + 1
                     piece = nxt_text.lstrip()
                     text = text + " " + piece
+                    if source_map is not None:
+                        source_offsets.extend([None] + list(range(nxt_offset + nxt_indent, nxt_offset + len(nxt_text))))
                     segments.append((nxt_num, nxt_raw, j_start, len(text), nxt_indent))
                     end_number = nxt_num
                     joined_any = True
@@ -960,12 +1045,15 @@ def read_source(source, library=None, problems=None, unit=None):
                 j_start = len(text) + 1
                 piece = nxt_text.lstrip()
                 text = text + " " + piece
+                if source_map is not None:
+                    source_offsets.extend([None] + list(range(nxt_offset + nxt_indent, nxt_offset + len(nxt_text))))
                 segments.append((nxt_num, nxt_raw, j_start, len(text), nxt_indent))
                 end_number = nxt_num
                 joined_any = True
                 k += 1
         line = Line(number, text, indent, library=library, unit=unit, raw=None if joined_any else raw,
-                    end_number=end_number, segments=segments if joined_any else [])
+                    end_number=end_number, segments=segments if joined_any else [], source_map=source_map,
+                    source_offsets=source_offsets, math_symbols=math_symbols)
         if lines:
             lines[-1].after = line
         lines.append(line)
@@ -980,7 +1068,7 @@ def read_source(source, library=None, problems=None, unit=None):
             line.text = text
         tokens = []
         try:
-            tokenize(text, line, indent, len(text), tokens)
+            tokenize(text, line, indent, len(text), tokens, math_symbols=math_symbols)
         except EnglishError as error:
             report(error)
             line.broken = True
@@ -1031,7 +1119,7 @@ QUESTION_WORDS = {
 }
 # Sentences that open a block, by their first word ("For example" is not one).
 OPENERS = (
-    "if", "otherwise", "for", "repeat", "while", "try", "to", "whenever", "together",
+    "if", "otherwise", "for", "repeat", "while", "try", "to", "whenever", "together", "inside",
     "using", "suppose", "consider", "possibility", "provided", "policy", "imagine", "propose",
     "inputs", "examples", "counterexamples",
 )

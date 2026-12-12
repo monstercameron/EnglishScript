@@ -1,0 +1,47 @@
+EnglishScript 1.41.
+
+To calculate discount for a purchase (money), giving (money):
+  This verb may be rewritten.
+  This verb works only when the purchase is at least $0.
+  This verb changes nothing.
+  This verb produces no external effects.
+  This verb never fails.
+  By the end, the answer is at least $0.
+  By the end, the answer is at most 20% of the purchase.
+  The answer is 10% of the purchase.
+
+Calculate discount for $400 and let the original discount be the result.
+Say "On a $400 purchase, the original discount is {the original discount}."
+
+A revision called summer rates for calculate discount:
+  If the purchase is at least $500:
+    The answer is 20% of the purchase.
+  The answer is 5% of the purchase.
+
+Install summer rates.
+Let the summer revision be the active revision of calculate discount.
+Say "The summer rates are active as revision {the summer revision}."
+Calculate discount for $400 and let the summer low discount be the result.
+Calculate discount for $600 and let the summer high discount be the result.
+Say "On a $400 purchase, the summer discount is {the summer low discount}."
+Say "On a $600 purchase, the summer discount is {the summer high discount}."
+
+A revision called capped rates for calculate discount:
+  Let raw (money) be 20% of the purchase.
+  If raw is more than $50:
+    The answer is $50.
+  The answer is raw.
+
+Install capped rates.
+Let the capped revision be the active revision of calculate discount.
+Say "The capped rates are active as revision {the capped revision}."
+Calculate discount for $200 and let the capped low discount be the result.
+Calculate discount for $600 and let the capped high discount be the result.
+Say "On a $200 purchase, the capped discount is {the capped low discount}."
+Say "On a $600 purchase, the capped discount is {the capped high discount}."
+
+Restore calculate discount to the original.
+Let the restored revision be the active revision of calculate discount.
+Say "After restoration, the active revision is {the restored revision}."
+Calculate discount for $600 and let the restored discount be the result.
+Say "After restoration, the discount on a $600 purchase is {the restored discount}."
