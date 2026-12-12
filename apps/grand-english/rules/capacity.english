@@ -1,0 +1,28 @@
+EnglishScript 1.41.
+Use the schema chapter.
+
+Let the parking capacity always be 6.
+
+To work out the commitment (yes or no) of a visit (stay) at a moment (number):
+  Depending on the visit's status:
+    For confirmed or present:
+      The answer is yes.
+    For held:
+      The answer is whether visit's expires is more than moment.
+    For cancelled, missed, departed or expired:
+      The answer is no.
+
+To work out the service load (number) for a kind (text) on a day (number) at a moment (number)
+  from a register (list of extras) with a calendar (list of stays):
+  Let promises be register where its kind is kind and its day is day and its status is not cancelled.
+  Let count be 0.
+  For each item in promises:
+    Let visit be the first of (calendar where each row's id is item's stay) or else fail because "A service has no stay.".
+    If the commitment of visit at moment is yes:
+      Add item's quantity to count.
+  The answer is count.
+
+To work out the room coverage (yes or no) for a worker (text) from a start (number) to a finish (number)
+  with a roster (list of shifts):
+  Let qualified be roster where its staff is worker and its duty is "rooms" and its qualified is yes.
+  The answer is whether the number of items in (qualified where its start is at most start and its finish is at least finish) is more than 0.

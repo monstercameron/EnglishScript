@@ -1,0 +1,415 @@
+Use structured English.
+Chapter Bookings.
+Use the schema chapter.
+Use the capacity chapter.
+Use the prices chapter.
+Use the service library.
+
+A booking instruction is one of availability, quote, confirm, amend or apply change.
+A change stage is one of proposed or applied.
+A change stage begins as proposed.
+A change stage may move from proposed to applied.
+
+A revision offer is a record with an id (text), a stay (text), an author (text), a revision (number),
+  an arrival (number), a departure (number), a party (number), a room (text), a rate (money),
+  a fee (money), a difference (money), an expires (number), and a status (change stage).
+A payment outcome is one of unknown, success or failed.
+A payment outcome begins as unknown.
+A payment outcome may move from unknown to success.
+A payment outcome may move from unknown to failed.
+
+A booking attempt is a record with an id (text), a stay (text), and a status (payment outcome).
+A vacancy is a record with a category (text), a count (number) and a rate (money).
+A booking offer is a record with an id (text), a category (text), a rate (money), an arrival (number),
+  a departure (number), a deposit (money), a room total (money), a parking total (money),
+  a sales tax (money), a lodging tax (money), a levy (money), a total (money), a balance (money),
+  an expiry (number), and a cancellation deadline (number).
+
+From the context:
+  Action as instruction (booking instruction).
+  Principal as identity (account).
+  Now as moment (number).
+  Fresh as reference (text).
+  Caller as origin (text).
+
+From the records:
+  Rooms as inventory (list of rooms).
+  Stays as visits (list of stays).
+  Extras as orders (list of extras).
+  Delegations as grants (list of delegations).
+
+Section Shared inventory.
+
+To work out the availability check (yes or no) of a chamber (room) from a first day (number)
+  to a last day (number) with a previous (text):
+  If chamber's condition is closed:
+    The answer is no.
+  For each visit in visits:
+    If visit's id is previous or visit's room is not chamber's id:
+      Skip this visit.
+    If visit's departure is at most first day or visit's arrival is at least last day:
+      Skip this visit.
+    If the commitment of visit at moment is yes:
+      The answer is no.
+  The answer is yes.
+
+To check parking from a first day (number) to a last day (number):
+  Let day be first day.
+  While day is less than last day:
+    Let promised be the service load for "parking" on day at moment from orders with visits.
+    If promised is at least the parking capacity:
+      Fail because "Parking is full for at least one night.".
+    Add 1 to day.
+
+To hold parking for a visit (stay):
+  Let day be visit's arrival.
+  While day is less than visit's departure:
+    Let extra be an extra whose id is "{visit's id}-parking-{day}", stay is visit's id,
+      kind is "parking", day is day, quantity is 1, price is the parking rate, and status is held.
+    Save extra in extras.
+    Add 1 to day.
+
+To update the waiting request with a chosen room (text):
+  From the records:
+    Waiting as queue (list of waiting requests).
+  For each ticket in queue:
+    If ticket's id is not reference:
+      Skip this ticket.
+    Let updated be a copy of ticket whose status is "waitlisted",
+      and reason is "No compatible room remained at this position.".
+    If chosen room is not "":
+      Set updated to a copy of ticket whose status is "held",
+        and reason is "A new 15 minute hold was available at this position.".
+    Save updated in waiting.
+
+Section Searches and quotes.
+
+To search rooms:
+  From the request:
+    Arrival (number).
+    Departure (number).
+    Party (number).
+    Category (text).
+    Accessible (yes or no) or no.
+    Parking (yes or no) or no.
+    Guest as lead (text) or "".
+    Group as group reference (text) or "".
+
+  If arrival is not arrival rounded down or departure is not departure rounded down or party is not party rounded down:
+    Fail because "Dates and party size must be whole numbers.".
+  If arrival is less than (moment / 1440) rounded down or departure is more than arrival + 365:
+    Fail because "Choose a future stay or today, for up to a year.".
+  If departure is at most arrival or party is less than 1:
+    Fail because "Give valid dates and a positive party size.".
+  If parking is yes:
+    Check parking from arrival to departure.
+
+  Let count be 0.
+  Let chosen be "".
+  Let rate be $0.
+  Let specialized be yes.
+  For each chamber in inventory:
+    If chamber's category is not category or chamber's capacity is less than party:
+      Skip this chamber.
+    If accessible is yes and chamber's accessible is no:
+      Skip this chamber.
+    If the availability check of chamber from arrival to departure with "" is no:
+      Skip this chamber.
+    Add 1 to count.
+    If chosen is "" or (specialized is yes and chamber's accessible is no):
+      Set chosen to chamber's id.
+      Set rate to chamber's rate.
+      Set specialized to chamber's accessible.
+
+  If instruction is availability:
+    Let summary be a vacancy whose category is category, count is count, and rate is rate.
+    Reply with summary.
+    Stop.
+  If origin is "waiting":
+    Update the waiting request with chosen.
+    If chosen is "":
+      Stop.
+  If chosen is "":
+    Fail because "No compatible room is free for the entire stay.".
+  If identity's role is hotel guest:
+    Set lead to identity's id.
+  If lead is "":
+    Fail because "Name the lead guest.".
+  If origin is not "groups":
+    Set group reference to "".
+  For each visit in (visits where each visit's id is reference):
+    Fail because "This booking reference already exists.".
+
+  Let expiry be moment + 15.
+  Let reservation be a stay whose id is reference, guest is lead, payer is lead, room is chosen,
+    category is category, party is party, accessible is accessible, arrival is arrival,
+    departure is departure, rate is rate, deposit is rate, status is held,
+    expires is expiry, checkout is departure * 1440 + 660, group is group reference, and revision is 1.
+  Let nights be departure - arrival.
+  Let base be nights * rate.
+  Let parking charge be $0.
+  If parking is yes:
+    Hold parking for reservation.
+    Set parking charge to nights * the parking rate.
+  Let sales be the sales duty on (base + parking charge).
+  Let lodging be the lodging duty on base.
+  Let levy be nights * the visitor levy.
+  Let total be base + parking charge + sales + lodging + levy.
+  Let deadline be (arrival - 1) * 1440 + 1080.
+  Let offer be a booking offer whose id is reference, category is category, rate is rate,
+    arrival is arrival, departure is departure, deposit is rate, room total is base,
+    parking total is parking charge, sales tax is sales, lodging tax is lodging, levy is levy,
+    total is total, balance is total - rate, expiry is expiry, and cancellation deadline is deadline.
+  Save reservation in stays.
+  Reply with offer.
+
+Section Payment references.
+
+To work out the matching stay (stay, if any) for a stay id (text):
+  For each visit in visits:
+    If visit's id is not stay id:
+      Skip this visit.
+    If identity's role is hotel guest and visit's guest is not identity's id:
+      Skip this visit.
+    The answer is visit.
+  The answer is nothing.
+
+To record an outcome (payment outcome) for a visit (stay) with a receipt id (text),
+  giving (booking attempt):
+  From the records:
+    Booking attempts as attempts (list of booking attempts).
+  If receipt id is "":
+    Fail because "Give a payment reference.".
+  Let attempt be a booking attempt whose id is receipt id, stay is visit's id, and status is unknown.
+  For each prior in attempts:
+    If prior's stay is visit's id and prior's status is success:
+      Fail because "This deposit was already received.".
+    If prior's id is receipt id and prior's stay is not visit's id:
+      Fail because "That payment reference belongs to another stay.".
+    If prior's stay is visit's id and prior's status is unknown and prior's id is not receipt id:
+      Fail because "Resolve the existing payment before trying again.".
+    If prior's id is receipt id:
+      If prior's status is not unknown:
+        Fail because "That payment attempt is already resolved.".
+      Set attempt to prior.
+  If outcome is not unknown:
+    Set attempt to a copy of attempt whose status is outcome.
+  Save attempt in booking attempts.
+  The answer is attempt.
+
+Section Deposits.
+
+To refund a deposit (text) for a visit (stay) with a reason (text):
+  Let refund be a return request whose id is "{visit's id}-late-return", stay is visit's id,
+    payer is visit's payer, payment is deposit, status is requested, reason is reason,
+    actor is identity's id, amount is visit's deposit, requested is moment, and updated is moment.
+  Save refund in returns.
+  Let lapsed be visit.
+  If visit's status is held:
+    Set lapsed to a copy of visit whose status is expired and whose revision is visit's revision + 1.
+    Save lapsed in stays.
+  Reply with lapsed.
+
+To confirm extras for a visit (stay):
+  For each item in orders:
+    If item's stay is not visit's id or item's status is not held:
+      Skip this item.
+    Let parking order be a copy of item whose status is reserved.
+    Save parking order in extras.
+    If item's kind is "parking":
+      Let charge be item's price * item's quantity.
+      Let tax be the sales duty on charge.
+      Let entry be a posting whose id is "{item's id}-charge", stay is visit's id,
+        payer is visit's payer, kind is "parking", amount is charge,
+        tax is tax, day is item's day, and reference is item's id.
+      Save entry in postings.
+
+To complete the reservation for a visit (stay) with a payment id (text):
+  Let booking be a copy of visit whose status is confirmed and whose revision is visit's revision + 1.
+  Confirm extras for visit.
+  Save booking in stays.
+  Let receipt be a letter whose id is payment id, stay is visit's id, recipient is visit's payer,
+    sender is "desk", body is "Reservation {visit's id} confirmed. Deposit received: {visit's deposit}.",
+    kind is "receipt", minute is moment, and status is "queued".
+  Let notice be a copy of receipt whose id is "{payment id}-notice", recipient is "desk",
+    and kind is "confirmation".
+  Save receipt in letters.
+  Save notice in letters.
+  Reply with booking.
+
+Section Confirmation.
+
+To work out the room check (yes or no) for a visit (stay):
+  For each chamber in (inventory where each chamber's id is visit's room):
+    The answer is the availability check of chamber from visit's arrival to visit's departure with visit's id.
+  The answer is no.
+
+To process the deposit:
+  From the request:
+    Stay as stay id (text).
+    Payment reference (text) or "".
+    Payment as outcome (payment outcome).
+    Accepted (yes or no) or no.
+
+  Let visit be the matching stay for stay id.
+  If visit is nothing:
+    Fail because "This reservation is unavailable.".
+  If visit's group is not "" and origin is not "groups":
+    Fail because "Confirm this stay with the group.".
+  Depending on visit's status:
+    For confirmed:
+      Reply with visit.
+      Stop.
+    For present, departed, cancelled or missed:
+      Fail because "This stay cannot be confirmed.".
+    For held or expired:
+      If accepted is no:
+        Fail because "Accept the quoted terms before confirming.".
+
+  Record outcome for visit with payment reference and let attempt be the result.
+  If attempt's status is not success:
+    Reply with attempt.
+    Stop.
+
+  Let payment id be "{stay id}-deposit".
+  Let payment be a posting whose id is payment id, stay is stay id, payer is visit's payer,
+    kind is "payment", amount is visit's deposit, tax is $0,
+    day is (moment / 1440) rounded down, and reference is payment reference.
+  Save payment in postings.
+
+  If visit's status is expired or moment is at least visit's expires:
+    Refund payment id for visit with "The hold expired.".
+    Stop.
+  If the room check for visit is no:
+    Refund payment id for visit with "The room is no longer available.".
+    Stop.
+  Complete the reservation for visit with payment id.
+
+Section Changing a booking without losing the original reservation.
+
+To work out the permission (yes or no) for a visit (stay):
+  If identity's id is visit's guest:
+    The answer is yes.
+  For each grant in (grants where each grant's stay is visit's id and grant's guest is identity's id and grant's status is "active" and moment is less than grant's expires):
+    The answer is yes.
+  The answer is no.
+
+To work out the eligible stay (stay, if any) for a code (text):
+  For each visit in visits:
+    If visit's id is code and the permission for visit is yes:
+      The answer is visit.
+  The answer is nothing.
+
+To check the revision for a visit (stay) with an offer (revision offer):
+  If visit's revision is not offer's revision:
+    Fail because "The original reservation changed. Request a fresh price.".
+  If visit's status is not confirmed and visit's status is not present:
+    Fail because "Only confirmed or occupied stays can change.".
+  If offer's departure is at most offer's arrival or offer's departure is more than offer's arrival + 365:
+    Fail because "Give a stay of one to 365 nights.".
+  If offer's party is less than 1:
+    Fail because "Choose a positive party size.".
+  If visit's status is present and (offer's arrival is not visit's arrival or offer's room is not visit's room):
+    Fail because "An occupied stay needs a supervised room move.".
+  If visit's checkout is not visit's departure * 1440 + 660:
+    Fail because "Resolve the existing late departure first.".
+  If offer's departure * 1440 + 660 is at most moment:
+    Fail because "The revised checkout has already passed.".
+  If visit's status is confirmed and offer's arrival is less than (moment / 1440) rounded down:
+    Fail because "The new arrival is in the past.".
+  If offer's arrival is not visit's arrival and moment is more than visit's arrival * 1440 - 360:
+    Fail because "Changing the arrival now needs a review of the cancellation fee.".
+  For each item in orders:
+    If item's stay is not visit's id or item's status is cancelled:
+      Skip this item.
+    If item's day is less than offer's arrival or item's day is at least offer's departure:
+      Fail because "Resolve the extras outside the proposed stay first.".
+    If item's kind is "parking" and offer's departure is more than visit's departure:
+      Fail because "Arrange parking for the additional nights before extending.".
+  Let found be no.
+  For each chamber in inventory:
+    If chamber's id is not offer's room:
+      Skip this chamber.
+    If chamber's category is not visit's category or chamber's capacity is less than offer's party:
+      Fail because "The proposed room does not fit the booking.".
+    If visit's accessible is yes and chamber's accessible is no:
+      Fail because "The agreed accessibility features are required.".
+    If the availability check of chamber from offer's arrival to offer's departure with visit's id is no:
+      Fail because "Another promise or a closure prevents the change.".
+    If chamber's rate is not visit's rate:
+      Fail because "A rate difference requires a new deposit quote.".
+    Set found to yes.
+  If found is no:
+    Fail because "Choose a known room.".
+
+To price the change:
+  From the request:
+    Stay as stay id (text).
+    Arrival (number).
+    Departure (number).
+    Party (number).
+    Room as room id (text) or "".
+  Let visit be the eligible stay for stay id.
+  If visit is nothing:
+    Fail because "This stay is unavailable.".
+  If room id is "":
+    Set room id to visit's room.
+  Let fee be $0.
+  If departure is less than visit's departure and moment is more than departure * 1440 - 360:
+    Set fee to visit's rate.
+  Let nightly charge be the night cost at visit's rate.
+  Let added nights be departure - arrival - (visit's departure - visit's arrival).
+  Let difference be added nights * nightly charge + fee.
+  Let expiry be moment + 15.
+  If departure is less than visit's departure and fee is $0 and expiry is more than departure * 1440 - 360:
+    Set expiry to departure * 1440 - 359.
+  Let offer be a revision offer whose id is reference, stay is stay id, author is identity's id,
+    revision is visit's revision, arrival is arrival, departure is departure, party is party,
+    room is room id, rate is visit's rate, fee is fee, difference is difference, expires is expiry, and status is proposed.
+  Check the revision for visit with offer.
+  Save offer in revisions.
+  Reply with offer.
+
+To work out the selected revision (revision offer, if any) for a code (text) from a selection (list of revision offers):
+  The answer is the first of (selection where each row's id is code and row's author is identity's id).
+
+To accept the change:
+  From the request:
+    Revision as code (text).
+    Accepted (yes or no) or no.
+  From the records:
+    Revisions as changes (list of revision offers).
+  If accepted is no:
+    Fail because "Accept the price and dates before changing the reservation.".
+  Let offer be the selected revision for code from changes.
+  If offer is nothing:
+    Fail because "This revision is unavailable.".
+  If moment is at least offer's expires:
+    Fail because "The price expired. The original booking is unchanged.".
+  Let visit be the eligible stay for offer's stay.
+  If visit is nothing:
+    Fail because "This stay is unavailable.".
+  Check the revision for visit with offer.
+  Let updated be a copy of visit whose room is offer's room, party is offer's party,
+    arrival is offer's arrival, departure is offer's departure, checkout is offer's departure * 1440 + 660,
+    and revision is visit's revision + 1.
+  Let agreed be a copy of offer whose status is applied.
+  If offer's fee is more than $0:
+    Let charge be a posting whose id is offer's id, stay is visit's id, payer is visit's payer,
+      kind is "shortening", amount is offer's fee, tax is $0, day is offer's departure, and reference is offer's id.
+    Save charge in postings.
+  Save updated in stays.
+  Save agreed in revisions.
+  Reply with agreed.
+
+Section Entry point.
+
+Depending on instruction, covering every case:
+  For availability or quote:
+    Search rooms.
+  For confirm:
+    Process the deposit.
+  For amend:
+    Price the change.
+  For apply change:
+    Accept the change.

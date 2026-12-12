@@ -1,0 +1,87 @@
+{
+  "rooms": [
+    {"id": "101", "category": "classic", "capacity": 2, "rate": 140, "minutes": 35, "accessible": false, "condition": "ready", "revision": 1},
+    {"id": "102", "category": "classic", "capacity": 2, "rate": 140, "minutes": 35, "accessible": false, "condition": "ready", "revision": 1},
+    {"id": "103", "category": "classic", "capacity": 2, "rate": 140, "minutes": 35, "accessible": false, "condition": "ready", "revision": 1},
+    {"id": "104", "category": "classic", "capacity": 2, "rate": 140, "minutes": 35, "accessible": false, "condition": "ready", "revision": 1},
+    {"id": "105", "category": "king", "capacity": 2, "rate": 180, "minutes": 45, "accessible": true, "condition": "ready", "revision": 1},
+    {"id": "106", "category": "king", "capacity": 2, "rate": 180, "minutes": 45, "accessible": false, "condition": "ready", "revision": 1},
+    {"id": "201", "category": "classic", "capacity": 2, "rate": 140, "minutes": 35, "accessible": false, "condition": "ready", "revision": 1},
+    {"id": "202", "category": "classic", "capacity": 2, "rate": 140, "minutes": 35, "accessible": false, "condition": "ready", "revision": 1},
+    {"id": "203", "category": "king", "capacity": 2, "rate": 180, "minutes": 45, "accessible": false, "condition": "closed", "revision": 1},
+    {"id": "204", "category": "king", "capacity": 2, "rate": 180, "minutes": 45, "accessible": false, "condition": "ready", "revision": 1},
+    {"id": "205", "category": "suite", "capacity": 4, "rate": 260, "minutes": 60, "accessible": false, "condition": "ready", "revision": 1},
+    {"id": "206", "category": "suite", "capacity": 4, "rate": 260, "minutes": 60, "accessible": false, "condition": "ready", "revision": 1}
+  ],
+  "stays": [
+    {"id": "eden", "room": "105", "guest": "guest1", "payer": "guest1", "category": "king", "party": 2, "accessible": true, "arrival": -1, "departure": 0, "rate": 180, "deposit": 180, "status": "present", "expires": 0, "checkout": 660, "group": "", "revision": 1},
+    {"id": "rose", "room": "105", "guest": "guest2", "payer": "guest2", "category": "king", "party": 2, "accessible": true, "arrival": 0, "departure": 2, "rate": 180, "deposit": 180, "status": "confirmed", "expires": 0, "checkout": 3540, "group": "", "revision": 1},
+    {"id": "wren", "room": "103", "guest": "guest3", "payer": "guest3", "category": "classic", "party": 2, "accessible": false, "arrival": -1, "departure": 0, "rate": 140, "deposit": 140, "status": "present", "expires": 0, "checkout": 660, "group": "", "revision": 1},
+    {"id": "oak", "room": "202", "guest": "guest4", "payer": "guest4", "category": "classic", "party": 2, "accessible": false, "arrival": -1, "departure": 0, "rate": 140, "deposit": 140, "status": "present", "expires": 0, "checkout": 660, "group": "", "revision": 1},
+    {"id": "stay101", "room": "101", "guest": "guest5", "payer": "guest5", "category": "classic", "party": 2, "accessible": false, "arrival": -1, "departure": 1, "rate": 140, "deposit": 140, "status": "present", "expires": 0, "checkout": 2100, "group": "", "revision": 1},
+    {"id": "stay102", "room": "102", "guest": "guest6", "payer": "guest6", "category": "classic", "party": 2, "accessible": false, "arrival": -1, "departure": 1, "rate": 140, "deposit": 140, "status": "present", "expires": 0, "checkout": 2100, "group": "", "revision": 1},
+    {"id": "stay201", "room": "201", "guest": "guest7", "payer": "guest7", "category": "classic", "party": 2, "accessible": false, "arrival": -1, "departure": 1, "rate": 140, "deposit": 140, "status": "present", "expires": 0, "checkout": 2100, "group": "", "revision": 1},
+    {"id": "stay106", "room": "106", "guest": "guest8", "payer": "guest8", "category": "king", "party": 2, "accessible": false, "arrival": -1, "departure": 1, "rate": 180, "deposit": 180, "status": "present", "expires": 0, "checkout": 2100, "group": "", "revision": 1},
+    {"id": "stay204", "room": "204", "guest": "guest9", "payer": "guest9", "category": "king", "party": 2, "accessible": false, "arrival": -1, "departure": 1, "rate": 180, "deposit": 180, "status": "present", "expires": 0, "checkout": 2100, "group": "", "revision": 1},
+    {"id": "stay205", "room": "205", "guest": "guest10", "payer": "guest10", "category": "suite", "party": 2, "accessible": false, "arrival": -1, "departure": 1, "rate": 260, "deposit": 260, "status": "present", "expires": 0, "checkout": 2100, "group": "", "revision": 1},
+    {"id": "next103", "room": "103", "guest": "guest11", "payer": "guest11", "category": "classic", "party": 2, "accessible": false, "arrival": 0, "departure": 1, "rate": 140, "deposit": 140, "status": "confirmed", "expires": 0, "checkout": 2100, "group": "", "revision": 1},
+    {"id": "next202", "room": "202", "guest": "guest12", "payer": "guest12", "category": "classic", "party": 2, "accessible": false, "arrival": 0, "departure": 1, "rate": 140, "deposit": 140, "status": "confirmed", "expires": 0, "checkout": 2100, "group": "", "revision": 1},
+    {"id": "next104", "room": "104", "guest": "guest13", "payer": "guest13", "category": "classic", "party": 2, "accessible": false, "arrival": 0, "departure": 1, "rate": 140, "deposit": 140, "status": "confirmed", "expires": 0, "checkout": 2100, "group": "", "revision": 1},
+    {"id": "next206", "room": "206", "guest": "guest14", "payer": "guest14", "category": "suite", "party": 2, "accessible": false, "arrival": 0, "departure": 1, "rate": 260, "deposit": 260, "status": "confirmed", "expires": 0, "checkout": 2100, "group": "", "revision": 1}
+  ],
+  "postings": [
+    {"id": "eden-deposit", "stay": "eden", "payer": "guest1", "kind": "payment", "amount": 180, "tax": 0, "day": -1, "reference": "card-eden"},
+    {"id": "eden-night--1", "stay": "eden", "payer": "guest1", "kind": "room", "amount": 180, "tax": 23.6, "day": -1, "reference": "eden"},
+    {"id": "rose-deposit", "stay": "rose", "payer": "guest2", "kind": "payment", "amount": 180, "tax": 0, "day": -1, "reference": "card-rose"},
+    {"id": "wren-deposit", "stay": "wren", "payer": "guest3", "kind": "payment", "amount": 140, "tax": 0, "day": -1, "reference": "card-wren"},
+    {"id": "wren-night--1", "stay": "wren", "payer": "guest3", "kind": "room", "amount": 140, "tax": 18.8, "day": -1, "reference": "wren"},
+    {"id": "oak-deposit", "stay": "oak", "payer": "guest4", "kind": "payment", "amount": 140, "tax": 0, "day": -1, "reference": "card-oak"},
+    {"id": "oak-night--1", "stay": "oak", "payer": "guest4", "kind": "room", "amount": 140, "tax": 18.8, "day": -1, "reference": "oak"},
+    {"id": "stay101-deposit", "stay": "stay101", "payer": "guest5", "kind": "payment", "amount": 140, "tax": 0, "day": -1, "reference": "card-stay101"},
+    {"id": "stay101-night--1", "stay": "stay101", "payer": "guest5", "kind": "room", "amount": 140, "tax": 18.8, "day": -1, "reference": "stay101"},
+    {"id": "stay102-deposit", "stay": "stay102", "payer": "guest6", "kind": "payment", "amount": 140, "tax": 0, "day": -1, "reference": "card-stay102"},
+    {"id": "stay102-night--1", "stay": "stay102", "payer": "guest6", "kind": "room", "amount": 140, "tax": 18.8, "day": -1, "reference": "stay102"},
+    {"id": "stay201-deposit", "stay": "stay201", "payer": "guest7", "kind": "payment", "amount": 140, "tax": 0, "day": -1, "reference": "card-stay201"},
+    {"id": "stay201-night--1", "stay": "stay201", "payer": "guest7", "kind": "room", "amount": 140, "tax": 18.8, "day": -1, "reference": "stay201"},
+    {"id": "stay106-deposit", "stay": "stay106", "payer": "guest8", "kind": "payment", "amount": 180, "tax": 0, "day": -1, "reference": "card-stay106"},
+    {"id": "stay106-night--1", "stay": "stay106", "payer": "guest8", "kind": "room", "amount": 180, "tax": 23.6, "day": -1, "reference": "stay106"},
+    {"id": "stay204-deposit", "stay": "stay204", "payer": "guest9", "kind": "payment", "amount": 180, "tax": 0, "day": -1, "reference": "card-stay204"},
+    {"id": "stay204-night--1", "stay": "stay204", "payer": "guest9", "kind": "room", "amount": 180, "tax": 23.6, "day": -1, "reference": "stay204"},
+    {"id": "stay205-deposit", "stay": "stay205", "payer": "guest10", "kind": "payment", "amount": 260, "tax": 0, "day": -1, "reference": "card-stay205"},
+    {"id": "stay205-night--1", "stay": "stay205", "payer": "guest10", "kind": "room", "amount": 260, "tax": 33.2, "day": -1, "reference": "stay205"},
+    {"id": "next103-deposit", "stay": "next103", "payer": "guest11", "kind": "payment", "amount": 140, "tax": 0, "day": -1, "reference": "card-next103"},
+    {"id": "next202-deposit", "stay": "next202", "payer": "guest12", "kind": "payment", "amount": 140, "tax": 0, "day": -1, "reference": "card-next202"},
+    {"id": "next104-deposit", "stay": "next104", "payer": "guest13", "kind": "payment", "amount": 140, "tax": 0, "day": -1, "reference": "card-next104"},
+    {"id": "next206-deposit", "stay": "next206", "payer": "guest14", "kind": "payment", "amount": 260, "tax": 0, "day": -1, "reference": "card-next206"}
+  ],
+  "shifts": [
+    {"id": "keeper1", "staff": "keeper1", "start": 600, "finish": 960, "duty": "rooms", "qualified": true},
+    {"id": "keeper2", "staff": "keeper2", "start": 600, "finish": 960, "duty": "rooms", "qualified": true},
+    {"id": "host1", "staff": "host1", "start": 600, "finish": 960, "duty": "desk", "qualified": true},
+    {"id": "manager1", "staff": "manager1", "start": 600, "finish": 960, "duty": "management", "qualified": false}
+  ],
+  "tasks": [
+
+  ],
+  "extras": [
+
+  ],
+  "offers": [
+
+  ],
+  "requests": [
+
+  ],
+  "agreements": [
+
+  ],
+  "delegations": [
+
+  ],
+  "returns": [
+
+  ],
+  "booking_attempts": [
+
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "cash_accounts": [
+    {"id": "main", "bank": 29067, "held": 5667, "reserve": 1000, "minimum": 10000, "target": 12000, "disputed": false, "updated": 0}
+  ],
+  "cash_flows": [
+    {"id": "mortgage", "kind": "payment", "amount": 4500, "day": 3, "status": "committed", "purpose": "mortgage"},
+    {"id": "card-settlement", "kind": "receipt", "amount": 5000, "day": 5, "status": "committed", "purpose": "confirmed settlement"},
+    {"id": "payroll", "kind": "payment", "amount": 11000, "day": 7, "status": "committed", "purpose": "payroll"},
+    {"id": "laundry", "kind": "payment", "amount": 1400, "day": 8, "status": "committed", "purpose": "laundry"}
+  ]
+}

@@ -1,0 +1,41 @@
+EnglishScript 1.41.
+Use the schema chapter.
+Use the capacity chapter.
+Use the service library.
+
+From the context:
+  Now as moment (number).
+
+From the records:
+  Stays as visits (list of stays).
+  Rooms as inventory (list of rooms).
+  Postings as entries (list of postings).
+
+Let commitments be an empty list of stays.
+For each candidate in visits:
+  If the commitment of candidate at moment is yes:
+    Add candidate to commitments.
+For each visit in commitments:
+  Let chamber be the first of (inventory where each row's id is visit's room) or else fail because "A live reservation has no room.".
+  If visit's departure is at most visit's arrival or visit's party is more than chamber's capacity or visit's category is not chamber's category:
+    Fail because "A live reservation has no compatible room or dates.".
+  If visit's accessible is yes and chamber's accessible is no:
+    Fail because "An accessible room was promised.".
+  Let others be commitments where each row's id is not visit's id and row's room is visit's room.
+  If visit's status is present and the number of items in (others where each row's status is present) is more than 0:
+    Fail because "This room already has an occupant.".
+  If the number of items in (others where each row's arrival is less than visit's departure and row's departure is more than visit's arrival) is more than 0:
+    Fail because "This room has been promised twice.".
+
+For each entry in entries:
+  If entry's amount is not entry's amount rounded to the nearest $0.01 or entry's tax is not entry's tax rounded to the nearest $0.01:
+    Fail because "Accounts must balance in whole cents.".
+  If entry's kind is "refund":
+    Let remaining be $0.
+    For each related in (entries where each row's stay is entry's stay and row's payer is entry's payer):
+      If related's kind is "payment" and related's id is entry's reference:
+        Add related's amount to remaining.
+      If related's kind is "refund" and related's reference is entry's reference:
+        Subtract related's amount from remaining.
+    If remaining is less than $0:
+      Fail because "The refunds exceed the original payment.".

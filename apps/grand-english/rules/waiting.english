@@ -1,0 +1,59 @@
+Use structured English.
+Chapter Waiting.
+Use the schema chapter.
+Use the service library.
+
+A fresh search is a record with a nonce (text), a guest (text), an arrival (number), a departure (number),
+  a category (text), a party (number), and an accessible (yes or no).
+
+A queue instruction is one of waiting record, waiting reconnect or waiting overview.
+
+From the context:
+  Operation (queue instruction).
+  Fresh (text).
+  Now as moment (number).
+
+From the records:
+  Waiting as queue (list of waiting requests).
+
+To join the queue:
+  From the request:
+    Guest (text).
+    Arrival (number).
+    Departure (number).
+    Category (text).
+    Party (number).
+    Accessible (yes or no) or no.
+    Parking (yes or no) or no.
+  If guest is "" or arrival is less than (moment / 1440) rounded down or departure is at most arrival or party is less than 1 or departure is more than arrival + 365:
+    Fail because "Record the guest, party and future dates.".
+  Let position be the number of items in queue + 1.
+  Let ticket be a waiting request whose id is fresh, guest is guest, sequence is position, received is moment,
+    arrival is arrival, departure is departure, category is category, party is party, accessible is accessible,
+    status is "awaiting confirmation", and reason is "No inventory or payment has been promised.".
+  Save ticket in waiting.
+  Reply with ticket.
+
+To read the queue:
+  Let position be 1.
+  While position is at most the number of items in queue:
+    For each ticket in (queue where each ticket's sequence is position):
+      If operation is waiting overview:
+        Reply with ticket.
+      If operation is waiting reconnect and ticket's status is "awaiting confirmation":
+        If ticket's arrival is less than (moment / 1440) rounded down:
+          Let lapsed be a copy of ticket whose status is "expired" and whose reason is "Arrival passed while offline.".
+          Save lapsed in waiting.
+        Otherwise:
+          Let request be a fresh search whose nonce is ticket's id, guest is ticket's guest, arrival is ticket's arrival,
+            departure is ticket's departure, category is ticket's category, party is ticket's party, and accessible is ticket's accessible.
+          Submit request to bookings for quote.
+    Add 1 to position.
+
+Section Entry point.
+
+Depending on operation, covering every case:
+  For waiting record:
+    Join the queue.
+  For waiting reconnect or waiting overview:
+    Read the queue.

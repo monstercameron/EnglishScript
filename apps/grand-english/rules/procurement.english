@@ -1,0 +1,222 @@
+Use structured English.
+Chapter Procurement.
+Use the schema chapter.
+Use the service library.
+
+A purchase stage is one of proposed or authorized.
+A purchase stage begins as proposed.
+A purchase stage may move from proposed to authorized.
+
+A purchase is a record with:
+  An id (text).
+  A job (text).
+  A supplier (text).
+  A requester (text).
+  An approver (text).
+  A reviewer (text).
+  A scope (text).
+  An evidence (text).
+  A selection (text).
+  A total (money).
+  A due (number).
+  A quotes (number).
+  A contract (yes or no).
+  A budget (yes or no).
+  A related (yes or no).
+  An emergency (yes or no).
+  A status (purchase stage).
+  A created (number).
+
+A supplier bill is a record with:
+  An id (text).
+  A purchase (text).
+  A supplier (text).
+  A invoice (text).
+  An evidence (text).
+  An amount (money).
+  An accepted (money).
+  A disputed (money).
+  A credit (money).
+  A paid (money).
+  A contact (number).
+  A status (text).
+
+A treasury request is a record with:
+  An amount (money).
+  A day (number).
+  A source (text).
+
+A purchase instruction is one of procurement propose, procurement review, procurement authorize, procurement emergency review, procurement invoice, procurement pay or procurement credit.
+
+From the context:
+  Operation (purchase instruction).
+  Principal as identity (account).
+  Now as moment (number).
+  Fresh (text).
+
+From the records:
+  Purchases as orders (list of purchases).
+  Supplier bills as bills (list of supplier bills).
+
+To propose the purchase:
+  If identity's role is not hotel manager and identity's role is not desk host and identity's role is not maintenance technician:
+    Fail because "Only purchasing staff can propose work.".
+  From the request:
+    Job (text).
+    Supplier (text).
+    Scope (text).
+    Evidence (text).
+    Selection (text).
+    Total (money).
+    Due (number).
+    Quotes (number) or 0.
+    Contract (yes or no) or no.
+    Budget (yes or no) or no.
+    Related (yes or no) or no.
+    Emergency (yes or no) or no.
+  If job is "" or supplier is "" or scope is "" or evidence is "" or total is at most $0:
+    Fail because "Provide the job, supplier, scope, written price and positive complete cost.".
+  If the number of items in (orders where each row's id is fresh or row's job is job) is more than 0:
+    Fail because "This job already has a purchase; amend the complete commitment rather than splitting it.".
+  Let order be a purchase whose id is fresh, job is job, supplier is supplier, requester is identity's id,
+    approver is "", reviewer is "", scope is scope, evidence is evidence, selection is selection,
+    total is total, due is due, quotes is quotes, contract is contract, budget is budget,
+    related is related, emergency is emergency, status is proposed, and created is moment.
+  Save order in purchases.
+  Reply with order.
+
+To review the purchase:
+  From the request:
+    Purchase as purchase id (text).
+  Let order be the first of (orders where each row's id is purchase id) or else fail because "Purchase was not found.".
+  Depending on operation:
+    For procurement review:
+      Review order.
+    For procurement authorize:
+      Authorize order.
+    For procurement emergency review:
+      Check order.
+
+To review an order (purchase):
+  If identity's role is not independent reviewer or identity's id is order's requester or identity's id is order's approver:
+    Fail because "An independent reviewer must approve.".
+  If order's status is not proposed:
+    Fail because "Only a proposed purchase can be reviewed.".
+  Let updated be a copy of order whose reviewer is identity's id.
+  Save updated in purchases.
+  Reply with updated.
+
+To authorize an order (purchase):
+  If order's status is not proposed:
+    Fail because "Only a proposed purchase can be authorized.".
+  If order's emergency is yes:
+    If identity's role is not desk host or order's total is more than $350:
+      Fail because "Emergency containment needs a duty host and is limited to $350.".
+    From the request:
+      Manager unavailable as unavailable (yes or no) or no.
+      Immediate damage as immediate (yes or no) or no.
+      Terms agreed as terms (yes or no) or no.
+    If unavailable is no or immediate is no or terms is no or order's related is yes:
+      Fail because "Emergency authority requires immediate damage, an unavailable manager, agreed terms and no conflict.".
+  Otherwise:
+    If identity's role is not hotel manager:
+      Fail because "A manager must authorize ordinary work.".
+    If order's total is more than $500 and order's quotes is less than 2 and order's contract is no:
+      Fail because "Obtain two comparable quotes or a competitively reviewed contract.".
+    If order's total is more than $2500 or order's budget is no or order's related is yes:
+      If order's reviewer is "" or order's reviewer is identity's id or order's selection is "":
+        Fail because "Independent review, alternatives and a selection reason are required.".
+  Let request be a treasury request whose amount is order's total, day is order's due, and source is order's id.
+  Submit request to treasury for commit.
+  Let updated be a copy of order whose approver is identity's id and whose status is authorized.
+  Save updated in purchases.
+  Reply with updated.
+
+To check an order (purchase):
+  If identity's role is not hotel manager or order's emergency is no or order's status is not authorized:
+    Fail because "Only a manager can review authorized emergency work.".
+  Let updated be a copy of order whose reviewer is identity's id.
+  Save updated in purchases.
+  Reply with updated.
+
+To register the invoice:
+  If identity's role is not hotel manager and identity's role is not maintenance technician and identity's role is not desk host:
+    Fail because "Only staff may record supplier bills.".
+  From the request:
+    Purchase as purchase id (text).
+    Invoice (text).
+    Evidence (text).
+    Amount (money).
+    Contact (number).
+  If invoice is "" or evidence is "" or amount is at most $0:
+    Fail because "Provide the supplier invoice, delivery evidence and amount.".
+  Let order be the first of (orders where each row's id is purchase id) or else fail because "Purchase was not found; the invoice remains unmatched.".
+  If order's status is not authorized:
+    Fail because "The purchase is not authorized.".
+  If the number of items in (bills where each row's id is fresh or row's purchase is purchase id or (its supplier is order's supplier and row's invoice is invoice)) is more than 0:
+    Fail because "This invoice or purchase has already been billed.".
+  Let accepted be amount.
+  If amount is more than order's total:
+    Set accepted to order's total.
+  Let disputed be amount - accepted.
+  If disputed is more than $0 and contact is at most 0:
+    Fail because "Record the next contact date for the disputed amount.".
+  Let bill be a supplier bill whose id is fresh, purchase is purchase id,
+    supplier is order's supplier, invoice is invoice, evidence is evidence, amount is amount,
+    accepted is accepted, disputed is disputed, credit is $0, paid is $0, contact is contact,
+    and status is "open".
+  Save bill in supplier bills.
+  Reply with bill.
+
+To update the invoice:
+  From the request:
+    Bill as bill id (text).
+  Let bill be the first of (bills where each row's id is bill id) or else fail because "Supplier bill was not found.".
+  Depending on operation:
+    For procurement pay:
+      Pay bill.
+    For procurement credit:
+      Reconcile bill.
+
+To pay a bill (supplier bill):
+  If identity's role is not hotel manager:
+    Fail because "Only a manager can release a supplier payment.".
+  If bill's paid is more than $0:
+    Fail because "This bill has already been paid.".
+  Let order be the first of (orders where each row's id is bill's purchase) or else fail because "Purchase was not found.".
+  If identity's id is order's supplier:
+    Fail because "A supplier cannot authorize their own payment.".
+  If bill's accepted is not order's total:
+    Fail because "Amend the cash commitment before paying a different amount.".
+  From the request:
+    Day (number).
+  Let settlement be a treasury request whose amount is bill's accepted, day is day, and source is order's id.
+  Submit settlement to treasury for settle.
+  Let updated bill be a copy of bill whose paid is bill's accepted.
+  Save updated bill in supplier bills.
+  Reply with updated bill.
+
+To reconcile a bill (supplier bill):
+  If identity's role is not hotel manager:
+    Fail because "Only a manager can reconcile the supplier credit.".
+  From the request:
+    Amount as credit amount (money).
+    Evidence as credit evidence (text).
+  If credit amount is at most $0 or credit amount is more than bill's disputed or credit evidence is "":
+    Fail because "Provide evidence for a credit no greater than the outstanding dispute.".
+  Let updated bill be a copy of bill whose evidence is credit evidence,
+    disputed is bill's disputed - credit amount, and credit is bill's credit + credit amount.
+  Save updated bill in supplier bills.
+  Reply with updated bill.
+
+Section Entry point.
+
+Depending on operation, covering every case:
+  For procurement propose:
+    Propose the purchase.
+  For procurement review, procurement authorize or procurement emergency review:
+    Review the purchase.
+  For procurement invoice:
+    Register the invoice.
+  For procurement pay or procurement credit:
+    Update the invoice.

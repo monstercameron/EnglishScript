@@ -1,0 +1,119 @@
+Use structured English.
+Chapter Finance.
+Use the schema chapter.
+Use the service library.
+
+A financial category is one of revenue, expense, depreciation, interest, opening, guesttax, principal, equipment or reserved.
+A certainty is one of confirmed or estimate.
+
+A finance item is a record with an id (text), a month (text), a category (text), a kind (financial category),
+  a budget (money), an actual (money), and a status (certainty).
+A finance line is a record with a category (text), a kind (financial category), a budget (money), an actual (money),
+  a shortfall (money).
+
+To work out the booked total (money) for a category (financial category) from a ledger (list of finance items):
+  Let matching be ledger where its kind is category.
+  The answer is the total of (the actual of each finance item in matching).
+
+Policy for the budget decision (text) on a profit (money) against a turnover (money):
+  However, if turnover is at most $0, the answer is "recovery review: no meaningful margin".
+  If profit * 100 is less than turnover * 5, the answer is "pause optional commitments; recovery budget within two days".
+  If profit * 100 is at least turnover * 5 and profit * 100 is less than turnover * 8, the answer is "hold distributions; review two largest shortfalls within seven days".
+  Normally, the answer is "continue budget".
+
+A reporting instruction is one of finance record, finance report or finance close.
+
+From the context:
+  Operation (reporting instruction).
+  Principal as identity (account).
+
+From the request:
+  Month (text).
+
+From the records:
+  Financial entries as figures (list of finance items).
+  Monthly results as closes (list of financial summaries).
+If identity's role is not hotel manager and identity's role is not bookkeeper:
+  Fail because "Financial reports are restricted.".
+If month is "":
+  Fail because "Choose a month.".
+
+To record the figures:
+  If identity's role is not hotel manager:
+    Fail because "Only the manager can record financial figures.".
+  If the number of items in (closes where its month is month) is more than 0:
+    Fail because "Closed months require a linked correction.".
+  From the context:
+    Fresh (text).
+
+  From the request:
+    Category (text).
+    Kind (financial category).
+    Budget (money).
+    Actual (money).
+    Status (certainty).
+  If category is "" or fresh is "":
+    Fail because "A category and reference are required.".
+  If budget is less than $0 or actual is less than $0:
+    Fail because "Financial figures cannot be negative.".
+  If the number of items in (figures where its id is fresh) is more than 0:
+    Fail because "Financial reference already exists.".
+  Let entry be a finance item whose id is fresh, month is month, category is category, kind is kind,
+    budget is budget, actual is actual, and status is status.
+  Save entry in financial entries.
+  Reply with entry.
+
+To prepare the statement:
+  If operation is finance close and identity's role is not hotel manager:
+    Fail because "Only the manager can close the month.".
+  Let ledger be figures where its month is month.
+  If the number of items in ledger is 0:
+    Fail because "No financial records exist for this month.".
+  If the number of items in (ledger where its status is estimate) is more than 0:
+    Fail because "Confirm outstanding estimates before closing or reporting.".
+  If the number of items in (ledger where its actual is less than $0 or its budget is less than $0) is more than 0:
+    Fail because "Financial figures cannot be negative.".
+
+  For each item in (ledger where its kind is one of revenue or expense):
+    Let shortfall be item's actual - item's budget.
+    If item's kind is revenue:
+      Set shortfall to item's budget - item's actual.
+    Let line be a finance line whose category is item's category, kind is item's kind,
+      budget is item's budget, actual is item's actual, and shortfall is shortfall.
+    Reply with line.
+
+  Let turnover be the booked total for revenue from ledger.
+  Let expenses be the booked total for expense from ledger.
+  Let monthly depreciation be the booked total for depreciation from ledger.
+  Let monthly interest be the booked total for interest from ledger.
+  Let initial cash be the booked total for opening from ledger.
+  Let collected taxes be the booked total for guesttax from ledger.
+  Let loan repayments be the booked total for principal from ledger.
+  Let capital purchases be the booked total for equipment from ledger.
+  Let protected funds be the booked total for reserved from ledger.
+  Let before tax be turnover - expenses - monthly depreciation - monthly interest.
+  Let tax be $0.
+  If before tax is greater than $0:
+    Set tax to (20% of before tax) rounded to the nearest $0.01.
+  Let profit be before tax - tax.
+  Let closing be initial cash + profit + monthly depreciation + collected taxes - loan repayments - capital purchases.
+  Let available be closing - collected taxes - protected funds.
+  Let policy be the budget decision on profit against turnover.
+  Let summary be a financial summary whose id is month, month is month, revenue is turnover,
+    expenses is expenses, depreciation is monthly depreciation, interest is monthly interest, tax is tax,
+    profit is profit, opening is initial cash, guesttax is collected taxes, principal is loan repayments,
+    equipment is capital purchases, reserved is protected funds, closing is closing, available is available,
+    policy is policy.
+  If operation is finance close:
+    If the number of items in (closes where each row's month is month) is more than 0:
+      Fail because "This month is already closed.".
+    Save summary in monthly results.
+  Reply with summary.
+
+Section Entry point.
+
+Depending on operation, covering every case:
+  For finance record:
+    Record the figures.
+  For finance report or finance close:
+    Prepare the statement.

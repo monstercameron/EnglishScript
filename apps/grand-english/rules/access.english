@@ -1,0 +1,85 @@
+Use structured English.
+Chapter Access.
+Use the schema chapter.
+Use the service library.
+
+A capability is one of bookings availability, bookings quote, bookings confirm, bookings amend,
+  bookings apply change, stays delegate, stays checkin, stays checkout, stays issue key,
+  stays replace key, stays overview, offers request, offers offer, offers accept, offers overview,
+  offers withdraw, accounts bill, accounts payment, accounts return, accounts dispute,
+  accounts returns, cancellations cancel, cancellations miss, services reserve,
+  services availability, services commit, services deliver, services cancel, services return,
+  roomwork board, roomwork my tasks, roomwork assign, roomwork complete, roomwork inspect,
+  roomwork close room, roomwork sign repair, roomwork tasks, roomwork alerts, procurement propose,
+  procurement review, procurement authorize, procurement emergency review, procurement invoice,
+  procurement pay, procurement credit, finance close, finance record, finance report, night due,
+  night post night, night arrange, night expire, treasury forecast, treasury settle,
+  treasury reserve, treasury distribute, treasury delay, treasury collect, payroll review,
+  payroll hours, payroll period, payroll payslip, payroll approve, payroll pay, activity messages,
+  activity receipt, activity handover, activity note, activity message, control advance,
+  control audit, control clone, control changes, control revoke, control grants, control restore,
+  results day, results compare, groups quote, groups confirm, groups bill, rota cover,
+  rota overview, waiting record, waiting reconnect, waiting overview or breakfast reconcile.
+
+From the context:
+  Principal (account).
+  Action as operation (capability).
+
+If principal's status is not active:
+  Fail because "This account is suspended.".
+
+Let permitted be no.
+Depending on operation, covering every case:
+  For bookings availability:
+    Set permitted to whether principal's role is one of hotel guest, desk host, hotel manager or visitor.
+  For bookings quote, bookings confirm, stays overview, offers request, offers overview,
+    offers withdraw, accounts dispute, accounts returns, cancellations cancel, activity messages,
+    activity receipt, activity message or groups bill:
+    Set permitted to whether principal's role is one of hotel guest, desk host or hotel manager.
+  For bookings amend, bookings apply change, stays delegate, offers accept,
+    groups quote or groups confirm:
+    Set permitted to whether principal's role is hotel guest.
+  For stays checkin, stays checkout, stays issue key, stays replace key, offers offer,
+    accounts payment, accounts return, services cancel, services return, roomwork assign,
+    roomwork tasks, roomwork alerts, procurement authorize, night arrange, activity handover,
+    activity note, results compare, rota overview, waiting record,
+    waiting reconnect or waiting overview:
+    Set permitted to whether principal's role is one of desk host or hotel manager.
+  For accounts bill:
+    Set permitted to whether principal's role is one of bookkeeper, hotel guest, desk host or hotel manager.
+  For cancellations miss, night due, night post night or night expire:
+    Set permitted to whether principal's role is one of desk host, hotel manager or scheduled worker.
+  For services reserve or services availability:
+    Set permitted to whether principal's role is one of hotel guest, desk host, hotel manager or breakfast attendant.
+  For services commit or services deliver:
+    Set permitted to whether principal's role is one of hotel manager or breakfast attendant.
+  For roomwork board or roomwork my tasks:
+    Set permitted to whether principal's role is one of desk host, housekeeper, maintenance technician or hotel manager.
+  For roomwork complete or roomwork inspect:
+    Set permitted to whether principal's role is one of desk host or housekeeper.
+  For roomwork close room or roomwork sign repair:
+    Set permitted to whether principal's role is one of maintenance technician or hotel manager.
+  For procurement propose or procurement invoice:
+    Set permitted to whether principal's role is one of desk host, maintenance technician or hotel manager.
+  For procurement review, treasury distribute or payroll approve:
+    Set permitted to whether principal's role is independent reviewer.
+  For procurement emergency review, procurement pay, procurement credit, finance close,
+    finance record, treasury settle, treasury reserve, treasury delay, treasury collect,
+    payroll review, payroll hours, payroll pay, control advance, control clone, control revoke,
+    control grants, control restore, rota cover or breakfast reconcile:
+    Set permitted to whether principal's role is hotel manager.
+  For finance report:
+    Set permitted to whether principal's role is one of bookkeeper or hotel manager.
+  For treasury forecast or payroll period:
+    Set permitted to whether principal's role is one of bookkeeper, hotel manager or independent reviewer.
+  For payroll payslip:
+    Set permitted to whether principal's role is one of desk host, housekeeper, maintenance technician, hotel manager or breakfast attendant.
+  For control audit:
+    Set permitted to whether principal's role is one of hotel manager or independent reviewer.
+  For control changes:
+    Set permitted to whether principal's role is one of bookkeeper, hotel guest, desk host, housekeeper, maintenance technician, hotel manager, independent reviewer or breakfast attendant.
+  For results day:
+    Set permitted to whether principal's role is one of bookkeeper, desk host or hotel manager.
+
+If permitted is no:
+  Fail because "This action is outside your duties.".

@@ -1,0 +1,93 @@
+Use structured English.
+Chapter Cancellations.
+Use the schema chapter.
+Use the ledger chapter.
+Use the service library.
+
+A cancellation instruction is one of cancellations cancel or cancellations miss.
+
+From the context:
+  Operation (cancellation instruction).
+  Principal as identity (account).
+  Now as current time (number).
+  Fresh (text).
+
+From the request:
+  Stay as stay id (text).
+  Waive (yes or no) or no.
+  Hotel (yes or no) or no.
+
+From the records:
+  Stays as visits (list of stays).
+  Postings as ledger (list of postings).
+  Agreements (list of arrival agreements).
+  Extras as services (list of extras).
+
+If waive is yes or hotel is yes:
+  If identity's role is not hotel manager:
+    Fail because "A manager must approve this exception.".
+Let visit be the first of (visits where its id is stay id) or else fail because "The stay was not found.".
+If visit's status is not confirmed:
+  Fail because "Only a confirmed stay can be cancelled or missed.".
+If identity's role is hotel guest and (identity's id is not visit's guest or operation is cancellations miss):
+  Fail because "This person cannot cancel the stay.".
+If operation is cancellations miss:
+  Let deadline be (visit's arrival + 1) * 1440 + 360.
+  For each agreement in agreements:
+    If agreement's stay is stay id and agreement's deadline is more than deadline:
+      Set deadline to agreement's deadline.
+  If current time is less than deadline:
+    Fail because "The no-show deadline has not passed.".
+Let folio be ledger where its stay is stay id.
+If the number of items in (folio where its payer is not visit's payer) is more than 0:
+  Fail because "Split payer allocation needs manager review.".
+Let paid be (the captured amount from folio) - (the returned amount from folio).
+Let charges be the posted charges from folio.
+Let nights be folio where its kind is "room" and its day is at least visit's arrival.
+Let released be the posted charges from nights.
+Let used charges be charges - released.
+For each line in nights:
+  If line's amount is not $0 or line's tax is not $0:
+    Let correction id be "{fresh}-room-{line's id}".
+    Let correction be a posting whose id is correction id, stay is stay id, payer is line's payer,
+      kind is "credit", amount is $0 - line's amount, tax is $0 - line's tax, day is line's day,
+      and reference is line's id.
+    Save correction in postings.
+For each item in services:
+  If item's stay is stay id and item's status is not cancelled and item's status is not served and (item's status is not committed or hotel is yes or current time is at most item's day * 1440 - 360):
+    Let voided extra be a copy of item whose status is cancelled.
+    Save voided extra in extras.
+    For each line in (ledger where each line's stay is stay id and line's reference is item's id and line's kind is not "payment" and line's kind is not "refund"):
+      Let correction id be "{fresh}-extra-{line's id}".
+      Let correction be a posting whose id is correction id, stay is stay id, payer is line's payer,
+        kind is "credit", amount is $0 - line's amount, tax is $0 - line's tax, day is line's day,
+        and reference is line's id.
+      Set released to released + line's amount + line's tax.
+      Set used charges to used charges - line's amount - line's tax.
+      Save correction in postings.
+Let fee be $0.
+Let cutoff be visit's arrival * 1440 - 360.
+If (current time is more than cutoff or operation is cancellations miss) and waive is no and hotel is no:
+  Set fee to visit's rate.
+  Let available be paid - used charges.
+  If available is less than $0:
+    Set available to $0.
+  If fee is more than available:
+    Set fee to available.
+If fee is more than $0:
+  Let fee id be "{fresh}-fee".
+  Let fee line be a posting whose id is fee id, stay is stay id, payer is visit's payer,
+    kind is "cancellation", amount is fee, tax is $0, day is visit's arrival,
+    and reference is stay id.
+  Save fee line in postings.
+Let outcome status (stay stage) be cancelled.
+If operation is cancellations miss:
+  Set outcome status to missed.
+Let updated stay be a copy of visit whose status is outcome status and whose revision is visit's revision + 1.
+Save updated stay in stays.
+Let overpayment be paid - (charges - released + fee).
+If overpayment is more than $0:
+  Let request be a remedy whose stay is stay id, amount is overpayment, nonce is fresh,
+    and reason is "Cancellation overpayment".
+  Submit request to accounts for remedy.
+Reply with updated stay.

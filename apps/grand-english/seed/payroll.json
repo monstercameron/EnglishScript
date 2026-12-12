@@ -1,0 +1,42 @@
+{
+  "contracts": [
+    {"id": "manager1", "rate": 0, "salary": 4200},
+    {"id": "host1", "rate": 18, "salary": 0},
+    {"id": "host2", "rate": 18, "salary": 0},
+    {"id": "keeper1", "rate": 16, "salary": 0},
+    {"id": "keeper2", "rate": 16, "salary": 0},
+    {"id": "keeper3", "rate": 16, "salary": 0},
+    {"id": "maintenance1", "rate": 24, "salary": 0},
+    {"id": "service1", "rate": 20, "salary": 0}
+  ],
+  "timesheets": [
+    {"id": "host1-1", "staff": "host1", "week": 1, "hours": 40, "leave": 0, "approved": true, "confirmed": true},
+    {"id": "host1-2", "staff": "host1", "week": 2, "hours": 40, "leave": 0, "approved": true, "confirmed": true},
+    {"id": "host1-3", "staff": "host1", "week": 3, "hours": 40, "leave": 0, "approved": true, "confirmed": true},
+    {"id": "host1-4", "staff": "host1", "week": 4, "hours": 40, "leave": 0, "approved": true, "confirmed": true},
+    {"id": "host2-1", "staff": "host2", "week": 1, "hours": 40, "leave": 0, "approved": true, "confirmed": true},
+    {"id": "host2-2", "staff": "host2", "week": 2, "hours": 40, "leave": 0, "approved": true, "confirmed": true},
+    {"id": "host2-3", "staff": "host2", "week": 3, "hours": 40, "leave": 0, "approved": true, "confirmed": true},
+    {"id": "host2-4", "staff": "host2", "week": 4, "hours": 40, "leave": 0, "approved": true, "confirmed": true},
+    {"id": "keeper1-1", "staff": "keeper1", "week": 1, "hours": 25, "leave": 0, "approved": true, "confirmed": true},
+    {"id": "keeper1-2", "staff": "keeper1", "week": 2, "hours": 25, "leave": 0, "approved": true, "confirmed": true},
+    {"id": "keeper1-3", "staff": "keeper1", "week": 3, "hours": 25, "leave": 0, "approved": true, "confirmed": true},
+    {"id": "keeper1-4", "staff": "keeper1", "week": 4, "hours": 25, "leave": 0, "approved": true, "confirmed": true},
+    {"id": "keeper2-1", "staff": "keeper2", "week": 1, "hours": 25, "leave": 0, "approved": true, "confirmed": true},
+    {"id": "keeper2-2", "staff": "keeper2", "week": 2, "hours": 25, "leave": 0, "approved": true, "confirmed": true},
+    {"id": "keeper2-3", "staff": "keeper2", "week": 3, "hours": 25, "leave": 0, "approved": true, "confirmed": true},
+    {"id": "keeper2-4", "staff": "keeper2", "week": 4, "hours": 25, "leave": 0, "approved": true, "confirmed": true},
+    {"id": "keeper3-1", "staff": "keeper3", "week": 1, "hours": 25, "leave": 0, "approved": true, "confirmed": true},
+    {"id": "keeper3-2", "staff": "keeper3", "week": 2, "hours": 25, "leave": 0, "approved": true, "confirmed": true},
+    {"id": "keeper3-3", "staff": "keeper3", "week": 3, "hours": 25, "leave": 0, "approved": true, "confirmed": true},
+    {"id": "keeper3-4", "staff": "keeper3", "week": 4, "hours": 25, "leave": 0, "approved": true, "confirmed": true},
+    {"id": "maintenance1-1", "staff": "maintenance1", "week": 1, "hours": 40, "leave": 0, "approved": true, "confirmed": true},
+    {"id": "maintenance1-2", "staff": "maintenance1", "week": 2, "hours": 40, "leave": 0, "approved": true, "confirmed": true},
+    {"id": "maintenance1-3", "staff": "maintenance1", "week": 3, "hours": 40, "leave": 0, "approved": true, "confirmed": true},
+    {"id": "maintenance1-4", "staff": "maintenance1", "week": 4, "hours": 40, "leave": 0, "approved": true, "confirmed": true},
+    {"id": "service1-1", "staff": "service1", "week": 1, "hours": 30, "leave": 0, "approved": true, "confirmed": true},
+    {"id": "service1-2", "staff": "service1", "week": 2, "hours": 30, "leave": 0, "approved": true, "confirmed": true},
+    {"id": "service1-3", "staff": "service1", "week": 3, "hours": 30, "leave": 0, "approved": true, "confirmed": true},
+    {"id": "service1-4", "staff": "service1", "week": 4, "hours": 30, "leave": 0, "approved": true, "confirmed": true}
+  ]
+}

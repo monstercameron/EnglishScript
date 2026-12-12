@@ -1,0 +1,130 @@
+Use structured English.
+Chapter Night.
+Use the schema chapter.
+Use the prices chapter.
+Use the service library.
+
+A scheduled command is a record with an id (text), a lane (text), an action (text), a target (text), and a day (number).
+A night result is a record with a stay (text), a day (number), a status (text), and a reason (text).
+
+A night instruction is one of night arrange, night post night, night due or night expire.
+
+From the context:
+  Operation (night instruction).
+  Principal as identity (account).
+  Now as moment (number).
+
+From the records:
+  Stays as visits (list of stays).
+  Postings as entries (list of postings).
+  Agreements (list of arrival agreements).
+
+To extend the arrival deadline:
+  If identity's role is not desk host and identity's role is not hotel manager:
+    Fail because "Only the desk may arrange a later arrival deadline.".
+  From the request:
+    Stay as stay id (text).
+    Deadline (number).
+  Let visit be the first of (visits where its id is stay id) or else fail because "Stay is unavailable.".
+  If visit's status is not confirmed:
+    Fail because "Only an awaiting arrival can be arranged.".
+  Let original deadline be (visit's arrival + 1) * 1440 + 360.
+  If moment is at least original deadline:
+    Fail because "The arrival deadline has already passed.".
+  If deadline is at most original deadline or deadline is at most moment or deadline is not deadline rounded down:
+    Fail because "The agreed deadline must be a later whole minute.".
+  For each agreement in agreements:
+    If agreement's stay is stay id and agreement's deadline is more than deadline:
+      Fail because "An existing later deadline must be honoured.".
+  Let agreed be an arrival agreement whose id is stay id, stay is stay id, and deadline is deadline.
+  Save agreed in agreements.
+  Reply with agreed.
+
+To post the room charge:
+  If identity's role is not scheduled worker and identity's role is not desk host and identity's role is not hotel manager:
+    Fail because "Only the night worker or desk may post a room night.".
+  From the request:
+    Stay as stay id (text).
+    Day (number).
+  If day is not day rounded down:
+    Fail because "The night must be a whole day.".
+  Let visit be the first of (visits where its id is stay id) or else fail because "Stay is unavailable.".
+  If day is less than visit's arrival or day is at least visit's departure:
+    Fail because "That night is outside the stay.".
+  If moment is less than (day + 1) * 1440 + 120:
+    Fail because "That night is not ready to post.".
+  If visit's status is not present and visit's status is not departed:
+    Fail because "The arrival has not been resolved as an occupied stay.".
+  Let posting id be "{stay id}-night-{day}".
+  Let already posted be no.
+  For each entry in (entries where its id is posting id):
+    If entry's stay is not stay id or entry's day is not day or entry's kind is not "room":
+      Fail because "The night posting reference conflicts with another entry.".
+    Set already posted to yes.
+  If already posted is no:
+    Let sales tax be the sales duty on visit's rate.
+    Let lodging tax be the lodging duty on visit's rate.
+    Let total tax be sales tax + lodging tax + the visitor levy.
+    Let charge be a posting whose id is posting id, stay is stay id, payer is visit's payer,
+      kind is "room", amount is visit's rate, tax is total tax, day is day,
+      and reference is posting id.
+    Save charge in postings.
+  Let outcome be a night result whose stay is stay id, day is day, status is "posted",
+    and reason is "The occupied room night is recorded once.".
+  Reply with outcome.
+
+To find due work:
+  If identity's role is not scheduled worker and identity's role is not desk host and identity's role is not hotel manager:
+    Fail because "Only the night worker or desk may see scheduled work.".
+  For each visit in visits:
+    If visit's status is held and moment is at least visit's expires:
+      Let command id be "expire-{visit's id}".
+      Let command be a scheduled command whose id is command id, lane is "night", action is "expire",
+        target is visit's id, and day is visit's arrival.
+      Reply with command.
+    If visit's status is confirmed:
+      Let deadline be (visit's arrival + 1) * 1440 + 360.
+      For each agreement in agreements:
+        If agreement's stay is visit's id and agreement's deadline is more than deadline:
+          Set deadline to agreement's deadline.
+      If moment is at least deadline:
+        Let command id be "miss-{visit's id}".
+        Let command be a scheduled command whose id is command id, lane is "cancellations",
+          action is "miss", target is visit's id, and day is visit's arrival.
+        Reply with command.
+    If visit's status is present or visit's status is departed:
+      Let day be visit's arrival.
+      While day is less than visit's departure and moment is at least (day + 1) * 1440 + 120:
+        Let posting id be "{visit's id}-night-{day}".
+        Let posted be whether the number of items in (entries where each row's id is posting id) is more than 0.
+        If posted is no:
+          Let command be a scheduled command whose id is posting id, lane is "night",
+            action is "post-night", target is visit's id, and day is day.
+          Reply with command.
+        Set day to day + 1.
+
+To release the hold:
+  If identity's role is not scheduled worker and identity's role is not desk host and identity's role is not hotel manager:
+    Fail because "Only the night worker or desk may expire a hold.".
+  From the request:
+    Stay as stay id (text).
+  Let visit be the first of (visits where its id is stay id) or else fail because "Stay is unavailable.".
+  If visit's status is not held:
+    Fail because "This stay is no longer held.".
+  If moment is less than visit's expires:
+    Fail because "This hold has not expired.".
+  Let lapsed be a copy of visit whose status is expired and whose revision is visit's revision + 1.
+  Save lapsed in stays.
+  Reply with lapsed.
+
+Section Entry point.
+
+Depending on operation, covering every case:
+  For night arrange:
+    Extend the arrival deadline.
+  For night post night:
+    Post the room charge.
+  For night due:
+    Find due work.
+  For night expire:
+    Release the hold.

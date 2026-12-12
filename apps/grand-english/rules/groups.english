@@ -1,0 +1,91 @@
+Use structured English.
+Chapter Groups.
+Use the schema chapter.
+Use the ledger chapter.
+Use the service library.
+
+A group stage is one of held or confirmed.
+A group stage begins as held.
+A group stage may move from held to confirmed.
+
+A group order is a record with an id (text), a guest (text), a quantity (number), and a status (group stage).
+A room request is a record with a nonce (text), a group (text), a guest (text), an arrival (number),
+  a departure (number), a category (text), and a party (number).
+A confirmation is a record with a stay (text), an accepted (yes or no), a payment (text) and a payment reference (text).
+A group statement is a record with an id (text), a total (money), a paid (money), and a balance (money).
+
+A group instruction is one of groups quote, groups confirm or groups bill.
+
+From the context:
+  Operation (group instruction).
+  Principal as identity (account).
+  Fresh (text).
+  Now as moment (number).
+
+To hold rooms together:
+  From the request:
+    Quantity (number).
+    Arrival (number).
+    Departure (number).
+    Category (text).
+    Party (number).
+  If quantity is less than 2 or quantity is more than 12 or quantity is not quantity rounded down:
+    Fail because "Choose two to twelve rooms.".
+  Let index be 1.
+  While index is at most quantity:
+    Let request be a room request whose nonce is "{fresh}-{index}", group is fresh, guest is identity's id,
+      arrival is arrival, departure is departure, category is category, and party is party.
+    Submit request to bookings for quote.
+    Add 1 to index.
+  Let order be a group order whose id is fresh, guest is identity's id, quantity is quantity, and status is held.
+  Save order in groups.
+  Reply with order.
+
+To retrieve the group:
+  From the request:
+    Group as reference (text).
+
+  From the records:
+    Groups (list of group orders).
+    Stays as visits (list of stays).
+    Postings as entries (list of postings).
+  Let order be the first of (groups where its id is reference) or else fail because "This group is unavailable.".
+  If identity's role is hotel guest and order's guest is not identity's id:
+    Fail because "This group is unavailable.".
+  Let members be visits where its group is reference.
+  If the number of items in members is not order's quantity:
+    Fail because "The group is missing a room.".
+
+  If operation is groups confirm:
+    From the request:
+      Accepted (yes or no) or no.
+    If order's status is not held or accepted is no:
+      Fail because "Accept the full group terms once.".
+    If the number of items in (members where its status is not held or its expires is at most moment) is more than 0:
+      Fail because "Refresh the entire group quote first.".
+    For each visit in members:
+      Let confirmation be a confirmation whose stay is visit's id, accepted is yes,
+        payment is "success", and payment reference is "{fresh}-{visit's id}".
+      Submit confirmation to bookings for confirm.
+    Let booking be a copy of order whose status is confirmed.
+    Save booking in groups.
+    Reply with booking.
+  Otherwise:
+    Let total be $0.
+    Let paid be $0.
+    For each visit in members:
+      Let folio be entries where each line's stay is visit's id.
+      Add the posted charges from folio to total.
+      Add the unposted nights for visit from folio to total.
+      Add the captured amount from folio to paid.
+      Subtract the returned amount from folio from paid.
+    Let statement be a group statement whose id is reference, total is total, paid is paid, and balance is total - paid.
+    Reply with statement.
+
+Section Entry point.
+
+Depending on operation, covering every case:
+  For groups quote:
+    Hold rooms together.
+  For groups confirm or groups bill:
+    Retrieve the group.

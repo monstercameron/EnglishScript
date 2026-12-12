@@ -1,0 +1,117 @@
+Use structured English.
+Chapter Breakfast.
+Use the schema chapter.
+Use the prices chapter.
+Use the service library.
+
+A remedy choice is one of original basket, replacement basket or immediate credit.
+A delivery decision is a record with an id (text), a choice (remedy choice) and a position (number).
+A service instruction is a record with an extra (text) and a reason (text).
+A supplier obligation is a record with a source (text), a day (number) and an amount (money).
+A breakfast report is a record with an id (text), a day (number), a delivered (number), a credited (money),
+  a bakery (money), a backup (money) and a revenue (money).
+
+From the context:
+  Now as moment (number).
+  Fresh as reference (text).
+
+From the request:
+  Day (number).
+  Baskets (number).
+  Replacements (number).
+  Supplier approved (yes or no) or no.
+
+From the records:
+  Preferences as requests (list of breakfast requests).
+  Extras as orders (list of extras).
+  Deliveries as reports (list of breakfast reports).
+
+Section Allocate only confirmed food orders.
+
+To work out the eligibility (yes or no) of a ticket (breakfast request):
+  If ticket's day is not day:
+    The answer is no.
+  For each item in (orders where each item's id is ticket's id):
+    The answer is whether item's status is committed.
+  The answer is no.
+
+To work out the priority (yes or no) of a candidate (breakfast request) over a ticket (breakfast request):
+  If candidate's restricted is not ticket's restricted:
+    The answer is candidate's restricted.
+  If candidate's promised is not ticket's promised:
+    The answer is whether candidate's promised is less than ticket's promised.
+  The answer is whether candidate's sequence is less than ticket's sequence.
+
+To work out the queue position (number) of a ticket (breakfast request):
+  Let rank be 1.
+  For each candidate in requests:
+    If the eligibility of candidate is yes and the priority of candidate over ticket is yes:
+      Add 1 to rank.
+  The answer is rank.
+
+To work out the substitute (yes or no) for a ticket (breakfast request):
+  The answer is whether (ticket's compatible is yes and ticket's consent is yes and ticket's promised is at least 540).
+
+To work out the remedy (remedy choice) for a ticket (breakfast request):
+  If the queue position of ticket is at most baskets:
+    The answer is original basket.
+  If the substitute for ticket is no:
+    The answer is immediate credit.
+  Let ahead be 0.
+  For each candidate in requests:
+    If the eligibility of candidate is no or the substitute for candidate is no:
+      Skip this candidate.
+    If the queue position of candidate is more than baskets and the priority of candidate over ticket is yes:
+      Add 1 to ahead.
+  If ahead is less than replacements:
+    The answer is replacement basket.
+  The answer is immediate credit.
+
+Section Deliver and reconcile.
+
+If moment is less than day * 1440 + 540 or moment is more than day * 1440 + 570:
+  Fail because "Reconcile deliveries between 09:00 and 09:30.".
+If baskets is less than 0 or replacements is less than 0 or replacements is more than 2:
+  Fail because "Count received baskets and at most two backup baskets.".
+If replacements is more than 0 and supplier approved is no:
+  Fail because "Verify the substitute supplier before placing an order.".
+For each report in (reports where each report's day is day):
+  Fail because "This morning has already been reconciled.".
+
+Let originals be 0.
+Let substitutes be 0.
+Let credits be 0.
+For each ticket in requests:
+  If the eligibility of ticket is no:
+    Skip this ticket.
+  Let choice (remedy choice) be the remedy for ticket.
+  Let decision be a delivery decision whose id is ticket's id, choice is choice, and position is the queue position of ticket.
+  Save decision in allocations.
+  Reply with decision.
+  Let command be a service instruction whose extra is ticket's id and whose reason is "Bakery shortage".
+  Depending on choice, covering every case:
+    For original basket:
+      Add 1 to originals.
+      Submit command to services for deliver.
+    For replacement basket:
+      Add 1 to substitutes.
+      Submit command to services for deliver.
+    For immediate credit:
+      Add 1 to credits.
+      Submit command to services for return.
+
+If originals + substitutes + credits is 0:
+  Fail because "There are no committed orders for this morning.".
+Let bakery cost be originals * $8.
+Let backup cost be substitutes * $12.
+If bakery cost is more than $0:
+  Let primary bill be a supplier obligation whose source is "{reference}-bakery", day is day, and amount is bakery cost.
+  Submit primary bill to treasury for commit.
+If backup cost is more than $0:
+  Let backup bill be a supplier obligation whose source is "{reference}-backup", day is day, and amount is backup cost.
+  Submit backup bill to treasury for commit.
+Let delivered be originals + substitutes.
+Let summary be a breakfast report whose id is reference, day is day, delivered is delivered,
+  credited is credits * (the breakfast price + (the sales duty on the breakfast price)), bakery is bakery cost, backup is backup cost, and revenue is delivered * the breakfast price.
+Save summary in deliveries.
+Reply with summary.

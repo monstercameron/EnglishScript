@@ -1,0 +1,230 @@
+Use structured English.
+Chapter Roomwork.
+Use the schema chapter.
+Use the capacity chapter.
+Use the service library.
+
+A room view is a record with an id (text), a condition (room condition), an occupied (yes or no),
+  a next arrival (number), and an open work (number).
+A room alert is a record with an id (text), a room (text), a stay (text), a kind (text), a due (number),
+  and a status (text).
+A repair stage is one of open or signed.
+A repair stage begins as open.
+A repair stage may move from open to signed.
+
+A repair is a record with an id (text), a room (text), a reason (text), a status (repair stage), and an owner (text).
+
+A room instruction is one of roomwork board, roomwork my tasks, roomwork complete, roomwork inspect, roomwork assign, roomwork close room, roomwork sign repair, roomwork tasks or roomwork alerts.
+
+From the context:
+  Operation (room instruction).
+  Principal as identity (account).
+  Now as current time (number).
+  Fresh (text).
+
+From the records:
+  Rooms as hotel records (list of rooms).
+  Stays as visits records (list of stays).
+  Tasks as work records (list of tasks).
+  Shifts as rota records (list of shifts).
+  Repairs as defects records (list of repairs).
+If identity's role is not desk host and identity's role is not hotel manager and identity's role is not housekeeper and identity's role is not maintenance technician:
+  Fail because "Room operations are for authorized staff.".
+
+To show the room board:
+  For each room item in hotel records:
+    Let bookings be visits records where each row's room is room item's id.
+    Let occupied be whether the number of items in (bookings where each row's status is present) is more than 0.
+    Let upcoming be bookings where each row's status is confirmed.
+    Let arrival be the smallest of (the arrival of each stay in upcoming) or else -1.
+    Let task count be the number of items in (work records where each row's room is room item's id and row's status is scheduled).
+    Let view be a room view whose id is room item's id, condition is room item's condition,
+      occupied is occupied, next arrival is arrival, and open work is task count.
+    Reply with view.
+
+To show assigned work:
+  For each work in (work records where its owner is identity's id and its status is scheduled):
+    Reply with work.
+
+To finish the task:
+  From the request:
+    Task as task id (text).
+  Let work be the first of (work records where its id is task id) or else fail because "The task was not found.".
+  If work's owner is not identity's id:
+    Fail because "Only the assigned worker can complete this task.".
+  If work's status is not scheduled:
+    Fail because "This task is not scheduled.".
+  If current time is less than work's finish:
+    Fail because "The work cannot be completed before its scheduled finish.".
+  If operation is roomwork complete and work's kind is not "clean":
+    Fail because "This is not a cleaning task.".
+  If operation is roomwork inspect and work's kind is not "inspect":
+    Fail because "This is not an inspection task.".
+  Let qualified be the room coverage for identity's id from work's start to work's finish with rota records.
+  If qualified is no:
+    Fail because "The worker needs a qualified room-work shift for the entire task.".
+  If the number of items in (visits records where its room is work's room and its status is present) is more than 0:
+    Fail because "The room is still occupied.".
+  Let room item be the first of (hotel records where its id is work's room) or else fail because "The room was not found.".
+  Let completed be a copy of work whose status is done.
+  Save completed in tasks.
+  If operation is roomwork complete:
+    If room item's condition is not closed:
+      Let cleaned be a copy of room item whose condition is clean and whose revision is room item's revision + 1.
+      Save cleaned in rooms.
+    Stop.
+
+  If room item's condition is not clean:
+    Fail because "The room must be clean and in service before inspection.".
+  Let cleaner be "".
+  Let last finish be -1.
+  For each previous in work records:
+    If previous's room is work's room and previous's kind is "clean" and previous's status is done and previous's finish is at most work's start and previous's finish is more than last finish:
+      Set cleaner to previous's owner.
+      Set last finish to previous's finish.
+  If cleaner is "":
+    Fail because "A completed clean must precede inspection.".
+  If cleaner is identity's id:
+    Fail because "The cleaner cannot inspect their own work.".
+  From the request:
+    Passed (yes or no).
+  If passed is yes:
+    Let inspected room be a copy of room item whose condition is ready and whose revision is room item's revision + 1.
+    Save inspected room in rooms.
+    Stop.
+  Schedule rework for work with room item.
+
+To schedule rework for a work (task) with a room item (room):
+  From the request:
+    Cleaner as next cleaner (text).
+    Inspector as next inspector (text).
+  If next cleaner is "" or next inspector is "" or next cleaner is next inspector:
+    Fail because "Rework needs a cleaner and an independent inspector.".
+  Let cleaning finish be current time + 10.
+  Let inspect finish be current time + 25.
+  Let cleaning covered be the room coverage for next cleaner from current time to cleaning finish with rota records.
+  Let inspect covered be the room coverage for next inspector from cleaning finish to inspect finish with rota records.
+  If cleaning covered is no or inspect covered is no:
+    Fail because "Rework needs qualified staff available for both intervals.".
+  For each other in (work records where each job's id is not work's id and job's status is scheduled):
+    If other's owner is next cleaner and other's start is less than cleaning finish and other's finish is more than current time:
+      Fail because "The rework cleaner already has work at that time.".
+    If other's owner is next inspector and other's start is less than inspect finish and other's finish is more than cleaning finish:
+      Fail because "The rework inspector already has work at that time.".
+  Let vacated room be a copy of room item whose condition is dirty and whose revision is room item's revision + 1.
+  Let cleaning id be "{fresh}-clean".
+  Let inspect id be "{fresh}-inspect".
+  Let replacement clean be a task whose id is cleaning id, room is work's room,
+    owner is next cleaner, kind is "clean", start is current time, finish is cleaning finish,
+    status is scheduled, and stay is work's stay.
+  Let replacement inspection be a task whose id is inspect id, room is work's room,
+    owner is next inspector, kind is "inspect", start is cleaning finish,
+    finish is inspect finish, status is scheduled, and stay is work's stay.
+  Save vacated room in rooms.
+  Save replacement clean in tasks.
+  Save replacement inspection in tasks.
+  For each visit in (visits records where each visit's room is work's room and visit's status is confirmed):
+    Let promise be visit's arrival * 1440 + 900.
+    If inspect finish + 15 is more than promise:
+      Let alert id be "{fresh}-{visit's id}".
+      Let alert kind be "buffer lost".
+      If inspect finish is more than promise:
+        Set alert kind to "arrival late".
+      Let warning be a room alert whose id is alert id, room is work's room,
+        stay is visit's id, kind is alert kind, due is inspect finish,
+        and status is "open".
+      Save warning in room alerts.
+
+To assign the task:
+  If identity's role is not desk host and identity's role is not hotel manager:
+    Fail because "Only the host or manager can assign room work.".
+  From the request:
+    Task as assignment id (text).
+    Owner as assignee (text).
+  If assignee is "":
+    Fail because "An assigned worker is required.".
+  Let job be the first of (work records where its id is assignment id) or else fail because "The task was not found.".
+  If job's status is not scheduled or job's owner is not "":
+    Fail because "Only unassigned scheduled work can be assigned.".
+  If current time is more than job's start:
+    Fail because "The scheduled start has already passed.".
+  Let covered be the room coverage for assignee from job's start to job's finish with rota records.
+  If covered is no:
+    Fail because "The worker needs a qualified room-work shift for the entire task.".
+  For each other job in work records:
+    If other job's stay is job's stay and other job's kind is not job's kind and other job's owner is assignee:
+      Fail because "The cleaner cannot inspect the same stay.".
+    If other job's id is not job's id and other job's owner is assignee and other job's status is scheduled and other job's start is less than job's finish and other job's finish is more than job's start:
+      Fail because "The worker has another assignment at that time.".
+  Let assigned job be a copy of job whose owner is assignee.
+  Save assigned job in tasks.
+
+To close the room:
+  If identity's role is not hotel manager and identity's role is not maintenance technician:
+    Fail because "Only a manager or maintenance worker can close a room.".
+  From the request:
+    Room as closing id (text).
+    Reason as defect reason (text).
+  If defect reason is "":
+    Fail because "Describe the defect.".
+  Let suite be the first of (hotel records where its id is closing id) or else fail because "The room was not found.".
+  If suite's condition is closed:
+    Fail because "The room is already out of service.".
+  Let withdrawn suite be a copy of suite whose condition is closed and whose revision is suite's revision + 1.
+  Let defect be a repair whose id is fresh, room is suite's id, reason is defect reason,
+    status is open, and owner is identity's id.
+  Save withdrawn suite in rooms.
+  Save defect in repairs.
+  Reply with defect.
+  For each visit in (visits records where its room is suite's id and its status is confirmed):
+    Let closure id be "{fresh}-{visit's id}".
+    Let closure alert be a room alert whose id is closure id, room is suite's id,
+      stay is visit's id, kind is "room closed", due is current time, and status is "open".
+    Save closure alert in room alerts.
+
+To sign off the repair:
+  If identity's role is not hotel manager and identity's role is not maintenance technician:
+    Fail because "Only a manager or maintenance worker can sign off a repair.".
+  From the request:
+    Repair as repair id (text).
+  Let defect be the first of (defects records where its id is repair id) or else fail because "The repair was not found.".
+  If defect's status is not open:
+    Fail because "The repair is not open.".
+  Let suite be the first of (hotel records where its id is defect's room) or else fail because "The room was not found.".
+  If suite's condition is not closed:
+    Fail because "The room is not closed.".
+  Let completed repair be a copy of defect whose status is signed.
+  Let repaired suite be a copy of suite whose condition is dirty and whose revision is suite's revision + 1.
+  Save completed repair in repairs.
+  Save repaired suite in rooms.
+  Reply with completed repair.
+
+To show scheduled work:
+  For each work in (work records where its status is scheduled):
+    Reply with work.
+
+To show the alerts:
+  From the records:
+    Room alerts as warnings (list of room alerts).
+  For each warning in warnings:
+    Reply with warning.
+
+Section Entry point.
+
+Depending on operation, covering every case:
+  For roomwork board:
+    Show the room board.
+  For roomwork my tasks:
+    Show assigned work.
+  For roomwork complete or roomwork inspect:
+    Finish the task.
+  For roomwork assign:
+    Assign the task.
+  For roomwork close room:
+    Close the room.
+  For roomwork sign repair:
+    Sign off the repair.
+  For roomwork tasks:
+    Show scheduled work.
+  For roomwork alerts:
+    Show the alerts.

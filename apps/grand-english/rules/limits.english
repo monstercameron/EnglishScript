@@ -1,0 +1,28 @@
+EnglishScript 1.41.
+
+To work out the permitted return (money) from a capacity (money) against a credit (money):
+  By the end, the answer is at least $0.
+  By the end, if the capacity is at least $0, the answer is at most the capacity.
+  By the end, if the credit is at least $0, the answer is at most the credit.
+  By the end, if the capacity is at least $0 and the capacity is at most the credit, the answer is the capacity.
+  By the end, if the credit is at least $0 and the credit is less than the capacity, the answer is the credit.
+  By the end, if the capacity is less than $0 or the credit is less than $0, the answer is $0.
+  If the capacity is less than $0 or the credit is less than $0:
+    The answer is $0.
+  If the capacity is less than the credit:
+    The answer is the capacity.
+  The answer is the credit.
+
+To work out the safe transfer (money) for a gap (money) with a headroom (money):
+  By the end, the answer is at least $0.
+  By the end, the answer is at most $1000.
+  By the end, if the gap is at least $0, the answer is at most the gap.
+  By the end, if the headroom is at least $0, the answer is at most the headroom.
+  By the end, if the gap is less than $0 or the headroom is less than $0, the answer is $0.
+  If the gap is less than $0 or the headroom is less than $0:
+    The answer is $0.
+  If the gap is at most the headroom and the gap is at most $1000:
+    The answer is the gap.
+  If the headroom is at most $1000:
+    The answer is the headroom.
+  The answer is $1000.

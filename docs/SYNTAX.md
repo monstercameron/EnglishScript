@@ -1576,6 +1576,53 @@ Remove Smaug.
 
 ### 7.6 Asking
 
+A short question names the expected answer directly. `Ask "Width?" for width (number).` and
+`Ask "Width?" and let width (number) be the reply.` perform the same checks. Add `as JSON`
+to the short form for structured input, as in `Ask "Readings?" for samples (list of numbers) as JSON.`
+An invalid reply prompts again. An empty list is valid.
+
+#### Receiving a request without asking questions
+
+The service library binds a group of variables from one named source supplied by the host.
+Use it for a request, session or stored records that already exist when a program runs.
+
+```englishscript-dev
+EnglishScript 1.41.
+Use the service library.
+A shipment is a record with a label (text), a price (money) and a quantity (number).
+
+From the request:
+  Name as label (text).
+  Price (money).
+  Quantity (number) or 1.
+
+Let parcel be a shipment whose label is label, price is price, and quantity is quantity.
+Save parcel in shipments.
+Reply with parcel.
+```
+
+The host supplies `request` as a mapping. Field names use lower case with spaces replaced by
+underscores. `Name as label` reads the field `name` and gives it the local name `label`.
+A default applies only when a field is absent. Missing required fields and invalid values
+stop the run. Inputs retain unverified provenance. A type check cannot authenticate a caller.
+
+In a record constructor or copy, the first field uses `whose`. After a comma later fields can
+omit it. The usual duplicate, type and completeness checks apply. Explicit updates to a
+lifecycle field in a record copy must follow a declared transition. Copying an unrelated
+field leaves the lifecycle untouched.
+
+In Python, run the program inside `with service.exchange(request=fields) as outputs:`,
+where `service` comes from `englishscript.libraries`. A service program can also read
+`From the context:` or any other named mapping passed to the exchange. The host controls
+which sources exist and which outputs it accepts.
+
+Each output is a tuple of operation, destination, action and JSON-compatible value.
+`Save parcel in shipments.` emits a record for storage. `Submit parcel to dispatch for collection.`
+requests a named operation with a record. `Reply with parcel.` emits a response value.
+Unused tuple positions contain Python's `None`. A failure escaping the exchange clears its
+outputs. The host must validate destinations, enforce permissions and commit accepted changes
+together. The library itself opens no sockets and persists nothing.
+
 ```text
 Ask <text> and let [the] <name> (<type>) be the reply.
 ```

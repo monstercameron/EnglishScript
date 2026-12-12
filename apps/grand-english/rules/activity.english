@@ -1,0 +1,72 @@
+Use structured English.
+Chapter Activity.
+Use the schema chapter.
+Use the service library.
+
+A mail instruction is one of activity messages, activity handover, activity receipt, activity note, activity message or activity dispatch.
+
+From the context:
+  Operation (mail instruction).
+  Action (text).
+  Principal as identity (account).
+  Now as moment (number).
+  Fresh (text).
+
+From the records:
+  Letters as mail (list of letters).
+Let desk be whether (identity's role is desk host or identity's role is hotel manager).
+
+To read the inbox:
+  Let visible be mail where its sender is identity's id or its recipient is identity's id.
+  Set visible to visible where its status is not "queued".
+  If desk is yes:
+    Set visible to mail.
+  If operation is activity messages:
+    Set visible to visible where its kind is not "note".
+  If operation is activity handover:
+    Set visible to visible where its kind is "note".
+  If operation is activity receipt:
+    Set visible to visible where its kind is "receipt".
+  For each letter in visible:
+    Reply with letter.
+
+To compose mail:
+  From the request:
+    Body as content (text).
+  If content is "":
+    Fail because "A message needs some text.".
+  Let target be "desk".
+  Let reference be "".
+  If operation is activity message:
+    From the request:
+      Stay as stay id (text).
+
+    From the records:
+      Stays as visits (list of stays).
+    Let visit be the first of (visits where its id is stay id) or else fail because "This conversation is unavailable.".
+    If desk is no and visit's guest is not identity's id:
+      Fail because "This conversation is unavailable.".
+    Set reference to stay id.
+    If desk is yes:
+      Set target to visit's guest.
+  Let message be a letter whose id is fresh, stay is reference, recipient is target, sender is identity's id,
+    body is content, kind is action, minute is moment, and status is "sent".
+  Save message in letters.
+  Reply with message.
+
+To deliver the mail:
+  If identity's role is not scheduled worker:
+    Fail because "Only the delivery worker handles queued mail.".
+  For each letter in (mail where its status is "queued"):
+    Let delivered be a copy of letter whose status is "sent".
+    Save delivered in letters.
+
+Section Entry point.
+
+Depending on operation, covering every case:
+  For activity messages, activity handover or activity receipt:
+    Read the inbox.
+  For activity note or activity message:
+    Compose mail.
+  For activity dispatch:
+    Deliver the mail.

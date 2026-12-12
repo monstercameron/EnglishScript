@@ -1,0 +1,170 @@
+Use structured English.
+Chapter Services.
+Use the schema chapter.
+Use the capacity chapter.
+Use the prices chapter.
+Use the service library.
+
+A service availability is a record with a kind (text), a day (number), a capacity (number),
+  a reserved (number), and a remaining (number).
+
+A service instruction is one of services availability, services reserve, services commit, services deliver, services cancel or services return.
+
+From the context:
+  Operation (service instruction).
+  Principal as identity (account).
+  Now as current minute (number).
+  Fresh (text).
+
+From the records:
+  Stays as visits (list of stays).
+  Extras as orders (list of extras).
+  Postings as entries (list of postings).
+
+To check service capacity:
+  If identity's role is not hotel guest and identity's role is not desk host and identity's role is not hotel manager and identity's role is not breakfast attendant:
+    Fail because "This person cannot check services.".
+  From the request:
+    Kind (text).
+    Day (number).
+  If kind is not "parking" and kind is not "breakfast":
+    Fail because "Choose parking or breakfast.".
+  If day is less than 0:
+    Fail because "Choose a valid service day.".
+  Let count be the service load for kind on day at current minute from orders with visits.
+  Let capacity be -1.
+  Let remaining be -1.
+  If kind is "parking":
+    Set capacity to the parking capacity.
+    Set remaining to capacity - count.
+  If operation is services availability:
+    Let capacity report be a service availability whose kind is kind, day is day, capacity is capacity,
+      reserved is count, and remaining is remaining.
+    Reply with capacity report.
+    Stop.
+  From the request:
+    Stay as stay id (text).
+  If kind is "parking" and remaining is less than 1:
+    Fail because "All parking spaces are already promised for that night.".
+  If the number of items in (orders where each row's id is fresh) is more than 0:
+    Fail because "This service reference already exists.".
+  Let visit be the first of (visits where each row's id is stay id) or else fail because "The stay was not found.".
+  If identity's role is hotel guest and identity's id is not visit's guest:
+    Fail because "This stay is unavailable to you.".
+  If visit's status is not confirmed and visit's status is not present:
+    Fail because "A confirmed or present stay is required.".
+  If day is less than visit's arrival or day is at least visit's departure:
+    Fail because "The service day must be within the stay.".
+  If day * 1440 is less than current minute:
+    Fail because "The service day has already begun.".
+  Let price be the breakfast price.
+  If kind is "parking":
+    Set price to the parking rate.
+  Let order be an extra whose id is fresh, stay is stay id, kind is kind, day is day, quantity is 1,
+    price is price, and status is reserved.
+  Let charge id be "{fresh}-charge".
+  If the number of items in (entries where each row's id is charge id) is more than 0:
+    Fail because "This service charge already exists.".
+  Let tax be the sales duty on price.
+  Let charge be a posting whose id is charge id, stay is stay id, payer is visit's payer,
+    kind is kind, amount is price, tax is tax, day is day, and reference is fresh.
+  If kind is "breakfast":
+    From the request:
+      Promised (number) or 540.
+      Restricted (yes or no) or no.
+      Compatible (yes or no) or no.
+      Consent (yes or no) or no.
+    If promised is less than 450 or promised is more than 570:
+      Fail because "Choose delivery between 07:30 and 09:30.".
+    Let sequence be the number of items in orders + 1.
+    Let preference be a breakfast request whose id is fresh, day is day, promised is promised,
+      sequence is sequence, restricted is restricted, compatible is compatible, and consent is consent.
+    Save preference in preferences.
+  Save order in extras.
+  Save charge in postings.
+  Reply with order.
+
+To fulfil the order:
+  From the request:
+    Extra as extra id (text).
+  Let item be the first of (orders where its id is extra id) or else fail because "The service was not found.".
+
+  Depending on operation:
+    For services commit:
+      Commit item.
+    For services deliver:
+      Deliver item.
+    For services cancel or services return:
+      Withdraw item.
+
+To commit an item (extra):
+  If identity's role is not breakfast attendant and identity's role is not hotel manager:
+    Fail because "Only guest services or a manager can record the supplier commitment.".
+  If item's kind is not "breakfast" or item's status is not reserved:
+    Fail because "Only a reserved breakfast can be committed.".
+  Let supplier order be a copy of item whose status is committed.
+  Save supplier order in extras.
+  Reply with supplier order.
+
+To deliver an item (extra):
+  If identity's role is not breakfast attendant and identity's role is not hotel manager:
+    Fail because "Only guest services or a manager can record delivery.".
+  If item's status is not reserved and item's status is not committed:
+    Fail because "Only an outstanding service can be delivered.".
+  Let starts be item's day * 1440.
+  If item's kind is "breakfast":
+    Set starts to starts + 450.
+    If current minute is more than item's day * 1440 + 570:
+      Fail because "Breakfast delivery is outside the promised window.".
+  If current minute is less than starts:
+    Fail because "The service day has not started.".
+  Let delivered order be a copy of item whose status is served.
+  Save delivered order in extras.
+  Reply with delivered order.
+
+To withdraw an item (extra):
+  If identity's role is not desk host and identity's role is not hotel manager:
+    Fail because "Only a host or manager can credit a service.".
+
+  If item's status is not reserved and item's status is not committed and item's status is not served:
+    Fail because "This service is no longer outstanding.".
+  If operation is services cancel and item's status is served:
+    Fail because "A delivered service cannot be cancelled.".
+  If operation is services cancel and item's kind is "parking" and current minute is at least item's day * 1440:
+    Fail because "Only future unused parking can be cancelled.".
+  If operation is services return:
+    From the request:
+      Reason (text).
+    If reason is "":
+      Fail because "Explain why the hotel could not provide the service.".
+  Let deadline be (item's day - 1) * 1440 + 1080.
+  Let supplier owed be whether (item's kind is "breakfast" and item's status is committed and current minute is more than deadline).
+  If operation is services return or supplier owed is no:
+    Credit item.
+  Let voided order be a copy of item whose status is cancelled.
+  Save voided order in extras.
+  Reply with voided order.
+
+To credit an item (extra):
+  Let related be entries where each row's reference is item's id and row's stay is item's stay.
+  Let original be the first of (related where each row's kind is item's kind) or else fail because "The original service charge was not found.".
+  If the number of items in (related where each row's kind is "service credit") is more than 0:
+    Fail because "This service has already been credited.".
+  Let credit id be "{item's id}-credit".
+  If the number of items in (entries where each row's id is credit id) is more than 0:
+    Fail because "This credit reference already exists.".
+  Let amount be $0 - original's amount.
+  Let tax be $0 - original's tax.
+  Let credit be a posting whose id is credit id, stay is item's stay, payer is original's payer,
+    kind is "service credit", amount is amount, tax is tax, day is item's day, and reference is item's id.
+  Save credit in postings.
+  Let request be a remedy whose stay is item's stay, amount is $0 - amount - tax, nonce is credit id, and reason is "Unused service".
+  Submit request to accounts for remedy.
+
+Section Entry point.
+
+Depending on operation, covering every case:
+  For services availability or services reserve:
+    Check service capacity.
+  For services commit, services deliver, services cancel or services return:
+    Fulfil the order.

@@ -1,0 +1,220 @@
+Use structured English.
+Chapter Accounts.
+Use the schema chapter.
+Use the ledger chapter.
+Use the service library.
+Use the limits chapter.
+
+An account summary is a record with:
+  A stay (text).
+  A payer (text).
+  A charges (money).
+  An unposted (money).
+  A payments (money).
+  A refunds (money).
+  A balance (money).
+
+A dispute instruction is one of open, reject or settle.
+A refund instruction is one of approve, retry, failure or settle.
+
+To work out the outcome (refund stage) of an instruction (refund instruction):
+  Depending on instruction:
+    For approve or retry:
+      The answer is pending.
+    For failure:
+      The answer is failed.
+    For settle:
+      The answer is settled.
+
+A billing instruction is one of accounts remedy, accounts bill, accounts returns, accounts payment, accounts return or accounts dispute.
+
+From the context:
+  Operation (billing instruction).
+  Principal as identity (account).
+  Now as moment (number).
+  Fresh (text).
+
+From the request:
+  Stay as stay id (text).
+
+From the records:
+  Stays as visits (list of stays).
+  Postings as entries (list of postings).
+  Returns (list of return requests).
+  Disputes (list of payment disputes).
+
+Let booking be the first of (visits where its id is stay id) or else fail because "Account is unavailable.".
+Let payer be booking's payer.
+If operation is not accounts remedy and identity's role is hotel guest and identity's id is not payer:
+  Fail because "Account is unavailable.".
+
+Let ledger be entries where its stay is stay id and its payer is payer.
+Let charges be the posted charges from ledger.
+Let unposted be the unposted nights for booking from ledger.
+Let payments be the captured amount from ledger.
+Let refunds be the returned amount from ledger.
+Let balance be charges + unposted - payments + refunds.
+
+To show the bill:
+  Let summary be an account summary whose stay is stay id, payer is payer, charges is charges,
+    unposted is unposted, payments is payments, refunds is refunds, and balance is balance.
+  Reply with summary.
+  For each entry in ledger:
+    Reply with entry.
+
+To show the refunds:
+  For each item in (returns where its stay is stay id and its payer is payer):
+    Reply with item.
+
+To record the payment:
+  If identity's role is not desk host and identity's role is not hotel manager:
+    Fail because "Only the desk may record a capture.".
+  From the request:
+    Amount (money).
+  If amount is at most $0:
+    Fail because "Capture must be positive.".
+  If the number of items in (entries where its id is fresh) is more than 0:
+    Fail because "Payment reference already exists.".
+  Let capture be a posting whose id is fresh, stay is stay id, payer is payer, kind is "payment",
+    amount is amount, tax is $0, day is (moment / 1440) rounded down, and reference is fresh.
+  Save capture in postings.
+  Reply with capture.
+
+Section Refunds and disputes.
+
+To work out the commitments (money) against a reference (text) with an exclusion (text):
+  Let outstanding returns be returns where its stay is stay id and its payer is payer and its status is not settled and its id is not exclusion.
+  Let unresolved claims be disputes where its stay is stay id and its payer is payer and its status is open.
+  If reference is not "":
+    Set outstanding returns to outstanding returns where its payment is reference.
+    Set unresolved claims to unresolved claims where its payment is reference.
+  Let promised be the total of (the amount of each return request in outstanding returns).
+  Let disputed be the total of (the amount of each payment dispute in unresolved claims).
+  The answer is promised + disputed.
+
+To work out the refundable amount (money) for a reference (text) with an exclusion (text):
+  Let payment be the first of (ledger where its id is reference and its kind is "payment") or else fail because "Original payment is unavailable.".
+  Let related be ledger where its reference is reference.
+  Let refunded be the returned amount from related.
+  Let promised be the commitments against reference with exclusion.
+  The answer is payment's amount - refunded - promised.
+
+To allocate the credit:
+  From the context:
+    Caller (text).
+  If caller is not "cancellations" and caller is not "services" and caller is not "offers":
+    Fail because "The original credit must request the refund.".
+  From the request:
+    Amount as credit (money).
+    Reason as explanation (text).
+  Let promised be the commitments against "" with "".
+  Let available be $0 - balance - promised.
+  Let outstanding be the permitted return from available against credit.
+  For each payment in (ledger where its kind is "payment"):
+    If outstanding is $0:
+      Skip this payment.
+    Let capacity be the refundable amount for payment's id with "".
+    Let amount be the permitted return from capacity against outstanding.
+    If amount is $0:
+      Skip this payment.
+    Let refund be a return request whose id is "{fresh}-{payment's id}", stay is stay id, payer is payer,
+      payment is payment's id, status is requested, reason is explanation, actor is identity's id,
+      amount is amount, requested is moment, and updated is moment.
+    Save refund in returns.
+    Subtract amount from outstanding.
+  If outstanding is more than $0:
+    Fail because "This credit needs an original payment.".
+
+To process the refund:
+  If identity's role is not desk host and identity's role is not hotel manager:
+    Fail because "Only the desk may process returns.".
+  From the request:
+    Return as return id (text).
+    Step (refund instruction).
+  Let item be the first of (returns where its id is return id and its stay is stay id and its payer is payer) or else fail because "Return is unavailable.".
+  If step is approve or step is retry:
+    If step is approve and item's status is failed:
+      Fail because "Retry the failed transfer using its original reference.".
+    If step is retry and item's status is requested:
+      Fail because "Approve the return before attempting a retry.".
+    Let capacity be the refundable amount for item's payment with item's id.
+    Let earmarked be the commitments against "" with item's id.
+    If item's amount is at most $0 or item's amount is greater than capacity or item's amount + earmarked is greater than ($0 - balance):
+      Fail because "Return exceeds available overpayment or payment capacity.".
+  Let next stage be the outcome of step.
+  Let changed be a copy of item whose status is next stage, actor is identity's id, and updated is moment.
+  If next stage is settled:
+    If the number of items in (entries where each row's id is item's id) is more than 0:
+      Fail because "Return already settled.".
+    Let refund be a posting whose id is item's id, stay is stay id, payer is payer,
+      kind is "refund", amount is item's amount, tax is $0, day is (moment / 1440) rounded down,
+      and reference is item's payment.
+    Save refund in postings.
+  Save changed in returns.
+  Reply with changed.
+
+To resolve the dispute:
+  From the request:
+    Step as dispute step (dispute instruction).
+  If dispute step is open:
+    If identity's role is not hotel guest and identity's role is not desk host and identity's role is not hotel manager:
+      Fail because "Dispute cannot be opened by this role.".
+    From the request:
+      Payment as payment id (text).
+      Amount as claim amount (money).
+      Evidence (text).
+    If claim amount is at most $0 or evidence is "":
+      Fail because "A positive amount and account are required.".
+    If the number of items in (disputes where its id is fresh) is more than 0:
+      Fail because "Dispute reference already exists.".
+    Let available be the refundable amount for payment id with "".
+    If claim amount is greater than available:
+      Fail because "Payment cannot cover the disputed amount.".
+    Let claim be a payment dispute whose id is fresh, stay is stay id, payer is payer,
+      payment is payment id, amount is claim amount, status is open, evidence is evidence,
+      decision is "", actor is identity's id, and updated is moment.
+    Save claim in disputes.
+    Reply with claim.
+  Otherwise:
+    If identity's role is not hotel manager:
+      Fail because "Only a manager may decide a dispute.".
+    From the request:
+      Dispute as dispute id (text).
+      Reason (text).
+    If reason is "":
+      Fail because "A decision reason is required.".
+    Let claim be the first of (disputes where each row's id is dispute id and row's stay is stay id and row's payer is payer) or else fail because "Dispute is unavailable.".
+    If claim's status is not open:
+      Fail because "Dispute is already decided.".
+    If dispute step is reject:
+      Let decided be a copy of claim whose status is rejected, decision is reason, actor is identity's id,
+        and updated is moment.
+      Save decided in disputes.
+      Reply with decided.
+      Stop.
+    If the number of items in (entries where each row's id is claim's id) is more than 0:
+      Fail because "Dispute was already settled.".
+    Let reversed be a posting whose id is claim's id, stay is stay id, payer is payer,
+      kind is "refund", amount is claim's amount, tax is $0, day is (moment / 1440) rounded down,
+      and reference is claim's payment.
+    Let decided be a copy of claim whose status is settled, decision is reason, actor is identity's id,
+      and updated is moment.
+    Save reversed in postings.
+    Save decided in disputes.
+    Reply with decided.
+
+Section Entry point.
+
+Depending on operation, covering every case:
+  For accounts bill:
+    Show the bill.
+  For accounts returns:
+    Show the refunds.
+  For accounts payment:
+    Record the payment.
+  For accounts remedy:
+    Allocate the credit.
+  For accounts return:
+    Process the refund.
+  For accounts dispute:
+    Resolve the dispute.

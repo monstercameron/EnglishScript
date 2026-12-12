@@ -1,0 +1,75 @@
+Use structured English.
+Chapter Results.
+Use the schema chapter.
+Use the ledger chapter.
+Use the service library.
+
+A day report is a record with a day (number), a physical (number), a closed (number),
+  an occupied (number), a pending (number), a room revenue (money), a services (money),
+  a taxes (money), a total (money) and a final (yes or no).
+A comparison is a record with a direct (money), a partner (money), a direct estimate (money),
+  a partner estimate (money) and a preferred (text).
+
+To work out the processing fee (money) on an amount (money):
+  The answer is $0.30 + (2.5% of amount) rounded to the nearest $0.01.
+
+An analysis instruction is one of results day or results compare.
+
+From the context:
+  Operation (analysis instruction).
+To summarize the day:
+  From the request:
+    Day (number).
+
+  From the context:
+    Now as moment (number).
+
+  From the records:
+    Stays as visits (list of stays).
+    Postings as entries (list of postings).
+    Rooms as inventory (list of rooms).
+  Let physical be the number of items in inventory.
+  Let unavailable be the number of items in (inventory where its condition is closed).
+  Let expected be visits where its arrival is at most day and its departure is more than day and its status is confirmed.
+  Let outstanding be the number of items in expected.
+  Let sales be entries where its day is day and its kind is not "payment" and its kind is not "refund".
+  Let nights be sales where its kind is "room".
+  Let sundries be sales where its kind is not "room".
+  Let occupied be the number of items in nights.
+  Let revenue be the net sales from nights.
+  Let services be the net sales from sundries.
+  Let taxes be the collected tax from sales.
+  Let final be whether (moment is at least (day + 1) * 1440 + 120 and outstanding is 0).
+  Let report be a day report whose day is day, physical is physical, closed is unavailable,
+    occupied is occupied, pending is outstanding, room revenue is revenue, services is services,
+    taxes is taxes, total is revenue + services + taxes, and final is final.
+  Reply with report.
+
+To compare the channels:
+  From the request:
+    Direct as direct chance (number) or 80.
+    Partner as partner chance (number) or 95.
+  If direct chance is less than 0 or direct chance is more than 100 or partner chance is less than 0 or partner chance is more than 100:
+    Fail because "Use a percentage between zero and one hundred.".
+  Let deposit fee be the processing fee on $180.
+  Let balance fee be the processing fee on $23.6.
+  Let direct be $180 - deposit fee - balance fee - $12.
+  Let partner be $200 - (15% of $200) - $12.
+  Let direct estimate be (direct * direct chance / 100) rounded to the nearest $0.01.
+  Let partner estimate be (partner * partner chance / 100) rounded to the nearest $0.01.
+  Let preferred be "equal".
+  If direct estimate is more than partner estimate:
+    Set preferred to "direct".
+  If partner estimate is more than direct estimate:
+    Set preferred to "partner".
+  Let forecast be a comparison whose direct is direct, partner is partner,
+    direct estimate is direct estimate, partner estimate is partner estimate, and preferred is preferred.
+  Reply with forecast.
+
+Section Entry point.
+
+Depending on operation, covering every case:
+  For results day:
+    Summarize the day.
+  For results compare:
+    Compare the channels.

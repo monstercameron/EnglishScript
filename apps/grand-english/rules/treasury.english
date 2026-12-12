@@ -1,0 +1,211 @@
+Use structured English.
+Chapter Treasury.
+Use the schema chapter.
+Use the service library.
+Use the limits chapter.
+
+A treasury setting is a record with an id (text), a bank (money), a held (money), a reserve (money),
+  a minimum (money), a target (money), a disputed (yes or no), and an updated (number).
+A settlement stage is one of committed or settled.
+A settlement stage begins as committed.
+A settlement stage may move from committed to settled.
+
+A treasury flow is a record with an id (text), a kind (text), an amount (money), a day (number),
+  a status (settlement stage), and a purpose (text).
+A cash outlook is a record with a low (money), a day (number), a shortfall (money),
+  an unpaid (money), an alert (text), and a horizon (number).
+
+A cash instruction is one of treasury commit, treasury forecast, treasury settle, treasury delay, treasury collect, treasury reserve or treasury distribute.
+
+From the context:
+  Operation (cash instruction).
+  Action (text).
+  Principal as identity (account).
+  Now as moment (number).
+  Fresh (text).
+
+Let today be (moment / 1440) rounded down.
+
+From the records:
+  Cash accounts as settings (list of treasury settings).
+  Cash flows as flows (list of treasury flows).
+If identity's role is not hotel manager and identity's role is not bookkeeper and identity's role is not independent reviewer and (identity's role is not desk host or operation is not treasury commit):
+  Fail because "Treasury is available only to authorized financial staff.".
+Let opening position be the first of (settings where its id is "main") or else fail because "The cash forecast has no opening settings.".
+Let bank be opening position's bank.
+Let protected cash be opening position's held.
+Let reserve be opening position's reserve.
+Let minimum be opening position's minimum.
+Let target be opening position's target.
+Let disputed be opening position's disputed.
+
+From the records:
+  Monthly results as months (list of financial summaries).
+  Savings as decisions (list of savings decisions).
+Let overdue be whether the number of items in (flows where its status is committed and its kind is "payment" and its day is less than today) is more than 0.
+Let available be bank - protected cash - reserve.
+Let low be available.
+Let low day be today.
+Let unpaid be $0.
+Let cursor be today.
+While cursor is less than today + 91:
+  For each flow in (flows where its status is committed and its kind is "payment"):
+    If flow's day is cursor or (cursor is today and flow's day is less than today):
+      Set available to available - flow's amount.
+      If available is less than low:
+        Set low to available.
+        Set low day to cursor.
+      If available is less than $0 and unpaid is $0:
+        Set unpaid to $0 - available.
+  For each flow in (flows where its status is committed and its kind is "receipt"):
+    If flow's day is cursor:
+      Set available to available + flow's amount.
+  Set cursor to cursor + 1.
+Let shortfall be $0.
+If low is less than minimum:
+  Set shortfall to minimum - low.
+Let alert be "none".
+If shortfall is more than $0:
+  Set alert to "Pause optional commitments and distributions; notify the owner.".
+If unpaid is more than $0:
+  Set alert to "Notify the owner immediately; chase receipts, seek accepted extensions or approved funding, and assign a human to competing obligations.".
+Let outlook be a cash outlook whose low is low, day is low day, shortfall is shortfall,
+  unpaid is unpaid, alert is alert, and horizon is 91.
+
+To show the forecast:
+  Reply with outlook.
+
+To commit the funds:
+  If identity's role is not hotel manager and identity's role is not desk host:
+    Fail because "This purchase has no authority.".
+  If overdue is yes:
+    Fail because "Review overdue obligations first.".
+  For each month in months:
+    If month's revenue is at most $0 or month's profit * 100 is less than month's revenue * 5:
+      Fail because "A recovery budget is required before optional spending.".
+  From the request:
+    Source (text).
+    Amount (money).
+    Day as due (number).
+  If identity's role is desk host and amount is more than $350:
+    Fail because "Emergency authority ends at the containment limit.".
+  If source is "" or amount is at most $0 or due is less than today or due is at least today + 91:
+    Fail because "The commitment needs an identifier, positive amount and a date inside the forecast.".
+  If disputed is yes:
+    Fail because "The cash balance is disputed and needs review.".
+  If the number of items in (flows where its id is source) is more than 0:
+    Fail because "This commitment already exists.".
+  If low - amount is less than minimum:
+    Fail because "The forecast cannot support this commitment above the operating minimum.".
+  Let commitment be a treasury flow whose id is source, kind is "payment", amount is amount, day is due,
+    status is committed, and purpose is "approved purchase".
+  Save commitment in cash flows.
+  Reply with commitment.
+
+To settle the payment:
+  If identity's role is not hotel manager:
+    Fail because "Only the manager may settle a treasury commitment.".
+  From the request:
+    Source as settlement source (text).
+    Amount as settlement amount (money).
+    Day as settlement day (number).
+  If settlement day is not today:
+    Fail because "Settlement must use today's hotel date.".
+  Let flow be the first of (flows where its id is settlement source and its kind is "payment" and its status is committed) or else fail because "No outstanding commitment matches this payment.".
+  If settlement amount is not flow's amount:
+    Fail because "The payment differs from its outstanding commitment.".
+  If bank - protected cash - reserve is less than settlement amount:
+    Fail because "Available cash cannot cover this payment; retain the obligation and ask the owner to decide.".
+  Let paid flow be a copy of flow whose status is settled.
+  Let cash after be a treasury setting whose id is "main", bank is bank - settlement amount,
+    held is protected cash, reserve is reserve, minimum is minimum, target is target, disputed is disputed,
+    and updated is moment.
+  Save paid flow in cash flows.
+  Save cash after in cash accounts.
+  Reply with paid flow.
+
+To update the receipt:
+  From the request:
+    Source as reference (text).
+    Day as revised day (number).
+  Let flow be the first of (flows where its id is reference and its status is committed and its kind is "receipt") or else fail because "Choose an unsettled receipt.".
+  If operation is treasury delay:
+    If revised day is at most flow's day or revised day is less than today:
+      Fail because "Choose a later settlement date.".
+    Let deferred be a copy of flow whose day is revised day.
+    Save deferred in cash flows.
+    Reply with deferred.
+  Otherwise:
+    If revised day is not today or today is less than flow's day:
+      Fail because "Record a receipt only on settlement.".
+    Let received be a copy of flow whose status is settled.
+    Let balance be a treasury setting whose id is "main", bank is bank + flow's amount, held is protected cash,
+      reserve is reserve, minimum is minimum, target is target, disputed is disputed,
+      and updated is moment.
+    Save received in cash flows.
+    Save balance in cash accounts.
+    Reply with received.
+
+To allocate the surplus:
+  From the request:
+    Month as period (text).
+  Let consecutive be 0.
+  Let profit be $0.
+  Let retained be $0.
+  Let current be "".
+  For each month in months:
+    Set current to month's month.
+    Add month's profit to retained.
+    If month's revenue is more than $0 and month's profit * 100 is at least month's revenue * 8:
+      Add 1 to consecutive.
+      Add month's profit to profit.
+    Otherwise:
+      Set consecutive to 0.
+      Set profit to $0.
+  If current is "" or period is not current:
+    Fail because "Use the latest closed month.".
+  For each decision in decisions:
+    If decision's kind is action and decision's month is period:
+      Fail because "This decision has already been recorded.".
+    If decision's kind is "distribute":
+      Subtract decision's amount from retained.
+  Let headroom be low - minimum.
+  If headroom is less than $0 or overdue is yes or disputed is yes:
+    Set headroom to $0.
+  Let deficit be $0.
+  Let transfer be $0.
+  If operation is treasury reserve:
+    Let planned be the safe transfer for (target - reserve) with $1000.
+    Set transfer to the safe transfer for planned with headroom.
+    Set deficit to planned - transfer.
+    Add transfer to reserve.
+  Otherwise:
+    If consecutive is not 3 or reserve is less than target or headroom is $0 or retained is at most $0:
+      Fail because "A distribution needs a profitable quarter, full savings and spare cash.".
+    If identity's role is not independent reviewer:
+      Fail because "Only the independent reviewer can release a distribution.".
+    Let share be (25% of profit) rounded down to the nearest $0.01.
+    Let affordable be the smaller of retained and headroom.
+    Set transfer to the smaller of share and affordable.
+    Subtract transfer from bank.
+  Let record be a savings decision whose id is fresh, month is period, kind is action, amount is transfer,
+    missed is deficit, and actor is identity's id.
+  Let revised be a treasury setting whose id is "main", bank is bank, held is protected cash, reserve is reserve,
+    minimum is minimum, target is target, disputed is disputed, and updated is moment.
+  Save revised in cash accounts.
+  Save record in savings.
+  Reply with record.
+
+Section Entry point.
+
+Depending on operation, covering every case:
+  For treasury forecast:
+    Show the forecast.
+  For treasury commit:
+    Commit the funds.
+  For treasury settle:
+    Settle the payment.
+  For treasury delay or treasury collect:
+    Update the receipt.
+  For treasury reserve or treasury distribute:
+    Allocate the surplus.

@@ -29,7 +29,7 @@ def _split_choices(text: str) -> list[str]:
 def _domains(declarations: str) -> tuple[dict[str, tuple[str, ...]], dict[str, str]]:
     domains: dict[str, tuple[str, ...]] = {}
     fields: dict[str, str] = {}
-    lines = declarations.splitlines()
+    lines = re.sub(r",\s*\n[ \t]+", ", ", declarations).splitlines()
     for line in lines:
         match = _ENUM.match(line)
         if match:
@@ -100,7 +100,18 @@ def _lookup_expr_type(expr: str, fields: dict[str, str], returns: dict[str, str]
 def _local_types(source: str, fields: dict[str, str], returns: dict[str, str],
                  outputs: dict[str, str]) -> dict[str, str]:
     result: dict[str, str] = {}
+    source_indent = None
     for line in source.splitlines():
+        indent = len(line) - len(line.lstrip())
+        if source_indent is not None and line.strip() and indent <= source_indent:
+            source_indent = None
+        if re.fullmatch(r"\s*From (?:the )?[a-z][a-z0-9 ]*:\s*", line, re.I):
+            source_indent = indent
+        elif source_indent is not None:
+            field = re.fullmatch(r"\s*([a-z][a-z0-9 ]*?)\s*\(([^()]+)\)(?: or .+)?\.\s*", line, re.I)
+            if field:
+                name = field[1].casefold().split(" as ")[-1]
+                result[name] = field[2].strip().casefold()
         if line.lstrip().casefold().startswith("to ") and line.rstrip().endswith(":"):
             for name, type_name in re.findall(r"\b(?:a|an|the|some)\s+([a-z][a-z0-9 ]*?)\s*\(([^)]+)\)", line, re.I):
                 result[name.strip().casefold()] = type_name.split(",", 1)[0].strip().casefold()
@@ -200,6 +211,9 @@ def lower(source: str, declarations: str) -> str:
             if not raw.strip():
                 k += 1; continue
             arm_indent = len(raw) - len(raw.lstrip())
+            while raw.rstrip().endswith(",") and k + 1 < j:
+                k += 1
+                raw = raw.rstrip() + " " + lines[k].strip()
             if arm_indent != block_indent + 2 or not raw.lstrip().startswith("For ") or not raw.rstrip().endswith(":"):
                 raise ValueError(f"Malformed full choice arm on line {k + 1}.")
             label = raw.strip()[4:-1]

@@ -1,0 +1,30 @@
+EnglishScript 1.41.
+Use the schema chapter.
+Use the prices chapter.
+
+To work out the posted charges (money) from a ledger (list of postings):
+  Let sales be ledger where its kind is not "payment" and its kind is not "refund".
+  Let subtotal be the total of (the amount of each posting in sales).
+  Let taxes be the total of (the tax of each posting in sales).
+  The answer is subtotal + taxes.
+
+To work out the unposted nights (money) for a visit (stay) from a ledger (list of postings):
+  If visit's status is not confirmed and visit's status is not present:
+    The answer is $0.
+  Let posted be the number of items in (ledger where each line's kind is "room" and line's day is at least visit's arrival and line's day is less than visit's departure).
+  Let remaining be visit's departure - visit's arrival - posted.
+  The answer is remaining * (the night cost at visit's rate).
+
+To work out the captured amount (money) from a ledger (list of postings):
+  Let receipts be ledger where its kind is "payment".
+  The answer is the total of (the amount of each posting in receipts).
+
+To work out the returned amount (money) from a ledger (list of postings):
+  Let refunds be ledger where its kind is "refund".
+  The answer is the total of (the amount of each posting in refunds).
+
+To work out the net sales (money) from a ledger (list of postings):
+  The answer is the total of (the amount of each posting in ledger).
+
+To work out the collected tax (money) from a ledger (list of postings):
+  The answer is the total of (the tax of each posting in ledger).

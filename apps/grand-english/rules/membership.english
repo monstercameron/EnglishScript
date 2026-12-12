@@ -1,0 +1,25 @@
+EnglishScript 1.41.
+Use the schema chapter.
+Use the service library.
+
+A membership change is one of suspend or restore.
+
+From the context:
+  Principal as administrator (account).
+  Action as change (membership change).
+
+From the request:
+  Subject (account).
+
+If administrator's role is not hotel manager or administrator's status is not active:
+  Fail because "Only an active manager may change access.".
+If administrator's id is subject's id:
+  Fail because "Another manager must change your access.".
+
+Depending on change:
+  For suspend:
+    Let disabled be a copy of subject whose status is suspended.
+    Reply with disabled.
+  For restore:
+    Let enabled be a copy of subject whose status is active.
+    Reply with enabled.

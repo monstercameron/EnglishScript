@@ -1,0 +1,17 @@
+EnglishScript 1.41.
+
+Let the parking rate always be $20.
+Let the breakfast price always be $15.
+Let the late fee always be $30.
+Let the visitor levy always be $2.
+
+To work out the sales duty (money) on an amount (money):
+  The answer is (5% of amount) rounded to the nearest $0.01.
+
+To work out the lodging duty (money) on an amount (money):
+  The answer is (7% of amount) rounded to the nearest $0.01.
+
+To work out the night cost (money) at a rate (money):
+  Let sales be the sales duty on rate.
+  Let lodging be the lodging duty on rate.
+  The answer is rate + sales + lodging + the visitor levy.

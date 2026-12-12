@@ -1,0 +1,32 @@
+{
+  "financial_entries": [
+    {"id": "sample-0", "month": "sample", "category": "classic rooms", "kind": "revenue", "budget": 16800, "actual": 16800, "status": "confirmed"},
+    {"id": "sample-1", "month": "sample", "category": "king rooms", "kind": "revenue", "budget": 14400, "actual": 14400, "status": "confirmed"},
+    {"id": "sample-2", "month": "sample", "category": "suites", "kind": "revenue", "budget": 10400, "actual": 10400, "status": "confirmed"},
+    {"id": "sample-3", "month": "sample", "category": "breakfast", "kind": "revenue", "budget": 1800, "actual": 1800, "status": "confirmed"},
+    {"id": "sample-4", "month": "sample", "category": "parking", "kind": "revenue", "budget": 1800, "actual": 1800, "status": "confirmed"},
+    {"id": "sample-5", "month": "sample", "category": "late departure", "kind": "revenue", "budget": 300, "actual": 300, "status": "confirmed"},
+    {"id": "sample-6", "month": "sample", "category": "gross wages", "kind": "expense", "budget": 21000, "actual": 21000, "status": "confirmed"},
+    {"id": "sample-7", "month": "sample", "category": "employer contributions", "kind": "expense", "budget": 2100, "actual": 2100, "status": "confirmed"},
+    {"id": "sample-8", "month": "sample", "category": "staff benefits", "kind": "expense", "budget": 1400, "actual": 1400, "status": "confirmed"},
+    {"id": "sample-9", "month": "sample", "category": "laundry and supplies", "kind": "expense", "budget": 2880, "actual": 2880, "status": "confirmed"},
+    {"id": "sample-10", "month": "sample", "category": "baskets", "kind": "expense", "budget": 960, "actual": 960, "status": "confirmed"},
+    {"id": "sample-11", "month": "sample", "category": "partner commission", "kind": "expense", "budget": 1500, "actual": 1500, "status": "confirmed"},
+    {"id": "sample-12", "month": "sample", "category": "card processing", "kind": "expense", "budget": 1060, "actual": 1060, "status": "confirmed"},
+    {"id": "sample-13", "month": "sample", "category": "utilities", "kind": "expense", "budget": 2400, "actual": 2400, "status": "confirmed"},
+    {"id": "sample-14", "month": "sample", "category": "upkeep", "kind": "expense", "budget": 1250, "actual": 1250, "status": "confirmed"},
+    {"id": "sample-15", "month": "sample", "category": "insurance and property tax", "kind": "expense", "budget": 1200, "actual": 1200, "status": "confirmed"},
+    {"id": "sample-16", "month": "sample", "category": "technology", "kind": "expense", "budget": 900, "actual": 900, "status": "confirmed"},
+    {"id": "sample-17", "month": "sample", "category": "sales and administration", "kind": "expense", "budget": 1100, "actual": 1100, "status": "confirmed"},
+    {"id": "sample-18", "month": "sample", "category": "depreciation", "kind": "depreciation", "budget": 2000, "actual": 2000, "status": "confirmed"},
+    {"id": "sample-19", "month": "sample", "category": "interest", "kind": "interest", "budget": 1500, "actual": 1500, "status": "confirmed"},
+    {"id": "sample-20", "month": "sample", "category": "opening bank", "kind": "opening", "budget": 25000, "actual": 25000, "status": "confirmed"},
+    {"id": "sample-21", "month": "sample", "category": "guest tax held", "kind": "guesttax", "budget": 5667, "actual": 5667, "status": "confirmed"},
+    {"id": "sample-22", "month": "sample", "category": "principal paid", "kind": "principal", "budget": 3000, "actual": 3000, "status": "confirmed"},
+    {"id": "sample-23", "month": "sample", "category": "equipment paid", "kind": "equipment", "budget": 4000, "actual": 4000, "status": "confirmed"},
+    {"id": "sample-24", "month": "sample", "category": "replacement savings", "kind": "reserved", "budget": 1000, "actual": 1000, "status": "confirmed"}
+  ],
+  "monthly_results": [
+
+  ]
+}

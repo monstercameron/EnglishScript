@@ -1,0 +1,283 @@
+Use structured English.
+Chapter Offers.
+Use the schema chapter.
+Use the capacity chapter.
+Use the prices chapter.
+Use the service library.
+
+A request stage is one of requested or answered.
+A request stage begins as requested.
+A request stage may move from requested to answered.
+
+An offer stage is one of offered, accepted or withdrawn.
+An offer stage begins as offered.
+An offer stage may move from offered to accepted.
+An offer stage may move from offered to withdrawn.
+An offer stage may move from accepted to withdrawn.
+
+A checkout request is a record with an id (text), a stay (text), a checkout (number), and a status (request stage).
+A checkout offer is a record with an id (text), a request (text), a stay (text), a checkout (number),
+  a cleaner (text), an inspector (text), a version (number), a stayrevision (number),
+  and a status (offer stage).
+A checkout result is a record with an id (text), a stay (text), a checkout (number), a version (number),
+  a status (text), a reason (text), an amount (money), and a tax (money).
+
+A checkout instruction is one of offers request, offers offer, offers accept, offers withdraw or offers overview.
+
+From the context:
+  Operation (checkout instruction).
+  Principal as identity (account).
+  Now as clock minute (number).
+  Fresh (text).
+
+From the records:
+  Stays as visits (list of stays).
+  Rooms as inventory (list of rooms).
+  Shifts as roster (list of shifts).
+  Tasks as jobs (list of tasks).
+  Requests as inbox (list of checkout requests).
+  Offers as quotes (list of checkout offers).
+
+Section Availability.
+
+To work out the conflict (text) for a visit (stay) at a departure (number) by a cleaner (text) with an inspector (text):
+  If departure is at most visit's checkout:
+    The answer is "The proposed time must be later than the current checkout.".
+  If departure is at least (visit's departure + 1) * 1440 or departure is not departure rounded down:
+    The answer is "Use a whole minute on the departure day.".
+  If cleaner is inspector:
+    The answer is "The inspector must be independent of the cleaner.".
+  Let duration be 0.
+  For each chamber in (inventory where each chamber's id is visit's room):
+    Set duration to chamber's minutes.
+    If chamber's condition is closed:
+      The answer is "The room is closed for service.".
+  If duration is 0:
+    The answer is "The room or its cleaning time is unavailable.".
+  Let cleaning finish be departure + duration.
+  Let inspect finish be cleaning finish + 15.
+  Let release time be inspect finish + 15.
+  For each incoming in (visits where each row's id is not visit's id and row's room is visit's room and row's arrival is at least visit's departure):
+    If the commitment of incoming at clock minute is no:
+      Skip this incoming.
+    Let arrival time be incoming's arrival * 1440 + 900.
+    If release time is greater than arrival time:
+      The answer is "Cleaning, inspection and the 15 minute buffer do not fit before the next arrival.".
+  Let cleaner available be the room coverage for cleaner from departure to cleaning finish with roster.
+  Let inspector available be the room coverage for inspector from cleaning finish to inspect finish with roster.
+  If cleaner available is no:
+    The answer is "The cleaner is not available for the full cleaning.".
+  If inspector available is no:
+    The answer is "An independent qualified inspector is not available for the full inspection.".
+  For each job in (jobs where each job's status is scheduled):
+    If job's owner is cleaner and job's start is less than cleaning finish and job's finish is greater than departure:
+      The answer is "The cleaner has another assignment during cleaning.".
+    If job's owner is inspector and job's start is less than inspect finish and job's finish is greater than cleaning finish:
+      The answer is "The inspector has another assignment during inspection.".
+    If job's room is visit's room and job's start is less than inspect finish and job's finish is greater than departure:
+      The answer is "The room has another assignment during the proposed work.".
+  The answer is "".
+
+To work out the matching stay (stay, if any) for a code (text):
+  The answer is the first of (visits where each row's id is code).
+
+To work out the matching offer (checkout offer, if any) for a code (text):
+  The answer is the first of (quotes where each row's id is code).
+
+To work out the matching request (checkout request, if any) for a code (text):
+  The answer is the first of (inbox where each row's id is code).
+
+Section A request reserves nothing.
+
+To request late checkout:
+  From the request:
+    Stay as stay id (text).
+    Checkout as wanted (number).
+  Let visit be the matching stay for stay id.
+  If visit is nothing:
+    Fail because "This stay is unavailable to you.".
+  If identity's role is not desk host and identity's role is not hotel manager and (identity's role is not hotel guest or identity's id is not visit's guest):
+    Fail because "This stay is unavailable to you.".
+  If visit's status is not present:
+    Fail because "Only a present guest can request late checkout.".
+  If wanted is at most visit's checkout or wanted is at most clock minute:
+    Fail because "The requested checkout must be in the future and later than the current checkout.".
+  Let request be a checkout request whose id is fresh, stay is visit's id, checkout is wanted,
+    and status is requested.
+  Let result be a checkout result whose id is fresh, stay is visit's id, checkout is wanted,
+    version is 1, status is "requested",
+    reason is "The request has been recorded; no change has been promised.", amount is $0,
+    and tax is $0.
+  Save request in requests.
+  Reply with result.
+
+Section A proposal reserves nothing until it is accepted.
+
+To propose the departure time:
+  From the request:
+    Request as request id (text).
+    Checkout as proposed (number) or 0.
+    Cleaner (text).
+    Inspector (text).
+  Let request be the matching request for request id.
+  If request is nothing:
+    Fail because "The request was not found.".
+  Let visit be the matching stay for request's stay.
+  If visit is nothing:
+    Fail because "The stay was not found.".
+  If visit's status is not present:
+    Fail because "The stay is no longer present.".
+  Let departure be proposed.
+  If departure is 0:
+    Set departure to request's checkout.
+  If departure is at most clock minute:
+    Fail because "The proposed time must be in the future.".
+  Let reason be the conflict for visit at departure by cleaner with inspector.
+  If reason is not "":
+    Fail because reason.
+  Let offer be a checkout offer whose id is fresh, request is request's id, stay is visit's id,
+    checkout is departure, cleaner is cleaner, inspector is inspector, version is 1,
+    stayrevision is visit's revision, and status is offered.
+  Let result be a checkout result whose id is fresh, stay is visit's id, checkout is departure,
+    version is 1, status is "offered",
+    reason is "Cleaning and an independent inspection fit with the required buffer.",
+    amount is the late fee, and tax is the sales duty on the late fee.
+  Let response be a copy of request whose status is answered.
+  Save response in requests.
+  Save offer in offers.
+  Reply with result.
+
+Section Accept a versioned offer.
+
+To accept the departure time:
+  From the request:
+    Offer as offer id (text).
+    Version (number).
+  Let offer be the matching offer for offer id.
+  If offer is nothing:
+    Fail because "This offer is unavailable to you.".
+  Let visit be the matching stay for offer's stay.
+  If visit is nothing:
+    Fail because "This offer is unavailable to you.".
+  If identity's role is not hotel guest or identity's id is not visit's guest:
+    Fail because "This offer is unavailable to you.".
+  If version is not offer's version:
+    Fail because "The offer version has changed. Review the current offer.".
+  If offer's status is accepted:
+    Let result be a checkout result whose id is offer's id, stay is visit's id,
+      checkout is offer's checkout, version is offer's version, status is "accepted",
+      reason is "This offer was already accepted.", amount is the late fee, and tax is the sales duty on the late fee.
+    Reply with result.
+    Stop.
+  If offer's status is not offered or visit's status is not present:
+    Fail because "This offer is no longer available.".
+  If visit's revision is not offer's stayrevision:
+    Fail because "The stay changed after this offer. Ask the host for a new offer.".
+  If offer's checkout is at most clock minute:
+    Fail because "The proposed checkout time has passed.".
+  Let reason be the conflict for visit at offer's checkout by offer's cleaner with offer's inspector.
+  If reason is not "":
+    Fail because reason.
+  Let duration be 0.
+  For each chamber in (inventory where each chamber's id is visit's room):
+    Set duration to chamber's minutes.
+  Let cleaning finish be offer's checkout + duration.
+  Let inspect finish be cleaning finish + 15.
+  Let cleaning id be "{offer's id}-clean".
+  Let inspect id be "{offer's id}-inspect".
+  Let fee id be "{offer's id}-fee".
+  Let cleaning job be a task whose id is cleaning id, room is visit's room, owner is offer's cleaner,
+    kind is "clean", start is offer's checkout, finish is cleaning finish, status is scheduled,
+    and stay is visit's id.
+  Let inspect job be a task whose id is inspect id, room is visit's room,
+    owner is offer's inspector, kind is "inspect", start is cleaning finish,
+    finish is inspect finish, status is scheduled, and stay is visit's id.
+  Let fee be a posting whose id is fee id, stay is visit's id, payer is visit's payer,
+    kind is "late", amount is the late fee, tax is the sales duty on the late fee, day is visit's departure,
+    and reference is offer's id.
+  Let updated stay be a copy of visit whose checkout is offer's checkout and whose revision is visit's revision + 1.
+  Let agreed offer be a copy of offer whose status is accepted.
+  Let result be a checkout result whose id is offer's id, stay is visit's id,
+    checkout is offer's checkout, version is offer's version, status is "accepted",
+    reason is "The departure, staff assignments and fee were recorded together.",
+    amount is the late fee, and tax is the sales duty on the late fee.
+  Save cleaning job in tasks.
+  Save inspect job in tasks.
+  Save fee in postings.
+  Save updated stay in stays.
+  Save agreed offer in offers.
+  Let fee total be fee's amount + fee's tax.
+  Let receipt be a letter whose id is fee id, stay is visit's id, recipient is visit's guest,
+    sender is "desk",
+    body is "Late checkout accepted for minute {offer's checkout}. The total fee is {fee total}.",
+    kind is "receipt", minute is clock minute, and status is "queued".
+  Save receipt in letters.
+  Reply with result.
+
+Section Withdraw an offer.
+
+To withdraw the departure time:
+  From the request:
+    Offer as offer id (text).
+    Reason (text).
+  Let offer be the matching offer for offer id.
+  If offer is nothing or reason is "":
+    Fail because "Choose an offer and give the reason.".
+  Let visit be the matching stay for offer's stay.
+  If visit is nothing:
+    Fail because "This stay is unavailable.".
+  If identity's role is hotel guest and identity's id is not visit's guest:
+    Fail because "This stay is unavailable.".
+  Let revoked be a copy of offer whose status is withdrawn.
+  If offer's status is accepted:
+    Let deadline be visit's departure * 1440 + 660.
+    If identity's role is hotel guest and (clock minute is more than deadline or visit's status is not departed):
+      Fail because "The guest must leave by the ordinary deadline to reverse the charge.".
+    From the records:
+      Postings as entries (list of postings).
+    For each entry in (entries where each entry's reference is offer's id and entry's kind is "late"):
+      Let credit be a copy of entry whose id is fresh, kind is "service credit",
+        amount is $0 - entry's amount, tax is $0 - entry's tax, and reference is entry's id.
+      Save credit in postings.
+      Let correction be a remedy whose stay is visit's id, amount is entry's amount + entry's tax,
+        nonce is fresh, and reason is reason.
+      Submit correction to accounts for remedy.
+    For each job in (jobs where each job's stay is visit's id and job's status is scheduled and visit's status is present):
+      Let released be a copy of job whose status is cancelled.
+      Save released in tasks.
+    Let restored be a copy of visit whose checkout is deadline and whose revision is visit's revision + 1.
+    Save restored in stays.
+  Save revoked in offers.
+  Reply with revoked.
+
+To show checkout requests:
+  If identity's role is not hotel guest and identity's role is not desk host and identity's role is not hotel manager:
+    Fail because "You cannot view checkout inbox.".
+  Let visible be visits.
+  If identity's role is hotel guest:
+    Set visible to visits where its guest is identity's id.
+  For each visit in visible:
+    For each request in (inbox where each row's stay is visit's id):
+      Let result be a checkout result whose id is request's id, stay is request's stay,
+        checkout is request's checkout, version is 1, status is "{request's status}",
+        reason is "The request is recorded.", amount is $0, and tax is $0.
+      Reply with result.
+    For each offer in (quotes where each row's stay is visit's id):
+      Let result be a checkout result whose id is offer's id, stay is offer's stay,
+        checkout is offer's checkout, version is offer's version, status is "{offer's status}",
+        reason is "The offer includes the full fee.", amount is the late fee, and tax is the sales duty on the late fee.
+      Reply with result.
+
+Section Entry point.
+
+Depending on operation, covering every case:
+  For offers request:
+    Request late checkout.
+  For offers offer:
+    Propose the departure time.
+  For offers accept:
+    Accept the departure time.
+  For offers withdraw:
+    Withdraw the departure time.
+  For offers overview:
+    Show checkout requests.

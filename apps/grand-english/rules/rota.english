@@ -1,0 +1,78 @@
+Use structured English.
+Chapter Rota.
+Use the schema chapter.
+Use the service library.
+
+A rota instruction is one of rota overview or rota cover.
+
+From the context:
+  Operation (rota instruction).
+  Now as moment (number).
+  Fresh (text).
+  Actor (text).
+
+From the records:
+  Shifts as roster (list of shifts).
+  Tasks as jobs (list of tasks).
+
+To show the rota:
+  For each shift in roster:
+    Reply with shift.
+
+To arrange cover:
+  From the request:
+    Task as assignment (text).
+    Host (text).
+    Available (yes or no) or no.
+  Let job be the first of (jobs where each row's id is assignment and row's kind is "inspect" and row's status is scheduled) or else fail because "Choose a scheduled inspection.".
+  If job's start is less than moment or job's owner is host or job's owner is "":
+    Fail because "Choose a future inspection assigned to the absent employee.".
+  For each other in jobs:
+    If other's kind is "clean" and other's stay is job's stay and other's owner is host:
+      Fail because "The cleaner cannot inspect the same stay.".
+    If other's status is scheduled and other's start is less than job's finish and other's finish is more than job's start:
+      If other's owner is host or other's owner is actor:
+        Fail because "An employee would have two duties.".
+  Let desk covered be no.
+  Let trained be no.
+  Let absent be no.
+  For each shift in roster:
+    If shift's staff is job's owner and shift's duty is "rooms" and shift's start is at most moment and shift's finish is at least job's finish:
+      Let shortened be a copy of shift whose finish is moment.
+      Save shortened in shifts.
+      Set absent to yes.
+    If shift's start is more than job's start or shift's finish is less than job's finish:
+      Skip this shift.
+    Let managing be whether (shift's staff is actor and shift's duty is "management").
+    Let hosting be whether (shift's staff is host and shift's duty is "desk").
+    If managing is no and hosting is no:
+      Skip this shift.
+    If managing is yes and available is yes:
+      Set desk covered to yes.
+    If hosting is yes and shift's qualified is yes:
+      Set trained to yes.
+    Let earlier be a copy of shift whose finish is job's start.
+    Let later be a copy of shift whose id is "{fresh}-{shift's id}" and whose start is job's finish.
+    Save earlier in shifts.
+    If later's finish is more than later's start:
+      Save later in shifts.
+  If desk covered is no:
+    Fail because "Reception would be uncovered from {job's start} to {job's finish}.".
+  If trained is no or absent is no:
+    Fail because "Check the absent shift and the substitute's inspection qualification.".
+  Let cover be a shift whose id is "{fresh}-desk", staff is actor, start is job's start,
+    finish is job's finish, duty is "desk", and qualified is yes.
+  Let inspection be a copy of cover whose id is "{fresh}-inspection", staff is host, and duty is "rooms".
+  Let reassigned be a copy of job whose owner is host.
+  Save cover in shifts.
+  Save inspection in shifts.
+  Save reassigned in tasks.
+  Reply with reassigned.
+
+Section Entry point.
+
+Depending on operation, covering every case:
+  For rota overview:
+    Show the rota.
+  For rota cover:
+    Arrange cover.

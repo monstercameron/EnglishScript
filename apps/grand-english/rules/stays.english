@@ -1,0 +1,201 @@
+Use structured English.
+Chapter Stays.
+Use the schema chapter.
+Use the service library.
+
+A stay view is a record with an id (text), a room (text), a category (text), a party (number),
+  an arrival (number), a departure (number), a status (stay stage) and a checkout (number).
+A key stage is one of active or revoked.
+A key stage begins as active.
+A key stage may move from active to revoked.
+
+A room key is a record with an id (text), a stay (text), an occupant (text), a status (key stage),
+  an issued (number) and a revoked (number).
+A balance followup is a record with an id (text), a stay (text), a payer (text), an amount (money),
+  an owner (text) and a status (text).
+
+A desk action is one of overview, delegate, checkin, checkout, issue key or replace key.
+
+From the context:
+  Action (desk action).
+  Principal as identity (account).
+  Now as moment (number).
+  Fresh (text).
+
+From the records:
+  Stays as visits (list of stays).
+  Delegations as grants (list of delegations).
+
+Section Who can see a stay.
+
+To work out the permission (yes or no) for a visit (stay) of a guest (text):
+  If guest is visit's guest:
+    The answer is yes.
+  For each grant in (grants where each grant's stay is visit's id and grant's guest is guest and grant's status is "active" and moment is less than grant's expires):
+    The answer is yes.
+  The answer is no.
+
+To show stays:
+  From the request:
+    Stay as chosen (text) or "".
+  For each visit in visits:
+    If chosen is not "" and chosen is not visit's id:
+      Skip this visit.
+    If identity's role is desk host or identity's role is hotel manager:
+      Reply with visit.
+      Skip this visit.
+    If the permission for visit of identity's id is yes:
+      Let view be a stay view whose id is visit's id, room is visit's room,
+        category is visit's category, party is visit's party, arrival is visit's arrival,
+        departure is visit's departure, status is visit's status, and checkout is visit's checkout.
+      Reply with view.
+
+To share a visit (stay):
+  Let stay id be visit's id.
+  If identity's role is not hotel guest or identity's id is not visit's guest:
+    Fail because "Only the lead guest may delegate.".
+  If visit's status is not confirmed and visit's status is not present:
+    Fail because "This stay cannot be delegated.".
+  From the request:
+    Guest as invited guest (text).
+    Expires as expiry (number).
+  If invited guest is "" or invited guest is identity's id:
+    Fail because "Provide another guest and a valid expiry.".
+  If expiry is at most moment:
+    Fail because "Delegation must expire in the future.".
+  Let grant be a delegation whose id is fresh, stay is stay id, guest is invited guest,
+    expires is expiry, and status is "active".
+  Save grant in delegations.
+  Reply with grant.
+
+Section Arrival and departure.
+
+To admit a visit (stay):
+  Let stay id be visit's id.
+  If identity's role is not desk host and identity's role is not hotel manager:
+    Fail because "Only a host may check in a guest.".
+  If visit's status is not confirmed:
+    Fail because "The stay is not awaiting arrival.".
+  From the request:
+    Guest as arriving guest (text).
+  If the permission for visit of arriving guest is no:
+    Fail because "The arriving person is not authorized.".
+  If moment is less than visit's arrival * 1440 or moment is at least visit's checkout:
+    Fail because "Arrival is outside the booked dates.".
+  From the records:
+    Rooms as chambers (list of rooms).
+  Let room be the first of (chambers where each row's id is visit's room and row's condition is ready) or else fail because "The room is not ready and in service.".
+  If the number of items in (visits where each row's room is visit's room and row's status is present) is more than 0:
+    Fail because "The room is occupied.".
+  Let arrived be a copy of visit whose status is present and whose revision is visit's revision + 1.
+  Save arrived in stays.
+  Reply with arrived.
+
+To discharge a visit (stay):
+  Let stay id be visit's id.
+  If identity's role is not desk host and identity's role is not hotel manager:
+    Fail because "Only a host may record departure.".
+  If visit's status is not present:
+    Fail because "The guest is not checked in.".
+  From the records:
+    Rooms as chambers (list of rooms).
+  Let room be the first of (chambers where each row's id is visit's room) or else fail because "The assigned room is missing.".
+  Let next condition (room condition) be dirty.
+  If room's condition is closed:
+    Set next condition to closed.
+  Let vacated room be a copy of room whose condition is next condition and whose revision is room's revision + 1.
+  Save vacated room in rooms.
+  From the records:
+    Tasks as jobs (list of tasks).
+  Let cleaning reserved be whether the number of items in (jobs where each row's room is room's id and row's kind is "clean" and row's status is scheduled and row's stay is stay id) is more than 0.
+  If cleaning reserved is no:
+    Let finish be moment + room's minutes.
+    Let job be a task whose id is "{fresh}-clean", room is room's id, owner is "",
+      kind is "clean", start is moment, finish is finish, status is scheduled,
+      and stay is stay id.
+    Save job in tasks.
+    Let inspection be a task whose id is "{fresh}-inspect", room is room's id, owner is "",
+      kind is "inspect", start is finish, finish is finish + 15, status is scheduled,
+      and stay is stay id.
+    Save inspection in tasks.
+  From the records:
+    Keys as passes (list of room keys).
+  For each key in (passes where each key's stay is stay id and key's status is active):
+    Let old key be a copy of key whose status is revoked and whose revoked is moment.
+    Save old key in keys.
+  From the records:
+    Postings as entries (list of postings).
+  Let accounted be an empty set of text.
+  For each item in entries:
+    If item's stay is stay id and item's payer is not in accounted:
+      Add item's payer to accounted.
+      Let balance be $0.
+      For each charge in (entries where each row's stay is stay id and row's payer is item's payer):
+        If charge's kind is "payment":
+          Subtract charge's amount from balance.
+        Otherwise:
+          Add charge's amount to balance.
+          Add charge's tax to balance.
+      If balance is more than $0:
+        Let followup be a balance followup whose id is "{fresh}-balance-{item's payer}",
+          stay is stay id, payer is item's payer, amount is balance, owner is identity's id,
+          and status is "open".
+        Save followup in balance followups.
+  Let departure record be a copy of visit whose status is departed and whose revision is visit's revision + 1.
+  Save departure record in stays.
+  Reply with departure record.
+
+Section Key replacement.
+
+To prepare the key for a visit (stay):
+  Let stay id be visit's id.
+  If identity's role is not desk host and identity's role is not hotel manager:
+    Fail because "Only a host may issue a room key.".
+  If visit's status is not present:
+    Fail because "The guest is not checked in.".
+  From the request:
+    Guest as occupant (text).
+  If occupant is not visit's guest:
+    Fail because "Verify a registered occupant before issuing a key.".
+  From the records:
+    Keys as passes (list of room keys).
+  Let existing key found be no.
+  For each key in (passes where each key's stay is stay id and key's occupant is occupant and key's status is active):
+    Set existing key found to yes.
+    If action is replace key:
+      Let old key be a copy of key whose status is revoked and whose revoked is moment.
+      Save old key in keys.
+  If action is issue key and existing key found is yes:
+    Fail because "The occupant already has an active key.".
+  If action is replace key and existing key found is no:
+    Fail because "There is no active key to replace.".
+  Let key be a room key whose id is fresh, stay is stay id, occupant is occupant,
+    status is active, issued is moment, and revoked is 0.
+  Save key in keys.
+  Reply with key.
+
+Section Entry point.
+
+To work out the reservation (stay, if any) for a code (text):
+  The answer is the first of (visits where each row's id is code).
+
+To serve the desk:
+  If action is overview:
+    Show stays.
+    Stop.
+  From the request:
+    Stay as selected stay (text).
+  Let visit be the reservation for selected stay.
+  If visit is nothing:
+    Fail because "Stay not found.".
+  Depending on action:
+    For delegate:
+      Share visit.
+    For checkin:
+      Admit visit.
+    For checkout:
+      Discharge visit.
+    For issue key or replace key:
+      Prepare the key for visit.
+
+Serve the desk.

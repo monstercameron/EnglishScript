@@ -1,0 +1,180 @@
+EnglishScript 1.41.
+
+A duty is one of hotel guest, desk host, hotel manager, independent reviewer, scheduled worker,
+  bookkeeper, maintenance technician, breakfast attendant, housekeeper or visitor.
+
+An account state is one of active or suspended.
+An account state begins as active.
+An account state may move from active to suspended.
+An account state may move from suspended to active.
+
+An account is a record with an id (text), a role (duty), and a status (account state).
+
+A room condition is one of ready, dirty, clean or closed.
+A room condition begins as ready.
+A room condition may move from ready to dirty.
+A room condition may move from dirty to clean.
+A room condition may move from clean to ready.
+A room condition may move from clean to dirty.
+A room condition may move from ready to closed.
+A room condition may move from dirty to closed.
+A room condition may move from clean to closed.
+A room condition may move from closed to dirty.
+
+A room is a record with:
+  An id (text).
+  A category (text).
+  A capacity (number).
+  A rate (money).
+  A minutes (number).
+  An accessible (yes or no).
+  A condition (room condition).
+  A revision (number).
+
+A stay stage is one of held, confirmed, present, departed, cancelled, missed or expired.
+A stay stage begins as held.
+A stay stage may move from held to confirmed.
+A stay stage may move from held to expired.
+A stay stage may move from confirmed to present.
+A stay stage may move from confirmed to cancelled.
+A stay stage may move from confirmed to missed.
+A stay stage may move from present to departed.
+
+A stay is a record with:
+  An id (text).
+  A guest (text).
+  A payer (text).
+  A room (text).
+  A category (text).
+  A party (number).
+  An accessible (yes or no).
+  An arrival (number).
+  A departure (number).
+  A rate (money).
+  A deposit (money).
+  A status (stay stage).
+  An expires (number).
+  A checkout (number).
+  A group (text).
+  A revision (number).
+
+A posting is a record with:
+  An id (text).
+  A stay (text).
+  A payer (text).
+  A kind (text).
+  An amount (money).
+  A tax (money).
+  A day (number).
+  A reference (text).
+
+A task stage is one of scheduled, done or cancelled.
+A task stage begins as scheduled.
+A task stage may move from scheduled to done.
+A task stage may move from scheduled to cancelled.
+
+A task is a record with:
+  An id (text).
+  A room (text).
+  An owner (text).
+  A kind (text).
+  A start (number).
+  A finish (number).
+  A status (task stage).
+  A stay (text).
+
+A shift is a record with:
+  An id (text).
+  A staff (text).
+  A start (number).
+  A finish (number).
+  A duty (text).
+  A qualified (yes or no).
+
+A refund stage is one of requested, pending, failed or settled.
+A refund stage begins as requested.
+A refund stage may move from requested to pending.
+A refund stage may move from pending to failed.
+A refund stage may move from failed to pending.
+A refund stage may move from pending to settled.
+
+A return request is a record with:
+  An id (text).
+  A stay (text).
+  A payer (text).
+  A payment (text).
+  A status (refund stage).
+  A reason (text).
+  An actor (text).
+  An amount (money).
+  A requested (number).
+  An updated (number).
+
+A service stage is one of held, reserved, committed, served or cancelled.
+A service stage begins as held.
+A service stage may move from held to reserved.
+A service stage may move from held to cancelled.
+A service stage may move from reserved to committed.
+A service stage may move from reserved to served.
+A service stage may move from reserved to cancelled.
+A service stage may move from committed to served.
+A service stage may move from committed to cancelled.
+A service stage may move from served to cancelled.
+
+An extra is a record with:
+  An id (text).
+  A stay (text).
+  A kind (text).
+  A day (number).
+  A quantity (number).
+  A price (money).
+  A status (service stage).
+
+A delegation is a record with:
+  An id (text).
+  A stay (text).
+  A guest (text).
+  An expires (number).
+  A status (text).
+
+An arrival agreement is a record with:
+  An id (text).
+  A stay (text).
+  A deadline (number).
+
+A dispute stage is one of open, rejected or settled.
+A dispute stage begins as open.
+A dispute stage may move from open to rejected.
+A dispute stage may move from open to settled.
+
+A payment dispute is a record with:
+  An id (text).
+  A stay (text).
+  A payer (text).
+  A payment (text).
+  A status (dispute stage).
+  An evidence (text).
+  A decision (text).
+  An actor (text).
+  An amount (money).
+  An updated (number).
+
+A financial summary is a record with an id (text), a month (text), a revenue (money), an expenses (money),
+  a depreciation (money), an interest (money), a tax (money), a profit (money), an opening (money),
+  a guesttax (money), a principal (money), an equipment (money), a reserved (money),
+  a closing (money), an available (money), a policy (text).
+
+A savings decision is a record with an id (text), a month (text), a kind (text), an amount (money),
+  a missed (money) and an actor (text).
+
+A letter is a record with an id (text), a stay (text), a recipient (text), a sender (text), a body (text),
+  a kind (text), a minute (number) and a status (text).
+
+A waiting request is a record with an id (text), a guest (text), a sequence (number), a received (number),
+  an arrival (number), a departure (number), a category (text), a party (number), an accessible (yes or no),
+  a status (text) and a reason (text).
+
+A breakfast request is a record with an id (text), a day (number), a promised (number), a sequence (number),
+  a restricted (yes or no), a compatible (yes or no), and a consent (yes or no).
+
+A remedy is a record with a stay (text), an amount (money), a nonce (text) and a reason (text).

@@ -7412,7 +7412,19 @@ class Compiler:
         given, syms = self.read_record_whose(s, K, require_all=False)
         sf = src.fn
         updates = list(given.items())
-        expr = Expr(K.name, lambda env, sf=sf, us=updates: sf(env).copy_with({f: fn(env) for f, fn in us}))
+        transitions = [(field, self.lifecycles[kind], self.choice_sets[kind].word)
+                       for field in given if (kind := base(K.fields[field])) in self.lifecycles]
+        line = s.line
+
+        def copy_record(env):
+            original = sf(env)
+            changes = {field: fn(env) for field, fn in updates}
+            for field, spec, label in transitions:
+                policy_syntax.verify_lifecycle_transition_runtime(
+                    spec, label, original.field(field), changes[field], line)
+            return original.copy_with(changes)
+
+        expr = Expr(K.name, copy_record)
         if src.sym is not None:
             expr.sym = SRecordCopy(K.name, src.sym, tuple((f, syms.get(f), K.fields[f]) for f in given))
         self.propagate_privacy(expr, src, *self._last_record_exprs)
@@ -7423,7 +7435,8 @@ class Compiler:
         syms = {}
         fvals = []
         while True:
-            s.expect_word("whose", hint=f'Write: a {K.word} whose <property> is ...', teach="kind_form")
+            if not given or s.at_word("whose"):
+                s.expect_word("whose", hint=f'Write: a {K.word} whose <property> is ...', teach="kind_form")
             fmatch = self.match_words(s, list(K.fields))
             if not fmatch:
                 s.fail(f'{cap(article(K.word))} has no property "{s.peek().text}".', s.peek(),
@@ -7473,9 +7486,13 @@ class Compiler:
                 s.next()
                 s.next()
                 continue
-            if s.peek().is_punct(",") and s.peek(1).is_word("whose"):
-                s.next()
-                continue
+            if s.peek().is_punct(","):
+                offset = 2 if s.peek(1).is_word("and") else 1
+                field = self.match_words(s, K.fields, offset)
+                if s.peek(offset).is_word("whose") or (field and s.peek(offset + field[1]).low in ("is", "are")):
+                    for _ in range(offset):
+                        s.next()
+                    continue
             break
         if require_all:
             missing = [f for f, ft in K.fields.items() if f not in given and not is_opt(ft)]
@@ -13081,6 +13098,11 @@ class Compiler:
     def statement(self, line):
         self.line = line
         s = Sentence(line)
+        if s.at_word("from", "save", "reply", "submit"):
+            unit = self.library_units.get("service")
+            if unit is not None and unit in self.unit.uses:
+                from .libraries import service
+                return service.statement(self, s)
         from . import _revision_syntax
         if _revision_syntax.ahead(self, s):
             return _revision_syntax.statement(self, s)
@@ -23791,18 +23813,25 @@ class Compiler:
         self.no_change_here(s, "ask anything")
         usage = 'For example: "Ask "How old?" and let the age (number) be the reply."'
         question = self.question_text(s, 'Put the question in quotes: Ask "How old?" ...')
-        s.expect_word("and", hint=usage, teach="ask_form")
-        s.expect_word("let", hint=usage, teach="ask_form")
-        name, toks, type_, type_tok = self.reply_name(s, usage, "ask_form")
+        short = s.eat_word("for")
+        if not short:
+            s.expect_word("and", hint=usage, teach="ask_form")
+            s.expect_word("let", hint=usage, teach="ask_form")
+        name, toks, type_, type_tok = self.reply_name(s, usage, "ask_form", after="for" if short else "and let")
+        json_reply = short and s.eat_word("as")
+        if json_reply:
+            s.expect_word("json", hint='Write: Ask "scores" for scores (list of numbers) as JSON.', teach="ask_form")
+            spec, defs = self.json_type_spec_with_defs(s, type_)
         plain_type = unwrap_self_reported(type_) if is_self_reported_type(type_) else type_
         ref = self.refinements.get(plain_type)
         base_ask_t = ref.base_type if ref is not None else plain_type
-        if base_ask_t not in ASKABLE and base_ask_t not in self.currencies and plain_type not in self.match_kinds:
+        if not json_reply and base_ask_t not in ASKABLE and base_ask_t not in self.currencies and plain_type not in self.match_kinds:
             s.fail(f"I can't ask for {self.describe(type_)}.", type_tok,
                    hint="A reply can be text, a number, money, a percentage, yes or no, or a pattern.",
                    teach="ask_form")
-        for word in ("be", "the", "reply"):
-            s.expect_word(word, hint=usage, teach="ask_form")
+        if not short:
+            for word in ("be", "the", "reply"):
+                s.expect_word(word, hint=usage, teach="ask_form")
         self.end(s)
         reply_integrity = "self-reported" if is_self_reported_type(type_) else "unverified"
         reply_source = "the user's report" if reply_integrity == "self-reported" else "unverified input"
@@ -23833,7 +23862,12 @@ class Compiler:
                 reply = person_reply(world, prompt)
                 if reply is None:
                     raise _EndProgram()
-                if pattern is not None:
+                if json_reply:
+                    value = from_json_text(reply, spec, defs)
+                    if value is None:
+                        world.out("Please supply JSON matching the requested type.")
+                        continue
+                elif pattern is not None:
                     read, found = read_match(reply, False, pattern.program, pattern.parts)
                     value = found if read else None
                 else:

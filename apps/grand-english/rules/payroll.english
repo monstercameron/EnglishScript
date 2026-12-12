@@ -1,0 +1,112 @@
+Use structured English.
+Chapter Payroll.
+Use the schema chapter.
+Use the service library.
+
+An employment contract is a record with an id (text), a rate (money) and a salary (money).
+A time sheet is a record with an id (text), a staff (text), a week (number), an hours (number),
+  a leave (number), an approved (yes or no) and a confirmed (yes or no).
+A pay slip is a record with an id (text), a gross (money), an overtime (number), a contribution (money),
+  a benefits (money), a cost (money), a breach (yes or no) and a complete (yes or no).
+A payroll stage is one of draft, reviewed, approved or released.
+A payroll stage begins as draft.
+A payroll stage may move from draft to reviewed.
+A payroll stage may move from reviewed to approved.
+A payroll stage may move from approved to released.
+
+A pay decision is a record with an id (text), a manager (text), a reviewer (text), a status (payroll stage),
+  a gross (money) and a cost (money).
+
+To work out the weekly earnings (money) for a sheet (time sheet) at a rate (money):
+  Let worked be sheet's hours.
+  Let pay be (worked + sheet's leave) * rate.
+  If worked is more than 40:
+    Add (worked - 40) * rate / 2 to pay.
+  The answer is pay.
+
+A payroll instruction is one of payroll hours, payroll period, payroll payslip, payroll review, payroll approve or payroll pay.
+
+From the context:
+  Operation (payroll instruction).
+  Principal as identity (account).
+
+From the records:
+  Contracts (list of employment contracts).
+  Timesheets as sheets (list of time sheets).
+  Payroll as approvals (list of pay decisions).
+
+Let opening be a pay decision whose id is "sample", manager is "", reviewer is "",
+  status is draft, gross is $0, and cost is $0.
+Let current be the first of (approvals where its id is "sample") or else opening.
+
+To correct the hours:
+  If identity's role is not hotel manager or current's status is not draft:
+    Fail because "Time records are locked after review.".
+  From the request:
+    Staff (text).
+    Week (number).
+    Hours (number).
+    Leave (number) or 0.
+    Approved as authorized (yes or no) or no.
+    Confirmed as checked (yes or no) or yes.
+  If hours is less than 0 or leave is less than 0 or hours + leave is more than 168:
+    Fail because "Give worked hours and leave separately within the week.".
+  Let sheet be the first of (sheets where its staff is staff and its week is week) or else fail because "Choose a contracted hourly employee and a week in this period.".
+  Let corrected be a copy of sheet whose hours is hours, leave is leave, approved is authorized,
+    and confirmed is checked.
+  Save corrected in timesheets.
+  Reply with corrected.
+
+Let gross be $0.
+Let cost be $0.
+Let reconciled be yes.
+For each contract in contracts:
+  Let earnings be contract's salary.
+  Let overtime be 0.
+  Let workweeks be sheets where each row's staff is contract's id.
+  Let long weeks be workweeks where each row's hours is more than 40.
+  Let breach be whether the number of items in (long weeks where each row's approved is no) is more than 0.
+  Let missing be whether (contract's rate is more than $0 and the number of items in workweeks is not 4).
+  Let complete be whether (missing is no and the number of items in (workweeks where each row's confirmed is no) is 0).
+  For each sheet in workweeks:
+    Add the weekly earnings for sheet at contract's rate to earnings.
+  For each sheet in long weeks:
+    Add sheet's hours - 40 to overtime.
+  If complete is no:
+    Set reconciled to no.
+  Let contribution be (10% of earnings) rounded to the nearest $0.01.
+  Let benefits be $175.
+  Let employer cost be earnings + contribution + benefits.
+  Add earnings to gross.
+  Add employer cost to cost.
+  If operation is payroll period or (operation is payroll payslip and identity's id is contract's id):
+    Let slip be a pay slip whose id is contract's id, gross is earnings, overtime is overtime,
+      contribution is contribution, benefits is benefits, cost is employer cost, breach is breach,
+      and complete is complete.
+    Reply with slip.
+
+Let summary be a copy of current whose gross is gross and whose cost is cost.
+Depending on operation, covering every case:
+  For payroll hours:
+    Correct the hours.
+  For payroll period:
+    Reply with summary.
+  For payroll payslip:
+    If the number of items in (contracts where its id is identity's id) is 0:
+      Fail because "Your payslip is unavailable.".
+  For payroll review:
+    If identity's role is not hotel manager or reconciled is no:
+      Fail because "The manager must reconcile missing time with staff before signing.".
+    Set summary to a copy of summary whose status is reviewed and whose manager is identity's id.
+  For payroll approve:
+    If identity's role is not independent reviewer or identity's id is current's manager:
+      Fail because "An independent reviewer must approve the manager's pay.".
+    Set summary to a copy of summary whose status is approved and whose reviewer is identity's id.
+  For payroll pay:
+    If identity's role is not hotel manager or current's reviewer is identity's id:
+      Fail because "Only the manager may release the reviewed pay.".
+    Set summary to a copy of summary whose status is released.
+
+If operation is one of payroll review, payroll approve or payroll pay:
+  Save summary in payroll.
+  Reply with summary.
