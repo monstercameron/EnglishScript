@@ -1,0 +1,502 @@
+from __future__ import annotations
+
+import re
+from datetime import date
+
+from .lexer import EnglishError
+
+
+_KIND = re.compile(r'^\s*An? ([a-z][a-z0-9 ]*?) (?:has|also has) (.+)\.$', re.I)
+_FIELD = re.compile(r'(?:(?:a|an|some)\s+)?(?:(private)\s+)?(?:(historical)\s+)?([a-z][a-z0-9 ]*?)\s*\(([^()]+)\)', re.I)
+_SET = re.compile(r'^Set (.+?)\'s ([a-z][a-z0-9 ]*?) to (.+?), effective on (?:the )?date "([^"]+)"(?:, recorded on (?:the )?date "([^"]+)")?(?:, by (.+?))?\.$', re.I)
+_PLAIN_SET = re.compile(r'^Set (.+?)\'s ([a-z][a-z0-9 ]*?) to (.+)\.$', re.I)
+_DATE = re.compile(r'^(?:the )?date "([^"]+)"$', re.I)
+_AS_OF = re.compile(r'^(?:Say )?(.+?)\'s ([a-z][a-z0-9 ]*?) as of (?:the )?date "([^"]+)"(?:, as known on (?:the )?date "([^"]+)")?\.$', re.I)
+_BIND = re.compile(r'^Let ([a-z][a-z0-9 ]*) be (.+?)\'s ([a-z][a-z0-9 ]*?) as of (?:the )?date "([^"]+)"(?:, as known on (?:the )?date "([^"]+)")?\.$', re.I)
+_AUDIT = re.compile(r'^Let ([a-z][a-z0-9 ]*) be the history of (.+?)\'s ([a-z][a-z0-9 ]*)\.$', re.I)
+_MUTATING = re.compile(r'^(?:Add|Subtract|Multiply|Divide|Append|Remove|Insert|Delete|Clear|Empty|Shuffle|Sort|Increase|Decrease)\b', re.I)
+
+
+def _key(text):
+    return ' '.join(text.casefold().split())
+
+
+def _split(text):
+    parts, start, quoted, depth, index = [], 0, False, 0, 0
+    while index < len(text):
+        char = text[index]
+        if char == '"':
+            if quoted and index + 1 < len(text) and text[index + 1] == '"':
+                index += 2
+                continue
+            quoted = not quoted
+        elif not quoted:
+            if char == '(':
+                depth += 1
+            elif char == ')':
+                depth -= 1
+            elif depth == 0 and char == ',':
+                parts.append(text[start:index].strip())
+                index += 1
+                while index < len(text) and text[index].isspace():
+                    index += 1
+                if text[index:index + 4].casefold() == 'and ':
+                    index += 4
+                start = index
+            elif depth == 0 and text[index:index + 5].casefold() == ' and ':
+                parts.append(text[start:index].strip())
+                index += 5
+                start = index
+                continue
+        index += 1
+    parts.append(text[start:].strip())
+    return [part for part in parts if part]
+
+
+def _date(value):
+    try:
+        return date.fromisoformat(value).isoformat()
+    except ValueError as error:
+        raise EnglishError(f'"{value}" is not an ISO date.') from error
+
+
+def _literal(value):
+    return '"' + value.replace('"', '""') + '"'
+
+
+def _without_strings(source):
+    output, quoted, index = [], False, 0
+    while index < len(source):
+        char = source[index]
+        if char == '"':
+            if quoted and index + 1 < len(source) and source[index + 1] == '"':
+                output.extend('  ')
+                index += 2
+                continue
+            quoted = not quoted
+            output.append(' ')
+        else:
+            output.append(' ' if quoted and char != '\n' else char)
+        index += 1
+    return ''.join(output)
+
+
+def _plural(name):
+    words = name.split()
+    last = words[-1]
+    if last.endswith('y') and last[-2:-1].casefold() not in 'aeiou':
+        words[-1] = last[:-1] + 'ies'
+    elif last.endswith(('s', 'x', 'ch', 'sh')):
+        words[-1] = last + 'es'
+    else:
+        words[-1] = last + 's'
+    return ' '.join(words)
+
+
+def _word_index(index):
+    words = ('one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine',
+             'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen',
+             'seventeen', 'eighteen', 'nineteen', 'twenty')
+    if index < len(words):
+        return words[index]
+    return f'many {_word_index(index - len(words))}'
+
+
+def _properties(declarations):
+    properties, cleaned = [], []
+    for line in declarations.splitlines():
+        kind = _KIND.fullmatch(line)
+        if not kind:
+            continue
+        fields, changed = [], False
+        for field in _split(kind[2]):
+            match = _FIELD.fullmatch(field)
+            if not match:
+                continue
+            private, historical, name, type_name = match.groups()
+            if historical:
+                properties.append((_key(kind[1]), _key(name), _key(type_name), bool(private)))
+                changed = True
+            article = 'a'
+            if name[:1] in 'aeiou':
+                article = 'an'
+            fields.append(f'{article} {"private " if private else ""}{name} ({type_name})')
+        if changed:
+            cleaned.append((line, line[:kind.start(2)] + ', and '.join(fields) + '.'))
+    unique = {}
+    for entry in properties:
+        key = (entry[0], entry[1])
+        if key in unique and unique[key] != entry:
+            raise EnglishError(f'Conflicting historical declarations for {entry[0]}\'s {entry[1]}.')
+        unique[key] = entry
+    return tuple(unique.values()), cleaned
+
+
+def _record(prop):
+    kind, name, value_type, private = prop
+    stem = f'{kind} {name}'
+    return {
+        'kind': kind,
+        'name': name,
+        'type': value_type,
+        'private': private,
+        'stem': stem,
+        'entry': f'{stem} history entry',
+        'list': f'{name} records',
+    }
+
+
+def _matches(record, owner, effective=None, recorded=None):
+    terms = []
+    if effective is not None:
+        terms.append(f'entry\'s effective date is {effective}')
+    if recorded is not None:
+        terms.append(f'entry\'s recorded date is {recorded}')
+    return f'({record["list"]} where each entry\'s holder is {owner}' + ''.join(f' and {term}' for term in terms) + ')'
+
+
+def _ordered(rows):
+    return f'(({rows} in order of sequence) in order of recorded date) in order of effective date'
+
+
+def _query(record, owner, effective, recorded=None):
+    effective_date = f'the date {_literal(effective)}'
+    rows = _matches(record, owner)
+    effective_rows = f'({rows} where each entry\'s effective date is at most {effective_date})'
+    if recorded is not None:
+        recorded_date = f'the date {_literal(recorded)}'
+        effective_rows = f'({effective_rows} where each entry\'s recorded date is at most {recorded_date})'
+    return f'the value of the last of ({_ordered(effective_rows)})'
+
+
+def _current_query(record, owner):
+    rows = _matches(record, owner)
+    current_rows = f'({rows} where each entry\'s effective date is at most today and entry\'s recorded date is at most today)'
+    return f'the value of the last of ({_ordered(current_rows)})'
+
+
+def _current_getter(record):
+    name = f'current {record["name"]}'
+    result_type = record['type']
+    kind = record['kind']
+    return [
+        f'To work out the {name} ({result_type}) for a {kind} ({kind}):',
+        f'  The answer is {_current_query(record, kind)} or else {kind}\'s {record["name"]}.',
+    ]
+
+
+def _date_query_lines(record, owner, effective, recorded, variable, indent, output_unknown=True):
+    expression = _query(record, owner, effective, recorded)
+    lines = [indent + f'Let {variable} be {expression}.']
+    if output_unknown:
+        lines.extend([
+            indent + f'If {variable} is nothing:',
+            indent + '  Say "unknown".',
+            indent + 'Otherwise:',
+            indent + f'  Say {variable}.',
+        ])
+    return lines
+
+
+def expand(source, declarations):
+    properties, _ = _properties(declarations)
+    if not properties:
+        return source
+    local_properties, local_cleaned = _properties(source)
+    records = {_key(item['stem']): item for item in map(_record, properties)}
+    local_keys = {(kind, name) for kind, name, _, _ in local_properties}
+    list_names = [entry['list'] for entry in records.values()]
+    entry_names = [entry['entry'] for entry in records.values()]
+    if len(list_names) != len(set(map(_key, list_names))) or len(entry_names) != len(set(map(_key, entry_names))):
+        raise EnglishError('Historical property names collide across their generated logs.')
+
+    def find_property(owner, prop_name):
+        candidates = [entry for entry in records.values() if entry['name'] == _key(prop_name)]
+        if len(candidates) == 1:
+            return candidates[0]
+        owner_name = _key(owner.strip().strip('"'))
+        if owner_name.startswith('the '):
+            owner_name = owner_name[4:]
+        typed_owner = next((entry for entry in candidates if entry['kind'] == owner_name), None)
+        if typed_owner:
+            return typed_owner
+        named_kinds = {}
+        for match in re.finditer(r'(?mi)^There is an? ([a-z][a-z0-9 ]*?) called ([a-z][a-z0-9 ]*)\b', declarations):
+            named_kinds[_key(match[2])] = _key(match[1])
+        owner_kind = named_kinds.get(owner_name)
+        typed_owner = next((entry for entry in candidates if entry['kind'] == owner_kind), None)
+        if typed_owner:
+            return typed_owner
+        if candidates:
+            raise EnglishError(f'The historical property "{prop_name}" is ambiguous for "{owner}".')
+        return None
+
+    owner_names = set()
+    entity_names = set()
+    for text in (declarations, source):
+        for line in text.splitlines():
+            kind = _KIND.fullmatch(line)
+            if kind:
+                owner_names.add(_key(kind[1]))
+            entity = re.match(r'(?i)^\s*There is an? [a-z][a-z0-9 ]*? called ([a-z][a-z0-9 ]*?)(?: whose | with |\.|$)', line)
+            if entity:
+                owner_names.add(_key(entity[1]))
+                entity_names.add(_key(entity[1]))
+            variable = re.match(r'(?i)^\s*Let ([a-z][a-z0-9 ]*) be ', line)
+            if variable:
+                owner_names.add(_key(variable[1]))
+            typed_variable = re.match(r'(?i)^\s*Let ([a-z][a-z0-9 ]*?)\s*\([^)]*\) be ', line)
+            if typed_variable:
+                owner_names.add(_key(typed_variable[1]))
+            parameter = re.match(r'(?i)^\s*To .+?\b(?:into|for|from|with) (?:a |an |the )?([a-z][a-z0-9 ]*?)\s*:', line)
+            if parameter:
+                owner_names.add(_key(parameter[1]))
+            iteration = re.match(r'(?i)^\s*For each ([a-z][a-z0-9 ]*) in ', line)
+            if iteration:
+                owner_names.add(_key(iteration[1]))
+
+    def current_accesses(line):
+        stripped = line.strip()
+        if (not stripped or _SET.fullmatch(stripped) or _PLAIN_SET.fullmatch(stripped)
+                or _AS_OF.fullmatch(stripped) or _BIND.fullmatch(stripped) or _AUDIT.fullmatch(stripped)
+                or _KIND.fullmatch(stripped) or re.match(r'^(?:There is|Use |This chapter shares|Only |To |Chapter |Section )', stripped, re.I)):
+            return []
+        masked = _without_strings(line)
+        accesses = []
+        for property_ in records.values():
+            pattern = re.compile(
+                rf"(?i)(?<![\w])([a-z][a-z0-9]*(?:\s+[a-z][a-z0-9]*)*?)'s\s+{re.escape(property_['name'])}(?![\w])"
+            )
+            for match in pattern.finditer(masked):
+                phrase = match.group(1)
+                words = phrase.split()
+                owner = next((candidate for start in range(len(words))
+                              if (candidate := ' '.join(words[start:]))
+                              and (_key(candidate[4:]) if _key(candidate).startswith('the ') else _key(candidate)) in owner_names
+                              and find_property(candidate, property_['name'])), None)
+                if not owner:
+                    continue
+                owner_start = match.end(1) - len(owner)
+                accesses.append((owner_start, match.end(), line[owner_start:owner_start + len(owner)], property_))
+        selected, end = [], -1
+        for access in sorted(accesses, key=lambda item: (item[0], -(item[1] - item[0]))):
+            if access[0] >= end:
+                selected.append(access)
+                end = access[1]
+        if selected and _MUTATING.match(stripped):
+            prop_name = selected[0][3]['name']
+            raise EnglishError(f'Changing historical {prop_name} with this operation is unsupported; use an effective-dated Set.')
+        return selected
+
+    def rewrite_current_accesses(line):
+        replacements = []
+        for start_index, end_index, owner, property_ in current_accesses(line):
+            target = owner.strip()
+            normalized_target = _key(target)
+            if not normalized_target.startswith('the ') and normalized_target not in entity_names:
+                target = f'the {target}'
+            replacements.append((start_index, end_index,
+                                 f'the current {property_["name"]} for {target}'))
+        rewritten = line
+        for start_index, end_index, value in reversed(replacements):
+            rewritten = rewritten[:start_index] + value + rewritten[end_index:]
+        return rewritten
+
+    lines = source.splitlines()
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        otherwise_if = re.fullmatch(r'(\s*)Otherwise if (.+):', line, re.I)
+        if not otherwise_if or not current_accesses(line):
+            index += 1
+            continue
+        indent, condition = otherwise_if.groups()
+        base_indent = len(indent)
+        chain = [indent + 'Otherwise:']
+        cursor = index
+        while cursor < len(lines):
+            branch_indent = lines[cursor][:len(lines[cursor]) - len(lines[cursor].lstrip())]
+            branch = lines[cursor].strip()
+            conditional = re.fullmatch(r'Otherwise if (.+):', branch, re.I)
+            plain = re.fullmatch(r'Otherwise:', branch, re.I)
+            if len(branch_indent) != base_indent or not (conditional or plain):
+                break
+            if conditional:
+                header = 'If ' + conditional[1] + ':' if cursor == index else 'Otherwise if ' + conditional[1] + ':'
+            else:
+                header = 'Otherwise:'
+            chain.append(indent + '  ' + header)
+            cursor += 1
+            while cursor < len(lines):
+                candidate = lines[cursor]
+                if candidate.strip() and len(candidate) - len(candidate.lstrip()) <= base_indent:
+                    break
+                chain.append('  ' + candidate if candidate.strip() else candidate)
+                cursor += 1
+            if cursor >= len(lines) or not lines[cursor].strip().startswith('Otherwise'):
+                break
+        lines[index:cursor] = chain
+        index = index + len(chain)
+    actions = []
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if any(_SET.fullmatch(stripped) for _ in properties) or _AS_OF.fullmatch(stripped) or _BIND.fullmatch(stripped) or _AUDIT.fullmatch(stripped) or current_accesses(line):
+            actions.append(index)
+    start = actions[0] if actions else len(lines)
+    if start < len(lines) and lines[start][:1].isspace():
+        current_indent = len(lines[start]) - len(lines[start].lstrip())
+        for index in range(start - 1, -1, -1):
+            candidate = lines[index]
+            if not candidate.strip() or not candidate.rstrip().endswith(':'):
+                continue
+            indent = len(candidate) - len(candidate.lstrip())
+            if indent < current_indent:
+                start = index
+                current_indent = indent
+                if indent == 0 and not candidate.strip().startswith('Otherwise'):
+                    break
+    getter_records = {}
+    for line in lines:
+        source_text = _SET.fullmatch(line.strip())
+        candidates = list(current_accesses(line))
+        if source_text:
+            candidates.extend(current_accesses(source_text.group(3)))
+        for _, _, _, property_ in candidates:
+            getter_records[property_['stem']] = property_
+    preamble = []
+    shared_names = []
+    for entry in records.values():
+        if (entry['kind'], entry['name']) not in local_keys:
+            continue
+        shared_names.extend((entry['list'], entry['entry']))
+        preamble.append(
+            f'A {entry["entry"]} is a record with a holder ({entry["kind"]}), '
+            f'an effective date (date), a recorded date (date), an entered date (date), a sequence (number), '
+            f'an asserted actor (text), and a {"private " if entry["private"] else ""}value ({entry["type"]}).'
+        )
+        preamble.append(f'Let {entry["list"]} be an empty list of {_plural(entry["entry"])}.')
+    for property_ in getter_records.values():
+        preamble.extend(_current_getter(property_))
+    if shared_names:
+        share_line = next((i for i, line in enumerate(lines)
+                           if re.fullmatch(r'\s*This chapter shares only .+\.', line, re.I)), None)
+        if share_line is None:
+            lines.insert(0, f'This chapter shares only {" and ".join(shared_names)}.')
+            start += 1
+        else:
+            original_share = lines[share_line].strip()
+            existing = original_share[len('This chapter shares only '):-1]
+            lines[share_line] = f'This chapter shares only {existing}, {" and ".join(shared_names)}.'
+    for original, replacement in local_cleaned:
+        if original in lines:
+            lines[lines.index(original)] = replacement
+    code = _without_strings(source)
+    generated_names = list_names + entry_names
+    temp_counter = 0
+    for line in lines:
+        stripped = line.strip()
+        if _SET.fullmatch(stripped):
+            generated_names.extend((f'known correction {_word_index(temp_counter)}',
+                                    f'next history sequence {_word_index(temp_counter)}',
+                                    f'logged history entry {_word_index(temp_counter)}',
+                                    f'current entries {_word_index(temp_counter)}',
+                                    f'current result {_word_index(temp_counter)}'))
+            temp_counter += 1
+        elif _AS_OF.fullmatch(stripped):
+            generated_names.append(f'history result {_word_index(temp_counter)}')
+            temp_counter += 1
+    generated_names.extend(f'current {property_["name"]}' for property_ in getter_records.values())
+    for name in generated_names:
+        if re.search(rf'(?<![\w]){re.escape(name)}(?![\w])', code, re.I):
+            raise EnglishError(f'The name "{name}" is reserved for historical records.')
+
+    output = []
+    temporary = 0
+    for index, line in enumerate(lines):
+        if index == start:
+            output.extend(preamble)
+        stripped = line.strip()
+        indent = line[:len(line) - len(line.lstrip())]
+        matched = False
+        write = _SET.fullmatch(stripped)
+        if write:
+            owner, prop_name = write.group(1).strip(), _key(write.group(2))
+            property_ = find_property(owner, prop_name)
+            if property_:
+                effective = _date(write.group(4))
+                recorded = _date(write.group(5)) if write.group(5) else None
+                recorded_expr = f'the date {_literal(recorded)}' if recorded else 'today'
+                actor = write.group(6).strip() if write.group(6) else '"system"'
+                if actor.startswith('"'):
+                    actor = _literal(actor[1:-1].replace('""', '"'))
+                value = rewrite_current_accesses(write.group(3).strip())
+                rows = _matches(property_, owner, f'the date {_literal(effective)}', recorded_expr)
+                collision = f'the number of items in {rows}'
+                ordinal = _word_index(temporary)
+                duplicate_name = f'known correction {ordinal}'
+                seq_name = f'next history sequence {ordinal}'
+                entry_name = f'logged history entry {ordinal}'
+                temporary += 1
+                output.extend([
+                    indent + f'If {collision} is more than 0:',
+                    indent + f'  Let {duplicate_name} be the last of ({_ordered(rows)}).',
+                    indent + f'  If {duplicate_name}\'s value is not {value} or {duplicate_name}\'s asserted actor is not {actor}:',
+                    indent + '    Fail because "Historical entries collide at the same effective and recorded times.".',
+                    indent + 'Otherwise:',
+                    indent + f'  If {recorded_expr} is more than today:',
+                    indent + '    Fail because "A historical fact cannot be recorded in the future.".',
+                    indent + f'  If the number of items in ({property_["list"]} where each row\'s holder is {owner} and row\'s recorded date is more than {recorded_expr}) is more than 0:',
+                    indent + '    Fail because "Historical recorded dates cannot move backwards for this holder.".',
+                    indent + f'  Let {seq_name} be the number of items in {property_["list"]} plus 1.',
+                    indent + f'  Let {entry_name} be a {property_["entry"]} whose holder is {owner} and whose effective date is the date {_literal(effective)} and whose recorded date is {recorded_expr} and whose entered date is today and whose sequence is {seq_name} and whose asserted actor is {actor} and whose value is {value}.',
+                    indent + f'  Add {entry_name} to {property_["list"]}.',
+                    indent + f'  Let current entries {ordinal} be ({property_["list"]} where each row\'s holder is {owner} and row\'s effective date is at most today and row\'s recorded date is at most today).',
+                    indent + f'  If the number of items in current entries {ordinal} is more than 0:',
+                    indent + f'    Let current result {ordinal} be the value of the last of ({_ordered(f"current entries {ordinal}")}).',
+                    indent + f'    If current result {ordinal} is not nothing:',
+                    indent + f'      Set {owner}\'s {prop_name} to current result {ordinal}.',
+                ])
+                matched = True
+        elif _PLAIN_SET.fullmatch(stripped):
+            plain_write = _PLAIN_SET.fullmatch(stripped)
+            property_ = find_property(plain_write.group(1).strip(), plain_write.group(2))
+            if property_:
+                raise EnglishError(
+                    f'Changing historical {property_["name"]} needs an effective date.'
+                )
+        if not matched:
+            query = _BIND.fullmatch(stripped)
+            if query:
+                variable, owner, prop_name, effective, recorded = query.groups()
+                property_ = find_property(owner, prop_name)
+                if property_:
+                    output.extend(_date_query_lines(property_, owner.strip(), _date(effective), _date(recorded) if recorded else None, _key(variable), indent, False))
+                    matched = True
+            if not matched:
+                query = _AS_OF.fullmatch(stripped)
+                if query:
+                    owner, prop_name, effective, recorded = query.groups()
+                    property_ = find_property(owner, prop_name)
+                    if property_:
+                        variable = f'history result {_word_index(temporary)}'
+                        temporary += 1
+                        output.extend(_date_query_lines(property_, owner.strip(), _date(effective), _date(recorded) if recorded else None, variable, indent))
+                        matched = True
+            if not matched:
+                audit = _AUDIT.fullmatch(stripped)
+                if audit:
+                    variable, owner, prop_name = audit.groups()
+                    property_ = find_property(owner, prop_name)
+                    if property_:
+                        output.append(indent + f'Let {_key(variable)} be ({property_["list"]} where each row\'s holder is {owner.strip()}).')
+                        matched = True
+        if not matched:
+            accesses = current_accesses(line)
+            if accesses:
+                output.append(rewrite_current_accesses(line))
+                matched = True
+        if not matched:
+            output.append(line)
+    if start == len(lines):
+        output.extend(preamble)
+    return '\n'.join(output) + ('\n' if source.endswith('\n') else '')
