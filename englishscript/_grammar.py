@@ -21,6 +21,10 @@ class GrammarFailure(ValueError):
     pass
 
 
+class NoSingleReading(GrammarFailure):
+    pass
+
+
 def _split(text, delimiter):
     pieces = []
     start = 0
@@ -93,49 +97,82 @@ def _atoms(text):
     return _split(text, " followed by ")
 
 
-def _references(rule):
-    refs = []
-    for alternative in rule:
-        if alternative and alternative[0][0] == "ref":
-            refs.append(alternative[0][1])
-    return refs
+def _leading_rules(alternatives):
+    return [sequence[0][1] for sequence in alternatives if sequence and sequence[0][0] == "ref"]
 
 
-def _direct_left_recursive(alternatives, name):
-    return any(sequence and sequence[0] == ("ref", name) for sequence in alternatives)
+def _reachable(graph, start):
+    found = set()
+    pending = list(graph[start])
+    while pending:
+        name = pending.pop()
+        if name not in found:
+            found.add(name)
+            pending.extend(graph[name])
+    return found
 
 
-def _check_left_recursion(productions):
-    graph = {name: set(_references(alternatives)) for name, alternatives in productions.items()}
-    for name, alternatives in productions.items():
-        if _direct_left_recursive(alternatives, name) and not any(
-                sequence and sequence[0] != ("ref", name) for sequence in alternatives):
-            raise GrammarFailure(f'Left recursion in "{name}" forms a direct left-recursive cycle with no base production. Give it an alternative that can match on its own.')
-    visiting = []
-    done = set()
-
-    def visit(name):
-        if name in visiting:
-            cycle = visiting[visiting.index(name):] + [name]
-            raise GrammarFailure("Left recursion is not allowed: " + " → ".join(cycle) + ".")
-        if name in done:
-            return
-        visiting.append(name)
+def _cycle_from(graph, start):
+    pending = [(start, (start,))]
+    seen = set()
+    while pending:
+        name, path = pending.pop(0)
         for target in graph[name]:
-            if target == name:
-                continue
-            visit(target)
-        visiting.pop()
-        done.add(name)
+            if target == start:
+                return path + (start,)
+            if target not in seen:
+                seen.add(target)
+                pending.append((target, path + (target,)))
+    return (start, start)
 
-    for name in graph:
-        visit(name)
+
+def _left_recursive_groups(productions):
+    leading = {name: _leading_rules(alternatives) for name, alternatives in productions.items()}
+    reachable = {name: _reachable(leading, name) for name in productions}
+    groups = {}
+    for name in productions:
+        if name in reachable[name]:
+            groups[name] = tuple(other for other in productions
+                                 if other in reachable[name] and name in reachable[other])
+    for name, group in groups.items():
+        _check_base_production(name, group, productions, leading)
+    _check_progress(productions, groups)
+    return groups
+
+
+def _check_base_production(name, group, productions, leading):
+    grounded = set()
+    while True:
+        found = {member for member in group if member not in grounded and any(
+            sequence[0][0] != "ref" or sequence[0][1] not in group or sequence[0][1] in grounded
+            for sequence in productions[member])}
+        if not found:
+            break
+        grounded |= found
+    if name in grounded:
+        return
+    if len(group) == 1:
+        raise GrammarFailure(f'Left recursion in "{name}" forms a direct left-recursive cycle with no base production. Give it an alternative that can match on its own.')
+    cycle = " → ".join(_cycle_from(leading, name))
+    raise GrammarFailure(f"Left recursion has no base production: {cycle}. Give one of these rules an alternative that can match on its own.")
+
+
+def _check_progress(productions, groups):
+    units = {name: [sequence[0][1] for sequence in alternatives
+                    if len(sequence) == 1 and sequence[0][0] == "ref" and sequence[0][1] != name]
+             for name, alternatives in productions.items()}
+    for name in groups:
+        if name in _reachable(units, name):
+            cycle = " → ".join(_cycle_from(units, name))
+            raise GrammarFailure(f"Left recursion never reads any text: {cycle}. Give one of these rules something to read before it comes round again.")
 
 
 class Grammar:
-    def __init__(self, name, productions, value_kind, unit):
+    def __init__(self, name, productions, value_kind, unit, rules=()):
         self.name = name
+        self.rules = tuple(rules)
         self.productions = productions
+        self.groups = _left_recursive_groups(productions)
         self.value_kind = value_kind
         self.unit = unit
         self.last_steps = 0
@@ -166,85 +203,90 @@ class Grammar:
                 ("parts", tuple(parts)),
             ))
 
+        def expand(name, at, depth):
+            results = []
+            for alternative_number, sequence in enumerate(self.productions[name], 1):
+                partials = [(at, [])]
+                for atom in sequence:
+                    next_partials = []
+                    for pos, children in partials:
+                        kind, value = atom
+                        matches = []
+                        if kind == "literal":
+                            spend()
+                            if text.startswith(value, pos):
+                                matches.append((pos + len(value), node("literal", 1, value, ())))
+                        elif kind in ("digits", "letters"):
+                            end = pos
+                            while end < len(text) and (("0" <= text[end] <= "9") if kind == "digits" else text[end].isalpha()):
+                                spend()
+                                end += 1
+                            for stop in range(pos + 1, end + 1):
+                                spend()
+                                matches.append((stop, node(kind, 1, text[pos:stop], ())))
+                        else:
+                            spend()
+                            matches.extend(parse_rule(value, pos, depth + 1))
+                        for end, child in matches:
+                            spend()
+                            next_partials.append((end, children + [child]))
+                            if len(next_partials) > MAX_PARSE_RESULTS:
+                                raise GrammarFailure("This grammar produced too many possible parses.")
+                    partials = next_partials
+                    if not partials:
+                        break
+                for end, children in partials:
+                    spend()
+                    if sequence == (("ref", name),):
+                        continue
+                    results.append((end, node(name, alternative_number, text[at:end], children)))
+                    if len(results) > MAX_PARSE_RESULTS:
+                        raise GrammarFailure("This grammar produced too many possible parses.")
+            return list(dict.fromkeys(results))
+
+        def store(amount):
+            nonlocal stored_results
+            stored_results += amount
+            if stored_results > MAX_PARSE_RESULTS:
+                raise GrammarFailure("This grammar produced too many possible parses.")
+
+        def grow(group, at, depth):
+            for member in group:
+                memo[(member, at)] = []
+            growing = True
+            while growing:
+                growing = False
+                for member in group:
+                    current = memo[(member, at)]
+                    known = set(current)
+                    additions = [pair for pair in expand(member, at, depth) if pair not in known]
+                    if additions:
+                        store(len(additions))
+                        current.extend(additions)
+                        growing = True
+
         def parse_rule(name, at, depth):
-            nonlocal hits, stored_results
+            nonlocal hits
             key = (name, at)
             if key in memo:
                 spend()
                 hits += 1
                 return memo[key]
             spend()
-            reserved_entries = len(memo) + len(active.difference(memo))
-            if reserved_entries >= MAX_MEMO_ENTRIES:
+            group = self.groups.get(name)
+            if len(memo) + len(active) + len(group or ()) > MAX_MEMO_ENTRIES:
                 raise GrammarFailure("This grammar used too much memoized parsing space.")
-            if key in active:
-                raise GrammarFailure(f'Parsing "{name}" revisited the same input position.')
             if depth > MAX_RECURSION_DEPTH:
                 raise GrammarFailure("This grammar reached its fixed recursion limit.")
+            if group:
+                grow(group, at, depth)
+                return memo[key]
             active.add(key)
-            left_recursive = _direct_left_recursive(self.productions[name], name)
-            if left_recursive:
-                memo[key] = []
             try:
-                while True:
-                    results = []
-                    for alternative_number, sequence in enumerate(self.productions[name], 1):
-                        partials = [(at, [])]
-                        for atom in sequence:
-                            next_partials = []
-                            for pos, children in partials:
-                                kind, value = atom
-                                matches = []
-                                if kind == "literal":
-                                    spend()
-                                    if text.startswith(value, pos):
-                                        matches.append((pos + len(value), node("literal", 1, value, ())))
-                                elif kind in ("digits", "letters"):
-                                    end = pos
-                                    while end < len(text) and (("0" <= text[end] <= "9") if kind == "digits" else text[end].isalpha()):
-                                        spend()
-                                        end += 1
-                                    for stop in range(pos + 1, end + 1):
-                                        spend()
-                                        matches.append((stop, node(kind, 1, text[pos:stop], ())))
-                                else:
-                                    spend()
-                                    matches.extend(parse_rule(value, pos, depth + 1))
-                                for end, child in matches:
-                                    spend()
-                                    next_partials.append((end, children + [child]))
-                                    if len(next_partials) > MAX_PARSE_RESULTS:
-                                        raise GrammarFailure("This grammar produced too many possible parses.")
-                            partials = next_partials
-                            if not partials:
-                                break
-                        for end, children in partials:
-                            if sequence and sequence[0] == ("ref", name):
-                                if end <= at + len(children[0].field("text")):
-                                    spend()
-                                    continue
-                            spend()
-                            results.append((end, node(name, alternative_number, text[at:end], children)))
-                            if len(results) > MAX_PARSE_RESULTS:
-                                raise GrammarFailure("This grammar produced too many possible parses.")
-                    unique = {(end, tree): (end, tree) for end, tree in results}
-                    if not left_recursive:
-                        stored_results += len(unique)
-                        if stored_results > MAX_PARSE_RESULTS:
-                            raise GrammarFailure("This grammar produced too many possible parses.")
-                        memo[key] = list(unique.values())
-                        return memo[key]
-                    current = memo[key]
-                    known = set(current)
-                    additions = [pair for pair in unique.values() if pair not in known]
-                    if not additions:
-                        return current
-                    stored_results += len(additions)
-                    if stored_results > MAX_PARSE_RESULTS:
-                        raise GrammarFailure("This grammar produced too many possible parses.")
-                    current.extend(additions)
-                    if len(current) > MAX_PARSE_RESULTS:
-                        raise GrammarFailure("This grammar produced too many possible parses.")
+                results = expand(name, at, depth)
+                store(len(results))
+                memo[key] = results
+                return results
             finally:
                 active.remove(key)
 
@@ -254,14 +296,14 @@ class Grammar:
             self.last_steps = steps
             self.last_memo_hits = hits
         if not parsed:
-            raise GrammarFailure(f'The text does not match the grammar "{self.name}".')
+            raise NoSingleReading(f'The text does not match the grammar "{self.name}".')
         distinct = dict.fromkeys(tree for _, tree in parsed)
         if len(distinct) != 1:
             parsed_trees = iter(distinct)
             first = next(parsed_trees)
             second = next(parsed_trees)
             detail = _ambiguity_detail(first, second, 0)
-            raise GrammarFailure(f'The text has more than one parse in the grammar "{self.name}"; {detail}.')
+            raise NoSingleReading(f'The text has more than one parse in the grammar "{self.name}"; {detail}.')
         return next(iter(distinct))
 
 
@@ -355,7 +397,7 @@ def _build(name, rule_lines):
             for kind, value in sequence:
                 if kind == "ref" and value not in productions:
                     raise GrammarFailure(f'The production "{rule_name}" refers to unknown rule "{value}".')
-    _check_left_recursion(productions)
+    _left_recursive_groups(productions)
     return productions
 
 
@@ -381,8 +423,9 @@ def define(compiler, sentence):
     grammars = all_grammars.setdefault(compiler.unit, {})
     if name in grammars:
         sentence.fail(f'The grammar "{name}" is already defined in this file.', teach="pattern_use")
+    rules = [line.text.strip() for line in sentence.line.children]
     try:
-        productions = _build(name, [line.text.strip() for line in sentence.line.children])
+        productions = _build(name, rules)
     except GrammarFailure as error:
         sentence.fail(str(error), teach="pattern_use")
     from .compiler import Kind, LIST, View
@@ -405,7 +448,7 @@ def define(compiler, sentence):
     compiler.nouns[tree_word] = (kind_name, False)
     compiler.nouns[tree_plural] = (kind_name, True)
     compiler.member_names.update(kind.fields)
-    grammar = Grammar(name, productions, kind_name, compiler.unit)
+    grammar = Grammar(name, productions, kind_name, compiler.unit, rules)
     grammars[name] = grammar
     last_name = sentence.toks[2 + len(words)]
     compiler.defines("grammar", name, sentence.line, first_name.col, last_name.end - first_name.col, type_=kind_name)
@@ -440,12 +483,7 @@ def parse_expression(compiler, sentence):
                            teach="pattern_use")
     sentence.expect_word("with", teach="pattern_use")
     grammars = getattr(compiler, "grammars", {}).get(compiler.unit, {})
-    match = compiler.match_words(sentence, grammars)
-    if match is None:
-        sentence.fail('After "with" name a grammar that has already been defined.', teach="pattern_use")
-    grammar_name, count = match
-    for _ in range(count):
-        sentence.next()
+    grammar_name = _named_grammar(compiler, sentence, grammars, "with")
     from .compiler import Expr
     text_fn = text.fn
     result = Expr(grammars[grammar_name].value_kind, lambda env: _parse_value(grammars[grammar_name], text_fn(env), sentence.line))
@@ -457,6 +495,51 @@ def parse_expression(compiler, sentence):
     compiler.propagate_privacy(result, text)
     policy_syntax.propagate_integrity(result, text)
     return result
+
+
+def _named_grammar(compiler, sentence, grammars, after):
+    match = compiler.match_words(sentence, grammars)
+    if match is None:
+        sentence.fail(f'After "{after}" name a grammar that has already been defined.', teach="pattern_use")
+    name, count = match
+    for _ in range(count):
+        sentence.next()
+    return name
+
+
+def test_ahead(sentence):
+    return sentence.at_words("the", "grammar", "for")
+
+
+def matching_test(compiler, sentence, left, doing):
+    from .compiler import Expr
+    compiler.need_text(sentence, left, "match")
+    for _ in range(3):
+        sentence.next()
+    grammars = getattr(compiler, "grammars", {}).get(compiler.unit, {})
+    grammar = grammars[_named_grammar(compiler, sentence, grammars, f"{doing} the grammar for")]
+    if compiler.in_model_where:
+        compiler.model_where_grammars.append(grammar)
+    line, text_fn = sentence.line, left.fn
+    condition = Expr("truth", lambda env: _has_single_reading(grammar, text_fn(env), line))
+    condition.subject = left
+    compiler.propagate_privacy(condition, left)
+    return condition
+
+
+def requirement(text, grammars):
+    rules = " ".join(rule for grammar in dict.fromkeys(grammars) for rule in grammar.rules)
+    return f"{text} ({rules})" if rules else text
+
+
+def _has_single_reading(grammar, text, line):
+    try:
+        grammar.parse(text)
+    except NoSingleReading:
+        return False
+    except GrammarFailure as error:
+        raise EnglishError(str(error), line, stage="run", recoverable=True, teach="pattern_use") from None
+    return True
 
 
 def _parse_value(grammar, text, line):

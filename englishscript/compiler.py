@@ -2481,6 +2481,7 @@ class Compiler:
         self.property_test_blocks = []
         self.current_reaction_effects = None
         self.in_model_where = False
+        self.model_where_grammars = []
         self.in_pure_measure = False
         self.has_provably_rules = False
         self.provably_rule_texts = set()
@@ -6679,6 +6680,9 @@ class Compiler:
 
     def pattern_test(self, s, left, doing, how):
         """'<text> matches a <pattern>', and 'contains', 'starts with' and 'ends with' a pattern."""
+        from . import _grammar as grammar_syntax
+        if how == "whole" and grammar_syntax.test_ahead(s):
+            return grammar_syntax.matching_test(self, s, left, doing)
         self.need_text(s, left, "match")
         _, program = self.pattern_used(s, doing)
         lf = left.fn
@@ -24101,6 +24105,7 @@ class Compiler:
             saved_in_where = self.in_model_where
             self.scope = wscope
             self.in_model_where = True
+            self.model_where_grammars = []
             try:
                 cond = self.condition(s)
             finally:
@@ -24108,6 +24113,9 @@ class Compiler:
                 self.in_model_where = saved_in_where
             self.check_disclosure_sink(s, cond, "a model constraint")
             where_text = s.line.text[wstart:s.prev_end(wstart)].strip()
+            if self.model_where_grammars:
+                from . import _grammar as grammar_syntax
+                where_text = grammar_syntax.requirement(where_text, self.model_where_grammars)
             where_sym = cond.sym
             cf = cond.fn
             where_fn = (cf, slot_preview)

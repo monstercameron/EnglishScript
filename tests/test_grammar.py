@@ -243,6 +243,72 @@ Say the tree's symbol.
         self.assertEqual(caught.exception.key, "pattern_use")
         self.assertIn("parsing work", caught.exception.message)
 
+    CODES = '''A grammar for part codes matches:
+  A code is one or more letters followed by "-" followed by one or more digits.
+'''
+
+    def test_text_can_be_tested_against_a_grammar(self):
+        source = self.CODES + '''Let entries be a list of "AB-12", "AB12" and "AB-".
+For each entry in entries:
+  If the entry matches the grammar for part codes:
+    Say "yes".
+  Otherwise if the entry does not match the grammar for part codes:
+    Say "no".
+'''
+        output = []
+        compile_source(source).run(out=output.append)
+        self.assertEqual(output, ["yes", "no", "no"])
+
+    def test_unknown_grammar_in_a_test_is_refused(self):
+        with self.assertRaises(EnglishError) as caught:
+            compile_source(self.CODES + 'If "A" matches the grammar for ships:\n  Say "yes".\n')
+        self.assertIn("name a grammar that has already been defined", caught.exception.message)
+
+    def test_a_work_limit_is_a_problem_and_not_a_mismatch(self):
+        source = self.CODES + 'If "AB-12" matches the grammar for part codes:\n  Say "yes".\n'
+        with patch("englishscript._grammar.MAX_PARSE_STEPS", 1), self.assertRaises(EnglishError) as caught:
+            compile_source(source).run(out=lambda _: None)
+        self.assertIn("too much parsing work", caught.exception.message)
+
+    def test_a_model_reply_can_be_held_to_a_grammar(self):
+        source = self.CODES + '''Ask the model "Which part?" and let the part label (text) be the reply where the part label matches the grammar for part codes.
+Let the tree be the parse of the part label with part codes.
+Say the tree's text.
+'''
+        replies = ["the part is AB-12", "AB-12"]
+        complaints = []
+
+        def model(question, state, shape, complaint):
+            complaints.append(complaint)
+            return replies.pop(0)
+
+        output = []
+        compile_source(source).run(out=output.append, model=model)
+        self.assertEqual(output, ["AB-12"])
+        self.assertIsNone(complaints[0])
+        self.assertIn("one or more letters followed by", complaints[1])
+
+    def test_a_reply_that_never_fits_the_grammar_is_a_problem(self):
+        source = self.CODES + '''Try:
+  Ask the model "Which part?" and let the part label (text) be the reply where the part label matches the grammar for part codes.
+  Say the part label.
+If that fails:
+  Say "unread".
+'''
+        output = []
+        compile_source(source).run(out=output.append, model=lambda *_: "sorry")
+        self.assertEqual(output, ["unread"])
+
+    def test_private_text_stays_private_through_a_grammar_test(self):
+        source = self.CODES + '''A badge has a private serial (text).
+There is a badge called First whose serial is "AB-12".
+Let valid be whether First's serial matches the grammar for part codes.
+Ask the model "Is this fine?" about valid and let the opinion (text) be the reply.
+'''
+        with self.assertRaises(EnglishError) as caught:
+            compile_source(source)
+        self.assertIn("private", caught.exception.message)
+
     def test_existing_looks_like_pattern_keeps_its_matcher(self):
         source = '''An order code looks like "#" and 6 digits called the figures (number).
 A ticket has an order (order code).

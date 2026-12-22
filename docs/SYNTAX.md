@@ -6205,7 +6205,24 @@ Let the tree be the parse of "ABC-123" with part codes.
 For example, the tree's symbol is "code".
 ```
 
-The parser tries different lengths for a run of digits or letters. It needs one complete reading. No match, two readings or a work limit raises a recoverable problem. A rule can start with itself when another alternative can match on its own and each extension consumes input. Indirect left recursion remains unsupported. Use `looks like` for a single pattern.
+The parser tries different lengths for a run of digits or letters. It needs one complete reading. No match, two readings or a work limit raises a recoverable problem. A rule can start with itself, directly or through other rules, when one of those rules has an alternative that can match on its own. A round of rules that never reads any text is refused. Use `looks like` for a single pattern.
+
+`<text> matches the grammar for <name>` is a condition. It holds when the text has one complete reading. It can hold a model's reply to the grammar, so the parse that follows has text it can read. A reply that does not fit is asked for again with the rules attached.
+
+```englishscript-standalone
+A grammar for calls matches:
+  An expression is a call or a member or a name.
+  A call is an expression followed by "()".
+  A member is an expression followed by "." followed by a name.
+  A name is one or more letters.
+
+Try:
+  Ask the model "Which call opens the door?" and let the line (text) be the reply where the line matches the grammar for calls.
+  Let the tree be the parse of the line with calls.
+  Say the tree's text.
+If that fails:
+  Say "No usable call.".
+```
 
 ### 18.14 Policies and decisions
 
