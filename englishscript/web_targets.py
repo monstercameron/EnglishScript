@@ -1483,13 +1483,23 @@ def _emit_sym_val(node, env_map: dict[str, str], self_var: str = "self", *, comp
         a1 = _emit_sym_val(node.arg1, env_map, self_var, compiler=compiler, line=getattr(node, "line", None) or line) if node.arg1 is not None else "void 0"
         a2 = _emit_sym_val(node.arg2, env_map, self_var, compiler=compiler, line=getattr(node, "line", None) or line) if node.arg2 is not None else "void 0"
         return f"w.collValue({json.dumps(op_str)}, {tref}, {a1}, {a2})"
-    if isinstance(node, prover.SFilter):
-        src = _emit_sym_val(node.source, env_map, self_var, compiler=compiler, line=getattr(node, "line", None) or line)
+    if isinstance(node, (prover.SFilter, prover.SEachValue)):
+        at = getattr(node, "line", None) or line
+        src = _emit_sym_val(node.source, env_map, self_var, compiler=compiler, line=at)
         item_id = _js_ident("flt_" + str(node.var_slot))
         sub_env = dict(env_map)
         sub_env[str(node.var_slot)] = item_id
-        cond_js = _emit_sym_val(node.cond, sub_env, self_var, compiler=compiler, line=getattr(node, "line", None) or line)
-        return f"w.iterItems({src}).filter({item_id} => ({cond_js}))"
+        items_js = f"w.iterItems({src})"
+        if node.cond is not None:
+            cond_js = _emit_sym_val(node.cond, sub_env, self_var, compiler=compiler, line=at)
+            items_js += f".filter({item_id} => ({cond_js}))"
+        if isinstance(node, prover.SEachValue):
+            body_js = _emit_sym_val(node.body, sub_env, self_var, compiler=compiler, line=at)
+            items_js += f".map({item_id} => ({body_js}))"
+            if node.form in ("total", "product"):
+                method, start = ("add", "0n") if node.form == "total" else ("mul", "1n")
+                return f"{items_js}.reduce((all, one) => all.{method}(Rat.from(one)), new Rat({start}, 1n))"
+        return f"w.makeSet({items_js})" if node.type_.startswith("set of ") else items_js
     if isinstance(node, prover.SConvert):
         amt = _emit_sym_val(node.amount, env_map, self_var, compiler=compiler, line=getattr(node, "line", None) or line)
         rate = _emit_sym_val(node.rate, env_map, self_var, compiler=compiler, line=getattr(node, "line", None) or line)

@@ -17,7 +17,7 @@ Let numbers (set of numbers) be a set of 1, 2, 2, 3.
 Let eligible (set of numbers) be {n ∈ numbers | n is more than 1}.
 '''
         lowered = lower(source)
-        self.assertIn('numbers where each n is more than 1', lowered)
+        self.assertIn('the set of n for each n in numbers where n is more than 1', lowered)
         world = compile_source(lowered).run(lambda _: None)
         self.assertEqual(world.globals.vars['eligible'], ESSet((Fraction(2), Fraction(3))))
 
@@ -55,8 +55,8 @@ Let numbers (list of numbers) be a list of 1, 2, 3.
 Let total be Σ x ∈ numbers.
 '''
         lowered = lower(source)
-        self.assertIn('values where each x is more than 1', lowered)
-        self.assertIn('mathematical sum one for numbers', lowered)
+        self.assertIn('the set of x for each x in values where x is more than 1', lowered)
+        self.assertIn('the total of x for each x in numbers', lowered)
         world = compile_source(lowered).run(lambda _: None)
         self.assertEqual(world.globals.vars['above one'], ESSet((Fraction(2), Fraction(3))))
         self.assertEqual(world.globals.vars['total'], Fraction(6))
@@ -83,21 +83,62 @@ Let total be Σ (x for x in values).
     def test_products_reject_money_and_percent_collections(self):
         for declaration in (
             'Let values (list of money) be an empty list of money.',
-            'Let values (list of percents) be an empty list of percents.',
+            'Let values (list of percentages) be an empty list of percentages.',
         ):
             source = f'EnglishScript 1.25.\n{declaration}\nLet result be ∏ (x for x in values).\n'
-            with self.subTest(declaration=declaration), self.assertRaisesRegex(EnglishError, 'product comprehension accepts numbers'):
-                lower(source)
+            with self.subTest(declaration=declaration), self.assertRaisesRegex(EnglishError, 'Only numbers can be multiplied'):
+                compile_source(source)
 
     def test_malformed_and_non_numeric_aggregate_shapes_fail_closed(self):
         for expression, reason in (
-            ('Σ (x for x in missing)', 'declared numeric list or set'),
-            ('Σ (x + 1 for x in values)', 'item name over a declared collection'),
-            ('∏ (x + 1 for x in values)', 'item name over a declared collection'),
+            ('Σ (x for x in missing)', 'missing'),
+            ('Σ (x)', 'needs a value, an item name and a collection'),
+            ('Σ ("one" for x in values)', "can't be added up"),
+            ('Σ (x * y for x in values for y in values)', 'brackets of its own'),
+            ('{x ∈ values}', 'needs .. condition'),
         ):
             source = 'EnglishScript 1.25.\nLet values (list of numbers) be a list of 1.\nLet result be ' + expression + '.\n'
             with self.subTest(expression=expression), self.assertRaisesRegex(EnglishError, reason):
-                lower(source)
+                compile_source(source)
+
+    def test_values_can_be_worked_out_for_each_item(self):
+        cases = {
+            '{x * 2 for x ∈ values | x > 1}': ESSet((Fraction(4), Fraction(6))),
+            '{x * 2 for x ∈ values}': ESSet((Fraction(2), Fraction(4), Fraction(6))),
+            '[x * 2 for x ∈ values | x > 1]': (Fraction(4), Fraction(4), Fraction(6)),
+            '[x for x in values if x = 2]': (Fraction(2), Fraction(2)),
+            'Σ (x * x for x ∈ values | x > 1)': Fraction(17),
+            '∏ (x + 1 for x ∈ values)': Fraction(72),
+            'sum (x * x for x in values)': Fraction(18),
+            'product (x + 1 for x in values)': Fraction(72),
+            'Σ (Σ (x * y for y ∈ values) for x ∈ values)': Fraction(64),
+            'Σ (x for x ∈ values) + 1': Fraction(9),
+        }
+        for notation, expected in cases.items():
+            source = f'EnglishScript 1.25.\nLet values be a list of 1, 2, 2 and 3.\nLet result be {notation}.\n'
+            with self.subTest(notation=notation):
+                world = compile_source(source).run(lambda _: None)
+                self.assertEqual(world.globals.vars['result'], expected)
+
+    def test_a_group_of_things_can_be_the_source(self):
+        source = '''EnglishScript 1.25.
+A customer has a balance (money) and a due day (number).
+There is a customer called Ada whose balance is $1,200 and whose due day is 3.
+There is a customer called Ben whose balance is $40 and whose due day is 9.
+A customer can be late.
+Now Ben is late.
+Let eligible customers be {c ∈ customers | c.balance ≥ $1,000}.
+Let overdue be {c ∈ customers | c.due day < 5}.
+Let revenue be Σ (c.balance for c ∈ late customers).
+'''
+        values = compile_source(source).run(lambda _: None).globals.vars
+        self.assertEqual([thing.name for thing in values['eligible customers'].items], ['Ada'])
+        self.assertEqual([thing.name for thing in values['overdue'].items], ['Ada'])
+        self.assertEqual(values['revenue'], Fraction(40))
+
+    def test_ordinary_words_and_brackets_are_left_alone(self):
+        source = 'EnglishScript 1.25.\nLet sum be 2.\nLet result be 3 * (sum + 1).\nLet other be sum (sum).\n'
+        self.assertEqual(lower(source), source)
 
     def test_quoted_text_and_pre_125_sources_are_untouched(self):
         quoted = 'EnglishScript 1.25.\nSay "{x ∈ xs | x > 0}".\n'
@@ -162,7 +203,7 @@ Say unknown.
         self.assertEqual(lower_with_map(SourceMap.identity(source)), None)
         mapped = lower_with_map(SourceMap.identity(source), math_symbols=True)
         self.assertIsNotNone(mapped)
-        self.assertIn('values where each x is more than 0', mapped.text)
+        self.assertIn('the set of x for each x in values where x is more than 0', mapped.text)
 
 
 if __name__ == '__main__':

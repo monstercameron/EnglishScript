@@ -5806,6 +5806,9 @@ class Compiler:
         from . import _tick_memory
         if _tick_memory.ahead(s):
             return _tick_memory.primary(self, s)
+        from . import _each_value
+        if _each_value.ahead(s):
+            return _each_value.primary(self, s)
         allowance_name = allowance_syntax.remaining_allowance_ahead(self, s)
         if allowance_name is not None:
             return allowance_syntax.remaining_allowance(self, s, allowance_name)
@@ -7582,6 +7585,12 @@ class Compiler:
         self.propagate_privacy(out, *part_exprs)
         return out
 
+    def can_be_listed(self, type_):
+        plain = self.base_prim(type_)
+        return (plain in BASE_TYPES or plain == "date" or self.is_currency(type_)
+                or type_ in self.kinds or type_ in self.choice_sets or type_ in self.contracts
+                or is_list(type_) or is_set(type_) or is_map(type_))
+
     def list_written(self, s):
         """'a list of <value>, <value> ... and <value>' or 'an empty list of <plural type>'."""
         if s.eat_word("an"):
@@ -7599,9 +7608,7 @@ class Compiler:
         while True:
             item = self.record_copy_expr(s) or self.record_expr(s) or self.tagged_variant_expr(s) or self.expr(s)
             self.need(s, item)
-            if self.base_prim(item.type) not in BASE_TYPES and self.base_prim(item.type) != "date" and not self.is_currency(item.type) \
-                    and item.type not in self.kinds and item.type not in self.choice_sets and item.type not in self.contracts \
-                    and not is_list(item.type) and not is_set(item.type) and not is_map(item.type):
+            if not self.can_be_listed(item.type):
                 s.fail_span(f"{cap(item.text)} is {self.describe(item.type)}. A list can hold numbers, money, "
                             "text, percentages, dates, choices, records, containers or things of one kind.",
                             item.span, teach="list")
@@ -16879,6 +16886,15 @@ class Compiler:
         out.sym = SWorkout(stub, tuple(a.sym for a in ordered), s.line)
         return self.stamp(s, out, start)
 
+    def item_binding(self, name, source_expr, item, slot, focus=True):
+        binding = Binding(name, item, focus=focus, slot=slot)
+        if source_expr.protected or self.type_contains_protected(item):
+            binding.protected = True
+            binding.protected_from = source_expr.protected_from or self._protected_reason_for_type(item)
+        for deps in ("integrity", "integrity_from", "field_deps", "global_deps", "role_deps", "call_deps"):
+            setattr(binding, deps, getattr(source_expr, deps))
+        return binding
+
     def filter_where(self, s, source_expr):
         self.need(s, source_expr)
         is_s = is_set(source_expr.type)
@@ -16901,42 +16917,13 @@ class Compiler:
             if self.scope.find(vtok.low) is not None or vtok.low in self.names or vtok.low in self.choice_words:
                 s.fail(f'"{vtok.low}" is already in view here; choose another word after "where each".',
                        vtok, teach="taken")
-            b = Binding(vtok.low, elem_t, focus=True, slot=slot)
-            if source_expr.protected or self.type_contains_protected(elem_t):
-                b.protected = True
-                b.protected_from = source_expr.protected_from or self._protected_reason_for_type(elem_t)
-            b.integrity = source_expr.integrity
-            b.integrity_from = source_expr.integrity_from
-            b.field_deps = source_expr.field_deps
-            b.global_deps = source_expr.global_deps
-            b.role_deps = source_expr.role_deps
-            b.call_deps = source_expr.call_deps
-            child.names[vtok.low] = b
+            child.names[vtok.low] = self.item_binding(vtok.low, source_expr, elem_t, slot)
         else:
-            b = Binding("\0it", elem_t, focus=True, slot=slot)
-            if source_expr.protected or self.type_contains_protected(elem_t):
-                b.protected = True
-                b.protected_from = source_expr.protected_from or self._protected_reason_for_type(elem_t)
-            b.integrity = source_expr.integrity
-            b.integrity_from = source_expr.integrity_from
-            b.field_deps = source_expr.field_deps
-            b.global_deps = source_expr.global_deps
-            b.role_deps = source_expr.role_deps
-            b.call_deps = source_expr.call_deps
-            child.names["\0it"] = b
+            child.names["\0it"] = self.item_binding("\0it", source_expr, elem_t, slot)
             if elem_t in self.kinds:
                 kword = self.kinds[elem_t].word
                 if self.scope.find(kword) is None:
-                    kb = Binding(kword, elem_t, focus=False, slot=slot)
-                    kb.protected = b.protected
-                    kb.protected_from = b.protected_from
-                    kb.integrity = b.integrity
-                    kb.integrity_from = b.integrity_from
-                    kb.field_deps = b.field_deps
-                    kb.global_deps = b.global_deps
-                    kb.role_deps = b.role_deps
-                    kb.call_deps = b.call_deps
-                    child.names[kword] = kb
+                    child.names[kword] = self.item_binding(kword, source_expr, elem_t, slot, focus=False)
         if not used_each and outer_focus:
             for t in s.toks[s.i:]:
                 if t.kind == "END" or t.is_punct(")"):
@@ -25184,7 +25171,8 @@ class Compiler:
             dec_exprs = getattr(self, "last_loop_decreases", ())
             step = self.each_step(name, items, loop, body, group, pos_name=pos_binding.name if pos_binding else None)
             step.sym = SLoop("each", None, inv_sym, inv_line, tuple(getattr(st, "sym", None) for st in body),
-                             s.line, loop, inv_clauses=inv_clauses, decreases_exprs=dec_exprs)
+                             s.line, loop, inv_clauses=inv_clauses, decreases_exprs=dec_exprs,
+                             item_slot=binding.slot, source=getattr(source, "sym", None))
             return step
         self.strand_form(s, "For each ... at the same time")
         effects = Effects(Scope(self.scope))

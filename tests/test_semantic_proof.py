@@ -2,7 +2,7 @@ import unittest
 
 from englishscript import compile_source, prove_source
 from englishscript._semantic_proof import SSemanticFilter
-from englishscript.prover import PathState, SAssign, SBool, SInColl, Verifier
+from englishscript.prover import PathState, SAssign, SInColl, Verifier
 
 
 class SemanticFilterProofTests(unittest.TestCase):
@@ -40,9 +40,7 @@ In every case, the number of items in wider is at most the number of items in ca
             states = verifier._exec_one(step.sym, states, None, ())
 
         self.assertIsNotNone(semantic_info)
-        self.assertIsNotNone(semantic_info.elem_cond)
-        _slot, predicate = semantic_info.elem_cond
-        parts = predicate.parts if isinstance(predicate, SBool) else (predicate,)
+        parts = [fact.cond for fact in semantic_info.item_facts]
         self.assertIn(step.sym.expr.pure_conds[0], parts)
         self.assertTrue(any(isinstance(part, SInColl) for part in parts))
 

@@ -4478,6 +4478,7 @@ There is a pass called Pass B whose code is "X-1".
 - **Parameterized generic records and choice sets:** Define templates with `A <name> of any <param> type is a record with:` or `is one of:` (and `of any <p1> type and any <p2> type` for multiple placeholders). Single-placeholder templates may refer to the placeholder as `(that type)` or `a <field> of that type`. Instantiate with `(result of text)`, `(page of product)`, `(pair of text and number)`, or nested `(result of (page of product))` and `(result of (text, if any))`.
 - **Behavioral contracts:** Declare required abilities with `A <contract> must know how to:` and optional behavioral promises (preconditions, effects, frame, totality, postconditions) with `A <contract> must promise that:` (before any provider implements or uses `<contract>`). Implement inline (`<Name> is a <contract>:`) or via a chapter alias (`<Alias> is a <contract>.`), and invoke through `In <provider>, ...` or `<provider>'s <value>`. Conformance statically checks signatures, effects, frames, precondition weakening, totality, and postconditions.
 - **Declarative filtering (`where`):** Filter groups, lists, and sets with `all <plural> where <cond>`, `<coll> where <cond>` (binding `it`/`its`), or `<coll> where each <word> <cond>` (binding `<word>`). Unbracketed `where` stands as the whole value of `Let`, `Set`, `The answer is`, `For each`, or inside `(...)`.
+- **A value for each item:** Write `the set of <value> for each <word> in <collection>`, or start it with `the list of`, `the total of` or `the product of`. Add `where <cond>` to leave items out. The collection can be a list, a set or a group of things. An empty total is zero and an empty product is one. Put an inner `for each` in brackets. The value and the condition cannot ask a model or a judge. A product accepts numbers only.
 - **Effect-safe first-class verbs and transforms:** Form first-class values with `the verb <name>` or `the worked-out value <name>`, typed as `(verb taking (<t1>) [, (<t2>)]... [, giving (<ret>)] [<effect-bound>])` or `(pure verb taking ..., giving (<ret>))`. Run with `Perform <fn> [with ...]`, evaluate pure verbs inline with `the result of <fn> [with ...]`, and transform or filter collections with `<list> transformed by <pure-verb>` and `<list-or-set> kept by <pure-predicate>`.
 
 ```englishscript
@@ -5077,6 +5078,32 @@ If 1 ≤ 2 ∧ 3 ≠ 4:
 This says `0.3 | 1.4142135623730951 | 1.4142`. A `real` cannot be compared for exact equality or assigned to an exact number without rounding. The checker also refuses exact money calculations that use an approximate rate.
 
 For a comparison such as `left value plus right value is more than limit`, the prover can bound a single addition of real values. It rounds the lower bound down and the upper bound up. If the interval straddles the limit, the answer is `unknown`.
+
+A comprehension has an English form and a math form with the same meaning. The math form needs header 1.25 or later.
+
+```englishscript-standalone
+EnglishScript 1.25.
+A customer has a balance (money).
+There is a customer called Ada whose balance is $1,200.
+There is a customer called Ben whose balance is $40.
+Let scores be a list of 1, 2, 2 and 3.
+
+Let doubled be the set of score * 2 for each score in scores.
+Let squares be the total of score * score for each score in scores where score is more than 1.
+For example, the number of items in doubled is 3.
+For example, squares is 17.
+
+Let doubled again be {x * 2 for x ∈ scores}.
+Let squares again be Σ (x * x for x ∈ scores | x > 1).
+Let growth be ∏ (x + 1 for x ∈ scores).
+Let eligible be {c ∈ customers | c.balance ≥ $1,000}.
+For example, doubled again is doubled.
+For example, squares again is squares.
+For example, growth is 72.
+For example, the number of items in eligible is 1.
+```
+
+Curly brackets make a set and square brackets make a list. `sum (...)` and `product (...)` can replace `Σ` and `∏`. The prover knows that a filtered result is no longer than its source, and that every item in it met the condition. It stops relying on a condition when a property that the condition read may have changed. `tests/test_comprehensions.py` and `tests/test_each_value.py` check both forms.
 
 Physical units keep unlike quantities separate. Compound units use exact scale factors and simplify to base units.
 

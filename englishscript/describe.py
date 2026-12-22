@@ -53,6 +53,7 @@ from .prover import (
     SConst,
     SCreate,
     SField,
+    SEachValue,
     SFilter,
     SIf,
     SIsNone,
@@ -392,6 +393,10 @@ def _walk_expr(expr, visit):
     elif isinstance(expr, SFilter):
         _walk_expr(expr.source, visit)
         _walk_expr(expr.cond, visit)
+    elif isinstance(expr, SEachValue):
+        _walk_expr(expr.source, visit)
+        _walk_expr(expr.cond, visit)
+        _walk_expr(expr.body, visit)
     elif isinstance(expr, SQuant):
         _walk_expr(expr.coll_sym, visit)
         _walk_expr(expr.body_cond, visit)

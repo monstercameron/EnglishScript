@@ -125,8 +125,17 @@ class CollInfo:
     entries: tuple = ()
     exact_members: bool = False
     exact_entries: bool = False
-    elem_cond: object = None
+    item_facts: tuple = ()
     permutation_group: tuple = ()
+
+
+@dataclass(frozen=True)
+class ItemFact:
+    slot: object
+    cond: object
+    bindings: tuple = ()
+    reads_fields: bool = False
+    reads_world: bool = False
 
 
 def nice_label(name, use_the=True):
@@ -594,6 +603,8 @@ class PathState:
                 tuple(_val_key(x) for x in c.known_out),
                 tuple((_val_key(k), _val_key(v)) for k, v in c.entries),
                 c.exact_members, c.exact_entries,
+                tuple((f.slot, id(f.cond), tuple((slot, _val_key(v)) for slot, v in f.bindings))
+                      for f in c.item_facts),
                 c.permutation_group,
             )
 
@@ -862,6 +873,8 @@ class SLoop:
     count_expr: object = None
     inv_clauses: tuple = ()
     decreases_exprs: tuple = ()
+    item_slot: object = None
+    source: object = None
 
 
 @dataclass(frozen=True)
@@ -1314,6 +1327,41 @@ class SFilter:
 
 
 @dataclass(frozen=True)
+class SThingGroup:
+    type_: str
+
+
+@dataclass(frozen=True)
+class SEachValue:
+    form: str
+    source: object
+    var_slot: str
+    cond: object
+    body: object
+    type_: str
+    item_type: str
+    line: object = None
+
+
+def _sym_nodes(node):
+    if isinstance(node, (tuple, list)):
+        for part in node:
+            yield from _sym_nodes(part)
+    elif is_dataclass(node) and not isinstance(node, type):
+        yield node
+        for spec in dataclass_fields(node):
+            if spec.name != "line":
+                yield from _sym_nodes(getattr(node, spec.name))
+
+
+LASTING_NODES = (
+    SConst, SVar, SCmp, SBool, SNot, SBetween, SIn, SInColl, SIsNone, SIsWhole, SBin, SNeg, SAbs,
+    SMinMax, SWhether, SCond, SCollLen, SStrLen, SStrTrim, SListLit, SSetLit,
+)
+TOTAL_NODES = (*LASTING_NODES, SField, SIsKind, SOldVar, SOldField, SQuant, SQuantifiedPair)
+
+
+@dataclass(frozen=True)
 class SIndirectCall:
     label: str
     args: tuple
@@ -1429,6 +1477,16 @@ def rename_sym_roles(node, role_map):
             tuple(rename_sym_roles(cond, role_map) for cond in node.pure_conds),
             node.type_, node.max_length, node.judge_limit, node.line,
         )
+    if isinstance(node, SFilter):
+        return SFilter(
+            rename_sym_roles(node.source, role_map), node.var_slot,
+            rename_sym_roles(node.cond, role_map), node.type_, node.line,
+        )
+    if isinstance(node, SEachValue):
+        return SEachValue(
+            node.form, rename_sym_roles(node.source, role_map), node.var_slot, rename_sym_roles(node.cond, role_map),
+            rename_sym_roles(node.body, role_map), node.type_, node.item_type, node.line,
+        )
     if isinstance(node, SQuantifiedPair):
         return SQuantifiedPair(
             rename_sym_roles(node.coll_sym, role_map), node.left_slot, node.right_slot,
@@ -1497,14 +1555,16 @@ def rename_sym_roles(node, role_map):
         return SLoop(
             node.kind,
             rename_sym_roles(node.cond, role_map),
-            rename_sym_roles(node.count_expr, role_map),
+            rename_sym_roles(node.invariant, role_map),
+            node.inv_line,
             tuple(rename_sym_roles(st, role_map) for st in node.body),
-            tuple((rename_sym_roles(c, role_map), ln) for c, ln in node.invariants),
-            tuple((rename_sym_roles(d, role_map), ln) for d, ln in node.decreases),
-            node.loop_id,
             node.line,
+            node.loop_id,
+            rename_sym_roles(node.count_expr, role_map),
+            tuple((rename_sym_roles(c, role_map), *rest) for c, *rest in node.inv_clauses),
+            tuple((rename_sym_roles(d, role_map), *rest) for d, *rest in node.decreases_exprs),
             node.item_slot,
-            rename_sym_roles(node.coll_expr, role_map),
+            rename_sym_roles(node.source, role_map),
         )
     if isinstance(node, SPromise):
         return SPromise(rename_sym_roles(node.cond, role_map), node.line, node.text, node.assumptions)
@@ -1941,6 +2001,296 @@ class Verifier:
         cid = f"coll#{self._coll_seq}"
         state.colls[cid] = info
         return ("coll", cid)
+
+    def _written_set(self, state, type_, values):
+        known = tuple(v for v in values if not (isinstance(v, tuple) and v[0] == "unknown"))
+        exact = len(known) == len(values)
+        if exact and all(v[0] == "lit" or (v[0] == "rat" and v[1].is_const()) for v in known):
+            distinct = {("lit", v[1]) if v[0] == "lit" else ("rat", v[1].const): v for v in reversed(known)}
+            members = tuple(reversed(distinct.values()))
+            return CollInfo("set", type_, LinTerm.num(len(members)), members, exact_members=True)
+        length = self._length_between(state, 1, LinTerm.num(len(values)), "the number of items in the set")
+        return CollInfo("set", type_, length, known, exact_members=exact)
+
+    def _length_between(self, state, low, high, label):
+        length = LinTerm.var(state.fresh_var("rat", "number", label, source="coll", whole=True))
+        state.add_lin(length, ">=", Fraction(low))
+        if high is not None:
+            state.add_lin(length, "<=", high)
+        return length
+
+    def _exact_each_values(self, expr, info, state):
+        if info is None or not info.exact_members or len(info.known_in) > MAX_FINITE_QUANTIFIER_ITEMS:
+            return None
+        paths = [(state, ())]
+        for item in info.known_in:
+            following = []
+            for path, values in paths:
+                start = path.copy()
+                start.env[expr.var_slot] = item
+                passed = [start] if expr.cond is None else self._split_cond(expr.cond, True, start)
+                for branch in passed:
+                    for worked, value in self._eval_expr_branches(expr.body, branch):
+                        following.append((worked, (*values, value)))
+                if expr.cond is not None:
+                    following.extend((skipped, values) for skipped in self._split_cond(expr.cond, False, start.copy()))
+            if len(following) > MAX_FINITE_QUANTIFIER_ITEMS:
+                return None
+            paths = following
+        for path, _ in paths:
+            path.env.pop(expr.var_slot, None)
+        return paths
+
+    def _gathered(self, expr, state, values):
+        if expr.form == "list":
+            return self._alloc_coll(state, CollInfo("list", expr.type_, LinTerm.num(len(values)), values, exact_members=True))
+        if expr.form == "set":
+            if not values:
+                return self._alloc_coll(state, CollInfo("set", expr.type_, LinTerm.num(0), exact_members=True))
+            return self._alloc_coll(state, self._written_set(state, expr.type_, values))
+        terms = [self._to_lin(value) for value in values]
+        if any(term is None for term in terms) or expr.type_ == "real":
+            raise _CantTell("the values that are combined are not exact numbers", expr.line)
+        result = LinTerm.num(int(expr.form == "product"))
+        for term in terms:
+            if expr.form == "total":
+                result = result + term
+            elif term.is_const():
+                result = result.scale(term.const)
+            elif result.is_const():
+                result = term.scale(result.const)
+            else:
+                raise _CantTell("the product of several unknown values can't be followed yet", expr.line)
+        return ("rat", result)
+
+    def _eval_each_value(self, expr, state, answer_val=None):
+        out = []
+        for start, source in self._eval_expr_branches(expr.source, state, answer_val):
+            info = start.colls.get(source[1]) if isinstance(source, tuple) and source[0] == "coll" else None
+            self._check_item_failures(expr, expr.item_type, info, start)
+            recording, bucket = self.fail_record, self.active_fail_bucket
+            self.fail_record = self.active_fail_bucket = None
+            try:
+                exact = self._exact_each_values(expr, info, start)
+                if exact is not None:
+                    out.extend((path, self._gathered(expr, path, values)) for path, values in exact)
+                    continue
+            except _CantTell:
+                pass
+            finally:
+                self.fail_record, self.active_fail_bucket = recording, bucket
+            out.append(self._unknown_each_value(expr, info, start.copy()))
+        return out
+
+    def _unknown_each_value(self, expr, info, state):
+        if expr.form in ("total", "product"):
+            return state, self._make_unknown_for_type(state, expr.type_, f"the {expr.form}", source="var")
+        source_length = info.len_term if info is not None else None
+        if expr.form == "list" and expr.cond is None and source_length is not None:
+            length = source_length
+        else:
+            some = expr.cond is None and info is not None and self._provably_holds_lin(state, source_length, ">=", Fraction(1))
+            length = self._length_between(state, int(some), source_length, f"the number of items in the {expr.form}")
+        facts = ()
+        if isinstance(expr.body, SVar) and expr.body.slot == expr.var_slot:
+            facts = info.item_facts if info is not None else ()
+            if expr.cond is not None:
+                facts += (self._item_fact(state, expr.var_slot, expr.cond),)
+        return state, self._alloc_coll(state, CollInfo(expr.form, expr.type_, length, item_facts=facts))
+
+    def _item_fact(self, state, slot, cond):
+        nodes = tuple(_sym_nodes(cond))
+        bound = {slot}
+        for node in nodes:
+            bound.update(getattr(node, name) for name in ("var_slot", "left_slot", "right_slot") if hasattr(node, name))
+        bindings = {}
+        for node in nodes:
+            if isinstance(node, SVar) and node.slot not in bound and node.slot not in bindings:
+                try:
+                    bindings[node.slot] = self._eval_one_val(node, state)
+                except _CantTell as cant:
+                    bindings[node.slot] = ("unknown", cant.reason)
+        return ItemFact(
+            slot, cond, tuple(bindings.items()),
+            reads_fields=any(isinstance(node, SField) for node in nodes),
+            reads_world=any(not isinstance(node, (*LASTING_NODES, SField)) for node in nodes),
+        )
+
+    def _unknown_item(self, state, item_type):
+        value = self._make_unknown_for_type(state, item_type, "an item", source="var")
+        if value[0] == "thing":
+            self._assume_rules_for_thing(state, value[1])
+        return value
+
+    def _assume_item_facts(self, states, facts, value, answer_val=None):
+        for fact in facts:
+            kept = []
+            for state in states:
+                kept.extend(self._split_with_bindings(
+                    fact.cond, state, dict(fact.bindings) | {fact.slot: value}, answer_val,
+                ))
+            states = kept
+        return states
+
+    def _split_with_bindings(self, cond, state, bindings, answer_val=None):
+        inner = state.copy()
+        saved = {slot: inner.env.get(slot, _MISSING) for slot in bindings}
+        inner.env.update(bindings)
+        out = self._split_cond(cond, True, inner, answer_val)
+        for result in out:
+            for slot, value in saved.items():
+                if value is _MISSING:
+                    result.env.pop(slot, None)
+                else:
+                    result.env[slot] = value
+        return out
+
+    def _check_item_failures(self, expr, item_type, source_info, state):
+        if self.fail_record is None and self.active_fail_bucket is None:
+            return
+        probes = []
+        try:
+            if source_info is not None and source_info.exact_members and len(source_info.known_in) <= MAX_FINITE_QUANTIFIER_ITEMS:
+                probes = [state.copy() for _ in source_info.known_in]
+                for probe, value in zip(probes, source_info.known_in):
+                    probe.env[expr.var_slot] = value
+            else:
+                probe = state.copy()
+                if source_info is not None:
+                    probe.add_lin(source_info.len_term, ">=", Fraction(1))
+                value = self._unknown_item(probe, item_type)
+                probes = self._assume_item_facts([probe], source_info.item_facts if source_info is not None else (), value)
+                for probe in probes:
+                    probe.env[expr.var_slot] = value
+        except _CantTell:
+            pass
+        else:
+            probes = [probe for probe in probes if probe.check_sat()[0]]
+            if not probes:
+                return
+        if expr.cond is not None:
+            try:
+                probes = [passed for probe in probes for passed in self._split_cond(expr.cond, True, probe.copy())]
+            except _CantTell:
+                self._record_item_doubt(expr.cond, state, expr.line, probes)
+        body = getattr(expr, "body", None)
+        if body is not None:
+            try:
+                for probe in probes:
+                    self._eval_expr_branches(body, probe.copy())
+            except _CantTell:
+                self._record_item_doubt(body, state, expr.line, probes)
+
+    def _cannot_divide_by_zero(self, divisor, probes):
+        for probe in probes:
+            try:
+                term = self._to_lin(self._eval_one_val(divisor, probe.copy()))
+            except _CantTell:
+                return False
+            if term is None or not (self._provably_holds_lin(probe, term, ">", Fraction(0))
+                                    or self._provably_holds_lin(probe, term, "<", Fraction(0))):
+                return False
+        return bool(probes)
+
+    def _record_item_doubt(self, cond, state, line, probes=()):
+        if all(
+            isinstance(node, TOTAL_NODES)
+            and (getattr(node, "op", None) not in ("/", "%") or self._cannot_divide_by_zero(node.right, probes))
+            for node in _sym_nodes(cond)
+        ):
+            return
+        self._record_failure("unknown", state, line, "I can't tell whether working something out for each item can fail")
+        if self.active_fail_bucket is not None:
+            self.active_fail_bucket.append(state.copy())
+
+    def _change_reach(self, step):
+        if isinstance(step, (SSeq, SAtomic, SIf, SNoop, SPromise, SLoopCtrl, SReturn, SFail)):
+            return "nothing"
+        if isinstance(step, SLoop):
+            return self._widest_change(step.body)
+        if isinstance(step, (SAssign, SAugAssign)) and step.target_kind == "var":
+            if step.target not in self.compiler.globals.names:
+                return "nothing"
+            if not self.compiler.reaction_effects and not self.has_settled_or_keeps:
+                return "variables"
+        return "everything"
+
+    def _widest_change(self, steps):
+        reach = "nothing"
+        for step in steps:
+            found = self._change_reach(step)
+            if isinstance(step, SIf):
+                found = self._widest_change([part for _, body in step.branches for part in body] + list(step.else_steps))
+            elif isinstance(step, SSeq):
+                found = self._widest_change(step.steps)
+            elif isinstance(step, SAtomic):
+                found = self._widest_change(step.body)
+            if found == "everything":
+                return found
+            if found != "nothing":
+                reach = found
+        return reach
+
+    def _drop_changed_item_facts(self, states, step):
+        reach = self._change_reach(step)
+        if reach == "nothing":
+            return
+        for state in states:
+            for cid, info in state.colls.items():
+                kept = tuple(f for f in info.item_facts
+                             if not (f.reads_world or f.reads_fields and reach == "everything"))
+                if len(kept) != len(info.item_facts):
+                    state.colls[cid] = replace(info, item_facts=kept)
+
+    def _loop_items(self, step, state):
+        if step.kind != "each" or step.source is None:
+            return None
+        try:
+            value = self._eval_one_val(step.source, state)
+        except _CantTell:
+            return None
+        return state.colls.get(value[1]) if isinstance(value, tuple) and value[0] == "coll" else None
+
+    def _bind_loop_item(self, step, info, state):
+        if info is None:
+            return [state]
+        try:
+            value = self._unknown_item(state, info.type_.split(" of ", 1)[1])
+            state.add_lin(info.len_term, ">=", Fraction(1))
+            states = self._assume_item_facts([state.copy()], info.item_facts, value)
+        except _CantTell:
+            return [state]
+        for bound in states:
+            bound.env[step.item_slot] = value
+        return states
+
+    def _prove_loop_from_item_facts(self, step, states, return_bucket, loop_stack, fail_bucket):
+        starts = [state.copy() for state in states]
+        infos = [self._loop_items(step, state) for state in starts]
+        if not infos or not all(info is not None and info.item_facts for info in infos):
+            return None
+        if any(kind for kind in self._scan_unproved_loop(step.body, [ctx["id"] for ctx in loop_stack])[4]):
+            return None
+        results, failures = self.results, self.fail_record
+        self.results, self.fail_record = [], None if failures is None else []
+        returned = None if return_bucket is None else []
+        failed = None if fail_bucket is None else []
+        try:
+            out = self._exec_checked_loop(step, starts, returned, loop_stack, failed)
+            proved = not self.fail_record and all(result.status == "holds" for result in self.results)
+            found = self.results
+        except _CantTell:
+            proved = False
+        finally:
+            self.results, self.fail_record = results, failures
+        if not proved:
+            return None
+        results.extend(found)
+        if returned:
+            return_bucket.extend(returned)
+        if failed:
+            fail_bucket.extend(failed)
+        return out
 
     def _provably_holds_lin(self, state, term, op, rhs):
         inv = {"<=": ">", "<": ">=", ">=": "<", ">": "<="}[op]
@@ -2408,6 +2758,12 @@ class Verifier:
         elif isinstance(expr, (SNeg, SAbs, SNot, SIsNone, SIsKind, SIsWhole, SCollLen, SStrLen, SStrTrim, SRound, SMustSucceed)):
             sub = getattr(expr, "inner", getattr(expr, "target", getattr(expr, "expr", None)))
             self._check_nested_workouts(sub, state)
+        elif isinstance(expr, SFilter):
+            self._check_nested_workouts(expr.source, state)
+            self._record_item_doubt(expr.cond, state, expr.line)
+        elif isinstance(expr, SEachValue):
+            self._check_nested_workouts(expr.source, state)
+            self._record_item_doubt((expr.cond, expr.body), state, expr.line)
         elif isinstance(expr, SField):
             self._check_nested_workouts(expr.target, state)
         elif isinstance(expr, SWhether):
@@ -2769,27 +3125,7 @@ class Verifier:
             out = []
             for cst, vals in combos:
                 nst = cst.copy()
-                known_in = tuple(v for v in vals if not (isinstance(v, tuple) and v[0] == "unknown"))
-                exact = len(known_in) == len(vals)
-                all_const = exact and all(
-                    (v[0] == "lit") or (v[0] == "rat" and v[1].is_const())
-                    for v in known_in
-                )
-                if all_const:
-                    seen_keys = []
-                    dedup_vals = []
-                    for v in known_in:
-                        k = ("lit", v[1]) if v[0] == "lit" else ("rat", v[1].const)
-                        if k not in seen_keys:
-                            seen_keys.append(k)
-                            dedup_vals.append(v)
-                    info = CollInfo("set", expr.type_, LinTerm.num(len(dedup_vals)), tuple(dedup_vals), (), (), exact_members=True)
-                else:
-                    lvid = nst.fresh_var("rat", "number", "the number of items in the set", source="coll", whole=True)
-                    lterm = LinTerm.var(lvid)
-                    nst.add_lin(lterm, ">=", Fraction(1))
-                    nst.add_lin(lterm, "<=", Fraction(len(vals)))
-                    info = CollInfo("set", expr.type_, lterm, known_in, (), (), exact_members=exact)
+                info = self._written_set(nst, expr.type_, vals)
                 out.append((nst, self._alloc_coll(nst, info)))
             return out
         if isinstance(expr, SMapLit):
@@ -2830,6 +3166,12 @@ class Verifier:
                 nst.str_lens[vid] = lterm
                 out.append((nst, ("sym", vid)))
             return out
+        if isinstance(expr, SThingGroup):
+            group = state.copy()
+            length = self._length_between(group, 0, None, "the number of things in the group")
+            return [(group, self._alloc_coll(group, CollInfo("list", expr.type_, length)))]
+        if isinstance(expr, SEachValue):
+            return self._eval_each_value(expr, state, answer_val)
         if isinstance(expr, SFilter):
             out = []
             for st, src_val in self._eval_expr_branches(expr.source, state, answer_val):
@@ -2838,10 +3180,16 @@ class Verifier:
                 lvid = nst.fresh_var("rat", "number", "the number of items in the filtered collection", source="coll", whole=True)
                 lterm = LinTerm.var(lvid)
                 nst.add_lin(lterm, ">=", Fraction(0))
+                facts = ()
+                source_info = None
                 if isinstance(src_val, tuple) and src_val[0] == "coll" and src_val[1] in nst.colls:
-                    nst.add_lin(lterm, "<=", nst.colls[src_val[1]].len_term)
-                ec = (expr.var_slot, expr.cond) if expr.cond is not None else None
-                cv = self._alloc_coll(nst, CollInfo(ck, expr.type_, lterm, elem_cond=ec))
+                    source_info = nst.colls[src_val[1]]
+                    nst.add_lin(lterm, "<=", source_info.len_term)
+                    facts = source_info.item_facts
+                self._check_item_failures(expr, expr.type_.split(" of ", 1)[1], source_info, st)
+                if expr.cond is not None:
+                    facts += (self._item_fact(nst, expr.var_slot, expr.cond),)
+                cv = self._alloc_coll(nst, CollInfo(ck, expr.type_, lterm, item_facts=facts))
                 out.append((nst, cv))
             return out
         if isinstance(expr, SSemanticFilter):
@@ -2866,10 +3214,8 @@ class Verifier:
                 if expr.source is not None:
                     item = SVar(expr.var_slot, "the semantic item", item_type)
                     conditions.append(SInColl(item, expr.source))
-                elem_cond = None
-                if conditions:
-                    elem_cond = (expr.var_slot, conditions[0] if len(conditions) == 1 else SBool("and", tuple(conditions)))
-                cv = self._alloc_coll(nst, CollInfo(ck, expr.type_, lterm, elem_cond=elem_cond))
+                facts = tuple(self._item_fact(nst, expr.var_slot, condition) for condition in conditions)
+                cv = self._alloc_coll(nst, CollInfo(ck, expr.type_, lterm, item_facts=facts))
                 out.append((nst, cv))
             return out
         if isinstance(expr, SConvert):
@@ -4288,14 +4634,8 @@ class Verifier:
                 if cond.quant in ("every", "no") and elem_t:
                     probe = st.copy()
                     try:
-                        fv = self._make_unknown_for_type(probe, elem_t, "an item", source="var")
-                        if fv[0] == "thing":
-                            self._assume_rules_for_thing(probe, fv[1])
-                        probe_states = [probe]
-                        if info.elem_cond is not None:
-                            ec_slot, ec_cond = info.elem_cond
-                            probe.env[ec_slot] = fv
-                            probe_states = self._split_cond(ec_cond, True, probe, answer_val)
+                        fv = self._unknown_item(probe, elem_t)
+                        probe_states = self._assume_item_facts([probe], info.item_facts, fv, answer_val)
                         target_c = cond.body_cond if cond.quant == "every" else SNot(cond.body_cond)
                         all_hold = True
                         for ps in probe_states:
@@ -5881,6 +6221,12 @@ class Verifier:
         return states
 
     def _exec_one(self, step, states, return_bucket, loop_stack, fail_bucket=None):
+        self._drop_changed_item_facts(states, step)
+        after = self._exec_step(step, states, return_bucket, loop_stack, fail_bucket)
+        self._drop_changed_item_facts(after, step)
+        return after
+
+    def _exec_step(self, step, states, return_bucket, loop_stack, fail_bucket=None):
         if step is None:
             raise _CantTell("I can't follow a sentence here yet")
         if isinstance(step, (SSnapshotRestore, SPatchApply)):
@@ -6932,7 +7278,7 @@ class Verifier:
                         old_v = nst.env.get(slot)
                         if isinstance(old_v, tuple) and old_v[0] == "coll" and old_v[1] in nst.colls:
                             info = nst.colls[old_v[1]]
-                            new_v = self._alloc_coll(nst, CollInfo("list", info.type_, info.len_term, elem_cond=info.elem_cond))
+                            new_v = self._alloc_coll(nst, CollInfo("list", info.type_, info.len_term, item_facts=info.item_facts))
                             if slot in nst.env and slot not in nst.old_env and slot not in nst.written_env:
                                 nst.old_env[slot] = nst.env[slot]
                             nst.written_env.add(slot)
@@ -6948,7 +7294,7 @@ class Verifier:
                             old_v = nst.fields.get(key)
                             if isinstance(old_v, tuple) and old_v[0] == "coll" and old_v[1] in nst.colls:
                                 info = nst.colls[old_v[1]]
-                                new_v = self._alloc_coll(nst, CollInfo("list", info.type_, info.len_term, elem_cond=info.elem_cond))
+                                new_v = self._alloc_coll(nst, CollInfo("list", info.type_, info.len_term, item_facts=info.item_facts))
                                 if key in nst.fields and key not in nst.old_fields and key not in nst.written_fields:
                                     nst.old_fields[key] = nst.fields[key]
                                 nst.written_fields.add(key)
@@ -7667,7 +8013,7 @@ class Verifier:
             return self._expr_has_pre_workout(expr.mapping) or self._expr_has_pre_workout(expr.key)
         if isinstance(expr, SCollUpdate):
             return any(self._expr_has_pre_workout(x) for x in (expr.target, expr.arg1, expr.arg2))
-        if isinstance(expr, (SFilter, SSemanticFilter)):
+        if isinstance(expr, (SFilter, SSemanticFilter, SEachValue)):
             return self._expr_has_pre_workout(expr.source)
         if isinstance(expr, SStrSlice):
             return any(self._expr_has_pre_workout(x) for x in (expr.expr, expr.start, expr.end))
@@ -7743,6 +8089,9 @@ class Verifier:
         vars_mod, fields_mod, adjs_mod, has_opaque, beliefs_mod = self._modified_in(step.body)
         dec_list = getattr(step, "decreases_exprs", ())
         if step.inv_line is None and not dec_list:
+            proved = self._prove_loop_from_item_facts(step, states, return_bucket, loop_stack, fail_bucket)
+            if proved is not None:
+                return proved
             group_claims_checked = self._check_group_loop_promises(step, states)
             if step.cond is not None:
                 for st in states:
@@ -7799,7 +8148,11 @@ class Verifier:
                 for st in out:
                     return_bucket.append((st, ("unknown", reason)))
             return out
+        return self._exec_checked_loop(step, states, return_bucket, loop_stack, fail_bucket)
 
+    def _exec_checked_loop(self, step, states, return_bucket, loop_stack, fail_bucket=None):
+        vars_mod, fields_mod, adjs_mod, has_opaque, beliefs_mod = self._modified_in(step.body)
+        dec_list = getattr(step, "decreases_exprs", ())
         clauses = step.inv_clauses if step.inv_clauses else (((step.invariant, step.inv_line),) if step.inv_line is not None else ())
         bad_clauses = []
         for c_sym, c_line in clauses:
@@ -7852,6 +8205,8 @@ class Verifier:
 
         inductive = []
         for st in states:
+            st = st.copy()
+            loop_items = self._loop_items(step, st)
             hav = self._havoc(st, vars_mod, fields_mod, adjs_mod, beliefs_mod=beliefs_mod)
             hav.absent_unique = []
             if has_opaque:
@@ -7861,7 +8216,7 @@ class Verifier:
                 if step.kind == "while" and step.cond is not None:
                     inductive.extend(self._split_cond(step.cond, True, inv_st))
                 else:
-                    inductive.append(inv_st)
+                    inductive.extend(self._bind_loop_item(step, loop_items, inv_st))
 
         dec_meta = []
         for d_idx, (d_expr, d_line) in enumerate(dec_list):
