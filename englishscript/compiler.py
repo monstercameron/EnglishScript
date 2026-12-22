@@ -5417,7 +5417,43 @@ class Compiler:
         is_text = self.base_prim(base(ftype)) == "text"
         return fname, ftype, getter, is_text, prop_used
 
+    def trace_order_keys(self, out, K, keys):
+        for fname, ftype, _, _, prop_used, _ in keys:
+            if fname in K.private_fields:
+                out.protected = True
+                out.protected_from = f'{article(K.word)}\'s private "{fname}"'
+            if judged_adjectives_syntax.is_cached_field(self, K, fname):
+                out.integrity, out.integrity_from = policy_syntax.min_integrity(
+                    out.integrity, out.integrity_from, "opinion", f"{K.word}'s {fname}"
+                )
+            elif fname in K.fields and not K.is_record and not is_verified_type(ftype):
+                out.integrity, out.integrity_from = policy_syntax.min_integrity(
+                    out.integrity, out.integrity_from, "unverified", f"{K.word}'s {fname}"
+                )
+            elif prop_used is not None:
+                if prop_used.protected:
+                    out.protected = True
+                    out.protected_from = prop_used.protected_from or f"{K.word}'s {fname}"
+                if prop_used.global_deps:
+                    out.global_deps = out.global_deps | prop_used.global_deps
+                if prop_used.call_deps:
+                    out.call_deps = out.call_deps | prop_used.call_deps
+                out.integrity, out.integrity_from = policy_syntax.min_integrity(
+                    out.integrity, out.integrity_from, prop_used.integrity, prop_used.integrity_from or f"{K.word}'s {fname}"
+                )
+                out.field_deps = out.field_deps | prop_used.field_deps
+            if fname in K.fields and not K.is_record and not is_verified_type(ftype):
+                out.field_deps = out.field_deps | frozenset(((K.name, fname),))
+
+    def need_orderable(self, s, expr, item):
+        plain = self.base_prim(item)
+        if plain not in ("number", "money", "percent", "time", "date", "text") and plain not in self.currencies:
+            s.fail_span("Only lists or sets of numbers, money, percentages, times, dates or text can be put in order "
+                        "without a property.", expr.span, teach="list")
+
     def list_ordered(self, s, expr):
+        from . import _ordering
+
         self.need(s, expr)
         s.next()
         rev = bool(s.eat_word("reverse"))
@@ -5429,77 +5465,30 @@ class Compiler:
             if item not in self.kinds:
                 s.fail_span(f'"in order of" needs a list or set of things, not {self.describe(expr.type)}.', expr.span, teach="list")
             K = self.kinds[item]
-            keys = []
-            seen = set()
-            while True:
-                fname, ftype, getter, is_text, prop_used = self.read_order_key(s, item)
-                if fname in seen:
-                    s.fail(f'Order by "{fname}" only once.', teach="compare_kinds")
-                seen.add(fname)
-                direction = s.eat_word("ascending", "descending")
-                if keys and direction is None:
-                    s.fail('After each additional property write "ascending" or "descending".', teach="compare_kinds")
-                if rev and direction is not None:
-                    s.fail('Use either "reverse order" or an explicit direction, not both.', teach="compare_kinds")
-                descending = direction.is_word("descending") if direction else rev
-                keys.append((fname, ftype, getter, is_text, prop_used, descending))
-                if direction is None or not s.eat_word("then"):
-                    break
-                if is_set(expr.type):
-                    s.fail('Multi-key order requires a list so equal items retain their input order.', teach="list")
-                rev = False
-            if len(keys) > 1:
-                for fname, _, _, _, prop_used, _ in keys:
-                    if prop_used is not None:
-                        s.fail('Multi-key order uses stored properties; calculate other values first.', teach="compare_kinds")
+            keys = _ordering.read_keys(self, s, item, rev)
+            made_order = len(keys) > 1 and not K.is_record
+            if len(keys) > 1 and K.is_record and is_set(expr.type):
+                s.fail('Multi-key order of records requires a list so equal items retain their input order.', teach="list")
+            read = _ordering.key_reader(keys)
 
             def ordered(env):
-                entries = []
-                for thing in lf(env):
-                    values = []
-                    for _, _, getter, is_text, _, _ in keys:
-                        value = getter(env, thing)
-                        values.append((1, "") if value is None else (0, value.casefold() if is_text else value))
-                    entries.append((thing, values))
+                entries = [(thing, read(env, thing)) for thing in lf(env)]
+                if made_order:
+                    entries.sort(key=lambda entry: entry[0].serial)
                 for index in reversed(range(len(keys))):
                     entries.sort(key=lambda entry: entry[1][index], reverse=keys[index][5])
                 return tuple(thing for thing, _ in entries)
 
             out = Expr(out_type, ordered)
             self.propagate_privacy(out, expr)
-            for fname, ftype, _, _, prop_used, _ in keys:
-                if fname in K.private_fields:
-                    out.protected = True
-                    out.protected_from = f'{article(K.word)}\'s private "{fname}"'
-                if judged_adjectives_syntax.is_cached_field(self, K, fname):
-                    out.integrity, out.integrity_from = policy_syntax.min_integrity(
-                        out.integrity, out.integrity_from, "opinion", f"{K.word}'s {fname}"
-                    )
-                elif fname in K.fields and not K.is_record and not is_verified_type(ftype):
-                    out.integrity, out.integrity_from = policy_syntax.min_integrity(
-                        out.integrity, out.integrity_from, "unverified", f"{K.word}'s {fname}"
-                    )
-                elif prop_used is not None:
-                    if prop_used.protected:
-                        out.protected = True
-                        out.protected_from = prop_used.protected_from or f"{K.word}'s {fname}"
-                    if prop_used.global_deps:
-                        out.global_deps = out.global_deps | prop_used.global_deps
-                    if prop_used.call_deps:
-                        out.call_deps = out.call_deps | prop_used.call_deps
-                    out.integrity, out.integrity_from = policy_syntax.min_integrity(
-                        out.integrity, out.integrity_from, prop_used.integrity, prop_used.integrity_from or f"{K.word}'s {fname}"
-                    )
-                    out.field_deps = out.field_deps | prop_used.field_deps
-                if fname in K.fields and not K.is_record and not is_verified_type(ftype):
-                    out.field_deps = out.field_deps | frozenset(((K.name, fname),))
+            self.trace_order_keys(out, K, keys)
+            out.sym = _ordering.symbolic(expr.sym, out_type, _ordering.symbolic_keys(self, item, keys))
             return out
-        ib = self.base_prim(item)
-        if ib not in ("number", "money", "percent", "time", "date", "text") and ib not in self.currencies:
-            s.fail_span(f"Only lists or sets of numbers, money, percentages, times, dates or text can be put in order without a property.", expr.span, teach="list")
-        if ib == "text":
-            return Expr(out_type, lambda env, lf=lf, rev=rev: tuple(sorted(lf(env), key=lambda v: v.casefold(), reverse=rev)))
-        return Expr(out_type, lambda env, lf=lf, rev=rev: tuple(sorted(lf(env), reverse=rev)))
+        self.need_orderable(s, expr, item)
+        sort_key = str.casefold if self.base_prim(item) == "text" else None
+        out = Expr(out_type, lambda env: tuple(sorted(lf(env), key=sort_key, reverse=rev)))
+        out.sym = _ordering.symbolic(expr.sym, out_type, ((None, rev, True),))
+        return out
 
     def type_after_as(self, s, offset=0):
         nxt = s.peek(offset + 1)
@@ -5776,6 +5765,8 @@ class Compiler:
             return self._is_pure_const_sym(sym.inner)
         if isinstance(sym, (SBin, SMinMax)):
             return self._is_pure_const_sym(sym.left) and self._is_pure_const_sym(sym.right)
+        if isinstance(sym, (SListLit, SSetLit)):
+            return all(self._is_pure_const_sym(item) for item in sym.items)
         return False
 
     def in_brackets(self, s, read):
@@ -10675,6 +10666,9 @@ class Compiler:
             if left.sym is not None:
                 cond.sym = SIn(left.sym, tuple(SConst(v, left.type) for v in values))
             return cond
+        if (s.at_words("in", "order") or s.at_words("in", "reverse", "order")) and (is_list(left.type) or is_set(left.type)):
+            from . import _ordering
+            return _ordering.condition(self, s, left)
         if s.at_word("in"):
             s.next()
             items = self.primary(s)
@@ -13308,6 +13302,9 @@ class Compiler:
             self.needs_block(s, True)
             return semantic_join.compile_semantic_match(self, s)
 
+        if word == "let" and _compile_time.names_block(s):
+            return self.let(s)
+
         if word == "let" and semantic_filter.is_semantic_let(s):
             self.needs_block(s, True)
             return semantic_filter.compile_semantic_let(self, s)
@@ -13906,7 +13903,8 @@ class Compiler:
 
     def then_advice(self, s, skip):
         """'If ... then': the condition ends with a colon instead."""
-        then = next((t for t in s.toks[skip:] if t.is_word("then")), None)
+        then = next((t for before, t in zip(s.toks[skip - 1:], s.toks[skip:])
+                     if t.is_word("then") and not before.is_word("ascending", "descending")), None)
         if then is None or self.defined_word("then"):
             return None
         opener = s.line.text[s.toks[0].col:s.toks[skip].col].strip()
@@ -21581,12 +21579,17 @@ class Compiler:
                          hint=f'To change it, write "Set {name} to ...".')
         self.not_an_adjective(s, toks, "the name of a variable")
         made_new = s.at_word("a", "an") and s.peek(1).is_word("new")
+        from . import _compile_time
+        worked_out_early = getattr(self, "_compile_time_active", False)
         if made_new:
             start = s.next().col
             kind, make = self.new_thing(s)
             value = self.stamp(s, Expr(kind, make), start)
         elif self.these_lines_end(s, s.i):
             value = self.these_lines(s)
+        elif _compile_time.block_ahead(s):
+            value = _compile_time.block(self, s, name, declared)
+            worked_out_early = True
         else:
             self.failing = self.keep_match = (s, s.i)
             value = self.must_succeed(s, self.whole_value(s, declared))
@@ -21620,8 +21623,7 @@ class Compiler:
             value.fn = lambda env, original=original: as_real(original(env))
             value.type = "real"
             value.sym = SConst(value.sym.value, "real") if isinstance(value.sym, SConst) else None
-        if getattr(self, "_compile_time_active", False):
-            from . import _compile_time
+        if worked_out_early:
             value = _compile_time.fold(self, s, value, fixed)
         self.kind_named(s, name, declared, (toks[0].col, toks[-1].end), "variable")
         self.made(name, "a variable", s.line)

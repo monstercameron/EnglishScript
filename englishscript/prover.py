@@ -127,6 +127,7 @@ class CollInfo:
     exact_entries: bool = False
     item_facts: tuple = ()
     permutation_group: tuple = ()
+    order: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -605,7 +606,7 @@ class PathState:
                 c.exact_members, c.exact_entries,
                 tuple((f.slot, id(f.cond), tuple((slot, _val_key(v)) for slot, v in f.bindings))
                       for f in c.item_facts),
-                c.permutation_group,
+                c.permutation_group, c.order,
             )
 
         return (
@@ -1327,6 +1328,19 @@ class SFilter:
 
 
 @dataclass(frozen=True)
+class SOrdered:
+    source: object
+    type_: str
+    keys: tuple
+
+
+@dataclass(frozen=True)
+class SIsOrdered:
+    target: object
+    keys: tuple
+
+
+@dataclass(frozen=True)
 class SThingGroup:
     type_: str
 
@@ -1482,6 +1496,10 @@ def rename_sym_roles(node, role_map):
             rename_sym_roles(node.source, role_map), node.var_slot,
             rename_sym_roles(node.cond, role_map), node.type_, node.line,
         )
+    if isinstance(node, SOrdered):
+        return SOrdered(rename_sym_roles(node.source, role_map), node.type_, node.keys)
+    if isinstance(node, SIsOrdered):
+        return SIsOrdered(rename_sym_roles(node.target, role_map), node.keys)
     if isinstance(node, SEachValue):
         return SEachValue(
             node.form, rename_sym_roles(node.source, role_map), node.var_slot, rename_sym_roles(node.cond, role_map),
@@ -2019,6 +2037,37 @@ class Verifier:
             state.add_lin(length, "<=", high)
         return length
 
+    def _permuted_copy(self, state, source_id, type_=None, order=()):
+        source = state.colls[source_id]
+        if type_ is not None:
+            source = replace(source, kind="list", type_=type_)
+        result = self._alloc_coll(state, replace(source, permutation_group=(), order=order))
+        group = tuple(dict.fromkeys((*(source.permutation_group or (source_id,)), result[1])))
+        for peer_id in group:
+            if peer_id in state.colls:
+                state.colls[peer_id] = replace(state.colls[peer_id], permutation_group=group)
+        return result
+
+    def _check_order_keys(self, keys, state):
+        if all(stored for _, _, stored in keys):
+            return
+        self._record_failure("unknown", state, None, "I can't tell whether working out what to order by can fail")
+        if self.active_fail_bucket is not None:
+            self.active_fail_bucket.append(state.copy())
+
+    def _split_is_ordered(self, cond, truth, state, answer_val):
+        out = []
+        for branch, target in self._eval_expr_branches(cond.target, state, answer_val):
+            info = branch.colls.get(target[1]) if isinstance(target, tuple) and target[0] == "coll" else None
+            ordered = info is not None and (
+                info.order[:len(cond.keys)] == cond.keys or self._provably_holds_lin(branch, info.len_term, "<=", Fraction(1))
+            )
+            if not ordered:
+                raise _CantTell("I can't follow the order of that list yet")
+            if truth:
+                out.append(branch)
+        return out
+
     def _exact_each_values(self, expr, info, state):
         if info is None or not info.exact_members or len(info.known_in) > MAX_FINITE_QUANTIFIER_ITEMS:
             return None
@@ -2239,8 +2288,11 @@ class Verifier:
             for cid, info in state.colls.items():
                 kept = tuple(f for f in info.item_facts
                              if not (f.reads_world or f.reads_fields and reach == "everything"))
-                if len(kept) != len(info.item_facts):
-                    state.colls[cid] = replace(info, item_facts=kept)
+                order = info.order
+                if any(name is not None and (reach == "everything" or not stored) for name, _, stored in order):
+                    order = ()
+                if len(kept) != len(info.item_facts) or order != info.order:
+                    state.colls[cid] = replace(info, item_facts=kept, order=order)
 
     def _loop_items(self, step, state):
         if step.kind != "each" or step.source is None:
@@ -2761,6 +2813,12 @@ class Verifier:
         elif isinstance(expr, SFilter):
             self._check_nested_workouts(expr.source, state)
             self._record_item_doubt(expr.cond, state, expr.line)
+        elif isinstance(expr, SOrdered):
+            self._check_nested_workouts(expr.source, state)
+            self._check_order_keys(expr.keys, state)
+        elif isinstance(expr, SIsOrdered):
+            self._check_nested_workouts(expr.target, state)
+            self._check_order_keys(expr.keys, state)
         elif isinstance(expr, SEachValue):
             self._check_nested_workouts(expr.source, state)
             self._record_item_doubt((expr.cond, expr.body), state, expr.line)
@@ -3165,6 +3223,15 @@ class Verifier:
                 nst.add_lin(lterm, "<=", orig_len)
                 nst.str_lens[vid] = lterm
                 out.append((nst, ("sym", vid)))
+            return out
+        if isinstance(expr, SOrdered):
+            self._check_order_keys(expr.keys, state)
+            out = []
+            for branch, source in self._eval_expr_branches(expr.source, state, answer_val):
+                if not (isinstance(source, tuple) and source[0] == "coll" and source[1] in branch.colls):
+                    raise _CantTell("putting a collection I can't follow in order")
+                ordered = branch.copy()
+                out.append((ordered, self._permuted_copy(ordered, source[1], expr.type_, expr.keys)))
             return out
         if isinstance(expr, SThingGroup):
             group = state.copy()
@@ -4276,6 +4343,9 @@ class Verifier:
                     or current[:2] != (cond.snapshot_slot, witness.snapshot_id)):
                 raise _CantTell("a validated uninterrupted patch round trip is not known", cond.line)
             return [state] if truth else []
+        if isinstance(cond, SIsOrdered):
+            self._check_order_keys(cond.keys, state)
+            return self._split_is_ordered(cond, truth, state, answer_val)
         if cond is None:
             raise _CantTell("I can't follow this condition yet")
         if isinstance(cond, SUnknown):
@@ -7504,16 +7574,7 @@ class Verifier:
                         out.append(nst)
                         continue
                     source_id = source[1]
-                    source_info = nst.colls[source_id]
-                    group = source_info.permutation_group or (source_id,)
-                    result = self._alloc_coll(nst, replace(source_info, permutation_group=()))
-                    result_id = result[1]
-                    group = tuple(dict.fromkeys(group + (result_id,)))
-                    for peer_id in group[:-1]:
-                        peer = nst.colls.get(peer_id)
-                        if peer is not None:
-                            nst.colls[peer_id] = replace(peer, permutation_group=group)
-                    nst.colls[result_id] = replace(nst.colls[result_id], permutation_group=group)
+                    result = self._permuted_copy(nst, source_id)
                     nst.env[step.target_slot] = result
                     nst.var_types[step.target_slot] = step.target_type
                     out.append(nst)
@@ -8013,7 +8074,7 @@ class Verifier:
             return self._expr_has_pre_workout(expr.mapping) or self._expr_has_pre_workout(expr.key)
         if isinstance(expr, SCollUpdate):
             return any(self._expr_has_pre_workout(x) for x in (expr.target, expr.arg1, expr.arg2))
-        if isinstance(expr, (SFilter, SSemanticFilter, SEachValue)):
+        if isinstance(expr, (SFilter, SSemanticFilter, SEachValue, SOrdered)):
             return self._expr_has_pre_workout(expr.source)
         if isinstance(expr, SStrSlice):
             return any(self._expr_has_pre_workout(x) for x in (expr.expr, expr.start, expr.end))

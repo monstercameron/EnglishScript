@@ -5445,7 +5445,19 @@ For each supplier in results:
   Say the supplier's name.
 ```
 
-Beta and Gamma cost the same, so the higher rating puts Beta first. Alpha comes last. Ties on every key keep the original list order. Use stored fields for this form. Sorting by a recorded judge score makes no further judge calls and the resulting order still depends on an opinion. A missing key sorts last in ascending order and first in descending order.
+Beta and Gamma cost the same, so the higher rating puts Beta first. Alpha comes last. With several keys, things that tie on every key stay in the order they were created, so the order of the source list cannot change the result. Records have no creation order and keep their list order. Use stored fields for this form. Sorting by a recorded judge score makes no further judge calls and the resulting order still depends on an opinion. A missing key sorts last in ascending order and first in descending order.
+
+A condition can check an order. The prover knows that ordering a list keeps its length and members, and that the result is in the order asked for. It stops relying on that order once a property it read may have changed.
+
+```englishscript-standalone
+A supplier has a cost (number) and a rating (number).
+There is a supplier called Alpha whose cost is 3 and whose rating is 9.
+There is a supplier called Beta whose cost is 1 and whose rating is 8.
+Let candidates be a list of Alpha and Beta.
+Let results be candidates in order of cost ascending then rating descending.
+In every case, the number of items in results is 2.
+In every case, results is in order of cost.
+```
 
 #### Keep a purpose beside the promises that can be checked
 
@@ -5756,6 +5768,23 @@ Before running, let x always be 3.
 Before running, let y always be x * 4.
 Say y.
 ```
+
+A table can be worked out the same way. Name the type in brackets, then write a block that ends with `The answer is`.
+
+```englishscript-standalone
+Let the largest square always be 30.
+Let the squares (list of numbers) always be worked out before running:
+  Let found (list of numbers) be an empty list of numbers.
+  Let side be 1.
+  While side * side is at most the largest square:
+    Add side * side to found.
+    Add 1 to side.
+  The answer is found.
+In every case, the number of items in the squares is 5.
+For example, the last of the squares or else 0 is 25.
+```
+
+The calculation can use numbers, text, lists, sets, `If`, `Repeat`, `While`, `For each` and pure worked-out values. It stops after 100,000 steps. A problem such as division by zero is reported before the program runs. It cannot ask a model, read the date or a file, use chance, or read a variable that can change. The prover sees the exact result. `tests/test_compile_time_blocks.py` checks these limits.
 
 This prints `12`. Runtime values, effects, unsupported expressions, divide-by-zero, and violated refinements are rejected before the program runs. `tests/test_compile_time.py` exercises these checks.
 

@@ -1,4 +1,5 @@
 import asyncio
+import itertools
 import unittest
 
 from englishscript import EnglishError, compile_source, prove_source
@@ -19,15 +20,17 @@ def names(source, judge=None):
 
 
 class MultiOrderTests(unittest.TestCase):
-    def test_mixed_directions_and_stable_ties(self):
+    def test_mixed_directions_and_ties_do_not_depend_on_the_list_order(self):
         source = DATA + '''Let candidates be a list of Alpha, Gamma, Beta and Delta.
 Let results be candidates in order of cost ascending then rating descending.
 For each supplier in results:
   Say the supplier's name.
 '''
-        self.assertEqual(names(source), ['Gamma', 'Beta', 'Delta', 'Alpha'])
-        self.assertEqual(names(source.replace('Alpha, Gamma, Beta and Delta', 'Alpha, Beta, Gamma and Delta')),
-                         ['Beta', 'Gamma', 'Delta', 'Alpha'])
+        for order in itertools.permutations(('Alpha', 'Beta', 'Gamma', 'Delta')):
+            listed = f'{order[0]}, {order[1]}, {order[2]} and {order[3]}'
+            with self.subTest(order=order):
+                self.assertEqual(names(source.replace('Alpha, Gamma, Beta and Delta', listed)),
+                                 ['Beta', 'Gamma', 'Delta', 'Alpha'])
 
     def test_three_keys(self):
         source = DATA + '''Let candidates be a list of Alpha, Beta, Gamma and Delta.
@@ -126,12 +129,70 @@ For each message in results:
         with self.assertRaises(EnglishError):
             compile_source('Let total be 3 in order of cost ascending.\n')
 
-    def test_order_proof_is_not_claimed(self):
-        source = DATA + ("Let candidates be a list of Alpha, Beta and Gamma.\n"
-                         "Let results be candidates in order of cost ascending then rating descending.\n"
-                         "In every case, the number of items in results is 3.\n")
-        results = prove_source(source)[0]
-        self.assertEqual([result.status for result in results], ['unknown'])
+    def statuses(self, *lines, setup=''):
+        source = DATA + setup + ("Let candidates be a list of Alpha, Beta and Gamma.\n"
+                                 "Let results be candidates in order of cost ascending then rating descending.\n")
+        return [result.status for result in prove_source(source + "\n".join(lines) + "\n")[0]]
+
+    def test_the_length_members_and_order_are_proved(self):
+        self.assertEqual(self.statuses(
+            "In every case, the number of items in results is 3.",
+            "In every case, Beta is in results.",
+            "In every case, Delta is not in results.",
+            "In every case, results is in order of cost ascending then rating descending.",
+            "In every case, results is in order of cost.",
+        ), ["holds"] * 5)
+
+    def test_only_the_proved_order_is_claimed(self):
+        for order in ("rating descending", "cost descending", "cost ascending then rating ascending"):
+            with self.subTest(order=order):
+                self.assertEqual(self.statuses(f"In every case, results is in order of {order}."), ["unknown"])
+        self.assertEqual(self.statuses("In every case, candidates is in order of cost."), ["unknown"])
+
+    def test_a_change_ends_the_proved_order(self):
+        claim = "In every case, results is in order of cost."
+        self.assertEqual(self.statuses("Set Alpha's cost to 0.", claim), ["unknown"])
+        self.assertEqual(self.statuses("Add Delta to results.", claim), ["unknown"])
+        self.assertEqual(self.statuses("Let spare be 1.", claim), ["holds"])
+
+    def test_plain_values_can_be_checked_for_order(self):
+        source = '''Let scores be a list of 3, 1 and 2.
+Let sorted scores be scores in reverse order.
+If sorted scores is in reverse order:
+  Say "sorted".
+If scores is in order:
+  Say "wrong".
+'''
+        self.assertEqual(names(source), ["sorted"])
+        claim = source.split("If")[0] + "In every case, sorted scores is in reverse order.\n"
+        self.assertEqual([result.status for result in prove_source(claim)[0]], ["holds"])
+
+    def test_order_is_checked_when_the_program_runs(self):
+        source = DATA + '''Let candidates be a list of Alpha, Beta, Gamma and Delta.
+If candidates is in order of cost descending then rating descending:
+  Say "by cost".
+If candidates is in order of cost descending then rating ascending:
+  Say "wrong".
+'''
+        self.assertEqual(names(source), ["by cost"])
+
+    def test_a_worked_out_key_that_divides_can_fail(self):
+        source = DATA + '''The share of a supplier is 10 / its rating.
+To arrange a pool (list of suppliers):
+  This verb never fails.
+  Let results be pool in order of share ascending.
+Let candidates be a list of Alpha and Beta.
+Arrange candidates.
+'''
+        self.assertNotIn("holds", [result.status for result in prove_source(source)[0]])
+
+    def test_things_in_a_set_have_one_order(self):
+        source = DATA + '''Let candidates be a set of Gamma, Beta and Alpha.
+Let results be candidates in order of cost ascending then rating descending.
+For each supplier in results:
+  Say the supplier's name.
+'''
+        self.assertEqual(names(source), ["Beta", "Gamma", "Alpha"])
 
     def test_original_order_syntax_unchanged(self):
         source = DATA + '''Let candidates be a list of Alpha, Beta and Gamma.
