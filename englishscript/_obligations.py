@@ -351,17 +351,37 @@ def ensure(compiler):
 def ahead(compiler, s):
     if compiler.verbs_ahead(s):
         return False
-    if s.at_words('record', 'that'):
-        tokens = s.toks[s.i + 2:]
-        for index, token in enumerate(tokens):
-            if not token.is_word('owes') or index == 0:
-                continue
-            for article in range(index + 2, len(tokens) - 2):
-                if tokens[article].is_word('a', 'an') and tokens[article + 1].kind == 'WORD':
-                    if any(t.is_word('within') for t in tokens[article + 2:-1]):
-                        return True
-        return False
-    return getattr(compiler, '_obligations_ready', False) and s.at_word('discharge', 'waive', 'escalate')
+    if s.at_word('discharge', 'waive', 'escalate'):
+        return getattr(compiler, '_obligations_ready', False) or _described(s, 1)
+    return _owes(s.toks[s.i + 2:] if s.at_words('record', 'that') else s.toks[s.i:])
+
+
+def _owes(tokens):
+    for index, token in enumerate(tokens):
+        if not token.is_word('owes') or index == 0:
+            continue
+        for article in range(index + 2, len(tokens) - 2):
+            if tokens[article].is_word('a', 'an') and tokens[article + 1].kind == 'WORD':
+                if any(t.is_word('within') for t in tokens[article + 2:-1]):
+                    return True
+    return False
+
+
+def _described(s, offset=0):
+    return (s.peek(offset).is_word('the') and s.peek(offset + 1).kind == 'WORD'
+            and s.peek(offset + 2).is_word('obligation')
+            and (s.peek(offset + 3).kind == 'END' or s.peek(offset + 3).is_word('for')))
+
+
+def _described_obligation(compiler, s):
+    s.next()
+    kind = s.next().low
+    s.next()
+    subject = None
+    if s.eat_word('for'):
+        subject = compiler.expr(s)
+        compiler.need(s, subject)
+    return lambda env: find(env.world, kind, subject.fn(env) if subject is not None else None)
 
 
 def statement(compiler, s):
@@ -375,8 +395,9 @@ def statement(compiler, s):
         s.fail('Working something out cannot change obligations.', teach='working_out')
     compiler.affects('set', ('things', 'obligation'))
     compiler.record_atomic_mutation(kind='obligation', is_global=True)
-    if s.eat_word('record'):
-        s.expect_word('that')
+    if not s.at_word('discharge', 'waive', 'escalate'):
+        if s.eat_word('record'):
+            s.expect_word('that')
         debtor = compiler.expr(s)
         compiler.need(s, debtor)
         s.expect_word('owes')
@@ -434,14 +455,18 @@ def statement(compiler, s):
         step.sym = SOpaque('Record an obligation', s.line)
         return step
     action = s.next().low
-    target = compiler.expr(s)
-    compiler.need(s, target)
-    if target.type != 'obligation':
-        s.fail_span('This action needs an obligation.', target.span, teach='fit')
+    if _described(s) and not compiler.match_words(s, compiler.scope.visible(), 1):
+        chosen = _described_obligation(compiler, s)
+    else:
+        target = compiler.expr(s)
+        compiler.need(s, target)
+        if target.type != 'obligation':
+            s.fail_span('This action needs an obligation.', target.span, teach='fit')
+        chosen = target.fn
     compiler.end(s)
     status = {'discharge': 'fulfilled', 'waive': 'waived', 'escalate': 'escalated'}[action]
     def step(env):
-        transition(env.world, target.fn(env), status)
+        transition(env.world, chosen(env), status)
     step.sym = SOpaque(f'{action} an obligation', s.line)
     return step
 

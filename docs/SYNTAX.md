@@ -5844,7 +5844,7 @@ Wait 5 seconds.
 Say commitment's status.
 ```
 
-The reminder runs at two seconds. The final sentence prints `overdue` at five seconds. Insert `Discharge commitment.` before the wait to finish the obligation on time. A pending deadline alone cannot keep a finished program running.
+The reminder runs at two seconds. The final sentence prints `overdue` at five seconds. Insert `Discharge commitment.` before the wait to finish the obligation on time. You can leave out `Record that` and write `Store owes Alice a delivery for the order within 5 days.` A later sentence can then describe the obligation instead of naming it, as in `Discharge the delivery obligation for the order.` or `Waive the refund obligation.` Exactly one open obligation must match. A pending deadline alone cannot keep a finished program running.
 
 **Which field can I edit?** A two-way `Keep` lets the writer supply either of two measurements. The calculation must have one exact inverse.
 

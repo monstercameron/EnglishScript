@@ -83,6 +83,42 @@ class ObligationSourceTests(unittest.TestCase):
             out=output.append, simulated=True)
         self.assertEqual(output, ['fulfilled'])
 
+    ORDERS = '''An order has a buyer (party).
+An order can be paid.
+An order can be delivered.
+There is an order called First whose buyer is Alice.
+There is an order called Second whose buyer is Alice.
+'''
+
+    def test_plain_sentences_create_and_settle_the_duty_for_one_subject(self):
+        source = self.parties + self.ORDERS + '''Whenever an order becomes paid:
+  Store owes the order's buyer a delivery for the order within 5 days.
+Whenever an order becomes delivered:
+  Discharge the delivery obligation for the order.
+Whenever an obligation becomes overdue:
+  Say "Overdue {the obligation's kind}: {the obligation's debtor} owes {the obligation's creditor}.".
+Now First is paid.
+Now Second is paid.
+Wait 1 day.
+Now First is delivered.
+Wait 6 days.
+'''
+        output = []
+        world = compile_source(source).run(out=output.append, simulated=True)
+        self.assertEqual(output, ['Overdue delivery: Store owes Alice.'])
+        self.assertEqual([item.fields['status'] for item in items(world)], ['fulfilled', 'overdue'])
+
+    def test_a_described_duty_must_match_exactly_one(self):
+        owes = 'Store owes Alice a refund within 3 days.\n'
+        for source, message in (('Waive the refund obligation.\n', 'No open obligation'),
+                                (owes + owes + 'Waive the refund obligation.\n', 'More than one open obligation')):
+            with self.subTest(source=source), self.assertRaisesRegex(EnglishError, message):
+                compile_source(self.parties + source).run(out=lambda text: None, simulated=True)
+
+    def test_a_duty_needs_a_deadline(self):
+        with self.assertRaises(EnglishError):
+            compile_source(self.parties + 'Store owes Alice a refund.\n')
+
     def test_try_rollback(self):
         source = (self.parties + 'Try:\n  ' + self.create + '  Fail because "cancel".\n'
                   'If that fails:\n  Say "rolled back".\n')
