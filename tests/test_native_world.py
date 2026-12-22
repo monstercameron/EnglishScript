@@ -1,5 +1,7 @@
 import ctypes
 import gc
+import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -7,7 +9,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CLANG = Path(r"C:\Program Files\LLVM\bin\clang.exe")
+CLANG = Path(shutil.which("clang") or r"C:\Program Files\LLVM\bin\clang.exe")
 
 
 class TestNativeWorld(unittest.TestCase):
@@ -50,7 +52,7 @@ class TestNativeWorld(unittest.TestCase):
     def tearDownClass(cls):
         if getattr(cls, "lib", None) is not None:
             library = cls.lib
-            if hasattr(library, "_handle") and library._handle:
+            if os.name == "nt" and getattr(library, "_handle", None):
                 free_library = ctypes.windll.kernel32.FreeLibrary
                 free_library.argtypes = [ctypes.c_void_p]
                 free_library.restype = ctypes.c_int

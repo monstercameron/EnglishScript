@@ -13,7 +13,7 @@ from englishscript.native.ir import lower_program
 from englishscript.native.llvm import emit_llvm
 
 
-CLANG = Path(r"C:\Program Files\LLVM\bin\clang.exe")
+CLANG = Path(shutil.which("clang") or r"C:\Program Files\LLVM\bin\clang.exe")
 
 
 class NativeRangeMetadataTests(unittest.TestCase):

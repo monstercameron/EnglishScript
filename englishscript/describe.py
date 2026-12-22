@@ -6,7 +6,7 @@ import hashlib
 import json
 import math
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 
 from .compiler import (
@@ -1148,7 +1148,7 @@ def _format_changes_only(changes_only):
 def _describe_model(source, folder=None, name=None, actor=None):
     results, proved_rules, compiler = prove_source(source, folder=folder, name=name)
     cert = build_certificate(source, folder=folder, name=name, proved=(results, proved_rules, compiler))
-    display_file = Path(name or getattr(compiler.main, "file", None) or "<program>").name
+    display_file = PureWindowsPath(name or getattr(compiler.main, "file", None) or "<program>").name
     actor_key = None
     actor_word = None
     if actor is not None:

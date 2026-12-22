@@ -10,7 +10,7 @@ from englishscript.native.c11 import emit_c11
 from englishscript.native.ir import lower_program
 
 
-CLANG = Path(r"C:\Program Files\LLVM\bin\clang.exe")
+CLANG = Path(shutil.which("clang") or r"C:\Program Files\LLVM\bin\clang.exe")
 
 
 def has_parallel_sum(module):

@@ -250,6 +250,7 @@ def build_zip():
         for name, data in package_files():
             info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
+            info.create_system = 0
             archive.writestr(info, data)
     return buffer.getvalue()
 

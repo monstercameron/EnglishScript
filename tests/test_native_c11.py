@@ -110,7 +110,7 @@ class NativeC11(unittest.TestCase):
                 build_native(module_for("Say yes."), output, backend="interpreter", compiler=CLANG)
             self.assertFalse(output.exists())
 
-    @unittest.skipUnless(CLANG, "A local Clang compiler is required for native integration checks")
+    @unittest.skipUnless(CLANG and os.name == "nt", "A Windows host with Clang is required for this check")
     def test_windows_host_build_uses_local_clang_console_target(self):
         with tempfile.TemporaryDirectory() as folder:
             build = build_native(module_for("Say yes."), Path(folder) / "program.exe", compiler=CLANG)

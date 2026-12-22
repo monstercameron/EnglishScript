@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -11,7 +12,7 @@ from englishscript.native.llvm import LLVMEmissionError, emit_llvm
 from englishscript.native.build import build_native
 
 
-CLANG = Path(r"C:\Program Files\LLVM\bin\clang.exe")
+CLANG = Path(shutil.which("clang") or r"C:\Program Files\LLVM\bin\clang.exe")
 
 
 class NativeLLVMTests(unittest.TestCase):

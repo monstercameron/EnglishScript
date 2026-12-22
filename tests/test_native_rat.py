@@ -3,6 +3,7 @@ import _ctypes
 import gc
 import os
 import random
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -11,7 +12,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CLANG = Path(r"C:\Program Files\LLVM\bin\clang.exe")
+CLANG = Path(shutil.which("clang") or r"C:\Program Files\LLVM\bin\clang.exe")
 I64_MIN = -(1 << 63)
 I64_MAX = (1 << 63) - 1
 

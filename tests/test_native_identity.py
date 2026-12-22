@@ -1,4 +1,6 @@
 import ctypes
+import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -9,7 +11,7 @@ from englishscript.runtime import Thing, World
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CLANG = Path(r"C:\Program Files\LLVM\bin\clang.exe")
+CLANG = Path(shutil.which("clang") or r"C:\Program Files\LLVM\bin\clang.exe")
 
 
 class NativeIdentityTests(unittest.TestCase):
@@ -36,11 +38,12 @@ class NativeIdentityTests(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
-        free_library = ctypes.windll.kernel32.FreeLibrary
-        free_library.argtypes = [ctypes.c_void_p]
-        free_library.restype = ctypes.c_int
-        free_library(cls.lib._handle)
-        cls.lib._handle = 0
+        if os.name == "nt":
+            free_library = ctypes.windll.kernel32.FreeLibrary
+            free_library.argtypes = [ctypes.c_void_p]
+            free_library.restype = ctypes.c_int
+            free_library(cls.lib._handle)
+            cls.lib._handle = 0
         cls.temp.cleanup()
 
     def make_fixture(self):
