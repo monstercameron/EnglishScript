@@ -18,6 +18,21 @@ def proves_nonempty(expression):
     )
 
 
+MIRRORED = {'<': '>', '<=': '>=', '>': '<', '>=': '<=', '=': '='}
+
+
+def counted_facts(op, left, right):
+    nothing = frozenset()
+    if left.counts is None and right.counts is not None:
+        left, right, op = right, left, MIRRORED[op]
+    if left.counts is None or not isinstance(right.sym, SConst) or isinstance(right.sym.value, bool):
+        return nothing, nothing
+    limit, some = right.sym.value, frozenset({('some', left.counts)})
+    present = op in ('>=', '=') and limit > 0 or op == '>' and limit >= 0
+    absent = op == '<' and limit > 0 or op == '<=' and limit >= 0 or op == '=' and limit == 0
+    return some if present else nothing, some if absent else nothing
+
+
 def parse(compiler, sentence, owner, line, is_workout, post_clauses):
     from .compiler import is_list, is_opt, is_set
 

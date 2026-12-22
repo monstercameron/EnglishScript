@@ -60,6 +60,7 @@ from . import _information as information_syntax
 from . import _horizon as horizon_syntax
 from . import _scales as scales_syntax
 from . import _comparison as comparison_syntax
+from . import _semantic_comparison as semantic_comparison_syntax
 from . import _judged_adjectives as judged_adjectives_syntax
 from . import _assessments as assessment_syntax
 from . import _semantic_filter as semantic_filter
@@ -1150,6 +1151,10 @@ async def group_answers(world, requests, keys, lines):
     """The judgements of a group, put to world.judges at once and waited for. A judgement that
     can't be used is kept as its problem, raised when its own sentence is carried out again."""
     results = judged(await metered_answer(world, "judges", world.judges, [fresh_request(request) for request in requests]), requests)
+    keep_answers(world, results, requests, keys, lines)
+
+
+def keep_answers(world, results, requests, keys, lines):
     for result, request, key, line in zip(results, requests, keys, lines):
         try:
             world.answers[key] = judgement_of(result, request)
@@ -1222,6 +1227,31 @@ def ask_judge(world, asked, about, cset, scale=False):
         result = judges_answers(world, [request])[0]
     found = world.answers[key] = judgement_of(result, request)
     return found
+
+
+def ask_judges(world, questions, ahead):
+    """The answers to `questions`, each (question, state, choices). A `judges` listener is asked for them at once, together with
+    those of `ahead()`, which the sentences that follow will ask for."""
+    if (world.judges is None or world.active_handler("judge") is not None
+            or getattr(world.judges, "sequential", False)):
+        return [ask_judge(world, *question) for question in questions]
+    hid = world.handler_identity("judge")
+    requests = [judge_request(*question) for question in questions]
+    keys = [judge_key(request, hid) for request in requests]
+    if any(key not in world.answers and key not in world.given for key in keys):
+        wanted = {}
+        for request in [*requests, *(judge_request(*question) for question in ahead())]:
+            key = judge_key(request, hid)
+            if key not in world.answers and key not in world.given:
+                wanted.setdefault(key, request)
+        lines = [None] * len(wanted)
+        if world.awaiting:
+            raise _NeedAnswer(lambda: group_answers(world, list(wanted.values()), list(wanted), lines))
+        keep_answers(world, judges_answers(world, list(wanted.values())), wanted.values(), wanted, lines)
+    for key in keys:
+        if key in world.given:
+            raise world.given.pop(key)
+    return [world.answers[key] for key in keys]
 
 
 async def judge_answer(world, request, key, scale):
@@ -2198,8 +2228,8 @@ class Expr:
                  "key", "declared", "check", "nt", "nf", "equal", "choices", "bound", "matched", "sym",
                  "protected", "protected_from", "role_deps", "global_deps", "source_deps", "call_deps",
                  "verb_targets", "verb_opaque", "verb_binding",
-                 "integrity", "integrity_from", "field_deps", "user_confirmed", "nonempty",
-                 "reason_expr", "provenance_origins", "imagined", "method_origin", "method_origin_slot")
+                 "integrity", "integrity_from", "field_deps", "user_confirmed", "nonempty", "selected",
+                 "reason_expr", "provenance_origins", "imagined", "method_origin", "method_origin_slot", "counts")
 
     def __init__(self, type_, fn, literal=False):
         self.type = type_
@@ -2233,6 +2263,8 @@ class Expr:
         self.field_deps = frozenset()
         self.user_confirmed = False
         self.nonempty = False
+        self.selected = False
+        self.counts = None
         self.reason_expr = None
         self.provenance_origins = ()
         self.imagined = False
@@ -4336,7 +4368,7 @@ class Compiler:
 
     @staticmethod
     def mentions(key, what):
-        if key[0] in ("is_kind", "variant"):
+        if key[0] in ("is_kind", "variant", "some"):
             key = key[1]
         while key is not None:
             if key[0] != "field":
@@ -4364,7 +4396,7 @@ class Compiler:
             k for k in self.present
             if (k[0] == "var" and k[1] not in self.globals.names)
             or (k[-1] == CHANCE and k[1][1] not in self.globals.names)
-            or (k[0] in ("is_kind", "variant") and k[1][0] == "var" and k[1][1] not in self.globals.names)
+            or (k[0] in ("is_kind", "variant", "some") and k[1][0] == "var" and k[1][1] not in self.globals.names)
         )
 
     @staticmethod
@@ -4376,12 +4408,16 @@ class Compiler:
         """Is a check for nothing to be let through, although the value is known to be
         there? Only while a loop's block is compiled leniently (see loop_body), and only
         for a value that may be nothing, known to be there from an earlier check."""
+        if expr is not None and expr.selected:
+            return True
         if expr is None or not self.lenient or not is_opt(expr.declared):
             return False
         self.lenient_used = True
         return True
 
     def settle(self, expr):
+        if expr.key is not None and ("some", expr.key) in self.present:
+            expr.nonempty = True
         if expr.key is not None and is_opt(expr.type) and expr.key in self.present:
             expr.type = base(expr.type)
         if expr.key is not None and not is_opt(expr.type) and expr.type in self.kinds:
@@ -6166,6 +6202,7 @@ class Compiler:
                 result.sym = SAbs(inner.sym, primitive)
         elif is_list(inner.type) or is_set(inner.type) or is_map(inner.type):
             result = Expr("number", lambda env, fn=inner.fn: len(fn(env)))
+            result.counts = inner.key
             if inner.sym is not None:
                 result.sym = SCollLen(inner.sym)
         else:
@@ -6411,6 +6448,7 @@ class Compiler:
                                  f'such as "the number of dragons".', teach="list")
             lf = items.fn
             out = Expr("number", lambda env: Fraction(len(lf(env))))
+            out.counts = items.key
             self.propagate_privacy(out, items)
             if items.sym is not None:
                 out.sym = SCollLen(items.sym)
@@ -8142,6 +8180,7 @@ class Compiler:
                             return vals[middle]
                         return (Fraction(vals[middle - 1]) + Fraction(vals[middle])) / 2
                     out = Expr(base_it if nonempty else opt(base_it), fn_median)
+                out.selected = nonempty
                 self.propagate_privacy(out, items)
                 return out
             s.i = start
@@ -8271,12 +8310,14 @@ class Compiler:
         if word.low == "first":
             out = Expr(item if nonempty else opt(item), lambda env: next(iter(lf(env)), None))
             out.sym = SCollFirst(items.sym, item, s.line)
+            out.selected = nonempty
             self.propagate_privacy(out, items)
             return out
         def last(env):
             values = lf(env)
             return values[-1] if values else None
         out = Expr(item if nonempty else opt(item), last)
+        out.selected = nonempty
         self.propagate_privacy(out, items)
         return out
 
@@ -9355,9 +9396,9 @@ class Compiler:
             return _perspectives.disagree(self, s)
         if _perspectives.believes_ahead(self, s):
             return _perspectives.believes(self, s)
-        from . import _inference, _semantic_comparison
-        if _semantic_comparison.ahead(s):
-            return _semantic_comparison.condition(self, s)
+        from . import _inference
+        if semantic_comparison_syntax.ahead(s):
+            return semantic_comparison_syntax.condition(self, s)
         if self.inference_programs:
             relation = _inference.condition(self, s)
             if relation is not None:
@@ -11158,6 +11199,14 @@ class Compiler:
         return cond
 
     def compare(self, s, op, left, right):
+        from ._multiplicity import counted_facts
+
+        cond = self.compare_values(s, op, left, right)
+        present, absent = counted_facts(op, left, right)
+        cond.nt, cond.nf = cond.nt | present, cond.nf | absent
+        return cond
+
+    def compare_values(self, s, op, left, right):
         self.need(s, left)
         if op == "=" and is_opt(right.type):
             cond = self.compare(s, op, left, self.as_it_is(right))
@@ -11327,6 +11376,7 @@ class Compiler:
                 steps.append(step)
                 places.append(place)
                 leaving = leaving or step.leaves
+            semantic_comparison_syntax.share_requests(steps)
             return self.group_judgements(steps, places)
         finally:
             self._last_block_pc_exit = self.pc_exit_protected
@@ -12135,6 +12185,8 @@ class Compiler:
         step.leaves = getattr(fn, "leaves", False)
         step.line = line
         step.judging = getattr(fn, "judging", None)
+        step.comparison = getattr(fn, "comparison", None)
+        step.branch_leaves = getattr(fn, "branch_leaves", False)
         step.sym = getattr(fn, "sym", None)
         waits = getattr(fn, "waits", None)
         if waits is not None:
@@ -12415,6 +12467,8 @@ class Compiler:
                 if otherwise is not None:
                     await carry_out(otherwise, Env(env))
             step.waits = waiting
+        step.comparison = getattr(branches[0][0], "comparison", None)
+        step.branch_leaves = any(self.leaves(steps) for _, steps, _, _, _ in branches)
         step.answers = all_answer and otherwise is not None
         step.leaves = all_leave and otherwise is not None
         if any(getattr(fn, "semantic_judge_sym", None) is not None for fn, _, _, _, _ in branches):
@@ -19842,6 +19896,7 @@ class Compiler:
         adj = K.adjectives.get(atok.low) if atok.kind == "WORD" else None
         if adj is None:
             self.hidden_adjective(s, atok, K)
+            judged_adjectives_syntax.refuse_implicit(self, s, atok, K.name)
             if atok.kind != "WORD":
                 s.fail('After "becomes" comes an adjective, such as "broke".', atok, hint=usage,
                        teach="reaction_form")
@@ -21580,6 +21635,7 @@ class Compiler:
         self.not_an_adjective(s, toks, "the name of a variable")
         made_new = s.at_word("a", "an") and s.peek(1).is_word("new")
         from . import _compile_time
+        from ._multiplicity import proves_nonempty
         worked_out_early = getattr(self, "_compile_time_active", False)
         if made_new:
             start = s.next().col
@@ -21659,6 +21715,8 @@ class Compiler:
                      lambda: binding.reads > 0, type_=declared)
         if is_opt(declared) and not is_opt(value.type) and value.type != "nothing":
             self.present = self.present | {("var", slot)}
+        if proves_nonempty(value):
+            self.present = self.present | {("some", ("var", slot))}
         self.note(f'"{name}" is {self.describe(declared)}')
         fn = value.fn
         has_prov = bool(value.provenance_origins)
@@ -22098,6 +22156,7 @@ class Compiler:
                 target.span, teach="evidence",
             )
         self.assignment_fit(s, target, new, value)
+        from ._multiplicity import proves_nonempty
         if (new.protected_from or "").startswith("forgettable field "):
             s.fail_span(
                 "Forgettable data cannot be copied into another field or variable.",
@@ -22320,6 +22379,9 @@ class Compiler:
             self.forget(("field", target.target[2]))
         if target.key is not None and is_opt(want) and new.type != "nothing" and not is_opt(new.type):
             self.present = self.present | {target.key}
+        if target.key is not None and target.target[0] in ("var", "field") and (
+                proves_nonempty(new) or isinstance(new.sym, SCollUpdate) and new.sym.op in ("list_add", "set_add", "list_set_at")):
+            self.present = self.present | {("some", target.key)}
         put, fn = self.store(target), new.fn
         life_spec = None
         if target.target[0] == "field" and base(want) in self.lifecycles:
@@ -23329,6 +23391,7 @@ class Compiler:
         adj = K.adjectives.get(atok.low) if atok.kind == "WORD" else None
         if adj is None:
             self.hidden_adjective(s, atok, K)
+            judged_adjectives_syntax.refuse_implicit(self, s, atok, K.name)
             self.misspelt(s, atok, [a for a in K.adjectives if K.adjectives[a].stored], "unknown_adjective")
             s.fail(
                 f'I don\'t know what "{atok.text}" means for {article(K.word)}.', atok,
@@ -25640,6 +25703,8 @@ class Compiler:
                     self.present = self.present | {("var", rt.target[1])}
             elif rt.target[0] == "field":
                 self.forget(("field", rt.target[2]))
+            if rt is ret_target and rt.key is not None and getattr(proc, "_answer_multiplicity", None) == "nonempty":
+                self.present = self.present | {("some", rt.key)}
         if getattr(proc, "effects", None) is not None:
             self.merge_effects(proc.effects, args)
         if self.verb is not None and getattr(self.verb, "effects", None) is not None and getattr(proc, "effects", None) is not None:
@@ -25709,6 +25774,8 @@ class Compiler:
         res_call_deps = res_call_deps | pc_ic
         res_field_deps = res_field_deps | pc_if
         ret_binding = None
+        if ret_mode == "let" and getattr(proc, "_answer_multiplicity", None) == "nonempty":
+            self.present = self.present | {("some", ("var", ret_slot))}
         if ret_mode == "let" and ret_slot is not None:
             b = self.scope.find(ret_name)
             if b is not None:

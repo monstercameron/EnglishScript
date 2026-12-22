@@ -179,6 +179,80 @@ class SemanticComparisonTests(unittest.TestCase):
         proof, _, _ = prove_source(source)
         self.assertNotEqual(proof[-1].status, 'holds')
 
+    def together(self, source, answer=lambda request: 0.95, asynchronous=False):
+        batches, lines = [], []
+
+        def judges(requests):
+            batches.append([request['question'] for request in requests])
+            return [answer(request) for request in requests]
+
+        async def judges_later(requests):
+            return judges(requests)
+
+        program = compile_source(source)
+        if asynchronous:
+            asyncio.run(program.run_async(lines.append, judges=judges_later))
+        else:
+            program.run(lines.append, judges=judges)
+        return batches, lines
+
+    DRAFTS = 'Let first draft be "Cats purr.".\nLet second draft be "Felines purr.".\n'
+
+    @staticmethod
+    def comparison(relation, says, body=''):
+        return (f'If according to a judge, first draft {relation} second draft with at least 80% confidence:\n'
+                f'  Say "{says}".\n{body}')
+
+    def test_consecutive_comparisons_of_the_same_items_are_asked_together(self):
+        source = self.DRAFTS + self.comparison('discusses', 'one') + self.comparison('contradicts', 'two') \
+            + self.comparison('means the same as', 'three')
+        for asynchronous in (False, True):
+            with self.subTest(asynchronous=asynchronous):
+                batches, lines = self.together(source, asynchronous=asynchronous)
+                self.assertEqual([len(batch) for batch in batches], [3])
+                self.assertEqual(lines, ['one', 'two', 'three'])
+
+    def test_a_changed_item_is_judged_again(self):
+        source = self.DRAFTS + self.comparison('discusses', 'one', '  Set second draft to "Dogs bark.".\n') \
+            + self.comparison('contradicts', 'two')
+        batches, lines = self.together(source, lambda request: 0.1 if 'Dogs' in request['state'] else 0.95)
+        self.assertEqual([len(batch) for batch in batches], [2, 1])
+        self.assertEqual(lines, ['one'])
+
+    def test_a_comparison_after_a_possible_stop_is_not_asked_early(self):
+        body = self.comparison('discusses', 'one', '  Stop.\n') + self.comparison('contradicts', 'two')
+        source = ('To review a first draft (text) with a second draft (text):\n'
+                  + ''.join(f'  {line}\n' for line in body.replace('first draft', 'the first draft')
+                            .replace('second draft', 'the second draft').splitlines())
+                  + 'Review "Cats purr." with "Felines purr.".\n')
+        batches, lines = self.together(source)
+        self.assertEqual([len(batch) for batch in batches], [1])
+        self.assertEqual(lines, ['one'])
+
+    def test_both_orders_of_a_preference_are_asked_together(self):
+        source = self.DRAFTS + ('If according to a judge, first draft is preferable to second draft by "clarity" '
+                                'with at least 80% confidence:\n  Say "yes".\n')
+
+        def prefer_cats(request):
+            first = request['state'].split('\n')[1] == 'Cats purr.'
+            return dict(zip(request['choices'], (1, 0) if first else (0, 1)))
+
+        batches, lines = self.together(source, prefer_cats)
+        self.assertEqual([len(batch) for batch in batches], [2])
+        self.assertEqual(lines, ['yes'])
+
+    def test_an_unusable_answer_is_a_problem_at_its_own_comparison(self):
+        source = self.DRAFTS + self.comparison('discusses', 'one') + self.comparison('contradicts', 'two')
+        lines = []
+
+        def judges(requests):
+            return [7 if 'contradict' in request['question'] else 0.95 for request in requests]
+
+        with self.assertRaisesRegex(EnglishError, 'chance is a number') as caught:
+            compile_source(source).run(lines.append, judges=judges)
+        self.assertEqual(lines, ['one'])
+        self.assertEqual(caught.exception.line.number, 5)
+
 
 if __name__ == '__main__':
     unittest.main()

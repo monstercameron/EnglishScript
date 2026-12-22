@@ -5430,7 +5430,7 @@ If according to a judge, "replace the seal" resembles "repair the gasket" with a
   Say "Review these requests together."
 ```
 
-In a standalone `If` or `Otherwise if`, choose `resembles`, `means the same as`, `discusses`, `is relevant to`, `contradicts`, `satisfies the intention of` or `is preferable to … by …`. Preference checks both presentation orders. An identical cached question about the same literal texts can reuse its confidence. A proof about a threshold says nothing about whether two texts are equal. A judgment cannot establish verified evidence.
+In a standalone `If` or `Otherwise if`, choose `resembles`, `means the same as`, `discusses`, `is relevant to`, `contradicts`, `satisfies the intention of` or `is preferable to … by …`. Preference checks both presentation orders. When comparisons of the same items follow one another, a batch judge gets their questions in one request; an item that changes in between is judged again. An identical cached question about the same literal texts can reuse its confidence. A proof about a threshold says nothing about whether two texts are equal. A judgment cannot establish verified evidence.
 
 To use several sort keys, name them in priority order. Each key has its own direction.
 
@@ -5758,7 +5758,19 @@ To look up, giving (number, if any):
   The answer is nothing.
 ```
 
-`tests/test_multiplicity.py` proves the nonempty list promise and the optional no-answer case, and rejects promises that contradict the result type or each other. When a workout proves it gives at least one answer, `first`, `last`, `smallest`, `largest` and `average` selections from its result are definite values. An empty, mutable, or unproved list keeps those selections optional; the promise cannot make a runtime-empty list safe.
+`tests/test_multiplicity.py` proves the nonempty list promise and the optional no-answer case, and rejects promises that contradict the result type or each other. When a workout proves it gives at least one answer, `first`, `last`, `smallest`, `largest` and `average` selections from its result are definite values. A variable remembers this after `Let` or `Set`, after `Add` puts an item in, and inside a check such as `If the number of items in ns is at least 1:`. A sentence that may remove an item or replace the list ends it. An empty or unproved list keeps those selections optional; the promise cannot make a runtime-empty list safe.
+
+```englishscript-standalone
+To find quiet hours, giving (list of numbers):
+  This verb gives at least one answer.
+  The answer is a list of 2 and 3.
+
+Find quiet hours and let hours be the result.
+Say the first of hours.   #> 2
+Remove 2 from hours.
+If the number of items in hours is more than 0:
+  Say the first of hours.   #> 3
+```
 
 **Compile-time calculation** uses `Before running` on a top-level `always` declaration. The compiler calculates the value once from earlier constants and supported pure workouts. Keep approximate `real` calculations in an ordinary `Let` declaration so they use the same rounding as the rest of the program.
 

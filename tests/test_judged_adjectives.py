@@ -77,6 +77,15 @@ Otherwise:
         self.assertIn("judged by a model", caught.exception.message)
         self.assertIn("Judge whether", caught.exception.message)
 
+    def test_no_sentence_that_reads_adjectives_judges_silently(self):
+        sentences = ['Say the number of suspicious messages.\n',
+                     'For each suspicious message:\n  Say 1.\n',
+                     'Whenever a message becomes suspicious:\n  Say 1.\n',
+                     'Now Alpha is suspicious.\n']
+        for sentence in sentences:
+            with self.subTest(sentence=sentence), self.assertRaisesRegex(EnglishError, 'judged by a model'):
+                compile_source(BASE + sentence)
+
     def test_judge_permission_is_required_in_a_verb(self):
         source = BASE + '''To inspect:
   This verb asks no judge.

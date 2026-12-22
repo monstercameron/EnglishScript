@@ -17,8 +17,39 @@ def ahead(s):
     return s.at_words('according', 'to', 'a', 'judge')
 
 
+def share_requests(steps):
+    for first, *others in _runs(steps):
+        first['asked_next'].extend(other['prepare'] for other in others)
+
+
+def _runs(steps):
+    run, leaves = [], False
+    for step in steps:
+        comparison = getattr(step, 'comparison', None)
+        if run and (leaves or comparison is None or comparison['items'] != run[0]['items']):
+            yield run
+            run = []
+        if comparison is not None:
+            run.append(comparison)
+            leaves = step.branch_leaves
+    if run:
+        yield run
+
+
+def _requests_ahead(prepares, env):
+    from .lexer import EnglishError
+
+    requests = []
+    for prepare in prepares:
+        try:
+            requests.extend(prepare(env))
+        except EnglishError:
+            break
+    return requests
+
+
 def condition(c, s):
-    from .compiler import Expr, ask_judge, no_model
+    from .compiler import Expr, ask_judges, no_model
     from .prover import SCmp, SConst, SJudge, SVar
 
     if not ((s.line.tokens[0].is_word('if') and s.i == 1) or
@@ -68,24 +99,34 @@ def condition(c, s):
     c.asks = True
     cset = _binary_choice_set(c.unit, s.line) if criterion is not None else None
 
+    def prepare(env):
+        first = _render(c, left.fn(env), left.type)
+        second = _render(c, right.fn(env), right.type)
+        state = f'First item:\n{first}\n\nSecond item:\n{second}'
+        if criterion is None:
+            return [(f'Does the first item {relation} the second item?', state, None)]
+        question = f'Choose the item that better satisfies this criterion: {criterion.fn(env)}'
+        swapped = f'First item:\n{second}\n\nSecond item:\n{first}'
+        return [(question, state, cset), (question, swapped, cset)]
+
+    asked_next = []
+
     def ask(env):
         world = env.world
         if world.judge is None and world.judges is None and world.active_handler('judge') is None:
             raise no_model()
-        first = _render(c, left.fn(env), left.type)
-        second = _render(c, right.fn(env), right.type)
-        if criterion is not None:
-            question = f'Choose the item that better satisfies this criterion: {criterion.fn(env)}'
-            forward = ask_judge(world, question, f'First item:\n{first}\n\nSecond item:\n{second}', cset)
-            reverse = ask_judge(world, question, f'First item:\n{second}\n\nSecond item:\n{first}', cset)
-            if forward.distribution is None or reverse.distribution is None:
-                from .compiler import bad_judgement
-                raise bad_judgement('a chance for each choice', (forward, reverse))
-            return debiased_first_probability(forward.distribution, reverse.distribution) >= threshold
-        question = f'Does the first item {relation} the second item?'
-        answer = ask_judge(world, question, f'First item:\n{first}\n\nSecond item:\n{second}', None)
-        return answer[0] >= threshold
+        answers = ask_judges(world, prepare(env), lambda: _requests_ahead(asked_next, env))
+        if criterion is None:
+            return answers[0][0] >= threshold
+        forward, reverse = answers
+        if forward.distribution is None or reverse.distribution is None:
+            from .compiler import bad_judgement
+            raise bad_judgement('a chance for each choice', (forward, reverse))
+        return debiased_first_probability(forward.distribution, reverse.distribution) >= threshold
 
+    operands = [value for value in (left, right, criterion) if value is not None]
+    if all(value.key is not None or value.literal for value in operands):
+        ask.comparison = {'items': (left.text, right.text), 'prepare': prepare, 'asked_next': asked_next}
     ask.semantic_judgement = True
     slot = f'\0semantic-comparison:{c.uid()}'
     question_text = f'Does the first item {relation} the second item?'
