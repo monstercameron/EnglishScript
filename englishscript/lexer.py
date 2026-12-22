@@ -132,6 +132,9 @@ RULES = {
                                   '"A <kind> can be <adjective>."', "4.3"),
     "property_form": ("grammar", 'A worked-out property is defined as "The <property> of a <kind> is <value>."', "4.4"),
     "rule_form": ("grammar", 'A rule is written "A <kind>\'s <property> is never ..." or "... is always ...".', "4.5"),
+    "history_rule": ("grammar", 'A rule about history is written "A <kind>\'s <property> may never decrease.", "Once a '
+                                '<kind> is <adjective>, it may never become <adjective>." or "A <kind> may never '
+                                'become <adjective> before it is <adjective>."', "4.5"),
     "let_form": ("grammar", 'A variable is made as "Let <name> be <value>."', "7.1"),
     "ask_form": ("grammar", 'A question is asked as "Ask <text> and let <name> (<type>) be the reply."', "7.6"),
     "file_form": ("grammar", 'Text is written to a file as "Write <text> to the file <name>."', "7.7"),

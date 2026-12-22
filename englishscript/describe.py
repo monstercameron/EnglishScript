@@ -542,7 +542,7 @@ def build_certificate(
     for K in compiler.kinds.values():
         if K.name == "\0thing":
             continue
-        for rule in K.rules:
+        for rule in [*K.rules, *K.history_rules]:
             if rule.text in proved_set and rule.text not in recorded_rule_texts:
                 recorded_rule_texts.add(rule.text)
                 rule_assumptions = sorted(str(a) for a in getattr(rule, "assumptions", ()) or ())
@@ -1221,7 +1221,7 @@ def _describe_model(source, folder=None, name=None, actor=None):
                 "provably": bool(r.provably),
                 "line": _line_number(r.line),
             }
-            for r in K.rules
+            for r in [*K.rules, *K.history_rules]
             if not getattr(r.line, "library", None)
         ]
         lifecycle = getattr(K, "lifecycle", None)
@@ -3130,7 +3130,7 @@ def simulate_removal(source, line, *, folder=None, name=None) -> dict:
 
     old_rule_lines = {}
     for K in old_compiler.kinds.values():
-        for rule in K.rules:
+        for rule in [*K.rules, *K.history_rules]:
             old_rule_lines[rule.text] = _line_number(rule.line)
 
     new_proved_set = set(new_proved_rules or ())

@@ -305,6 +305,8 @@ class World:
         self.changed = False  # has the turn being carried out changed anything?
         self.settling = False  # is a settled block being carried out?
         self.rules = {}
+        self.keeps_history = False  # is any of the rules about what a thing was before?
+        self.past = {}  # (id of the rule, serial of the thing) -> what the rule remembers
         self.unique_rules = []
         self.unique_index = {}
         self.superkinds = {}
@@ -617,6 +619,35 @@ class World:
             found.extend(self.rules.get(k, ()))
         return found
 
+    def remember(self, thing):
+        """Once a change to `thing` stands, keep what the rules about its history need."""
+        if self.keeps_history:
+            for rule in self.rules_for(thing.kind):
+                keep = getattr(rule, "remember", None)
+                if keep is not None:
+                    key = (id(rule), thing.serial)
+                    self.past[key] = keep(self, thing, self.past.get(key))
+
+    def remember_changes(self, states):
+        if self.keeps_history:
+            before = {id(thing): (fields, marks) for thing, fields, marks, _ in states}
+            for items in list(self.things.values()):
+                for thing in items:
+                    if before.get(id(thing)) != (thing.fields, thing.marks):
+                        self.remember(thing)
+
+    def mark(self, thing, mark, on):
+        """Give `thing` a stored adjective, or take it away, unless its history rules it out."""
+        before = set(thing.marks)
+        (thing.marks.add if on else thing.marks.discard)(mark)
+        if self.keeps_history and thing.marks != before:
+            for rule in self.rules_for(thing.kind):
+                if hasattr(rule, "remember") and not rule.fn(self, thing):
+                    thing.marks = before
+                    raise EnglishError(f'That would break a rule: "{rule.text}"', stage="run", recoverable=True,
+                                       hint=f"(It was {thing.name} that would change.)", teach="rule_broken")
+            self.remember(thing)
+
     def base_kind(self, kind, choices):
         for k in self.ancestors(kind):
             if k in choices:
@@ -697,6 +728,7 @@ class World:
         keepers = list(self.keepers)
         reactions = list(self.reactions)
         settlers = list(self.settlers)
+        past = dict(self.past)
         unique_rules = list(self.unique_rules)
         unique_index = {k: dict(v) for k, v in self.unique_index.items()}
         rng_state = self.rng_state
@@ -735,6 +767,7 @@ class World:
             self.keepers = list(keepers)
             self.reactions = list(reactions)
             self.settlers = list(settlers)
+            self.past = dict(past)
             self.unique_rules = list(unique_rules)
             self.unique_index = {k: dict(v) for k, v in unique_index.items()}
             self.rng_state = rng_state
@@ -1080,6 +1113,7 @@ class World:
                     validate_external_event(self, states)
                 self.indexes = {}  # the change was made directly, so the indexes are built again
                 self._check_rules(states)
+                self.remember_changes(states)
                 if before is not None:
                     self.react(before)
                 if self.settlers or self.keepers:  # an event is a turn
@@ -1102,10 +1136,12 @@ class World:
 
     def _check_rules(self, states):
         """The never/always rules of every thing whose properties an event changed."""
-        for thing, fields, _, _ in sorted(states, key=lambda state: state[0].serial):
-            if thing.removed or thing.fields == fields:
+        for thing, fields, marks, _ in sorted(states, key=lambda state: state[0].serial):
+            if thing.removed or thing.fields == fields and thing.marks == marks:
                 continue
             for rule in self.rules_for(thing.kind):
+                if thing.fields == fields and not hasattr(rule, "remember"):
+                    continue
                 if not rule.fn(self, thing):
                     raise EnglishError(f'That would break a rule: "{rule.text}"', stage="run", recoverable=True,
                                        hint=f"(It was {thing.name} that changed.)", teach="rule_broken")
@@ -1199,6 +1235,7 @@ class HeldChanges:
         self.states = [(thing, dict(thing.fields), set(thing.marks), thing.removed)
                        for items in world.things.values() for thing in items]
         self.vars = dict(world.globals.vars)
+        self.past = dict(world.past)
 
     def added(self, key, amount):
         self.adds[key] = self.adds.get(key, 0) + amount
@@ -1270,6 +1307,7 @@ class HeldChanges:
             thing.fields, thing.marks, thing.removed = fields, marks, removed
         world.globals.vars.clear()
         world.globals.vars.update(self.vars)
+        world.past = dict(self.past)
         world.indexes = {}
         from ._retention import redact_forgotten
         redact_forgotten(world)
@@ -1303,6 +1341,7 @@ class HeldChanges:
         self.apply(changes)
         try:
             world._check_rules(states)
+            world.remember_changes(states)
         except EnglishError:
             restore()
             raise

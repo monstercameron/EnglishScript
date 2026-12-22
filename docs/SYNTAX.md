@@ -699,6 +699,49 @@ Say "before"
 A dragon's age is always at least 100.
 ```
 
+#### Rules about what came before
+
+```text
+A | An <kind>'s <property> may [provably] never decrease | increase.
+Once a <kind> is <adjective>, its <property> may never decrease | increase.
+Once a <kind> is <adjective>, it may never become <adjective>.
+A | An <kind> may never become <adjective> before it is <adjective>.
+```
+
+These rules compare a thing with its own past. The program remembers what each rule needs, starting when the thing is made or when the rule is stated, whichever is later.
+
+```englishscript-standalone
+EnglishScript 1.13.
+An order has a total (money).
+An order can be paid.
+An order can be shipped.
+An order can be cancelled.
+An order's total may never increase.
+An order may never become shipped before it is paid.
+Once an order is shipped, it may never become cancelled.
+
+There is an order called First whose total is $20.
+Try:
+  Now First is shipped.
+If that fails:
+  Say "First is not paid yet."
+Now First is paid.
+Now First is shipped.
+Try:
+  Now First is cancelled.
+If that fails:
+  Say "First has already left."
+#> First is not paid yet.
+#> First has already left.
+```
+
+- `Once` looks at the whole past: the rule stays in force after the adjective stops holding. `before it is paid` is satisfied by an order that was paid at any earlier time.
+- The property is a stored amount that can be put in order. While an `if any` property is nothing, the last value it had still counts.
+- An adjective is a stored one, or one worked out only from the thing's own properties. Any other is refused when the rule is compiled.
+- Like other rules, these are checked at every change. A broken rule undoes the change, and a `Try` can catch it. A change undone by a failed `Try` leaves no memory behind.
+- `may provably never decrease` asks for a proof that no sentence in the program can break the rule, as in section 18.3. The other forms are checked only while the program runs.
+- When both words in a `Once` rule are states of a declared lifecycle, the rule is checked against the lifecycle itself, before the program runs.
+
 ### 4.6 A fixed set of choices
 
 ```text

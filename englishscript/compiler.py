@@ -66,6 +66,7 @@ from . import _assessments as assessment_syntax
 from . import _semantic_filter as semantic_filter
 from . import _semantic_join as semantic_join
 from . import _semantic_types as semantic_type_syntax
+from . import _history_rules as history_rules
 from . import _temporal as temporal_syntax
 from . import _find_syntax as find_syntax
 from . import _grounded as grounded_syntax
@@ -1489,6 +1490,7 @@ class Kind:
     props: dict = field(default_factory=dict)  # name -> Prop (a View, from define_kind)
     adjectives: dict = field(default_factory=dict)  # name -> Adj (a View, from define_kind)
     rules: list = field(default_factory=list)  # [Rule]
+    history_rules: list = field(default_factory=list)  # [HistoryRule]
     kept: dict = field(default_factory=dict)  # property, or ("adjective", name) -> the "Keep each" Line
     plural_used: bool = False  # has a sentence used its plural? (then it can't be stated another way)
     unit: object = None  # the file that described it
@@ -13327,6 +13329,8 @@ class Compiler:
         if word == "assess" and _panels.assess_ahead(self, s):
             return _panels.assess_statement(self, s)
 
+        if top and history_rules.once_ahead(self, s):
+            return history_rules.define_once(self, s)
         if top and temporal_syntax.once_ahead(s):
             return temporal_syntax.parse_once(self, s)
         if top and temporal_syntax.check_ahead(s):
@@ -13496,7 +13500,9 @@ class Compiler:
             nxt = s.peek(2)
             name_toks, plural_toks, after_pl = self._scan_a_def_head(s.toks)
             anxt = s.peek(after_pl)
-            if judged_adjectives_syntax.definition_ahead(self, s):
+            if history_rules.rule_ahead(s):
+                definition = lambda stream: history_rules.define(self, stream)
+            elif judged_adjectives_syntax.definition_ahead(self, s):
                 definition = lambda stream: judged_adjectives_syntax.define(self, stream)
                 web_block_def = True
             elif scales_syntax.scale_definition_ahead(self, s):
@@ -18449,6 +18455,17 @@ class Compiler:
         self.declare("adjective", name, s.line, (atok.col, len(atok.text)), lambda: adj.used, of=K.word)
         self.adjective_names.add(name)
 
+    def promise_comes_first(self, s, K, prov_tok):
+        if K.unit is not self.unit:
+            s.fail(f'A "provably" rule for {article(K.word)} must appear in the file that describes {article(K.word)}.',
+                   prov_tok, teach="promise_form")
+        if K.made is not None:
+            s.fail(f'A "provably" rule for {article(K.word)} must appear before any {K.word} is made (line {K.made.number}).',
+                   prov_tok, hint=f"Move this rule above line {K.made.number}.", teach="promise_form")
+        if K.mutated is not None:
+            s.fail(f'A "provably" rule for {article(K.word)} must appear before any {K.word} is changed (line {K.mutated.number}).',
+                   prov_tok, hint=f"Move this rule above line {K.mutated.number}.", teach="promise_form")
+
     def define_rule(self, s):
         s.next()
         K = self.read_kind(s)
@@ -18475,15 +18492,7 @@ class Compiler:
                 prov_tok = s.eat_word("provably")
                 is_provably = prov_tok is not None
                 if is_provably:
-                    if K.unit is not self.unit:
-                        s.fail(f'A "provably" rule for {article(K.word)} must appear in the file that describes {article(K.word)}.',
-                               prov_tok, teach="promise_form")
-                    if K.made is not None:
-                        s.fail(f'A "provably" rule for {article(K.word)} must appear before any {K.word} is made (line {K.made.number}).',
-                               prov_tok, hint=f"Move this rule above line {K.made.number}.", teach="promise_form")
-                    if K.mutated is not None:
-                        s.fail(f'A "provably" rule for {article(K.word)} must appear before any {K.word} is changed (line {K.mutated.number}).',
-                               prov_tok, hint=f"Move this rule above line {K.mutated.number}.", teach="promise_form")
+                    self.promise_comes_first(s, K, prov_tok)
                 mode = s.next()
                 if not mode.is_word("never", "always"):
                     if mode.kind == "WORD" and len(close_words(mode.text, ["never", "always"])) == 1:
@@ -19329,7 +19338,7 @@ class Compiler:
                 dir_op, dir_src, all_g, all_f, all_r, all_c, s.line, value.span, owner_cur,
             ))
             value, _ = self.wrap_for_refinement(s, value, want, line)
-            if K.rules:
+            if K.rules or K.history_rules:
                 self.record_oracle_dep(value)
         finally:
             self.current_reaction_effects = saved_rx
@@ -19404,6 +19413,7 @@ class Compiler:
                     raise EnglishError(f'That would break a rule: "{rule.text}"', stage="run", recoverable=True,
                                        hint=f"({thing.name}'s {fname} is kept as {fmt(new, ftype)}.)",
                                        teach="rule_broken")
+            world.remember(thing)
             if world.indexes:
                 world.changed_field(thing, fname, old)
             bucket.append(f"{thing.name}'s {fname}")
@@ -19524,7 +19534,7 @@ class Compiler:
                         return
                     fits = bool(cf(inner_env))
                     if fits != (mark in part.marks):
-                        (part.marks.add if fits else part.marks.discard)(mark)
+                        inner_env.world.mark(part, mark, fits)
                         bucket.append(f"{part.name} being {name}")
 
                 watched = self.watched(run_one, line)
@@ -19553,14 +19563,14 @@ class Compiler:
                     inner.vars[kind] = thing
                     fits = bool(cf(inner))
                     if fits != (mark in thing.marks):
-                        (thing.marks.add if fits else thing.marks.discard)(mark)
+                        env.world.mark(thing, mark, fits)
                         changes.append(f"{thing.name} being {name}")
             else:
                 thing = env.world.named.get(thing_slot)
                 if thing is not None and not thing.removed:
                     fits = bool(cf(env))
                     if fits != (mark in thing.marks):
-                        (thing.marks.add if fits else thing.marks.discard)(mark)
+                        env.world.mark(thing, mark, fits)
                         changes.append(f"{thing.name} being {name}")
         return self.keeper_step(line, apply, changes)
 
@@ -19828,6 +19838,7 @@ class Compiler:
                                         hint=f"({widget.name}'s {fname} is kept as {fmt(new, w_fields[fname])}.)",
                                         teach="rule_broken",
                                     )
+                            inner_world.remember(widget)
                             if inner_world.indexes:
                                 inner_world.changed_field(widget, fname, old)
                             changes.append(f"{widget.name}'s {fname}")
@@ -21614,6 +21625,7 @@ class Compiler:
                     raise EnglishError(f'{name} would break a rule: "{rule.text}"', stage="run", recoverable=True,
                                        teach="rule_broken")
             world.register_thing_unique(thing)
+            world.remember(thing)
             if form_spec is not None:
                 _form_validation.attach(world, thing, form_spec)
             builders = [b for ak in anc_kinds for b in ak.components]
@@ -21929,6 +21941,7 @@ class Compiler:
                         hint=f"({thing.name}'s {fname} is {fmt(old, ftype)} and would become {fmt(value, ftype)}.)",
                         teach="rule_broken",
                     )
+            env.world.remember(thing)
             if env.world.indexes:
                 env.world.changed_field(thing, fname, old)
             if forgettable and value is None:
@@ -22299,7 +22312,7 @@ class Compiler:
                 self.verb.target_write_sources.setdefault(tkey, set()).update(
                     new.source_deps | policy_syntax.current_pc_source_deps(self)
                 )
-            if K.rules:
+            if K.rules or K.history_rules:
                 self.record_oracle_dep(new)
             self.record_atomic_mutation(kind=K.name)
         elif target.target[0] == "entry":
@@ -22337,7 +22350,7 @@ class Compiler:
                     fkey, f"{article(K.word)}'s {fname}", value.text,
                     dir_op, dir_src, all_g, all_f, all_r, all_c, s.line, value.span, owner_cur,
                 ))
-                if K.rules:
+                if K.rules or K.history_rules:
                     self.record_oracle_dep(new)
                 self.record_atomic_mutation(kind=K.name)
             elif inner.target[0] == "var":
@@ -22864,7 +22877,7 @@ class Compiler:
         return None
 
     def ruled(self, key):
-        return key[0] == "field" and key[1] in self.kinds and bool(self.kinds[key[1]].rules)
+        return key[0] == "field" and key[1] in self.kinds and bool(self.kinds[key[1]].rules or self.kinds[key[1]].history_rules)
 
     def refuse_conflict(self, line, starts, a, b, conflict, how):
         key, what = conflict
@@ -23494,10 +23507,7 @@ class Compiler:
 
         def step(env):
             target = alive(tf(env))
-            if negated:
-                target.marks.discard(name)
-            else:
-                target.marks.add(name)
+            env.world.mark(target, name, not negated)
             if env.world.formal_assumptions:
                 env.world.check_formal_assumptions(line_now)
         step.focus = tf  # it changes a stored adjective of one thing
@@ -23765,6 +23775,8 @@ class Compiler:
                             f'Removing {target.name} would break a rule: "{rule.text}"', stage="run", recoverable=True,
                             hint=f"({other.name}'s {fname} would become nothing.)", teach="rule_broken",
                         )
+            for other, _ in cleared:
+                world.remember(other)
             for k in world.ancestors(target.kind):
                 items = world.things.get(k)
                 if items is not None and target in items:
@@ -24630,6 +24642,7 @@ class Compiler:
                         raise EnglishError(f'{name} would break a rule: "{rule.text}"', stage="run", recoverable=True,
                                            teach="rule_broken")
                 world.register_thing_unique(thing)
+                world.remember(thing)
                 for anc in world.ancestors(kind_key):
                     world.things.setdefault(anc, []).append(thing)
                 if world.indexes:
@@ -28061,7 +28074,7 @@ class Compiler:
         self.proved_rules = [] if self.lens_defs else [text for text, ok in verifier.rule_checked.items() if ok and text not in verifier.rule_broken]
         proved_set = set(self.proved_rules)
         for K in self.kinds.values():
-            for rule in K.rules:
+            for rule in [*K.rules, *K.history_rules]:
                 if rule.text in proved_set and rule.line is not None:
                     self.note_at(rule.line, "rule proved for every change")
         for res in final_results:

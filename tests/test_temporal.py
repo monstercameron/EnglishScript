@@ -96,13 +96,13 @@ Check the ticket lifecycle for up to 2 state changes:
                 self.assertEqual(results[0].status, "unknown")
                 self.assertIn("step limit", results[0].message)
 
-    def test_public_temporal_rule_requires_a_declared_finite_lifecycle(self):
+    def test_public_once_rule_needs_states_or_adjectives_that_exist(self):
         from englishscript import EnglishError
         source = '''EnglishScript 1.13.
 A request is a kind of thing.
 Once a request is shipped, it may never become cancelled.
 '''
-        with self.assertRaisesRegex(EnglishError, "no lifecycle"):
+        with self.assertRaisesRegex(EnglishError, 'what "shipped" means'):
             prove_source(source)
 
     def test_public_liveness_rejects_an_unmapped_kind_alias(self):

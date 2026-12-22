@@ -2638,12 +2638,12 @@ class Verifier:
                 out.append(st)
         return out
 
-    def _kind_rules(self, kind_key):
+    def _kind_rules(self, kind_key, which="rules"):
         rules = []
         cur = kind_key
         while cur is not None and cur in self.compiler.kinds:
             K = self.compiler.kinds[cur]
-            rules.extend(K.rules)
+            rules.extend(getattr(K, which))
             cur = K.parent
         return rules
 
@@ -6670,7 +6670,7 @@ class Verifier:
                                     if isinstance(val, tuple) and val[0] == "unknown":
                                         self._mark_rules_unknown_for_prop(kind_key, step.prop)
                                         if self.fail_record is not None and kind_key is not None:
-                                            for rule in self._kind_rules(kind_key):
+                                            for rule in [*self._kind_rules(kind_key), *self._kind_rules(kind_key, "history_rules")]:
                                                 rprops = getattr(rule, "props", ()) or ((rule.prop,) if getattr(rule, "prop", None) else ())
                                                 if step.prop in rprops:
                                                     self._record_failure(
@@ -6683,6 +6683,8 @@ class Verifier:
                                     else:
                                         self._check_mutation_rules(tst, tid, step.prop, step.line, step.expr_text,
                                                                    pre_state=pre_tst, fail_bucket=fail_bucket)
+                                        self._check_history_rules(tst, tid, step.prop, old_val, step.line, step.expr_text,
+                                                                  pre_tst, fail_bucket)
                                 self._after_mutation_reactions(tst, kind_key=kind_key)
                             out.append(tst)
                         continue
@@ -6695,7 +6697,10 @@ class Verifier:
                     if isinstance(tval, tuple) and tval[0] == "thing":
                         tid = tval[1]
                         kind_key = nst.thing_kinds.get(tid)
+                        pre_adj = nst.copy()
                         nst.adjs[(tid, step.adj)] = ("lit", step.value)
+                        if self.check_rules:
+                            self._check_history_rules(nst, tid, line=step.line, pre_state=pre_adj, fail_bucket=fail_bucket)
                         self._invalidate_unaliased_adj(nst, tid, kind_key, step.adj)
                         self._evict_thing_judges(nst, tid)
                         self._after_mutation_reactions(nst, kind_key=kind_key)
@@ -7050,6 +7055,7 @@ class Verifier:
                             self._mark_rules_unknown_for_prop(step.kind, prop)
                         else:
                             self._check_mutation_rules(nst, tid, prop, step.line, pre_state=pre_st, fail_bucket=fail_bucket)
+                    self._check_history_rules(nst, tid, line=step.line, pre_state=pre_st, fail_bucket=fail_bucket)
                 nst.absent_unique = [
                     (ak, ap, av) for ak, ap, av in nst.absent_unique
                     if not self._is_subkind(step.kind, ak)
@@ -8716,6 +8722,7 @@ class Verifier:
                                 )
                             except _CantTell:
                                 pass
+                    before = tst.fields.get(fkey)
                     tst.written_fields.add(fkey)
                     tst.fields[fkey] = ret_val
                     self._invalidate_unaliased_field(tst, tid, kind_key, fname)
@@ -8725,6 +8732,7 @@ class Verifier:
                             self._mark_rules_unknown_for_prop(kind_key, fname)
                         else:
                             self._check_mutation_rules(tst, tid, fname, step.line, expr_text)
+                            self._check_history_rules(tst, tid, fname, before, step.line, expr_text)
                     self._after_mutation_reactions(tst, kind_key=kind_key)
                 res.append(tst)
             return res
@@ -8756,7 +8764,7 @@ class Verifier:
         for k, K in self.compiler.kinds.items():
             if kind_key is not None and not (self._is_subkind(kind_key, k) or self._is_subkind(k, kind_key)):
                 continue
-            for rule in K.rules:
+            for rule in [*K.rules, *K.history_rules]:
                 rprops = getattr(rule, "props", ()) or ((rule.prop,) if getattr(rule, "prop", None) else ())
                 if prop in rprops or prop == "*":
                     self.rule_checked[rule.text] = False
@@ -8791,64 +8799,87 @@ class Verifier:
             rprops = getattr(rule, "props", ()) or ((rule.prop,) if getattr(rule, "prop", None) else ())
             if prop not in rprops:
                 continue
-            if getattr(rule, "sym", None) is None:
-                self.rule_checked[rule.text] = False
-                if fail_bucket is not None and pre_state is not None:
-                    fail_bucket.append(pre_state.copy())
-                if getattr(rule, "provably", False):
-                    self.results.append(ProofResult(
-                        "unknown", line or rule.line,
-                        f'I can\'t prove "{rule.text.rstrip(".")}" here.',
-                        hint="Write a provable rule over numbers, money, percentages, choices, or text.",
-                        rule_text=rule.text, teach="promise_unknown",
-                    ))
-                continue
-            self.rule_checked.setdefault(rule.text, True)
-            owner_slot = getattr(rule, "owner_kind", None) or kind_key
-            sub = state.copy()
-            sub.env[owner_slot] = ("thing", tid)
-            K = self.compiler.kinds.get(kind_key)
-            ftype = K.fields.get(prop, "number") if K else "number"
-            mut_val = sub.fields.get((tid, prop))
-            flabel = f"{self._thing_label(sub, tid)}'s {prop}"
-            rule_clean = rule.text.rstrip(".")
-            hint = self._rule_guard_hint(rule, tid, prop, expr_text, sub)
+            self._check_mutation_rule(rule, state, tid, prop, line, expr_text, pre_state, fail_bucket)
 
-            def extra_c(st, m, mv=mut_val, fl=flabel, ft=ftype):
-                shown = self._eval_concrete_val(mv, m, ft)
-                return ((fl, shown),) if shown is not None else ()
+    def _check_mutation_rule(self, rule, state, tid, prop, line, expr_text="", pre_state=None, fail_bucket=None):
+        kind_key = state.thing_kinds.get(tid)
+        if getattr(rule, "sym", None) is None:
+            self.rule_checked[rule.text] = False
+            if fail_bucket is not None and pre_state is not None:
+                fail_bucket.append(pre_state.copy())
+            if getattr(rule, "provably", False):
+                self.results.append(ProofResult(
+                    "unknown", line or rule.line,
+                    f'I can\'t prove "{rule.text.rstrip(".")}" here.',
+                    hint="Write a provable rule over numbers, money, percentages, choices, or text.",
+                    rule_text=rule.text, teach="promise_unknown",
+                ))
+            return
+        self.rule_checked.setdefault(rule.text, True)
+        owner_slot = getattr(rule, "owner_kind", None) or kind_key
+        sub = state.copy()
+        sub.env[owner_slot] = ("thing", tid)
+        K = self.compiler.kinds.get(kind_key)
+        ftype = K.fields.get(prop, "number") if K else "number"
+        mut_val = sub.fields.get((tid, prop))
+        flabel = f"{self._thing_label(sub, tid)}'s {prop}"
+        rule_clean = rule.text.rstrip(".")
+        hint = self._rule_guard_hint(rule, tid, prop, expr_text, sub)
 
-            def extra_v(st, mv=mut_val):
-                return self._collect_expr_vids(mv)
+        def extra_c(st, m, mv=mut_val, fl=flabel, ft=ftype):
+            shown = self._eval_concrete_val(mv, m, ft)
+            return ((fl, shown),) if shown is not None else ()
 
-            res = self._check_cond_holds(
-                rule.sym, [sub], line,
-                lambda st, m, ce, ans, ec, ev, rc=rule_clean: self._describe_failure(
-                    st, m, rule.sym, f'This can break "{rc}".',
-                    extra_conseq=ec, extra_vids=ev, filter_inputs=True,
-                ),
-                hint=hint,
-                teach="promise_rule",
-                extra_conseq_fn=extra_c,
-                extra_vids_fn=extra_v,
-                filter_inputs=True,
-            )
-            if res.status == "fails":
-                self.rule_broken[rule.text] = True
+        def extra_v(st, mv=mut_val):
+            return self._collect_expr_vids(mv)
+
+        res = self._check_cond_holds(
+            rule.sym, [sub], line,
+            lambda st, m, ce, ans, ec, ev, rc=rule_clean: self._describe_failure(
+                st, m, rule.sym, f'This can break "{rc}".',
+                extra_conseq=ec, extra_vids=ev, filter_inputs=True,
+            ),
+            hint=hint,
+            teach="promise_rule",
+            extra_conseq_fn=extra_c,
+            extra_vids_fn=extra_v,
+            filter_inputs=True,
+        )
+        if res.status == "fails":
+            self.rule_broken[rule.text] = True
+            res.rule_text = rule.text
+            self.results.append(res)
+            if fail_bucket is not None and pre_state is not None:
+                fail_bucket.append(pre_state.copy())
+            if self.fail_record is not None and not self._is_failure_caught("broken rule"):
+                self.fail_record.append(("fails_res", res, line, f'it can break "{rule_clean}"', rule.sym))
+        elif res.status == "unknown":
+            self.rule_checked[rule.text] = False
+            if fail_bucket is not None and pre_state is not None:
+                fail_bucket.append(pre_state.copy())
+            if getattr(rule, "provably", False):
                 res.rule_text = rule.text
                 self.results.append(res)
-                if fail_bucket is not None and pre_state is not None:
-                    fail_bucket.append(pre_state.copy())
-                if self.fail_record is not None and not self._is_failure_caught("broken rule"):
-                    self.fail_record.append(("fails_res", res, line, f'it can break "{rule_clean}"', rule.sym))
-            elif res.status == "unknown":
+            self._record_failure("unknown", sub, line, f'I can\'t tell whether it can break "{rule_clean}"', kind="broken rule")
+
+    def _check_history_rules(self, state, tid, prop=None, before=None, line=None, expr_text="", pre_state=None,
+                             fail_bucket=None):
+        """Check a change against the rules about what a thing was before it."""
+        for rule in self._kind_rules(state.thing_kinds.get(tid), "history_rules"):
+            if rule.prop is not None and rule.prop != prop:
+                continue
+            if rule.sym is None or before is None or before[0] == "unknown":
                 self.rule_checked[rule.text] = False
+                if rule.sym is not None:
+                    self._mark_rules_unknown_for_prop(rule.owner_kind, prop, line)
                 if fail_bucket is not None and pre_state is not None:
                     fail_bucket.append(pre_state.copy())
-                if getattr(rule, "provably", False):
-                    res.rule_text = rule.text
-                    self.results.append(res)
-                self._record_failure("unknown", sub, line, f'I can\'t tell whether it can break "{rule_clean}"', kind="broken rule")
+                self._record_failure("unknown", state, line,
+                                     f'I can\'t tell whether it can break "{rule.text.rstrip(".")}"', kind="broken rule")
+                continue
+            sub = state.copy()
+            sub.env["\0before"] = before
+            self._check_mutation_rule(rule, sub, tid, prop, line, expr_text, pre_state, fail_bucket)
 
     def _referenced_named_slots(self, owner):
         named_slots = {e.slot for _, e in self.compiler.names.every()}

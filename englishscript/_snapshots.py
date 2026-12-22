@@ -560,6 +560,7 @@ def _check_rules(world, snapshot, prepared):
 def restore(world, snapshot, authorize=None):
     prepared = _validate(world, snapshot, authorize)
     _install(world, snapshot, prepared)
+    world.remember_changes(())
     return None
 
 
