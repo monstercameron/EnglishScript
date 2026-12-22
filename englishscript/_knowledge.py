@@ -189,3 +189,164 @@ def assumption_condition(compiler, sentence):
                   if fact.sym is None or expected.sym is None or compiler.recorders else
                   _knowledge_check(fact.sym, "", expected.sym, assumption=True))
     return result
+
+
+def expiry_reaction_ahead(sentence):
+    tokens = sentence.toks[sentence.i:-1]
+    return [token.low for token in tokens[-4:]] == ["is", "no", "longer", "current"]
+
+
+def _watched_fact(compiler, sentence):
+    """The knowledge a reaction watches: (kind or None, the kind's name for it, each(world)).
+    each(world) gives (owner, value) pairs; the owner of a variable's value is None."""
+    from .compiler import base, is_known_type
+
+    compiler_scope = compiler.scope.visible()
+    match = compiler.match_words(sentence, compiler_scope)
+    if match and is_known_type(compiler_scope[match[0]].type):
+        name, count = match
+        for _ in range(count):
+            sentence.next()
+        slot = compiler_scope[name].slot
+        return None, lambda world: [(None, world.globals.get(slot))]
+    owner_name = None
+    if sentence.eat_word("a", "an"):
+        kind = compiler.read_kind(sentence)
+    else:
+        named = compiler.match_words(sentence, compiler.names)
+        if not named:
+            sentence.fail('After "Whenever" comes knowledge, such as "a customer\'s debt status".', teach="reaction_form")
+        for _ in range(named[1]):
+            sentence.next()
+        entry = compiler.names[named[0]]
+        kind, owner_name = compiler.kinds[entry[1]], entry.slot
+    if sentence.peek().kind != "POS":
+        sentence.fail(f'After "{kind.word}" comes one of its properties, such as "\'s debt status".', teach="reaction_form")
+    sentence.next()
+    member = compiler.match_member(sentence, kind.name)
+    if member is None or member[0] not in kind.fields:
+        compiler.no_member(sentence, kind.name)
+    field, count = member
+    if not is_known_type(base(kind.fields[field])):
+        sentence.fail(f'The {field} of {kind.word} is not knowledge, so it is always current.',
+                      teach="reaction_form")
+    for _ in range(count):
+        sentence.next()
+
+    def each(world):
+        if owner_name is not None:
+            owners = [world.named.get(owner_name)]
+        else:
+            owners = world.things.get(kind.name, ())
+        return [(thing, thing.fields.get(field)) for thing in owners if thing is not None and not thing.removed]
+
+    return kind.name, each
+
+
+def expiry_reaction(compiler, sentence, start):
+    """Whenever <knowledge> is no longer current: the block runs when a known value expires."""
+    from .compiler import Effects, Env, Proc, Scope, carry_out
+    from .prover import SNoop
+
+    if (compiler.scope is not compiler.globals or compiler.verb is not None or compiler.workout is not None
+            or compiler.comp_stack):
+        sentence.fail("A knowledge expiry reaction belongs at the top level.", start, teach="top_level")
+    kind, each = _watched_fact(compiler, sentence)
+    for word in ("is", "no", "longer", "current"):
+        sentence.expect_word(word, teach="reaction_form")
+    compiler.end(sentence)
+    compiler.timed = compiler.strands_started = True
+    scope = compiler.subject_scope(kind) if kind is not None else Scope(compiler.globals)
+    effects = Effects(scope)
+    effects.line = sentence.line
+    outer = compiler.current_reaction_effects
+    compiler.current_reaction_effects = effects
+    try:
+        with compiler.fresh(verb=Proc("whenever_async", [], sentence.line)), compiler.recording(effects):
+            body = compiler.block(sentence.line.children, scope)
+    finally:
+        compiler.current_reaction_effects = outer
+    compiler.nonlocal_reactions.append(effects)
+    compiler.reactions_sym.append((kind, tuple(getattr(step, "sym", None) for step in body), sentence.line))
+
+    def step(env):
+        world = env.world
+        watched = {}
+
+        def refresh(target):
+            present = {None if owner is None else owner.serial: (owner, value) for owner, value in each(target)}
+            for key in [key for key, (value, _) in watched.items() if key not in present or present[key][1] is not value]:
+                pending = watched.pop(key)[1]
+                if pending is not None:
+                    target.strands.abandon(pending)
+            for key, (owner, value) in present.items():
+                if key not in watched:
+                    watched[key] = (value, watch(target, key, owner, value))
+
+        def watch(target, key, owner, value):
+            if not isinstance(value, TaggedValue) or value.tag != "known" or "expires at" not in value._map:
+                return None
+
+            async def fire():
+                watched[key] = (value, None)
+                frame = Env(target.globals)
+                if kind is not None:
+                    frame.vars[kind] = owner
+                await carry_out(body, frame)
+
+            return schedule_expiry(target.strands, value.field("expires at"), fire)
+
+        world.on_step.append(refresh)
+        refresh(world)
+
+    step.sym = SNoop()
+    return step
+
+
+def read_lifetime(sentence):
+    from .compiler import TIME_UNITS
+
+    amount = sentence.peek()
+    if amount.kind != "NUMBER" or sentence.peek(1).kind != "WORD" or sentence.peek(1).low not in TIME_UNITS:
+        sentence.fail('A knowledge lifetime is a number followed by a time unit, such as "30 days".', amount, teach="types")
+    sentence.next()
+    return amount.value * TIME_UNITS[sentence.next().low]
+
+
+def declare_lifetime(compiler, sentence, kind, field, type_):
+    """, considered current for <time>: after a property that holds knowledge."""
+    from .compiler import base, is_known_type
+
+    sentence.next()
+    start = sentence.peek()
+    for _ in range(3):
+        sentence.next()
+    if not is_known_type(base(type_)) or kind.is_record:
+        sentence.fail(f'Only a "known" property of a thing can go out of date, such as "(known number)".',
+                      start, teach="types")
+    compiler.lifetimes[(kind.name, field)] = read_lifetime(sentence)
+
+
+def with_lifetime(compiler, value, kind, field):
+    """`value` as the property keeps it: knowledge that gives no lifetime takes the property's."""
+    from copy import copy
+    from .prover import SKnowledgeValue
+
+    lifetime = next((compiler.lifetimes[(owner, field)] for owner in compiler.ancestors(kind.name)
+                     if (owner, field) in compiler.lifetimes), None)
+    if lifetime is None:
+        return value
+    inner, sym = value.fn, value.sym
+    kept = copy(value)
+    kept.fn = lambda env: _lasting(inner(env), lifetime)
+    if not isinstance(sym, SKnowledgeValue):
+        kept.sym = None
+    elif sym.tag == "known" and sym.ttl is None:
+        kept.sym = SKnowledgeValue(sym.tag, sym.value, lifetime)
+    return kept
+
+
+def _lasting(value, lifetime):
+    if value is None or value.tag != "known" or "expires at" in value._map:
+        return value
+    return TaggedValue("known", (*value._map.items(), ("expires at", value.field("verified at") + lifetime)))

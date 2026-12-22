@@ -2496,6 +2496,7 @@ class Compiler:
         self.keeper_effects = []
         self.nonlocal_reactions = []
         self.reactions_sym = []
+        self.lifetimes = {}
         self.keepers_sym = []
         self.keep_cycle_rules = []
         self.lens_defs = {}
@@ -5852,15 +5853,9 @@ class Compiler:
             if source.type != "text" or not source.literal:
                 s.fail("A knowledge source must be stated as text.", tok, teach="evidence")
             source_text = source.fn(None)
-            ttl = None
-            if s.eat_word("for"):
-                amount = s.peek()
-                if amount.kind != "NUMBER" or s.peek(1).kind != "WORD" or s.peek(1).low not in TIME_UNITS:
-                    s.fail('A knowledge lifetime is a number followed by a time unit, such as "30 days".', amount, teach="types")
-                s.next()
-                ttl = amount.value * TIME_UNITS[s.next().low]
-            inner_fn = inner.fn
             from . import _knowledge
+            ttl = _knowledge.read_lifetime(s) if s.eat_word("for") else None
+            inner_fn = inner.fn
             type_ = KNOWN + inner.type
             self.timed = True
             expr = Expr(type_, lambda env, fn=inner_fn, src=source_text, duration=ttl:
@@ -14897,6 +14892,9 @@ class Compiler:
                 )
             type_at = s.peek().col
             added[fname] = type_ = self.bracket_type(s, also=(name, key, plural))
+            if s.peek(1).is_word("considered") and s.peek(2).is_word("current") and s.peek(3).is_word("for"):
+                from . import _knowledge
+                _knowledge.declare_lifetime(self, s, K, fname, type_)
             if is_perm:
                 K.permanent_fields.add(fname)
             if is_priv:
@@ -19932,68 +19930,9 @@ class Compiler:
     def define_reaction(self, s):
         route_block = getattr(s.line, "route_block", None)
         start = s.next()
-        knowledge_name = self.match_words(s, self.scope.visible())
-        if knowledge_name:
-            name, count = knowledge_name
-            binding = self.scope.visible()[name]
-            if is_known_type(binding.type):
-                for _ in range(count):
-                    s.next()
-                if s.at_words("is", "no", "longer", "current"):
-                    for _ in range(4):
-                        s.next()
-                    self.end(s)
-                    self.timed = True
-                    self.strands_started = True
-                    if self.scope is not self.globals or self.verb is not None or self.workout is not None or self.comp_stack:
-                        s.fail("A knowledge expiry reaction belongs at the top level.", start, teach="top_level")
-                    from . import _knowledge
-                    slot = binding.slot
-                    scope = Scope(self.globals)
-                    effects = Effects(scope)
-                    effects.line = s.line
-                    saved_rx = self.current_reaction_effects
-                    self.current_reaction_effects = effects
-                    try:
-                        with self.fresh(verb=Proc("whenever_async", [], s.line)), self.recording(effects):
-                            body = self.block(s.line.children, scope)
-                    finally:
-                        self.current_reaction_effects = saved_rx
-                    self.nonlocal_reactions.append(effects)
-                    line = s.line
-
-                    def expire(world):
-                        state = {"value": None, "strand": None, "expired": False}
-
-                        def refresh(target):
-                            value = target.globals.get(slot)
-                            if value is state["value"]:
-                                return
-                            previous = state["strand"]
-                            if previous is not None:
-                                target.strands.abandon(previous)
-                            state.update(value=value, strand=None, expired=False)
-                            if not isinstance(value, TaggedValue) or value.tag != "known" or "expires at" not in value._map:
-                                return
-
-                            async def fire():
-                                state["strand"] = None
-                                if state["value"] is value and _knowledge.status(value, target.strands.now()) == "stale":
-                                    state["expired"] = True
-                                    await carry_out(body, Env(target.globals))
-
-                            state["strand"] = _knowledge.schedule_expiry(
-                                target.strands, value.field("expires at"), fire
-                            )
-
-                        world.on_step.append(refresh)
-                        refresh(world)
-
-                    def step(env):
-                        expire(env.world)
-                    step.sym = SNoop()
-                    return step
-                s.i -= count
+        from . import _knowledge
+        if _knowledge.expiry_reaction_ahead(s):
+            return _knowledge.expiry_reaction(self, s, start)
         if s.at_words("everything", "has", "settled") and s.peek(3).kind == "END":
             return self.define_settled(s, start)
         usage = 'For example: "Whenever a knight becomes broke:" or "Whenever Gawain becomes broke:".'
@@ -21518,6 +21457,7 @@ class Compiler:
             value, rc = self.wrap_for_refinement(s, value, want, s.line)
             if rc is not None:
                 ref_checks.append(rc)
+            value = self.with_lifetime(value, K, fname)
             values[fname] = value.fn
             syms[fname] = value.sym
         values.form_type = form_type
@@ -22134,6 +22074,12 @@ class Compiler:
                 value.span, teach="fit",
             )
 
+    def with_lifetime(self, value, K, field):
+        if not self.lifetimes:
+            return value
+        from . import _knowledge
+        return _knowledge.with_lifetime(self, value, K, field)
+
     def finish_assignment(self, s, target, new, value, expr_text=None, allow_verified_establish=False):
         judged_adjectives_syntax.refuses_manual_write(self, s, target)
         assessment_syntax.refuses_manual_write(self, s, target)
@@ -22173,6 +22119,7 @@ class Compiler:
             pre_checks.append(ref_check)
         if target.target[0] == "field":
             _, owner_t, fname, K = target.target
+            new = self.with_lifetime(new, K, fname)
             if self.structured:
                 writer_kinds = tuple(self.kinds[k] for k in self.ancestors(K.name) if k in self.kinds)
                 self.structured.writer_guard.authorize(

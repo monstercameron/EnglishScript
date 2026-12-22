@@ -5947,7 +5947,17 @@ Say the current value of debt.
 Wait 1 day.
 ```
 
-The program first says `no`, then `Refresh the report`. At the exact expiry time the value is stale. `The current value of` unwraps only a current `known` value; it fails recoverably for `unknown`, `disputed`, or stale values instead of treating them as false. The `Whenever <name> is no longer current:` reaction is top-level and runs when a timed known value expires. Replacing the value reschedules expiry for the new fact. Expiry and source metadata do not prove the source's accuracy or refresh the information automatically. The public tests are `tests/test_knowledge.py`.
+The program first says `no`, then `Refresh the report`. At the exact expiry time the value is stale. `The current value of` unwraps only a current `known` value; it fails recoverably for `unknown`, `disputed`, or stale values instead of treating them as false. The `Whenever <name> is no longer current:` reaction is top-level and runs when a timed known value expires. Replacing the value reschedules expiry for the new fact. Expiry and source metadata do not prove the source's accuracy or refresh the information automatically. A property can state how long its knowledge stays current, for values that give no time of their own, and a reaction can watch that property on every thing of a kind:
+
+```englishscript-dev
+A customer has a debt status (known yes or no), considered current for 30 days.
+There is a customer called Ann whose debt status is known no from "credit report".
+Whenever a customer's debt status is no longer current:
+  Say "Request an updated report for {the customer's name}.".
+Wait 31 days.
+```
+
+ The public tests are `tests/test_knowledge.py`.
 
 ### 18.11 Bounded proposals, reassessment, supervision, and schema upgrades
 
