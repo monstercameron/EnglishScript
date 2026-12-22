@@ -9,6 +9,7 @@ This branch contains development after the recorded 1.13.0 release. `python -m e
 - Added a value for each item (#56): `the set of`, `the list of`, `the total of` and `the product of` `<value> for each <word> in <collection>`, with an optional `where`. The math forms `{...}`, `[...]`, `Σ` and `∏` accept worked-out values, conditions and groups of things.
 - Values worked out before running (#86) can be lists and sets and can use loops. `Let the <name> (<type>) always be worked out before running:` opens a block for a longer calculation.
 - Ordering by several properties (#120) no longer depends on the order of the source list: things that tie follow their creation order. `<list> is in order of <keys>` is a new condition, and the prover follows length, members and order.
+- Measured values work in lists and with `total`, `average`, `larger of`, `clamped between` and similar forms. `square` and `cubic` units, square roots of measures and money rates such as `$20 per hour` are built in (#24).
 - A property that holds knowledge can be `considered current for <time>`, and `Whenever a <kind>'s <property> is no longer current:` watches it on every thing (#57).
 - Consecutive `according to a judge` comparisons of the same items (#117), and both orders of a preference, go to a batch judge as one request.
 - `Whenever` and `Now` explain that a judged adjective needs an explicit `Judge whether` sentence (#48).

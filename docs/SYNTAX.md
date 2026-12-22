@@ -5133,6 +5133,21 @@ Say pace shown in kilometres per hour.
 
 The output is `5 kilometres per hour`. The conversion uses exact unit factors. It checks dimensions and conversion arithmetic, not whether this is the most useful unit for a reader.
 
+Measured values can be added up, averaged, compared and clamped like money. `square` and `cubic` go before a unit. An amount of money `per` unit is a rate, and `shown per <unit>` says it as money:
+
+```englishscript-standalone
+A metre is a unit of length.
+A kilometre is 1,000 metres.
+A wage is money per time.
+Let legs be a list of 500 metres and 2 kilometres.
+Say the total of legs shown in kilometres.            #> 2.5 kilometres
+Say (the larger of 500 metres and 2 kilometres) in metres.   #> 2,000
+Say (3 metres * 4 metres) shown in square metres.     #> 12 square metres
+Let pay (wage) be $20 per hour.
+Say pay * 3 hours.                                    #> $60
+Say pay shown per hour.                               #> $20 per hour
+```
+
 An **affine unit** names an absolute point on a scale with an offset, such as Celsius relative to Kelvin. Conversion applies both scale and zero point, and negative coordinates are allowed. This language does not define arithmetic on absolute points: they cannot be added, subtracted, multiplied, divided, negated as values, or used in products or powers. An interval may have negative endpoints; they are converted into the same base coordinate system:
 
 ```englishscript-dev

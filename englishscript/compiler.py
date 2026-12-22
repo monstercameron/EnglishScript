@@ -2839,7 +2839,7 @@ class Compiler:
         if self.structured and type_ in self.structured.amounts:
             return article(self.structured.amounts[type_])
         if self.is_measure_type(type_):
-            return "a " + (self.measure_label(type_) or "measured value")
+            return article(self.measure_label(type_))
         if type_ == "nothing":
             return "nothing"
         if type_ == SHARED:
@@ -2941,6 +2941,8 @@ class Compiler:
             return type_
         if is_verb_type(type_):
             return "verbs"
+        if type_ == "time" or self.is_measure_type(type_):
+            return pluralize(self.measure_label(type_))
         return self.kinds[type_].plural
 
     def base_prim(self, type_):
@@ -3429,6 +3431,12 @@ class Compiler:
                 for _ in range(len(also_words)):
                     s.next()
                 return also[1]
+        measured = self.measure_words(s, 0, {pluralize(name): dimensions for name, dimensions
+                                             in self.measure_registry.measures.items()})
+        if measured is not None:
+            for _ in range(measured[1]):
+                s.next()
+            return _dimensions.type_for(measured[0])
         tok = s.next()
         if tok.kind == "WORD" and tok.text in self.currencies:
             return self.currency_type(tok.text)
@@ -4857,7 +4865,8 @@ class Compiler:
             for side in (left, low_e, high_e):
                 self.need(s, side)
             lb, lowb, highb = self.base_prim(left.type), self.base_prim(low_e.type), self.base_prim(high_e.type)
-            if (lb not in ("number", "money", "percent", "date") and lb not in self.currencies) or lowb != lb or highb != lb:
+            if ((lb not in ("number", "money", "percent", "date") and lb not in self.currencies and not self.is_amount(lb))
+                    or lowb != lb or highb != lb):
                 s.fail_span(
                     f"Clamping needs matching numbers, money, percentages or dates: {left.text} is {self.describe(left.type)}, "
                     f"{low_e.text} is {self.describe(low_e.type)}, and {high_e.text} is {self.describe(high_e.type)}.",
@@ -4961,6 +4970,12 @@ class Compiler:
         in upper case" asks to upper-case a number, and is refused.
         """
         while True:
+            if s.at_word("per") and expr.literal and self.is_currency(expr.type) and self.measure_unit_ahead(s, 1):
+                expr = self.money_rate(s, expr)
+                continue
+            if s.at_words("shown", "per"):
+                expr = self.shown_rate(s, expr)
+                continue
             if s.at_words("shown", "in"):
                 shown = self.measure_unit_expression_ahead(s, 2)
                 if shown is None:
@@ -5693,8 +5708,9 @@ class Compiler:
         self.need(s, right)
         lt, rt = self.base_prim(left.type), self.base_prim(right.type)
         result = None
-        left_dimensions = _dimensions.dimensions_for_type(lt)
-        right_dimensions = _dimensions.dimensions_for_type(rt)
+        rate = self.is_measure_type(lt) or self.is_measure_type(rt) or (op == "/" and rt == "time")
+        dimensions_of = self.rate_dimensions if rate else _dimensions.dimensions_for_type
+        left_dimensions, right_dimensions = dimensions_of(lt), dimensions_of(rt)
         compound = self.is_measure_type(lt) or self.is_measure_type(rt) or (
             "time" in (lt, rt) and (len(self.measure_registry.measures) > 1 or self.syntax_at_least(27))
         )
@@ -5720,7 +5736,7 @@ class Compiler:
                 result = lt
         elif op == "*":
             if compound and left_dimensions is not None and right_dimensions is not None:
-                result = _dimensions.type_for(_dimensions.combine_dimensions(left_dimensions, right_dimensions))
+                result = self.rate_type(_dimensions.combine_dimensions(left_dimensions, right_dimensions))
             elif lt == rt == "number":
                 result = "number"
             elif (lt == "money" or lt in self.currencies) and rt == "number":
@@ -5733,7 +5749,7 @@ class Compiler:
                 result = "time"
         else:
             if compound and left_dimensions is not None and right_dimensions is not None:
-                result = _dimensions.type_for(_dimensions.combine_dimensions(left_dimensions, right_dimensions, -1))
+                result = self.rate_type(_dimensions.combine_dimensions(left_dimensions, right_dimensions, -1))
             elif lt == rt and (lt in ("number", "money", "percent", "time") or lt in self.currencies):
                 result = "number"
             elif (lt in ("money", "percent", "time") or lt in self.currencies) and rt == "number":
@@ -6558,7 +6574,7 @@ class Compiler:
                            teach="unknown_property")
                 type_, get = found
                 btype = self.base_prim(base(type_))
-                if btype not in ("number", "money") and btype not in self.currencies:
+                if btype not in ("number", "money") and btype not in self.currencies and not self.is_amount(btype):
                     s.fail(f'I can\'t add up "{name}": it is {self.describe(type_)}, and only numbers and money '
                            "can be added up.", name_tok, teach="arith")
                 cf = coll.fn
@@ -7613,7 +7629,7 @@ class Compiler:
         plain = self.base_prim(type_)
         return (plain in BASE_TYPES or plain == "date" or self.is_currency(type_)
                 or type_ in self.kinds or type_ in self.choice_sets or type_ in self.contracts
-                or is_list(type_) or is_set(type_) or is_map(type_))
+                or plain == "time" or self.is_measure_type(plain) or is_list(type_) or is_set(type_) or is_map(type_))
 
     def list_written(self, s):
         """'a list of <value>, <value> ... and <value>' or 'an empty list of <plural type>'."""
@@ -8144,7 +8160,7 @@ class Compiler:
                 base_it = self.base_prim(it)
                 allowed = (("number", "money", "percent") if which in ("average", "median")
                            else ("number", "money", "percent", "time", "date"))
-                if base_it not in allowed and base_it not in self.currencies:
+                if base_it not in allowed and base_it not in self.currencies and not self.is_amount(base_it):
                     s.fail_span(f'"the {which} of" needs a list of {", ".join(allowed)}, not {self.describe(items.type)}.',
                                 items.span, teach="arith")
                 lf = items.fn
@@ -8296,7 +8312,7 @@ class Compiler:
         nonempty = proves_nonempty(items)
         base_item = self.base_prim(item)
         if word.low == "total":
-            if base_item not in ("number", "money") and base_item not in self.currencies:
+            if base_item not in ("number", "money") and base_item not in self.currencies and not self.is_amount(base_item):
                 s.fail_span(f"Only numbers and money can be added up, but {items.text} is "
                             f"{self.describe(items.type)}.", items.span, teach="arith")
             out = Expr(base_item, lambda env: sum(lf(env), Fraction(0)))
@@ -8400,7 +8416,7 @@ class Compiler:
         bf = self.base_prim(first.type)
         if name in ("larger", "smaller"):
             bs = self.base_prim(second.type)
-            if bf != bs or (bf not in ("number", "money", "percent") and bf not in self.currencies):
+            if bf != bs or (bf not in ("number", "money", "percent") and bf not in self.currencies and not self.is_amount(bf)):
                 if self.is_currency(bf) and self.is_currency(bs) and bf != bs:
                     lc, rc = self.currency_label(bf), self.currency_label(bs)
                     s.fail_span(
@@ -8420,7 +8436,7 @@ class Compiler:
         if name == "absolute value":
             interval_inner = interval_value_type(first.type)
             value_type = interval_inner or bf
-            if value_type not in ("number", "money", "percent") and value_type not in self.currencies:
+            if value_type not in ("number", "money", "percent") and value_type not in self.currencies and not self.is_amount(value_type):
                 s.fail_span(f"Only a number, money or a percentage has an absolute value, but {first.text} is "
                             f"{self.describe(first.type)}.", first.span, teach="arith")
             out = Expr(first.type if interval_inner is not None else bf, lambda env: abs(ff(env)))
@@ -8428,6 +8444,8 @@ class Compiler:
             if first.sym is not None and interval_inner is None:
                 out.sym = SAbs(first.sym, bf)
             return out
+        if name == "square root" and self.is_measure_type(bf):
+            return self.measured_square_root(s, first)
         for side in sides:
             if self.base_prim(side.type) not in (("number", "real") if self.real_math_enabled() else ("number",)):
                 s.fail_span(f'"The {name} of" works on plain numbers, but {side.text} is '
@@ -8453,6 +8471,17 @@ class Compiler:
         self.record_oracle_dep(second)
         if first.sym is not None and second.sym is not None:
             out.sym = SBin("%", first.sym, second.sym, "number")
+        return out
+
+    def measured_square_root(self, s, value):
+        dimensions = _dimensions.dimensions_for_type(self.base_prim(value.type))
+        if _dimensions.has_origin(dimensions) or any(power % 2 for _, power in dimensions):
+            s.fail_span(f"{cap(value.text)} is {self.describe(value.type)}, which is not the square of a measure.",
+                        value.span, teach="arith")
+        out = Expr(_dimensions.type_for((name, power // 2) for name, power in dimensions),
+                   lambda env, fn=value.fn: square_root(fn(env)))
+        self.propagate_privacy(out, value)
+        self.record_oracle_dep(value)
         return out
 
     def list_item(self, s):
@@ -11403,7 +11432,10 @@ class Compiler:
             registry = self.measure_registries.get(owner)
             if registry is None:
                 continue
+            measured = {unit.dimensions for unit in registry.units.values()}
             for name, dimensions in registry.measures.items():
+                if dimensions in self.rate_currencies() and dimensions not in measured:
+                    continue
                 if self.can_see(owner, name):
                     existing = visible.measures.get(name)
                     if existing is not None and existing != dimensions:
@@ -11430,7 +11462,13 @@ class Compiler:
         return found
 
     def measure_unit_ahead(self, s, offset=1):
-        return self.measure_words(s, offset, self.measure_registry.units)
+        found = self.measure_words(s, offset, self.measure_registry.units)
+        if found is None and s.peek(offset).is_word("square", "cubic"):
+            found = self.measure_words(s, offset + 1, self.measure_registry.units)
+            if found is not None:
+                power = 2 if s.peek(offset).is_word("square") else 3
+                return _dimensions.raised(found[0], power), found[1] + 1
+        return found
 
     def measure_unit_expression_ahead(self, s, offset):
         first = self.measure_unit_ahead(s, offset)
@@ -11485,6 +11523,65 @@ class Compiler:
         expr = Expr(type_, lambda env, v=value: v, literal=True)
         expr.sym = SConst(value, type_)
         return expr
+
+    def is_amount(self, type_):
+        """Is this a measure, or time, whose zero means none of it? Such values add up and scale."""
+        return type_ == "time" or (self.is_measure_type(type_)
+                                   and not _dimensions.has_origin(_dimensions.dimensions_for_type(type_)))
+
+    def rate_dimensions(self, type_):
+        """The dimensions of a type as part of a rate, where money is a dimension of its own."""
+        if self.is_currency(type_):
+            return ((self.base_prim(base(type_)).casefold(), 1),)
+        return _dimensions.dimensions_for_type(type_)
+
+    def rate_type(self, dimensions):
+        return self.rate_currencies().get(dimensions) or _dimensions.type_for(dimensions)
+
+    def rate_currencies(self):
+        return {((currency.casefold(), 1),): currency for currency in ("money", *self.currencies)}
+
+    def shown_rate(self, s, expr):
+        """'<rate> shown per hour': a rate of money, said as money for each unit."""
+        s.next()
+        first = s.peek()
+        dimensions, scale = _dimensions.dimensions_for_type(expr.type) or (), Fraction(1)
+        while s.at_word("per"):
+            following = self.measure_unit_ahead(s, 1)
+            if following is None:
+                s.fail('After "per" comes a unit, such as "hour".', s.peek(1), teach="arith")
+            unit, count = following
+            for _ in range(1 + count):
+                s.next()
+            dimensions = _dimensions.combine_dimensions(dimensions, unit.dimensions)
+            scale *= unit.scale
+        label = s.line.text[first.col:s.toks[s.i - 1].end]
+        currency = self.rate_currencies().get(dimensions)
+        if currency is None:
+            s.fail_span(f"{cap(expr.text)} is {self.describe(expr.type)}, not an amount of money {label}.",
+                        expr.span, hint='Use "shown in <unit>" for other measured values.', teach="arith")
+        shown = Expr("text", lambda env, fn=expr.fn: f"{fmt(Fraction(fn(env)) * scale, currency)} {label}")
+        self.propagate_privacy(shown, expr)
+        return self.stamp(s, shown, expr.span[0])
+
+    def money_rate(self, s, expr):
+        """'$20 per hour': an amount of money for each unit."""
+        dimensions, scale = self.rate_dimensions(expr.type), Fraction(1)
+        while s.at_word("per"):
+            following = self.measure_unit_ahead(s, 1)
+            if following is None:
+                break
+            unit, count = following
+            if unit.affine:
+                s.fail("An absolute affine unit cannot be part of a compound unit.", s.peek(1), teach="arith")
+            for _ in range(1 + count):
+                s.next()
+            dimensions = _dimensions.combine_dimensions(dimensions, unit.dimensions, -1)
+            scale /= unit.scale
+        type_, value = _dimensions.type_for(dimensions), expr.fn(None) * scale
+        rate = Expr(type_, lambda env: value, literal=True)
+        rate.sym = SConst(value, type_)
+        return self.stamp(s, rate, expr.span[0])
 
     def is_measure_type(self, type_):
         return isinstance(type_, str) and type_.startswith("\0measure:")

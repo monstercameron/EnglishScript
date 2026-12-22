@@ -23,7 +23,7 @@ _DERIVED_UNIT = re.compile(
 _COMPOUND = re.compile(
     r"(?im)^\s*(?:a|an)\s+([a-z][a-z ]*?)\s+is\s+(?:a\s+)?([a-z][a-z ]*?)\s+per\s+([a-z][a-z ]*(?:\s+per\s+[a-z][a-z ]*)*)\.\s*$"
 )
-_POWER = re.compile(r"(?im)^\s*(?:a|an)\s+([a-z][a-z ]*?)\s+is\s+(square|cubic)\s+([a-z][a-z ]*)\.\s*$")
+_POWER = re.compile(r"(?im)^\s*(?:a|an)\s+([a-z][a-z ]*?)\s+is\s+(?:a\s+)?(square|cubic)\s+([a-z][a-z ]*)\.\s*$")
 _PRODUCT = re.compile(r"(?im)^\s*(?:a|an)\s+([a-z][a-z ]*?)\s+is\s+([a-z][a-z ]*?)\s+\*\s+([a-z][a-z ]*?)\.\s*$")
 
 
@@ -67,6 +67,13 @@ def _parse_number(value):
         return Fraction(value.replace(",", ""))
     except (ValueError, ZeroDivisionError) as error:
         raise EnglishError("A unit scale or offset must be an exact number.") from error
+
+
+def raised(unit, power):
+    word = {2: "square", 3: "cubic"}[power]
+    _require_linear(unit.dimensions)
+    return Unit(f"{word} {unit.name}", f"{word} {unit.plural}",
+                tuple((name, exponent * power) for name, exponent in unit.dimensions), unit.scale ** power)
 
 
 def type_for(dimensions):
@@ -215,6 +222,8 @@ class Dimensions:
 
     def _measure(self, name, affine=False):
         name = _key(name)
+        if name == "usd":
+            name = "money"
         if name not in self.measures:
             self.measures[name] = ((f"\0absolute:{name}", 1),) if affine else ((name, 1),)
         return self.measures[name]
