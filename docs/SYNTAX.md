@@ -6289,7 +6289,7 @@ Try:
   Let the tree be the parse of the line with calls.
   Say the tree's text.
 If that fails:
-  Say "No usable call.".
+  Say "No usable call.".   #> No usable call.
 ```
 
 ### 18.14 Policies and decisions
