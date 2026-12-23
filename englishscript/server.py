@@ -385,6 +385,7 @@ class Server:
             "textDocument/completion": self.completion,
             "textDocument/prepareRename": self.prepare_rename,
             "textDocument/rename": self.rename,
+            "textDocument/formatting": self.formatting,
         }
         self.notifications = {
             "initialized": lambda params: None,
@@ -478,6 +479,7 @@ class Server:
                 "documentSymbolProvider": True,
                 "definitionProvider": True,
                 "renameProvider": {"prepareProvider": True},
+                "documentFormattingProvider": True,
             },
             "serverInfo": info,
         }
@@ -1135,6 +1137,20 @@ class Server:
             raise Refused(REQUEST_FAILED, str(refused)) from None
         changes = [{"range": doc.text.range(e.line, e.start, e.end), "newText": e.text} for e in edits]
         return {"changes": {doc.uri: changes}}
+
+    def formatting(self, params):
+        doc = self.document(params)
+        if doc is None:
+            return []
+        from ._languages import ControlledLanguageError, format_source
+        try:
+            formatted = format_source(doc.text.text)
+        except ControlledLanguageError as error:
+            raise Refused(REQUEST_FAILED, str(error)) from None
+        if formatted is None or formatted == doc.text.text:
+            return []
+        return [{"range": {"start": {"line": 0, "character": 0}, "end": doc.text.position(len(doc.text.text))},
+                 "newText": formatted}]
 
 
 # ------------------------------------------------------------------ the pipes

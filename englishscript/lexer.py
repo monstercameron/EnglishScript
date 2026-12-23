@@ -318,6 +318,7 @@ RULES = {
     "try_within": ("grammar", 'A Try with a limit is written "Try within <time>:", "Try while <condition>:" or "Try '
                               'within <time> while <condition>:".', "8.5"),
     "timeout": ("running", 'A "Try within" is given up at its wait when its time is up.', "8.5"),
+    "network_outage": ("running", "A crossing to another place could not be completed because of a network outage.", "18"),
     "interruption": ("running", 'A "Try while" is given up at its wait once its condition no longer holds.', "8.5"),
     "stuck": ("running", "Every strand that waits for a condition needs something left that could make it hold.",
               "12.7"),
@@ -376,6 +377,7 @@ PROBLEM_KINDS = {
     "rule_broken": "broken rule", "zero": "division by zero", "file": "missing file", "count": "bad count",
     "missing_item": "missing item", "missing_entry": "missing entry", "rounding": "bad number", "fail": "failure",
     "removed": "removed thing", "bad_reply": "bad reply", "no_model": "no model", "timeout": "timeout",
+    "network_outage": "network outage",
     "interruption": "interruption", "no_web": "no web", "missing_page": "missing page",
     "refused_request": "refused request", "failed_request": "failed request",
     "unauthorized_action": "unauthorized action", "ungrounded_extraction": "ungrounded extraction",
@@ -388,7 +390,7 @@ PROBLEM_KINDS = {
 }
 PROBLEM_NAMES = ("broken rule", "division by zero", "missing file", "refused removal", "removed thing",
                  "bad count", "missing item", "missing entry", "bad number", "bad reply", "no model",
-                 "library problem", "timeout", "interruption", "no web", "missing page", "refused request",
+                 "library problem", "timeout", "network outage", "interruption", "no web", "missing page", "refused request",
                  "failed request", "failure",
                  "unauthorized action", "ungrounded extraction", "exhausted allowance", "missing solution",
                  "search limit", "broken assumption", "forbidden policy action", "unmet quality goal",

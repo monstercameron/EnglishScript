@@ -7531,22 +7531,54 @@ There is a report called Summary.
 The transfer plan for Summary from the server to the archive is permitted.
 ```
 
-The last sentence asks the compiler to check this plan against every declaration, even one that appears later. Replace the permission with `A report may never leave the server in a transfer plan.` and the plan fails to compile. A nested object or a possible subtype can also prevent a transfer. These checks cover explicit plans for named things. They neither send data nor police the program's other output channels.
+The last sentence asks the compiler to check this plan against every declaration, even one that appears later. Replace the permission with `A report may never leave the server in a transfer plan.` and the plan fails to compile. A nested object or a possible subtype can also prevent a transfer. These checks cover explicit plans for named things. To run a program in several places, see [below](#run-one-program-in-several-places).
 
-#### Read one calculation in two languages
+#### Run one program in several places
 
-The experimental Python interface in `englishscript._controlled_language` reads a limited grammar shared by English and Spanish. Choose the language explicitly. The same tree can be read back in either language.
+`lives on` says where the things of a kind are kept, and `On the server:` says where sentences run. Going from one place to another can fail, so a crossing stands inside a `Try` that says what happens in `a network outage`.
 
-```python
-from englishscript._controlled_language import parse, render, prove_controlled
+```englishscript-standalone
+A catalog has a title (text) and a stock (number).
+A catalog lives on the server.
+A payment card has a code (text).
+A payment card lives on the payment service.
+A payment card may never leave the payment service.
+There is a catalog called Main whose title is "Potion" and whose stock is 5.
 
-source = """Sea total (número) igual a 2 más 3 por 4.
-Diga total.
-En todos los casos, total es 14."""
-program = parse(source, "es")
-english = render(program, "en")
-assert parse(english, "en") == program
-assert prove_controlled(source, "es")[0][0].status == "holds"
+To buy a quantity (number):
+  Let the status (text) be "pending".
+  On the customer device:
+    Try:
+      On the server:
+        Subtract the quantity from Main's stock.
+        Set the status to "reserved, {Main's stock} left".
+    If that fails because of a network outage:
+      Set the status to "offline".
+  Say the status.
+
+Buy 2.
+#> reserved, 3 left
 ```
 
-Both readings use the same compiler and prover. This interface accepts integer arithmetic, text, output, equality claims, simple kinds, single-argument display verbs and numeric worked-out values. An optional glossary maps names explicitly. It cannot translate arbitrary chapters. The main compiler still reads English.
+`lives on` keeps the thing itself in its place, while its values may be read back. `may never leave` holds back the values too, and everything worked out from them: the program doesn't compile if one could reach another place, `Say`, a file, a model or a failure message. To give away a single decision, write `Release <name> as public because "<reason>".` in the place that owns it.
+
+On one computer, `python -m englishscript` plays all the places itself. To run them apart, build one part for each place:
+
+```bash
+python -m englishscript shop.english --build-places built
+python -m englishscript._location_build serve built --place server --port 8080 --state-file server.json
+python -m englishscript._location_build run built --place "customer device" --peer "server=http://127.0.0.1:8080"
+```
+
+The customer device also gets a web page in `built/customer_device/web`. When a reply gets lost and `Try up to 3 times:` asks again, the server gives the same answer without doing the work twice, even after a restart. The parts talk over plain HTTP, so put a server that adds HTTPS in front of them outside your own network.
+
+#### Write a program in Spanish
+
+A program whose first line is `Este programa está escrito en español.` is read as Spanish. Everything else works as usual, such as running, proving and building it.
+
+```bash
+python -m englishscript examples/tienda_es.english
+python -m englishscript examples/tienda_es.english --translate-to en
+```
+
+[LANGUAGES.md](LANGUAGES.md) lists the Spanish sentences beside the English ones. A sentence it doesn't list is refused.

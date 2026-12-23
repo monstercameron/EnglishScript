@@ -592,6 +592,64 @@ done:
     return ok;
 }
 
+bool es_rat_format_exact(const es_rat_t *value, char *buffer, int64_t capacity, int64_t *required) {
+    if (!value || !required || capacity < 0) return false;
+    int sign = 0;
+    es_big_t n = {0}, d = {0};
+    char *num = NULL, *den = NULL;
+    size_t num_len = 0, den_len = 0;
+    bool ok = false;
+    if (!rat_parts(value, &sign, &n, &d)) goto done;
+    if (!big_decimal(&n, &num, &num_len) || !big_decimal(&d, &den, &den_len)) goto done;
+    bool show_sign = sign < 0 && n.count;
+    bool whole = d.count == 1 && d.limbs[0] == 1;
+    size_t length = (show_sign ? 1 : 0) + num_len + (whole ? 0 : 1 + den_len);
+    if (length >= INT64_MAX) goto done;
+    *required = (int64_t)length + 1;
+    if (!buffer || capacity < *required) goto done;
+    size_t at = 0;
+    if (show_sign) buffer[at++] = '-';
+    memcpy(buffer + at, num, num_len);
+    at += num_len;
+    if (!whole) {
+        buffer[at++] = '/';
+        memcpy(buffer + at, den, den_len);
+        at += den_len;
+    }
+    buffer[at] = 0;
+    ok = true;
+done:
+    free(num); free(den); big_free(&n); big_free(&d);
+    return ok;
+}
+
+bool es_rat_small(const es_rat_t *value, int64_t *numerator, int64_t *denominator) {
+    if (!value || !value->small) return false;
+    *numerator = value->numerator;
+    *denominator = value->denominator;
+    return true;
+}
+
+bool es_rat_floor(const es_rat_t *value, es_rat_t **out) {
+    if (!value || !out) return false;
+    int sign = 0;
+    es_big_t n = {0}, d = {0}, quotient = {0}, remainder = {0}, one = {0}, next = {0}, whole = {0};
+    bool ok = false;
+    if (!rat_parts(value, &sign, &n, &d) || !big_divmod(&n, &d, &quotient, &remainder) || !big_from_u64(1, &one)) goto done;
+    if (sign < 0 && remainder.count) {
+        if (!big_add(&quotient, &one, &next)) goto done;
+        whole = next;
+        next = (es_big_t){0};
+    } else {
+        whole = quotient;
+        quotient = (es_big_t){0};
+    }
+    ok = rat_build(sign, &whole, &one, out);
+done:
+    big_free(&n); big_free(&d); big_free(&quotient); big_free(&remainder); big_free(&one); big_free(&next); big_free(&whole);
+    return ok;
+}
+
 void es_rat_destroy(es_rat_t *value) {
     if (!value) return;
     if (atomic_fetch_sub_explicit(&value->references, 1, memory_order_acq_rel) != 1) return;

@@ -62,6 +62,7 @@ from . import _information as information_syntax
 from . import _horizon as horizon_syntax
 from . import _cash_horizon as cash_horizon_syntax
 from . import _undo_syntax as undo_syntax
+from . import _locations as locations_syntax
 from . import _scales as scales_syntax
 from . import _comparison as comparison_syntax
 from . import _semantic_comparison as semantic_comparison_syntax
@@ -1338,6 +1339,8 @@ class Unit:
         self.aliased = False
         self.outline = None
         self.source_map = None
+        self.source_language = None
+        self.multilingual = None
         self.used = {}  # what this file has said "Use" for -> the Line that says it
         self.used_at = None  # the first Line, in another file, that used it
         self.first = None  # its first sentence (the "shares" sentence must be it)
@@ -2092,6 +2095,7 @@ class Coll:
     integrity_from: object = None
     field_deps: frozenset = frozenset()
     group: object = None
+    items: object = None
 
 
 class Binding:
@@ -3093,6 +3097,7 @@ class Compiler:
         if not expr.protected and self.type_contains_protected(expr.type):
             expr.protected = True
             expr.protected_from = self._protected_reason_for_type(expr.type)
+        locations_syntax.note_expr(self, expr, s.line)
         return expr
 
     def end(self, s):
@@ -4037,7 +4042,7 @@ class Compiler:
             return False
         if plain in self.kinds:
             K = self.kinds[plain]
-            if K.private_fields or self.forgettable_fields(plain):
+            if K.private_fields or self.forgettable_fields(plain) or locations_syntax.is_never_leave_kind(self, plain):
                 return True
             seen = seen | {plain}
             if any(self.type_contains_protected(ft, seen) for ft in K.fields.values()):
@@ -4125,6 +4130,7 @@ class Compiler:
         target.protected = prot
         target.protected_from = pfrom
         target.role_deps = deps
+        locations_syntax.propagate_locks(self, target, sources)
         target.global_deps = gdeps
         target.source_deps = sdeps
         target.call_deps = cdeps
@@ -4250,6 +4256,7 @@ class Compiler:
         if expr is None:
             return
         policy_syntax.check_pc_sink(self, s, sink_name, span=span or expr.span)
+        locations_syntax.check_sink(self, s, expr, sink_name, span=span)
         if expr.protected:
             src = expr.protected_from or expr.text
             s.fail_span(
@@ -4614,6 +4621,11 @@ class Compiler:
         else:
             expr = Expr(type_, lambda env: get(env.world, owner_fn(env)))
         K = self.kinds[kind]
+        locations_syntax.propagate_never_leave_locks(self, expr, (owner,))
+        nl_place = locations_syntax.never_leave_place(self, kind)
+        if nl_place is not None:
+            expr.protected = True
+            expr.protected_from = f"{K.word}'s {name} (may never leave the {nl_place})"
         if K.is_record:
             fallbacks_syntax.propagate_origins(expr, owner)
         else:
@@ -5006,7 +5018,8 @@ class Compiler:
             out = Expr(lb, lambda env, vf=vf, lf=lf, hf=hf, ct=ctype: clamp_value(vf(env), lf(env), hf(env), ct))
             self.propagate_privacy(out, left, low_e, high_e)
             if left.sym is not None and low_e.sym is not None and high_e.sym is not None:
-                out.sym = SMinMax("min", SMinMax("max", left.sym, low_e.sym, lb), high_e.sym, lb)
+                out.sym = detailed(SMinMax("min", SMinMax("max", left.sym, low_e.sym, lb), high_e.sym, lb),
+                                   clamped=(left.sym, low_e.sym, high_e.sym))
             return self.stamp(s, out, left.span[0], high_e.span[1])
         return left
 
@@ -5130,6 +5143,7 @@ class Compiler:
                 else:
                     new = Expr("text", lambda env, fn=fn, scale=scale, offset=offset, label=label:
                                f"{fmt((Fraction(fn(env)) - offset) / scale, 'number')} {label}")
+                    self.described(new, "shown in", expr.sym, offset, scale, label)
                 self.propagate_privacy(new, expr)
                 expr = self.stamp(s, new, expr.span[0])
                 continue
@@ -5222,6 +5236,7 @@ class Compiler:
                 for _ in range(3):
                     s.next()
                 new = Expr("text", self.case_fn(expr.fn, upper))
+                self.described(new, "text case", expr.sym, upper)
             elif s.at_words("transformed", "by"):
                 self.need(s, expr)
                 if not is_list(expr.type):
@@ -5298,6 +5313,7 @@ class Compiler:
                 new = Expr("text", lambda env, lf=lf, bf=bf, item=item:
                            bf(env).join(fmt(v, item) for v in lf(env)))
                 self.propagate_privacy(new, between)
+                self.described(new, "joined", expr.sym, between.sym, item)
             elif self.real_math_enabled() and expr.type == "real" and s.at_words("rounded", "to") and s.peek(2).kind == "NUMBER":
                 said = s.next()
                 s.next()
@@ -5353,6 +5369,7 @@ class Compiler:
                         new.sym = SRealRound(expr.sym, Fraction(step.sym.value), how, new.type)
                 else:
                     new = Expr(eb, lambda env, vf=vf, sf=sf, how=how: rounded(vf(env), sf(env), how))
+                    self.described(new, "rounded", expr.sym, step.sym, how)
                 self.propagate_privacy(new, step)
                 self.record_oracle_dep(step)
             elif s.at_word("rounded"):
@@ -5430,6 +5447,7 @@ class Compiler:
                     new = Expr("real", lambda env, vf=vf, ef=ef: real_power(vf(env), ef(env)))
                 else:
                     new = Expr("number", lambda env, vf=vf, ef=ef: power(vf(env), ef(env)))
+                    self.described(new, "power", expr.sym, exponent.sym)
                 self.propagate_privacy(new, exponent)
                 self.record_oracle_dep(expr, exponent)
             elif s.at_words("as", "a", "number") and base(expr.type) in self.choice_sets:
@@ -5457,6 +5475,7 @@ class Compiler:
                     s.fail_span("Shifting a date needs a whole number of days and a date.", (expr.span[0], base_date.span[1]), teach="types")
                 df, nf = base_date.fn, expr.fn
                 new = Expr("date", lambda env, df=df, nf=nf, sign=sign: date_add_days(df(env), sign * nf(env)))
+                self.described(new, "date shift", base_date.sym, expr.sym, sign)
                 self.propagate_privacy(new, base_date)
             elif s.at_words("from", "json", "as"):
                 self.need_text(s, expr, "read from json")
@@ -5769,13 +5788,17 @@ class Compiler:
             if want == "date":
                 out = Expr(opt("date"), lambda env: parse_date(fn(env)))
                 out.method_origin = "exact_read"
+                self.described(out, "date from text", expr.sym)
                 self.propagate_privacy(out, expr)
                 return out
             if want in self.choice_sets:
                 displays = {choice: display for choice, display in
                             zip(self.choice_sets[want].choices, self.choice_sets[want].displays)}
                 return Expr(opt(want), lambda env: displays.get(" ".join(fn(env).split()).lower()))
-            return Expr(opt(want), lambda env: read_reply(fn(env), want))
+            out = Expr(opt(want), lambda env: read_reply(fn(env), want))
+            if want == "number":
+                self.described(out, "text as number", expr.sym)
+            return out
         if {have_prim, want} == {"number", "money"} or (have_prim == "number" and want in self.currencies) or (want == "number" and have_prim in self.currencies):
             return Expr(want, fn)
         if self.is_currency(have_prim) and self.is_currency(want) and have_prim != want:
@@ -5969,6 +5992,13 @@ class Compiler:
         elif left.sym is not None or right.sym is not None:
             out.sym = self._opaque_sym(result, "this arithmetic can't be followed yet", left.sym, right.sym)
         return self.stamp(s, out, span[0], span[1])
+
+    def described(self, out, form, *parts):
+        """Keep the exact meaning of a value a proof can't follow, for a compiler backend."""
+        if all(part is not None for part in parts):
+            what = "condition" if out.type == "truth" else "value"
+            out.sym = detailed(SUnknown(out.type, f"I can't follow this {what} yet"), exact=(form, parts))
+        return out
 
     def _opaque_sym(self, type_, reason, *children):
         nested = tuple(c for c in children if c is not None)
@@ -6393,7 +6423,7 @@ class Compiler:
         elif is_list(inner.type) or is_set(inner.type) or is_map(inner.type):
             result = Expr("number", lambda env, fn=inner.fn: len(fn(env)))
             result.counts = inner.key
-            result.sym = SCollLen(inner.sym) if inner.sym is not None else inner.length_sym
+            result.sym = inner.length_sym or (inner.sym and SCollLen(inner.sym))
         else:
             s.fail_span(f'Bars give the absolute value of a number or the number of items in a collection, but '
                         f'{inner.text} is {self.describe(inner.type)}.', (inner.span[0], inner.span[1]),
@@ -6444,6 +6474,7 @@ class Compiler:
             expr.target = ("var", slot)
         elif b.fixed:
             expr.target = ("fixed", slot)
+        locations_syntax.note_variable_read(self, b, expr, s.line)
         return self.settle(expr)
 
     def bare_name(self, s):
@@ -6641,7 +6672,7 @@ class Compiler:
             out = Expr("number", lambda env: Fraction(len(lf(env))))
             out.counts = items.key
             self.propagate_privacy(out, items)
-            out.sym = SCollLen(items.sym) if items.sym is not None else items.length_sym
+            out.sym = items.length_sym or (items.sym and SCollLen(items.sym))
             return out
         if (s.at_words("number", "of") and s.peek(2).is_word("words", "letters", "lines") and s.peek(3).is_word("in")
                 and self.match_noun(s, offset=2) is None and self.match_words(s, self.patterns, 2) is None):
@@ -6653,7 +6684,7 @@ class Compiler:
             cf = coll.fn
             out = Expr("number", lambda env: Fraction(len(cf(env))))
             self.propagate_privacy(out, coll)
-            return out
+            return self.described(out, "count", coll.group or coll.items)
         extra = self.modern_the_phrase(s, the)
         if extra is not None:
             return extra
@@ -6731,7 +6762,7 @@ class Compiler:
                        teach="place")
             expr = Expr("text", lambda env: env.get(PROBLEM))
             expr.key = ("var", PROBLEM)  # so that "the problem is a broken rule" can be told (tail)
-            return expr
+            return self.described(expr, "the problem")
         nm = self.match_noun(s, singular_only=True)
         if nm is not None and s.peek(nm[1]).is_word("called"):
             return self.find_by_name(s)
@@ -6766,6 +6797,9 @@ class Compiler:
                     return sum((v for v in values if v is not None), Fraction(0))
                 out = Expr(btype, add_up)
                 self.propagate_privacy(out, coll)
+                slot = f"\0each{self.uid()}"
+                self.described(out, "total property", coll.group or coll.items, slot,
+                               SField(SVar(slot, slot, coll.kind), name, type_))
                 K = self.kinds[coll.kind]
                 if name in K.private_fields:
                     out.protected = True
@@ -7143,6 +7177,7 @@ class Compiler:
             expr.global_deps = expr.global_deps | frozenset(w.result_global_deps)
         if w.result_field_deps:
             expr.field_deps = expr.field_deps | frozenset(w.result_field_deps)
+        locations_syntax.note_workout_call(self, w, expr, s.line)
         expr.integrity = w.returns_integrity
         expr.integrity_from = w.returns_integrity_from or (f"the {w.name}" if w.returns_integrity != "verified" else None)
         if getattr(w, "read_sources", None):
@@ -7595,7 +7630,8 @@ class Compiler:
                 given, syms = self.read_record_whose(s, K, require_all=True)
                 pairs = [(f, given.get(f, lambda env: None)) for f in K.fields]
                 expr = Expr(K.name, lambda env, kn=K.name, ps=pairs: RecordValue(kn, tuple((f, fn(env)) for f, fn in ps)))
-                expr.sym = SRecord(K.name, tuple((f, syms.get(f, SConst(None, "nothing")), K.fields[f]) for f in K.fields))
+                expr.sym = detailed(SRecord(K.name, tuple((f, syms.get(f, SConst(None, "nothing")), K.fields[f]) for f in K.fields)),
+                                    missing=set(given) - set(syms))
                 self.propagate_privacy(expr, *self._last_record_exprs)
                 return self.stamp(s, expr, start)
             if nxt.is_word("whose"):
@@ -7613,7 +7649,8 @@ class Compiler:
                 given, syms = self.read_record_whose(s, K, require_all=True)
                 pairs = [(f, given.get(f, lambda env: None)) for f in K.fields]
                 expr = Expr(K.name, lambda env, kn=K.name, ps=pairs: RecordValue(kn, tuple((f, fn(env)) for f, fn in ps)))
-                expr.sym = SRecord(K.name, tuple((f, syms.get(f, SConst(None, "nothing")), K.fields[f]) for f in K.fields))
+                expr.sym = detailed(SRecord(K.name, tuple((f, syms.get(f, SConst(None, "nothing")), K.fields[f]) for f in K.fields)),
+                                    missing=set(given) - set(syms))
                 self.propagate_privacy(expr, *self._last_record_exprs)
                 return self.stamp(s, expr, start)
         alias_skip = 0
@@ -7643,7 +7680,8 @@ class Compiler:
         given, syms = self.read_record_whose(s, K, require_all=True)
         pairs = [(f, given.get(f, lambda env: None)) for f in K.fields]
         expr = Expr(K.name, lambda env, kn=K.name, ps=pairs: RecordValue(kn, tuple((f, fn(env)) for f, fn in ps)))
-        expr.sym = SRecord(K.name, tuple((f, syms.get(f, SConst(None, "nothing")), K.fields[f]) for f in K.fields))
+        expr.sym = detailed(SRecord(K.name, tuple((f, syms.get(f, SConst(None, "nothing")), K.fields[f]) for f in K.fields)),
+                                    missing=set(given) - set(syms))
         self.propagate_privacy(expr, *self._last_record_exprs)
         return self.stamp(s, expr, start)
 
@@ -8036,14 +8074,14 @@ class Compiler:
                 self.propagate_privacy(out, value)
                 if value.sym is not None:
                     out.length_sym = SWordCount(value.sym)
-                return out
+                return self.described(out, "text words", value.sym)
             if word.low == "letters":
                 out = Expr(LIST + "text", lambda env: tuple(vf(env)))
                 self.propagate_privacy(out, value)
-                return out
+                return self.described(out, "text letters", value.sym)
             out = Expr(LIST + "text", lambda env: split_lines(vf(env)))
             self.propagate_privacy(out, value)
-            return out
+            return self.described(out, "text lines", value.sym)
         s.i = mark[0]
         del self.notes[mark[1]:]
         if word.low in self.member_names or self.match_words(s, self.scope.visible()):
@@ -8169,6 +8207,7 @@ class Compiler:
                                            stage="run", recoverable=True, teach="rounding")
                     return Fraction(ord(ch))
                 out = Expr("number", char_code)
+                self.described(out, "character code", val.sym)
                 self.propagate_privacy(out, val)
                 self.record_oracle_dep(val)
                 return out
@@ -8278,6 +8317,7 @@ class Compiler:
                 s.fail_span('"the days from ... to ..." needs two dates.', (d1.span[0], d2.span[1]), teach="types")
             f1, f2 = d1.fn, d2.fn
             out = Expr("number", lambda env, f1=f1, f2=f2: date_diff_days(f1(env), f2(env)))
+            self.described(out, "date diff", d1.sym, d2.sym)
             self.propagate_privacy(out, d1, d2)
             return out
         if s.at_word("year", "month", "day", "weekday") and s.peek(1).is_word("of"):
@@ -8299,6 +8339,7 @@ class Compiler:
                     out = Expr("number", lambda env, df=df: Fraction(df(env).day))
                 else:
                     out = Expr("text", lambda env, df=df: date_weekday(df(env)))
+                self.described(out, "date part", target.sym, part)
                 self.propagate_privacy(out, target)
                 return out
             s.i = start
@@ -8342,8 +8383,10 @@ class Compiler:
                 mf = mapping.fn
                 if which == "keys":
                     out = Expr(LIST + kt, lambda env, mf=mf: mf(env).keys())
+                    self.described(out, "map keys", mapping.sym)
                 else:
                     out = Expr(LIST + vt, lambda env, mf=mf: mf(env).values())
+                    self.described(out, "map values", mapping.sym)
                 self.propagate_privacy(out, mapping)
                 return out
             s.i = start
@@ -8425,7 +8468,7 @@ class Compiler:
                     out = Expr(base_it if nonempty else opt(base_it), fn_median)
                 out.selected = nonempty
                 self.propagate_privacy(out, items)
-                return out
+                return self.described(out, which, items.sym)
             s.i = start
             del self.notes[mark:]
         j = s.i
@@ -8549,7 +8592,7 @@ class Compiler:
                             f"{self.describe(items.type)}.", items.span, teach="arith")
             out = Expr(base_item, lambda env: sum(lf(env), Fraction(0)))
             self.propagate_privacy(out, items)
-            return out
+            return self.described(out, "total", items.sym)
         if word.low == "first":
             out = Expr(item if nonempty else opt(item), lambda env: next(iter(lf(env)), None))
             out.sym = SCollFirst(items.sym, item, s.line)
@@ -8562,7 +8605,7 @@ class Compiler:
         out = Expr(item if nonempty else opt(item), last)
         out.selected = nonempty
         self.propagate_privacy(out, items)
-        return out
+        return self.described(out, "last", items.sym)
 
     def choice_step(self, s):
         words = next((w for w in (("next", "choice", "after"), ("choice", "before")) if s.at_words(*w)), None)
@@ -8700,6 +8743,7 @@ class Compiler:
                 out.sym = SRealCall(name, first.sym)
             else:
                 out = Expr("number", lambda env: square_root(ff(env)))
+                self.described(out, "square root", first.sym)
             self.propagate_privacy(out, first)
             self.record_oracle_dep(first)
             return out
@@ -8707,6 +8751,7 @@ class Compiler:
         out = Expr("number", lambda env: remainder(ff(env), sf(env)))
         self.propagate_privacy(out, first, second)
         self.record_oracle_dep(second)
+        self.described(out, "remainder", first.sym, second.sym)
         if first.sym is not None and second.sym is not None:
             out.sym = SBin("%", first.sym, second.sym, "number")
         return out
@@ -8761,6 +8806,7 @@ class Compiler:
             return values[int(n) - 1]
         expr = Expr(opt(item_type(items.type)), fn)
         self.propagate_privacy(expr, number, items)
+        self.described(expr, "item of", items.sym, number.sym)
         expr = self.stamp(s, expr, col)
         expr.check = f"If {expr.text} is not nothing:"
         if items.target is not None and items.target[0] in ("var", "field"):
@@ -8786,6 +8832,7 @@ class Compiler:
             return value[int(n) - 1]
         expr = self.stamp(s, Expr("text?", fn), col)
         self.propagate_privacy(expr, number, text)
+        self.described(expr, "letter of", text.sym, number.sym)
         expr.check = f"If {expr.text} is not nothing:"
         return expr
 
@@ -8810,7 +8857,7 @@ class Compiler:
             return None
         out = Expr(opt(kind), fn)
         self.propagate_privacy(out, name)
-        return out
+        return self.described(out, "find by name", kind, name.sym)
 
     def template(self, s, tok, encode_url=False):
         """A quoted text, with {expressions} filled in when it is said.
@@ -8996,6 +9043,7 @@ class Compiler:
                             integrity=owner.integrity,
                             integrity_from=owner.integrity_from or owner.text,
                             field_deps=owner.field_deps,
+                            items=owner.sym,
                         )
                         return coll
                     s.fail_span(
@@ -9150,6 +9198,11 @@ class Compiler:
                         kept.append(x)
                 items = kept
             return list(items)
+        locations_syntax.note_kind_use(self, kind, s.line)
+        nl_place = locations_syntax.never_leave_place(self, kind)
+        if nl_place is not None and not coll_prot:
+            coll_prot = True
+            coll_pfrom = f"{K.plural} (may never leave the {nl_place})"
         return Coll(
             kind, fn,
             protected=coll_prot, protected_from=coll_pfrom,
@@ -9961,6 +10014,8 @@ class Compiler:
         cond = Expr("truth", lambda env: test(lf(env), rf(env)))
         if phrase in TEXT_TESTS and left.sym is not None and right.sym is not None:
             cond.sym = STextTest(phrase, left.sym, right.sym)
+        elif phrase in ("comes before", "comes after"):
+            self.described(cond, "text order", left.sym, right.sym, phrase)
         cond.subject = left
         self.propagate_privacy(cond, left, right)
         return cond
@@ -10413,8 +10468,6 @@ class Compiler:
 
     @staticmethod
     def case_sym(subjects, case):
-        if case.condition is not None:
-            return None
         opts = []
         for option, _ in case.options:
             parts = []
@@ -10433,7 +10486,13 @@ class Compiler:
                 else:
                     parts.append(SCmp(val[1], subj.sym, SConst(val[2], subj.type)))
             opts.append(parts[0] if len(parts) == 1 else SBool("and", tuple(parts)))
-        return opts[0] if len(opts) == 1 else SBool("or", tuple(opts))
+        matches = opts[0] if len(opts) == 1 else SBool("or", tuple(opts))
+        if case.condition is None:
+            return matches
+        if case.condition_expr.sym is None:
+            return None
+        return detailed(SUnknown("truth", "I can't follow this condition yet"),
+                        exact=("condition", (SBool("and", (matches, case.condition_expr.sym)),)))
 
     def case_subjects(self, s):
         """Depending on <value> [and <value>]...: each subject is read once."""
@@ -11209,8 +11268,8 @@ class Compiler:
     def problem_kind(self, s):
         """'the problem is [not] a broken rule': what kind of problem it is (section 8.5).
         'the problem is [not] no model' takes no article."""
-        test = self.problem_named(s)[2]
-        return Expr("truth", lambda env: test(env.get(PROBLEM_ERROR)))
+        key, _, test = self.problem_named(s)
+        return self.described(Expr("truth", lambda env: test(env.get(PROBLEM_ERROR))), "problem kind", key[1])
 
     def problem_named(self, s, raised=False):
         """A kind of problem where it is used: (what tells it apart, how it is written, its test of a
@@ -11475,7 +11534,7 @@ class Compiler:
         cond.subject = left
         self.propagate_privacy(cond, left, right)
         self.record_oracle_dep(right)
-        return cond
+        return self.described(cond, "divisible", left.sym, right.sym, check)
 
     def compare(self, s, op, left, right):
         from ._multiplicity import counted_facts
@@ -11820,6 +11879,7 @@ class Compiler:
             s.fail_span(f"{cap(expr.text)} is {self.describe(expr.type)}, not an amount of money {label}.",
                         expr.span, hint='Use "shown in <unit>" for other measured values.', teach="arith")
         shown = Expr("text", lambda env, fn=expr.fn: f"{fmt(Fraction(fn(env)) * scale, currency)} {label}")
+        self.described(shown, "shown per", expr.sym, scale, currency, label)
         self.propagate_privacy(shown, expr)
         return self.stamp(s, shown, expr.span[0])
 
@@ -12059,6 +12119,8 @@ class Compiler:
                     error.trace.append(line)
                 raise
         step.sym = getattr(fn, "sym", None)
+        if step.sym is not None:
+            detailed(step.sym, watched=True, focus=getattr(fn, "focus_sym", None))
         waits = getattr(fn, "waits", None)
         if waits is not None:
             async def waiting(env):
@@ -12356,6 +12418,7 @@ class Compiler:
             steps = self._program_inner(lines)
             from . import _residency
             _residency.finalize(self)
+            locations_syntax.finalize(self)
             from . import _intent
             _intent.finish(self)
             handles = self.linear_handles
@@ -13137,6 +13200,9 @@ class Compiler:
         perspective_try_claims = []
         self.perspective_try_claim_stack.append(perspective_try_claims)
         self.trying += 1
+        covers_outage = locations_syntax.try_covers_outage(self, lines, i + 1)
+        if covers_outage:
+            self.try_outage_depth = getattr(self, "try_outage_depth", 0) + 1
         self.try_saw_protected_stack.append(None)
         self.try_saw_opinion_stack.append(None)
         self.try_called_procs_stack.append([])
@@ -13144,6 +13210,8 @@ class Compiler:
         try:
             tried = self.block(line.children)
         finally:
+            if covers_outage:
+                self.try_outage_depth -= 1
             self.trying -= 1
             self.perspective_try_claim_stack.pop()
             try_prot = self.try_saw_protected_stack.pop()
@@ -13168,8 +13236,6 @@ class Compiler:
         est_mark = len(self.establish_checks)
         fset_mark = len(self.field_set_opinion_checks)
         handler_call_start = len(self.integrity_call_sites)
-        if try_prot is not None:
-            policy_syntax.push_pc_protected(self, try_prot[0], try_prot[1])
         if try_op is not None:
             policy_syntax.push_pc_integrity(self, "opinion", try_op[0], try_op[1])
         try:
@@ -13197,16 +13263,26 @@ class Compiler:
                 scope.names[PROBLEM] = Binding(PROBLEM, "text")
                 scope.names[PROBLEM_ERROR] = Binding(PROBLEM_ERROR, "text")
                 self.e5_try_global_write_stack.append(handler_global_writes)
+                clause_names = caught_names[-1]
+                transport_only = (
+                    clause_names is not None
+                    and set(clause_names).issubset(
+                        {"network outage"} if seconds is not None else {"network outage", "timeout"}
+                    )
+                )
+                push_prot = try_prot is not None and not transport_only
+                if push_prot:
+                    policy_syntax.push_pc_protected(self, try_prot[0], try_prot[1])
                 try:
                     fallback = self.block(fails_line.children, scope)
                 finally:
+                    if push_prot:
+                        policy_syntax.pop_pc_protected(self)
                     self.e5_try_global_write_stack.pop()
                 clauses.append((tests, fallback))
                 known = known & self.present
                 k += 1
         finally:
-            if try_prot is not None:
-                policy_syntax.pop_pc_protected(self)
             if try_op is not None:
                 policy_syntax.pop_pc_integrity(self)
         if try_called:
@@ -13268,27 +13344,32 @@ class Compiler:
 
         def attempt(env):
             max_tries, _ = check_retry_args(env)
-            for idx in range(max_tries):
-                restore = None if deferred_cleanup else env.world.snapshot(env)
-                try:
-                    run(tried, env)
-                    return
-                except EnglishError as error:
-                    if not error.recoverable:
+            locations_syntax.enter_try(env.world)
+            try:
+                for idx in range(max_tries):
+                    locations_syntax.begin_try_attempt(env.world)
+                    restore = None if deferred_cleanup else env.world.snapshot(env)
+                    try:
+                        run(tried, env)
+                        return
+                    except EnglishError as error:
+                        if not error.recoverable:
+                            raise
+                        if restore is not None:
+                            restore()
+                        if idx + 1 < max_tries and matches_clause(error):
+                            continue
+                        for tests, fallback in clauses:
+                            if tests is None or any(test(error) for test in tests):
+                                inner = Env(env)
+                                inner.vars[PROBLEM] = error.message
+                                inner.vars[PROBLEM_ERROR] = error
+                                for inner_step in fallback:
+                                    inner_step(inner)
+                                return
                         raise
-                    if restore is not None:
-                        restore()
-                    if idx + 1 < max_tries and matches_clause(error):
-                        continue
-                    for tests, fallback in clauses:
-                        if tests is None or any(test(error) for test in tests):
-                            inner = Env(env)
-                            inner.vars[PROBLEM] = error.message
-                            inner.vars[PROBLEM_ERROR] = error
-                            for inner_step in fallback:
-                                inner_step(inner)
-                            return
-                    raise
+            finally:
+                locations_syntax.exit_try(env.world)
 
         waiting = may_wait(tried) or any(may_wait(fallback) for _, fallback in clauses) or \
             (either is not None and may_wait(either)) or seconds is not None or cond is not None or rw_fn is not None
@@ -13298,66 +13379,36 @@ class Compiler:
             strands = world.strands
             strand = strands.current
             max_tries, delay = check_retry_args(env)
-            for idx in range(max_tries):
-                limit = None
-                if seconds is not None or cond is not None:
-                    length = await awaited(seconds, env) if seconds is not None else None
-                    limit = Limit(None if length is None else strands.now() + length,
-                                  None if cond is None else (lambda: cond(env)), length, said if cond else None)
-                holding = strands.shared and may_wait(tried)
-                if holding:
-                    hold, mark = strands.hold_begin()
-                else:
-                    restore = None if deferred_cleanup else world.snapshot(env)
-                if limit is not None:
-                    strand.limits.append(limit)
-                try:
-                    if limit is not None and limit.test is not None and not limit.test():
-                        raise limit.problem(True)
-                    await carry_out(tried, Env(env))
-                except EnglishError as error:
+            locations_syntax.enter_try(world)
+            try:
+                for idx in range(max_tries):
+                    locations_syntax.begin_try_attempt(world)
+                    limit = None
+                    if seconds is not None or cond is not None:
+                        length = await awaited(seconds, env) if seconds is not None else None
+                        limit = Limit(None if length is None else strands.now() + length,
+                                      None if cond is None else (lambda: cond(env)), length, said if cond else None)
+                    holding = strands.shared and may_wait(tried)
                     if holding:
-                        strands.hold_end(hold, mark, deferred_cleanup)
-                    if not error.recoverable:
-                        raise
-                    if not holding and restore is not None:
-                        restore()
-                    owner = getattr(error, "owner", None)
-                    if owner is not None and owner is not limit:
-                        raise
-                    if idx + 1 < max_tries and matches_clause(error):
-                        if delay is not None and delay > 0:
-                            await Pause(("time", strands.now() + delay))
-                        continue
-                    for tests, fallback in clauses:
-                        if tests is None or any(test(error) for test in tests):
-                            inner = Env(env)
-                            inner.vars[PROBLEM] = error.message
-                            inner.vars[PROBLEM_ERROR] = error
-                            await carry_out(fallback, inner)
-                            return
-                    raise
-                except _Signal:
-                    if holding:
-                        strands.hold_end(hold, mark, True)
-                    raise
-                except GeneratorExit:
-                    if holding:
-                        strands.hold_end(hold, mark, deferred_cleanup)
+                        hold, mark = strands.hold_begin()
                     else:
-                        strand.hold = None
-                    raise
-                except BaseException:
-                    if holding:
-                        strands.hold_end(hold, mark, deferred_cleanup)
-                    raise
-                finally:
-                    if limit is not None and limit in strand.limits:
-                        strand.limits.remove(limit)
-                if holding:
+                        restore = None if deferred_cleanup else world.snapshot(env)
+                    if limit is not None:
+                        strand.limits.append(limit)
                     try:
-                        strands.hold_end(hold, mark, True)
+                        if limit is not None and limit.test is not None and not limit.test():
+                            raise limit.problem(True)
+                        await carry_out(tried, Env(env))
                     except EnglishError as error:
+                        if holding:
+                            strands.hold_end(hold, mark, deferred_cleanup)
+                        if not error.recoverable:
+                            raise
+                        if not holding and restore is not None:
+                            restore()
+                        owner = getattr(error, "owner", None)
+                        if owner is not None and owner is not limit:
+                            raise
                         if idx + 1 < max_tries and matches_clause(error):
                             if delay is not None and delay > 0:
                                 await Pause(("time", strands.now() + delay))
@@ -13370,7 +13421,42 @@ class Compiler:
                                 await carry_out(fallback, inner)
                                 return
                         raise
-                return
+                    except _Signal:
+                        if holding:
+                            strands.hold_end(hold, mark, True)
+                        raise
+                    except GeneratorExit:
+                        if holding:
+                            strands.hold_end(hold, mark, deferred_cleanup)
+                        else:
+                            strand.hold = None
+                        raise
+                    except BaseException:
+                        if holding:
+                            strands.hold_end(hold, mark, deferred_cleanup)
+                        raise
+                    finally:
+                        if limit is not None and limit in strand.limits:
+                            strand.limits.remove(limit)
+                    if holding:
+                        try:
+                            strands.hold_end(hold, mark, True)
+                        except EnglishError as error:
+                            if idx + 1 < max_tries and matches_clause(error):
+                                if delay is not None and delay > 0:
+                                    await Pause(("time", strands.now() + delay))
+                                continue
+                            for tests, fallback in clauses:
+                                if tests is None or any(test(error) for test in tests):
+                                    inner = Env(env)
+                                    inner.vars[PROBLEM] = error.message
+                                    inner.vars[PROBLEM_ERROR] = error
+                                    await carry_out(fallback, inner)
+                                    return
+                            raise
+                    return
+            finally:
+                locations_syntax.exit_try(world)
 
         async def either_waiting(env):
             try:
@@ -13468,7 +13554,7 @@ class Compiler:
             leaves = leaves or self.leaves(either)
             answers = answers or self.answers(either)
         step.answers, step.leaves = answers, leaves
-        step.sym = STry(
+        step.sym = detailed(STry(
             tuple(getattr(st, "sym", None) for st in tried),
             tuple((tests, tuple(getattr(st, "sym", None) for st in fb)) for tests, fb in clauses),
             tuple(getattr(st, "sym", None) for st in (either or ())),
@@ -13476,7 +13562,7 @@ class Compiler:
             caught_names=tuple(caught_names),
             retry_count_sym=retry_count.sym if retry_count is not None else None,
             retry_wait_sym=retry_wait.sym if retry_wait is not None else None,
-        )
+        ), cleanup=deferred_cleanup)
         return k + (0 if either is None else 1), step
 
     def atomic_block(self, s):
@@ -13548,6 +13634,10 @@ class Compiler:
         from . import _residency
         if _residency.declaration_ahead(self, s):
             return _residency.declaration(self, s)
+        if locations_syntax.declaration_ahead(self, s):
+            return locations_syntax.declaration(self, s)
+        if locations_syntax.block_ahead(self, s):
+            return locations_syntax.compile_block(self, s)
         from . import _confirmed_cache
         if _confirmed_cache.ahead(s, self):
             result = _confirmed_cache.statement(self, s)
@@ -18848,6 +18938,7 @@ class Compiler:
         holds = cond if stated else (lambda env: not cond(env))
         rule_sym = cond_expr.sym if stated else (SNot(cond_expr.sym) if cond_expr.sym is not None else None)
         if maybe:
+            unless_nothing = rule_sym
             value, test = left.fn, holds
             holds = lambda env: value(env) is None or test(env)  # noqa: E731
             rule_sym = None
@@ -18863,6 +18954,7 @@ class Compiler:
             self.has_promises = True
             self.has_provably_rules = True
             self.provably_rule_texts.add(rule.text)
+        rule.unless_nothing = unless_nothing if maybe else None
         K.rules.append(rule)
 
         def step(env):
@@ -18882,7 +18974,7 @@ class Compiler:
                         hint=hint_text,
                         teach="rule_broken")
             world.rules.setdefault(kind, []).append(rule)
-        step.sym = SNoop()
+        step.sym = detailed(SNoop(), sentence="rule", rule=rule)
         return step
 
     def in_domain(self, s, left):
@@ -18954,7 +19046,7 @@ class Compiler:
 
         def step(env, k=K.name, p=prop_name, rt=rule_text, vt=ur.val_type):
             env.world.add_unique_rule(k, p, rt, vt)
-        step.sym = SNoop()
+        step.sym = detailed(SNoop(), sentence="unique_rule", rule=ur)
         return step
 
     def _collect_rule_props(self, sym, kind_name, primary_prop):
@@ -19618,6 +19710,7 @@ class Compiler:
             s.fail(f'{cap(article(K.word))}\'s {fname} is permanent, so it cannot be kept or changed.', ftok, teach="permanent")
         if fname in self.forgettable_fields(K.name):
             s.fail_span('A forgettable field cannot be kept by a repeating rule.', (ftok.col, len(ftok.text)), teach="privacy")
+        locations_syntax.note_kind_use(self, K.name, s.line)
         if self.structured:
             writer_kinds = tuple(self.kinds[k] for k in self.ancestors(K.name) if k in self.kinds)
             self.structured.writer_guard.authorize(
@@ -19797,6 +19890,8 @@ class Compiler:
                 if thing is not None and not thing.removed:
                     set_one(world, thing, env, changes)
         kept_step = self.keeper_step(line, apply, changes)
+        detailed(kept_step.sym, sentence="keep_field", kind=K.name, prop=fname, thing_slot=thing_slot,
+                 value=value.sym, val_type=want)
         if not bidirectional:
             return kept_step
         _lenses.link(self, s, ftok, owner, fname, *formula, *both)
@@ -19926,7 +20021,9 @@ class Compiler:
                     if fits != (mark in thing.marks):
                         env.world.mark(thing, mark, fits)
                         changes.append(f"{thing.name} being {name}")
-        return self.keeper_step(line, apply, changes)
+        kept_step = self.keeper_step(line, apply, changes)
+        detailed(kept_step.sym, sentence="keep_adj", kind=K.name, adj=adj.name, thing_slot=thing_slot, cond=cond.sym)
+        return kept_step
 
     def define_keep_list(self, s):
         start = s.next()
@@ -20211,7 +20308,7 @@ class Compiler:
             world.keepers.append((line, reconcile))
             reconcile(world)
             world.changed = True
-        step.sym = SNoop()
+        step.sym = detailed(SNoop(), sentence="keep_list")
         return step
 
     def keeper_step(self, line, apply, changes):
@@ -20272,7 +20369,7 @@ class Compiler:
 
         def step(env):
             env.world.settlers.append((line, run))
-        step.sym = SNoop()
+        step.sym = detailed(SNoop(), sentence="settled", body=tuple(getattr(st, "sym", None) for st in body), line=line)
         return step
 
     def parse_trigger(self, s, usage):
@@ -20610,7 +20707,13 @@ class Compiler:
                     adj.stored or adj.local, line, atok.low, handler_snapshot=snap,
                 ))
             env.world.changed = True
-        step.sym = SNoop()
+        trigger_info = tuple(
+            (K.name, thing_key, adj, None if negated is None else (not negated), bool(adj.stored or adj.local))
+            for K, thing_key, adj, negated, _, _ in triggers
+        )
+        step.sym = detailed(SNoop(), sentence="reaction", triggers=trigger_info, shared=shared,
+                            body=tuple(getattr(st, "sym", None) for st in body), text=text, line=line,
+                            async_mode=async_mode, route=route_block is not None)
         return step
 
     # libraries ----------------------------------------------------------
@@ -20686,7 +20789,7 @@ class Compiler:
                 inner(env)
                 if index < len(steps) - 1 and (env.world.settlers or env.world.keepers):
                     env.world.settle(s.line)
-        step.sym = SSeq(tuple(getattr(st, "sym", SNoop()) for st in steps))
+        step.sym = detailed(SSeq(tuple(getattr(st, "sym", SNoop()) for st in steps)), turns=True)
         return step
 
     def use_library(self, s):
@@ -20724,7 +20827,7 @@ class Compiler:
                     inner(env)
                     if index < len(steps) - 1 and (env.world.settlers or env.world.keepers):
                         env.world.settle(s.line)
-            combined_step.sym = SSeq(tuple(getattr(st, "sym", SNoop()) for st in steps))
+            combined_step.sym = detailed(SSeq(tuple(getattr(st, "sym", SNoop()) for st in steps)), turns=True)
             return combined_step
         parts = import_parts(s.toks[s.i:])
         if parts is not None:
@@ -21013,7 +21116,7 @@ class Compiler:
                 inner(world.globals)
                 if world.settlers or world.keepers:  # each top-level sentence of a chapter is a turn too
                     world.settle(inner.line)
-        step.sym = SSeq(tuple(getattr(st, "sym", None) for st in steps))
+        step.sym = detailed(SSeq(tuple(getattr(st, "sym", None) for st in steps)), turns=True)
         return step
 
     def shared_by(self, unit):
@@ -21102,6 +21205,10 @@ class Compiler:
                    teach="taken")
 
     def prepare_source(self, source, unit):
+        from ._languages import prepare_multilingual
+        lowered = prepare_multilingual(source, unit)
+        if lowered is not None:
+            return lowered.source
         if "single-use" in source.lower() or "consuming" in source.lower():
             source = self.linear_handles.prepare_source(source, unit)
         from ._migrations import extract_upgrades
@@ -21538,7 +21645,8 @@ class Compiler:
             for f in K.fields
         )
         adj_names = getattr(self, "last_thing_adj_names", ())
-        create_sym = SCreate(K.name, slot, field_syms, tuple(adj_names), s.line, display=display)
+        create_sym = detailed(SCreate(K.name, slot, field_syms, tuple(adj_names), s.line, display=display),
+                              missing=set(values) - set(syms))
         rchecks = getattr(self, "last_whose_ref_checks", ())
         step.sym = SSeq(rchecks + (create_sym,)) if rchecks else create_sym
         return self.changing(step)
@@ -21621,7 +21729,7 @@ class Compiler:
             for f in K.fields
         )
         self.last_new_thing_sym = detailed(SCreate(K.name, None, field_syms, adj_names, s.line, display=display),
-                                           named=name and (name.sym,))
+                                           named=name and (name.sym,), missing=set(values) - set(syms))
         return kind, self.maker(K, marks, values, name_of, values.form_spec)
 
     def thing_head(self, s):
@@ -22156,6 +22264,7 @@ class Compiler:
             binding.slot = self.slot(name, self.unit)
             policy_syntax.record_opinion_write(self, "global", binding.slot, value, s.line.number)
         slot = binding.slot
+        locations_syntax.note_let(self, binding, value, s.line)
         self.page_privacy.record_alias(("var", slot), value)
         self.scope.names[slot] = binding
         self.declare("variable", name, s.line, (toks[0].col, toks[-1].end - toks[0].col),
@@ -22616,6 +22725,7 @@ class Compiler:
                 target.span, teach="evidence",
             )
         self.assignment_fit(s, target, new, value)
+        locations_syntax.note_assignment(self, target, new, value, s.line)
         from ._multiplicity import proves_nonempty
         forgettable_copy = None
         if (new.protected_from or "").startswith("forgettable field "):
@@ -22916,6 +23026,7 @@ class Compiler:
             self.changing(step)
         if target.target[0] == "field":
             step.focus = target.target[1].fn
+            step.focus_sym = target.target[1].sym
         shown_text = expr_text or new.text or value.text
         if target.target[0] == "var":
             assign_sym = SAssign("var", target.target[1], None, new.sym, s.line, val_type=want, expr_text=shown_text,
@@ -22954,6 +23065,7 @@ class Compiler:
             to_err = True
         self.end(s)
         self.sayable(s, value)
+        locations_syntax.check_say(self, s, value)
         explanation_source = explain_syntax.protected_explanation_source(self, value)
         if explanation_source is not None:
             s.fail_span(
@@ -22986,7 +23098,7 @@ class Compiler:
                         hint='For an empty line, write: Say "".', teach="blank_line")
         self.record_effect("user", s.line, replayable=True)
         step = lambda env: env.world.out("")
-        step.sym = SNoop()
+        step.sym = detailed(SNoop(), sentence="blank line", line=s.line)
         return step
 
     def answer(self, s):
@@ -23018,6 +23130,7 @@ class Compiler:
         value = self.answer_value(s)
         reason_expr = value.reason_expr
         value, ref_check = self.wrap_for_refinement(s, value, want_type, s.line)
+        locations_syntax.note_return(self, value, s.line)
         fn = value.fn
         reason_fn = reason_expr.fn if reason_expr is not None else None
         is_suppose_ret = self.counterfactual_return is not None
@@ -23919,6 +24032,7 @@ class Compiler:
                 if env.world.formal_assumptions:
                     env.world.check_formal_assumptions(ln)
             step.focus = tf
+            step.focus_sym = thing.sym
             step.sym = SAssign("field", thing.sym, prop_name, SConst(disp, klife.choice_set), s.line,
                                thing_kind=K.name, val_type=klife.choice_set, expr_text=disp, lifecycle_spec=klife)
             return self.changing(step)
@@ -23934,6 +24048,7 @@ class Compiler:
             if env.world.formal_assumptions:
                 env.world.check_formal_assumptions(line_now)
         step.focus = tf  # it changes a stored adjective of one thing
+        step.focus_sym = thing.sym
         step.sym = SSetAdj(thing.sym, adj.name, not negated, s.line)
         return self.changing(step)
 
@@ -24421,7 +24536,9 @@ class Compiler:
                     continue
                 world.out(again[base_ask_t] if ref is not None else again[plain_type])
             env.vars[slot] = value
-        step.sym = SAsk(slot, name, "ask", type_, s.line, origin=fallbacks_syntax.untraced_sym())
+        plain = not json_reply and ref is None and pattern is None and plain_type in ASKABLE and question.sym is not None
+        ask_sym = SAsk(slot, name, "ask", type_, s.line, origin=fallbacks_syntax.untraced_sym())
+        step.sym = detailed(ask_sym, question=question.sym, plain=True) if plain else ask_sym
         return step
 
     # asking a model, and judging (section 7.8) ---------------------------
@@ -25263,18 +25380,23 @@ class Compiler:
                 hint = None
                 if subject is not None:
                     hint = f"In fact, {subject.text} is {fmt(subject.fn(env), subject.type)}."
-                if world.testing is not None:  # --test: note it, and go on
+                if world.testing is not None:
+                    from ._languages import remap_line_from_source_map
+                    shown_line = remap_line_from_source_map(line)
                     unit = getattr(line, "unit", None)
                     file = unit.file if unit is not None and unit.kind == "chapter" else None
-                    world.testing.append(Example(file, line.number, line.text.strip(), False, hint))
+                    world.testing.append(Example(file, shown_line.number, shown_line.text.strip(), False, hint))
                     return
                 raise EnglishError("This example doesn't hold.", stage="run", hint=hint, teach="example")
             world.examples += 1
             if world.testing is not None:
+                from ._languages import remap_line_from_source_map
+                shown_line = remap_line_from_source_map(line)
                 unit = getattr(line, "unit", None)
                 file = unit.file if unit is not None and unit.kind == "chapter" else None
-                world.testing.append(Example(file, line.number, line.text.strip(), True, None))
-        step.sym = SNoop(exprs=(cond.sym,) if cond.sym is not None else ())
+                world.testing.append(Example(file, shown_line.number, shown_line.text.strip(), True, None))
+        step.sym = detailed(SNoop(exprs=(cond.sym,) if cond.sym is not None else ()), sentence="example", line=line,
+                            subject=subject and (subject.text, subject.sym, subject.type))
         return step
 
     def _check_generatable_type(self, s, ftype, tok, seen=None):
@@ -25754,9 +25876,12 @@ class Compiler:
         limit = getattr(s, "concurrency_limit", None)
         step = self.together_step(name, items, loop, body, group, pos_name=pos_binding.name if pos_binding else None,
                                   concurrency_limit=limit)
-        step.sym = replace(step.sym, line=s.line, loop=SLoop(
+        loop_sym = SLoop(
             "each", None, None, None, step.sym.exprs, s.line, loop, item_slot=binding.slot,
-            source=getattr(source, "sym", None)))
+            source=getattr(source, "sym", None))
+        detailed(loop_sym, group=chosen, position=pos_binding.slot if pos_binding else None,
+                 together=True, limit=limit)
+        step.sym = replace(step.sym, line=s.line, loop=loop_sym)
         step.native_parallel_safety = safety
         self.note_loop(s.line, "for_each", effects, body, source_kind=src_kind, item_type=binding.type,
                        together=True, limit=limit)
@@ -26227,6 +26352,7 @@ class Compiler:
             self.call_edges.append((self.verb, proc, arg_tags, s.line))
         if self.current_reaction_effects is not None:
             self.current_reaction_effects.called_procs.append((proc, s.line))
+        locations_syntax.note_proc_call(self, proc, s.line)
         for ab in self.atomic_stack:
             ab.called_procs.append((proc, s.line))
         if self.property_test_stack:
@@ -28743,7 +28869,7 @@ class Program:
 
     def run(self, out=print, ask=None, trace=None, model=None, judge=None, testing=False, *, judges=None,
             panel_providers=None, simulated=False, web=None, err=None, cli_args=(), blocked_env=(), seed=None,
-            session=None, revision_ledger=None, checked_rules=None):
+            session=None, revision_ledger=None, checked_rules=None, places=None):
         """Carry out the program. `ask` takes a question and returns the reply,
         or None (or raises EOFError) when input has ended; by default it reads
         a line from standard input.
@@ -28771,6 +28897,7 @@ class Program:
         next time something is due."""
         world = World(out, ask, model, judge, judges, web=web, err=err, cli_args=cli_args, blocked_env=blocked_env,
                       seed=seed, testing=testing)
+        world.places = places
         from ._panels import validate_provider_bindings
         world.panel_providers = validate_provider_bindings(panel_providers)
         self._bind_project(world, cli_args)
@@ -28811,6 +28938,12 @@ class Program:
         except _EndProgram as end_sig:
             world.exit_status = end_sig.status
             explicit_end_success = bool(getattr(end_sig, "explicit", False) and end_sig.status == 0)
+        except EnglishError as error:
+            lang = getattr(self.compiler.main, "source_language", None)
+            if lang:
+                from ._languages import localize_error
+                localize_error(error, lang)
+            raise
         except RecursionError:
             raise EnglishError("This program nests more deeply than I can follow.", stage="run",
                                teach="depth") from None
@@ -28824,7 +28957,7 @@ class Program:
 
     async def run_async(self, out=print, ask=None, trace=None, model=None, judge=None, *, judges=None,
                         panel_providers=None, on_world=None, simulated=False, web=None, err=None, cli_args=(), blocked_env=(), seed=None,
-                        session=None, revision_ledger=None, checked_rules=None):
+                        session=None, revision_ledger=None, checked_rules=None, places=None):
         """Run with listeners that may be awaitable: any question, anywhere, may wait for its
         answer, and the program's strands (section 12) take turns meanwhile.
 
@@ -28834,6 +28967,7 @@ class Program:
         """
         world = World(out, ask, model, judge, judges, web=web, err=err, cli_args=cli_args, blocked_env=blocked_env,
                       seed=seed)
+        world.places = places
         from ._panels import validate_provider_bindings
         world.panel_providers = validate_provider_bindings(panel_providers)
         self._bind_project(world, cli_args)
@@ -28878,6 +29012,12 @@ class Program:
         except _EndProgram as end_sig:
             world.exit_status = end_sig.status
             explicit_end_success = bool(getattr(end_sig, "explicit", False) and end_sig.status == 0)
+        except EnglishError as error:
+            lang = getattr(self.compiler.main, "source_language", None)
+            if lang:
+                from ._languages import localize_error
+                localize_error(error, lang)
+            raise
         except RecursionError:
             raise EnglishError("This program nests more deeply than I can follow.", stage="run",
                                teach="depth") from None
@@ -28953,6 +29093,7 @@ class Program:
 
 def compile_source(source, folder=None, name=None, read=None, *, unfinished=False, prove=True):
     """`prove=False` skips the proofs, to see what a program that breaks its promises would do."""
+    compiler = None
     try:
         with no_digit_limit():
             compiler = Compiler(folder, name, read)
@@ -28966,6 +29107,12 @@ def compile_source(source, folder=None, name=None, read=None, *, unfinished=Fals
         elif not unfinished:
             from ._intent import unfinished_error
             raise unfinished_error(compiler.unfinished[0])
+    except EnglishError as error:
+        lang = getattr(getattr(compiler, "main", None), "source_language", None)
+        if lang:
+            from ._languages import localize_error
+            localize_error(error, lang)
+        raise
     except RecursionError:
         raise EnglishError("This program nests more deeply than I can follow.", teach="sentence_form") from None
     compiler.main.source = source
@@ -29062,6 +29209,7 @@ def prove_source(source, folder=None, name=None, read=None, *, prover="simplex",
             stage="compile",
             teach="promise_unknown",
         )
+    compiler = None
     try:
         with no_digit_limit():
             compiler = Compiler(folder, name, read)
@@ -29153,7 +29301,11 @@ def prove_source(source, folder=None, name=None, read=None, *, prover="simplex",
                         is_top_level=v.is_top_level,
                         assumptions=frozenset(v.assumptions),
                     ))
-            return results + unfinished_results(compiler), compiler.proved_rules, compiler
+            proved_tuple = (results + unfinished_results(compiler), compiler.proved_rules, compiler)
+            if getattr(compiler.main, "source_language", None):
+                from ._languages import remap_proof_results
+                return remap_proof_results(proved_tuple)
+            return proved_tuple
         results = compiler.check_promises(steps, linting=True, check_rules=True)
         if compiler.compared_with:
             from ._regression import proof_results
@@ -29223,9 +29375,19 @@ def prove_source(source, folder=None, name=None, read=None, *, prover="simplex",
                                 continue
                         upgraded.append(r)
                     results = upgraded
+    except EnglishError as error:
+        lang = getattr(getattr(compiler, "main", None), "source_language", None)
+        if lang:
+            from ._languages import localize_error
+            localize_error(error, lang)
+        raise
     except RecursionError:
         raise EnglishError("This program nests more deeply than I can follow.", teach="sentence_form") from None
-    return results + unfinished_results(compiler), compiler.proved_rules, compiler
+    proved_tuple = (results + unfinished_results(compiler), compiler.proved_rules, compiler)
+    if getattr(compiler.main, "source_language", None):
+        from ._languages import remap_proof_results
+        return remap_proof_results(proved_tuple)
+    return proved_tuple
 
 
 def compile_file(path):

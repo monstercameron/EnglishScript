@@ -1,0 +1,962 @@
+from __future__ import annotations
+
+import argparse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import sys
+import urllib.error
+import urllib.request
+
+from . import compile_source
+from ._locations import (
+    _kind_residence,
+    from_wire_value,
+    to_wire_value,
+)
+from ._residency import (
+    TransferAdapter,
+    _check_schema_supported,
+    _close_schema,
+    _freeze_schema,
+    _nested_kinds,
+)
+from .compiler import base, carry_out, is_list, is_opt, may_wait
+from .lexer import EnglishError, read_source
+from .runtime import Env, Pause, Strands
+from .web_targets import BuildArtifact, build_web_app
+
+
+_PARAM_PREPS = (
+    "with", "from", "for", "at", "by", "in", "on", "of",
+    "as", "under", "over", "into", "onto", "through", "across", "about",
+)
+_DIGIT_WORDS = {
+    "0": "zero", "1": "one", "2": "two", "3": "three", "4": "four",
+    "5": "five", "6": "six", "7": "seven", "8": "eight", "9": "nine",
+}
+
+
+def _place_slug(place: str) -> str:
+    return "_".join(place.strip().casefold().split())
+
+
+def _crossing_words(crossing_id: str) -> str:
+    words = []
+    for part in crossing_id.replace("-", "_").split("_"):
+        if not part:
+            continue
+        if part.isdigit():
+            words.extend(_DIGIT_WORDS[ch] for ch in part)
+        else:
+            letters = "".join(ch for ch in part.casefold() if ch.isalpha())
+            if letters:
+                words.append(letters)
+    return " ".join(words) or "step"
+
+
+def _article(word: str) -> str:
+    return "an" if word[:1].lower() in "aeiou" else "a"
+
+
+def _default_literal_for_type(compiler, type_key: str) -> str:
+    if is_opt(type_key):
+        return "nothing"
+    plain = base(type_key)
+    ref = compiler.refinements.get(plain)
+    while ref is not None:
+        plain = ref.base_type
+        ref = compiler.refinements.get(plain)
+    if plain == "text":
+        return '""'
+    if plain == "number":
+        return "0"
+    if plain == "money":
+        return "$0"
+    if plain == "percent":
+        return "0%"
+    if plain == "yes or no":
+        return "no"
+    if plain == "time":
+        return "0 seconds"
+    if plain == "date":
+        return "2000-01-01"
+    if is_list(plain):
+        return "an empty list"
+    if compiler.is_currency(plain):
+        sym = compiler.currencies.get(plain, (None, 2))[0]
+        return f"{sym}0" if sym else f"{plain} 0"
+    raise EnglishError(f'Cannot synthesize a zero default for crossing reply type "{compiler.type_text(type_key)}".')
+
+
+def _unfreeze(obj):
+    if hasattr(obj, "items"):
+        return {k: _unfreeze(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_unfreeze(v) for v in obj]
+    return obj
+
+
+def _render_block_lines(line, indent_delta: int = 0) -> list[str]:
+    pad = " " * max(0, line.indent + indent_delta)
+    out = [pad + line.text.strip()]
+    for child in line.children:
+        out.extend(_render_block_lines(child, indent_delta))
+    return out
+
+
+def _render_cross_sentence(frame, indent: int) -> str:
+    pad = " " * max(0, indent)
+    parts = [f'Cross to the {frame.to_place} as "{frame.crossing_id}"']
+    if frame.key_expr is not None:
+        parts.append(f"keyed by {frame.key_expr.text}")
+    if frame.input_specs:
+        names = [name for name, _, _ in frame.input_specs]
+        parts.append("sending " + _join_names(names))
+    if frame.output_specs:
+        names = [name for name, _, _ in frame.output_specs]
+        parts.append("receiving " + _join_names(names))
+    return pad + " ".join(parts) + "."
+
+
+def _join_names(names: list[str]) -> str:
+    if len(names) == 1:
+        return names[0]
+    if len(names) == 2:
+        return f"{names[0]} and {names[1]}"
+    return ", ".join(names[:-1]) + f", and {names[-1]}"
+
+
+def _render_with_crossings(line, crossing_by_line_number: dict, indent_delta: int = 0) -> list[str]:
+    out = [" " * max(0, line.indent + indent_delta) + line.text.strip()]
+    for child in line.children:
+        if child.number in crossing_by_line_number:
+            frame = crossing_by_line_number[child.number]
+            out.append(_render_cross_sentence(frame, child.indent + indent_delta))
+        else:
+            out.extend(_render_with_crossings(child, crossing_by_line_number, indent_delta))
+    return out
+
+
+def _line_spans_by_kind(compiler):
+    kind_places = {}
+    never_leave_by_kind = {}
+    for kname in compiler.kinds:
+        place, never = _kind_residence(compiler, kname)
+        if place is not None:
+            kind_places[kname] = place
+            if never:
+                never_leave_by_kind[kname] = place
+    return kind_places, never_leave_by_kind
+
+
+def _transitive_touches(compiler):
+    verb_touches = {}
+    for vid, entries in getattr(compiler, "location_verb_touches", {}).items():
+        acc = set()
+        for locks, _ in entries:
+            acc.update(locks)
+        verb_touches[vid] = acc
+    workout_touches = {}
+    for wid, entries in getattr(compiler, "location_workout_touches", {}).items():
+        acc = set()
+        for locks, _ in entries:
+            acc.update(locks)
+        workout_touches[wid] = acc
+    changed = True
+    while changed:
+        changed = False
+        for caller_verb, callee_proc, current_place, _, in_reaction, _ in getattr(compiler, "location_call_edges", ()):
+            if caller_verb is None or current_place is not None or in_reaction:
+                continue
+            extra = verb_touches.get(id(callee_proc), set())
+            if extra:
+                dst = verb_touches.setdefault(id(caller_verb), set())
+                before = len(dst)
+                dst.update(extra)
+                if len(dst) > before:
+                    changed = True
+        for caller_kind, caller, workout, current_place, _, _ in getattr(compiler, "location_workout_edges", ()):
+            if caller is None or current_place is not None or caller_kind in ("top", "reaction"):
+                continue
+            extra = workout_touches.get(id(workout), set())
+            if extra:
+                target = verb_touches if caller_kind == "verb" else workout_touches
+                dst = target.setdefault(id(caller), set())
+                before = len(dst)
+                dst.update(extra)
+                if len(dst) > before:
+                    changed = True
+    return verb_touches, workout_touches
+
+
+def _classify_top_line(compiler, line, kind_places, verb_by_line, workout_by_line, verb_touches, workout_touches, entry_place):
+    if id(line) in verb_by_line:
+        proc = verb_by_line[id(line)]
+        vid = id(proc)
+        v_entry = getattr(compiler, "location_verb_entry_place", {}).get(vid)
+        if v_entry is not None:
+            return ("verb_entry", v_entry)
+        places = {place for _, place, _ in verb_touches.get(vid, ())}
+        if len(places) == 1:
+            return ("place", next(iter(places)))
+        return ("shared", None)
+
+    if id(line) in workout_by_line:
+        wo = workout_by_line[id(line)]
+        places = {place for _, place, _ in workout_touches.get(id(wo), ())}
+        if len(places) == 1:
+            return ("place", next(iter(places)))
+        return ("shared", None)
+
+    text = line.text.strip()
+    low = text.casefold()
+
+    for kname, place in kind_places.items():
+        K = compiler.kinds[kname]
+        word = K.word.casefold()
+        plural = K.plural.casefold()
+        if (
+            (K.unit is compiler.main and K.line is not None and K.line.number == line.number)
+            or re.match(rf"^(?:a|an)\s+{re.escape(word)}\b", low)
+            or re.match(rf"^there\s+is\s+(?:a|an)\s+{re.escape(word)}\b", low)
+            or re.match(rf"^the\s+{re.escape(word)}\b", low)
+            or re.match(rf"^every\s+{re.escape(word)}\b", low)
+            or re.match(rf"^no\s+{re.escape(word)}\b", low)
+            or re.match(rf"^(?:a|an)\s+{re.escape(word)}'s\b", low)
+            or re.match(rf"^{re.escape(plural)}\b", low)
+        ):
+            return ("place", place)
+
+    for kname, K in compiler.kinds.items():
+        if kname in kind_places:
+            continue
+        if K.unit is compiler.main and K.line is not None and K.line.number == line.number:
+            nested_places = set()
+            for ftype in K.fields.values():
+                for nk in _nested_kinds(compiler, ftype):
+                    if nk in kind_places:
+                        nested_places.add(kind_places[nk])
+            if len(nested_places) == 1:
+                return ("place", next(iter(nested_places)))
+            return ("shared", None)
+
+    if re.match(r"^(?:a|an)\s+.+\s+is\s+(?:a\s+unit\s+of|[\d,.]+\s+)", low):
+        return ("shared", None)
+    if re.match(r"^[A-Z]{3}\b.*\bis\s+a\s+currency\.", text):
+        return ("shared", None)
+    if re.match(r"^(?:a|an)\s+.+\s+is\s+(?:a\s+record\s+with|a\s+kind\s+of|one\s+of|a\s+whole\s+number|a\s+number|text|money)\b", low):
+        return ("shared", None)
+    if re.match(r"^use\s+the\s+.+\s+library\.", low):
+        return ("entry", entry_place)
+    if re.match(r"^there\s+is\s+", low):
+        for kname, K in compiler.kinds.items():
+            if K.unit is not compiler.main and re.match(rf"^there\s+is\s+(?:a|an)\s+{re.escape(K.word.casefold())}\b", low):
+                return ("entry", entry_place)
+        return ("shared", None)
+
+    return ("entry", entry_place)
+
+
+def _extract_forbidden_markers(compiler, top_lines, never_leave_by_kind):
+    markers_by_place: dict[str, set[str]] = {}
+    for kname, place in never_leave_by_kind.items():
+        K = compiler.kinds[kname]
+        bucket = markers_by_place.setdefault(place, set())
+        bucket.add(K.word)
+        for line in top_lines:
+            low = line.text.strip().casefold()
+            if re.match(rf"^there\s+is\s+(?:a|an)\s+{re.escape(K.word.casefold())}\b", low):
+                m_call = re.search(r"\bcalled\s+([A-Za-z][A-Za-z ]*?)(?:\s+whose\b|\.)", line.text)
+                if m_call:
+                    bucket.add(m_call.group(1).strip())
+                for m_str in re.finditer(r'"([^"\\]*(?:\\.[^"\\]*)*)"', line.text):
+                    if len(m_str.group(1)) >= 3:
+                        bucket.add(m_str.group(1))
+    return markers_by_place
+
+
+def _assert_no_forbidden_leak(text: str, target_label: str, owner_place: str | None, forbidden_markers: dict):
+    for other_place, markers in forbidden_markers.items():
+        if other_place == owner_place:
+            continue
+        for marker in markers:
+            if marker and marker in text:
+                raise EnglishError(
+                    f'Residency build check failed: data "{marker}" from {other_place} appeared in {target_label}.',
+                    stage="compile",
+                    teach="privacy",
+                )
+
+
+def build_places(source: str, *, folder=None, name=None, peer_urls: dict[str, str] | None = None) -> BuildArtifact:
+    """Compile a multi-place program and emit one standalone program per place, browser bundle, and typed schemas."""
+    program = compile_source(source, folder=folder, name=name)
+    compiler = program.compiler
+    places = sorted(getattr(compiler, "location_places", ()))
+    if not places:
+        raise EnglishError(
+            'This program has no declared places. Declare places with "A <kind> lives on <place>." and "On <place>:".',
+            stage="compile",
+        )
+
+    top_lines = read_source(compiler.prepare_source(source, compiler.main), unit=compiler.main)
+    kind_places, never_leave_by_kind = _line_spans_by_kind(compiler)
+    verb_touches, workout_touches = _transitive_touches(compiler)
+
+    verb_by_line = {}
+    for _, proc in compiler.procs.every():
+        for shape in proc.shapes:
+            if shape.unit is compiler.main and shape.line is not None:
+                verb_by_line[shape.line.number] = shape
+    workout_by_line = {}
+    for _, wo in compiler.workouts.every():
+        if wo.unit is compiler.main and wo.line is not None:
+            workout_by_line[wo.line.number] = wo
+
+    verb_by_id = {id(line): verb_by_line[line.number] for line in top_lines if line.number in verb_by_line}
+    workout_by_id = {id(line): workout_by_line[line.number] for line in top_lines if line.number in workout_by_line}
+
+    crossings = list(getattr(compiler, "location_crossings", ()))
+    crossing_by_line_number = {frame.line.number: frame for frame in crossings}
+
+    entry_place = None
+    for frame in crossings:
+        if frame.parent_crossing_id is None and frame.from_place:
+            entry_place = frame.from_place
+            break
+    if entry_place is None:
+        for _, p in getattr(compiler, "location_verb_entry_place", {}).items():
+            entry_place = p
+            break
+    if entry_place is None:
+        entry_place = places[0]
+
+    place_chunks: dict[str, list[str]] = {p: [] for p in places}
+    for line in top_lines:
+        role, owner_place = _classify_top_line(
+            compiler, line, kind_places, verb_by_id, workout_by_id, verb_touches, workout_touches, entry_place
+        )
+        if role == "shared":
+            rendered = _render_block_lines(line)
+            for p in places:
+                place_chunks[p].extend(rendered)
+        elif role == "place":
+            place_chunks[owner_place].extend(_render_block_lines(line))
+        elif role == "verb_entry":
+            place_chunks[owner_place].extend(_render_with_crossings(line, crossing_by_line_number))
+        elif role == "entry":
+            place_chunks[owner_place].extend(_render_block_lines(line))
+
+    manifest_crossings = {}
+    for frame in crossings:
+        cwords = _crossing_words(frame.crossing_id)
+        handler_verb = f"handle crossing {cwords}"
+        target_lines = place_chunks[frame.to_place]
+        if target_lines and target_lines[-1] != "":
+            target_lines.append("")
+
+        reply_vars = {}
+        for out_name, _, out_type in frame.output_specs:
+            rvar = f"crossing response {cwords} {out_name}"
+            reply_vars[out_name] = rvar
+            default_lit = _default_literal_for_type(compiler, out_type)
+            target_lines.append(f"Let {rvar} ({compiler.type_text(out_type)}) be {default_lit}.")
+
+        input_names = [name for name, _, _ in frame.input_specs]
+        out_name_set = {name for name, _, _ in frame.output_specs}
+        param_parts = []
+        param_preps = []
+        mutable_copies = []
+        for idx, (in_name, _, in_type) in enumerate(frame.input_specs):
+            t_text = compiler.type_text(in_type)
+            param_name = f"incoming {in_name}" if in_name in out_name_set else in_name
+            if in_name in out_name_set:
+                mutable_copies.append((in_name, param_name, t_text))
+            piece = f"{_article(param_name)} {param_name} ({t_text})"
+            if idx == 0:
+                param_parts.append(piece)
+                param_preps.append(None)
+            else:
+                prep = _PARAM_PREPS[idx - 1]
+                param_parts.append(f"{prep} {piece}")
+                param_preps.append(prep)
+
+        sig = " " + " ".join(param_parts) if param_parts else ""
+        target_lines.append(f"To {handler_verb}{sig}:")
+        for local_name, param_name, t_text in mutable_copies:
+            target_lines.append(f"  Let {local_name} ({t_text}) be {param_name}.")
+        in_name_set = set(input_names)
+        for out_name, _, out_type in frame.output_specs:
+            if out_name not in in_name_set:
+                default_lit = _default_literal_for_type(compiler, out_type)
+                target_lines.append(f"  Let {out_name} ({compiler.type_text(out_type)}) be {default_lit}.")
+
+        base_indent = min((ch.indent for ch in frame.body_lines), default=2)
+        for child in frame.body_lines:
+            if child.number in crossing_by_line_number:
+                inner_frame = crossing_by_line_number[child.number]
+                target_lines.append(_render_cross_sentence(inner_frame, child.indent + (2 - base_indent)))
+            else:
+                target_lines.extend(
+                    _render_with_crossings(child, crossing_by_line_number, indent_delta=2 - base_indent)
+                )
+        for out_name, _, _ in frame.output_specs:
+            target_lines.append(f"  Set {reply_vars[out_name]} to {out_name}.")
+
+        manifest_crossings[frame.crossing_id] = {
+            "from": frame.from_place,
+            "to": frame.to_place,
+            "parent": frame.parent_crossing_id,
+            "handler_verb": handler_verb,
+            "inputs": [
+                {"name": in_name, "type": in_type, "type_text": compiler.type_text(in_type), "prep": prep}
+                for (in_name, _, in_type), prep in zip(frame.input_specs, param_preps)
+            ],
+            "outputs": [
+                {"name": out_name, "type": out_type, "type_text": compiler.type_text(out_type), "reply_var": reply_vars[out_name]}
+                for out_name, _, out_type in frame.output_specs
+            ],
+            "request_schema": _unfreeze(frame.request_adapter.schema),
+            "reply_schema": _unfreeze(frame.reply_adapter.schema),
+        }
+
+    place_files = {}
+    web_places = {}
+    files: dict[str, bytes] = {}
+    warnings: list[str] = []
+    forbidden_markers = _extract_forbidden_markers(compiler, top_lines, never_leave_by_kind)
+
+    for place in places:
+        slug = _place_slug(place)
+        rel = f"{slug}/program.english"
+        place_files[place] = rel
+        program_text = "\n".join(place_chunks[place]).strip() + "\n"
+        if not program_text.strip():
+            program_text = 'Let place ready be "yes".\n'
+
+        _assert_no_forbidden_leak(program_text, f"{place}'s build", place, forbidden_markers)
+        compile_source(program_text, folder=folder, name=rel)
+        files[rel] = program_text.encode("utf-8")
+
+        if place == "customer device":
+            peers_map = dict(peer_urls or {})
+            for cid, spec in manifest_crossings.items():
+                if spec["from"] == place:
+                    peers_map.setdefault(spec["to"], "")
+            try:
+                web_art = build_web_app(
+                    program_text,
+                    folder=folder,
+                    name=rel,
+                    place_peers=peers_map,
+                )
+            except EnglishError as err:
+                warnings.append(f"Browser build for {place} skipped: {err.message}")
+            else:
+                web_prefix = f"{slug}/web"
+                web_places[place] = f"{web_prefix}/index.html"
+                for wrel, wbytes in web_art.files.items():
+                    decoded = wbytes.decode("utf-8", errors="ignore")
+                    _assert_no_forbidden_leak(decoded, f"{web_prefix}/{wrel}", place, forbidden_markers)
+                    files[f"{web_prefix}/{wrel}"] = wbytes
+
+    manifest = {
+        "format": "EnglishScript Places Build 1",
+        "source": Path(name).name if name else "program.english",
+        "entry_place": entry_place,
+        "places": places,
+        "place_files": place_files,
+        "web_places": web_places,
+        "crossings": manifest_crossings,
+    }
+    manifest_text = json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    _assert_no_forbidden_leak(manifest_text, "manifest.json", None, forbidden_markers)
+    files["manifest.json"] = manifest_text.encode("utf-8")
+
+    return BuildArtifact(
+        files=files,
+        routes=tuple(places),
+        target="places",
+        warnings=tuple(warnings),
+    )
+
+
+def _adapter_from_schema(name: str, src: str, dst: str, raw_schema: dict) -> TransferAdapter:
+    closed = _close_schema(raw_schema)
+    _check_schema_supported(closed)
+    return TransferAdapter(name, src, dst, _freeze_schema(closed))
+
+
+class HttpPlaces:
+    """Real local-HTTP transport implementing the places crossing protocol."""
+
+    def __init__(self, peers: dict[str, str], *, timeout_seconds: float = 5.0, log_path: str | Path | None = None):
+        self.peers = {k.strip().casefold(): v.rstrip("/") for k, v in peers.items()}
+        self.timeout_seconds = float(timeout_seconds)
+        self.log_path = Path(log_path) if log_path else None
+        self.messages: list[dict] = []
+
+    def _record(self, entry: dict):
+        self.messages.append(entry)
+        if self.log_path is not None:
+            self.log_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(self.log_path, "a", encoding="utf-8") as handle:
+                handle.write(json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\n")
+
+    def cross(self, world, compiler, frame, idempotency_key: str, encoded_request: dict, run_local_body=None):
+        target = frame.to_place.casefold()
+        base_url = self.peers.get(target) or self.peers.get(_place_slug(target))
+        if not base_url:
+            raise EnglishError(
+                f"No peer address is configured for {frame.to_place}.",
+                stage="run",
+                recoverable=True,
+                problem="network outage",
+            )
+        url = f"{base_url}/cross/{frame.crossing_id}"
+        payload = json.dumps(
+            {"idempotency_key": idempotency_key, "inputs": encoded_request},
+            ensure_ascii=False,
+            sort_keys=True,
+        ).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=payload,
+            headers={"Content-Type": "application/json", "Idempotency-Key": idempotency_key},
+            method="POST",
+        )
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        try:
+            with opener.open(req, timeout=self.timeout_seconds) as resp:
+                raw = resp.read().decode("utf-8")
+        except (TimeoutError, socket.timeout) as error:
+            self._record({
+                "crossing": frame.crossing_id,
+                "from": frame.from_place,
+                "to": frame.to_place,
+                "idempotency_key": idempotency_key,
+                "request": encoded_request,
+                "reply": None,
+                "cached": False,
+                "fault": "timeout",
+            })
+            raise EnglishError(
+                f"The HTTP call to {frame.to_place} timed out.",
+                stage="run",
+                recoverable=True,
+                problem="timeout",
+            ) from error
+        except (http.client.RemoteDisconnected, http.client.HTTPException, urllib.error.URLError,
+                ConnectionError, OSError) as error:
+            self._record({
+                "crossing": frame.crossing_id,
+                "from": frame.from_place,
+                "to": frame.to_place,
+                "idempotency_key": idempotency_key,
+                "request": encoded_request,
+                "reply": None,
+                "cached": False,
+                "fault": "network outage",
+            })
+            raise EnglishError(
+                f"The HTTP call to {frame.to_place} failed because of a network outage.",
+                stage="run",
+                recoverable=True,
+                problem="network outage",
+            ) from error
+
+        body = json.loads(raw)
+        if not body.get("ok"):
+            raise EnglishError(
+                body.get("error", f"Remote crossing {frame.crossing_id} failed."),
+                stage="run",
+                recoverable=True,
+                problem="network outage",
+            )
+        outputs = frame.reply_adapter.decode(body["outputs"])
+        self._record({
+            "crossing": frame.crossing_id,
+            "from": frame.from_place,
+            "to": frame.to_place,
+            "idempotency_key": idempotency_key,
+            "request": encoded_request,
+            "reply": body["outputs"],
+            "cached": bool(body.get("cached", False)),
+            "fault": None,
+        })
+        return outputs
+
+    async def cross_async(self, world, compiler, frame, idempotency_key: str, encoded_request: dict, run_local_body_async=None):
+        strands = getattr(world, "strands", None)
+        if strands is not None and strands.loop is not None:
+            import asyncio
+            return await Pause((
+                "ask",
+                lambda now: asyncio.to_thread(self.cross, world, compiler, frame, idempotency_key, encoded_request, None),
+            ))
+        return self.cross(world, compiler, frame, idempotency_key, encoded_request, None)
+
+
+class PlaceServerState:
+    """Live compiled world, disk-backed idempotency ledger, and typed crossing handlers for one place."""
+
+    def __init__(
+        self,
+        build_dir: str | Path,
+        place: str,
+        *,
+        drop_reply_once=(),
+        log_path: str | Path | None = None,
+        peers: dict[str, str] | None = None,
+        state_path: str | Path | None = None,
+    ):
+        self.build_dir = Path(build_dir).resolve()
+        self.manifest = json.loads((self.build_dir / "manifest.json").read_text(encoding="utf-8"))
+        matched_place = next(
+            (p for p in self.manifest["places"] if p == place or _place_slug(p) == _place_slug(place)),
+            None,
+        )
+        if matched_place is None:
+            raise ValueError(f'Place "{place}" is not in manifest.json.')
+        self.place = matched_place
+        rel = self.manifest["place_files"][matched_place]
+        source_path = self.build_dir / rel
+        self.program = compile_source(source_path.read_text(encoding="utf-8"), folder=source_path.parent, name=str(source_path))
+        self.compiler = self.program.compiler
+        self.peer_transport = HttpPlaces(peers or {}, log_path=log_path) if peers else None
+        self.world = self.program.run(out=lambda text: None, places=self.peer_transport)
+        self.drop_reply_once = set(drop_reply_once)
+        self.log_path = Path(log_path) if log_path else None
+        self.state_path = Path(state_path).resolve() if state_path else None
+        self.idempotency_store: dict[str, dict] = {}
+        self.execution_counts: dict[str, int] = {}
+        self.crossings = {}
+        for cid, spec in self.manifest["crossings"].items():
+            if spec["to"] != self.place:
+                continue
+            proc = self._find_handler(spec["handler_verb"])
+            req_adapter = _adapter_from_schema(f"{cid}:request", spec["from"], spec["to"], spec["request_schema"])
+            rep_adapter = _adapter_from_schema(f"{cid}:reply", spec["to"], spec["from"], spec["reply_schema"])
+            self.crossings[cid] = (spec, proc, req_adapter, rep_adapter)
+        if self.state_path is not None and self.state_path.is_file():
+            self._load_state()
+
+    def _load_state(self):
+        saved = json.loads(self.state_path.read_text(encoding="utf-8"))
+        self.idempotency_store = dict(saved.get("idempotency_store", {}))
+        self.execution_counts = {k: int(v) for k, v in saved.get("execution_counts", {}).items()}
+        saved_things = saved.get("things", {})
+        for kind_name, entries in saved_things.items():
+            K = self.compiler.kinds.get(kind_name)
+            if K is None:
+                continue
+            by_name = {t.name: t for t in self.world.things.get(kind_name, ())}
+            for entry in entries:
+                thing = by_name.get(entry.get("name"))
+                if thing is None:
+                    continue
+                for fname, raw_val in entry.get("fields", {}).items():
+                    if fname in K.fields:
+                        thing.fields[fname] = from_wire_value(self.compiler, raw_val, K.fields[fname])
+
+    def _save_state(self):
+        if self.state_path is None:
+            return
+        self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        persisted_things = {}
+        for kind_name, items in self.world.things.items():
+            K = self.compiler.kinds.get(kind_name)
+            if K is None:
+                continue
+            persisted_things[kind_name] = [
+                {
+                    "name": t.name,
+                    "fields": {
+                        fname: to_wire_value(self.compiler, fval, K.fields[fname])
+                        for fname, fval in t.fields.items()
+                        if fname in K.fields
+                    },
+                }
+                for t in items
+                if not t.removed
+            ]
+        payload = {
+            "place": self.place,
+            "idempotency_store": self.idempotency_store,
+            "execution_counts": self.execution_counts,
+            "things": persisted_things,
+        }
+        tmp = self.state_path.with_suffix(self.state_path.suffix + ".tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        os.replace(tmp, self.state_path)
+
+    def _find_handler(self, verb_name: str):
+        for _, proc in self.compiler.procs.every():
+            for shape in proc.shapes:
+                if shape.verb == verb_name:
+                    return shape
+        raise ValueError(f'Handler verb "{verb_name}" not found in {self.place}.')
+
+    def _record(self, entry: dict):
+        if self.log_path is not None:
+            self.log_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(self.log_path, "a", encoding="utf-8") as handle:
+                handle.write(json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\n")
+
+    def handle_crossing(self, crossing_id: str, idempotency_key: str, raw_inputs: dict) -> tuple[dict, bool, bool]:
+        if crossing_id not in self.crossings:
+            raise KeyError(f'Unknown crossing "{crossing_id}" for {self.place}.')
+        spec, proc, req_adapter, rep_adapter = self.crossings[crossing_id]
+        decoded_inputs = req_adapter.decode(raw_inputs)
+        if idempotency_key in self.idempotency_store:
+            encoded_reply = self.idempotency_store[idempotency_key]
+            cached = True
+        else:
+            call_env = Env(self.world.globals)
+            for param, in_spec in zip(proc.params, spec["inputs"]):
+                call_env.vars[param.name] = from_wire_value(
+                    self.compiler, decoded_inputs[in_spec["name"]], in_spec["type"]
+                )
+            if may_wait(proc.body):
+                self.world.strands = Strands(self.world, simulated=True)
+                self.world.strands.begin(carry_out(proc.body, call_env))
+                self.world.strands.drive()
+            else:
+                for step in proc.body:
+                    step(call_env)
+            raw_outputs = {}
+            for out_spec in spec["outputs"]:
+                rvar = out_spec["reply_var"]
+                slot = self.compiler.globals.find(rvar).slot
+                raw_outputs[out_spec["name"]] = to_wire_value(
+                    self.compiler, self.world.globals.get(slot), out_spec["type"]
+                )
+            encoded_reply = rep_adapter.encode(raw_outputs)
+            self.idempotency_store[idempotency_key] = encoded_reply
+            self.execution_counts[crossing_id] = self.execution_counts.get(crossing_id, 0) + 1
+            self._save_state()
+            cached = False
+
+        drop_now = crossing_id in self.drop_reply_once
+        if drop_now:
+            self.drop_reply_once.remove(crossing_id)
+
+        self._record({
+            "crossing": crossing_id,
+            "place": self.place,
+            "idempotency_key": idempotency_key,
+            "request": raw_inputs,
+            "reply": None if drop_now else encoded_reply,
+            "cached": cached,
+            "dropped_reply": drop_now,
+            "executions": self.execution_counts.get(crossing_id, 0),
+        })
+        return encoded_reply, cached, drop_now
+
+    def public_state(self) -> dict:
+        things = {}
+        for kind_name, items in self.world.things.items():
+            _, never = _kind_residence(self.compiler, kind_name)
+            if never or self.compiler.type_contains_protected(kind_name):
+                continue
+            K = self.compiler.kinds.get(kind_name)
+            things[kind_name] = [
+                {
+                    "name": t.name,
+                    "fields": {
+                        fname: to_wire_value(self.compiler, fval, K.fields[fname])
+                        for fname, fval in t.fields.items()
+                        if K is not None and fname in K.fields and fname not in K.private_fields
+                    },
+                }
+                for t in items
+                if not t.removed
+            ]
+        return {
+            "place": self.place,
+            "execution_counts": dict(self.execution_counts),
+            "idempotency_keys": sorted(self.idempotency_store.keys()),
+            "things": things,
+        }
+
+
+def serve_place(
+    build_dir: str | Path,
+    place: str,
+    *,
+    host: str = "127.0.0.1",
+    port: int = 0,
+    drop_reply_once=(),
+    log_path: str | Path | None = None,
+    peers: dict[str, str] | None = None,
+    state_path: str | Path | None = None,
+):
+    """Create a local ThreadingHTTPServer serving one built place with CORS and disk idempotency."""
+    state = PlaceServerState(
+        build_dir,
+        place,
+        drop_reply_once=drop_reply_once,
+        log_path=log_path,
+        peers=peers,
+        state_path=state_path,
+    )
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def _cors(self):
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, Idempotency-Key")
+
+        def do_OPTIONS(self):
+            self.send_response(204)
+            self._cors()
+            self.end_headers()
+
+        def do_GET(self):
+            if self.path == "/state":
+                body = json.dumps(state.public_state(), ensure_ascii=False, sort_keys=True).encode("utf-8")
+                self.send_response(200)
+                self._cors()
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            self.send_response(404)
+            self._cors()
+            self.end_headers()
+
+        def do_POST(self):
+            if not self.path.startswith("/cross/"):
+                self.send_response(404)
+                self._cors()
+                self.end_headers()
+                return
+            crossing_id = self.path[len("/cross/"):]
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length).decode("utf-8")
+            try:
+                data = json.loads(raw)
+                idem_key = str(data.get("idempotency_key") or self.headers.get("Idempotency-Key") or "")
+                if not idem_key:
+                    raise ValueError("Missing idempotency_key.")
+                outputs, cached, drop_now = state.handle_crossing(crossing_id, idem_key, data.get("inputs", {}))
+            except Exception as error:
+                body = json.dumps({"ok": False, "error": str(error)}, ensure_ascii=False).encode("utf-8")
+                self.send_response(400)
+                self._cors()
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if drop_now:
+                self.close_connection = True
+                try:
+                    self.connection.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                return
+            body = json.dumps(
+                {"ok": True, "idempotency_key": idem_key, "cached": cached, "outputs": outputs},
+                ensure_ascii=False,
+                sort_keys=True,
+            ).encode("utf-8")
+            self.send_response(200)
+            self._cors()
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = ThreadingHTTPServer((host, port), Handler)
+    return server, state
+
+
+def run_place(build_dir: str | Path, place: str, *, peers: dict[str, str],
+              timeout_seconds: float = 5.0, log_path: str | Path | None = None):
+    """Run one built place program connected to peer places over local HTTP."""
+    root = Path(build_dir).resolve()
+    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    matched_place = next(
+        (p for p in manifest["places"] if p == place or _place_slug(p) == _place_slug(place)),
+        None,
+    )
+    if matched_place is None:
+        raise ValueError(f'Place "{place}" is not in manifest.json.')
+    source_path = root / manifest["place_files"][matched_place]
+    program = compile_source(source_path.read_text(encoding="utf-8"), folder=source_path.parent, name=str(source_path))
+    transport = HttpPlaces(peers, timeout_seconds=timeout_seconds, log_path=log_path)
+    world = program.run(places=transport)
+    return world, transport
+
+
+def _parse_peers(raw_peers, parser) -> dict[str, str]:
+    peers = {}
+    for item in raw_peers:
+        if "=" not in item:
+            parser.error(f'Peer "{item}" must use place=url format.')
+        k, v = item.split("=", 1)
+        peers[k] = v
+    return peers
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="python -m englishscript._location_build")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_serve = sub.add_parser("serve")
+    p_serve.add_argument("build_dir")
+    p_serve.add_argument("--place", required=True)
+    p_serve.add_argument("--host", default="127.0.0.1")
+    p_serve.add_argument("--port", type=int, default=0)
+    p_serve.add_argument("--drop-reply-once", action="append", default=[])
+    p_serve.add_argument("--peer", action="append", default=[])
+    p_serve.add_argument("--state-file", default=None)
+    p_serve.add_argument("--log", default=None)
+
+    p_run = sub.add_parser("run")
+    p_run.add_argument("build_dir")
+    p_run.add_argument("--place", required=True)
+    p_run.add_argument("--peer", action="append", default=[])
+    p_run.add_argument("--timeout", type=float, default=5.0)
+    p_run.add_argument("--log", default=None)
+
+    args = parser.parse_args(argv)
+    if args.cmd == "serve":
+        peers = _parse_peers(args.peer, parser)
+        server, _ = serve_place(
+            args.build_dir,
+            args.place,
+            host=args.host,
+            port=args.port,
+            drop_reply_once=args.drop_reply_once,
+            log_path=args.log,
+            peers=peers,
+            state_path=args.state_file,
+        )
+        host, port = server.server_address
+        print(f"READY http://{host}:{port}", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            server.server_close()
+        return 0
+
+    peers = _parse_peers(args.peer, parser)
+    run_place(args.build_dir, args.place, peers=peers, timeout_seconds=args.timeout, log_path=args.log)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,78 @@
+Este programa está escrito en español.
+
+# Inventario de tienda: tipos, reglas, listas, bucles, verbos, cálculos con promesas, Intente y ejemplos.
+
+Un producto tiene un precio (dinero) y un inventario (número).
+El precio de un producto nunca es menor que $0.00.
+El inventario de un producto siempre es al menos 0.
+
+Hay un producto llamado Alpha cuyo precio es $6.00 y cuyo inventario es 3.
+Hay un producto llamado Beta cuyo precio es $14.00 y cuyo inventario es 1.
+
+Para calcular el neto (dinero) de un precio (dinero) con una rebaja (dinero):
+  Este valor solo funciona cuando precio es al menos rebaja y rebaja es al menos $0.00.
+  Al final, la respuesta es al menos $0.00.
+  Al final, la respuesta es precio menos rebaja.
+  Sea resultado (dinero) igual a precio menos rebaja.
+  La respuesta es resultado.
+
+Para subir un articulo (producto) con un ajuste (dinero):
+  Este verbo nunca falla.
+  Este verbo no produce efectos externos.
+  Este verbo solo funciona cuando el precio de articulo es al menos $0.00 y ajuste es al menos $0.00.
+  Al tener éxito, el precio de articulo es al menos $0.00.
+  Al final, el precio de articulo es el precio de articulo como era antes más ajuste.
+  Fije el precio de articulo al precio de articulo más ajuste.
+
+Para validar un monto (dinero):
+  Si monto es menor que $1.00:
+    Falle porque "monto < $1.00".
+  Deténgase.
+
+Sea tarifas (lista de dinero) igual a una lista de $2.00, $3.00 y $5.00.
+Agregue $4.00 a tarifas.
+Quite $3.00 de tarifas.
+Fije el elemento 1 de tarifas a $1.00.
+Sea listado (texto) igual a tarifas unido con ", ".
+Diga "Tarifas ({la cantidad de elementos en tarifas}): {listado} | total={el total de tarifas} | primero={el primero de tarifas o si no $0.00}".
+
+Si $4.00 está en tarifas y $3.00 no está en tarifas:
+  Diga "Filtro OK".
+Si no:
+  Diga "Filtro fallo".
+
+Subir Alpha con $2.00.
+
+Sea rondas (número) igual a 0.
+Repita 2 veces:
+  Fije rondas a rondas más 1.
+Mientras rondas es menor que 4:
+  Fije rondas a rondas más 1.
+  Si rondas es 4:
+    Deje de repetir.
+Diga "Rondas: {rondas}".
+
+Sea ahorro (dinero) igual al neto de $14.00 con $4.00.
+Diga "Neto: {ahorro}".
+
+Intente:
+  Validar $0.50.
+Si eso falla:
+  Diga "Recuperado: {el problema}".
+De cualquier manera:
+  Diga "Cierre Intente".
+
+Para cada producto:
+  Si el inventario del producto es mayor que 0:
+    Diga "{el producto}: {el precio del producto} ({el inventario del producto})".
+  Si no:
+    Diga "{el producto}: agotado".
+
+Sea etiquetas (lista de texto) igual a una lista de "A" y "B".
+Para cada etiqueta en etiquetas:
+  Diga "Etiqueta: {etiqueta}".
+
+En todos los casos, ahorro es $10.00.
+Por ejemplo, el precio de Alpha es $8.00.
+Por ejemplo, rondas es 4.
+Por ejemplo, el total de tarifas es $10.00.

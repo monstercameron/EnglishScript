@@ -1,0 +1,76 @@
+# Shop inventory: English twin of examples/tienda_es.english.
+
+A product has a price (money) and a stock (number).
+A product's price is never less than $0.00.
+A product's stock is always at least 0.
+
+There is a product called Alpha whose price is $6.00 and whose stock is 3.
+There is a product called Beta whose price is $14.00 and whose stock is 1.
+
+To work out the net (money) of a price (money) with a discount (money):
+  This value works only when price is at least discount and discount is at least $0.00.
+  By the end, the answer is at least $0.00.
+  By the end, the answer is price minus discount.
+  Let result (money) be price minus discount.
+  The answer is result.
+
+To raise an item (product) with an adjustment (money):
+  This verb never fails.
+  This verb produces no external effects.
+  This verb works only when item's price is at least $0.00 and adjustment is at least $0.00.
+  On success, item's price is at least $0.00.
+  By the end, item's price is item's price as it was plus adjustment.
+  Set item's price to item's price plus adjustment.
+
+To check an amount (money):
+  If amount is less than $1.00:
+    Fail because "monto < $1.00".
+  Stop.
+
+Let fees (list of money) be a list of $2.00, $3.00 and $5.00.
+Add $4.00 to fees.
+Remove $3.00 from fees.
+Set item 1 of fees to $1.00.
+Let summary (text) be fees joined with ", ".
+Say "Tarifas ({the number of items in fees}): {summary} | total={the total of fees} | primero={the first of fees or else $0.00}".
+
+If $4.00 is in fees and $3.00 is not in fees:
+  Say "Filtro OK".
+Otherwise:
+  Say "Filtro fallo".
+
+Raise Alpha with $2.00.
+
+Let rounds (number) be 0.
+Repeat 2 times:
+  Set rounds to rounds plus 1.
+While rounds is less than 4:
+  Set rounds to rounds plus 1.
+  If rounds is 4:
+    Stop repeating.
+Say "Rondas: {rounds}".
+
+Let savings (money) be the net of $14.00 with $4.00.
+Say "Neto: {savings}".
+
+Try:
+  Check $0.50.
+If that fails:
+  Say "Recuperado: {the problem}".
+Either way:
+  Say "Cierre Intente".
+
+For each product:
+  If the product's stock is greater than 0:
+    Say "{the product}: {the product's price} ({the product's stock})".
+  Otherwise:
+    Say "{the product}: agotado".
+
+Let tags (list of text) be a list of "A" and "B".
+For each tag in tags:
+  Say "Etiqueta: {tag}".
+
+In every case, savings is $10.00.
+For example, Alpha's price is $8.00.
+For example, rounds is 4.
+For example, the total of fees is $10.00.

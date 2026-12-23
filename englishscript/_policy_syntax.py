@@ -284,6 +284,8 @@ def stmt_release(c, s):
     if not reason:
         s.fail('Give a non-empty plain-English reason after "because".', rtok, teach="privacy")
     c.end(s)
+    from . import _locations as locations_syntax
+    locations_syntax.note_release(c, s, binding)
     binding.protected = False
     binding.protected_from = None
     binding.role_deps = frozenset()

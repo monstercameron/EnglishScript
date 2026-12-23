@@ -142,6 +142,8 @@ def main(argv=None):
                         help="compile, prove and emit a standalone HTML/CSS/JS web app into DIR")
     parser.add_argument("--build-hybrid", metavar="DIR",
                         help="compile, prove and emit prerendered routes with lazy Pyodide islands into DIR")
+    parser.add_argument("--build-places", metavar="DIR",
+                        help="compile and emit one program per declared place plus typed message schemas into DIR")
     parser.add_argument("--interactive-routes", metavar="PATHS",
                         help="with --build-hybrid: comma-separated routes to hydrate interactively")
     parser.add_argument("--decision", metavar="NAME",
@@ -220,10 +222,20 @@ def main(argv=None):
         program_args = raw_argv[sep + 1:]
         raw_argv = raw_argv[:sep]
     args = parser.parse_args(raw_argv)
-    if args.translate_to and not args.language:
+    detected_header_language = None
+    if not args.language and args.file and (args.translate_to or args.glossary):
+        try:
+            with open(args.file, encoding="utf-8") as handle:
+                from ._languages import detect_language
+                detected_header_language = detect_language(handle.read())
+        except (OSError, UnicodeError):
+            detected_header_language = None
+    if args.translate_to and not args.language and not detected_header_language:
         parser.error("--translate-to requires an explicit --language")
-    if args.glossary and not args.language:
+    if args.glossary and not args.language and not detected_header_language:
         parser.error("--glossary requires an explicit --language")
+    if detected_header_language and not args.language:
+        args.language = detected_header_language
     if args.language:
         if not args.file:
             parser.error("--language needs a program file")
@@ -631,7 +643,12 @@ def main(argv=None):
         return 1
     folder = os.path.dirname(args.file) or "."  # its chapters are beside it
     if args.language:
-        from ._controlled_language import ControlledLanguageError, lower, parse, render
+        from ._languages import (
+            ControlledLanguageError,
+            lower_with_map,
+            parse_with_meta,
+            translate_source,
+        )
         from ._controlled_diagnostics import remap_compiler_error
         original_source = source
         glossary = None
@@ -643,21 +660,25 @@ def main(argv=None):
                 print("I couldn't read a valid controlled-language glossary.", file=sys.stderr)
                 return 1
         try:
-            controlled_program = parse(source, args.language, glossary)
+            parsed = parse_with_meta(source, args.language, glossary)
+            controlled_program = parsed.program
             if args.translate_to:
-                from ._controlled_diagnostics import ControlledDiagnosticError, compile_controlled_with_diagnostics
+                lowered = lower_with_map(source, args.language, glossary)
                 try:
-                    compile_controlled_with_diagnostics(source, args.language, glossary)
-                except ControlledDiagnosticError as error:
-                    print(str(error), file=sys.stderr)
+                    compile_source(lowered.source, folder, args.file)
+                except EnglishError as error:
+                    print(remap_compiler_error(error, original_source, controlled_program, args.language, glossary), file=sys.stderr)
                     return 1
-                translated = render(controlled_program, args.translate_to, glossary)
-                if parse(translated, args.translate_to, glossary) != controlled_program:
-                    print("The translated program did not preserve its meaning.", file=sys.stderr)
-                    return 1
+                translated = translate_source(
+                    source,
+                    args.translate_to,
+                    source_language=args.language,
+                    glossary=glossary,
+                    header=parsed.had_header,
+                )
                 sys.stdout.write(translated)
                 return 0
-            source = lower(controlled_program)
+            source = lower_with_map(source, args.language, glossary).source
         except ControlledLanguageError as error:
             print(str(error), file=sys.stderr)
             return 1
@@ -776,6 +797,19 @@ def main(argv=None):
             print("\n" + error.render(args.file), file=sys.stderr)
             return 1
         print(f"Built hybrid site in {args.build_hybrid} ({len(written)} files, {len(artifact.routes)} routes).")
+        for warning in artifact.warnings:
+            print(f"Warning: {warning}", file=sys.stderr)
+        return 0
+    if args.build_places:
+        from ._location_build import build_places
+        from .web_targets import write_build_artifact
+        try:
+            artifact = build_places(source, folder=folder, name=args.file)
+            written = write_build_artifact(artifact, args.build_places)
+        except (EnglishError, OSError, ValueError) as error:
+            print("\n" + error.render(args.file) if isinstance(error, EnglishError) else f"I couldn't build the places: {error}", file=sys.stderr)
+            return 1
+        print(f"Built places in {args.build_places} ({len(written)} files, {len(artifact.routes)} places).")
         for warning in artifact.warnings:
             print(f"Warning: {warning}", file=sys.stderr)
         return 0

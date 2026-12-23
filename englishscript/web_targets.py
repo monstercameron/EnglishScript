@@ -636,7 +636,7 @@ def _stub_model(question, state, shape, complaint):
     return ""
 
 
-def _run_headless_route(program, route_path: str = "/", *, allow_stub_ai: bool = False):
+def _run_headless_route(program, route_path: str = "/", *, allow_stub_ai: bool = False, places=None):
     clean_route = _normalize_route(route_path)
     captured_out = []
 
@@ -654,6 +654,7 @@ def _run_headless_route(program, route_path: str = "/", *, allow_stub_ai: bool =
             judge=_stub_judge if allow_stub_ai else None,
             on_world=seed_world,
             simulated=True,
+            places=places,
         )
         has_declarative_routes = bool(getattr(program.compiler, "web_route_blocks", ()))
         if clean_route != "/" and not has_declarative_routes and "page" in w.libraries:
@@ -1038,7 +1039,7 @@ def build_static_site(source: str, *, folder=None, name=None) -> BuildArtifact:
     )
 
 
-def _check_web_app_eligibility(program, texts: list[tuple[str, str]], ai_proxy: str | None):
+def _check_web_app_eligibility(program, texts: list[tuple[str, str]], ai_proxy: str | None, *, allow_place_crossings: bool = False):
     compiler = program.compiler
     if "system" in compiler.libraries:
         raise EnglishError(
@@ -1088,10 +1089,11 @@ def _check_web_app_eligibility(program, texts: list[tuple[str, str]], ai_proxy: 
         isinstance(sym, prover.SOpaque) and getattr(sym, "reason", "") in _TIMED_OPAQUE_REASONS
         for sym in _all_program_syms(program, skip_proofs=True)
     )
+    only_place_waits = allow_place_crossings and getattr(compiler, "location_has_wait_crossings", False)
     if (
         has_timed_sym
         or _first_matching_line(texts, _TIMED_RE) is not None
-        or ((getattr(compiler, "timed", False) or getattr(compiler, "strands_started", False)) and not has_ai)
+        or ((getattr(compiler, "timed", False) or getattr(compiler, "strands_started", False)) and not has_ai and not only_place_waits)
     ):
         raise EnglishError(
             'Timed and concurrent blocks ("Wait", "Meanwhile", "Whichever finishes first", "At the same time", or "Every") are not supported in --build-web. Use --build-hybrid or --build-app instead.',
@@ -1157,7 +1159,7 @@ def _check_web_app_eligibility(program, texts: list[tuple[str, str]], ai_proxy: 
             )
         if isinstance(sym, prover.SOpaque):
             reason = getattr(sym, "reason", "") or "This step"
-            if reason != "the page library":
+            if reason != "the page library" and not (allow_place_crossings and reason == "place_crossing"):
                 _fail_unsupported_web(
                     f"{reason} is not supported in --build-web. Use --build-hybrid or --build-app instead.",
                     getattr(sym, "line", None),
@@ -2102,11 +2104,13 @@ def _emit_sym_steps(
             ))
             out.append(f"{indent}}});")
         elif isinstance(step, prover.STry):
-            if getattr(step, "retry_count_sym", None) is not None or getattr(step, "retry_wait_sym", None) is not None:
+            if getattr(step, "retry_wait_sym", None) is not None:
                 _fail_unsupported_web(
-                    '"Try up to ... times" retries are not supported in --build-web. Use --build-hybrid or --build-app instead.',
+                    '"Try up to ... times, waiting ..." is not supported in --build-web. Use --build-hybrid or --build-app instead.',
                     sline,
                 )
+            retry_sym = getattr(step, "retry_count_sym", None)
+            retry_js = _emit_sym_val(retry_sym, env_map, self_var, compiler=compiler, line=sline) if retry_sym is not None else "1"
             out.append(f"{indent}await w.runTry(async () => {{")
             out.extend(_emit_sym_steps(
                 step.body, dict(env_map), self_var=self_var, indent=indent + "  ", ai_proxy=ai_proxy,
@@ -2152,15 +2156,16 @@ def _emit_sym_steps(
                         ))
             if has_specific and not has_catch_all:
                 out.append(f"{indent}  else {{ throw _err; }}")
+            always_arg = "void 0"
             if step.always_steps:
                 out.append(f"{indent}}}, async () => {{")
                 out.extend(_emit_sym_steps(
                     step.always_steps, dict(env_map), self_var=self_var, indent=indent + "  ", ai_proxy=ai_proxy,
                     compiler=compiler, loop_stack=(), local_vars=seen_locals, loop_seq=seq,
                 ))
-                out.append(f"{indent}}});")
+                out.append(f"{indent}}}, {retry_js});")
             else:
-                out.append(f"{indent}}});")
+                out.append(f"{indent}}}, {always_arg}, {retry_js});")
         elif isinstance(step, prover.SCall):
             lib_units = set(getattr(compiler, "library_units", {}).values()) if compiler is not None else set()
             if compiler is not None and (getattr(step.proc, "unit", None) in lib_units or not getattr(step.proc, "sym_body", None)):
@@ -2219,7 +2224,27 @@ def _emit_sym_steps(
                     sline,
                 )
         elif isinstance(step, prover.SOpaque):
-            out.extend(_emit_opaque_line(step, env_map, self_var, indent))
+            _cm = getattr(compiler, "location_crossing_syms", {}).get(id(step)) if compiler is not None else None
+            meta = _cm[1] if _cm is not None and _cm[0] is step else None
+            if meta is not None:
+                in_pairs = []
+                for in_name, in_slot, _ in meta["inputs"]:
+                    ref = env_map.get(str(in_slot), f"w.getVar({json.dumps(str(in_slot))})")
+                    in_pairs.append(f"{json.dumps(in_name)}: {ref}")
+                out_types = {out_name: out_type for out_name, _, out_type in meta["outputs"]}
+                key_js = _emit_sym_val(meta["key_sym"], env_map, self_var, compiler=compiler, line=sline) if meta.get("key_sym") is not None else "void 0"
+                out.append(
+                    f"{indent}const _cr = await w.crossPlace({json.dumps(meta['to_place'])}, "
+                    f"{json.dumps(meta['crossing_id'])}, {{{', '.join(in_pairs)}}}, {json.dumps(out_types)}, {key_js});"
+                )
+                for out_name, out_slot, _ in meta["outputs"]:
+                    ref = env_map.get(str(out_slot))
+                    if ref:
+                        out.append(f"{indent}{ref} = _cr[{json.dumps(out_name)}];")
+                    else:
+                        out.append(f"{indent}w.setVar({json.dumps(str(out_slot))}, _cr[{json.dumps(out_name)}]);")
+            else:
+                out.extend(_emit_opaque_line(step, env_map, self_var, indent))
         else:
             _fail_unsupported_web(
                 "A step in this program is not supported in --build-web. Use --build-hybrid or --build-app instead.",
@@ -2315,11 +2340,12 @@ def _parse_reaction_header(line_text: str) -> tuple[str | None, str | None, str,
     return None, subject_key, adj.lower(), neg is None
 
 
-def _compile_web_app_js(program, world, *, ai_proxy: str | None = None) -> str:
+def _compile_web_app_js(program, world, *, ai_proxy: str | None = None, place_peers: dict[str, str] | None = None) -> str:
     compiler = program.compiler
     initial_data = _capture_initial_world_data(world, compiler)
     initial_json = json.dumps(initial_data, ensure_ascii=False).replace("<", "\\u003c")
     proxy_js = json.dumps(ai_proxy) if ai_proxy else "void 0"
+    peers_js = json.dumps(place_peers or {}, ensure_ascii=False).replace("<", "\\u003c")
 
     ir = getattr(program, "ir", None)
 
@@ -2335,9 +2361,9 @@ def _compile_web_app_js(program, world, *, ai_proxy: str | None = None) -> str:
             pid = _js_ident("p_" + str(p.name))
             env_map[str(p.name)] = pid
             param_names.append(pid)
-        body_lines = _emit_sym_steps(proc.sym_body, env_map, indent="  ", ai_proxy=ai_proxy, compiler=compiler)
+        body_lines = _emit_sym_steps(proc.sym_body, env_map, self_var="void 0", indent="  ", ai_proxy=ai_proxy, compiler=compiler)
         sig = ", ".join(["w"] + param_names)
-        proc_defs.append(f"async function {fn_name}({sig}) {{\n" + "\n".join(body_lines) + "\n}")
+        proc_defs.append(f"export async function {fn_name}({sig}) {{\n" + "\n".join(body_lines) + "\n}")
 
     for wo in getattr(compiler, "workouts", {}).values():
         if getattr(wo, "unit", None) in lib_units or not getattr(wo, "sym_body", None):
@@ -2349,9 +2375,9 @@ def _compile_web_app_js(program, world, *, ai_proxy: str | None = None) -> str:
             pid = _js_ident("p_" + str(p.name))
             env_map[str(p.name)] = pid
             param_names.append(pid)
-        body_lines = _emit_sym_steps(wo.sym_body, env_map, indent="  ", ai_proxy=ai_proxy, compiler=compiler)
+        body_lines = _emit_sym_steps(wo.sym_body, env_map, self_var="void 0", indent="  ", ai_proxy=ai_proxy, compiler=compiler)
         sig = ", ".join(["w"] + param_names)
-        proc_defs.append(f"async function {fn_name}({sig}) {{\n" + "\n".join(body_lines) + "\n}")
+        proc_defs.append(f"export async function {fn_name}({sig}) {{\n" + "\n".join(body_lines) + "\n}")
 
     keeper_defs: list[str] = []
     if isinstance(ir, dict) and ir.get("keepers"):
@@ -2490,7 +2516,7 @@ def _compile_web_app_js(program, world, *, ai_proxy: str | None = None) -> str:
             + "\n  }});"
         )
 
-    runtime_core = _WEB_APP_RUNTIME_JS.replace("__INITIAL_DATA__", initial_json).replace("__AI_PROXY__", proxy_js)
+    runtime_core = _WEB_APP_RUNTIME_JS.replace("__INITIAL_DATA__", initial_json).replace("__AI_PROXY__", proxy_js).replace("__PLACE_PEERS_JSON__", peers_js)
     extra_parts = []
     if proc_defs:
         extra_parts.append("\n\n".join(proc_defs))
@@ -2944,6 +2970,9 @@ export class World {
     this.domContainers = new Map();
     this.containerLooks = new Set(data.containerLooks || []);
     this.output = [];
+    this.placePeers = Object.assign({}, PLACE_PEERS, (typeof globalThis !== "undefined" && globalThis.__PLACE_PEERS__) || {});
+    this._tryStack = [];
+    this._trySeq = 0;
 
     for (const item of data.things || []) {
       const t = {
@@ -3298,21 +3327,91 @@ export class World {
     }
   }
 
-  async runTry(fn, onFail, onAlways) {
-    this.undo.begin();
+  async runTry(fn, onFail, onAlways, maxTries = 1) {
+    const attempts = Math.max(1, Number(Rat.from(maxTries).scaled(0)));
+    this._trySeq += 1;
+    this._tryStack.push([this._trySeq, 0]);
     try {
-      await fn();
-      this.undo.commit();
-    } catch (err) {
-      this.undo.rollback(this);
-      if (err instanceof EsFailure && onFail) {
-        await onFail(err);
-      } else {
-        throw err;
+      for (let idx = 0; idx < attempts; idx++) {
+        this._tryStack[this._tryStack.length - 1][1] = 0;
+        this.undo.begin();
+        try {
+          await fn();
+          this.undo.commit();
+          return;
+        } catch (err) {
+          this.undo.rollback(this);
+          if (!(err instanceof EsFailure)) throw err;
+          if (idx + 1 < attempts) continue;
+          if (onFail) {
+            await onFail(err);
+            return;
+          }
+          throw err;
+        }
       }
     } finally {
+      this._tryStack.pop();
       if (onAlways) await onAlways();
     }
+  }
+
+  _toWire(val) {
+    if (val == void 0) return null;
+    if (val instanceof Rat) return val.d === 1n ? Number(val.n) : Number(val.n) / Number(val.d);
+    if (Array.isArray(val)) return val.map(v => this._toWire(v));
+    if (typeof val === "object" && val.__es === "record") {
+      const out = {};
+      for (const [k, v] of Object.entries(val.fields || {})) out[k] = this._toWire(v);
+      return out;
+    }
+    return val;
+  }
+
+  _fromWire(val, typeKey) {
+    if (val == void 0) return void 0;
+    const plain = ("" + (typeKey || "")).replace(/\?$/, "");
+    if (plain === "number" || plain === "money" || plain === "percent" || plain === "time") return Rat.from(val);
+    if (plain === "yes or no") return !!val;
+    if (plain === "text") return "" + val;
+    return val;
+  }
+
+  async crossPlace(place, crossingId, inputs, outputTypes, explicitKey) {
+    const key = "" + place;
+    const slug = key.trim().toLowerCase().replace(/\s+/g, "_");
+    const peers = Object.assign({}, this.placePeers, (typeof globalThis !== "undefined" && globalThis.__PLACE_PEERS__) || {});
+    const baseUrl = (peers[key] || peers[key.toLowerCase()] || peers[slug] || "").replace(/\/+$/, "");
+    if (!baseUrl) throw new EsFailure("network outage", "No peer URL for " + place);
+    let idemKey;
+    if (explicitKey != void 0) {
+      idemKey = crossingId + ":" + explicitKey;
+    } else if (this._tryStack.length > 0) {
+      const top = this._tryStack[this._tryStack.length - 1];
+      top[1] += 1;
+      idemKey = "try:" + top[0] + ":" + crossingId + ":" + top[1];
+    } else {
+      this._trySeq += 1;
+      idemKey = "call:" + this._trySeq + ":" + crossingId;
+    }
+    const wireInputs = {};
+    for (const [k, v] of Object.entries(inputs || {})) wireInputs[k] = this._toWire(v);
+    let res;
+    try {
+      res = await fetch(baseUrl + "/cross/" + encodeURIComponent(crossingId), {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Idempotency-Key": idemKey },
+        body: JSON.stringify({ idempotency_key: idemKey, inputs: wireInputs }),
+      });
+    } catch (err) {
+      throw new EsFailure("network outage", "Fetch failed for " + place + ": " + (err && err.message ? err.message : err));
+    }
+    if (!res.ok) throw new EsFailure("network outage", "HTTP " + res.status + " from " + place);
+    const body = await res.json();
+    if (!body || !body.ok) throw new EsFailure("network outage", (body && body.error) || "Remote crossing failed");
+    const out = {};
+    for (const [k, t] of Object.entries(outputTypes || {})) out[k] = this._fromWire(body.outputs ? body.outputs[k] : void 0, t);
+    return out;
   }
 
   reconcileListKeepers() {
@@ -3626,17 +3725,22 @@ export class World {
 }
 
 const INITIAL_DATA = __INITIAL_DATA__;
-const AI_PROXY = __AI_PROXY__;'''
+const AI_PROXY = __AI_PROXY__;
+const PLACE_PEERS = __PLACE_PEERS_JSON__;'''
 
 
-def build_web_app(source: str, *, folder=None, name=None, ai_proxy: str | None = None) -> BuildArtifact:
+def build_web_app(source: str, *, folder=None, name=None, ai_proxy: str | None = None, place_peers: dict[str, str] | None = None) -> BuildArtifact:
     program = _compile_and_verify(source, folder=folder, name=name)
     texts = _all_source_texts(program, source)
-    _check_web_app_eligibility(program, texts, ai_proxy)
+    _check_web_app_eligibility(program, texts, ai_proxy, allow_place_crossings=place_peers is not None)
 
     routes = _discover_routes(program, texts)
     default_title = Path(name).stem if name else "EnglishScript App"
-    world, out_lines = _run_headless_route(program, "/", allow_stub_ai=True)
+    stub_places = None
+    if place_peers is not None:
+        from ._locations import SimulatedPlaces
+        stub_places = SimulatedPlaces(faults={"*": ["network outage"] * 64})
+    world, out_lines = _run_headless_route(program, "/", allow_stub_ai=True, places=stub_places)
     _refuse_client_confidential_text(world, include_source=True)
     _refuse_client_omitted_text(world)
     if _program_writes_omitted_page_value(program, world):
@@ -3646,7 +3750,7 @@ def build_web_app(source: str, *, folder=None, name=None, ai_proxy: str | None =
         )
     snap = _extract_snapshot(world, out_lines, default_title=default_title)
 
-    app_js = _compile_web_app_js(program, world, ai_proxy=ai_proxy)
+    app_js = _compile_web_app_js(program, world, ai_proxy=ai_proxy, place_peers=place_peers)
     doc_html = _render_html_document(
         title=snap["title"],
         description=snap["description"],

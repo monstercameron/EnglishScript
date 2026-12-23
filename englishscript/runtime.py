@@ -365,6 +365,11 @@ class World:
         self.last_workout_trace = None
         self.trace_transcript = None
         self.tool_traces = []
+        self.places = None
+        self.location_ledger = {}
+        self.location_committed = {}
+        self.location_try_stacks = {}
+        self.location_try_seq = 0
 
     def active_handler(self, ability):
         stack = self.handler_stacks.get(ability)
@@ -810,6 +815,9 @@ class World:
             restore_expiry_state(self, retention_expiry)
             from ._retention import redact_forgotten
             redact_forgotten(self)
+            if self.location_committed:
+                from ._locations import restore_committed
+                restore_committed(self)
         return restore, states
 
     def seed_random(self, seed):

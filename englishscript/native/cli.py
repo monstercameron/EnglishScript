@@ -95,6 +95,45 @@ def _build_with_lean(args, program, program_path):
     return 0
 
 
+def _whole_program(program, source_name):
+    """The C source of a whole program and the runtime files it needs, in columns where they pay."""
+    from ._c_runtime import COLUMN_RUNTIME, PROGRAM_RUNTIME
+    from ._columns import column_program
+    from .c_program import emit_c_program
+
+    columns = column_program(program, source_name)
+    if columns:
+        return columns.c11_source, COLUMN_RUNTIME
+    return emit_c_program(program, source_name), PROGRAM_RUNTIME
+
+
+def _build_whole_program(args, program, shown_name):
+    from ._c_runtime import build_source
+
+    source, runtime = _whole_program(program, shown_name)
+    if not args.output:
+        target = Path(args.emit_source).expanduser().resolve()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(source, encoding="utf-8", newline="\n")
+        print(f"Wrote C11 source to {target}.")
+        return 0
+    output, _ = build_source(source, runtime, args.output, compiler=args.compiler, target=args.target,
+                             optimize=args.optimize, source_output=args.emit_source)
+    print(f"Built C11 program at {output}.")
+    return 0
+
+
+def _lower(args, program, program_path):
+    """The program for the optimizing backends, or None if only the whole-program translation takes it."""
+    try:
+        return lower_program(program, source_name=str(program_path), parallel_workers=args.workers,
+                             fold_constants=args.optimize != "O0")
+    except UnsupportedSemanticsError:
+        if args.backend != "c11" or args.workers > 1 or args.emit_object or args.report_perf:
+            raise
+        return None
+
+
 def main(argv=None):
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -128,8 +167,9 @@ def main(argv=None):
             raise ProjectError("Choose 0 through 64 workers. Parallel sums require the C11 backend.")
         if args.backend == "lean":
             return _build_with_lean(args, program, program_path)
-        module = lower_program(program, source_name=str(program_path), parallel_workers=args.workers,
-                               fold_constants=args.optimize != "O0")
+        module = _lower(args, program, program_path)
+        if module is None:
+            return _build_whole_program(args, program, args.source if program_path == source else str(program_path))
         if args.emit_object:
             from .jit import JITError, write_object
             obj_opt = args.optimize if args.optimize in {"O0", "O1", "O2", "O3"} else "O2"

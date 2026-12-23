@@ -1,0 +1,1461 @@
+from __future__ import annotations
+
+import asyncio
+from copy import deepcopy
+from dataclasses import dataclass, field
+from datetime import date
+from fractions import Fraction
+
+from ._residency import (
+    TransferAdapter,
+    _check_schema_supported,
+    _close_schema,
+    _freeze_schema,
+    _nested_kinds,
+)
+from .lexer import EnglishError
+from .runtime import Env, Pause, RecordValue
+
+
+def _tokens(line):
+    return list(line.tokens[:-1])
+
+
+def _marker(tokens, words, start=0):
+    lows = [token.low if token.kind == "WORD" else None for token in tokens]
+    size = len(words)
+    return next((index for index in range(start, len(tokens) - size + 1)
+                 if lows[index:index + size] == list(words)), None)
+
+
+def _sentence(line, tokens):
+    from .compiler import Sentence, Token
+
+    end = tokens[-1].end if tokens else len(line.text.rstrip("."))
+    return Sentence(line, list(tokens) + [Token("END", "", end)])
+
+
+def _place_name(tokens):
+    values = list(tokens)
+    if values and values[0].is_word("the"):
+        values = values[1:]
+    if not values or any(token.kind != "WORD" for token in values):
+        return None
+    return " ".join(token.text.casefold() for token in values).strip()
+
+
+def _resolve_kind(c, line, tokens):
+    if not tokens:
+        return None
+    stream = _sentence(line, tokens)
+    kind = c.read_kind(stream)
+    if stream.peek().kind != "END":
+        return None
+    return kind
+
+
+def _ends_with(tokens, words):
+    if len(tokens) < len(words):
+        return False
+    return all(tok.kind == "WORD" and tok.low == word for tok, word in zip(tokens[-len(words):], words))
+
+
+def _ensure_state(c):
+    if not hasattr(c, "location_specs"):
+        c.location_specs = {}
+        c.location_crossing_syms = {}
+        c.location_places = []
+        c.location_stack = []
+        c.location_crossing_stack = []
+        c.location_crossings = []
+        c.location_verb_touches = {}
+        c.location_workout_touches = {}
+        c.location_call_edges = []
+        c.location_workout_edges = []
+        c.location_verb_last_place = {}
+        c.location_verb_entry_place = {}
+        c.location_verb_crosses = {}
+        c.location_return_locks = {}
+        c.location_expr_locks = {}
+        c.location_binding_locks = {}
+        c.try_outage_depth = 0
+        c.location_crossing_seq = 0
+        c.location_has_wait_crossings = False
+
+
+def _register_place(c, place: str):
+    _ensure_state(c)
+    if place not in c.location_places:
+        c.location_places.append(place)
+
+
+def has_never_leave_rules(c) -> bool:
+    specs = getattr(c, "location_specs", None)
+    return bool(specs and any(spec["never_leave"] for spec in specs.values()))
+
+
+def declaration_ahead(c, s) -> bool:
+    tokens = _tokens(s.line)
+    if s.line.terminator != "." or s.line.indent != 0 or c.scope is not c.globals:
+        return False
+    if not tokens or not tokens[0].is_word("a", "an"):
+        return False
+    if any(tok.is_word("when", "if", "unless") for tok in tokens):
+        return False
+    if _ends_with(tokens, ("for", "a", "transfer", "plan")) or _ends_with(tokens, ("in", "a", "transfer", "plan")):
+        return False
+    for marker_words in (("lives", "on"), ("may", "never", "leave")):
+        at = _marker(tokens, marker_words)
+        if at is None or at <= 1 or at + len(marker_words) >= len(tokens):
+            continue
+        place = _place_name(tokens[at + len(marker_words):])
+        if place is None:
+            continue
+        try:
+            if _resolve_kind(c, s.line, tokens[1:at]) is not None:
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def declaration(c, s):
+    _ensure_state(c)
+    tokens = _tokens(s.line)
+    lives = _marker(tokens, ("lives", "on"))
+    never = _marker(tokens, ("may", "never", "leave"))
+    marker = lives if lives is not None else never
+    kind = _resolve_kind(c, s.line, tokens[1:marker])
+    if kind is None:
+        s.fail("A location rule must name one known kind.", tokens[0])
+    if lives is not None:
+        place = _place_name(tokens[lives + 2:])
+        if place is None:
+            s.fail('After "lives on" name one place.', tokens[lives])
+        existing = c.location_specs.get(kind.name)
+        if existing is not None:
+            if existing["place"] != place:
+                s.fail(f'"{c.word_of(kind.name)}" already lives on {existing["place"]}.', tokens[0])
+            if existing["explicit_lives"]:
+                s.fail(f'"{c.word_of(kind.name)}" already has a "lives on" declaration.', tokens[0])
+            existing["explicit_lives"] = True
+            return None
+        for anc in c.ancestors(kind.name):
+            if anc != kind.name and anc in c.location_specs and c.location_specs[anc]["place"] != place:
+                s.fail(
+                    f'"{c.word_of(kind.name)}" cannot live on {place} because its parent "{c.word_of(anc)}" lives on {c.location_specs[anc]["place"]}.',
+                    tokens[0],
+                )
+        c.location_specs[kind.name] = {
+            "place": place,
+            "never_leave": False,
+            "explicit_lives": True,
+            "line": s.line,
+        }
+        _register_place(c, place)
+        return None
+    place = _place_name(tokens[never + 3:])
+    if place is None:
+        s.fail('After "may never leave" name one place.', tokens[never])
+    existing = c.location_specs.get(kind.name)
+    if existing is not None:
+        if existing["place"] != place:
+            s.fail(
+                f'"{c.word_of(kind.name)}" lives on the {existing["place"]}, so "may never leave" must name the {existing["place"]}.',
+                tokens[never],
+            )
+        if existing["never_leave"]:
+            s.fail(f'"{c.word_of(kind.name)}" already has a "may never leave" rule.', tokens[never])
+        existing["never_leave"] = True
+    else:
+        c.location_specs[kind.name] = {
+            "place": place,
+            "never_leave": True,
+            "explicit_lives": False,
+            "line": s.line,
+        }
+    _register_place(c, place)
+    return None
+
+
+def _kind_residence(c, kind_name: str):
+    specs = getattr(c, "location_specs", None)
+    if not specs:
+        return None, False
+    place = None
+    never_leave = False
+    for anc in c.ancestors(kind_name):
+        spec = specs.get(anc)
+        if spec is not None:
+            place = spec["place"]
+            never_leave = never_leave or spec["never_leave"]
+    return place, never_leave
+
+
+def is_never_leave_kind(c, kind_name: str) -> bool:
+    _, never = _kind_residence(c, kind_name)
+    return never
+
+
+def never_leave_place(c, kind_name: str) -> str | None:
+    place, never = _kind_residence(c, kind_name)
+    return place if never else None
+
+
+def type_locks(c, type_key: str) -> frozenset[tuple[str, str, bool]]:
+    specs = getattr(c, "location_specs", None)
+    if not specs:
+        return frozenset()
+    found = set()
+    seen = set()
+
+    def walk(t):
+        for kind_name in _nested_kinds(c, t):
+            if kind_name in seen:
+                continue
+            seen.add(kind_name)
+            place, never = _kind_residence(c, kind_name)
+            K = c.kinds.get(kind_name)
+            if place is not None:
+                is_mutable = K is not None and not K.is_record
+                if never or is_mutable:
+                    found.add((kind_name, place, never))
+            if K is not None:
+                for anc in c.ancestors(kind_name):
+                    AK = c.kinds.get(anc)
+                    if AK is not None:
+                        for ftype in AK.fields.values():
+                            walk(ftype)
+
+    walk(type_key)
+    return frozenset(found)
+
+
+def _check_lock_in_place(c, locks, place: str, line, what: str | None = None):
+    for kind_name, lock_place, never_leave in sorted(locks):
+        if lock_place != place:
+            label = c.word_of(kind_name) if kind_name in c.kinds else kind_name
+            if never_leave:
+                detail = (
+                    f'"{what}" because it carries data from "{label}", which may never leave the {lock_place}'
+                    if what
+                    else f'"{label}", which may never leave the {lock_place}'
+                )
+            else:
+                detail = (
+                    f'"{what}" because it uses "{label}", which lives on {lock_place}'
+                    if what
+                    else f'"{label}", which lives on {lock_place}'
+                )
+            raise EnglishError(f"On the {place}, you cannot use {detail}.", line, teach="privacy")
+
+
+def _check_no_place_never_leave(c, locks, line, what: str | None = None):
+    for kind_name, lock_place, never_leave in sorted(locks):
+        if never_leave:
+            label = c.word_of(kind_name) if kind_name in c.kinds else kind_name
+            detail = f'"{what}" (from "{label}")' if what else f'"{label}"'
+            raise EnglishError(
+                f'Outside "On the {lock_place}:", you cannot use {detail} because "{label}" may never leave the {lock_place}.',
+                line,
+                teach="privacy",
+            )
+
+
+def _record_touch(c, locks, line):
+    if not locks:
+        return
+    _ensure_state(c)
+    if c.location_stack:
+        _check_lock_in_place(c, locks, c.location_stack[-1], line)
+        return
+    if getattr(c, "rule_for", None) is not None:
+        return
+    if getattr(c, "current_reaction_effects", None) is not None:
+        _check_no_place_never_leave(c, locks, line)
+        return
+    if c.verb is None and c.workout is None:
+        _check_no_place_never_leave(c, locks, line)
+        return
+    if c.verb is not None:
+        c.location_verb_touches.setdefault(id(c.verb), []).append((locks, line))
+    elif c.workout is not None:
+        c.location_workout_touches.setdefault(id(c.workout), []).append((locks, line))
+
+
+def _get_expr_locks(c, expr) -> frozenset:
+    entry = getattr(c, "location_expr_locks", {}).get(id(expr))
+    if entry is not None and entry[0] is expr:
+        return entry[1]
+    return frozenset()
+
+
+def _set_expr_locks(c, expr, locks: frozenset):
+    _ensure_state(c)
+    if locks:
+        c.location_expr_locks[id(expr)] = (expr, locks)
+
+
+def _get_binding_locks(c, binding) -> frozenset:
+    entry = getattr(c, "location_binding_locks", {}).get(id(binding))
+    if entry is not None and entry[0] is binding:
+        return entry[1]
+    return frozenset()
+
+
+def _set_binding_locks(c, binding, locks: frozenset):
+    _ensure_state(c)
+    if locks:
+        c.location_binding_locks[id(binding)] = (binding, locks)
+    else:
+        c.location_binding_locks.pop(id(binding), None)
+
+
+def propagate_locks(c, target, sources):
+    if not getattr(c, "location_specs", None):
+        return
+    locks = _get_expr_locks(c, target)
+    for src in sources:
+        if src is None:
+            continue
+        sl = _get_expr_locks(c, src)
+        if sl:
+            locks = locks | sl
+    if locks:
+        _set_expr_locks(c, target, locks)
+
+
+def propagate_never_leave_locks(c, target, sources):
+    if not getattr(c, "location_specs", None):
+        return
+    locks = _get_expr_locks(c, target)
+    for src in sources:
+        if src is None:
+            continue
+        sl = frozenset(item for item in _get_expr_locks(c, src) if item[2])
+        if sl:
+            locks = locks | sl
+    if locks:
+        _set_expr_locks(c, target, locks)
+
+
+def note_expr(c, expr, line):
+    if not getattr(c, "location_specs", None):
+        return
+    tlocks = type_locks(c, expr.type)
+    existing = _get_expr_locks(c, expr)
+    combined = existing | tlocks
+    if combined:
+        _set_expr_locks(c, expr, combined)
+        _record_touch(c, combined, line)
+
+
+def note_kind_use(c, kind_name: str, line):
+    if not getattr(c, "location_specs", None):
+        return
+    locks = type_locks(c, kind_name)
+    if locks:
+        _record_touch(c, locks, line)
+
+
+def check_sink(c, s, expr, sink_name: str, span=None):
+    if expr is None or not has_never_leave_rules(c):
+        return
+    locks = _get_expr_locks(c, expr) | type_locks(c, expr.type)
+    for kind_name, lock_place, never_leave in sorted(locks):
+        if never_leave:
+            label = c.word_of(kind_name) if kind_name in c.kinds else kind_name
+            s.fail_span(
+                f'You cannot send "{label}" (which may never leave the {lock_place}) to {sink_name}.',
+                span or expr.span,
+                hint="Pass only non-private values instead of data that may never leave its place.",
+                teach="privacy",
+            )
+
+
+def note_variable_read(c, binding, expr, line):
+    if not getattr(c, "location_specs", None) and not getattr(c, "location_crossing_stack", None):
+        return
+    _ensure_state(c)
+    bl = _get_binding_locks(c, binding) | type_locks(c, binding.type)
+    if bl:
+        _set_expr_locks(c, expr, _get_expr_locks(c, expr) | bl)
+        if c.location_stack:
+            _check_lock_in_place(c, bl, c.location_stack[-1], line, what=binding.name)
+        else:
+            _record_touch(c, bl, line)
+    for frame in c.location_crossing_stack:
+        if binding.slot in frame.outer_slots and binding.slot not in frame.local_slots:
+            frame.reads[binding.slot] = binding
+
+
+def note_let(c, binding, value_expr, line):
+    if not getattr(c, "location_specs", None) and not getattr(c, "location_crossing_stack", None):
+        return
+    _ensure_state(c)
+    locks = _get_expr_locks(c, value_expr) | type_locks(c, binding.type)
+    if locks:
+        _set_binding_locks(c, binding, locks)
+    if c.location_crossing_stack:
+        c.location_crossing_stack[-1].local_slots.add(binding.slot)
+
+
+def note_assignment(c, target_expr, new_expr, value_expr, line):
+    if not getattr(c, "location_specs", None) and not getattr(c, "location_crossing_stack", None):
+        return
+    _ensure_state(c)
+    locks = _get_expr_locks(c, new_expr) | _get_expr_locks(c, value_expr)
+    rt = target_expr
+    while rt.target and rt.target[0] in ("entry", "item"):
+        rt = rt.target[1]
+    if rt.target and rt.target[0] == "var":
+        slot = rt.target[1]
+        binding = c.scope.find(slot)
+        if binding is not None:
+            if locks:
+                _set_binding_locks(c, binding, _get_binding_locks(c, binding) | locks)
+            for frame in c.location_crossing_stack:
+                if slot in frame.outer_slots and slot not in frame.local_slots:
+                    frame.writes[slot] = binding
+                    for kind_name, lock_place, nl in sorted(locks):
+                        if nl and lock_place != frame.from_place:
+                            label = c.word_of(kind_name) if kind_name in c.kinds else kind_name
+                            raise EnglishError(
+                                f'Cannot send "{binding.name}" back to the {frame.from_place} because it contains data from "{label}", which may never leave the {lock_place}.',
+                                line,
+                                teach="privacy",
+                            )
+    elif rt.target and rt.target[0] == "field":
+        _, owner, _, K = rt.target
+        klocks = type_locks(c, K.name)
+        if klocks:
+            _record_touch(c, klocks, line)
+
+
+def note_release(c, s, binding):
+    if not getattr(c, "location_specs", None):
+        return
+    locks = _get_binding_locks(c, binding)
+    if not locks:
+        return
+    current = c.location_stack[-1] if getattr(c, "location_stack", None) else None
+    for kind_name, lock_place, never_leave in sorted(locks):
+        if never_leave and current != lock_place:
+            label = c.word_of(kind_name) if kind_name in c.kinds else kind_name
+            s.fail(
+                f'You can only release a decision derived from "{label}" inside "On {lock_place}:".',
+                s.toks[0],
+                teach="privacy",
+            )
+    _set_binding_locks(c, binding, frozenset())
+
+
+def check_say(c, s, value_expr):
+    if not has_never_leave_rules(c):
+        return
+    c.check_disclosure_sink(s, value_expr, "Say")
+
+
+def note_proc_call(c, proc, line):
+    _ensure_state(c)
+    current = c.location_stack[-1] if c.location_stack else None
+    in_reaction = getattr(c, "current_reaction_effects", None) is not None
+    c.location_call_edges.append((c.verb, proc, current, c.try_outage_depth > 0, in_reaction, line))
+
+
+def note_workout_call(c, workout, expr, line):
+    _ensure_state(c)
+    current = c.location_stack[-1] if c.location_stack else None
+    caller = c.verb if c.verb is not None else c.workout
+    caller_kind = "verb" if c.verb is not None else ("workout" if c.workout is not None else "top")
+    if getattr(c, "current_reaction_effects", None) is not None:
+        caller_kind = "reaction"
+    rlocks = c.location_return_locks.get(id(workout), frozenset())
+    if rlocks:
+        _set_expr_locks(c, expr, _get_expr_locks(c, expr) | rlocks)
+    c.location_workout_edges.append((caller_kind, caller, workout, current, expr, line))
+
+
+def note_return(c, value_expr, line):
+    _ensure_state(c)
+    owner = c.workout if c.workout is not None else c.verb
+    if owner is None:
+        return
+    locks = _get_expr_locks(c, value_expr) | type_locks(c, value_expr.type)
+    if locks:
+        c.location_return_locks[id(owner)] = c.location_return_locks.get(id(owner), frozenset()) | locks
+
+
+def try_covers_outage(c, lines, start_index: int) -> bool:
+    k = start_index
+    while k < len(lines) and c.is_if_fails(lines[k]):
+        tokens = _tokens(lines[k])
+        lows = [t.low if t.kind == "WORD" else "" for t in tokens]
+        if len(lows) == 3 and lows == ["if", "that", "fails"]:
+            return True
+        for idx in range(len(lows) - 1):
+            if lows[idx] == "network" and lows[idx + 1] == "outage":
+                return True
+        k += 1
+    return False
+
+
+def _on_block_ahead(c, s) -> bool:
+    if s.line.terminator != ":":
+        return False
+    tokens = _tokens(s.line)
+    if len(tokens) < 2 or not tokens[0].is_word("on"):
+        return False
+    if tokens[1].is_word("return") and len(tokens) == 2:
+        return False
+    if tokens[-1].is_word("screen"):
+        return False
+    if tokens[1].is_word("success", "failure"):
+        return False
+    return c.verb is not None
+
+
+def _cross_stmt_ahead(c, s) -> bool:
+    if s.line.terminator != ".":
+        return False
+    tokens = _tokens(s.line)
+    return len(tokens) >= 5 and tokens[0].is_word("cross") and tokens[1].is_word("to")
+
+
+def block_ahead(c, s) -> bool:
+    return _on_block_ahead(c, s) or _cross_stmt_ahead(c, s)
+
+
+@dataclass
+class CrossingFrame:
+    crossing_id: str
+    from_place: str | None
+    to_place: str
+    outer_slots: set[str]
+    line: object
+    local_slots: set[str] = field(default_factory=set)
+    reads: dict[str, object] = field(default_factory=dict)
+    writes: dict[str, object] = field(default_factory=dict)
+    key_expr: object = None
+    body_lines: tuple = ()
+    verb_name: str = ""
+    request_adapter: object = None
+    reply_adapter: object = None
+    input_specs: tuple = ()
+    output_specs: tuple = ()
+    parent_crossing_id: str | None = None
+    entry_state: dict = field(default_factory=dict)
+
+
+def _parse_on_header(c, s):
+    tokens = _tokens(s.line)
+    comma_at = next((idx for idx, tok in enumerate(tokens) if tok.text == ","), None)
+    key_expr = None
+    if comma_at is not None:
+        place_tokens = tokens[1:comma_at]
+        tail = tokens[comma_at + 1:]
+        if len(tail) < 3 or not (tail[0].is_word("keyed") and tail[1].is_word("by")):
+            s.fail('Write: "On <place>:" or "On <place>, keyed by <text>:".', tokens[comma_at])
+        stream = _sentence(s.line, tail[2:])
+        key_expr = c.expr(stream)
+        c.need(stream, key_expr)
+        if stream.peek().kind != "END":
+            s.fail('Extra words after "keyed by <text>".', stream.peek())
+        if c.base_prim(key_expr.type) != "text":
+            s.fail('An idempotency key after "keyed by" must be text.', tail[2])
+    else:
+        place_tokens = tokens[1:]
+    place = _place_name(place_tokens)
+    if place is None:
+        s.fail('After "On" name one place, such as "On the server:".', tokens[0])
+    return place, key_expr
+
+
+def _check_crossing_binding(c, binding, from_place: str, to_place: str, line, state=None):
+    if c.type_contains_protected(binding.type):
+        raise EnglishError(
+            f'Cannot send protected data in "{binding.name}" between the {from_place} and the {to_place}.',
+            line,
+            teach="privacy",
+        )
+    if state is not None:
+        prot, pfrom, bl = state
+    else:
+        prot = getattr(binding, "protected", False)
+        pfrom = getattr(binding, "protected_from", None)
+        bl = _get_binding_locks(c, binding)
+    if prot:
+        reason = pfrom or "a protected value"
+        raise EnglishError(
+            f'Cannot send "{binding.name}" from the {from_place} to the {to_place} because it depends on {reason}. '
+            f'Use "Release {binding.name} as public because \\"<reason>\\"." on the {from_place} to disclose an explicit decision.',
+            line,
+            teach="privacy",
+        )
+    locks = bl | type_locks(c, binding.type)
+    for kind_name, lock_place, never_leave in sorted(locks):
+        if never_leave and lock_place != to_place:
+            label = c.word_of(kind_name) if kind_name in c.kinds else kind_name
+            raise EnglishError(
+                f'Cannot send "{binding.name}" from the {from_place} to the {to_place} because "{label}" may never leave the {lock_place}.',
+                line,
+                teach="privacy",
+            )
+        if not never_leave and lock_place != to_place:
+            label = c.word_of(kind_name) if kind_name in c.kinds else kind_name
+            raise EnglishError(
+                f'Cannot send "{binding.name}" from the {from_place} to the {to_place} because "{label}" lives on the {lock_place}.',
+                line,
+                teach="privacy",
+            )
+
+
+def _make_crossing_adapter(c, crossing_id: str, direction: str, from_place: str, to_place: str,
+                           bindings: list, line, entry_state=None):
+    from .describe import _type_to_json_schema
+
+    properties = {}
+    required = []
+    for binding in bindings:
+        state = entry_state.get(binding.slot) if entry_state is not None else None
+        _check_crossing_binding(c, binding, from_place, to_place, line, state=state)
+        properties[binding.name] = _type_to_json_schema(c, binding.type, for_public_response=True)
+        required.append(binding.name)
+    raw_schema = {
+        "type": "object",
+        "properties": properties,
+        "required": required,
+        "additionalProperties": False,
+    }
+    schema = _close_schema(raw_schema)
+    try:
+        _check_schema_supported(schema)
+    except ValueError as error:
+        raise EnglishError(
+            f"Cannot build a checked message schema for {crossing_id}: {error}.",
+            line,
+            teach="privacy",
+        ) from error
+    return TransferAdapter(f"{crossing_id}:{direction}", from_place, to_place, _freeze_schema(schema))
+
+
+def to_wire_value(compiler, value, type_key: str):
+    """Convert an EnglishScript runtime value to a strict JSON-compatible wire value."""
+    from .compiler import base, is_list, item_type
+
+    if value is None:
+        return None
+    plain = base(type_key)
+    ref = compiler.refinements.get(plain) if compiler is not None else None
+    while ref is not None:
+        plain = ref.base_type
+        ref = compiler.refinements.get(plain)
+    if isinstance(value, Fraction):
+        if value.denominator == 1:
+            return int(value.numerator)
+        as_float = float(value)
+        if Fraction(str(as_float)) != value:
+            raise ValueError("Non-terminating rational cannot be encoded losslessly in JSON.")
+        return as_float
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, RecordValue):
+        K = compiler.kinds.get(value.kind) if compiler is not None else None
+        out = {}
+        for fname, fval in value.fields:
+            ftype = K.fields[fname] if K is not None and fname in K.fields else "text"
+            out[fname] = to_wire_value(compiler, fval, ftype)
+        return out
+    if is_list(plain) or isinstance(value, (list, tuple)):
+        inner = item_type(plain) if is_list(plain) else "text"
+        return [to_wire_value(compiler, item, inner) for item in value]
+    raise ValueError(f"Unsupported value for wire message: {type(value).__name__}")
+
+
+def from_wire_value(compiler, value, type_key: str):
+    """Convert a validated JSON wire value back to an EnglishScript runtime value."""
+    from .compiler import base, is_list, item_type
+
+    if value is None:
+        return None
+    plain = base(type_key)
+    ref = compiler.refinements.get(plain) if compiler is not None else None
+    while ref is not None:
+        plain = ref.base_type
+        ref = compiler.refinements.get(plain)
+    if plain in ("number", "money", "percent", "time") or (
+        compiler is not None and (compiler.is_currency(plain) or compiler.is_measure_type(plain))
+    ):
+        return Fraction(str(value))
+    if plain == "yes or no":
+        return bool(value)
+    if plain == "text":
+        return str(value)
+    if plain == "date":
+        return date.fromisoformat(str(value))
+    if compiler is not None and plain in compiler.kinds and compiler.kinds[plain].is_record:
+        K = compiler.kinds[plain]
+        return RecordValue(
+            K.name,
+            tuple((fname, from_wire_value(compiler, value.get(fname), ftype)) for fname, ftype in K.fields.items()),
+        )
+    if is_list(plain):
+        inner = item_type(plain)
+        return tuple(from_wire_value(compiler, item, inner) for item in value)
+    return value
+
+
+def _snapshot_place_things(world, compiler, place: str) -> list:
+    saved = []
+    seen = set()
+    for kind_name, items in world.things.items():
+        thing_place, _ = _kind_residence(compiler, kind_name)
+        if thing_place != place:
+            continue
+        for thing in items:
+            if id(thing) in seen:
+                continue
+            seen.add(id(thing))
+            saved.append((kind_name, thing, dict(thing.fields), set(thing.marks), thing.removed))
+    return saved
+
+
+def restore_committed(world):
+    """Re-apply committed remote-place mutations after a local Try snapshot or hold rollback."""
+    committed = getattr(world, "location_committed", None)
+    if not committed:
+        return
+    for items in committed.values():
+        for kind_name, thing, fields, marks, removed in items:
+            if thing not in world.things.get(kind_name, ()):
+                world.things.setdefault(kind_name, []).append(thing)
+            thing.fields = dict(fields)
+            thing.marks = set(marks)
+            thing.removed = removed
+    world.indexes = {}
+
+
+def _try_stack_for(world):
+    strands = getattr(world, "strands", None)
+    strand = strands.current if strands is not None else None
+    key = getattr(strand, "id", 0) if strand is not None else 0
+    stacks = getattr(world, "location_try_stacks", None)
+    if stacks is None:
+        stacks = {}
+        world.location_try_stacks = stacks
+    stack = stacks.get(key)
+    if stack is None:
+        stack = []
+        stacks[key] = stack
+    return stack
+
+
+def enter_try(world):
+    world.location_try_seq = getattr(world, "location_try_seq", 0) + 1
+    _try_stack_for(world).append([world.location_try_seq, 0])
+
+
+def begin_try_attempt(world):
+    stack = _try_stack_for(world)
+    if stack:
+        stack[-1][1] = 0
+
+
+def exit_try(world):
+    stack = _try_stack_for(world)
+    if stack:
+        stack.pop()
+
+
+def _next_idempotency_key(world, crossing_id: str, explicit_key: str | None) -> str:
+    if explicit_key is not None:
+        return f"{crossing_id}:{explicit_key}"
+    stack = _try_stack_for(world)
+    if stack:
+        try_id, seq = stack[-1]
+        seq += 1
+        stack[-1][1] = seq
+        return f"try:{try_id}:{crossing_id}:{seq}"
+    world.location_try_seq = getattr(world, "location_try_seq", 0) + 1
+    return f"call:{world.location_try_seq}:{crossing_id}"
+
+
+class SimulatedPlaces:
+    """In-process multi-place transport with simulated-clock waits, fault injection, and idempotency."""
+
+    def __init__(self, faults=None, latency=0):
+        self.faults = {k: list(v) for k, v in (faults or {}).items()}
+        self.latency = latency
+        self.messages: list[dict] = []
+        self.executions: dict[str, int] = {}
+
+    def _pop_fault(self, crossing_id: str, from_place: str, to_place: str):
+        for key in (crossing_id, (from_place, to_place), to_place, "*"):
+            queue = self.faults.get(key)
+            if queue:
+                return queue.pop(0)
+        return None
+
+    def _delay_for(self, crossing_id: str, from_place: str, to_place: str) -> Fraction:
+        if isinstance(self.latency, dict):
+            for key in (crossing_id, (from_place, to_place), to_place, "*"):
+                if key in self.latency:
+                    return Fraction(str(self.latency[key]))
+            return Fraction(0)
+        return Fraction(str(self.latency or 0))
+
+    def _handle_pre_fault(self, fault, frame: CrossingFrame, from_place: str, to_place: str,
+                          idempotency_key: str, encoded_request: dict):
+        if fault in ("network outage", "fail_before"):
+            self.messages.append({
+                "crossing": frame.crossing_id,
+                "from": from_place,
+                "to": to_place,
+                "idempotency_key": idempotency_key,
+                "request": deepcopy(encoded_request),
+                "reply": None,
+                "cached": False,
+                "fault": "network outage",
+            })
+            raise EnglishError(
+                f"Could not reach {to_place} from {from_place} because of a network outage.",
+                stage="run",
+                recoverable=True,
+                problem="network outage",
+            )
+        if fault in ("timeout", "timeout_before"):
+            self.messages.append({
+                "crossing": frame.crossing_id,
+                "from": from_place,
+                "to": to_place,
+                "idempotency_key": idempotency_key,
+                "request": deepcopy(encoded_request),
+                "reply": None,
+                "cached": False,
+                "fault": "timeout",
+            })
+            raise EnglishError(
+                f"The call to {to_place} timed out.",
+                stage="run",
+                recoverable=True,
+                problem="timeout",
+            )
+
+    def _handle_post_fault(self, fault, frame: CrossingFrame, from_place: str, to_place: str,
+                           idempotency_key: str, encoded_request: dict, encoded_reply: dict, cached: bool):
+        if fault in ("lost reply", "lost_reply"):
+            self.messages.append({
+                "crossing": frame.crossing_id,
+                "from": from_place,
+                "to": to_place,
+                "idempotency_key": idempotency_key,
+                "request": deepcopy(encoded_request),
+                "reply": None,
+                "cached": cached,
+                "fault": "lost reply",
+            })
+            raise EnglishError(
+                f"The reply from {to_place} was lost in a network outage.",
+                stage="run",
+                recoverable=True,
+                problem="network outage",
+            )
+        if fault in ("lost reply timeout", "lost_reply_timeout"):
+            self.messages.append({
+                "crossing": frame.crossing_id,
+                "from": from_place,
+                "to": to_place,
+                "idempotency_key": idempotency_key,
+                "request": deepcopy(encoded_request),
+                "reply": None,
+                "cached": cached,
+                "fault": "lost reply timeout",
+            })
+            raise EnglishError(
+                f"Waiting for the reply from {to_place} timed out.",
+                stage="run",
+                recoverable=True,
+                problem="timeout",
+            )
+        decoded_reply = frame.reply_adapter.decode(encoded_reply)
+        self.messages.append({
+            "crossing": frame.crossing_id,
+            "from": from_place,
+            "to": to_place,
+            "idempotency_key": idempotency_key,
+            "request": deepcopy(encoded_request),
+            "reply": deepcopy(encoded_reply),
+            "cached": cached,
+            "fault": None,
+        })
+        return decoded_reply
+
+    def cross(self, world, compiler, frame: CrossingFrame, idempotency_key: str,
+              encoded_request: dict, run_local_body):
+        from_place = frame.from_place or "local"
+        to_place = frame.to_place
+        fault = self._pop_fault(frame.crossing_id, from_place, to_place)
+        self._handle_pre_fault(fault, frame, from_place, to_place, idempotency_key, encoded_request)
+
+        decoded_request = frame.request_adapter.decode(encoded_request)
+        ledger = getattr(world, "location_ledger", None)
+        if ledger is None:
+            ledger = {}
+            world.location_ledger = ledger
+
+        if idempotency_key in ledger:
+            encoded_reply = ledger[idempotency_key]
+            cached = True
+        else:
+            self.executions[frame.crossing_id] = self.executions.get(frame.crossing_id, 0) + 1
+            raw_reply = run_local_body(decoded_request)
+            encoded_reply = frame.reply_adapter.encode(raw_reply)
+            ledger[idempotency_key] = encoded_reply
+            committed = getattr(world, "location_committed", None)
+            if committed is None:
+                committed = {}
+                world.location_committed = committed
+            committed[to_place] = _snapshot_place_things(world, compiler, to_place)
+            cached = False
+
+        return self._handle_post_fault(
+            fault, frame, from_place, to_place, idempotency_key, encoded_request, encoded_reply, cached
+        )
+
+    async def cross_async(self, world, compiler, frame: CrossingFrame, idempotency_key: str,
+                          encoded_request: dict, run_local_body_async):
+        from_place = frame.from_place or "local"
+        to_place = frame.to_place
+        strands = getattr(world, "strands", None)
+        delay = self._delay_for(frame.crossing_id, from_place, to_place)
+        if strands is not None:
+            await Pause(("time", strands.now() + delay))
+        fault = self._pop_fault(frame.crossing_id, from_place, to_place)
+        self._handle_pre_fault(fault, frame, from_place, to_place, idempotency_key, encoded_request)
+
+        decoded_request = frame.request_adapter.decode(encoded_request)
+        ledger = getattr(world, "location_ledger", None)
+        if ledger is None:
+            ledger = {}
+            world.location_ledger = ledger
+
+        if idempotency_key in ledger:
+            encoded_reply = ledger[idempotency_key]
+            cached = True
+        else:
+            self.executions[frame.crossing_id] = self.executions.get(frame.crossing_id, 0) + 1
+            saved_hold = world.hold
+            world.hold = None
+            try:
+                raw_reply = await run_local_body_async(decoded_request)
+            finally:
+                world.hold = saved_hold
+            encoded_reply = frame.reply_adapter.encode(raw_reply)
+            ledger[idempotency_key] = encoded_reply
+            committed = getattr(world, "location_committed", None)
+            if committed is None:
+                committed = {}
+                world.location_committed = committed
+            committed[to_place] = _snapshot_place_things(world, compiler, to_place)
+            cached = False
+
+        return self._handle_post_fault(
+            fault, frame, from_place, to_place, idempotency_key, encoded_request, encoded_reply, cached
+        )
+
+
+def _compile_on_block(c, s):
+    from .compiler import Scope, carry_out, may_wait
+    from .prover import SOpaque, SSeq
+
+    _ensure_state(c)
+    place, key_expr = _parse_on_header(c, s)
+    c.needs_block(s, True)
+    _register_place(c, place)
+
+    verb_id = id(c.verb)
+    enclosing_place = c.location_stack[-1] if c.location_stack else None
+    prev_place = c.location_verb_last_place.get(verb_id)
+    if verb_id not in c.location_verb_entry_place:
+        c.location_verb_entry_place[verb_id] = place
+
+    from_place = enclosing_place if enclosing_place is not None else (
+        prev_place if prev_place is not None and prev_place != place else None
+    )
+    is_crossing = from_place is not None and from_place != place
+
+    if is_crossing:
+        from . import _policy_syntax as policy_syntax
+        policy_syntax.check_pc_sink(c, s, f"crossing to {place}")
+        c.location_verb_crosses.setdefault(verb_id, []).append((from_place, place, c.try_outage_depth > 0, s.line))
+        if c.try_outage_depth == 0:
+            s.fail(
+                f'Crossing from the {from_place} to the {place} can fail because of a network outage. '
+                f'Put it inside a "Try:" block with an "If that fails because of a network outage:" handler.',
+                s.toks[0],
+                teach="try",
+            )
+        c.timed = True
+        c.location_has_wait_crossings = True
+        c.record_wait(s.line)
+
+    c.location_crossing_seq += 1
+    verb_slug = "_".join(c.verb.verb.split())
+    crossing_id = f"{verb_slug}_{c.location_crossing_seq}"
+
+    outer_slots = set()
+    entry_state = {}
+    cur_scope = c.scope
+    while cur_scope is not None and cur_scope is not c.globals:
+        for slot, b in cur_scope.names.items():
+            outer_slots.add(slot)
+            if slot not in entry_state:
+                entry_state[slot] = (
+                    getattr(b, "protected", False),
+                    getattr(b, "protected_from", None),
+                    _get_binding_locks(c, b),
+                )
+        cur_scope = cur_scope.parent
+
+    parent_cid = c.location_crossing_stack[-1].crossing_id if c.location_crossing_stack else None
+    frame = CrossingFrame(
+        crossing_id=crossing_id,
+        from_place=from_place,
+        to_place=place,
+        outer_slots=outer_slots,
+        line=s.line,
+        key_expr=key_expr,
+        body_lines=tuple(s.line.children),
+        verb_name=c.verb.verb,
+        parent_crossing_id=parent_cid,
+        entry_state=entry_state,
+    )
+
+    c.location_stack.append(place)
+    if is_crossing:
+        c.location_crossing_stack.append(frame)
+    try:
+        inner_steps = c.block(s.line.children, Scope(c.scope))
+    finally:
+        if is_crossing:
+            c.location_crossing_stack.pop()
+        c.location_stack.pop()
+
+    c.location_verb_last_place[verb_id] = place
+
+    if not is_crossing:
+        def local_step(env):
+            child = Env(env)
+            for st in inner_steps:
+                st(child)
+
+        if may_wait(inner_steps):
+            async def local_waits(env):
+                await carry_out(inner_steps, Env(env))
+            local_step.waits = local_waits
+
+        local_step.sym = SSeq(tuple(getattr(st, "sym", None) for st in inner_steps if getattr(st, "sym", None) is not None))
+        return local_step
+
+    input_bindings = [frame.reads[slot] for slot in sorted(frame.reads)]
+    output_bindings = [frame.writes[slot] for slot in sorted(frame.writes)]
+    frame.input_specs = tuple((b.name, b.slot, b.type) for b in input_bindings)
+    frame.output_specs = tuple((b.name, b.slot, b.type) for b in output_bindings)
+    frame.request_adapter = _make_crossing_adapter(
+        c, crossing_id, "request", from_place, place, input_bindings, s.line, entry_state=frame.entry_state
+    )
+    frame.reply_adapter = _make_crossing_adapter(
+        c, crossing_id, "reply", place, from_place, output_bindings, s.line
+    )
+    c.location_crossings.append(frame)
+
+    key_fn = key_expr.fn if key_expr is not None else None
+
+    def crossing_step(env):
+        world = env.world
+        transport = getattr(world, "places", None)
+        if transport is None:
+            transport = SimulatedPlaces()
+            world.places = transport
+        explicit_key = str(key_fn(env)) if key_fn is not None else None
+        idem_key = _next_idempotency_key(world, frame.crossing_id, explicit_key)
+        raw_req = {
+            name: to_wire_value(c, env.get(slot), type_key)
+            for name, slot, type_key in frame.input_specs
+        }
+        encoded_req = frame.request_adapter.encode(raw_req)
+
+        def run_local(decoded_req):
+            remote_env = Env(world.globals)
+            for name, slot, type_key in frame.input_specs:
+                remote_env.vars[slot] = from_wire_value(c, decoded_req[name], type_key)
+            for name, slot, type_key in frame.output_specs:
+                if slot not in remote_env.vars:
+                    remote_env.vars[slot] = env.get(slot)
+            for st in inner_steps:
+                st(remote_env)
+            return {
+                name: to_wire_value(c, remote_env.get(slot), type_key)
+                for name, slot, type_key in frame.output_specs
+            }
+
+        decoded_reply = transport.cross(world, c, frame, idem_key, encoded_req, run_local)
+        for name, slot, type_key in frame.output_specs:
+            env.set(slot, from_wire_value(c, decoded_reply[name], type_key))
+
+    async def crossing_waits(env):
+        world = env.world
+        transport = getattr(world, "places", None)
+        if transport is None:
+            transport = SimulatedPlaces()
+            world.places = transport
+        explicit_key = str(key_fn(env)) if key_fn is not None else None
+        idem_key = _next_idempotency_key(world, frame.crossing_id, explicit_key)
+        raw_req = {
+            name: to_wire_value(c, env.get(slot), type_key)
+            for name, slot, type_key in frame.input_specs
+        }
+        encoded_req = frame.request_adapter.encode(raw_req)
+
+        async def run_local_async(decoded_req):
+            remote_env = Env(world.globals)
+            for name, slot, type_key in frame.input_specs:
+                remote_env.vars[slot] = from_wire_value(c, decoded_req[name], type_key)
+            for name, slot, type_key in frame.output_specs:
+                if slot not in remote_env.vars:
+                    remote_env.vars[slot] = env.get(slot)
+            await carry_out(inner_steps, remote_env)
+            return {
+                name: to_wire_value(c, remote_env.get(slot), type_key)
+                for name, slot, type_key in frame.output_specs
+            }
+
+        if hasattr(transport, "cross_async"):
+            decoded_reply = await transport.cross_async(world, c, frame, idem_key, encoded_req, run_local_async)
+        else:
+            def run_sync(decoded_req):
+                remote_env = Env(world.globals)
+                for name, slot, type_key in frame.input_specs:
+                    remote_env.vars[slot] = from_wire_value(c, decoded_req[name], type_key)
+                for name, slot, type_key in frame.output_specs:
+                    if slot not in remote_env.vars:
+                        remote_env.vars[slot] = env.get(slot)
+                for st in inner_steps:
+                    st(remote_env)
+                return {
+                    name: to_wire_value(c, remote_env.get(slot), type_key)
+                    for name, slot, type_key in frame.output_specs
+                }
+            decoded_reply = transport.cross(world, c, frame, idem_key, encoded_req, run_sync)
+
+        for name, slot, type_key in frame.output_specs:
+            env.set(slot, from_wire_value(c, decoded_reply[name], type_key))
+
+    crossing_step.waits = crossing_waits
+    crossing_step.sym = SOpaque("place_crossing", s.line)
+    return crossing_step
+
+
+def _compile_cross_stmt(c, s):
+    from .prover import SOpaque
+
+    _ensure_state(c)
+    s.next()
+    s.expect_word("to")
+    place_toks = []
+    while s.peek().kind == "WORD" and not s.at_word("as"):
+        place_toks.append(s.next())
+    place = _place_name(place_toks)
+    if place is None:
+        s.fail('Write: Cross to <place> as "<crossing>" ...', s.peek())
+    s.expect_word("as")
+    id_tok = s.peek()
+    if id_tok.kind != "STRING":
+        s.fail('After "as" write a quoted crossing name.', id_tok)
+    crossing_id = s.next().value
+
+    key_expr = None
+    if s.eat_word("keyed"):
+        s.expect_word("by")
+        key_expr = c.expr(s)
+        c.need(s, key_expr)
+
+    send_bindings = []
+    if s.eat_word("sending"):
+        while True:
+            match = c.match_words(s, c.scope.visible())
+            if not match:
+                s.fail("Expected a variable name after sending.", s.peek())
+            name, count = match
+            for _ in range(count):
+                s.next()
+            b = c.scope.find(name)
+            b.reads += 1
+            send_bindings.append(b)
+            if s.eat_punct(","):
+                if s.at_word("receiving"):
+                    break
+                s.eat_word("and")
+                continue
+            if s.eat_word("and"):
+                continue
+            break
+
+    recv_bindings = []
+    if s.eat_word("receiving"):
+        while True:
+            match = c.match_words(s, c.scope.visible())
+            if not match:
+                s.fail("Expected a variable name after receiving.", s.peek())
+            name, count = match
+            for _ in range(count):
+                s.next()
+            b = c.scope.find(name)
+            recv_bindings.append(b)
+            if s.eat_punct(","):
+                s.eat_word("and")
+                continue
+            if s.eat_word("and"):
+                continue
+            break
+
+    c.end(s)
+    from_place = c.location_stack[-1] if c.location_stack else "local"
+    if c.try_outage_depth == 0:
+        s.fail(
+            f'Crossing from the {from_place} to the {place} can fail because of a network outage. '
+            f'Put it inside a "Try:" block with an "If that fails because of a network outage:" handler.',
+            s.toks[0],
+            teach="try",
+        )
+    c.timed = True
+    c.location_has_wait_crossings = True
+    c.record_wait(s.line)
+    _register_place(c, place)
+    frame = CrossingFrame(
+        crossing_id=crossing_id,
+        from_place=from_place,
+        to_place=place,
+        outer_slots=set(),
+        line=s.line,
+        key_expr=key_expr,
+        input_specs=tuple((b.name, b.slot, b.type) for b in send_bindings),
+        output_specs=tuple((b.name, b.slot, b.type) for b in recv_bindings),
+    )
+    frame.request_adapter = _make_crossing_adapter(
+        c, crossing_id, "request", from_place, place, send_bindings, s.line
+    )
+    frame.reply_adapter = _make_crossing_adapter(
+        c, crossing_id, "reply", place, from_place, recv_bindings, s.line
+    )
+    c.location_crossings.append(frame)
+    key_fn = key_expr.fn if key_expr is not None else None
+
+    def cross_step(env):
+        world = env.world
+        transport = getattr(world, "places", None)
+        if transport is None:
+            raise EnglishError(
+                f"No transport is connected to reach {place}.",
+                stage="run",
+                recoverable=True,
+                problem="network outage",
+            )
+        explicit_key = str(key_fn(env)) if key_fn is not None else None
+        idem_key = _next_idempotency_key(world, frame.crossing_id, explicit_key)
+        raw_req = {
+            name: to_wire_value(c, env.get(slot), type_key)
+            for name, slot, type_key in frame.input_specs
+        }
+        encoded_req = frame.request_adapter.encode(raw_req)
+        decoded_reply = transport.cross(world, c, frame, idem_key, encoded_req, None)
+        for name, slot, type_key in frame.output_specs:
+            env.set(slot, from_wire_value(c, decoded_reply[name], type_key))
+
+    async def cross_waits(env):
+        world = env.world
+        transport = getattr(world, "places", None)
+        if transport is None:
+            raise EnglishError(
+                f"No transport is connected to reach {place}.",
+                stage="run",
+                recoverable=True,
+                problem="network outage",
+            )
+        explicit_key = str(key_fn(env)) if key_fn is not None else None
+        idem_key = _next_idempotency_key(world, frame.crossing_id, explicit_key)
+        raw_req = {
+            name: to_wire_value(c, env.get(slot), type_key)
+            for name, slot, type_key in frame.input_specs
+        }
+        encoded_req = frame.request_adapter.encode(raw_req)
+        if hasattr(transport, "cross_async"):
+            decoded_reply = await transport.cross_async(world, c, frame, idem_key, encoded_req, None)
+        else:
+            decoded_reply = transport.cross(world, c, frame, idem_key, encoded_req, None)
+        for name, slot, type_key in frame.output_specs:
+            env.set(slot, from_wire_value(c, decoded_reply[name], type_key))
+
+    cross_step.waits = cross_waits
+    sym = SOpaque("place_crossing", s.line)
+    c.location_crossing_syms[id(sym)] = (
+        sym,
+        {
+            "crossing_id": crossing_id,
+            "to_place": place,
+            "inputs": [(b.name, b.slot, b.type) for b in send_bindings],
+            "outputs": [(b.name, b.slot, b.type) for b in recv_bindings],
+            "key_sym": getattr(key_expr, "sym", None) if key_expr is not None else None,
+        },
+    )
+    cross_step.sym = sym
+    return cross_step
+
+
+def compile_block(c, s):
+    if _on_block_ahead(c, s):
+        return _compile_on_block(c, s)
+    return _compile_cross_stmt(c, s)
+
+
+def finalize(c):
+    """Propagate transitive location touches across verbs and workouts and enforce residency."""
+    _ensure_state(c)
+    if not c.location_specs and not c.location_crossings:
+        return
+
+    verb_touches = {vid: set() for vid in c.location_verb_touches}
+    verb_touch_lines = {}
+    for vid, entries in c.location_verb_touches.items():
+        for locks, line in entries:
+            verb_touches[vid].update(locks)
+            for item in locks:
+                verb_touch_lines.setdefault((vid, item), line)
+
+    workout_touches = {wid: set() for wid in c.location_workout_touches}
+    for wid, entries in c.location_workout_touches.items():
+        for locks, _ in entries:
+            workout_touches[wid].update(locks)
+
+    changed = True
+    while changed:
+        changed = False
+        for caller_verb, callee_proc, current_place, _, in_reaction, _ in c.location_call_edges:
+            if caller_verb is None or current_place is not None or in_reaction:
+                continue
+            cid = id(caller_verb)
+            tid = id(callee_proc)
+            extra = verb_touches.get(tid, set())
+            if extra:
+                target_set = verb_touches.setdefault(cid, set())
+                before = len(target_set)
+                target_set.update(extra)
+                if len(target_set) > before:
+                    changed = True
+            rlocks = c.location_return_locks.get(tid)
+            if rlocks:
+                prev = c.location_return_locks.get(cid, frozenset())
+                if not rlocks.issubset(prev):
+                    c.location_return_locks[cid] = prev | rlocks
+                    changed = True
+        for caller_kind, caller, workout, current_place, _, _ in c.location_workout_edges:
+            if caller is None or current_place is not None or caller_kind in ("top", "reaction"):
+                continue
+            wid = id(workout)
+            extra = workout_touches.get(wid, set())
+            if extra:
+                target_map = verb_touches if caller_kind == "verb" else workout_touches
+                target_set = target_map.setdefault(id(caller), set())
+                before = len(target_set)
+                target_set.update(extra)
+                if len(target_set) > before:
+                    changed = True
+            rlocks = c.location_return_locks.get(wid)
+            if rlocks and caller_kind == "workout":
+                prev = c.location_return_locks.get(id(caller), frozenset())
+                if not rlocks.issubset(prev):
+                    c.location_return_locks[id(caller)] = prev | rlocks
+                    changed = True
+
+    for vid in c.location_verb_entry_place:
+        for item in sorted(verb_touches.get(vid, ())):
+            kind_name, lock_place, never_leave = item
+            if never_leave:
+                line = verb_touch_lines.get((vid, item))
+                label = c.word_of(kind_name) if kind_name in c.kinds else kind_name
+                raise EnglishError(
+                    f'Outside "On the {lock_place}:", you cannot use "{label}", which may never leave the {lock_place}.',
+                    line,
+                    teach="privacy",
+                )
+
+    for caller_verb, callee_proc, current_place, in_try_outage, in_reaction, line in c.location_call_edges:
+        tid = id(callee_proc)
+        if current_place is None:
+            no_place = caller_verb is None or in_reaction or id(caller_verb) in c.location_verb_entry_place
+            if no_place:
+                for kind_name, lock_place, never_leave in sorted(verb_touches.get(tid, ())):
+                    if never_leave:
+                        label = c.word_of(kind_name) if kind_name in c.kinds else kind_name
+                        raise EnglishError(
+                            f'Outside "On the {lock_place}:", you cannot call "{callee_proc.verb}" because it uses "{label}", which may never leave the {lock_place}.',
+                            line,
+                            teach="privacy",
+                        )
+            continue
+        for kind_name, lock_place, never_leave in sorted(verb_touches.get(tid, ())):
+            if lock_place != current_place:
+                label = c.word_of(kind_name) if kind_name in c.kinds else kind_name
+                rule = f'may never leave the {lock_place}' if never_leave else f'lives on the {lock_place}'
+                raise EnglishError(
+                    f'On the {current_place}, you cannot call "{callee_proc.verb}" because it uses "{label}", which {rule}.',
+                    line,
+                    teach="privacy",
+                )
+        callee_entry = c.location_verb_entry_place.get(tid)
+        if callee_entry is not None and callee_entry != current_place and not in_try_outage:
+            raise EnglishError(
+                f'On {current_place}, calling "{callee_proc.verb}" crosses to {callee_entry} and can fail because of a network outage. '
+                f'Put it inside a "Try:" block with an "If that fails because of a network outage:" handler.',
+                line,
+                teach="try",
+            )
+
+    for caller_kind, caller, workout, current_place, expr, line in c.location_workout_edges:
+        wid = id(workout)
+        if current_place is None:
+            no_place = caller_kind in ("top", "reaction") or (
+                caller_kind == "verb" and id(caller) in c.location_verb_entry_place
+            )
+            if no_place:
+                for kind_name, lock_place, never_leave in sorted(workout_touches.get(wid, ())):
+                    if never_leave:
+                        label = c.word_of(kind_name) if kind_name in c.kinds else kind_name
+                        raise EnglishError(
+                            f'Outside "On the {lock_place}:", you cannot use "{workout.name}" because it reads "{label}", which may never leave the {lock_place}.',
+                            line,
+                            teach="privacy",
+                        )
+            continue
+        for kind_name, lock_place, never_leave in sorted(workout_touches.get(wid, ())):
+            if lock_place != current_place:
+                label = c.word_of(kind_name) if kind_name in c.kinds else kind_name
+                rule = f'may never leave the {lock_place}' if never_leave else f'lives on the {lock_place}'
+                raise EnglishError(
+                    f'On the {current_place}, you cannot use "{workout.name}" because it reads "{label}", which {rule}.',
+                    line,
+                    teach="privacy",
+                )
+
+    for frame in c.location_crossings:
+        for slot, binding in frame.reads.items():
+            _check_crossing_binding(
+                c, binding, frame.from_place or "local", frame.to_place, frame.line,
+                state=frame.entry_state.get(slot),
+            )
+        for slot, binding in frame.writes.items():
+            _check_crossing_binding(c, binding, frame.to_place, frame.from_place or "local", frame.line)

@@ -123,7 +123,11 @@ def lint(source, folder=None, name=None, notes=False, read=None):
     except RecursionError:
         problems, compiler = [_whole("This program nests more deeply than I can follow.", source)], None
     except EnglishError as error:
-        collector = Collector(source)
+        from ._languages import detect_language, localize_error
+        lang = getattr(error, "source_language", None) or detect_language(source)
+        if lang:
+            localize_error(error, lang)
+        collector = Collector(source, language=lang)
         collector.add(error, "error")
         problems = collector.problems or [_whole(error.message, source)]
         compiler = None
@@ -133,7 +137,16 @@ def lint(source, folder=None, name=None, notes=False, read=None):
     if not notes:
         return problems
     wrong = {p.line for p in problems if p.kind == "error" and p.file is None}
-    found = [(line, text) for line, text in (compiler.notes if compiler is not None else ()) if line not in wrong]
+    source_map = getattr(getattr(compiler, "main", None), "source_map", None) if compiler is not None else None
+    found = []
+    for line_num, text in (compiler.notes if compiler is not None else ()):
+        mapped_num = line_num
+        if source_map is not None:
+            mapped = _map_note_line(source_map, line_num)
+            if mapped is not None:
+                mapped_num = mapped
+        if mapped_num not in wrong:
+            found.append((mapped_num, text))
     return problems, found
 
 
@@ -184,11 +197,23 @@ def _whole(message, source):
     return Problem(1, None, 1, "error", message, None, first, None, category, rule, see)
 
 
+def _map_note_line(source_map, generated_line):
+    offset = 0
+    for index, raw in enumerate(source_map.text.splitlines(keepends=True), 1):
+        if index == generated_line:
+            origin = source_map.locate(offset, max(1, len(raw.rstrip("\r\n"))))
+            return origin.line if origin is not None else None
+        offset += len(raw)
+    return None
+
+
 def _lint(source, folder=None, name=None, read=None, compiler=None):
-    collector = Collector(source)
     compiler = compiler if compiler is not None else Compiler(folder, name, read)
+    prepared = compiler.prepare_source(source, compiler.main)
+    language = getattr(compiler.main, "source_language", None)
+    collector = Collector(source, language=language)
     layout = []
-    lines = read_source(compiler.prepare_source(source, compiler.main), problems=layout, unit=compiler.main)
+    lines = read_source(prepared, problems=layout, unit=compiler.main, source_map=compiler.main.source_map)
     for error in layout:
         collector.add(error, "error")
     compiler.lint = collector
@@ -256,8 +281,9 @@ def article_for(word):
 class Collector:
     """What the compiler reports to while linting (Compiler.lint)."""
 
-    def __init__(self, source):
+    def __init__(self, source, language=None):
         self.raw = source.splitlines()
+        self.language = language
         self.problems = []
         self.hidden = set()  # names (tuples of words) whose definitions were refused
         self.unknown_library = False  # a library that doesn't exist was used
@@ -271,20 +297,45 @@ class Collector:
             return
         col = error.col if where is error.line else None
         fix = error.fix if where is error.line else None
-        phys_num, _, phys_col, phys_w = where.physical_at(col, error.width)
+        if where.source_map is not None:
+            origin = where.original_at(col, error.width)
+            if origin is not None:
+                phys_num, phys_col, phys_w = origin.line, origin.column, origin.width
+                fix = None
+            else:
+                phys_num, _, phys_col, phys_w = where.physical_at(col, error.width)
+        else:
+            phys_num, _, phys_col, phys_w = where.physical_at(col, error.width)
         self.record(kind, phys_num, phys_col, phys_w, error.message, error.hint, chapter_file(where),
                     error.key, error.category, fix)
 
     def record(self, kind, number, col, width, message, hint, file=None, teach=None, category=None, fix=None):
+        if kind == "warning" and self.language:
+            from ._languages import should_suppress_warning
+            if should_suppress_warning(teach, self.language):
+                return
         sentence = self.raw[number - 1] if 0 < number <= len(self.raw) else ""
         found, rule, see = RULES[teach or ("unused" if kind == "warning" else "sentence_form")]
-        self.problems.append(Problem(number, col, max(1, width or 1), kind, message, hint, sentence, file,
-                                     category or found, rule, see, fix))
+        problem = Problem(number, col, max(1, width or 1), kind, message, hint, sentence, file,
+                          category or found, rule, see, fix)
+        if self.language:
+            from ._languages import localize_problem
+            localize_problem(problem, self.language, teach)
+        self.problems.append(problem)
 
     def warn(self, line, col, width, message, hint=None, teach="unused", fix=None):
         if not line.library:
-            phys_num, _, phys_col, phys_w = line.physical_at(col, width)
-            fix = {"line": phys_num, "text": fix} if fix is not None and not line.segments else None
+            if line.source_map is not None:
+                origin = line.original_at(col, width)
+                if origin is not None:
+                    phys_num, phys_col, phys_w = origin.line, origin.column, origin.width
+                    fix = None
+                else:
+                    phys_num, _, phys_col, phys_w = line.physical_at(col, width)
+                    fix = None
+            else:
+                phys_num, _, phys_col, phys_w = line.physical_at(col, width)
+                fix = {"line": phys_num, "text": fix} if fix is not None and not line.segments else None
             self.record("warning", phys_num, phys_col, phys_w, message, hint, chapter_file(line), teach, None, fix)
 
     def capital(self, line):
