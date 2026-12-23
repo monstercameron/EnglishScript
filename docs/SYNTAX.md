@@ -5882,7 +5882,7 @@ To ask a configured model for a replacement, use `--model SPEC` in place of `--c
 
 A target must be a single verb in the entry file with a body or the sentence that stands in for one, a success promise, a promise of no failure and explicit limits on changes and external effects. The development checker refuses proposals that add assumptions or rewrite the contracts. It checks the written promises. It cannot determine whether the author omitted a requirement.
 
-To trace an existing decision without a provider, run `python -m englishscript apps/maintenance/desk.english --decision assess`. The HTML view shows the $200 boundary and the later calls skipped when the estimate exceeds it. It links to the visible source, declared purpose and available proof results. Recompile after changing a chapter. The view withholds stale proof results and reports when it has no evidence.
+To trace an existing decision without a provider, run `python -m englishscript apps/maintenance/desk.english --decision assess`. The HTML view shows the $200 boundary and the later calls skipped when the estimate exceeds it. It lists the checks in the order they run, says when an earlier step can change what a later check reads, and shows the values, rules, reactions and failures involved. It links to the visible source, declared purpose and available proof results. Anything the page can't show to be public is replaced by a note that it is private. Recompile after changing a chapter. The view withholds stale proof results and reports when it has no evidence.
 
 #### Follow a chain of facts
 
@@ -6737,6 +6737,30 @@ Calibrate Gauge.
 ```
 
 An edit to a field the patch expects to change can cause a recoverable conflict. `If that fails because of a patch conflict:` handles it. An unrelated edit survives a reversal. At the top level a patch can also cover public variables, marks, and things that were made or removed. `Apply patch to held.` and `Reverse patch on held.` change a held snapshot and leave the world alone. `the differences from <snapshot> to <snapshot>` compares two of them. The source operations here change public stored fields under the same writer rules as an ordinary assignment, including rules inherited from a parent kind. Whole-world comparisons and summaries are unavailable if they could reveal protected data. A program with forgettable fields cannot capture a snapshot. See [the proof example](PROOFS.md#what-does-reversing-a-patch-prove) for the conditions under which a reversal can be checked before running.
+
+#### Correct a past fact and keep what was believed
+
+A `historical` property keeps every value with two dates: when it took effect and when it was recorded.
+
+```englishscript-standalone
+Use structured English.
+A worker has a historical salary (money).
+There is a worker called Alice whose salary is $0.
+Whenever a worker's salary is retroactively changed:
+  Say "Check the pay since {the effective date}: {the worker's salary}".
+Set Alice's salary to $80,000, effective on the date "2025-01-01", recorded on the date "2025-01-01".
+Correct Alice's salary to $90,000, effective on the date "2025-01-01", recorded on the date "2025-01-15", by "Payroll".
+#> Check the pay since 2025-01-01: $90,000
+Say Alice's salary as of the date "2025-01-05".
+#> $90,000
+Say Alice's salary as of the date "2025-01-05", as recorded on the date "2025-01-10".
+#> $80,000
+Let fixes be the corrections of Alice's salary.
+Say the number of items in fixes.
+#> 1
+```
+
+`Correct` needs an earlier entry and an effective date no later than its recorded date. Without `recorded on`, the entry is recorded today. Recorded dates can't move backwards or lie in the future. `the history of Alice's salary` lists every entry. The reaction runs when a value takes effect before the day it was recorded, and nothing else is worked out again by itself. Write the reaction in the same file as the changes, above them. The history grows with every change, so use it for salaries and rates, not for counters.
 
 #### Forget an optional field
 

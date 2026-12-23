@@ -9,11 +9,16 @@ from .lexer import EnglishError
 _KIND = re.compile(r'^\s*An? ([a-z][a-z0-9 ]*?) (?:has|also has) (.+)\.$', re.I)
 _FIELD = re.compile(r'(?:(?:a|an|some)\s+)?(?:(private)\s+)?(?:(historical)\s+)?([a-z][a-z0-9 ]*?)\s*\(([^()]+)\)', re.I)
 _SET = re.compile(r'^Set (.+?)\'s ([a-z][a-z0-9 ]*?) to (.+?), effective on (?:the )?date "([^"]+)"(?:, recorded on (?:the )?date "([^"]+)")?(?:, by (.+?))?\.$', re.I)
+_CORRECT = re.compile(r'^Correct (.+?)\'s ([a-z][a-z0-9 ]*?) to (.+?), effective on (?:the )?date "([^"]+)"(?:, recorded on (?:the )?date "([^"]+)")?(?:, by (.+?))?\.$', re.I)
 _PLAIN_SET = re.compile(r'^Set (.+?)\'s ([a-z][a-z0-9 ]*?) to (.+)\.$', re.I)
 _DATE = re.compile(r'^(?:the )?date "([^"]+)"$', re.I)
-_AS_OF = re.compile(r'^(?:Say )?(.+?)\'s ([a-z][a-z0-9 ]*?) as of (?:the )?date "([^"]+)"(?:, as known on (?:the )?date "([^"]+)")?\.$', re.I)
-_BIND = re.compile(r'^Let ([a-z][a-z0-9 ]*) be (.+?)\'s ([a-z][a-z0-9 ]*?) as of (?:the )?date "([^"]+)"(?:, as known on (?:the )?date "([^"]+)")?\.$', re.I)
+_AS_OF = re.compile(r'^(?:Say )?(.+?)\'s ([a-z][a-z0-9 ]*?) as of (?:the )?date "([^"]+)"(?:, as (?:known|recorded) on (?:the )?date "([^"]+)")?\.$', re.I)
+_AS_RECORDED = re.compile(r'^(?:Say )?(.+?)\'s ([a-z][a-z0-9 ]*?) as (?:known|recorded) on (?:the )?date "([^"]+)"\.$', re.I)
+_BIND = re.compile(r'^Let ([a-z][a-z0-9 ]*) be (.+?)\'s ([a-z][a-z0-9 ]*?) as of (?:the )?date "([^"]+)"(?:, as (?:known|recorded) on (?:the )?date "([^"]+)")?\.$', re.I)
+_BIND_RECORDED = re.compile(r'^Let ([a-z][a-z0-9 ]*) be (.+?)\'s ([a-z][a-z0-9 ]*?) as (?:known|recorded) on (?:the )?date "([^"]+)"\.$', re.I)
 _AUDIT = re.compile(r'^Let ([a-z][a-z0-9 ]*) be the history of (.+?)\'s ([a-z][a-z0-9 ]*)\.$', re.I)
+_CORRECTIONS = re.compile(r'^Let ([a-z][a-z0-9 ]*) be the corrections of (.+?)\'s ([a-z][a-z0-9 ]*)\.$', re.I)
+_RETROACTIVE = re.compile(r'^Whenever an? ([a-z][a-z0-9 ]*?)\'s ([a-z][a-z0-9 ]*?) is retroactively changed:$', re.I)
 _MUTATING = re.compile(r'^(?:Add|Subtract|Multiply|Divide|Append|Remove|Insert|Delete|Clear|Empty|Shuffle|Sort|Increase|Decrease)\b', re.I)
 
 
@@ -143,6 +148,7 @@ def _record(prop):
         'stem': stem,
         'entry': f'{stem} history entry',
         'list': f'{name} records',
+        'hook': f'handle retroactive {name}',
     }
 
 
@@ -196,6 +202,35 @@ def _date_query_lines(record, owner, effective, recorded, variable, indent, outp
             indent + f'  Say {variable}.',
         ])
     return lines
+
+
+def _rewrite_hooks(lines, records, declarations):
+    """Turn each "is retroactively changed" reaction into a verb that a write for a past date uses."""
+    hooks = set()
+    for index, line in enumerate(lines):
+        match = _RETROACTIVE.fullmatch(line)
+        if not match:
+            continue
+        record = records.get(_key(f'{match[1]} {match[2]}'))
+        if record is None:
+            raise EnglishError(f'"{match[2]}" is not a historical property of a {match[1]}.')
+        if record['stem'] in hooks:
+            raise EnglishError(f'Say only once what happens when a {match[1]}\'s {match[2]} is retroactively changed.')
+        if any(change and _key(change[2]) == record['name'] for earlier in lines[:index]
+               for change in [_SET.fullmatch(earlier.strip()) or _CORRECT.fullmatch(earlier.strip())]):
+            raise EnglishError(f'Say what happens when a {match[1]}\'s {match[2]} is retroactively changed before the first sentence that changes it.')
+        for body in lines[index + 1:]:
+            if body.strip() and not body[:1].isspace():
+                break
+            change = _SET.fullmatch(body.strip()) or _CORRECT.fullmatch(body.strip())
+            if change and _key(change[2]) == record['name']:
+                raise EnglishError(f'A reaction to a changed {record["name"]} cannot change {record["name"]} again.')
+        hooks.add(record['stem'])
+        lines[index] = f'To {record["hook"]} for a {record["kind"]} ({record["kind"]}) from an effective date (date):'
+    written = {_key(f'{match[1]} {match[2]}') for match in map(_RETROACTIVE.fullmatch, declarations.splitlines()) if match}
+    if written - hooks:
+        raise EnglishError('Write "is retroactively changed" in the same file as the sentences that change the property.')
+    return hooks
 
 
 def expand(source, declarations):
@@ -257,8 +292,10 @@ def expand(source, declarations):
 
     def current_accesses(line):
         stripped = line.strip()
-        if (not stripped or _SET.fullmatch(stripped) or _PLAIN_SET.fullmatch(stripped)
-                or _AS_OF.fullmatch(stripped) or _BIND.fullmatch(stripped) or _AUDIT.fullmatch(stripped)
+        if (not stripped or _SET.fullmatch(stripped) or _CORRECT.fullmatch(stripped) or _PLAIN_SET.fullmatch(stripped)
+                or _AS_OF.fullmatch(stripped) or _AS_RECORDED.fullmatch(stripped)
+                or _BIND.fullmatch(stripped) or _BIND_RECORDED.fullmatch(stripped)
+                or _AUDIT.fullmatch(stripped) or _CORRECTIONS.fullmatch(stripped)
                 or _KIND.fullmatch(stripped) or re.match(r'^(?:There is|Use |This chapter shares|Only |To |Chapter |Section )', stripped, re.I)):
             return []
         masked = _without_strings(line)
@@ -337,10 +374,15 @@ def expand(source, declarations):
                 break
         lines[index:cursor] = chain
         index = index + len(chain)
+    hooks = _rewrite_hooks(lines, records, declarations)
     actions = []
     for index, line in enumerate(lines):
         stripped = line.strip()
-        if any(_SET.fullmatch(stripped) for _ in properties) or _AS_OF.fullmatch(stripped) or _BIND.fullmatch(stripped) or _AUDIT.fullmatch(stripped) or current_accesses(line):
+        if (_SET.fullmatch(stripped) or _CORRECT.fullmatch(stripped)
+                or _AS_OF.fullmatch(stripped) or _AS_RECORDED.fullmatch(stripped)
+                or _BIND.fullmatch(stripped) or _BIND_RECORDED.fullmatch(stripped)
+                or _AUDIT.fullmatch(stripped) or _CORRECTIONS.fullmatch(stripped)
+                or current_accesses(line)):
             actions.append(index)
     start = actions[0] if actions else len(lines)
     if start < len(lines) and lines[start][:1].isspace():
@@ -357,7 +399,7 @@ def expand(source, declarations):
                     break
     getter_records = {}
     for line in lines:
-        source_text = _SET.fullmatch(line.strip())
+        source_text = _SET.fullmatch(line.strip()) or _CORRECT.fullmatch(line.strip())
         candidates = list(current_accesses(line))
         if source_text:
             candidates.extend(current_accesses(source_text.group(3)))
@@ -372,7 +414,7 @@ def expand(source, declarations):
         preamble.append(
             f'A {entry["entry"]} is a record with a holder ({entry["kind"]}), '
             f'an effective date (date), a recorded date (date), an entered date (date), a sequence (number), '
-            f'an asserted actor (text), and a {"private " if entry["private"] else ""}value ({entry["type"]}).'
+            f'an asserted actor (text), a correction (yes or no), and a {"private " if entry["private"] else ""}value ({entry["type"]}).'
         )
         preamble.append(f'Let {entry["list"]} be an empty list of {_plural(entry["entry"])}.')
     for property_ in getter_records.values():
@@ -391,18 +433,18 @@ def expand(source, declarations):
         if original in lines:
             lines[lines.index(original)] = replacement
     code = _without_strings(source)
-    generated_names = list_names + entry_names
+    generated_names = list_names + entry_names + [entry['hook'] for entry in records.values()]
     temp_counter = 0
     for line in lines:
         stripped = line.strip()
-        if _SET.fullmatch(stripped):
+        if _SET.fullmatch(stripped) or _CORRECT.fullmatch(stripped):
             generated_names.extend((f'known correction {_word_index(temp_counter)}',
                                     f'next history sequence {_word_index(temp_counter)}',
                                     f'logged history entry {_word_index(temp_counter)}',
                                     f'current entries {_word_index(temp_counter)}',
                                     f'current result {_word_index(temp_counter)}'))
             temp_counter += 1
-        elif _AS_OF.fullmatch(stripped):
+        elif _AS_OF.fullmatch(stripped) or _AS_RECORDED.fullmatch(stripped):
             generated_names.append(f'history result {_word_index(temp_counter)}')
             temp_counter += 1
     generated_names.extend(f'current {property_["name"]}' for property_ in getter_records.values())
@@ -412,19 +454,37 @@ def expand(source, declarations):
 
     output = []
     temporary = 0
+    static_recorded = {}
     for index, line in enumerate(lines):
         if index == start:
             output.extend(preamble)
         stripped = line.strip()
         indent = line[:len(line) - len(line.lstrip())]
+        if stripped.endswith(':') and re.match(r'^(?:If |Otherwise|Try:|While |For each |To |Suppose:)', stripped, re.I):
+            static_recorded.clear()
         matched = False
+        is_correction = False
         write = _SET.fullmatch(stripped)
+        if write is None:
+            write = _CORRECT.fullmatch(stripped)
+            is_correction = write is not None
         if write:
             owner, prop_name = write.group(1).strip(), _key(write.group(2))
             property_ = find_property(owner, prop_name)
             if property_:
                 effective = _date(write.group(4))
                 recorded = _date(write.group(5)) if write.group(5) else None
+                if is_correction and recorded is not None and effective > recorded:
+                    raise EnglishError('A retroactive correction cannot have an effective date after its recorded date.')
+                if not indent:
+                    holder_key = (_key(owner), property_['stem'])
+                    if recorded is not None:
+                        previous_recorded = static_recorded.get(holder_key)
+                        if previous_recorded is not None and recorded < previous_recorded:
+                            raise EnglishError('Historical recorded dates cannot move backwards for this holder.')
+                        static_recorded[holder_key] = recorded
+                    else:
+                        static_recorded.pop(holder_key, None)
                 recorded_expr = f'the date {_literal(recorded)}' if recorded else 'today'
                 actor = write.group(6).strip() if write.group(6) else '"system"'
                 if actor.startswith('"'):
@@ -436,7 +496,15 @@ def expand(source, declarations):
                 duplicate_name = f'known correction {ordinal}'
                 seq_name = f'next history sequence {ordinal}'
                 entry_name = f'logged history entry {ordinal}'
+                correction_flag = 'yes' if is_correction else 'no'
                 temporary += 1
+                if is_correction:
+                    output.extend([
+                        indent + f'If the date {_literal(effective)} is more than {recorded_expr}:',
+                        indent + '  Fail because "A retroactive correction cannot have an effective date after its recorded date.".',
+                        indent + f'If the number of items in ({property_["list"]} where each row\'s holder is {owner} and row\'s effective date is at most the date {_literal(effective)}) is 0:',
+                        indent + '  Fail because "A retroactive correction requires an existing historical entry on or before the effective date.".',
+                    ])
                 output.extend([
                     indent + f'If {collision} is more than 0:',
                     indent + f'  Let {duplicate_name} be the last of ({_ordered(rows)}).',
@@ -448,7 +516,7 @@ def expand(source, declarations):
                     indent + f'  If the number of items in ({property_["list"]} where each row\'s holder is {owner} and row\'s recorded date is more than {recorded_expr}) is more than 0:',
                     indent + '    Fail because "Historical recorded dates cannot move backwards for this holder.".',
                     indent + f'  Let {seq_name} be the number of items in {property_["list"]} plus 1.',
-                    indent + f'  Let {entry_name} be a {property_["entry"]} whose holder is {owner} and whose effective date is the date {_literal(effective)} and whose recorded date is {recorded_expr} and whose entered date is today and whose sequence is {seq_name} and whose asserted actor is {actor} and whose value is {value}.',
+                    indent + f'  Let {entry_name} be a {property_["entry"]} whose holder is {owner} and whose effective date is the date {_literal(effective)} and whose recorded date is {recorded_expr} and whose entered date is today and whose sequence is {seq_name} and whose asserted actor is {actor} and whose correction is {correction_flag} and whose value is {value}.',
                     indent + f'  Add {entry_name} to {property_["list"]}.',
                     indent + f'  Let current entries {ordinal} be ({property_["list"]} where each row\'s holder is {owner} and row\'s effective date is at most today and row\'s recorded date is at most today).',
                     indent + f'  If the number of items in current entries {ordinal} is more than 0:',
@@ -456,6 +524,11 @@ def expand(source, declarations):
                     indent + f'    If current result {ordinal} is not nothing:',
                     indent + f'      Set {owner}\'s {prop_name} to current result {ordinal}.',
                 ])
+                if property_['stem'] in hooks:
+                    output.extend([
+                        indent + f'  If the date {_literal(effective)} is less than {recorded_expr}:',
+                        indent + f'    {property_["hook"].capitalize()} for {owner} from the date {_literal(effective)}.',
+                    ])
                 matched = True
         elif _PLAIN_SET.fullmatch(stripped):
             plain_write = _PLAIN_SET.fullmatch(stripped)
@@ -473,6 +546,15 @@ def expand(source, declarations):
                     output.extend(_date_query_lines(property_, owner.strip(), _date(effective), _date(recorded) if recorded else None, _key(variable), indent, False))
                     matched = True
             if not matched:
+                query = _BIND_RECORDED.fullmatch(stripped)
+                if query:
+                    variable, owner, prop_name, recorded = query.groups()
+                    property_ = find_property(owner, prop_name)
+                    if property_:
+                        iso = _date(recorded)
+                        output.extend(_date_query_lines(property_, owner.strip(), iso, iso, _key(variable), indent, False))
+                        matched = True
+            if not matched:
                 query = _AS_OF.fullmatch(stripped)
                 if query:
                     owner, prop_name, effective, recorded = query.groups()
@@ -483,12 +565,31 @@ def expand(source, declarations):
                         output.extend(_date_query_lines(property_, owner.strip(), _date(effective), _date(recorded) if recorded else None, variable, indent))
                         matched = True
             if not matched:
+                query = _AS_RECORDED.fullmatch(stripped)
+                if query:
+                    owner, prop_name, recorded = query.groups()
+                    property_ = find_property(owner, prop_name)
+                    if property_:
+                        iso = _date(recorded)
+                        variable = f'history result {_word_index(temporary)}'
+                        temporary += 1
+                        output.extend(_date_query_lines(property_, owner.strip(), iso, iso, variable, indent))
+                        matched = True
+            if not matched:
                 audit = _AUDIT.fullmatch(stripped)
                 if audit:
                     variable, owner, prop_name = audit.groups()
                     property_ = find_property(owner, prop_name)
                     if property_:
                         output.append(indent + f'Let {_key(variable)} be ({property_["list"]} where each row\'s holder is {owner.strip()}).')
+                        matched = True
+            if not matched:
+                corrections = _CORRECTIONS.fullmatch(stripped)
+                if corrections:
+                    variable, owner, prop_name = corrections.groups()
+                    property_ = find_property(owner, prop_name)
+                    if property_:
+                        output.append(indent + f'Let {_key(variable)} be ({property_["list"]} where each row\'s holder is {owner.strip()} and row\'s correction is yes).')
                         matched = True
         if not matched:
             accesses = current_accesses(line)
