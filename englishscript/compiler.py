@@ -43,6 +43,7 @@ from dataclasses import dataclass, field, replace
 from fractions import Fraction
 
 from . import libraries
+from ._articles import article_for
 from ._real_proof import SRealCall, SRealRound, approximate_amount, approximate_type, written_number
 from ._intervals import Interval, IntervalError, always_compare, could_compare
 from . import _omission
@@ -310,7 +311,7 @@ CHARACTERS = {
 
 
 def article(word):
-    return ("an " if word[0].lower() in "aeiou" else "a ") + word
+    return (article_for(word.split(" ")[0]) or ("an" if word[0].lower() in "aeiou" else "a")) + " " + word
 
 
 def pluralize(word):
@@ -1794,6 +1795,7 @@ class Proc:
     never_fails_line: object = None
     review_notes: tuple = ()
     unfinished_line: object = None
+    library_changes: object = None  # what a verb done by a library changes in the program, when the library says so
     sym_body: tuple = ()
     return_type: str = None
     may_effects: object = None
@@ -2262,7 +2264,7 @@ class Expr:
                  "verb_targets", "verb_opaque", "verb_binding",
                  "integrity", "integrity_from", "field_deps", "user_confirmed", "nonempty", "selected",
                  "reason_expr", "provenance_origins", "imagined", "method_origin", "method_origin_slot", "origin_parts", "counts",
-                 "one_at_a_time", "length_sym")
+                 "one_at_a_time", "length_sym", "of_a_group")
 
     def __init__(self, type_, fn, literal=False):
         self.type = type_
@@ -2292,6 +2294,7 @@ class Expr:
         self.verb_opaque = False
         self.verb_binding = None
         self.one_at_a_time = None
+        self.of_a_group = False
         self.length_sym = None
         self.integrity = "verified"
         self.integrity_from = None
@@ -7957,6 +7960,12 @@ class Compiler:
         out.sym = SListLit(tuple(item.sym for item in items), ltype)
         return out
 
+    def listed(self, coll):
+        cf = coll.fn
+        expr = Expr(LIST + coll.kind, lambda env: tuple(cf(env)))
+        self.propagate_privacy(expr, coll)
+        return expr
+
     def group_as_list(self, s):
         """A group of things where a list is wanted ('all poor dragons', 'Smaug's
         treasures'): the list of the things in it when the value is worked out. None,
@@ -7980,9 +7989,7 @@ class Compiler:
             s.i = start
             del self.notes[mark:]
             return None
-        cf = coll.fn
-        expr = self.stamp(s, Expr(LIST + coll.kind, lambda env: tuple(cf(env))), col)
-        self.propagate_privacy(expr, coll)
+        expr = self.stamp(s, self.listed(coll), col)
         self.note(f'"{expr.text}" → a list of the {self.kinds[coll.kind].plural} in it at that moment')
         return expr
 
@@ -11573,7 +11580,10 @@ class Compiler:
         cond.subject = left
         self.propagate_privacy(cond, left, right)
         self.record_oracle_dep(right)
-        return self.described(cond, "divisible", left.sym, right.sym, check)
+        self.described(cond, "divisible", left.sym, right.sym, check)
+        if cond.sym is not None and isinstance(right.sym, SConst) and right.sym.value:
+            cond.sym = detailed(SIsWhole(SBin("/", left.sym, right.sym, "number")), **detail_of(cond.sym))
+        return cond
 
     def compare(self, s, op, left, right):
         from ._multiplicity import counted_facts
@@ -19432,6 +19442,7 @@ class Compiler:
         proc.effects = Effects(scope)
         if outside:
             self.apply_library_effects(s, "verbs", proc.verb, proc)
+            proc.library_changes = getattr(self.library[1], "CHANGES", {}).get(proc.verb)
             step = self.outside_verb(s, proc)
             if self.reactive:  # the library's Python code may change things
                 step = self.watched(step, None)
@@ -21297,7 +21308,8 @@ class Compiler:
                 if not hasattr(self, "rule_metadata_by_unit"):
                     self.rule_metadata_by_unit = {}
                 self.rule_metadata_by_unit[unit] = metadata
-        structured = source.startswith("Use structured English.")
+        from ._structured import is_structured
+        structured = is_structured(source)
         if unit is self.main and (unit.folder / "project.english").is_file():
             from ._project_inputs import configure
             configure(self, structured)
@@ -25289,27 +25301,28 @@ class Compiler:
                         expr.span, hint=usage, teach="web_form")
         return expr
 
-    def web_mark_made(self, type_, line):
-        seen = set()
+    def kinds_in_reply(self, type_):
+        """The kinds of thing that a reply of this type can make."""
+        found = {}
 
-        def visit(kind_key):
-            if kind_key in seen or kind_key not in self.kinds or kind_key == "\0thing":
-                return
-            seen.add(kind_key)
+        def visit(field_type):
+            plain = base(field_type)
+            if is_list(plain):
+                plain = item_type(plain)
+            if plain in self.kinds and plain != "\0thing" and plain not in found:
+                found[plain] = None
+                for inner in self.kinds[plain].fields.values():
+                    visit(inner)
+
+        visit(type_)
+        return tuple(found)
+
+    def web_mark_made(self, type_, line):
+        for kind_key in self.kinds_in_reply(type_):
             K = self.kinds[kind_key]
             self.affects("set", ("things", kind_key))
             if K.made is None:
                 K.made, K.made_by = line, self.verb
-            for field_type in K.fields.values():
-                plain = base(field_type)
-                if is_list(plain):
-                    plain = item_type(plain)
-                visit(plain)
-
-        plain = base(type_)
-        if is_list(plain):
-            plain = item_type(plain)
-        visit(plain)
 
     def web_step(self, method, addr_fn, body_fn, body_type, slot, reply_type, line):
         compiler = self
@@ -25367,7 +25380,13 @@ class Compiler:
                 world.changed = True
             env.vars[slot] = value
 
-        step.sym = SOpaque("asking or sending to the web", line)
+        reason = "asking or sending to the web"
+        makes = self.kinds_in_reply(reply_type) if reply_type is not None else ()
+        step.sym = detailed(SOpaque(reason, line, (), None if makes else SSeq((
+            SPause(reason, line),
+            SMutate("library", (), "the request", line=line),
+            *((SMutate("var", slot, line=line),) if slot is not None else ()),
+        ))), makes=makes)
         return step
 
     def ask_web(self, s):
@@ -25823,9 +25842,10 @@ class Compiler:
                 k += 1
             if k > j + 1 and s.toks[k].is_word("in"):
                 return self.for_each_named(s, j, pos_range=(j + 1, k), in_at=k)
-        if j > s.i and s.toks[j].is_word("in"):
+        if j > s.i and s.toks[j].is_word("in") and not self.order_ahead(s, j):
             return self.for_each_named(s, j)
         coll = self.collection(s, plural=False)
+        source = self.group_ordered(s, self.listed(coll)) if self.order_ahead(s, s.i) else coll
         self.end(s)
         name = self.kinds[coll.kind].word
         if self.scope.find(name):
@@ -25836,36 +25856,49 @@ class Compiler:
             )
         self.affects(None, ("things", coll.kind))
         loop_b = Binding(name, coll.kind, focus=True)
-        if coll.protected or self.type_contains_protected(coll.kind):
+        if source.protected or self.type_contains_protected(coll.kind):
             loop_b.protected = True
-            loop_b.protected_from = coll.protected_from or self._protected_reason_for_type(coll.kind)
-        loop_b.role_deps = coll.role_deps
-        loop_b.global_deps = coll.global_deps
-        loop_b.call_deps = coll.call_deps
-        loop_b.integrity = coll.integrity
-        loop_b.integrity_from = coll.integrity_from
-        loop_b.field_deps = coll.field_deps
-        if coll.protected:
-            policy_syntax.push_pc_protected(self, coll.protected_from or self.kinds[coll.kind].plural, s.line.number)
-        if coll.integrity == "opinion":
-            policy_syntax.push_pc_integrity(self, "opinion", coll.integrity_from or self.kinds[coll.kind].plural, s.line.number)
-        coll_has_deps = bool(coll.global_deps or coll.role_deps or coll.call_deps)
-        coll_has_ideps = bool(coll_has_deps or coll.field_deps)
+            loop_b.protected_from = source.protected_from or self._protected_reason_for_type(coll.kind)
+        loop_b.role_deps = source.role_deps
+        loop_b.global_deps = source.global_deps
+        loop_b.call_deps = source.call_deps
+        loop_b.integrity = source.integrity
+        loop_b.integrity_from = source.integrity_from
+        loop_b.field_deps = source.field_deps
+        if source.protected:
+            policy_syntax.push_pc_protected(self, source.protected_from or self.kinds[coll.kind].plural, s.line.number)
+        if source.integrity == "opinion":
+            policy_syntax.push_pc_integrity(self, "opinion", source.integrity_from or self.kinds[coll.kind].plural, s.line.number)
+        coll_has_deps = bool(source.global_deps or source.role_deps or source.call_deps)
+        coll_has_ideps = bool(coll_has_deps or source.field_deps)
         if coll_has_deps:
-            self.pc_dep_stack.append((coll.global_deps, coll.role_deps, coll.call_deps))
+            self.pc_dep_stack.append((source.global_deps, source.role_deps, source.call_deps))
         if coll_has_ideps:
-            self.pc_integrity_deps_stack.append((coll.global_deps, coll.role_deps, coll.call_deps, coll.field_deps))
+            self.pc_integrity_deps_stack.append((source.global_deps, source.role_deps, source.call_deps, source.field_deps))
         try:
+            if source is not coll:
+                return self.each_loop(s, name, source.fn, loop_b, group=False, source=source)
             return self.each_loop(s, name, coll.fn, loop_b, chosen=coll.group)
         finally:
-            if coll.protected:
+            if source.protected:
                 policy_syntax.pop_pc_protected(self)
-            if coll.integrity == "opinion":
+            if source.integrity == "opinion":
                 policy_syntax.pop_pc_integrity(self)
             if coll_has_deps:
                 self.pc_dep_stack.pop()
             if coll_has_ideps:
                 self.pc_integrity_deps_stack.pop()
+
+    @staticmethod
+    def order_ahead(s, i):
+        words = [t.low for t in s.toks[i:i + 3] if t.kind == "WORD"]
+        return words[:2] == ["in", "order"] or words == ["in", "reverse", "order"]
+
+    def group_ordered(self, s, group):
+        """The things of a group in order. As in any loop over a group, one that is removed meanwhile is passed over."""
+        items = self.list_ordered(s, group)
+        items.of_a_group = True
+        return items
 
     def for_each_named(self, s, j, pos_range=None, in_at=None):
         """For each <name> [at <pos>] in <group, in the plural>:   or   For each <name> [at <pos>] in <list>:"""
@@ -25921,10 +25954,14 @@ class Compiler:
                 items = None
                 s.i = mark[0]
                 del self.notes[mark[1]:]
-        elif not stream_source and any(t.is_word("where") for t in s.toks[s.i:]):
+        elif not stream_source and any(t.is_word("where") or self.order_ahead(s, i)
+                                       for i, t in enumerate(s.toks[s.i:], s.i)):
             grp = self.group_as_list(s)
             if grp is not None and s.at_word("where"):
                 items = self.filter_where(s, grp)
+                self.end(s)
+            elif grp is not None and self.order_ahead(s, s.i):
+                items = self.group_ordered(s, grp)
                 self.end(s)
         if items is not None:
             self.need(s, items)
@@ -26003,7 +26040,8 @@ class Compiler:
                 items = getattr(source, "one_at_a_time", None) or items
             inv_sym, inv_line, inv_clauses = getattr(self, "last_loop_inv", (None, None, ()))
             dec_exprs = getattr(self, "last_loop_decreases", ())
-            step = self.each_step(name, items, loop, body, group, pos_name=pos_binding.name if pos_binding else None)
+            step = self.each_step(name, items, loop, body, group or getattr(source, "of_a_group", False),
+                                  pos_name=pos_binding.name if pos_binding else None)
             step.sym = SLoop("each", None, inv_sym, inv_line, tuple(getattr(st, "sym", None) for st in body),
                              s.line, loop, inv_clauses=inv_clauses, decreases_exprs=dec_exprs,
                              item_slot=binding.slot, source=getattr(source, "sym", None))
@@ -26931,7 +26969,12 @@ class Compiler:
         if ret_mode == "set" and (ret_target.target[0] != "var" or ret_target.target[1] in self.globals.names):
             self.changing(step)
         if proc.unit is not None and proc.unit.kind == "library" and not proc.sym_body:
-            step.sym = detailed(SOpaque(f"the {proc.unit.name} library", line), verb=proc.verb, library=proc.unit.name)
+            given = tuple(args[p.name].sym for p in proc.params if args[p.name].sym is not None)
+            does = None if proc.library_changes is None else SMutate(
+                "library", proc.library_changes, f'"{proc.verb}"',
+                proc.library_changes[0][1] if proc.library_changes else None, given, line)
+            step.sym = detailed(SOpaque(f"the {proc.unit.name} library", line, given, does),
+                                verb=proc.verb, library=proc.unit.name)
         else:
             sym_target = None
             if ret_mode == "set" and ret_target is not None:

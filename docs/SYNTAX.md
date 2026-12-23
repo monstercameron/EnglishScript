@@ -2071,6 +2071,13 @@ For each <name> in <group, in the plural>:
 For each <name> in <list>:
 ```
 
+Either heading over a group can end with an order, `in [reverse] order of <property>`. Several properties are written as in section 18.8:
+
+```text
+For each [<adjective>]... <kind> [whose ...] in [reverse] order of <property>:
+For each <name> in <group, in the plural> in [reverse] order of <property>:
+```
+
 - The group is written as in section 5.5, in the plural. Inside the block the current thing is `the <name>`, and it is in view for pronouns. This lets a loop run over a kind that is already in view. As above, a thing removed before its turn comes is not visited.
 - Over a list (section 2), the items are visited in order, each one as `the <name>`. An item that is a thing is in view for pronouns.
 - The name must be new.
@@ -3733,7 +3740,7 @@ What remains proposed:
 
 ### 13.9 Picking from a group, and ordering
 
-**Partly built.** `<group> in order of <property>` and `<group> in reverse order of <property>` are built as list expressions (for example, `Let ordered be treasures in reverse order of worth.`), and multi-key sorting is in section 18.8. Still proposed: the single-thing picks (`the first | last <group, in the singular>`, `the <group, in the singular> with the largest | smallest <property>`), `the first | last <number> <group>`, superlative definitions (`The richest dragon is the one with the largest hoard.`), and writing `in order of` directly on a `For each` heading.
+**Partly built.** `<group> in order of <property>` and `<group> in reverse order of <property>` are built as list expressions (for example, `Let ordered be treasures in reverse order of worth.`), and multi-key sorting is in section 18.8. Still proposed: the single-thing picks (`the first | last <group, in the singular>`, `the <group, in the singular> with the largest | smallest <property>`), `the first | last <number> <group>`, and superlative definitions (`The richest dragon is the one with the largest hoard.`). A `For each` heading can end with `in order of` too (section 8.2).
 
 ```text
 the first | last <group, in the singular>
@@ -4223,6 +4230,7 @@ While n is more than 0:
 - If every change keeps the rule, `--prove` and `--explain` report the rule as proved.
 - If a change can break it, `--prove` and `--lint` report a suggestion with a counterexample and, when a guard over a verb's inputs prevents it, the exact condition to add to `This verb works only when`.
 - Any rule the prover cannot settle (including a `No two ... may have the same ...` uniqueness rule it cannot verify) is listed as `CAN'T TELL for every change`.
+- When the prover can't follow a sentence, it leaves unsettled only the rules that the sentences beside it could break. It knows what the page library's own sentences change, so `Title the page` or `Remember` unsettles nothing.
 - `For each ... at the same time` is checked as an ordinary loop is, and `At the same time:` as the same sentences one after another, because strands can't clash (section 12.7).
 - `Wait` changes nothing, and `Every ... until` is checked as a loop, so it can start with `Each time round`. After `Wait until`, the prover relies on the condition.
 - After `Whichever finishes first:`, any of its sentences may have won.

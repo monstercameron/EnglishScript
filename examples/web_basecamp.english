@@ -1,0 +1,283 @@
+# Basecamp: pack a rucksack for a walk, take back any change, let the page plan the food, then go.
+
+Use the page library.
+Title the page "Basecamp".
+Describe the page as "Pack for a three-day walk. Every change can be taken back, and the bag can never be too heavy.".
+
+A palette called Alpine has:
+  Surface is "#eef1ec".
+  Panel is "#ffffff".
+  Ink is "#1d2a24".
+  Muted is "#5a6b62".
+  Accent is "#1f6f54".
+  Accent ink is "#ffffff".
+  Border is "#d3dbd4".
+  Bad is "#a8321f".
+  In dark mode:
+    Surface is "#101714".
+    Panel is "#18211d".
+    Ink is "#e8efe9".
+    Muted is "#9db0a5".
+    Accent is "#6fcfa8".
+    Accent ink is "#0d1512".
+    Border is "#2b3833".
+    Bad is "#f0917f".
+
+A font called Display uses "Georgia", serif.
+A font called Sans uses "Inter", system.
+Use the palette Alpine.
+Use the font Sans.
+Every look meets WCAG AA contrast.
+
+A look called Camp has:
+  Stack with a gap of 18 pixels.
+  Items aligned to the stretched.
+  Width is at most 920 pixels, centered.
+  Padding is 28 pixels.
+  On a narrow screen:
+    Padding is 14 pixels.
+
+A look called Masthead has:
+  Font is Display.
+  Text size is 34 pixels.
+  Letter spacing is -0.5 pixels.
+
+A look called Sheet Title has:
+  Font is Display.
+  Text size is 20 pixels.
+
+A look called Tile Title has:
+  Text size is 16 pixels.
+  Bold text.
+
+A look called Quiet has:
+  Text color is muted.
+
+A look called Warning has:
+  Text color is bad.
+  Bold text.
+
+A look called Sheet has:
+  Stack with a gap of 12 pixels.
+  Items aligned to the stretched.
+  Padding is 18 pixels.
+  Background is panel.
+  Border is 1 pixel in border.
+  Rounded corners are 12 pixels.
+  Shadow is soft.
+
+A look called Bar has:
+  Row with a gap of 8 pixels.
+  Items aligned to the center.
+  Wrapped.
+
+A look called Wide has:
+  Growing.
+  Width is at least 180 pixels.
+
+A look called Main Button has:
+  Background is accent.
+  Text color is accent ink.
+  Border is none.
+  Padding is 9 pixels vertically and 16 pixels horizontally.
+  Rounded corners are 8 pixels.
+  Bold text.
+  Pointer cursor.
+  When disabled:
+    Opacity is 45%.
+
+A look called Plain Button has:
+  Background is panel.
+  Text color is ink.
+  Border is 1 pixel in border.
+  Padding is 8 pixels vertically and 14 pixels horizontally.
+  Rounded corners are 8 pixels.
+  Pointer cursor.
+  When hovered:
+    Background is surface.
+  When disabled:
+    Opacity is 45%.
+
+A look called Shelf Grid has:
+  Auto grid of at least 200 pixels.
+  Gap is 10 pixels.
+
+A look called Tile has:
+  Stack with a gap of 6 pixels.
+  Items aligned to the start.
+  Padding is 12 pixels.
+  Background is surface.
+  Rounded corners are 10 pixels.
+  Slide up over 0.2 seconds.
+  When reduced motion is preferred:
+    Scaled to 100%.
+
+# What there is.
+
+A load is a number between 0 and 40.
+A cost is money that is never less than $0.
+A label is text that is never empty.
+
+A trip stage is one of planning, walking or home.
+A trip stage begins as planning.
+A trip stage may move from planning to walking.
+A trip stage may move from walking to home.
+
+A trip has a stage (trip stage), a budget (cost), a weight limit (load) and a distance (number).
+A trip's distance may never decrease.
+Once a trip is walking, it may never become planning.
+
+A gear type is one of shelter, food, clothing or safety.
+An item has a title (label), a type (gear type), a price (cost) and a weight (load).
+
+There is a trip called Tour whose budget is $400 and whose weight limit is 12 and whose distance is 0.
+
+The packed weight of a trip is the total weight of items.
+The packed price of a trip is the total price of items.
+
+A shopping line looks like some letters or spaces called the thing, " $", some digits called the dollars (number), " ", some digits called the kilos (number), "kg".
+
+A full bag is a kind of problem.
+An empty purse is a kind of problem.
+
+To stow a title (label) as a type (gear type) for a price (cost) at a weight (load):
+  If the packed weight of Tour + the weight is more than Tour's weight limit:
+    Fail because of a full bag, saying "{the title} is too heavy: {Tour's weight limit - the packed weight of Tour} kg left.".
+  If the packed price of Tour + the price is more than Tour's budget:
+    Fail because of an empty purse, saying "{the title} costs too much: {Tour's budget - the packed price of Tour} left.".
+  There is a new item whose title is the title and whose type is the type and whose price is the price and whose weight is the weight.
+
+To walk a trip for a stretch (number):
+  This verb works only when the stretch is at least 0.
+  This verb changes only the trip's distance.
+  By the end, the trip's distance is the trip's distance as it was + the stretch.
+  Add the stretch to the trip's distance.
+
+Let changes be 0.
+
+# The page.
+
+A gear card is a kind of panel.
+A gear card has an item (item).
+Inside each gear card:
+  There is a heading called Heading whose wording is "" and whose level is 3, dressed as Tile Title.
+  There is a note called Facts, dressed as Quiet.
+  There is a button called Leave whose label is "Leave it", dressed as Plain Button.
+  Keep Heading's wording as its item's title.
+  Keep Facts's wording as "{its item's type}, {its item's weight} kg, {its item's price}".
+  Keep Leave disabled when Tour's stage is not planning.
+  Whenever Leave is pressed:
+    Do as a step called "change {changes}":
+      Remove its item.
+    Add 1 to changes.
+
+A type choice is a kind of option.
+A type choice has a type (gear type).
+
+There is a panel called Camp, dressed as Camp.
+Inside Camp:
+  There is a heading called Title whose wording is "Three Lakes" and whose level is 1, dressed as Masthead.
+  There is a note called Status, dressed as Quiet.
+
+  There is a panel called Bag, dressed as Sheet.
+  Inside Bag:
+    There is a heading called Bag Title whose wording is "The bag" and whose level is 2, dressed as Sheet Title.
+    There is a gauge called Weight whose limit is 12.
+    There is a panel called Entry Bar, dressed as Bar.
+    Inside Entry Bar:
+      There is a field called Entry whose label is "What to pack" and whose hint is "Tent $120 3kg", dressed as Wide.
+      There is a menu called Type Menu whose label is "Kind of thing" and whose hint is "Shelter".
+      Inside Type Menu:
+        There is a new type choice whose wording is "Shelter" and whose type is shelter.
+        There is a new type choice whose wording is "Clothing" and whose type is clothing.
+        There is a new type choice whose wording is "Safety" and whose type is safety.
+      There is a button called Pack whose label is "Pack it", dressed as Main Button.
+    There is a note called Notice.
+    There is a panel called Shelf, dressed as Shelf Grid.
+    Inside Shelf:
+      Keep a gear card, dressed as Tile, for each item in reverse order of weight:
+        item is the item.
+    There is a panel called Tools, dressed as Bar.
+    Inside Tools:
+      There is a button called Take Back whose label is "Undo", dressed as Plain Button.
+      There is a button called Plan Food whose label is "Plan the food", dressed as Plain Button.
+
+  There is a panel called Walk, dressed as Sheet.
+  Inside Walk:
+    There is a heading called Walk Title whose wording is "The walk" and whose level is 2, dressed as Sheet Title.
+    There is a gauge called Way whose limit is 30.
+    There is a panel called Road, dressed as Bar.
+    Inside Road:
+      There is a button called Departure whose label is "Set off", dressed as Main Button.
+      There is a note called Progress, dressed as Quiet.
+
+Keep Weight's level as the packed weight of Tour.
+Keep Way's level as Tour's distance.
+Keep Status's wording as "{the number of items} packed, {the packed weight of Tour} of {Tour's weight limit} kg, {the packed price of Tour} of {Tour's budget}. We are {Tour's stage}.".
+Keep Progress's wording as "{Tour's distance} of 30 km".
+Keep Take Back disabled when changes is 0 or Tour's stage is not planning.
+Keep Pack disabled when Entry's wording is "" or Tour's stage is not planning.
+Keep Plan Food disabled when Tour's stage is not planning.
+Keep Departure disabled when Tour's stage is not planning or there is no item.
+
+To report a message (text):
+  Set Notice's wording to the message.
+  Strip Warning from Notice.
+
+To warn with a message (text):
+  Set Notice's wording to the message.
+  Layer Warning onto Notice.
+
+To pack a line (text) as a type (gear type):
+  Depending on the line:
+    For a shopping line:
+      Stow the shopping line's thing as the type for the shopping line's dollars * $1 at the shopping line's kilos.
+    Otherwise:
+      Fail because "Write it like: Tent $120 3kg".
+
+Whenever Pack is pressed or Entry is entered:
+  Let wanted type (gear type) be shelter.
+  For each picked type choice:
+    Set wanted type to the type choice's type.
+  Try:
+    Do as a step called "change {changes}":
+      Pack Entry's wording as the wanted type.
+    Add 1 to changes.
+    Report "Packed.".
+    Set Entry's wording to "".
+  If that fails because of a full bag:
+    Warn with "{the problem} Leave something behind first.".
+  If that fails:
+    Warn with the problem.
+
+Whenever Take Back is pressed:
+  Subtract 1 from changes.
+  Undo the step called "change {changes}".
+  Report "Taken back.".
+
+Whenever Plan Food is pressed:
+  Let room be Tour's weight limit - the packed weight of Tour.
+  Let purse be (Tour's budget - the packed price of Tour) / $1.
+  Find a dinner count (whole number between 0 and 9) and a snack count (whole number between 0 and 20) where:
+    0.5 * dinner count + 0.2 * snack count is at most room.
+    9 * dinner count + 2 * snack count is at most purse.
+  Maximize 700 * dinner count + 200 * snack count.
+  If none exists:
+    Warn with "There is no room for food.".
+    Stop.
+  Do as a step called "change {changes}":
+    If dinner count is more than 0:
+      Stow "{dinner count} dinners" as food for dinner count * $9 at dinner count * 0.5.
+    If snack count is more than 0:
+      Stow "{snack count} snacks" as food for snack count * $2 at snack count * 0.2.
+  Add 1 to changes.
+  Report "Planned as many meals as fit.".
+
+Whenever Departure is pressed:
+  If Tour's stage is planning:
+    Set Tour's stage to walking.
+    Meanwhile:
+      Every 1 second until Tour's distance is at least 30:
+        Walk Tour for 3.
+      If Tour's stage is walking:
+        Set Tour's stage to home.

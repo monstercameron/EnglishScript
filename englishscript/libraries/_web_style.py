@@ -183,7 +183,17 @@ def build_font_stack(families, generic=None):
     return ", ".join(parts)
 
 
-def _split_props(props):
+def _wrapping(rules, base):
+    """A stack doesn't wrap into columns unless its look says so."""
+    direction = rules.get("flex-direction")
+    if direction is None or "flex-wrap" in rules or "flex-wrap" in base:
+        return []
+    if direction == "column":
+        return [("flex-wrap", "nowrap")]
+    return [("flex-wrap", "revert-layer")] if base.get("flex-direction") == "column" else []
+
+
+def _split_props(props, base=()):
     outer, inner, extras = [], [], []
     for prop, val in props:
         if prop.startswith("\0"):
@@ -192,7 +202,7 @@ def _split_props(props):
             inner.append((prop, val))
         else:
             outer.append((prop, val))
-    return outer, inner, extras
+    return outer, inner + _wrapping(dict(inner), dict(base)), extras
 
 
 def _decls(props):
@@ -241,7 +251,7 @@ def _emit_look_rules(selector, look_def, palette_tokens):
         if not sprops:
             continue
         state_sels = _selectors_for_state(selector, state)
-        outer_s, inner_s, _ = _split_props(sprops)
+        outer_s, inner_s, _ = _split_props(sprops, base_props)
         if outer_s:
             lines.append(f"{', '.join(state_sels)} {{ {_decls(outer_s)}; }}")
         if inner_s:
@@ -252,7 +262,7 @@ def _emit_look_rules(selector, look_def, palette_tokens):
 
     if look_def["dark"]:
         dprops = [(p, _eval_rule_val(v, palette_tokens)) for p, v in look_def["dark"]]
-        outer_d, inner_d, _ = _split_props(dprops)
+        outer_d, inner_d, _ = _split_props(dprops, base_props)
         dark_lines = []
         if outer_d:
             dark_lines.append(f':root[data-theme="dark"] {selector} {{ {_decls(outer_d)}; }}')
@@ -271,7 +281,7 @@ def _emit_look_rules(selector, look_def, palette_tokens):
 
     for media_query, mrules in look_def["media"]:
         mprops = [(p, _eval_rule_val(v, palette_tokens)) for p, v in mrules]
-        outer_m, inner_m, _ = _split_props(mprops)
+        outer_m, inner_m, _ = _split_props(mprops, base_props)
         inner_lines = []
         if outer_m:
             inner_lines.append(f"{selector} {{ {_decls(outer_m)}; }}")
@@ -284,7 +294,7 @@ def _emit_look_rules(selector, look_def, palette_tokens):
     container_name = look_def.get("container_name") or container_name_for_look(look_def)
     for container_query, container_rules in look_def.get("containers", ()):
         cprops = [(p, _eval_rule_val(v, palette_tokens)) for p, v in container_rules]
-        outer_c, inner_c, _ = _split_props(cprops)
+        outer_c, inner_c, _ = _split_props(cprops, base_props)
         container_lines = []
         if outer_c:
             container_lines.append(f"{selector} {{ {_decls(outer_c)}; }}")

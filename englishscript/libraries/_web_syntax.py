@@ -29,6 +29,7 @@ JUSTIFY_MAP = {
 }
 
 BORDER_STYLES = frozenset({"solid", "double", "dotted", "dashed"})
+GROWING_WIDTH = ("min-width", "0")
 
 
 def init_compiler_state(compiler):
@@ -75,8 +76,11 @@ def compile_accessibility_declaration(compiler, s):
     compiler.web_a11y_rules[key] = s.line
     if key.startswith("contrast_"):
         level = key.removeprefix("contrast_").upper()
-        return lambda env, level=level: page_lib.require_contrast(env.world, level)
-    return lambda env: None
+        step = lambda env, level=level: page_lib.require_contrast(env.world, level)
+    else:
+        step = lambda env: None
+    step.sym = SNoop()
+    return step
 
 
 def check_accessibility_post(compiler, *, linting=False, steps=()):
@@ -570,7 +574,7 @@ def _parse_static_style_rule(compiler, s):
 
     if s.eat_word("growing"):
         compiler.end(s)
-        return [("flex", "1 1 0%"), ("min-width", "0")]
+        return [("flex", "1 1 0%"), GROWING_WIDTH]
 
     if s.eat_word("fixed"):
         if s.eat_word("size"):
@@ -1134,6 +1138,10 @@ def _parse_static_style_rule(compiler, s):
 
 
 def _merge_unique_props(target, additions, line):
+    widths = [pair for pair in [*target, *additions] if pair[0] == "min-width"]
+    if len(widths) > 1:
+        target[:] = [pair for pair in target if pair != GROWING_WIDTH]
+        additions = [pair for pair in additions if pair != GROWING_WIDTH]
     seen = {p for p, _ in target}
     for prop, val in additions:
         if prop in seen:
@@ -1924,7 +1932,7 @@ def compile_arrange(compiler, s):
         tf = target.fn
 
         def step(env):
-            pairs = [("display", "flex"), ("flex-direction", "column")]
+            pairs = [("display", "flex"), ("flex-direction", "column"), ("flex-wrap", "nowrap")]
             if gap_fn is not None:
                 pairs.append(("gap", f"{web_style.fmt_num(max(Fraction(0), Fraction(gap_fn(env))))}px"))
             page_lib.apply_arrange(env.world, tf(env), pairs)

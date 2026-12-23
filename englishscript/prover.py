@@ -1507,6 +1507,7 @@ class SEachValue:
 
 
 SEQUENCES = (SSeq, SRace, SDetached)
+CHANGE_NOTHING = (SNoop, SPromise, SReturn, SFail, SLoopCtrl, SPause, SMayFail, SRefinementCheck, SJudge)
 
 
 def _sym_nodes(node):
@@ -6892,6 +6893,13 @@ class Verifier:
                 elif step.kind == "simulate":
                     if self.fail_record is not None and not self._is_failure_caught(None):
                         self._record_failure("unknown", nst, step.line, "I can't tell whether the simulation can fail")
+                elif step.kind == "library":
+                    if self.fail_record is not None:
+                        self._record_failure("unknown", nst, step.line, f"I can't tell whether {step.prop} can fail")
+                    if fail_bucket is not None:
+                        fail_bucket.append(nst.copy())
+                    for key in step.target:
+                        self._mark_unknown_effect(nst, key, f"{step.prop} may change it")
                 self._after_mutation_reactions(nst, kind_key=step.thing_kind, is_global=True)
                 out.append(nst)
             return out
@@ -8267,6 +8275,10 @@ class Verifier:
                         fields_mod.add(st.prop)
                         if st.thing_kind is not None:
                             kinds_mod.add(st.thing_kind)
+                    elif st.kind == "library":
+                        for what, kind, changed, _ in st.target:
+                            kinds_mod.add(kind)
+                            (fields_mod if what == "field" else adjs_mod).add(changed)
                 elif isinstance(st, SEQUENCES):
                     walk(st.steps)
                 elif isinstance(st, SAtomic):
@@ -9453,6 +9465,62 @@ class Verifier:
             return [st]
         return [st]
 
+    def _mark_rules_unknown_after(self, steps):
+        """The rest of these sentences isn't followed, so no rule that they could break is settled."""
+        for kind, prop in self._changes_in(steps):
+            self._mark_rules_unknown_for_prop(kind, prop)
+
+    def _changes_in(self, steps):
+        """The (kind, property) pairs that these sentences may change. None is any kind and "*" any property."""
+        found = set()
+        for step in steps:
+            step = _followable(step)
+            if isinstance(step, CHANGE_NOTHING):
+                continue
+            if isinstance(step, SEQUENCES):
+                found |= self._changes_in(step.steps)
+            elif isinstance(step, (SAtomic, SLoop)):
+                found |= self._changes_in(step.body)
+            elif isinstance(step, SIf):
+                for _, body in step.branches:
+                    found |= self._changes_in(body)
+                found |= self._changes_in(step.else_steps)
+            elif isinstance(step, STry):
+                for body in (step.body, *(handler for _, handler in step.handlers), step.always_steps):
+                    found |= self._changes_in(body)
+            elif isinstance(step, SFind):
+                found |= self._changes_in(step.none_body)
+            elif isinstance(step, (SAssign, SAugAssign)) and step.target_kind in ("var", "field"):
+                if step.target_kind == "field":
+                    found.add((step.thing_kind, step.prop))
+            elif isinstance(step, SCreate):
+                found.add((step.kind, "*"))
+            elif isinstance(step, SOpaque) and "makes" in detail_of(step):
+                found |= {(kind, "*") for kind in detail_of(step)["makes"]}
+            elif isinstance(step, SRemove):
+                found |= {(kind, prop) for kind, K in self.compiler.kinds.items()
+                          for prop, type_ in K.fields.items() if type_.rstrip("?") in self.compiler.kinds}
+            elif isinstance(step, SSetAdj):
+                found |= {(kind, "*") for kind, K in self.compiler.kinds.items() if step.adj in K.adjectives}
+            elif isinstance(step, SMutate) and step.kind in ("var", "file", "library"):
+                found |= {(key[1], key[2]) for key in step.target if key[0] == "field"} if step.kind == "library" else set()
+            elif isinstance(step, SCall) and step.proc.effects is not None and step.ret_target is None:
+                found |= self._changes_of(step.proc.effects)
+            else:
+                return {(None, "*")}
+        return found
+
+    def _changes_of(self, effects):
+        found = set()
+        for key, _, _ in effects.changes:
+            if key[0] == "field":
+                found.add((key[1], key[2]))
+            elif key[0] in ("mark", "things"):
+                found.add((key[1], "*"))
+            elif key[0] != "var":
+                found.add((None, "*"))
+        return found
+
     def _mark_rules_unknown_for_prop(self, kind_key, prop, line=None):
         for rule in getattr(self.compiler, "unique_rules", ()):
             if prop in (rule.prop, "*") and (kind_key is None or self._is_subkind(kind_key, rule.kind)
@@ -9939,7 +10007,7 @@ class Verifier:
                 end_states = self._exec_steps(proc.sym_body, base_states, return_bucket=returns, fail_bucket=fail_states)
             except _CantTell as cant:
                 if self.check_rules:
-                    self._mark_rules_unknown_for_prop(None, "*")
+                    self._mark_rules_unknown_after(proc.sym_body)
                 if nf_line is not None:
                     if self.fail_record and any(e[0] in ("fails", "fails_res") for e in self.fail_record):
                         self.results.append(self._finalize_never_fails(f'"{proc.verb}"', nf_line))
@@ -10300,7 +10368,7 @@ class Verifier:
                 self._exec_steps(sym_body, [st])
             except _CantTell as cant:
                 if self.check_rules:
-                    self._mark_rules_unknown_for_prop(None, "*")
+                    self._mark_rules_unknown_after(sym_body)
                 if self._contains_obligation(sym_body):
                     self.results.append(ProofResult(
                         "unknown", cant.line or line,
@@ -10318,7 +10386,7 @@ class Verifier:
                 self._exec_steps(sym_body, [st])
             except _CantTell as cant:
                 if self.check_rules:
-                    self._mark_rules_unknown_for_prop(None, "*")
+                    self._mark_rules_unknown_after(sym_body)
                 if self._contains_obligation(sym_body):
                     self.results.append(ProofResult(
                         "unknown", cant.line or line,
@@ -10984,7 +11052,7 @@ class Verifier:
                 self._exec_steps(top_steps, [st])
         except _CantTell as cant:
             if self.check_rules:
-                self._mark_rules_unknown_for_prop(None, "*")
+                self._mark_rules_unknown_after(top_steps)
             if self._contains_obligation(top_steps):
                 self.results.append(ProofResult(
                     "unknown", cant.line,

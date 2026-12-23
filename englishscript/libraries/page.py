@@ -67,6 +67,15 @@ from .. import _form_validation
 from .. import _accessibility
 from . import _web_style as web_style
 
+SHADES = (("lightest", "#ffffff"), ("light", "#aaaaaa"), ("dark", "#555555"), ("darkest", "#000000"))
+ROUTE = (("field", "router", "path", None), ("mark", "router", "changed", None))
+CHANGES = {
+    **dict.fromkeys(("fill", "paint", "trace", "shade", "move the pen", "draw the row", "remember", "forget",
+                     "title the page", "describe the page", "load fonts", "download"), ()),
+    "go": ROUTE,
+    "go back": ROUTE,
+}
+
 SOURCE = '''
 A panel has a title (text, if any), a look (text, if any), an anchor (text, if any), a pointer x (number), a pointer y (number), and a panel (panel, if any).
 A panel starts with a pointer x of 0 and a pointer y of 0.
@@ -2939,13 +2948,24 @@ def value_pixel(world, canvas, column, down):
     return Fraction(entry["pixels"][y * width + x])
 
 
+def _shades(js, node):
+    """The colors of the four shades: the palette's, when it names them."""
+    if js is None:
+        return tuple(color for _, color in SHADES)
+    style = js.getComputedStyle(node)
+    return tuple(str(style.getPropertyValue(f"--es-token-{name}-shade")).strip() or color
+                 for name, color in SHADES)
+
+
 def _show_canvas(state, binding):
     entry = _canvas(state, binding.thing)
-    if not entry["dirty"]:
+    backend = state["backend"]
+    shades = _shades(getattr(backend, "js", None), binding.node) if backend.browser and backend.remote_canvas is None else None
+    if not entry["dirty"] and binding.shown.get("shades", shades) == shades:
         return
+    binding.shown["shades"] = shades
     width, height = entry["size"]
     pixels = entry["pixels"]
-    backend = state["backend"]
     if backend.remote_canvas is not None:
         backend.remote_canvas(binding.thing.serial, binding.thing.name, width, height, bytes(pixels))
     elif backend.remote_page is not None:
@@ -2956,7 +2976,6 @@ def _show_canvas(state, binding):
             node.width, node.height = width, height
             binding.shown["canvas size"] = (width, height)
         context = node.getContext("2d")
-        shades = ("#ffffff", "#aaaaaa", "#555555", "#000000")
         for y in range(height):
             x = 0
             while x < width:
@@ -3275,6 +3294,7 @@ def apply_arrange(world, thing, pairs):
     from ..runtime import alive
     t = alive(thing)
     merged = dict(t.fields.get("\0arrange") or ())
+    merged.pop("flex-wrap", None)
     for prop, val in pairs:
         if prop in web_style.ALLOWED_INLINE_PROPS:
             merged[prop] = val

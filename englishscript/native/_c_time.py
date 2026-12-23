@@ -354,7 +354,7 @@ class Time:
 
     def for_each_together(self, step, line):
         loop = getattr(step, "loop", None)
-        if loop is None or loop.kind != "each":
+        if loop is None or getattr(loop, "kind", None) != "each":
             return False
         detail = detail_of(loop)
         if "group" not in detail or loop.item_slot is None:

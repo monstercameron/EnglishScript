@@ -385,6 +385,7 @@ Types are `number`, `money`, `text`, `percent`, `yes or no`, `date`, `time`, mea
 | `examples/web_components.english` | Encapsulated `Inside each` UI components with private state and declarative `Keep a ... for each` keyed list reconciliation. |
 | `examples/web_async_demo.english` | Live Pyodide async web app: debounced search with cancellation, browser `fetch`, background clock ticks, dates, tagged unions, and keyed components. |
 | `examples/web_studio.english` | Single-HTML EnglishScript web app with palettes, looks, hash routing, dialogs, and live System 3 proofs. |
+| `examples/web_basecamp.english` | Pack a bag for a walk: restricted types, a pattern for what you type, kinds of problem, a component for each thing, undo, a solver that plans the food, and a walk that goes on by itself. |
 | `examples/triangle.english` | A shaded triangle drawn in characters, following the steps of a Vulkan program without a graphics card. |
 | `examples/gpu_triangle.english` | The same triangle on a real graphics card, through the Vulkan API. |
 | `examples/four_systems.english` | A claim handled by exact rules, a judge, a model and a proof in one file. |

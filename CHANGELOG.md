@@ -13,6 +13,14 @@ These changes came after the recorded 1.13.0 release. They are in `main` and hav
 - The prover follows `Wait`, `At the same time:`, `Every ... until`, `Whichever finishes first:` and `Meanwhile:`. When other work can go on during a wait, it takes it that anything may have changed. Before, one of these in a program meant that none of its promises could be told.
 - Fixed: inside `Meanwhile:` or `Whichever finishes first:` in a verb or a reaction, a use of a verb that broke its `works only when` was accepted.
 - `While` inside `Imagine` can go by a value that the block changes.
+- `For each waiting ship in reverse order of draught:` goes through a group in order. So does `For each vessel in ships in order of ...:`.
+- The prover settles many more rules in programs with a page. One sentence that it couldn't follow, such as `Title the page`, used to leave every rule in the program unsettled. Now it leaves only those that the sentences beside it could break. It also follows `is divisible by` with a written number, and requests to the web.
+- A palette can name the four shades of a drawing, so a canvas follows dark mode.
+- `examples/web_basecamp.english` is a new example: a bag to pack for a walk, with undo, a food planner and a walk that goes on by itself.
+- Fixed: `Stack` on a panel could leave a gap below a grid inside it, because the stack still wrapped like a row. `Growing` can be used with `Width is at least ...`.
+- Fixed: a program in structured English couldn't have a look or a palette, or a note above `Use structured English.`
+- Fixed: in structured English, a message about a sentence that is written twice, or has a note after it, named no line.
+- Fixed: messages said "a hour" and "an user".
 - Corrected a false proof: a verb with `Repeat 1.5 times` was proved never to fail.
 - Fixed: a value changed inside `Imagine` still counted as imagined after the block, so real sentences refused it. In the other direction, a change inside `Suppose` could make an imagined value or an opinion count as real.
 - The [Pokémon Red demo](https://monstercameron.github.io/EnglishScript/red/) has Field notes beside the game: a Pokédex that fills in as you play, your moves ranked by usual damage, and a coach that looks three turns ahead with the game's own battle rules. Types, move effects and stat stages are closed types, the story can only go forward one milestone at a time, and a badge can't be taken back. The recorded playthroughs give the same results as before.

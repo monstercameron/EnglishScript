@@ -871,6 +871,26 @@ Say the pixel of Screen at 1 by 1.
         page._show_canvas(state, binding)
         self.assertEqual((binding.node.width, binding.node.height), (3, 2))
 
+    def test_a_palette_colors_the_shades_and_a_new_theme_draws_again(self):
+        from types import SimpleNamespace
+        world, _ = open_page("Use the page library.\nThere is a canvas called Screen whose width is 1 and whose height is 1.\n")
+        binding = page.element(world, "Screen")
+        state = page._state(world)
+        colors = {"--es-token-lightest-shade": " #fbf7ec"}
+        drawn = []
+        context = SimpleNamespace(fillStyle=None, fillRect=lambda *_: drawn.append(context.fillStyle))
+        binding.node.getContext = lambda kind: context
+        state["backend"].browser = True
+        state["backend"].js = SimpleNamespace(
+            getComputedStyle=lambda node: SimpleNamespace(getPropertyValue=lambda name: colors.get(name, "")))
+        page.verb_paint(world, binding.thing, 0, 0, 0)
+        page._show_canvas(state, binding)
+        page._show_canvas(state, binding)
+        self.assertEqual(drawn, ["#fbf7ec"])
+        colors["--es-token-lightest-shade"] = "#122230"
+        page._show_canvas(state, binding)
+        self.assertEqual(drawn, ["#fbf7ec", "#122230"])
+
     def test_remote_rejects_other_page_elements(self):
         from englishscript.lexer import EnglishError
         program = compile_source('Use the page library.\nThere is a note called Message whose wording is "Hi".\n')

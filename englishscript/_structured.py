@@ -21,9 +21,15 @@ from ._outline import read_outline
 
 HEADER = "Use structured English."
 WRITER = re.compile(r"^Only ([\w ]+) may change an? ([\w ]+)'s ([\w ]+) after creation\.$", re.M)
-GROUP = re.compile(r"^(An? [\w ]+?) (has|starts with|is a record with):$")
+GROUP = re.compile(r"^(An? (?:(?!called )[\w]+ )+?)(has|starts with|is a record with):$")
 START = "When the program starts:"
 SHORT_EXIT = re.compile(r'^( *)If ((?:"(?:\\.|[^"\\])*"|[^"])+?), (stop\.|answer (.+)\.|finish with:)$')
+
+
+def is_structured(source):
+    """Is the first sentence, after any notes, the one that asks for structured English?"""
+    lines = (_strip_comment(line).strip() for line in source.splitlines())
+    return next(filter(None, lines), "").startswith(HEADER)
 
 
 def logical(source):
@@ -94,7 +100,7 @@ def unfold(source):
                 raise EnglishError("When the program starts must be at the top level.")
             out.append(lower_import(line) if line.startswith(("Use ", "From ")) else line)
             continue
-        owner, action = group.groups()
+        owner, action = group[1].rstrip(), group[2]
         entries = []
         while i < len(lines) and lines[i].startswith(" "):
             entry = lines[i].strip()
@@ -290,6 +296,32 @@ def lower_with_map(source, declarations, bounds=None, history_names=None, group_
     return source_map, cases
 
 
+def _anchors(pairs):
+    """The pairs that keep the order of both files."""
+    kept = [(-1, -1)]
+    for old_index, new_index in sorted(pairs, key=lambda pair: pair[1]):
+        if old_index > kept[-1][0]:
+            kept.append((old_index, new_index))
+    return kept[1:]
+
+
+def _same_lines(old_lines, new_lines):
+    """Pairs of the same line in both: lines written once, and between them lines written equally often."""
+    old_counts, new_counts = Counter(old_lines), Counter(new_lines)
+    once = {line: index for index, line in enumerate(old_lines) if old_counts[line] == 1}
+    pairs = [(once[line], index) for index, line in enumerate(new_lines) if new_counts[line] == 1 and line in once]
+    boundaries = [(-1, -1), *_anchors(pairs), (len(old_lines), len(new_lines))]
+    for (old_before, new_before), (old_after, new_after) in zip(boundaries, boundaries[1:]):
+        places = {}
+        for side, lines, start, end in ((0, old_lines, old_before + 1, old_after), (1, new_lines, new_before + 1, new_after)):
+            for index in range(start, end):
+                places.setdefault(lines[index], ([], []))[side].append(index)
+        for line, (old_places, new_places) in places.items():
+            if len(old_places) == len(new_places) and (old_counts[line] > 1 or new_counts[line] > 1):
+                pairs.extend(zip(old_places, new_places))
+    return pairs
+
+
 def _align_source_map(original, lowered, origin_map):
     from ._source_map import SourceMap, SourceSpan
 
@@ -305,19 +337,13 @@ def _align_source_map(original, lowered, origin_map):
     for line in new_lines:
         new_offsets.append(offset)
         offset += len(line)
-    old_counts = Counter(old_lines)
-    new_counts = Counter(new_lines)
-    old_by_text = {line: index for index, line in enumerate(old_lines) if old_counts[line] == 1}
     positions = [None] * len(lowered)
-    exact_matches = []
-    for new_index, line in enumerate(new_lines):
-        if new_counts[line] != 1 or line not in old_by_text:
-            continue
-        old_index = old_by_text[line]
-        exact_matches.append((old_index, new_index))
+    exact_matches = _same_lines(old_lines, new_lines)
+    for old_index, new_index in exact_matches:
+        length = len(new_lines[new_index])
         new_start = new_offsets[new_index]
         old_start = old_offsets[old_index]
-        positions[new_start:new_start + len(line)] = origin_map.positions[old_start:old_start + len(line)]
+        positions[new_start:new_start + length] = origin_map.positions[old_start:old_start + length]
 
     original_lines = origin_map.original.splitlines()
 
@@ -359,13 +385,7 @@ def _align_source_map(original, lowered, origin_map):
             old_start + len(old_content):old_start + len(old)
         ]
 
-    anchors = []
-    last_old = -1
-    for old_index, new_index in sorted(exact_matches, key=lambda pair: pair[1]):
-        if old_index > last_old:
-            anchors.append((old_index, new_index))
-            last_old = old_index
-    boundaries = [(-1, -1), *anchors, (len(old_lines), len(new_lines))]
+    boundaries = [(-1, -1), *_anchors(exact_matches), (len(old_lines), len(new_lines))]
     for (before_old, before_new), (after_old, after_new) in zip(boundaries, boundaries[1:]):
         old_start, old_end = before_old + 1, after_old
         new_start, new_end = before_new + 1, after_new
@@ -404,17 +424,12 @@ def _rebase_source_map(source_map, original):
     for line in intermediate_lines:
         intermediate_offsets.append(offset)
         offset += len(line)
-    original_counts = Counter(original_lines)
-    intermediate_counts = Counter(intermediate_lines)
-    original_by_text = {line: index for index, line in enumerate(original_lines) if original_counts[line] == 1}
     intermediate_positions = [None] * len(intermediate)
-    for index, line in enumerate(intermediate_lines):
-        if intermediate_counts[line] != 1 or line not in original_by_text:
-            continue
-        original_index = original_by_text[line]
-        start = intermediate_offsets[index]
+    bare_lines = [_strip_comment(line).rstrip() + "\n" for line in original_lines]
+    for original_index, index in _same_lines(bare_lines, intermediate_lines):
+        start, end = intermediate_offsets[index], intermediate_offsets[index] + len(intermediate_lines[index])
         old_start = original_offsets[original_index]
-        intermediate_positions[start:start + len(line)] = original_map.positions[old_start:old_start + len(line)]
+        intermediate_positions[start:end] = original_map.positions[old_start:old_start + end - start]
     starts = [0]
     for index, char in enumerate(intermediate):
         if char == "\n":
@@ -582,7 +597,7 @@ class FrontEnd:
                     text = self.compiler.chapter_text(path)
                 except OSError:
                     continue
-                if text.startswith(HEADER):
+                if is_structured(text):
                     self.gather(text, path.parent, path)
 
     def inverse_phrases(self, unit, target, links, subject_kind, subject_text):
@@ -595,7 +610,7 @@ class FrontEnd:
         return named_inverse_phrases(declarations, target, links, subject_kind, subject_text)
 
     def prepare(self, source, unit):
-        if not source.startswith(HEADER):
+        if not is_structured(source):
             return source
         folder = unit.folder
         if not self.units:
