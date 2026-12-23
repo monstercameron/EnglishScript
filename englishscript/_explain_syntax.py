@@ -241,7 +241,7 @@ def _collect_sym_reads(node, env, out, seen, kinds_map):
                 seen.add(vname)
                 out.append((vname, fmt(val, getattr(node, "type_", "") or "")))
         return
-    if cls in ("SCmp", "SBin", "SMinMax"):
+    if cls in ("SCmp", "STextTest", "SBin", "SMinMax"):
         _collect_sym_reads(getattr(node, "left", None), env, out, seen, kinds_map)
         _collect_sym_reads(getattr(node, "right", None), env, out, seen, kinds_map)
         return

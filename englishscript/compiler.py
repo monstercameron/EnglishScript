@@ -95,7 +95,7 @@ from .prover import (
     SOrElse, SPromise, SQuant, SRecord, SRecordCopy, SRefinementCheck, SRemove, SReturn, SRound, SSeq, SSetAdj, SSetLit,
     SStrConcat, SStrFirstLast, SStrLen, SStrSlice, SStrTrim, SSuppose, STagged, STry, SUnknown, SVar, SWhether, SWordCount, SWorkout, Verifier,
     SFilter, SIndirectCall, rename_sym_roles, SConvert, SSeedRandom, SDrawInt, SDrawChance, SPick, SShuffle,
-    SIntervalRange, SIntervalCondition,
+    SIntervalRange, SIntervalCondition, STextTest, TEXT_TESTS,
 )
 from .lexer import (
     PROBLEM_KINDS, PROBLEM_NAMES, PROBLEMS_SET_ASIDE, QUESTION_WORDS, RULES, EnglishError, Token, chapter_of, read_source, swap, tokenize,
@@ -829,11 +829,11 @@ async def metered_answer(world, kind, listener, *args):
     return allowance_syntax.settle_call(world, reservation, reply)
 
 
-def ask_model(world, asked, about, shape, where_check=None, where_text=None):
+def ask_model(world, asked, about, shape, where_check=None, where_text=None, complaint=None):
     from ._combinators import proposal_context
     proposal = proposal_context()
     request = ModelRequest(asked, about, shape, where_check=where_check, where_text=where_text,
-                           initial_complaint=proposal[0] if proposal else None,
+                           initial_complaint=proposal[0] if proposal else complaint,
                            attempt_limit=1 if proposal else MODEL_TRIES)
     if proposal:
         request.key += (proposal[1],)
@@ -6491,6 +6491,9 @@ class Compiler:
             self.propagate_privacy(out, items)
             out.sym = SCollLen(items.sym) if items.sym is not None else items.length_sym
             return out
+        if (s.at_words("number", "of") and s.peek(2).is_word("words", "letters", "lines") and s.peek(3).is_word("in")
+                and self.match_noun(s, offset=2) is None and self.match_words(s, self.patterns, 2) is None):
+            return self.text_count(s)
         if s.at_words("number", "of"):
             s.next()
             s.next()
@@ -7802,6 +7805,24 @@ class Compiler:
         self.record_oracle_dep(count)
         if count.sym is not None and text.sym is not None:
             out.sym = SStrFirstLast("first" if first else "last", count.sym, text.sym, s.line)
+        return out
+
+    def text_count(self, s):
+        """'number of words in <text>', and the same for its letters or lines."""
+        what = s.peek(2).low
+        for _ in range(4):
+            s.next()
+        text = self.primary(s)
+        self.need(s, text)
+        if self.base_prim(base(text.type)) != "text":
+            s.fail_span(f"{cap(what)} are counted in a text, but {text.text} is {self.describe(text.type)}.", text.span,
+                        teach="text_only")
+        parts = {"words": str.split, "letters": str, "lines": split_lines}[what]
+        tf = text.fn
+        out = Expr("number", lambda env: Fraction(len(parts(tf(env)))))
+        self.propagate_privacy(out, text)
+        if text.sym is not None and what != "lines":
+            out.sym = SWordCount(text.sym) if what == "words" else SStrLen(text.sym)
         return out
 
     def text_of_phrase(self, s):
@@ -9751,6 +9772,8 @@ class Compiler:
         }
         test = tests[phrase]
         cond = Expr("truth", lambda env: test(lf(env), rf(env)))
+        if phrase in TEXT_TESTS and left.sym is not None and right.sym is not None:
+            cond.sym = STextTest(phrase, left.sym, right.sym)
         cond.subject = left
         self.propagate_privacy(cond, left, right)
         return cond
@@ -13419,6 +13442,9 @@ class Compiler:
         if word == "reconsider" and assessment_syntax.reconsider_ahead(s):
             return assessment_syntax.reconsider(self, s)
 
+        if comparison_syntax.relation_ahead(self, s):
+            return comparison_syntax.judge_relation(self, s)
+
         if word == "judge" and judged_adjectives_syntax.judge_ahead(self, s):
             return judged_adjectives_syntax.judge(self, s)
 
@@ -13440,6 +13466,10 @@ class Compiler:
         if semantic_type_syntax.assessment_ahead(s):
             self.needs_block(s, False)
             return semantic_type_syntax.assess_statement(self, s)
+
+        if semantic_type_syntax.compose_ahead(self, s):
+            self.needs_block(s, False)
+            return semantic_type_syntax.compose(self, s)
 
         from . import _analogy
         if top and _analogy.derivation_ahead(s):
@@ -18710,7 +18740,7 @@ class Compiler:
                     seen.add(node.prop)
                     found.append(node.prop)
                 walk(node.target)
-            elif isinstance(node, (SBin, SCmp, SMinMax, SOrElse)):
+            elif isinstance(node, (SBin, SCmp, STextTest, SMinMax, SOrElse)):
                 walk(node.left)
                 walk(node.right)
             elif isinstance(node, (SNeg, SAbs, SNot)):
@@ -23916,11 +23946,11 @@ class Compiler:
                         question.span, hint=usage, teach=teach)
         return question
 
-    def reply_name(self, s, usage, teach, after="and let", taken=None):
+    def reply_name(self, s, usage, teach, after="and let", taken=None, type_=None):
         """[the] <name> (<type>): a new variable for a reply, with its type in brackets.
         Returns (name, its words, type, the word that starts the type). The variable is
         made by bind_reply, once the whole sentence has been read. `taken` is a name the
-        same sentence has made already."""
+        same sentence has made already, and `type_` a type the sentence has said already."""
         s.eat_word("the")
         toks = []
         while s.peek().kind == "WORD" and not s.at_word("be"):
@@ -23935,6 +23965,9 @@ class Compiler:
         self.name_is_new(s, name, toks[0], local=self.scope is not self.globals,
                          hint="Choose a new name for the reply.")
         self.not_an_adjective(s, toks, "the name of a variable")
+        if type_ is not None:
+            self.made(name, "a variable", s.line)
+            return name, toks, type_, None
         if not s.eat_punct("("):
             s.fail(f'What sort of reply is "{name}"? Say so in brackets, such as "{name} (number)".', hint=usage,
                    teach=teach)
@@ -24060,6 +24093,21 @@ class Compiler:
                    f"{what} here.", s.peek(1), hint=f'Rename "{name}", so that "Ask the model" reads one way.',
                    teach="ambiguous_name")
 
+    def written_state(self, type_):
+        """How a value of this type is written out for a model or a judge, or None if it can't be."""
+        if self.base_prim(type_) == "text":
+            return lambda value: value
+        if type_ in self.kinds:
+            K = self.kinds[type_]
+            if K.is_record:
+                return lambda value: value_state(value, type_, K.word)
+            fields = [(k, self.runtime_type(ft)) for k, ft in K.fields.items()]
+            return lambda value: thing_state(value, K.word, fields)
+        if type_ in self.choice_sets or self.base_prim(type_) == "date" or is_list(type_) or is_set(type_) or is_map(type_):
+            label = self.choice_sets[type_].word if type_ in self.choice_sets else None
+            return lambda value: value_state(value, self.runtime_type(type_), label)
+        return None
+
     def state_value(self, s, usage, teach, sink_name="a model"):
         """What a question to a model is about: text, a thing, a record, a tagged union, a container or a date."""
         self.last_state_sym = None
@@ -24074,19 +24122,10 @@ class Compiler:
         self.need(s, value)
         self.check_disclosure_sink(s, value, sink_name)
         self.last_state_sym = value.sym
-        if self.base_prim(value.type) == "text":
-            return value.fn
-        if value.type in self.kinds:
-            K = self.kinds[value.type]
-            if K.is_record:
-                word, fn = K.word, value.fn
-                return lambda env, fn=fn, word=word: value_state(fn(env), value.type, word)
-            word, fields, fn = K.word, [(k, self.runtime_type(ft)) for k, ft in K.fields.items()], value.fn
-            return lambda env: thing_state(fn(env), word, fields)
-        if value.type in self.choice_sets or self.base_prim(value.type) == "date" or is_list(value.type) or is_set(value.type) or is_map(value.type):
-            fn, vt = value.fn, self.runtime_type(value.type)
-            label = self.choice_sets[value.type].word if value.type in self.choice_sets else None
-            return lambda env, fn=fn, vt=vt, label=label: value_state(fn(env), vt, label)
+        written = self.written_state(value.type)
+        if written is not None:
+            fn = value.fn
+            return lambda env: written(fn(env))
         s.fail_span(f"A question is about text, a thing, a record, a choice, a date or a collection, but {value.text} is {self.describe(value.type)}.",
                     value.span, hint='To hand over another value, fill it into a text, such as "{the count}".', teach=teach)
 

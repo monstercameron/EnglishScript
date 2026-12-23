@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from fractions import Fraction
 
+from .lexer import EnglishError
 from ._recognize import _read_likelihood, _read_percent, _read_reply
 from ._scales import AnchoredScale, expected_value
 
@@ -147,7 +148,7 @@ def rank(c, s):
                      if s.toks[index].is_word("by")), None)
     if by_index is None:
         s.fail('After the list comes "by" and the criterion.', hint=usage, teach="judge_form")
-    values = _expression(c, s.line, s.toks[s.i:by_index])
+    values = _ranked_values(c, s, s.toks[s.i:by_index])
     from .compiler import is_list, item_type
     if not is_list(values.type):
         s.fail_span('"Rank" expects a list of items.', values.span, teach="judge_form")
@@ -174,15 +175,13 @@ def rank(c, s):
                                        ((0, "fits the criterion least"), (1, "fits the criterion most")),
                                        unit=c.unit, line=s.line)
     question = criterion.fn(None) if criterion.literal else criterion.text
-    item_runtime_type = c.runtime_type(element_type)
     prefix = c.uid()
 
     def step(env):
-        from .compiler import judgement_group, no_model, said
+        from .compiler import judgement_group, no_model
         world = env.world
         original = tuple(values.fn(env))
         if len(original) > MAX_RANK_ITEMS:
-            from .lexer import EnglishError
             raise EnglishError(
                 f"The ranking has more than {MAX_RANK_ITEMS} items to judge; no items were sent to a judge.",
                 s.line, stage="run", recoverable=True, problem="a scan limit", teach="scan_limit",
@@ -200,7 +199,7 @@ def rank(c, s):
         slots = []
         children = []
         for index, item in enumerate(original):
-            state = said(item, item_runtime_type)
+            state = _render(c, item, element_type)
             slot = f"\0rank:{prefix}:{index}"
             child = _judge_child(prompt, lambda _env, state=state: state, (), cset, slot, s.line, True)
             slots.append(slot)
@@ -209,7 +208,6 @@ def rank(c, s):
         grades = [expected_value(score_scale, env.vars.pop(slot)) for slot in slots]
         order = sorted(range(len(original)), key=lambda index: (-grades[index], index))
         if len(order) != len(original) or set(order) != set(range(len(original))):
-            from .lexer import EnglishError
             raise EnglishError("The ranking did not preserve every input item exactly once.", s.line,
                                stage="run", teach="model_fault")
         env.vars[result_slot] = tuple(original[index] for index in order)
@@ -296,4 +294,80 @@ def _clause_end(tokens, start, *phrases):
 
 def _render(c, value, type_):
     from .compiler import said
-    return said(value, c.runtime_type(type_))
+    written = c.written_state(type_)
+    return said(value, c.runtime_type(type_)) if written is None else written(value)
+
+
+def _ranked_values(c, s, tokens):
+    """The list to rank: a list value, or every thing of a kind named by its plural ("the articles")."""
+    from .compiler import LIST, Expr, Sentence
+
+    named = Sentence(s.line, list(tokens) + [s.toks[-1]])
+    named.eat_word("all")
+    named.eat_word("the")
+    match = c.match_noun(named, plural_only=True)
+    if match is None or named.peek(match[1]).kind != "END" or c.scope.find(named.peek().low):
+        return _expression(c, s.line, tokens)
+    group = c.collection(named, plural=True)
+    c.end(named)
+    out = Expr(LIST + group.kind, lambda env: tuple(group.fn(env)))
+    c.propagate_privacy(out, group)
+    return out
+
+
+def relation_ahead(c, s):
+    """Is this "Judge whether <one> <verb> <other> and let <chance> be the chance"?"""
+    return s.at_words("judge", "whether") and "judge" not in c.procs and len(s.toks) > 4 and s.toks[-2].is_word("chance")
+
+
+def judge_relation(c, s):
+    """Judge whether <one> <verb> <other> and let <chance> (percent) be the chance."""
+    from .compiler import KEYWORDS, ask_judge, no_model
+    from .prover import SJudge
+
+    usage = "Write: Judge whether the invoice contradicts the purchase order and let risk (percent) be the chance."
+    c.no_change_here(s, "ask a judge")
+    s.next()
+    s.next()
+    ends = _clause_end(s.toks, s.i, ("and", "let"))
+    readings = []
+    for split in range(s.i + 1, ends - 1):
+        verb = s.toks[split]
+        if verb.kind != "WORD" or not verb.low.endswith("s") or verb.low in KEYWORDS:
+            continue
+        try:
+            readings.append((verb.low, _expression(c, s.line, s.toks[s.i:split]), _expression(c, s.line, s.toks[split + 1:ends])))
+        except EnglishError:
+            continue
+    if len(readings) != 1:
+        s.fail('After "Judge whether" come two values with one verb between them, such as "the invoice contradicts '
+               'the purchase order".', s.peek(), hint=usage, teach="judge_form")
+    verb, first, second = readings[0]
+    for value in (first, second):
+        c.check_disclosure_sink(s, value, "a judge")
+    s.i = ends
+    s.expect_word("and", hint=usage, teach="judge_form")
+    s.expect_word("let", hint=usage, teach="judge_form")
+    name, name_toks, type_, type_tok = c.reply_name(s, usage, "judge_form")
+    if type_ != "percent":
+        s.fail(f'A chance is a percentage, so "{name}" is written "{name} (percent)".', type_tok, teach="judge_form")
+    for word in ("be", "the", "chance"):
+        s.expect_word(word, hint=usage, teach="judge_form")
+    c.end(s)
+    c.record_effect("judge", s.line)
+    c.asking = True
+    slot = c.bind_reply(s, name, name_toks, "percent", "the judgement", integrity="opinion", integrity_from="a judge")
+    c.present = c.present | {c.chance_key(("var", slot))}
+    question = f"Is it true that the first item {verb} the second item? Give your chance."
+
+    def step(env):
+        world = env.world
+        if world.judge is None and world.judges is None and world.active_handler("judge") is None:
+            raise no_model()
+        about = (f"First item:\n{_render(c, first.fn(env), first.type)}\n\n"
+                 f"Second item:\n{_render(c, second.fn(env), second.type)}")
+        env.vars[slot] = ask_judge(world, question, about, None)[0]
+
+    step.line = s.line
+    step.sym = SJudge(slot, None, name, None, None, None, question, f"{first.text} and {second.text}", None, False, s.line)
+    return step

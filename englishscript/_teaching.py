@@ -11,11 +11,15 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import hashlib
 import json
+import math
+import os
+from pathlib import Path
 import re
 from typing import Iterable
 
 
 _VERDICTS = frozenset(("yes", "no", "borderline"))
+_EVIDENCE_LIMIT = "Held-out evaluation is empirical; passing these cases does not prove accuracy on unseen inputs."
 
 
 def _stable_hash(value: object) -> str:
@@ -321,3 +325,257 @@ def concept_hash(definition: str, examples=(), counterexamples=(), borderline=()
         "counterexamples": list(counterexamples),
         "borderline": list(borderline),
     })
+
+
+def classify_case_failure(expected: str, score) -> str | None:
+    """Classify a held-out case failure using the C11 evaluation cutoffs."""
+    if isinstance(score, bool):
+        return "unverified_score"
+    try:
+        value = float(score)
+    except (TypeError, ValueError, OverflowError):
+        return "unverified_score"
+    if not math.isfinite(value) or not 0.0 <= value <= 1.0:
+        return "unverified_score"
+    verdict = str(expected).casefold()
+    if verdict == "yes":
+        if value >= 0.75:
+            return None
+        return "false_negative" if value <= 0.25 else "underconfident_positive"
+    if verdict == "no":
+        if value <= 0.25:
+            return None
+        return "false_positive" if value >= 0.75 else "overconfident_negative"
+    if verdict == "borderline":
+        if 0.30 <= value <= 0.70:
+            return None
+        return "borderline_scored_high" if value > 0.70 else "borderline_scored_low"
+    return "unknown_verdict"
+
+
+def summarize_failure_categories(cases) -> dict[str, int]:
+    """Count failing held-out cases by failure category."""
+    counts: dict[str, int] = {}
+    for case in cases or ():
+        if not isinstance(case, dict) or case.get("passed") is True:
+            continue
+        category = case.get("failure_category")
+        if not isinstance(category, str) or not category.strip():
+            category = classify_case_failure(case.get("expected", ""), case.get("score")) or "unclassified_failure"
+        counts[category] = counts.get(category, 0) + 1
+    return {key: counts[key] for key in sorted(counts)}
+
+
+def load_eval_summary(path) -> dict:
+    """Load a serialized JSON evaluation report from disk."""
+    raw = Path(path).read_text(encoding="utf-8")
+    loaded = json.loads(raw)
+    if not isinstance(loaded, (dict, list)):
+        raise ValueError("evaluation report JSON must be an object or a list")
+    return normalize_eval_summary(loaded)
+
+
+def normalize_eval_summary(eval_summary) -> dict | None:
+    """Normalize an EvalReport, dict, list, or JSON path into one shape."""
+    if eval_summary is None:
+        return None
+    if isinstance(eval_summary, os.PathLike):
+        return load_eval_summary(eval_summary)
+    if hasattr(eval_summary, "concepts"):
+        return {
+            "passed": bool(getattr(eval_summary, "passed", False)),
+            "concepts": list(getattr(eval_summary, "concepts", ()) or ()),
+            "warnings": list(getattr(eval_summary, "warnings", ()) or ()),
+            "evaluated_at": getattr(eval_summary, "evaluated_at", None),
+            "provider": getattr(eval_summary, "provider", None),
+            "provider_version": getattr(eval_summary, "provider_version", None),
+        }
+    if isinstance(eval_summary, dict):
+        if "concepts" in eval_summary and isinstance(eval_summary["concepts"], list):
+            return {
+                "passed": bool(eval_summary.get("passed", False)),
+                "concepts": list(eval_summary["concepts"]),
+                "warnings": list(eval_summary.get("warnings", ()) or ()),
+                "evaluated_at": eval_summary.get("evaluated_at"),
+                "provider": eval_summary.get("provider"),
+                "provider_version": eval_summary.get("provider_version"),
+            }
+        if "name" in eval_summary:
+            return {
+                "passed": bool(eval_summary.get("passed", False)),
+                "concepts": [eval_summary],
+                "warnings": list(eval_summary.get("warnings", ()) or ()),
+                "evaluated_at": eval_summary.get("evaluated_at"),
+                "provider": eval_summary.get("provider"),
+                "provider_version": eval_summary.get("provider_version"),
+            }
+        return {
+            "passed": bool(eval_summary.get("passed", False)),
+            "concepts": [],
+            "warnings": list(eval_summary.get("warnings", ()) or ()),
+            "evaluated_at": eval_summary.get("evaluated_at"),
+            "provider": eval_summary.get("provider"),
+            "provider_version": eval_summary.get("provider_version"),
+        }
+    if isinstance(eval_summary, list):
+        return {
+            "passed": all(bool(item.get("passed", False)) for item in eval_summary if isinstance(item, dict)),
+            "concepts": [item for item in eval_summary if isinstance(item, dict)],
+            "warnings": [],
+            "evaluated_at": None,
+            "provider": None,
+            "provider_version": None,
+        }
+    return None
+
+
+def _numeric_or_str(value):
+    if value is None or isinstance(value, (int, float, bool, str)):
+        return value
+    return str(value)
+
+
+def _failed_case_entries(cases, *, redact_subjects: bool) -> list[dict]:
+    entries = []
+    for case in cases or ():
+        if not isinstance(case, dict) or case.get("passed") is True:
+            continue
+        category = case.get("failure_category")
+        if not isinstance(category, str) or not category.strip():
+            category = classify_case_failure(case.get("expected", ""), case.get("score")) or "unclassified_failure"
+        item = {
+            "expected": case.get("expected"),
+            "score": _numeric_or_str(case.get("score")),
+            "failure_category": category,
+        }
+        if not redact_subjects and "subject" in case:
+            item["subject"] = case["subject"]
+        entries.append(item)
+    return entries
+
+
+def link_concept_evaluation(
+    concept: TeachingConcept,
+    eval_summary,
+    *,
+    file: str = "<program>",
+    redact_subjects: bool = False,
+) -> dict:
+    """Link a compiled concept to its held-out evaluation and failure categories."""
+    summary = normalize_eval_summary(eval_summary)
+    line_number = getattr(concept.line, "number", None)
+    base_record = {
+        "name": concept.name,
+        "subject_kind": concept.subject_kind,
+        "definition": concept.definition,
+        "file": file,
+        "line": line_number,
+        "concept_hash": concept.concept_hash,
+        "suite_hash": concept.suite_hash,
+        "prompt_examples": {
+            "examples": len(concept.examples),
+            "counterexamples": len(concept.counterexamples),
+            "borderline": len(concept.borderline),
+        },
+        "held_out_case_count": len(concept.test_cases),
+        "evidence_limit": _EVIDENCE_LIMIT,
+    }
+    if not concept.test_cases:
+        return {
+            **base_record,
+            "link_status": "missing_held_out_cases",
+            "guarantee_status": "unevaluated",
+            "passed": False,
+            "failure_categories": {"missing_held_out_cases": 1},
+            "evaluation": None,
+        }
+
+    matched = None
+    if summary is not None:
+        wanted = concept.name.casefold()
+        for entry in summary.get("concepts", ()):
+            if isinstance(entry, dict) and str(entry.get("name", "")).casefold() == wanted:
+                matched = entry
+                break
+    if matched is None:
+        return {
+            **base_record,
+            "link_status": "unlinked",
+            "guarantee_status": "unevaluated",
+            "passed": False,
+            "failure_categories": {},
+            "evaluation": None,
+        }
+
+    cases = list(matched.get("cases", ()) or ())
+    total = int(matched.get("total", len(cases)))
+    passed_count = int(matched.get("passed_count", sum(1 for item in cases if isinstance(item, dict) and item.get("passed"))))
+    pass_rate = float(matched.get("accuracy_percent", (passed_count / total * 100.0) if total else 0.0))
+    eval_concept_hash = matched.get("concept_hash")
+    eval_suite_hash = matched.get("suite_hash")
+    case_failures = summarize_failure_categories(cases)
+    failed_cases = _failed_case_entries(cases, redact_subjects=redact_subjects)
+
+    evaluation = {
+        "evaluated_at": summary.get("evaluated_at"),
+        "provider": summary.get("provider"),
+        "provider_version": summary.get("provider_version"),
+        "warnings": list(summary.get("warnings", ()) or ()),
+        "concept_hash": eval_concept_hash,
+        "suite_hash": eval_suite_hash,
+        "passed_count": passed_count,
+        "total": total,
+        "pass_rate_percent": round(pass_rate, 2),
+        "p95_ms": _numeric_or_str(matched.get("p95_ms")),
+        "avg_cost_usd": _numeric_or_str(matched.get("avg_cost_usd")),
+        "worst_cost_usd": _numeric_or_str(matched.get("worst_cost_usd")),
+        "failed_cases": failed_cases,
+    }
+
+    if eval_concept_hash != concept.concept_hash:
+        return {
+            **base_record,
+            "link_status": "stale_concept",
+            "guarantee_status": "stale_evaluation",
+            "passed": False,
+            "failure_categories": {"stale_concept_fingerprint": 1},
+            "evaluation": evaluation,
+        }
+    if eval_suite_hash != concept.suite_hash:
+        return {
+            **base_record,
+            "link_status": "stale_suite",
+            "guarantee_status": "stale_evaluation",
+            "passed": False,
+            "failure_categories": {"stale_suite_fingerprint": 1},
+            "evaluation": evaluation,
+        }
+    if total == 0 or matched.get("scored_prompt_examples_only") is True:
+        return {
+            **base_record,
+            "link_status": "missing_held_out_cases",
+            "guarantee_status": "unevaluated",
+            "passed": False,
+            "failure_categories": {"missing_held_out_cases": 1},
+            "evaluation": evaluation,
+        }
+    if total != len(concept.test_cases):
+        merged_failures = {**case_failures, "incomplete_evaluation": 1}
+        return {
+            **base_record,
+            "link_status": "incomplete",
+            "guarantee_status": "empirical_failed",
+            "passed": False,
+            "failure_categories": {key: merged_failures[key] for key in sorted(merged_failures)},
+            "evaluation": evaluation,
+        }
+
+    passed = bool(matched.get("passed", passed_count == total)) and passed_count == total and not case_failures
+    return {
+        **base_record,
+        "link_status": "linked",
+        "guarantee_status": "empirical_passed" if passed else "empirical_failed",
+        "passed": passed,
+        "failure_categories": case_failures,
+        "evaluation": evaluation,
+    }

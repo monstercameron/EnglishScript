@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fractions import Fraction
 import copy
 import hashlib
@@ -27,6 +27,14 @@ from .compiler import (
     prove_source,
 )
 from ._contracts import actor_may_call, authority_rule_metadata, authority_rules_for
+from ._role_views import confidential_shown
+from ._semantic_types import certificate_entries
+from ._teaching import (
+    TeachingConcept,
+    link_concept_evaluation,
+    normalize_eval_summary,
+    summarize_failure_categories,
+)
 from ._questions import (
     add_source_evidence,
     critic_request_state,
@@ -54,6 +62,7 @@ from .prover import (
     SBool,
     SCall,
     SCmp,
+    STextTest,
     SCollUpdate,
     SCond,
     SConst,
@@ -111,6 +120,161 @@ class GuaranteeCertificate:
     empirical: list[dict]
     declassifications: list[dict]
     panels: list[dict]
+    concepts: list[dict] = field(default_factory=list)
+
+
+def _format_failure_categories(failure_categories):
+    if not failure_categories:
+        return "none"
+    return ", ".join(f"{category}: {count}" for category, count in failure_categories.items())
+
+
+def _taught_concept_records(compiler, display_file, eval_summary, *, redact_subjects=False):
+    registry = getattr(compiler, "concepts", None)
+    if registry is None:
+        return []
+    items = registry.every() if hasattr(registry, "every") else (
+        registry.items() if isinstance(registry, dict) else registry
+    )
+    records = []
+    seen = set()
+    for entry in items:
+        item = entry[1] if isinstance(entry, tuple) and len(entry) == 2 else entry
+        if getattr(getattr(item, "line", None), "library", None):
+            continue
+        concept = item if isinstance(item, TeachingConcept) else TeachingConcept.from_mapping(item)
+        key = concept.name.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        records.append(link_concept_evaluation(
+            concept,
+            eval_summary,
+            file=_line_file(concept.line, display_file),
+            redact_subjects=redact_subjects,
+        ))
+    return records
+
+
+def _concept_empirical_entry(record):
+    short_hash = record["concept_hash"][:12]
+    status = record["link_status"]
+    evaluation = record.get("evaluation")
+    categories = _format_failure_categories(record.get("failure_categories"))
+    if status == "linked" and evaluation is not None:
+        verdict = "passed" if record["passed"] else "failed"
+        claim = (
+            f'Taught concept "{record["name"]}" (sha256:{short_hash}): '
+            f'{evaluation["passed_count"]}/{evaluation["total"]} held-out cases passed '
+            f'({evaluation["pass_rate_percent"]:.1f}%, {verdict})'
+        )
+        parts = [f"Failure categories: {categories}."]
+        if evaluation.get("provider"):
+            prov = evaluation["provider"]
+            if evaluation.get("provider_version"):
+                prov += f' ({evaluation["provider_version"]})'
+            parts.append(f"Provider: {prov}.")
+        if evaluation.get("evaluated_at"):
+            parts.append(f'Evaluated: {evaluation["evaluated_at"]}.')
+        parts.append(record["evidence_limit"])
+        detail = " ".join(parts)
+    elif status == "stale_concept":
+        claim = f'Taught concept "{record["name"]}" (sha256:{short_hash}): stale evaluation (concept changed)'
+        detail = f"Failure categories: {categories}. Re-run --eval after editing the concept definition or examples."
+    elif status == "stale_suite":
+        claim = f'Taught concept "{record["name"]}" (sha256:{short_hash}): stale evaluation (held-out suite changed)'
+        detail = f"Failure categories: {categories}. Re-run --eval after editing held-out test cases."
+    elif status == "missing_held_out_cases":
+        claim = f'Taught concept "{record["name"]}" (sha256:{short_hash}): no held-out test cases'
+        detail = f"Failure categories: {categories}. Add held-out Test cases: before publishing an evaluation link."
+    elif status == "incomplete" and evaluation is not None:
+        claim = (
+            f'Taught concept "{record["name"]}" (sha256:{short_hash}): '
+            f'incomplete evaluation ({evaluation["total"]}/{record["held_out_case_count"]} held-out cases)'
+        )
+        detail = f"Failure categories: {categories}. {record['evidence_limit']}"
+    else:
+        claim = (
+            f'Taught concept "{record["name"]}" (sha256:{short_hash}): '
+            f'unlinked ({record["held_out_case_count"]} held-out cases not yet linked)'
+        )
+        detail = f"Run --eval and link the evaluation report. {record['evidence_limit']}"
+    return {
+        "category": "taught_concept",
+        "file": record["file"],
+        "line": record["line"],
+        "claim": claim,
+        "detail": detail,
+        "concept_hash": record["concept_hash"],
+        "suite_hash": record["suite_hash"],
+        "link_status": status,
+        "guarantee_status": record["guarantee_status"],
+        "failure_categories": record["failure_categories"],
+    }
+
+
+def _render_concept_markdown_lines(concepts):
+    out = []
+    for concept in concepts:
+        c_short = concept["concept_hash"][:12]
+        s_short = concept["suite_hash"][:12]
+        out.append(
+            f'- **{concept["name"]}** (`{concept["subject_kind"]}`; '
+            f'concept `sha256:{c_short}`, suite `sha256:{s_short}`)'
+        )
+        if concept.get("definition"):
+            out.append(f'  - Meaning: {concept["definition"]}')
+        status = concept["link_status"]
+        evaluation = concept.get("evaluation")
+        if status == "linked" and evaluation is not None:
+            verdict = "passed" if concept["passed"] else "failed"
+            meta = []
+            if evaluation.get("provider"):
+                prov = evaluation["provider"]
+                if evaluation.get("provider_version"):
+                    prov += f' ({evaluation["provider_version"]})'
+                meta.append(f"provider: {prov}")
+            if evaluation.get("evaluated_at"):
+                meta.append(f'evaluated: {evaluation["evaluated_at"]}')
+            suffix = f" ({'; '.join(meta)})" if meta else ""
+            out.append(
+                f'  - Held-out evaluation: {evaluation["passed_count"]}/{evaluation["total"]} passed '
+                f'({evaluation["pass_rate_percent"]:.1f}%) — {verdict}{suffix}'
+            )
+        elif status == "stale_concept":
+            got = (evaluation.get("concept_hash") or "none")[:12] if evaluation else "none"
+            out.append(
+                f"  - Held-out evaluation: stale — concept definition or examples changed "
+                f"(expected `sha256:{c_short}`, evaluated `sha256:{got}`)."
+            )
+        elif status == "stale_suite":
+            got = (evaluation.get("suite_hash") or "none")[:12] if evaluation else "none"
+            out.append(
+                f"  - Held-out evaluation: stale — held-out test cases changed "
+                f"(expected `sha256:{s_short}`, evaluated `sha256:{got}`)."
+            )
+        elif status == "missing_held_out_cases":
+            out.append("  - Held-out evaluation: missing — no held-out `Test cases:` declared.")
+        elif status == "incomplete" and evaluation is not None:
+            out.append(
+                f'  - Held-out evaluation: incomplete — {evaluation["total"]} of '
+                f'{concept["held_out_case_count"]} held-out cases evaluated.'
+            )
+        else:
+            out.append(
+                f'  - Held-out evaluation: unlinked — {concept["held_out_case_count"]} held-out '
+                f'case(s) declared; no matching evaluation report linked.'
+            )
+        out.append(f'  - Failure categories: {_format_failure_categories(concept.get("failure_categories"))}')
+        if evaluation:
+            for warning in evaluation.get("warnings") or ():
+                text = str(warning).strip()
+                if text.lower().startswith("warning:"):
+                    out.append(f"  - {text}")
+                else:
+                    out.append(f"  - Warning: {text}")
+        out.append(f'  - Evidence limit: {concept["evidence_limit"]}')
+    return out
 
 
 def _panel_audit_records(compiler):
@@ -373,7 +537,7 @@ def _walk_expr(expr, visit):
     if expr is None:
         return
     visit(expr)
-    if isinstance(expr, (SBin, SCmp, SMinMax, SOrElse)):
+    if isinstance(expr, (SBin, SCmp, STextTest, SMinMax, SOrElse)):
         _walk_expr(expr.left, visit)
         _walk_expr(expr.right, visit)
     elif isinstance(expr, SBetween):
@@ -591,6 +755,10 @@ def build_certificate(
                         "detail": "Rule proved for every change.",
                     })
 
+    always, judged = certificate_entries(compiler, display_file)
+    unconditional += always
+    empirical += judged
+
     seen_adaptations = set()
     for adaptation in getattr(compiler, "adaptations", ()) or ():
         file_name = adaptation.get("file") or display_file
@@ -783,8 +951,14 @@ def build_certificate(
                     "detail": "Approximate real values carry finite floating precision.",
                 })
 
+    cert_concepts = _taught_concept_records(compiler, display_file, eval_summary)
+    link_by_name = {item["name"].casefold(): item for item in cert_concepts}
+    for item in cert_concepts:
+        empirical.append(_concept_empirical_entry(item))
+
     if eval_summary is not None:
-        if isinstance(eval_summary, dict):
+        normalized = normalize_eval_summary(eval_summary)
+        if isinstance(eval_summary, dict) and "concepts" not in eval_summary and "name" not in eval_summary:
             empirical.append({
                 "category": "eval",
                 "file": display_file,
@@ -792,30 +966,53 @@ def build_certificate(
                 "claim": eval_summary.get("summary") or "Held-out concept evaluation",
                 "detail": json.dumps(eval_summary, ensure_ascii=False, sort_keys=True),
             })
-        elif hasattr(eval_summary, "concepts"):
-            concepts = list(getattr(eval_summary, "concepts", ()))
-            passed = bool(getattr(eval_summary, "passed", False))
-            payload = {"passed": passed, "concepts": concepts}
+        elif normalized is not None and (hasattr(eval_summary, "concepts") or isinstance(eval_summary, (dict, os.PathLike))):
+            enriched_concepts = []
+            for entry in normalized["concepts"]:
+                if isinstance(entry, dict):
+                    enriched = dict(entry)
+                    if "failure_categories" not in enriched:
+                        enriched["failure_categories"] = summarize_failure_categories(entry.get("cases", ()))
+                    linked = link_by_name.get(str(entry.get("name", "")).casefold())
+                    if linked is not None:
+                        enriched["link_status"] = linked["link_status"]
+                    enriched_concepts.append(enriched)
+                else:
+                    enriched_concepts.append(entry)
+            passed = bool(normalized["passed"])
+            payload = {"passed": passed, "concepts": enriched_concepts}
             for key in ("warnings", "evaluated_at", "provider", "provider_version"):
-                value = getattr(eval_summary, key, None)
+                value = normalized.get(key)
                 if value is not None:
                     payload[key] = value
             empirical.append({
                 "category": "eval",
                 "file": display_file,
                 "line": None,
-                "claim": f"Held-out concept evaluation ({len(concepts)} concepts, {'passed' if passed else 'failed'})",
+                "claim": f"Held-out concept evaluation ({len(enriched_concepts)} concepts, {'passed' if passed else 'failed'})",
                 "detail": json.dumps(payload, ensure_ascii=False, default=str),
             })
         elif isinstance(eval_summary, list):
             for entry in eval_summary:
-                empirical.append({
-                    "category": "eval",
-                    "file": display_file,
-                    "line": None,
-                    "claim": entry.get("claim", "Held-out concept evaluation") if isinstance(entry, dict) else str(entry),
-                    "detail": json.dumps(entry, ensure_ascii=False) if isinstance(entry, dict) else str(entry),
-                })
+                if isinstance(entry, dict):
+                    enriched = dict(entry)
+                    if "cases" in enriched and "failure_categories" not in enriched:
+                        enriched["failure_categories"] = summarize_failure_categories(enriched.get("cases", ()))
+                    empirical.append({
+                        "category": "eval",
+                        "file": display_file,
+                        "line": None,
+                        "claim": enriched.get("claim", "Held-out concept evaluation"),
+                        "detail": json.dumps(enriched, ensure_ascii=False, default=str),
+                    })
+                else:
+                    empirical.append({
+                        "category": "eval",
+                        "file": display_file,
+                        "line": None,
+                        "claim": str(entry),
+                        "detail": str(entry),
+                    })
 
     return GuaranteeCertificate(
         file=display_file,
@@ -825,6 +1022,7 @@ def build_certificate(
         empirical=empirical,
         declassifications=declassifications,
         panels=panels,
+        concepts=cert_concepts,
     )
 
 
@@ -838,6 +1036,7 @@ def render_certificate(cert: GuaranteeCertificate, *, fmt: str = "markdown") -> 
             "empirical": cert.empirical,
             "declassifications": cert.declassifications,
             "panels": cert.panels,
+            "concepts": cert.concepts,
         }
         return json.dumps(payload, indent=2, ensure_ascii=False)
     if fmt != "markdown":
@@ -904,6 +1103,12 @@ def render_certificate(cert: GuaranteeCertificate, *, fmt: str = "markdown") -> 
                 out.append(f'  - `{perspective["name"]}`: {label}.')
             out.append(f'  - Independence: {panel["independence"]}')
             out.append(f'  - Accuracy: empirical; actual accuracy is not proved.')
+
+    out.extend(["", "## Taught Concepts", ""])
+    if not cert.concepts:
+        out.append("_None._")
+    else:
+        out.extend(_render_concept_markdown_lines(cert.concepts))
 
     out.extend(["", "## Empirical Properties", ""])
     if not cert.empirical:
@@ -1165,9 +1370,585 @@ def _format_changes_only(changes_only):
     return out
 
 
-def _describe_model(source, folder=None, name=None, actor=None):
+def _private_name_tokens(compiler):
+    names = set()
+    for k_key, K in compiler.kinds.items():
+        if k_key == "\0thing":
+            continue
+        for fname in K.private_fields:
+            names.add(fname.lower())
+        for pname, prop in K.props.every():
+            if getattr(prop, "protected", False):
+                names.add(pname.lower())
+    for bname, binding in compiler.globals.names.items():
+        if getattr(binding, "protected", False):
+            names.add(bname.lower())
+    return names
+
+
+def _parse_fixed_usd(toks):
+    if len(toks) == 1 and toks[0].kind == "MONEY" and toks[0].text.startswith("$"):
+        return Fraction(toks[0].value)
+    if (len(toks) == 2 and toks[0].kind == "NUMBER"
+            and toks[1].kind == "WORD" and toks[1].low in ("usd", "dollar", "dollars")):
+        return Fraction(toks[0].value)
+    return None
+
+
+def _expr_touches_private(toks, private_names):
+    if any(tok.kind == "STRING" for tok in toks):
+        return True
+    if not private_names:
+        return False
+    words = [tok.low for tok in toks if tok.kind == "WORD"]
+    for i in range(len(words)):
+        for j in range(i + 1, min(len(words) + 1, i + 5)):
+            if " ".join(words[i:j]) in private_names:
+                return True
+    return False
+
+
+def _parse_spending_scope_line(line, compiler, actor_key, private_names):
+    toks = [tok for tok in line.tokens if tok.kind != "END"]
+    if (line.terminator != ":" or len(toks) < 5
+            or not (toks[0].is_word("within") and toks[1].is_word("an")
+                    and toks[2].is_word("allowance") and toks[3].is_word("of"))):
+        return None
+    body_toks = toks[4:]
+    from_allowance = None
+    expr_toks = body_toks
+    allowances = getattr(compiler, "allowances", {}) or {}
+    for idx in range(len(body_toks) - 1, 0, -1):
+        if body_toks[idx].is_word("from") and all(t.kind == "WORD" for t in body_toks[idx + 1:]):
+            cand = " ".join(t.low for t in body_toks[idx + 1:])
+            if cand in allowances:
+                from_allowance = cand
+                expr_toks = body_toks[:idx]
+                break
+    fixed_amount = _parse_fixed_usd(expr_toks)
+    if expr_toks:
+        start_col = expr_toks[0].col
+        last = expr_toks[-1]
+        end_col = last.span_end if getattr(last, "span_end", None) is not None else last.col + len(last.text)
+        raw_expr = line.text[start_col:end_col].strip()
+    else:
+        raw_expr = ""
+    if fixed_amount is not None:
+        disclosed = True
+        limit_usd = _format_exact_amount(fixed_amount)
+        expression = raw_expr
+    else:
+        disclosed = actor_key is None and not _expr_touches_private(expr_toks, private_names)
+        limit_usd = None
+        expression = raw_expr if disclosed else None
+    from_limit = allowances[from_allowance].limit if from_allowance is not None else None
+    return {
+        "fixed_amount": fixed_amount,
+        "limit_usd": limit_usd,
+        "disclosed": disclosed,
+        "expression": expression,
+        "from_allowance": from_allowance,
+        "from_limit": from_limit,
+        "from_allowance_limit_usd": _format_exact_amount(from_limit) if from_limit is not None else None,
+    }
+
+
+def _called_verbs_in_lines(lines, user_verbs, allowed_verbs):
+    found = []
+    seen = set()
+
+    def walk(seq):
+        for ln in seq:
+            toks = [tok for tok in ln.tokens if tok.kind != "END"]
+            words = []
+            for tok in toks:
+                if tok.kind != "WORD":
+                    break
+                words.append(tok.low)
+            for count in range(len(words), 0, -1):
+                cand = " ".join(words[:count])
+                if cand in user_verbs:
+                    if (allowed_verbs is None or cand in allowed_verbs) and cand not in seen:
+                        seen.add(cand)
+                        found.append(cand)
+                    break
+            if ln.children:
+                walk(ln.children)
+
+    walk(lines)
+    return found
+
+
+def _collect_spending_scopes(
+    lines,
+    compiler,
+    *,
+    owner_kind,
+    owner,
+    actor_key,
+    user_verbs,
+    allowed_verbs,
+    private_names,
+    display_file,
+    enclosing=(),
+    skip_top_decls=False,
+):
+    scopes = []
+    for ln in lines or ():
+        toks = [tok for tok in ln.tokens if tok.kind != "END"]
+        if skip_top_decls and toks:
+            if toks[0].is_word("to"):
+                continue
+            if toks[0].is_word("whenever", "every") or (
+                len(toks) >= 2 and toks[0].is_word("when") and ln.terminator == ":"
+            ):
+                scopes.extend(_collect_spending_scopes(
+                    ln.children,
+                    compiler,
+                    owner_kind="reaction",
+                    owner=f"reaction at line {ln.number}",
+                    actor_key=actor_key,
+                    user_verbs=user_verbs,
+                    allowed_verbs=allowed_verbs,
+                    private_names=private_names,
+                    display_file=display_file,
+                    enclosing=enclosing,
+                    skip_top_decls=False,
+                ))
+                continue
+        parsed = _parse_spending_scope_line(ln, compiler, actor_key, private_names)
+        if parsed is not None:
+            enclosing_fixed = [
+                amount
+                for parent in enclosing
+                for amount in (parent["fixed_amount"], parent["from_limit"])
+                if amount is not None
+            ]
+            all_fixed = list(enclosing_fixed)
+            if parsed["fixed_amount"] is not None:
+                all_fixed.append(parsed["fixed_amount"])
+            if parsed["from_limit"] is not None:
+                all_fixed.append(parsed["from_limit"])
+            active_named = []
+            for parent in enclosing:
+                if parent["from_allowance"] and parent["from_allowance"] not in active_named:
+                    active_named.append(parent["from_allowance"])
+            if parsed["from_allowance"] and parsed["from_allowance"] not in active_named:
+                active_named.append(parsed["from_allowance"])
+            has_dynamic = parsed["fixed_amount"] is None or any(
+                parent["fixed_amount"] is None for parent in enclosing
+            )
+            scope_line = _line_number(ln)
+            scopes.append({
+                "owner_kind": owner_kind,
+                "owner": owner,
+                "file": _line_file(ln, display_file),
+                "line": scope_line,
+                "end_line": _subtree_end_line(ln),
+                "depth": len(enclosing) + 1,
+                "parent_line": enclosing[-1]["line"] if enclosing else None,
+                "disclosed": parsed["disclosed"],
+                "expression": parsed["expression"],
+                "limit_usd": parsed["limit_usd"],
+                "has_dynamic_limit": has_dynamic,
+                "from_allowance": parsed["from_allowance"],
+                "from_allowance_limit_usd": parsed["from_allowance_limit_usd"],
+                "active_named_allowances": active_named,
+                "enclosing_limit_usd": _format_exact_amount(min(enclosing_fixed)) if enclosing_fixed else None,
+                "effective_limit_usd": _format_exact_amount(min(all_fixed)) if all_fixed else None,
+                "called_verbs": _called_verbs_in_lines(ln.children, user_verbs, allowed_verbs),
+            })
+            next_enclosing = (*enclosing, {
+                "line": scope_line,
+                "fixed_amount": parsed["fixed_amount"],
+                "from_allowance": parsed["from_allowance"],
+                "from_limit": parsed["from_limit"],
+            })
+            scopes.extend(_collect_spending_scopes(
+                ln.children,
+                compiler,
+                owner_kind=owner_kind,
+                owner=owner,
+                actor_key=actor_key,
+                user_verbs=user_verbs,
+                allowed_verbs=allowed_verbs,
+                private_names=private_names,
+                display_file=display_file,
+                enclosing=next_enclosing,
+                skip_top_decls=False,
+            ))
+        elif ln.children:
+            scopes.extend(_collect_spending_scopes(
+                ln.children,
+                compiler,
+                owner_kind=owner_kind,
+                owner=owner,
+                actor_key=actor_key,
+                user_verbs=user_verbs,
+                allowed_verbs=allowed_verbs,
+                private_names=private_names,
+                display_file=display_file,
+                enclosing=enclosing,
+                skip_top_decls=False,
+            ))
+    return scopes
+
+
+def _format_spending_scope_line(scope):
+    if scope["disclosed"]:
+        if scope["limit_usd"] is not None:
+            head = f"within ${scope['limit_usd']} USD"
+        else:
+            head = f"within {scope['expression']}"
+    else:
+        head = "within a dynamic allowance (withheld)"
+    if scope["from_allowance"]:
+        head += f" from `{scope['from_allowance']}`"
+        if scope["from_allowance_limit_usd"] is not None:
+            head += f" (named cap ${scope['from_allowance_limit_usd']} USD)"
+    notes = []
+    if scope["enclosing_limit_usd"] is not None:
+        notes.append(f"enclosing cap ${scope['enclosing_limit_usd']} USD")
+    if scope["effective_limit_usd"] is not None:
+        if scope["has_dynamic_limit"]:
+            notes.append(f"bounded by fixed cap ${scope['effective_limit_usd']} USD")
+        else:
+            notes.append(f"effective cap ${scope['effective_limit_usd']} USD")
+    if scope["called_verbs"]:
+        notes.append("calls: " + ", ".join(scope["called_verbs"]))
+    suffix = f" [{'; '.join(notes)}]" if notes else ""
+    return f"{head}{suffix}"
+
+
+def _find_kind_key(compiler, role_name):
+    want = role_name.strip().lower()
+    for k_key, K in compiler.kinds.items():
+        if k_key == "\0thing":
+            continue
+        if k_key.lower() == want or K.word.lower() == want:
+            return k_key
+    return None
+
+
+def _discover_roles(compiler, actor_key):
+    if actor_key is not None:
+        return [(compiler.kinds[actor_key].word, actor_key)]
+    seed_kind_keys = set()
+    view_only_roles = []
+    seen_view_only = set()
+    for rules in (getattr(compiler, "authority_rules", {}) or {}).values():
+        for rule in rules:
+            for ak in (getattr(rule, "actor_kinds", ()) or ()):
+                found = _find_kind_key(compiler, str(ak))
+                if found is not None:
+                    seed_kind_keys.add(found)
+            ak_one = getattr(rule, "actor_kind", None)
+            if ak_one is not None:
+                found = _find_kind_key(compiler, str(ak_one))
+                if found is not None:
+                    seed_kind_keys.add(found)
+    for (_, _), view in getattr(compiler, "role_views", {}).items():
+        if getattr(view.line, "library", None):
+            continue
+        found = _find_kind_key(compiler, view.role)
+        if found is not None:
+            seed_kind_keys.add(found)
+        else:
+            low = view.role.lower()
+            if low not in seen_view_only:
+                seen_view_only.add(low)
+                view_only_roles.append(view.role)
+
+    roles = []
+    for k_key, K in compiler.kinds.items():
+        if k_key == "\0thing" or getattr(K.line, "library", None):
+            continue
+        if seed_kind_keys.intersection(_kind_ancestors(compiler, k_key)):
+            roles.append((K.word, k_key))
+    for role_name in view_only_roles:
+        roles.append((role_name, None))
+    return roles
+
+
+def _role_name_set(compiler, role_name, role_kind_key):
+    names = {role_name.lower()}
+    if role_kind_key is not None:
+        for anc in _kind_ancestors(compiler, role_kind_key):
+            names.add(str(anc).lower())
+            K = compiler.kinds.get(anc)
+            if K is not None:
+                names.add(K.word.lower())
+    return names
+
+
+def _role_allows_verb(compiler, role_name, role_kind_key, shape):
+    if role_kind_key is not None:
+        return _actor_allowed_for_verb(compiler, role_kind_key, shape)
+    rules = _extract_authority_for_verb(compiler, shape.verb)
+    if not rules:
+        return not getattr(shape, "needs_actor", False)
+    names = {role_name.lower()}
+    only_rules = [r for r in rules if getattr(r, "kind", None) == "only"]
+    if only_rules and not any(
+        names.intersection(str(a).lower() for a in (getattr(r, "actor_kinds", ()) or ()))
+        for r in only_rules
+    ):
+        return False
+    allow_rules = [r for r in rules if getattr(r, "kind", None) == "allow"]
+    if allow_rules:
+        if not any(getattr(r, "actor_kind", None) and str(r.actor_kind).lower() in names for r in allow_rules):
+            return False
+    elif not only_rules:
+        return False
+    if any(getattr(r, "kind", None) == "deny_all" and getattr(r, "cond_fn", None) is None for r in rules):
+        return False
+    return True
+
+
+def _format_rule_text_safe(meta):
+    if meta["private_condition"] or meta["rule"] == "withheld":
+        return "A conditional rule depends on private information; its details are withheld."
+    return meta["rule"]
+
+
+def _refusal_reasons_for_verb(compiler, role_name, role_kind_key, shape):
+    rules = _extract_authority_for_verb(compiler, shape.verb)
+    names = _role_name_set(compiler, role_name, role_kind_key)
+    reasons = []
+    for r in rules:
+        meta = authority_rule_metadata(r)
+        if meta["kind"] == "deny_all" and not meta["conditional"]:
+            reasons.append(_format_rule_text_safe(meta))
+    only_rules = [r for r in rules if getattr(r, "kind", None) == "only"]
+    for r in only_rules:
+        actors = {str(a).lower() for a in (getattr(r, "actor_kinds", ()) or ())}
+        if not names.intersection(actors):
+            reasons.append(_format_rule_text_safe(authority_rule_metadata(r)))
+    allow_rules = [r for r in rules if getattr(r, "kind", None) == "allow"]
+    if allow_rules and not any(
+        getattr(r, "actor_kind", None) and str(r.actor_kind).lower() in names for r in allow_rules
+    ):
+        public_allows = [
+            _format_rule_text_safe(authority_rule_metadata(r))
+            for r in allow_rules
+        ]
+        reasons.extend(public_allows)
+    if not reasons:
+        if getattr(shape, "needs_actor", False) and not rules:
+            reasons.append("This verb requires an actor, and no authority rule permits this role.")
+        else:
+            reasons.append("Not permitted by this verb's authority rules.")
+    return list(dict.fromkeys(reasons))
+
+
+def _conditional_refusals_for_verb(compiler, role_name, role_kind_key, shape):
+    rules = _extract_authority_for_verb(compiler, shape.verb)
+    names = _role_name_set(compiler, role_name, role_kind_key)
+    refusals = []
+    for r in rules:
+        meta = authority_rule_metadata(r)
+        if meta["kind"] == "deny_all" and meta["conditional"]:
+            refusals.append({
+                "verb": shape.verb,
+                "usage": shape.usage(),
+                "kind": "deny_all",
+                "private_condition": meta["private_condition"],
+                "reason": _format_rule_text_safe(meta),
+            })
+        elif meta["kind"] == "deny_model":
+            refusals.append({
+                "verb": shape.verb,
+                "usage": shape.usage(),
+                "kind": "deny_model",
+                "private_condition": meta["private_condition"],
+                "reason": _format_rule_text_safe(meta),
+            })
+        elif meta["kind"] in ("allow", "only") and meta["conditional"]:
+            actors = {str(a).lower() for a in meta["actors"]}
+            if names.intersection(actors):
+                reason = (
+                    "A conditional rule depends on private information; its details are withheld."
+                    if meta["private_condition"]
+                    else f'Refused unless {meta["condition"]}.'
+                )
+                refusals.append({
+                    "verb": shape.verb,
+                    "usage": shape.usage(),
+                    "kind": meta["kind"],
+                    "private_condition": meta["private_condition"],
+                    "reason": reason,
+                })
+    return refusals
+
+
+def _build_role_entry(compiler, role_name, role_kind_key, verb_entries_by_id, all_shapes, *, redact_for_actor):
+    may_do = []
+    refused_verbs = []
+    withheld_verbs = 0
+    conditional_refusals = []
+    for shape in all_shapes:
+        if _role_allows_verb(compiler, role_name, role_kind_key, shape):
+            entry = verb_entries_by_id[id(shape)]
+            conds = _conditional_refusals_for_verb(compiler, role_name, role_kind_key, shape)
+            conditional_refusals.extend(conds)
+            may_do.append({
+                "verb": entry["verb"],
+                "usage": entry["usage"],
+                "line": entry["line"],
+                "conditional": bool(conds),
+                "authority": entry["authority"],
+                "preconditions": entry["preconditions"],
+                "postconditions": entry["postconditions"],
+                "changes_only": entry["changes_only"],
+                "never_fails": entry["never_fails"],
+                "actual_effects": entry["actual_effects"],
+                "allowance": entry["allowance"],
+                "spending_scopes": entry["spending_scopes"],
+                "guarantee_tier": entry["guarantee_tier"],
+            })
+        elif redact_for_actor:
+            withheld_verbs += 1
+        else:
+            refused_verbs.append({
+                "verb": shape.verb,
+                "usage": shape.usage(),
+                "line": _line_number(shape.line),
+                "reasons": _refusal_reasons_for_verb(compiler, role_name, role_kind_key, shape),
+            })
+
+    may_see = []
+    non_disclosure = []
+    views = getattr(compiler, "role_views", {}) or {}
+    for k_key, K in compiler.kinds.items():
+        if k_key == "\0thing" or getattr(K.line, "library", None):
+            continue
+        view = (
+            _role_view_for(compiler, role_kind_key, k_key)
+            if role_kind_key is not None
+            else views.get((role_name.lower(), k_key))
+        )
+        if view is None or getattr(view.line, "library", None):
+            continue
+        conf_shown = [] if redact_for_actor else confidential_shown(compiler, view)
+        may_see.append({
+            "kind": K.word,
+            "view_role": view.role,
+            "inherited_from": view.role if view.role.lower() != role_name.lower() else None,
+            "shows": list(view.shows),
+            "confidential_shown": conf_shown,
+            "never_reveal_count": len(view.never_reveal),
+        })
+        if view.never_reveal:
+            if redact_for_actor:
+                non_disclosure.append({
+                    "kind": K.word,
+                    "view_role": view.role,
+                    "count": len(view.never_reveal),
+                    "details": "withheld",
+                })
+            else:
+                non_disclosure.append({
+                    "kind": K.word,
+                    "view_role": view.role,
+                    "properties": list(view.never_reveal),
+                })
+
+    parent_word = None
+    if role_kind_key is not None and role_kind_key in compiler.kinds:
+        p = compiler.kinds[role_kind_key].parent
+        if p in compiler.kinds:
+            parent_word = compiler.kinds[p].word
+
+    return {
+        "role": role_name,
+        "parent": parent_word,
+        "may_do": may_do,
+        "may_see": may_see,
+        "refused": {
+            "verbs": refused_verbs,
+            "withheld_verb_count": withheld_verbs,
+            "conditional_refusals": conditional_refusals,
+            "non_disclosure": non_disclosure,
+        },
+    }
+
+
+def _render_role_markdown_lines(role_entry, topics=("do", "see", "refuse")):
+    parent_s = f" (kind of {role_entry['parent']})" if role_entry.get("parent") else ""
+    out = [f"### {role_entry['role']}{parent_s}"]
+    if "do" in topics:
+        out.append("- **May do:**")
+        if not role_entry["may_do"]:
+            out.append("  - _Nothing permitted._")
+        else:
+            for item in role_entry["may_do"]:
+                details = [f"tier: {item['guarantee_tier']}"]
+                if item["preconditions"]:
+                    details.append("when: " + "; ".join(item["preconditions"]))
+                if item["postconditions"]:
+                    details.append("guarantees: " + "; ".join(item["postconditions"]))
+                if item["changes_only"] is not None:
+                    details.append("changes only: " + (", ".join(item["changes_only"]) or "nothing"))
+                if item["never_fails"]:
+                    details.append("never fails")
+                allowance = item["allowance"]
+                if allowance["declared"]:
+                    if allowance["disclosed"]:
+                        if allowance["fixed_amount_usd"] is not None:
+                            details.append(f"spends ${allowance['fixed_amount_usd']} USD")
+                        else:
+                            details.append(f"spends {allowance['expression']}")
+                    else:
+                        details.append("spend withheld")
+                for scope in item["spending_scopes"]:
+                    details.append(_format_spending_scope_line(scope))
+                out.append(f"  - `{item['usage']}` ({'; '.join(details)})")
+    if "see" in topics:
+        out.append("- **May see:**")
+        if not role_entry["may_see"]:
+            out.append("  - _No role views declared._")
+        else:
+            for view in role_entry["may_see"]:
+                via = f" (inherited from {view['inherited_from']})" if view.get("inherited_from") else ""
+                conf = (
+                    f" [stays confidential: {', '.join(view['confidential_shown'])}]"
+                    if view.get("confidential_shown") else ""
+                )
+                out.append(f"  - `{view['kind']}` via {view['view_role']} view{via}: {', '.join(view['shows'])}{conf}")
+    if "refuse" in topics:
+        refused = role_entry["refused"]
+        out.append("- **Refused:**")
+        withheld = refused["withheld_verb_count"]
+        has_any = bool(refused["verbs"] or withheld or refused["conditional_refusals"] or refused["non_disclosure"])
+        if not has_any:
+            out.append("  - _None._")
+        else:
+            for item in refused["verbs"]:
+                out.append(f"  - Verb `{item['usage']}` — " + " ".join(item["reasons"]))
+            if withheld:
+                out.append(f"  - {withheld} other {'verb is' if withheld == 1 else 'verbs are'} not permitted (names withheld).")
+            for item in refused["conditional_refusals"]:
+                out.append(f"  - Conditional refusal on `{item['usage']}` — {item['reason']}")
+            for item in refused["non_disclosure"]:
+                if "properties" in item:
+                    out.append(
+                        f"  - View of `{item['kind']}` may never reveal: "
+                        + ", ".join(item["properties"])
+                    )
+                else:
+                    noun = "rule" if item["count"] == 1 else "rules"
+                    out.append(
+                        f"  - View of `{item['kind']}` has {item['count']} non-disclosure {noun} (details withheld)."
+                    )
+    out.append("")
+    return out
+
+
+def _describe_model(source, folder=None, name=None, actor=None, eval_summary=None):
     results, proved_rules, compiler = prove_source(source, folder=folder, name=name)
-    cert = build_certificate(source, folder=folder, name=name, proved=(results, proved_rules, compiler))
+    cert = build_certificate(
+        source, folder=folder, name=name, eval_summary=eval_summary, proved=(results, proved_rules, compiler)
+    )
     display_file = PureWindowsPath(name or getattr(compiler.main, "file", None) or "<program>").name
     actor_key = None
     actor_word = None
@@ -1281,70 +2062,97 @@ def _describe_model(source, folder=None, name=None, actor=None):
             "schema": _type_to_json_schema(compiler, ref.name, for_public_response=True, actor_key=actor_key),
         })
 
-    verbs_info = []
+    private_names = _private_name_tokens(compiler)
+    all_shapes = []
     seen_procs = set()
     for _, proc in compiler.procs.every():
         for shape in proc.shapes:
             if id(shape) in seen_procs or shape.unit is None or getattr(shape.line, "library", None):
                 continue
             seen_procs.add(id(shape))
-            if actor_key is not None and not _actor_allowed_for_verb(compiler, actor_key, shape):
-                continue
-            params_info = []
-            for p in shape.params:
-                params_info.append({
-                    "name": p.name,
-                    "prep": p.prep,
-                    "type": compiler.type_text(p.type),
-                    "required": not is_opt(p.type),
-                    "schema": _type_to_json_schema(compiler, p.type, for_public_response=True, actor_key=actor_key),
-                })
-            auth = _extract_authority_for_verb(compiler, shape.verb)
-            spend = getattr(shape, "spends_expr", None)
-            spend_private = bool(spend is not None and getattr(spend, "protected", False))
-            spend_disclosed = spend is not None and not (actor_key is not None and (spend_private or not spend.literal))
-            allowance_info = {
-                "declared": spend is not None,
-                "disclosed": spend is None or spend_disclosed,
-                "expression": (
-                    getattr(spend, "text", "") if spend_disclosed
-                    else None
-                ),
-                "fixed_amount_usd": None,
-                "basis": "This verb spends" if spend_disclosed else None,
-            }
-            if spend is not None and spend.literal and spend_disclosed:
-                amount = Fraction(spend.fn(None))
-                allowance_info["fixed_amount_usd"] = _format_exact_amount(amount)
-            has_ai = any(e in (shape.actual_effects or {}) for e in ("model", "judge", "web"))
-            tier = _item_guarantee_tier(shape.post_line or shape.never_fails_line or shape.line, cert, has_empirical=has_ai)
-            purpose = compiler.intents.get(shape.verb)
-            verbs_info.append({
-                "verb": shape.verb,
-                "usage": shape.usage(),
-                "line": _line_number(shape.line),
-                "params": params_info,
-                "return_type": compiler.type_text(shape.return_type) if shape.return_type else None,
-                "return_schema": (
-                    _type_to_json_schema(compiler, shape.return_type, for_public_response=True, actor_key=actor_key)
-                    if shape.return_type and not shape.returns_protected
-                    else None
-                ),
-                "returns_protected": bool(shape.returns_protected),
-                "preconditions": _extract_clause_texts(shape.pre_clauses, shape.pre_line),
-                "postconditions": _extract_clause_texts(shape.post_clauses, shape.post_line),
-                "changes_only": _format_changes_only(shape.changes_only),
-                "never_fails": shape.never_fails_line is not None,
-                "purpose": purpose.purpose if purpose is not None else None,
-                "review_notes": [cap(note) + "." for note, _ in shape.review_notes],
-                "may_effects": sorted(shape.may_effects) if shape.may_effects else [],
-                "forbid_effects": sorted(shape.forbid_effects) if shape.forbid_effects else [],
-                "actual_effects": sorted((shape.actual_effects or {}).keys()),
-                "needs_actor": bool(getattr(shape, "needs_actor", False)),
-                "authority": [authority_rule_metadata(a) for a in auth],
-                "allowance": allowance_info,
-                "guarantee_tier": tier,
+            all_shapes.append(shape)
+    user_verbs = {shape.verb.lower() for shape in all_shapes}
+    allowed_verbs = (
+        {shape.verb.lower() for shape in all_shapes if _actor_allowed_for_verb(compiler, actor_key, shape)}
+        if actor_key is not None else None
+    )
+
+    verbs_info = []
+    verb_entries_by_id = {}
+    all_spending_scopes = []
+    for shape in all_shapes:
+        allowed_here = actor_key is None or _actor_allowed_for_verb(compiler, actor_key, shape)
+        params_info = []
+        for p in shape.params:
+            params_info.append({
+                "name": p.name,
+                "prep": p.prep,
+                "type": compiler.type_text(p.type),
+                "required": not is_opt(p.type),
+                "schema": _type_to_json_schema(compiler, p.type, for_public_response=True, actor_key=actor_key),
             })
+        auth = _extract_authority_for_verb(compiler, shape.verb)
+        spend = getattr(shape, "spends_expr", None)
+        spend_private = bool(spend is not None and getattr(spend, "protected", False))
+        spend_disclosed = spend is not None and not (actor_key is not None and (spend_private or not spend.literal))
+        allowance_info = {
+            "declared": spend is not None,
+            "disclosed": spend is None or spend_disclosed,
+            "expression": (
+                getattr(spend, "text", "") if spend_disclosed
+                else None
+            ),
+            "fixed_amount_usd": None,
+            "basis": "This verb spends" if spend_disclosed else None,
+        }
+        if spend is not None and spend.literal and spend_disclosed:
+            amount = Fraction(spend.fn(None))
+            allowance_info["fixed_amount_usd"] = _format_exact_amount(amount)
+        verb_scopes = _collect_spending_scopes(
+            getattr(shape.line, "children", ()),
+            compiler,
+            owner_kind="verb",
+            owner=shape.verb,
+            actor_key=actor_key,
+            user_verbs=user_verbs,
+            allowed_verbs=allowed_verbs,
+            private_names=private_names,
+            display_file=display_file,
+        )
+        has_ai = any(e in (shape.actual_effects or {}) for e in ("model", "judge", "web"))
+        tier = _item_guarantee_tier(shape.post_line or shape.never_fails_line or shape.line, cert, has_empirical=has_ai)
+        purpose = compiler.intents.get(shape.verb)
+        entry = {
+            "verb": shape.verb,
+            "usage": shape.usage(),
+            "line": _line_number(shape.line),
+            "params": params_info,
+            "return_type": compiler.type_text(shape.return_type) if shape.return_type else None,
+            "return_schema": (
+                _type_to_json_schema(compiler, shape.return_type, for_public_response=True, actor_key=actor_key)
+                if shape.return_type and not shape.returns_protected
+                else None
+            ),
+            "returns_protected": bool(shape.returns_protected),
+            "preconditions": _extract_clause_texts(shape.pre_clauses, shape.pre_line),
+            "postconditions": _extract_clause_texts(shape.post_clauses, shape.post_line),
+            "changes_only": _format_changes_only(shape.changes_only),
+            "never_fails": shape.never_fails_line is not None,
+            "purpose": purpose.purpose if purpose is not None else None,
+            "review_notes": [cap(note) + "." for note, _ in shape.review_notes],
+            "may_effects": sorted(shape.may_effects) if shape.may_effects else [],
+            "forbid_effects": sorted(shape.forbid_effects) if shape.forbid_effects else [],
+            "actual_effects": sorted((shape.actual_effects or {}).keys()),
+            "needs_actor": bool(getattr(shape, "needs_actor", False)),
+            "authority": [authority_rule_metadata(a) for a in auth],
+            "allowance": allowance_info,
+            "spending_scopes": verb_scopes,
+            "guarantee_tier": tier,
+        }
+        verb_entries_by_id[id(shape)] = entry
+        if allowed_here:
+            verbs_info.append(entry)
+            all_spending_scopes.extend(verb_scopes)
 
     workouts_info = []
     for _, w in compiler.workouts.every():
@@ -1361,6 +2169,18 @@ def _describe_model(source, folder=None, name=None, actor=None):
                 "required": not is_opt(p.type),
                 "schema": _type_to_json_schema(compiler, p.type, for_public_response=True, actor_key=actor_key),
             })
+        workout_scopes = _collect_spending_scopes(
+            getattr(w.line, "children", ()),
+            compiler,
+            owner_kind="workout",
+            owner=w.name,
+            actor_key=actor_key,
+            user_verbs=user_verbs,
+            allowed_verbs=allowed_verbs,
+            private_names=private_names,
+            display_file=display_file,
+        )
+        all_spending_scopes.extend(workout_scopes)
         has_ai = bool(w.asks) or any(e in (w.actual_effects or {}) for e in ("model", "judge", "web"))
         tier = _item_guarantee_tier(w.post_line or w.never_fails_line or w.line, cert, has_empirical=has_ai)
         workouts_info.append({
@@ -1381,8 +2201,46 @@ def _describe_model(source, folder=None, name=None, actor=None):
             "needs_actor": bool(getattr(w, "needs_actor", False)),
             "never_fails": w.never_fails_line is not None,
             "asks_model": bool(w.asks),
+            "spending_scopes": workout_scopes,
             "guarantee_tier": tier,
         })
+
+    main_lines = read_source(source, unit=compiler.main)
+    all_spending_scopes.extend(_collect_spending_scopes(
+        main_lines,
+        compiler,
+        owner_kind="program",
+        owner=None,
+        actor_key=actor_key,
+        user_verbs=user_verbs,
+        allowed_verbs=allowed_verbs,
+        private_names=private_names,
+        display_file=display_file,
+        skip_top_decls=True,
+    ))
+    seen_chapter_units = {id(compiler.main)}
+    for ch_key, unit in getattr(compiler, "chapters", {}).items():
+        if id(unit) in seen_chapter_units or getattr(unit, "kind", None) == "library":
+            continue
+        seen_chapter_units.add(id(unit))
+        ch_text = getattr(unit, "source", None)
+        if ch_text is None:
+            try:
+                ch_text = compiler.chapter_text(Path(ch_key))
+            except OSError:
+                continue
+        all_spending_scopes.extend(_collect_spending_scopes(
+            read_source(ch_text, unit=unit),
+            compiler,
+            owner_kind="program",
+            owner=getattr(unit, "file", None) or getattr(unit, "name", None),
+            actor_key=actor_key,
+            user_verbs=user_verbs,
+            allowed_verbs=allowed_verbs,
+            private_names=private_names,
+            display_file=display_file,
+            skip_top_decls=True,
+        ))
 
     role_views = []
     actor_roles = set()
@@ -1405,12 +2263,30 @@ def _describe_model(source, folder=None, name=None, actor=None):
             "never_reveal_count": len(view.never_reveal),
         })
 
+    roles_info = [
+        _build_role_entry(
+            compiler,
+            role_name,
+            role_kind_key,
+            verb_entries_by_id,
+            all_shapes,
+            redact_for_actor=(actor_key is not None),
+        )
+        for role_name, role_kind_key in _discover_roles(compiler, actor_key)
+    ]
+
+    concepts_info = (
+        _taught_concept_records(compiler, display_file, eval_summary, redact_subjects=True)
+        if actor_key is not None else cert.concepts
+    )
+
     info = {
         "file": display_file,
         "ast_sha256": cert.ast_sha256,
         "actor": actor_word,
         "kinds": kinds_info,
         "role_views": role_views,
+        "roles": roles_info,
         "choice_sets": choice_sets_info,
         "refinements": refinements_info,
         "verbs": verbs_info,
@@ -1418,7 +2294,9 @@ def _describe_model(source, folder=None, name=None, actor=None):
             {"name": allowance.name, "limit_usd": _format_exact_amount(allowance.limit), "line": _line_number(allowance.line)}
             for allowance in getattr(compiler, "allowances", {}).values()
         ],
+        "spending_scopes": all_spending_scopes,
         "workouts": workouts_info,
+        "concepts": concepts_info,
         "guarantees": {
             "unconditional": len(cert.unconditional),
             "conditional": len(cert.conditional),
@@ -1426,7 +2304,7 @@ def _describe_model(source, folder=None, name=None, actor=None):
             "declassifications": len(cert.declassifications),
         },
     }
-    return info, compiler, cert, actor_key
+    return info, compiler, cert, actor_key, verb_entries_by_id, all_shapes
 
 
 def _render_describe_markdown(info):
@@ -1467,6 +2345,11 @@ def _render_describe_markdown(info):
                 + "."
             )
 
+    if info.get("roles"):
+        out.extend(["", "## Roles", ""])
+        for role_entry in info["roles"]:
+            out.extend(_render_role_markdown_lines(role_entry))
+
     out.extend(["## Verbs", ""])
     if not info["verbs"]:
         out.append("_None._")
@@ -1502,6 +2385,8 @@ def _render_describe_markdown(info):
                         out.append(f"- Declared spend: {allowance['expression']}")
                 else:
                     out.append("- Declared spend: withheld")
+            for scope in v.get("spending_scopes") or ():
+                out.append(f"- Spending scope (line {scope['line']}): {_format_spending_scope_line(scope)}")
             out.append("")
 
     out.extend(["## Named Allowances", ""])
@@ -1511,7 +2396,22 @@ def _render_describe_markdown(info):
         for allowance in info["allowances"]:
             out.append(f"- `{allowance['name']}`: ${allowance['limit_usd']} USD")
 
-    out.extend(["## Worked-Out Values", ""])
+    if info.get("spending_scopes"):
+        out.extend(["", "## Spending Scopes", ""])
+        for scope in info["spending_scopes"]:
+            loc = (
+                f"{scope['owner_kind']} `{scope['owner']}`"
+                if scope["owner"] else scope["owner_kind"]
+            )
+            span = (
+                f"lines {scope['line']}..{scope['end_line']}"
+                if scope["end_line"] and scope["end_line"] != scope["line"]
+                else f"line {scope['line']}"
+            )
+            indent = "  " * max(0, scope["depth"] - 1)
+            out.append(f"{indent}- {loc} ({span}): {_format_spending_scope_line(scope)}")
+
+    out.extend(["", "## Worked-Out Values", ""])
     if not info["workouts"]:
         out.append("_None._")
     else:
@@ -1524,7 +2424,13 @@ def _render_describe_markdown(info):
                 out.append("- Postconditions: " + "; ".join(w["postconditions"]))
             if w["never_fails"]:
                 out.append("- Never fails: yes")
+            for scope in w.get("spending_scopes") or ():
+                out.append(f"- Spending scope (line {scope['line']}): {_format_spending_scope_line(scope)}")
             out.append("")
+
+    if info.get("concepts"):
+        out.extend(["", "## Taught Concepts", ""])
+        out.extend(_render_concept_markdown_lines(info["concepts"]))
 
     return "\n".join(out).rstrip() + "\n"
 
@@ -1580,6 +2486,7 @@ def _render_describe_openapi(info, compiler, actor_key):
                 "x-needs-actor": v["needs_actor"],
                 "x-authority": v["authority"],
                 "x-allowance": v["allowance"],
+                "x-spending-scopes": v["spending_scopes"],
                 "requestBody": {
                     "required": bool(req_names),
                     "content": {
@@ -1624,6 +2531,7 @@ def _render_describe_openapi(info, compiler, actor_key):
                 "x-postconditions": w["postconditions"],
                 "x-actual-effects": w["actual_effects"],
                 "x-needs-actor": w["needs_actor"],
+                "x-spending-scopes": w["spending_scopes"],
                 "requestBody": {
                     "required": bool(req_names),
                     "content": {
@@ -1653,6 +2561,9 @@ def _render_describe_openapi(info, compiler, actor_key):
             "x-ast-sha256": info["ast_sha256"],
         },
         "x-allowances": info["allowances"],
+        "x-spending-scopes": info["spending_scopes"],
+        "x-roles": info["roles"],
+        "x-concepts": info["concepts"],
         "paths": paths,
         "components": {"schemas": schemas},
     }
@@ -1690,6 +2601,7 @@ def _render_describe_mcp(info):
                 "needsActor": v["needs_actor"],
                 "authority": v["authority"],
                 "allowance": v["allowance"],
+                "spendingScopes": v["spending_scopes"],
             },
         }
         if v["return_schema"] is not None:
@@ -1734,14 +2646,141 @@ def _render_describe_mcp(info):
         "file": info["file"],
         "ast_sha256": info["ast_sha256"],
         "allowances": info["allowances"],
+        "spendingScopes": info["spending_scopes"],
+        "roles": info["roles"],
+        "concepts": info["concepts"],
         "tools": tools,
     }, indent=2, ensure_ascii=False)
 
 
-def describe_program(source, *, folder=None, name=None, fmt="markdown", actor=None) -> str:
+def _parse_role_question(question, compiler, known_roles):
+    raw = str(question or "").strip()
+    if not raw:
+        raise EnglishError("Ask a non-empty question about a role.", teach="sentence_form")
+    cleaned = re.sub(r"[?!.]+$", "", raw).strip()
+    low = " ".join(cleaned.lower().split())
+    words = re.findall(r"[a-z']+", low)
+
+    negated_do = bool(re.search(r"\b(?:not|cannot|can't|never)\s+(?:allowed\s+to\s+)?(?:do|call|run|perform)\b", low))
+    negated_see = bool(re.search(r"\b(?:not|cannot|can't|never)\s+(?:allowed\s+to\s+)?(?:see|view|read|show|reveal)\b", low))
+    wants_everything = "everything" in words
+    topics = []
+    if wants_everything or (not negated_do and any(w in words for w in ("do", "call", "run", "perform", "permitted", "allowed"))):
+        topics.append("do")
+    if wants_everything or (not negated_see and any(w in words for w in ("see", "view", "views", "visible", "read", "show"))):
+        topics.append("see")
+    if wants_everything or negated_do or negated_see or any(w in words for w in ("refuse", "refused", "refusals", "deny", "denied", "cannot", "can't", "forbidden", "blocked", "never", "reveal")):
+        topics.append("refuse")
+    if not topics:
+        topics = ["do", "see", "refuse"]
+
+    all_role_markers = ("each role", "every role", "all roles", "every actor", "each actor", "all actors")
+    if any(marker in low for marker in all_role_markers) or re.search(r"\broles\b", low):
+        return None, tuple(topics)
+
+    candidates = []
+    seen = set()
+    for role_name, role_kind_key in known_roles:
+        key = role_name.lower()
+        if key not in seen:
+            seen.add(key)
+            candidates.append((role_name, role_kind_key))
+    for k_key, K in compiler.kinds.items():
+        if k_key == "\0thing" or getattr(K.line, "library", None):
+            continue
+        key = K.word.lower()
+        if key not in seen:
+            seen.add(key)
+            candidates.append((K.word, k_key))
+    candidates.sort(key=lambda pair: len(pair[0]), reverse=True)
+    for role_name, role_kind_key in candidates:
+        if re.search(r"(?<![a-z0-9_])" + re.escape(role_name.lower()) + r"(?![a-z0-9_])", low):
+            return (role_name, role_kind_key), tuple(topics)
+
+    match = re.search(
+        r"\b(?:a|an|the)\s+([a-z][a-z0-9 ]*?)\s+(?:may|can|cannot|can't|is|are|must|do|see|refuse)\b",
+        low,
+    )
+    if match:
+        missing = match.group(1).strip()
+        if missing not in ("role", "actor", "program"):
+            raise EnglishError(f'This program has no role called "{missing}".', teach="unknown_kind")
+    return None, tuple(topics)
+
+
+def describe_role_question(source, question, *, folder=None, name=None, fmt="markdown", eval_summary=None) -> str:
+    """Answer an author-facing question about what one or every role may do, see, and refuse."""
+    if fmt not in ("markdown", "json"):
+        raise EnglishError("Choose one of: markdown, json.", teach="sentence_form")
+    info, compiler, _, _, verb_entries_by_id, all_shapes = _describe_model(
+        source, folder=folder, name=name, actor=None, eval_summary=eval_summary
+    )
+    known_roles = _discover_roles(compiler, None)
+    target, topics = _parse_role_question(question, compiler, known_roles)
+    if target is None:
+        selected = list(info["roles"])
+    else:
+        role_name, role_kind_key = target
+        existing = next((entry for entry in info["roles"] if entry["role"].lower() == role_name.lower()), None)
+        if existing is not None:
+            selected = [existing]
+        else:
+            selected = [
+                _build_role_entry(
+                    compiler,
+                    role_name,
+                    role_kind_key,
+                    verb_entries_by_id,
+                    all_shapes,
+                    redact_for_actor=False,
+                )
+            ]
+
+    filtered_roles = []
+    for entry in selected:
+        item = {"role": entry["role"], "parent": entry["parent"]}
+        if "do" in topics:
+            item["may_do"] = entry["may_do"]
+        if "see" in topics:
+            item["may_see"] = entry["may_see"]
+        if "refuse" in topics:
+            item["refused"] = entry["refused"]
+        filtered_roles.append(item)
+
+    if fmt == "json":
+        return json.dumps({
+            "file": info["file"],
+            "ast_sha256": info["ast_sha256"],
+            "question": question,
+            "topics": list(topics),
+            "roles": filtered_roles,
+        }, indent=2, ensure_ascii=False)
+
+    out = [
+        f"# Role Question: {question.strip()}",
+        "",
+        f"- File: `{info['file']}`",
+        f"- Program digest (SHA-256): `{info['ast_sha256']}`",
+        "",
+    ]
+    if not selected:
+        out.append("_No roles are declared in this program._")
+    else:
+        for entry in selected:
+            out.extend(_render_role_markdown_lines(entry, topics=topics))
+    return "\n".join(out).rstrip() + "\n"
+
+
+def describe_program(source, *, folder=None, name=None, fmt="markdown", actor=None, eval_summary=None, question=None) -> str:
+    if question is not None:
+        return describe_role_question(
+            source, question, folder=folder, name=name, fmt=fmt, eval_summary=eval_summary
+        )
     if fmt not in ("markdown", "json", "openapi", "mcp-tools"):
         raise EnglishError("Choose one of: markdown, json, openapi, mcp-tools.", teach="sentence_form")
-    info, compiler, _, actor_key = _describe_model(source, folder=folder, name=name, actor=actor)
+    info, compiler, _, actor_key, _, _ = _describe_model(
+        source, folder=folder, name=name, actor=actor, eval_summary=eval_summary
+    )
     if fmt == "json":
         return json.dumps(info, indent=2, ensure_ascii=False)
     if fmt == "markdown":

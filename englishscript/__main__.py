@@ -132,6 +132,10 @@ def main(argv=None):
                         help="describe the program's compiled interface and effects without running it")
     parser.add_argument("--actor", "--role", dest="actor", metavar="KIND",
                         help="with --describe: describe the program as an actor or role of this kind")
+    parser.add_argument("--ask", metavar="QUESTION",
+                        help='with --describe: answer a question about roles, such as "What may a customer do?"')
+    parser.add_argument("--eval-results", metavar="FILE",
+                        help="with --certificate or --describe: include a report written by --eval --json")
     parser.add_argument("--connect", nargs=2, metavar=("SOURCE", "TARGET"),
                         help="compare two compiled interface contracts without running or generating code")
     parser.add_argument("--simplify", metavar="FILE",
@@ -361,6 +365,19 @@ def main(argv=None):
         parser.error("--baseline-pin goes with --diff")
     if args.style and not args.lint:
         parser.error("--style goes with --lint")
+    if args.ask and not args.describe:
+        parser.error("--ask goes with --describe")
+    if args.ask and args.actor:
+        parser.error("--ask answers the author, so it does not go with --actor")
+    if args.eval_results and not (args.certificate or args.describe):
+        parser.error("--eval-results goes with --certificate or --describe")
+    eval_summary = None
+    if args.eval_results:
+        from ._teaching import load_eval_summary
+        try:
+            eval_summary = load_eval_summary(args.eval_results)
+        except (OSError, ValueError) as error:
+            parser.error(f"--eval-results can't be read: {error}")
     if args.revision_ledger and (not args.file or args.test or args.check or args.explain or args.lint or args.prove
                                  or args.certificate or args.emit_lean or args.outline or args.describe
                                  or args.decision or args.build_app or args.build_static or args.build_web
@@ -647,7 +664,8 @@ def main(argv=None):
                 rc = prove_file(args.file, source, folder, args.write_case,
                                 strict_guarantees=args.strict_guarantees, allow_assumptions=args.allow_assumptions,
                                 prover=args.prover, proved=proved)
-            cert = build_certificate(source, folder=folder, name=args.file, prover=args.prover, proved=proved)
+            cert = build_certificate(source, folder=folder, name=args.file, prover=args.prover, proved=proved,
+                                     eval_summary=eval_summary)
             print(render_certificate(cert, fmt=args.format))
         except EnglishError as error:
             print("\n" + error.render(args.file), file=sys.stderr)
@@ -726,7 +744,8 @@ def main(argv=None):
             from .describe import describe_program
             try:
                 rendered = describe_program(source, folder=folder, name=args.file,
-                                            fmt=args.format, actor=args.actor)
+                                            fmt=args.format, actor=args.actor, question=args.ask,
+                                            eval_summary=eval_summary)
             except EnglishError as error:
                 print("\n" + error.render(args.file), file=sys.stderr)
                 return 1

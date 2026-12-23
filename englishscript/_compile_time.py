@@ -6,7 +6,8 @@ from .lexer import EnglishError
 from .prover import (
     SAbs, SAssign, SAugAssign, SBetween, SBin, SBool, SCmp, SCollFirst, SCollLen, SCollUpdate, SCond, SConst,
     SEachValue, SFilter, SIf, SIn, SInColl, SIsNone, SIsWhole, SListLit, SLoop, SLoopCtrl, SMinMax, SNeg, SNot, SOrElse,
-    SPromise, SReturn, SRound, SSeq, SSetLit, SStrConcat, SStrLen, SStrTrim, SVar, SWhether, SWordCount, SWorkout,
+    SPromise, SReturn, SRound, SSeq, SSetLit, SStrConcat, SStrLen, SStrTrim, STextTest, SVar, SWhether,
+    SWordCount, SWorkout, TEXT_TESTS,
 )
 from .runtime import ESSet, fmt, remainder, rounded
 
@@ -351,6 +352,7 @@ class _Evaluator:
         SCollLen: lambda self, node, local: Fraction(len(self.visit(node.target, local))),
         SStrLen: lambda self, node, local: Fraction(len(self.visit(node.expr, local))),
         SWordCount: lambda self, node, local: Fraction(len(self.visit(node.expr, local).split())),
+        STextTest: lambda self, node, local: TEXT_TESTS[node.op](self.visit(node.left, local), self.visit(node.right, local)),
         SStrTrim: lambda self, node, local: self.visit(node.expr, local).strip(),
     }
 

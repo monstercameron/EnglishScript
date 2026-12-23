@@ -115,19 +115,10 @@ def _define_rules(compiler, sentence, kind):
     kind.understanding_spec = (tuple(must), tuple(soft))
 
 
-_PLAIN = (
-    (r"^not be\b", "is not"),
-    (r"^be equal to\b", "is"),
-    (r"^be\b", "is"),
-    (r"^match\b", "matches"),
-    (r"^(contain|start|end|come)\b", r"\1s"),
-    (r"^not (contain|start|end|match)\b", r"does not \1"),
-)
-
-
 def _must_rule(compiler, row, kind):
     """its <field>[, if any,] must <condition>: compiled as a condition on the finished record."""
     from ._fallbacks import _in_place
+    from ._semantic_types import plain_rule
     from .compiler import Binding, Effects, Scope, Sentence
 
     row.next()
@@ -147,11 +138,10 @@ def _must_rule(compiler, row, kind):
     if kind.fields[field].endswith("?") and not optional:
         row.fail(f'The {field} may be missing, so write "its {field}, if any, must ...".', must, teach="types")
     row.expect_word("must")
-    wanted = row.line.text[must.end:].strip().rstrip(".")
+    predicate = plain_rule(row.line.text[must.col:].strip().rstrip("."))
     named = tuple(dict.fromkeys(
         [field] + [match[0] for i in range(row.i, len(row.toks) - 1) if row.toks[i].is_word("its")
                    for match in (compiler.match_words(row, kind.fields, i - row.i + 1),) if match is not None]))
-    predicate = next((re.sub(pattern, plain, wanted) for pattern, plain in _PLAIN if re.match(pattern, wanted)), None)
     if predicate is None:
         row.fail('After "must" comes a condition, such as "be between", "be less than its ...", "contain" or "match".',
                  teach="types")

@@ -25,7 +25,7 @@ from .compiler import (
     set_item_type,
 )
 from .lexer import EnglishError, read_source
-from ._teaching import TeachingConcept, concept_hash as teaching_concept_hash
+from ._teaching import TeachingConcept, concept_hash as teaching_concept_hash, summarize_failure_categories
 from .runtime import (
     BUILTIN_CURRENCIES,
     EMPTY_MAP,
@@ -2047,6 +2047,7 @@ def evaluate_concepts(source: str, *, folder=None, name=None, listeners=None) ->
                 "has_test_cases": bool(concept["test_cases"]),
                 "scored_prompt_examples_only": False,
                 "cases": case_results,
+                "failure_categories": summarize_failure_categories(case_results),
                 "p95_ms": _percentile_95(latencies),
                 "avg_cost_usd": avg_cost,
                 "worst_cost_usd": worst_case,

@@ -1222,6 +1222,7 @@ Joining text is done with fill-ins: `"{the first name} {the last name}"`.
 | `the words of <text>` | a list of text, split at any run of spaces, tabs or line breaks, with none empty |
 | `letter <number> of <text>` | text, if any: that letter, numbered from 1; nothing when there is no such letter |
 | `the lines of <text>` | a list of text, split at line breaks, with no empty last line |
+| `the number of words in <text>`, and the same for `letters` and `lines` | how many there are |
 | `the letters of <text>` | a list of text, one letter for each character, in order |
 | `<text> as a number` | a number, if any: nothing when the text is not a number written the usual way (below). For a choice, its place in its set (section 4.6) |
 
@@ -1356,7 +1357,7 @@ The pieces are matched one after another, in the order written, and are listed a
 - **A search never takes long.** Looking for a pattern reads the text once, from the left, and never goes back over it, whatever the text holds. So a program that looks through a long letter, a file or a model's reply for a pattern can't be made to hang by what the text happens to say. A pattern that would make each character too costly to read is refused when the program is read, as too large to search with: most often a large count, such as `at most 100 letters`, where `some letters` would do. Nothing in a program is ever read as the syntax of a regular expression, so a quoted text in a pattern always means just those characters.
 - `a letter` is a letter of any alphabet, not a digit, a fraction or a numeral such as `½`, `²` or `Ⅷ`. After a count of 1 the piece may be written in the singular: `1 digit`, `at least 1 space`, `1 space or line break`. `0 digits` and `at most 0 digits` are refused, since they match nothing.
 - A part may not be named after a kind (`called the knight`), as a role may not, since `the knight` would read as the kind.
-- `the words of`, `the lines of`, `the letters of` and `the length of` keep their meaning (section 5.6) beside a pattern called `word` or `line`, whose matches are `the words in <text>`.
+- `the words of`, `the lines of`, `the letters of` and `the length of` keep their meaning (section 5.6) beside a pattern called `word` or `line`, whose matches are `the words in <text>`. `the number of words in <text>` then counts the matches.
 
 **A pattern as a type.** A pattern's name in brackets is a type wherever a type may be written: a property, a role, a variable, a worked-out value, and a reply asked for (`Ask`, `Ask the model`, section 7.8). Its values are matches.
 
@@ -5128,6 +5129,8 @@ The compiler accepts the palette in both light and dark modes. The page contains
 
 To see which operations a customer can request, run `python -m englishscript support.english --describe --role customer`. The description includes public conditions and withholds private details. `--actor` is another spelling of `--role`. Add `--format mcp-tools` for a tool description. A customer may still fail a condition when the operation runs.
 
+The author can ask about any role with `--describe --ask "What may a customer do?"`. Other questions are `What may a customer see?`, `What may a customer not do?` and `What may each role do, see and refuse?`. The full description lists every role and every `Within an allowance of` block with the lowest cap that applies there. With `--role`, verbs the role may not use are counted but not named, and `--ask` is refused.
+
 ```englishscript-dev
 EnglishScript 1.23.
 A customer has a label (text) and a private pin (number).
@@ -5642,6 +5645,20 @@ Let drafts be a list of "Draft A", "Draft B" and "Draft C".
 Rank drafts by "clarity and directness" and let ordered be the result.
 ```
 
+`Rank the articles by "relevance" and let ordered be the result.` ranks every thing of a kind. A thing is sent to the judge with its properties, as `Judge ... about` does.
+
+```englishscript-dev
+EnglishScript 1.41.
+An invoice has a body (text).
+A purchase order has a body (text).
+There is an invoice called Bill whose body is "Ten chairs".
+There is a purchase order called Request whose body is "Nine chairs".
+Judge whether Bill contradicts Request and let discrepancy risk (percent) be the chance.
+Say discrepancy risk.
+```
+
+`Judge whether` puts one verb between two values and gives the chance that it is true. Compare numbers yourself, as in `If Bill's total is not Request's total:`, and leave the wording to the judge.
+
 The test judge scores `Draft A` and `Draft C` equally above `Draft B`. Ties keep their original order, giving `Draft A, Draft C, Draft B`. Ranking keeps every input position exactly once, including duplicates. It sends one scoring request per item for lists of 2 through 250 items. Shorter lists return without a call. Longer lists fail before any item is sent. System 3 can prove equal length and membership in both directions. It leaves the winner unknown because the judge decides the order.
 
 #### Limit a group of model calls
@@ -6131,6 +6148,24 @@ Say confidence.
 ```
 
 The last two sentences require a judge. A missing judge or a score below the requested minimum raises a recoverable problem. With several goals, the result is the lowest passing score. This is an opinion. The prover cannot establish that the reply is respectful.
+
+A `must` rule can be any exact condition, such as `it must not contain "refund".`, `it must start with "Dear".` or `the length of it must be between 5 and 30.` It holds for every value of the type, so it cannot use a value of the program. The prover assumes it wherever a value of the type appears.
+
+**How is such a text written by a model?** `Compose` names the type, what the text is about, and any rule that depends on this one case.
+
+```englishscript-dev
+EnglishScript 1.41.
+An order has a code (text).
+There is an order called Lunch whose code is "ORD-42".
+A customer response is text where:
+  the number of words in it must be at most 200.
+  it must not contain "refund".
+  it should be respectful (at least 85%).
+Compose a customer response about Lunch where it must contain Lunch's code and let message be the reply.
+Say message.
+```
+
+The model is told the rules. A reply that breaks a `must` rule, or that a judge scores below a `should` goal, is sent back with the reason. After three replies the sentence raises a problem that `If that fails:` can handle. `Compose` and `Assess the quality goals of` are the only sentences that ask the judge about these goals. If your program has its own verb called `compose`, the word means that verb.
 
 **When does a commitment become overdue?** The clock can advance while a program waits. Keep the particular obligation in a variable so a later action can refer to it unambiguously.
 

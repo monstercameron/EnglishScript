@@ -1372,6 +1372,11 @@ def _emit_sym_val(node, env_map: dict[str, str], self_var: str = "self", *, comp
         if node.op == "min":
             return f"(Rat.from({left}).cmp(Rat.from({right})) <= 0 ? Rat.from({left}) : Rat.from({right}))"
         return f"(Rat.from({left}).cmp(Rat.from({right})) >= 0 ? Rat.from({left}) : Rat.from({right}))"
+    if isinstance(node, prover.STextTest):
+        left = _emit_sym_val(node.left, env_map, self_var, compiler=compiler, line=line)
+        right = _emit_sym_val(node.right, env_map, self_var, compiler=compiler, line=line)
+        method = {"contains": "includes", "starts with": "startsWith", "ends with": "endsWith"}[node.op]
+        return f"w.fmt({left}, 'text').{method}(w.fmt({right}, 'text'))"
     if isinstance(node, prover.SCmp):
         left = _emit_sym_val(node.left, env_map, self_var, compiler=compiler, line=line)
         right = _emit_sym_val(node.right, env_map, self_var, compiler=compiler, line=line)

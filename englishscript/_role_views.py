@@ -110,6 +110,11 @@ def _confidential(c, spec):
     return found
 
 
+def confidential_shown(c, spec):
+    """Sorted shown properties that stay confidential inside a role view."""
+    return sorted(_confidential(c, spec))
+
+
 def _dependency_fields(c, kind, prop_name):
     K = c.kinds[kind]
     if prop_name in K.fields:

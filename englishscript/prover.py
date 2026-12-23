@@ -194,7 +194,7 @@ class PathState:
                  structural_parents=None, absent_unique=None, open_world=False,
                  recognition_thresholds=None, grounded_evidence=None, nonnull_vids=None, patch_facts=None,
                  quantifier_witnesses=None, perspective_beliefs=None,
-                 perspective_complete=False):
+                 perspective_complete=False, text_facts=None):
         self.metas = list(metas) if metas is not None else []
         self.lin = list(lin) if lin is not None else []
         self.eqs = list(eqs) if eqs is not None else []
@@ -217,6 +217,7 @@ class PathState:
         self.next_thing = next_thing
         self.var_types = dict(var_types) if var_types is not None else {}
         self.colls = dict(colls) if colls is not None else {}
+        self.text_facts = dict(text_facts or {})
         self.str_lens = dict(str_lens) if str_lens is not None else {}
         self.word_counts = dict(word_counts) if word_counts is not None else {}
         self.whole_vids = set(whole_vids) if whole_vids is not None else set()
@@ -259,6 +260,7 @@ class PathState:
             quantifier_witnesses=self.quantifier_witnesses,
             perspective_beliefs=self.perspective_beliefs,
             perspective_complete=self.perspective_complete,
+            text_facts=self.text_facts,
         )
 
     def _copy_from(self, other):
@@ -284,6 +286,7 @@ class PathState:
         self.next_thing = other.next_thing
         self.var_types = other.var_types
         self.colls = other.colls
+        self.text_facts = other.text_facts
         self.str_lens = other.str_lens
         self.word_counts = other.word_counts
         self.whole_vids = other.whole_vids
@@ -645,6 +648,7 @@ class PathState:
             frozenset((_val_key(a), _val_key(b)) for a, b in self.neqs),
             tuple(sorted(((str(k), frozenset(v)) for k, v in self.domains.items()), key=lambda x: x[0])),
             frozenset(self.nonnull_vids),
+            frozenset(self.text_facts.items()),
             tuple(sorted(((k, _val_key(v)) for k, v in self.perspective_beliefs.items()), key=repr)),
             self.perspective_complete,
             tuple((id(d[0]), _val_key(d[5]), d[6]) for d in self.deferred),
@@ -1229,6 +1233,21 @@ class SAllowanceAmount:
 
 
 @dataclass(frozen=True)
+class STextTest:
+    """Whether a text contains, starts with or ends with another."""
+    op: str
+    left: object
+    right: object
+
+
+TEXT_TESTS = {
+    "contains": lambda text, part: part in text,
+    "starts with": lambda text, part: text.startswith(part),
+    "ends with": lambda text, part: text.endswith(part),
+}
+
+
+@dataclass(frozen=True)
 class SStrTrim:
     expr: object
 
@@ -1436,7 +1455,7 @@ def _sym_nodes(node):
 
 
 LASTING_NODES = (
-    SConst, SVar, SCmp, SBool, SNot, SBetween, SIn, SInColl, SIsNone, SIsWhole, SBin, SNeg, SAbs,
+    SConst, SVar, SCmp, STextTest, SBool, SNot, SBetween, SIn, SInColl, SIsNone, SIsWhole, SBin, SNeg, SAbs,
     SMinMax, SWhether, SCond, SCollLen, SStrLen, SStrTrim, SListLit, SSetLit,
 )
 TOTAL_NODES = (*LASTING_NODES, SField, SIsKind, SOldVar, SOldField, SQuant, SQuantifiedPair)
@@ -1521,6 +1540,8 @@ def rename_sym_roles(node, role_map):
         return SAbs(rename_sym_roles(node.inner, role_map), node.type_)
     if isinstance(node, SMinMax):
         return SMinMax(node.op, rename_sym_roles(node.left, role_map), rename_sym_roles(node.right, role_map), node.type_)
+    if isinstance(node, STextTest):
+        return STextTest(node.op, rename_sym_roles(node.left, role_map), rename_sym_roles(node.right, role_map))
     if isinstance(node, SCmp):
         return SCmp(node.op, rename_sym_roles(node.left, role_map), rename_sym_roles(node.right, role_map))
     if isinstance(node, SIntervalRange):
@@ -2891,7 +2912,7 @@ class Verifier:
         elif isinstance(expr, SUnknown):
             for sub in expr.nested:
                 self._check_nested_workouts(sub, state)
-        elif isinstance(expr, (SBin, SCmp, SMinMax, SOrElse)):
+        elif isinstance(expr, (SBin, SCmp, STextTest, SMinMax, SOrElse)):
             self._check_nested_workouts(expr.left, state)
             self._check_nested_workouts(expr.right, state)
         elif isinstance(expr, (SNeg, SAbs, SNot, SIsNone, SIsKind, SIsWhole, SCollLen, SStrLen, SStrTrim, SRound, SMustSucceed)):
@@ -4745,7 +4766,54 @@ class Verifier:
             return out
         if isinstance(cond, SCmp):
             return self._split_cmp(cond, truth, state, answer_val)
+        if isinstance(cond, STextTest):
+            return self._split_text_test(cond, truth, state, answer_val)
         raise _CantTell("I can't follow this condition yet")
+
+    def _split_text_test(self, cond, truth, state, answer_val):
+        out = []
+        for left_state, text in self._eval_expr_branches(cond.left, state, answer_val):
+            for st, part in self._eval_expr_branches(cond.right, left_state, answer_val):
+                if not all(isinstance(value, tuple) and value[0] in ("lit", "sym") for value in (text, part)):
+                    raise _CantTell("comparing a text I can't follow yet")
+                known = self._known_text_test(st, cond.op, text, part)
+                if known is None:
+                    st = st.copy()
+                    st.text_facts[cond.op, text, part] = truth
+                if known in (None, truth):
+                    out.append(st)
+        return out
+
+    @staticmethod
+    def _known_text_test(state, op, text, part):
+        """Whether `text` passes the test, from its value or from the tests it passed before."""
+        texts, parts = {text}, {part}
+        for a, b in state.eqs:
+            for same, value in ((texts, text), (parts, part)):
+                if value == a:
+                    same.add(b)
+                elif value == b:
+                    same.add(a)
+        whole = next((value[1] for value in texts if value[0] == "lit"), None)
+        wanted = next((value[1] for value in parts if value[0] == "lit"), None)
+        if whole is not None and wanted is not None:
+            return TEXT_TESTS[op](whole, wanted)
+        if wanted == "" or text == part:
+            return True
+        for (test, tested, piece), passed in state.text_facts.items():
+            if tested not in texts:
+                continue
+            if piece in parts and (test == op or passed and op == "contains" or not passed and test == "contains"):
+                return passed
+            if wanted is None or piece[0] != "lit":
+                continue
+            if passed and (op == "contains" or op == test) and TEXT_TESTS[op](piece[1], wanted):
+                return True
+            if passed and op == test != "contains" and not TEXT_TESTS[op](wanted, piece[1]):
+                return False
+            if not passed and (test == "contains" or op == test) and TEXT_TESTS[test](wanted, piece[1]):
+                return False
+        return None
 
     def _split_quant(self, cond, truth, state, answer_val):
         if cond.domain == "coll":
@@ -4838,6 +4906,9 @@ class Verifier:
                     probe = st.copy()
                     try:
                         fv = self._unknown_item(probe, elem_t)
+                        for same in {cv[1], *info.permutation_group} & probe.colls.keys():
+                            held = probe.colls[same]
+                            probe.colls[same] = replace(held, known_in=(*held.known_in, fv))
                         probe_states = self._assume_item_facts([probe], info.item_facts, fv, answer_val)
                         target_c = cond.body_cond if cond.quant == "every" else SNot(cond.body_cond)
                         all_hold = True
@@ -5312,7 +5383,7 @@ class Verifier:
             elif isinstance(node, SIntervalCondition):
                 walk(node.value)
                 walk(node.threshold)
-            elif isinstance(node, (SBin, SCmp, SMinMax, SOrElse)):
+            elif isinstance(node, (SBin, SCmp, STextTest, SMinMax, SOrElse)):
                 walk(node.left)
                 walk(node.right)
             elif isinstance(node, (SNeg, SAbs, SNot, SIsNone, SIsKind, SIsWhole, SCollLen, SStrLen, SStrTrim, SRound, SMustSucceed)):
@@ -5682,7 +5753,7 @@ class Verifier:
                     if (tid, node.prop) in sub.old_fields:
                         old_fields_snap[(tid, node.prop)] = sub.old_fields[(tid, node.prop)]
                         note_val(sub.old_fields[(tid, node.prop)])
-            elif isinstance(node, (SBin, SCmp, SMinMax, SOrElse)):
+            elif isinstance(node, (SBin, SCmp, STextTest, SMinMax, SOrElse)):
                 walk(node.left)
                 walk(node.right)
             elif isinstance(node, (SNeg, SAbs, SNot, SIsNone, SIsKind, SIsWhole, SCollLen, SStrLen, SStrTrim, SRound, SMustSucceed)):
@@ -6056,10 +6127,12 @@ class Verifier:
                     ok, model = bad.check_sat()
                     if not ok:
                         continue
-                if bad.approx_used:
+                if bad.approx_used or bad.text_facts != st.text_facts:
+                    why = ("it involves a product whose bounds are too loose" if bad.approx_used
+                           else "nothing here says what the text holds")
                     return ProofResult(
                         "unknown", line,
-                        "I can't tell whether this holds in every case: it involves a product whose bounds are too loose.",
+                        f"I can't tell whether this holds in every case: {why}.",
                         hint=hint or 'Check one case while running with "For example, ..." instead.',
                         teach="promise_unknown",
                         is_top_level=self.in_top_level,
@@ -6586,9 +6659,11 @@ class Verifier:
                     continue
                 if bad_branches:
                     if self.fail_record is not None and not self._is_failure_caught("broken rule"):
+                        guessed = all(bad.text_facts != st.text_facts for bad in bad_branches)
                         self._record_failure(
-                            "fails", bad_branches[0], step.line,
-                            f'{step.expr_text} can break {step.ref_desc}: {step.rule_text}',
+                            "unknown" if guessed else "fails", bad_branches[0], step.line,
+                            f"I can't tell whether {step.expr_text} fits {step.ref_desc}: {step.rule_text}" if guessed
+                            else f'{step.expr_text} can break {step.ref_desc}: {step.rule_text}',
                             kind="broken rule", cond=cond,
                         )
                     if fail_bucket is not None:
@@ -8236,7 +8311,7 @@ class Verifier:
             return self._expr_has_pre_workout(expr.low) or self._expr_has_pre_workout(expr.high)
         if isinstance(expr, SIntervalCondition):
             return self._expr_has_pre_workout(expr.value) or self._expr_has_pre_workout(expr.threshold)
-        if isinstance(expr, (SBin, SCmp, SMinMax, SOrElse)):
+        if isinstance(expr, (SBin, SCmp, STextTest, SMinMax, SOrElse)):
             return self._expr_has_pre_workout(expr.left) or self._expr_has_pre_workout(expr.right)
         if isinstance(expr, (SNeg, SAbs, SNot, SIsNone, SIsKind, SIsWhole, SCollLen, SStrLen, SStrTrim, SRound, SMustSucceed)):
             sub = getattr(expr, "inner", getattr(expr, "target", getattr(expr, "expr", None)))
@@ -9109,7 +9184,7 @@ class Verifier:
             elif isinstance(node, SIntervalCondition):
                 walk_expr(node.value)
                 walk_expr(node.threshold)
-            elif isinstance(node, (SBin, SCmp, SMinMax, SOrElse)):
+            elif isinstance(node, (SBin, SCmp, STextTest, SMinMax, SOrElse)):
                 walk_expr(node.left)
                 walk_expr(node.right)
             elif isinstance(node, (SNeg, SAbs, SNot, SIsNone, SIsKind, SIsWhole, SCollLen, SStrLen, SStrTrim, SRound, SMustSucceed)):
