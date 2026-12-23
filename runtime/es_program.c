@@ -41,6 +41,9 @@ static es_object **pool;
 static size_t pool_capacity;
 static es_undo *undo;
 static size_t undo_count, undo_capacity;
+static int *group_order;
+static int64_t group_order_count;
+static size_t group_order_capacity;
 static int undoing, depth, examples;
 static uint32_t serial;
 
@@ -88,7 +91,13 @@ static es_items *new_items(uint8_t tag, size_t count) {
 static esv *items_of(esv value) { return ((es_items *)value.u.object)->items; }
 
 void es_release_object(es_object *object) {
-    if (object->tag == ES_THING) return;
+    if (object->tag == ES_THING) {
+        es_thing *thing = (es_thing *)object;
+        es_let_go(thing->name);
+        for (size_t at = 0; at < object->count; at++) es_let_go(thing->fields[at]);
+        free(thing);
+        return;
+    }
     if (object->tag == ES_BIG) es_rat_destroy(((es_big_object *)object)->value);
     if (object->tag >= ES_LIST) {
         esv *items = ((es_items *)object)->items;
@@ -376,12 +385,45 @@ static esv show_exact_big(esv value) {
     return out;
 }
 
+static esv show_set(esv value) {
+    size_t count = value.u.object->count;
+    if (!count) return es_text("", 0);
+    esv *parts = memory((count * 2 - 1) * sizeof(esv));
+    int at = 0;
+    for (size_t i = 0; i < count; i++) {
+        if (i) parts[at++] = es_words(", ");
+        parts[at++] = es_show(items_of(value)[i], 'u');
+    }
+    esv out = es_join(parts, at);
+    free(parts);
+    return out;
+}
+
+static esv show_map(esv value) {
+    size_t count = value.u.object->count;
+    esv *parts = memory((count * 2 + 2) * sizeof(esv));
+    int at = 0;
+    parts[at++] = es_words("{");
+    for (size_t i = 0; i < count; i += 2) {
+        if (i) parts[at++] = es_words(", ");
+        parts[at++] = es_show(items_of(value)[i], 'u');
+        parts[at++] = es_words(": ");
+        parts[at++] = es_show(items_of(value)[i + 1], 'u');
+    }
+    parts[at++] = es_words("}");
+    esv out = es_join(parts, at);
+    free(parts);
+    return out;
+}
+
 esv es_show(esv value, char type) {
     switch (value.tag) {
     case ES_NOTHING: return es_words("nothing");
     case ES_BOOL: return es_words(es_true(value) ? "yes" : "no");
     case ES_TEXT: return value;
     case ES_THING: return es_thing_of(value)->name;
+    case ES_SET: return show_set(value);
+    case ES_MAP: return show_map(value);
     case ES_RECORD: return show_record(value);
     case ES_CHOICE: return es_choice_show(value);
     case ES_NUMBER:
@@ -509,7 +551,7 @@ void es_say(esv text, bool to_error) {
 }
 
 static bool same_items(esv a, esv b) {
-    if (a.u.object->count != b.u.object->count || a.u.object->kind != b.u.object->kind) return false;
+    if (a.u.object->count != b.u.object->count || (a.tag == ES_RECORD && a.u.object->kind != b.u.object->kind)) return false;
     for (size_t at = 0; at < a.u.object->count; at++)
         if (!es_equal(items_of(a)[at], items_of(b)[at])) return false;
     return true;
@@ -605,7 +647,7 @@ static bool place_in(esv list, esv place, size_t *at) {
 
 static esv plain_ratio(esv value) {
     char text[64];
-    if (value.tag != ES_NUMBER) return show_number(value);
+    if (value.tag != ES_NUMBER) return show_exact_big(value);
     if (value.den == 1) snprintf(text, sizeof text, "%lld", (long long)value.u.num);
     else snprintf(text, sizeof text, "%lld/%u", (long long)value.u.num, value.den);
     return es_words(text);
@@ -736,6 +778,17 @@ void es_write_local(esv *place, esv value) {
     es_set(place, value);
 }
 
+static void note_group(int kind) {
+    for (int64_t at = 0; at < group_order_count; at++)
+        if (group_order[at] == kind) return;
+    remember((es_undo){.what = UNDO_NUMBER, .place = &group_order_count, .number = group_order_count});
+    if ((size_t)group_order_count == group_order_capacity) {
+        group_order_capacity = group_order_capacity ? group_order_capacity * 2 : 16;
+        group_order = more_memory(group_order, group_order_capacity * sizeof *group_order);
+    }
+    group_order[group_order_count++] = kind;
+}
+
 static void join_group(es_group *group, size_t at, esv thing) {
     if (group->count == group->capacity) {
         group->capacity = group->capacity ? group->capacity * 2 : 8;
@@ -816,11 +869,13 @@ esv es_new_name(int kind, const char *word) {
     return es_join(parts, 2);
 }
 
+static void clear_thing_fields(es_thing *thing) {
+    for (size_t at = 0; at < thing->head.count; at++) es_set(&thing->fields[at], es_nothing());
+}
+
 esv es_create(int kind, esv name, const esv *fields, int count, uint64_t marks) {
     for (int at = 0; at < count; at++) es_alive(fields[at]);
-    es_thing *thing = memory(sizeof(es_thing) + (size_t)count * sizeof(esv));
-    thing->head.tag = ES_THING;
-    thing->head.held = 1;
+    es_thing *thing = (es_thing *)new_object(ES_THING, sizeof(es_thing) + (size_t)count * sizeof(esv), (size_t)count);
     thing->head.kind = (uint32_t)kind;
     thing->name = es_hold(name);
     thing->marks = marks;
@@ -833,9 +888,17 @@ esv es_create(int kind, esv name, const esv *fields, int count, uint64_t marks) 
         es_fail(es_join(parts, 4), es_nothing(), ES_T_RULE, true);
     }
     if (es_hook_create) es_hook_create(out);
-    for (const short *up = es_kind_ancestors[kind]; *up >= 0; up++) join_group(&es_groups[*up], es_groups[*up].count, out);
-    remember((es_undo){.what = UNDO_JOIN, .place = thing});
+    for (const short *up = es_kind_ancestors[kind]; *up >= 0; up++) {
+        note_group(*up);
+        join_group(&es_groups[*up], es_groups[*up].count, out);
+    }
+    remember((es_undo){.what = UNDO_JOIN, .place = thing, .old = out});
     return out;
+}
+
+esv es_set_field_order(esv thing, const short *order) {
+    es_thing_of(thing)->field_order = order;
+    return thing;
 }
 
 static esv breaks_rule(int rule) {
@@ -898,7 +961,7 @@ static bool points_at(esv value, esv thing) {
     return (value.tag == ES_LIST || value.tag == ES_SET || value.tag == ES_MAP) && find(value, thing, 1) >= 0;
 }
 
-typedef struct { esv *place; esv owner; int field; } es_pointer;
+typedef struct { esv *place; esv owner; int field; bool cleared; } es_pointer;
 
 static bool skipped_object(es_object *object, es_object *const *skip, size_t skip_count) {
     for (size_t at = 0; at < skip_count; at++)
@@ -907,19 +970,41 @@ static bool skipped_object(es_object *object, es_object *const *skip, size_t ski
 }
 
 static size_t pointers_to(esv thing, es_pointer **out, es_object *const *skip, size_t skip_count) {
-    size_t count = 0, capacity = 0;
-    for (int kind = 0; kind < es_kind_count; kind++)
-        for (size_t at = 0; at < es_groups[kind].count; at++) {
-            esv owner = es_groups[kind].items[at];
-            if ((int)owner.u.object->kind != kind || owner.u.object == thing.u.object ||
-                skipped_object(owner.u.object, skip, skip_count)) continue;
-            for (int field = 0; field < es_field_count; field++) {
-                int place = es_kind_fields[kind][field];
-                if (place < 0 || !points_at(es_thing_of(owner)->fields[place], thing)) continue;
-                if (count == capacity) *out = more_memory(*out, (capacity = capacity ? capacity * 2 : 8) * sizeof **out);
-                (*out)[count++] = (es_pointer){&es_thing_of(owner)->fields[place], owner, field};
+    size_t count = 0, capacity = 0, seen_count = 0, seen_capacity = 0;
+    es_object **seen = NULL;
+    for (int64_t g = 0; g < group_order_count; g++) {
+        int group_kind = group_order[g];
+        for (size_t at = 0; at < es_groups[group_kind].count; at++) {
+            esv owner = es_groups[group_kind].items[at];
+            if (owner.u.object == thing.u.object || skipped_object(owner.u.object, skip, skip_count) ||
+                skipped_object(owner.u.object, seen, seen_count)) continue;
+            if (seen_count == seen_capacity)
+                seen = more_memory(seen, (seen_capacity = seen_capacity ? seen_capacity * 2 : 16) * sizeof *seen);
+            seen[seen_count++] = owner.u.object;
+            int owner_kind = (int)owner.u.object->kind;
+            const short *field_order = es_thing_of(owner)->field_order;
+            if (field_order) {
+                for (const short *fp = field_order; *fp >= 0; fp++) {
+                    int field = *fp;
+                    int place = es_kind_fields[owner_kind][field];
+                    if (place < 0 || !points_at(es_thing_of(owner)->fields[place], thing)) continue;
+                    if (count == capacity) *out = more_memory(*out, (capacity = capacity ? capacity * 2 : 8) * sizeof **out);
+                    (*out)[count++] = (es_pointer){&es_thing_of(owner)->fields[place], owner, field, false};
+                }
+            } else {
+                for (int place = 0; place < 128; place++) {
+                    int field = -1;
+                    for (int f = 0; f < es_field_count; f++)
+                        if (es_kind_fields[owner_kind][f] == place) { field = f; break; }
+                    if (field < 0) break;
+                    if (!points_at(es_thing_of(owner)->fields[place], thing)) continue;
+                    if (count == capacity) *out = more_memory(*out, (capacity = capacity ? capacity * 2 : 8) * sizeof **out);
+                    (*out)[count++] = (es_pointer){&es_thing_of(owner)->fields[place], owner, field, false};
+                }
             }
         }
+    }
+    free(seen);
     return count;
 }
 
@@ -956,9 +1041,11 @@ void es_remove_thing_skip(esv thing, es_object *const *skip, size_t skip_count) 
     refuse_removal(thing, pointers, count);
     for (size_t at = 0; at < count; at++) {
         esv value = *pointers[at].place;
-        es_write(pointers[at].place, value.tag == ES_THING ? es_nothing() : without_thing(value, thing));
+        pointers[at].cleared = value.tag == ES_THING;
+        es_write(pointers[at].place, pointers[at].cleared ? es_nothing() : without_thing(value, thing));
     }
     for (size_t at = 0; at < count; at++) {
+        if (!pointers[at].cleared) continue;
         int broken = es_kind_rules[pointers[at].owner.u.object->kind](pointers[at].owner);
         if (broken < 0) continue;
         esv parts[] = {es_words("Removing "), es_thing_of(thing)->name, es_words(" would break a rule: \""),
@@ -975,6 +1062,8 @@ void es_remove_thing_skip(esv thing, es_object *const *skip, size_t skip_count) 
         size_t at = leave_group(&es_groups[*up], thing);
         remember((es_undo){.what = UNDO_REMOVE, .place = &es_groups[*up], .old = thing, .number = (int64_t)at});
     }
+    if (!undoing) clear_thing_fields(es_thing_of(thing));
+    es_let_go(thing);
 }
 
 void es_remove_thing(esv thing) { es_remove_thing_skip(thing, NULL, 0); }
@@ -1028,7 +1117,11 @@ void es_try(es_attempt *attempt, bool keeps) {
 }
 
 static void forget_undo(size_t mark) {
-    while (undo_count > mark) es_let_go(undo[--undo_count].old);
+    while (undo_count > mark) {
+        es_undo entry = undo[--undo_count];
+        if (entry.what == UNDO_REMOVE && es_thing_of(entry.old)->removed) clear_thing_fields(es_thing_of(entry.old));
+        es_let_go(entry.old);
+    }
 }
 
 void es_tried(es_attempt *attempt) {

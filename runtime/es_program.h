@@ -35,6 +35,7 @@ typedef struct {
     uint64_t marks;
     uint32_t serial;
     bool removed;
+    const short *field_order;
     esv fields[];
 } es_thing;
 
@@ -192,6 +193,7 @@ void es_list_push(esv list, esv value);
 
 esv es_new_name(int kind, const char *word);
 esv es_create(int kind, esv name, const esv *fields, int count, uint64_t marks);
+esv es_set_field_order(esv thing, const short *order);
 void es_change(esv thing, int field, esv value, char type, bool secret);
 void es_state_rule(int kind, int rule, bool *stated, bool (*holds)(esv thing), int field, char type, bool secret);
 void es_remove_thing(esv thing);

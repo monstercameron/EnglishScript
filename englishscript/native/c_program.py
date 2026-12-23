@@ -19,6 +19,7 @@ from ..prover import (SAbs, SAdj, SAssign, SBetween, SBin, SBool, SCall, SCmp, S
 from ..runtime import ESMap, ESSet
 from ._c_asking import Asking
 from ._c_choices import Choices
+from ._c_libraries import Libraries
 from ._c_reactions import Reactions
 from ._c_runtime import PROGRAM_PARTS, PROGRAM_RUNTIME, build_source
 from ._c_text import Text
@@ -115,7 +116,7 @@ class Function:
         return f"v[{self.locals - 1}]"
 
 
-class CProgram(Asking, Choices, Text, Undoing, Units, Reactions):
+class CProgram(Asking, Choices, Libraries, Text, Undoing, Units, Reactions):
     def __init__(self, program, source_name):
         self.program = program
         self.compiler = program.compiler
@@ -173,10 +174,12 @@ class CProgram(Asking, Choices, Text, Undoing, Units, Reactions):
             self.top_statement(getattr(step, "sym", None), getattr(step, "line", None))
         body = self.function_text("static void program(void)", main, -1, False, "es_leave(&f);")
         return "\n".join([*self.tables(), *self.declarations, "", *self.functions, *body, "",
-                          "int main(void) {", *self.first_values(), "    return es_start(program);", "}", ""])
+                          "int main(int argc, char **argv) {", "    es_libraries_args(argc, argv);",
+                          *self.first_values(), "    return es_start(program);", "}", ""])
 
     def survey(self):
         compiler = self.compiler
+        self.survey_libraries()
         for name, what in (("reaction_effects", "reactions"), ("settled_effects", "reactions"),
                            ("settled_sym", "reactions"), ("keeper_effects", "values that are kept in step"),
                            ("keepers_sym", "values that are kept in step"), ("links", "linked values"),
@@ -210,6 +213,16 @@ class CProgram(Asking, Choices, Text, Undoing, Units, Reactions):
             refuse(f"more than {MARK_LIMIT} stored adjectives")
         if max((len(kind.fields) for kind in self.kinds), default=0) > 120:
             refuse("a kind with more than 120 properties")
+        self.ruled_fields = set()
+        for step in self.program.steps:
+            for node in nodes(getattr(step, "sym", None)):
+                if type(node) is SNoop and detail_of(node).get("sentence") == "rule":
+                    rule = detail_of(node)["rule"]
+                    sym = rule.sym if rule.sym is not None else getattr(rule, "unless_nothing", None)
+                    self.ruled_fields.add((rule.owner_kind, rule.prop))
+                    for inner in nodes(sym):
+                        if type(inner) is SField:
+                            self.ruled_fields.add((rule.owner_kind, inner.prop))
 
     def is_thing(self, type_):
         kind = self.compiler.kinds.get(base(type_))
@@ -482,8 +495,12 @@ class CProgram(Asking, Choices, Text, Undoing, Units, Reactions):
     def value_SBin(self, sym, line):
         self.need_type(sym.type_, line)
         if sym.op == "/":
-            right, left = self.value(sym.right, line), self.value(sym.left, line)
+            right = self.value(sym.right, line)
             hint = detail_of(sym).get("hint")
+            with self.indented(f"if (es_equal({right}, es_int(0))) {{"):
+                said = self.text("I can't divide by zero.")
+                self.put(f"es_fail({said}, {self.text(hint) if hint else 'es_nothing()'}, ES_T_ZERO, true);")
+            left = self.value(sym.left, line)
             return self.temporary(f"es_divide({left}, {right}, {quoted(hint) if hint else 'NULL'})")
         operation = {"+": "es_add", "-": "es_subtract", "*": "es_multiply", "%": "es_remainder"}.get(sym.op)
         if operation is None:
@@ -905,16 +922,29 @@ class CProgram(Asking, Choices, Text, Undoing, Units, Reactions):
             refuse("this change", line)
         value = self.value(step.expr, line)
         thing = self.value(step.target, line)
-        self.change(kind, thing, step.prop, value)
+        self.change(kind, thing, step.prop, value, line)
 
     def grows_itself(self, step):
         added = step.expr
         return (type(added) is SCollUpdate and added.op == "list_add" and not step.name
                 and type(added.target) is SVar and added.target.slot == step.target)
 
-    def change(self, kind, thing, prop, value):
+    def has_list_type(self, type_):
+        plain = base(self.compiler.runtime_type(type_))
+        if is_list(plain):
+            return True
+        if is_set(plain):
+            return self.has_list_type(set_item_type(plain))
+        if is_map(plain):
+            return any(self.has_list_type(part) for part in map_types(plain))
+        return False
+
+    def change(self, kind, thing, prop, value, line=None):
         secret = "true" if prop in kind.private_fields else "false"
         type_ = kind.fields[prop]
+        if prop not in kind.private_fields and self.has_list_type(type_) and any(
+                (name, prop) in self.ruled_fields for name in self.compiler.ancestors(kind.name)):
+            refuse(f"changing {prop} when {kind.word} has a rule", line)
         shown = "t" if is_list(type_) or is_set(type_) or is_map(type_) else self.shown_as(type_)
         self.put(f"es_change({thing}, {self.fields[prop]}, {value}, '{shown}', {secret});")
 
@@ -942,7 +972,10 @@ class CProgram(Asking, Choices, Text, Undoing, Units, Reactions):
         else:
             self.put(f"es_new_name({self.kind_ids[kind.name]}, NULL);")
             name = self.text(step.display) if named is None else self.value(named[0], line)
-        values = {prop: self.value(value, line) for prop, value in step.fields}
+        by_prop = dict(step.fields)
+        order = [prop for prop in detail.get("order", ()) if prop in by_prop]
+        order += [prop for prop, _ in step.fields if prop not in order]
+        values = {prop: self.value(by_prop[prop], line) for prop in order}
         array = self.fresh("fields")
         self.put(f"esv {array}[] = {{{', '.join(values[prop] for prop in kind.fields) or 'es_nothing()'}}};")
         marks = 0
@@ -952,6 +985,12 @@ class CProgram(Asking, Choices, Text, Undoing, Units, Reactions):
                 refuse("this way of making a thing", line)
             marks |= 1 << self.marks[adjective.mark]
         created = f"es_create({self.kind_ids[kind.name]}, {name}, {array}, {len(values)}, UINT64_C({marks}))"
+        if order != list(kind.fields):
+            order_name = self.fresh("order")
+            self.declarations.append(
+                f"static const short {order_name}[] = {{{', '.join(str(self.fields[p]) for p in order)}, -1}};"
+            )
+            created = f"es_set_field_order({created}, {order_name})"
         if step.thing_key is None and step.slot is None:
             self.put(created + ";")
             return
@@ -984,7 +1023,7 @@ class CProgram(Asking, Choices, Text, Undoing, Units, Reactions):
                 self.store(rest[0], answer, line)
             elif kind == "field":
                 owner, prop, kind_name, _ = rest
-                self.change(self.compiler.kinds[kind_name], self.value(owner, line), prop, answer)
+                self.change(self.compiler.kinds[kind_name], self.value(owner, line), prop, answer, line)
             else:
                 refuse("putting an answer straight into a list or map", line)
         elif step.ret_slot is not None:
@@ -995,7 +1034,9 @@ class CProgram(Asking, Choices, Text, Undoing, Units, Reactions):
             return self.done[id(owner)]
         verb = getattr(owner, "verb", None)
         said = verb or owner.name
-        if owner.body is None or not owner.sym_body or getattr(owner.unit, "kind", None) == "library":
+        if getattr(owner.unit, "kind", None) == "library" and (owner.body is None or not owner.sym_body):
+            return self.library_callable(owner, line)
+        if owner.body is None or not owner.sym_body:
             refuse(f"{said}", line)
         for name in ("spends_expr", "generator_type", "traced_for_explain"):
             if getattr(owner, name, None):
@@ -1076,11 +1117,13 @@ class CProgram(Asking, Choices, Text, Undoing, Units, Reactions):
         self.now.leaving = self.now.leaving + [("loop", step.loop_id)]
         yield
         self.put(f"skip_{name}: __attribute__((unused));")
+        self.put("es_tidy(f.pool);")
         self.now.leaving = self.now.leaving[:-1]
 
     def statement_SLoop(self, step, line):
         if step.kind == "repeat":
             times = self.temporary(f"es_times({self.value(step.count_expr, line)})", "int64_t")
+            self.put("es_tidy(f.pool);")
             at = self.fresh("round")
             with self.indented(f"for (int64_t {at} = 0; {at} < {times}; {at}++) {{"):
                 with self.loop(step):
@@ -1101,10 +1144,16 @@ class CProgram(Asking, Choices, Text, Undoing, Units, Reactions):
         else:
             refuse("this loop", line)
         self.put(f"stop_{self.loop_name(step.loop_id)}: __attribute__((unused));")
+        self.put("es_tidy(f.pool);")
 
     def statement_SOpaque(self, step, line):
         loop = getattr(step, "loop", None)
-        if loop is None or loop.kind != "each" or detail_of(loop).get("limit") is not None:
+        if loop is None:
+            detail = detail_of(step)
+            if detail.get("verb") and detail.get("library"):
+                refuse(f'"{detail["verb"]}" from the {detail["library"]} library', line)
+            refuse(step.reason or "this sentence", line)
+        if loop.kind != "each" or detail_of(loop).get("limit") is not None:
             refuse("this sentence", line)
         if any(type(node) in (SOutput, SCall) for node in nodes(loop.body)):
             refuse("saying something or running a verb for each thing at the same time", line)
@@ -1144,6 +1193,7 @@ class CProgram(Asking, Choices, Text, Undoing, Units, Reactions):
             return
         (cond, body), *rest = branches
         test = self.condition(cond, line)
+        self.put("es_tidy(f.pool);")
         with self.indented(f"if ({test}) {{", "} else {"):
             self.statements(body, line)
         with self.indented_again():

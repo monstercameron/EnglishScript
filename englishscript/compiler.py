@@ -18130,7 +18130,7 @@ class Compiler:
             def step(env, vf=vf):
                 env.world.seed_random(vf(env))
 
-            step.sym = SNoop()
+            step.sym = detailed(SSeedRandom(val.sym, s.line), from_text=True)
             return step
         s.fail('Write "Seed randomness with <whole number>." or "Seed randomness from <text>.".', s.peek(), teach="sentence_form")
 
@@ -20934,7 +20934,7 @@ class Compiler:
         def step(env):
             for inner in steps:
                 inner(env)
-        step.sym = SNoop()
+        step.sym = detailed(SSeq(tuple(getattr(st, "sym", None) for st in steps)), library=name)
         return step
 
     # chapters and books -------------------------------------------------
@@ -21646,7 +21646,7 @@ class Compiler:
         )
         adj_names = getattr(self, "last_thing_adj_names", ())
         create_sym = detailed(SCreate(K.name, slot, field_syms, tuple(adj_names), s.line, display=display),
-                              missing=set(values) - set(syms))
+                              missing=set(values) - set(syms), order=tuple(values))
         rchecks = getattr(self, "last_whose_ref_checks", ())
         step.sym = SSeq(rchecks + (create_sym,)) if rchecks else create_sym
         return self.changing(step)
@@ -21729,7 +21729,8 @@ class Compiler:
             for f in K.fields
         )
         self.last_new_thing_sym = detailed(SCreate(K.name, None, field_syms, adj_names, s.line, display=display),
-                                           named=name and (name.sym,), missing=set(values) - set(syms))
+                                           named=name and (name.sym,), missing=set(values) - set(syms),
+                                           order=tuple(values))
         return kind, self.maker(K, marks, values, name_of, values.form_spec)
 
     def thing_head(self, s):
@@ -26766,8 +26767,8 @@ class Compiler:
             step.waits = waiting
         if ret_mode == "set" and (ret_target.target[0] != "var" or ret_target.target[1] in self.globals.names):
             self.changing(step)
-        if proc.unit is not None and proc.unit.kind == "library":
-            step.sym = SOpaque(f"the {proc.unit.name} library", line)
+        if proc.unit is not None and proc.unit.kind == "library" and not proc.sym_body:
+            step.sym = detailed(SOpaque(f"the {proc.unit.name} library", line), verb=proc.verb, library=proc.unit.name)
         else:
             sym_target = None
             if ret_mode == "set" and ret_target is not None:
