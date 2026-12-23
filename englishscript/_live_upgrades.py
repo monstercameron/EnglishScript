@@ -1711,7 +1711,7 @@ def _apply_shape_spec(world, slot: ShapeSlot, next_rev: int, spec: ShapeRevision
                 seen[vkey] = thing
             world.unique_index[(rk, rp)] = seen
     for thing in things:
-        for rule in world.rules_for(spec.kind_name):
+        for rule in world.rules_for(thing.kind):
             if not rule.fn(world, thing):
                 raise EnglishError(
                     f'That would break a rule: "{rule.text}"',
@@ -1763,7 +1763,7 @@ def _apply_shape_restore(world, slot: ShapeSlot, target_rev: int):
                     seen[world._key(val)] = thing
             world.unique_index[(rk, rp)] = seen
     for thing in things:
-        for rule in world.rules_for(slot.kind_name):
+        for rule in world.rules_for(thing.kind):
             if not rule.fn(world, thing):
                 raise EnglishError(
                     f'That would break a rule: "{rule.text}"',
@@ -2098,7 +2098,7 @@ def _apply_chapter_data(world, cslot: ChapterSlot, data: ChapterRevisionData):
         for thing in world.things.get(kname, ()):
             if thing.removed:
                 continue
-            for rule in world.rules_for(kname):
+            for rule in world.rules_for(thing.kind):
                 if not rule.fn(world, thing):
                     raise EnglishError(
                         f'That would break a rule: "{rule.text}"',

@@ -498,6 +498,7 @@ A | An <kind> [(plural <word>)] is a kind of <kind>.
 
 - The new kind keeps every property, starting value, adjective, worked-out property and rule of the kind it extends. It may add its own properties in one `A <kind> has ...` sentence (and `also has` / `starts with`), and may not redefine any of its parent's.
 - A thing of the new kind fits wherever its parent kind is expected: as a role, in a property, and in the parent kind's groups.
+- A rule about a kind also holds when one of its things is changed through the parent kind: `Hurt a creature` can't break a rule about knights.
 - Every kind extends the built-in root kind `thing` (`A ghost is a kind of thing.` makes a kind with no properties of its own). `thing` and `kind` are recognised only in these forms and as a type in brackets, so they remain free as ordinary names.
 - Inside an `If` whose condition is `<thing> is a | an <kind>`, the thing counts as that kind (and `<thing>` may be an optional property or variable).
 

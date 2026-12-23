@@ -1363,6 +1363,10 @@ def prove_file(filename, source, folder, write_case=None, *, strict_guarantees=F
     for text in proved_rules:
         printed = True
         print(f'Proved rule: "{text}"')
+    unsettled = compiler.unsettled_rules
+    for text in unsettled:
+        printed = True
+        print(f'CAN\'T TELL for every change: "{text}"')
     if write_case:
         target = next((r for r in failed if getattr(r, "replay_transcript", None) or r.transcript), None)
         if target is not None:
@@ -1385,10 +1389,10 @@ def prove_file(filename, source, folder, write_case=None, *, strict_guarantees=F
         else:
             printed = True
             print("(No failing case to write.)")
-    if not promises and not proved_rules and not rule_warns:
+    if not promises and not proved_rules and not rule_warns and not unsettled:
         print(("\n" if printed else "") + "No promises or rules to check.")
         return 0
-    summary = f"{len(held)} held, {len(failed)} did not hold, {len(unknown)} couldn't tell."
+    summary = f"{len(held)} held, {len(failed)} did not hold, {len(unknown) + len(unsettled)} couldn't tell."
     if proved_rules or rule_warns:
         rule_parts = []
         if proved_rules:

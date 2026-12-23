@@ -2531,6 +2531,7 @@ class Compiler:
         self.change_promises = []
         self.proof_results = []
         self.proved_rules = []
+        self.unsettled_rules = []
         self.fixed_syms = {}
         self.has_keeps_or_settled = False
         self.keep_and_settled_changes = []
@@ -19829,7 +19830,7 @@ class Compiler:
                 dir_op, dir_src, all_g, all_f, all_r, all_c, s.line, value.span, owner_cur,
             ))
             value, _ = self.wrap_for_refinement(s, value, want, line)
-            if K.rules or K.history_rules:
+            if self.may_be_ruled(K.name):
                 self.record_oracle_dep(value)
         finally:
             self.current_reaction_effects = saved_rx
@@ -19862,7 +19863,7 @@ class Compiler:
         if keeper_name is not None:
             from . import _live_upgrades
             return _live_upgrades.compile_rewritable_keeper(self, s, K, fname, thing_slot, each, want, value.text, keeper_name)
-        vf, kind, rules_of = value.fn, K.name, K.name
+        vf, kind = value.fn, K.name
         ftype = want
 
         def set_one(world, thing, env, bucket):
@@ -19873,7 +19874,7 @@ class Compiler:
             if isinstance(new, Thing):
                 alive(new)
             thing.fields[fname] = new
-            for rule in world.rules_for(rules_of):
+            for rule in world.rules_for(thing.kind):
                 if not rule.fn(world, thing):
                     thing.fields[fname] = old
                     raise EnglishError(f'That would break a rule: "{rule.text}"', stage="run", recoverable=True,
@@ -20318,7 +20319,7 @@ class Compiler:
                             if isinstance(new, Thing):
                                 alive(new)
                             widget.fields[fname] = new
-                            for rule in inner_world.rules_for(w_kind):
+                            for rule in inner_world.rules_for(widget.kind):
                                 if not rule.fn(inner_world, widget):
                                     widget.fields[fname] = old
                                     raise EnglishError(
@@ -22468,7 +22469,7 @@ class Compiler:
                 validate(self.structured.bounds, K.word, fname, old, value)
             env.world.check_and_update_unique(thing, fname, old, value)
             thing.fields[fname] = value
-            for rule in () if env.world.pairing else env.world.rules_for(K.name):
+            for rule in () if env.world.pairing else env.world.rules_for(thing.kind):
                 if not rule.fn(env.world, thing):
                     thing.fields[fname] = old
                     env.world.check_and_update_unique(thing, fname, value, old)
@@ -22887,7 +22888,7 @@ class Compiler:
                 self.verb.target_write_sources.setdefault(tkey, set()).update(
                     new.source_deps | policy_syntax.current_pc_source_deps(self)
                 )
-            if K.rules or K.history_rules:
+            if self.may_be_ruled(K.name):
                 self.record_oracle_dep(new)
             self.record_atomic_mutation(kind=K.name)
         elif target.target[0] == "entry":
@@ -22925,7 +22926,7 @@ class Compiler:
                     fkey, f"{article(K.word)}'s {fname}", value.text,
                     dir_op, dir_src, all_g, all_f, all_r, all_c, s.line, value.span, owner_cur,
                 ))
-                if K.rules or K.history_rules:
+                if self.may_be_ruled(K.name):
                     self.record_oracle_dep(new)
                 self.record_atomic_mutation(kind=K.name)
             elif inner.target[0] == "var":
@@ -23483,7 +23484,13 @@ class Compiler:
         return None
 
     def ruled(self, key):
-        return key[0] == "field" and key[1] in self.kinds and bool(self.kinds[key[1]].rules or self.kinds[key[1]].history_rules)
+        return key[0] == "field" and key[1] in self.kinds and self.may_be_ruled(key[1])
+
+    def may_be_ruled(self, kind_name):
+        """Whether a thing of this kind, or of one of its subkinds, may have a rule to keep."""
+        return any((kind.rules or kind.history_rules)
+                   and (kind_name in self.ancestors(name) or name in self.ancestors(kind_name))
+                   for name, kind in self.kinds.items())
 
     def refuse_conflict(self, line, starts, a, b, conflict, how):
         key, what = conflict
@@ -28797,6 +28804,8 @@ class Compiler:
                     self.note_at(res.line, "promise proved for every case")
         self.proof_results = final_results
         self.proved_rules = [text for text, ok in verifier.rule_checked.items() if ok and text not in verifier.rule_broken]
+        reported = {res.rule_text for res in final_results}
+        self.unsettled_rules = [text for text, ok in verifier.rule_checked.items() if not ok and text not in reported]
         proved_set = set(self.proved_rules)
         for K in self.kinds.values():
             for rule in [*K.rules, *K.history_rules]:

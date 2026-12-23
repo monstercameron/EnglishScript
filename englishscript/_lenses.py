@@ -454,7 +454,7 @@ def _write_fields(env, thing, K, changed, steps):
     try:
         for step in steps:
             step(env)
-        for rule in world.rules_for(K.name):
+        for rule in world.rules_for(thing.kind):
             if not rule.fn(world, thing):
                 raise EnglishError(f'That would break a rule: "{rule.text}"', stage='run', recoverable=True,
                                    hint=f"({thing.name}'s {_joined(changed)} change together.)", teach='rule_broken')

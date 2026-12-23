@@ -103,7 +103,7 @@ def _source_shape(program):
     compiler = program.compiler
     forbidden = (
         "procs", "libraries", "library_units", "project_values", "reaction_effects", "settled_effects",
-        "keeper_effects", "proved_rules", "unique_rules", "provider_procs", "contract_effect_checks",
+        "keeper_effects", "proved_rules", "unsettled_rules", "unique_rules", "provider_procs", "contract_effect_checks",
         "depends_only_rules", "rule_metadata", "pending_authority_rules", "authority_rules",
         "no_opinion_establish_rules", "keep_cycle_rules", "ui_keep_rules",
         "rule_for", "conflict_checks", "parallel_safety_checks", "authority_checks",

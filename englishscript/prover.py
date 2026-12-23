@@ -2735,16 +2735,15 @@ class Verifier:
         rules = getattr(self.compiler, "unique_rules", ())
         if not rules or kind_name is None:
             return
-        matching = [r for r in rules if r.prop == prop and self._is_subkind(kind_name, r.kind)]
+        matching = [r for r in rules if r.prop == prop and (
+            self._is_subkind(kind_name, r.kind) or tid not in state.exact_things and self._is_subkind(r.kind, kind_name))]
         if not matching:
             return
         for rule in matching:
-            key = (rule.kind, rule.prop, rule.text)
+            self.rule_checked.setdefault(rule.text, True)
             if isinstance(new_val, tuple) and new_val == ("lit", None):
-                self.rule_checked[key] = True
                 continue
             if not is_create and old_val is not None and self._provably_eq_vals(state, old_val, new_val):
-                self.rule_checked[key] = True
                 continue
             if isinstance(new_val, tuple) and new_val[0] == "unknown":
                 self._mark_unique_result(rule, "unknown", line, f'I can\'t tell whether this keeps "{rule.text}"', pre_state, fail_bucket)
@@ -2755,7 +2754,6 @@ class Verifier:
                     proved_absent = True
                     break
             if proved_absent:
-                self.rule_checked[key] = True
                 continue
             collision = None
             all_distinct = True
@@ -2783,16 +2781,14 @@ class Verifier:
                 self._mark_unique_result(rule, "fails", line, msg, pre_state, fail_bucket)
                 continue
             if all_distinct and self.in_top_level and not state.open_world:
-                self.rule_checked[key] = True
                 continue
             msg = f'I can\'t tell whether another {rule.kind} already has that {rule.prop} ("{rule.text}").'
             self._mark_unique_result(rule, "unknown", line, msg, pre_state, fail_bucket)
 
     def _mark_unique_result(self, rule, status, line, msg, pre_state, fail_bucket):
-        key = (rule.kind, rule.prop, rule.text)
-        self.rule_checked[key] = True
+        self.rule_checked[rule.text] = False
         if status == "fails":
-            self.rule_broken[key] = True
+            self.rule_broken[rule.text] = True
         if fail_bucket is not None and pre_state is not None:
             fail_bucket.append(pre_state.copy())
         if self.fail_record is not None and pre_state is not None:
@@ -2828,6 +2824,16 @@ class Verifier:
             K = self.compiler.kinds[cur]
             rules.extend(getattr(K, which))
             cur = K.parent
+        return rules
+
+    def _rules_of_thing(self, state, tid, kind_key=None, which="rules"):
+        """The rules a thing may have to keep: a thing known only by its kind may belong to any subkind."""
+        kind_key = state.thing_kinds.get(tid) or kind_key
+        rules = self._kind_rules(kind_key, which)
+        if kind_key is not None and tid not in state.exact_things:
+            for name, kind in self.compiler.kinds.items():
+                if name != kind_key and self._is_subkind(name, kind_key):
+                    rules.extend(getattr(kind, which))
         return rules
 
     def _is_subkind(self, sub, anc):
@@ -7026,7 +7032,8 @@ class Verifier:
                                     if isinstance(val, tuple) and val[0] == "unknown":
                                         self._mark_rules_unknown_for_prop(kind_key, step.prop)
                                         if self.fail_record is not None and kind_key is not None:
-                                            for rule in [*self._kind_rules(kind_key), *self._kind_rules(kind_key, "history_rules")]:
+                                            for rule in [*self._rules_of_thing(tst, tid, kind_key),
+                                                         *self._rules_of_thing(tst, tid, kind_key, "history_rules")]:
                                                 rprops = getattr(rule, "props", ()) or ((rule.prop,) if getattr(rule, "prop", None) else ())
                                                 if step.prop in rprops:
                                                     self._record_failure(
@@ -7034,7 +7041,7 @@ class Verifier:
                                                         f'I can\'t tell whether it can break "{rule.text.rstrip(".")}"',
                                                         kind="broken rule",
                                                     )
-                                        if fail_bucket is not None and kind_key is not None and self._kind_rules(kind_key):
+                                        if fail_bucket is not None and kind_key is not None and self._rules_of_thing(tst, tid, kind_key):
                                             fail_bucket.append(pre_tst)
                                     elif self.paired is not None:
                                         self.paired.append((tid, step.prop, step.line, step.expr_text, old_val))
@@ -8575,8 +8582,7 @@ class Verifier:
             )
             if not affected:
                 continue
-            key = (rule.kind, rule.prop, rule.text)
-            self.rule_checked[key] = False
+            self.rule_checked[rule.text] = False
             if getattr(rule, "provably", False):
                 self.results.append(ProofResult(
                     "unknown", line,
@@ -9199,6 +9205,10 @@ class Verifier:
         return [st]
 
     def _mark_rules_unknown_for_prop(self, kind_key, prop, line=None):
+        for rule in getattr(self.compiler, "unique_rules", ()):
+            if prop in (rule.prop, "*") and (kind_key is None or self._is_subkind(kind_key, rule.kind)
+                                             or self._is_subkind(rule.kind, kind_key)):
+                self.rule_checked[rule.text] = False
         for k, K in self.compiler.kinds.items():
             if kind_key is not None and not (self._is_subkind(kind_key, k) or self._is_subkind(k, kind_key)):
                 continue
@@ -9244,7 +9254,7 @@ class Verifier:
             for state in after:
                 checked = set()
                 for tid, prop, line, text, old in writes:
-                    for rule in self._kind_rules(state.thing_kinds.get(tid)):
+                    for rule in self._rules_of_thing(state, tid):
                         props = getattr(rule, "props", ()) or (getattr(rule, "prop", None),)
                         if prop in props and (tid, id(rule)) not in checked:
                             checked.add((tid, id(rule)))
@@ -9257,7 +9267,7 @@ class Verifier:
         kind_key = state.thing_kinds.get(tid)
         if kind_key is None:
             return
-        for rule in self._kind_rules(kind_key):
+        for rule in self._rules_of_thing(state, tid):
             rprops = getattr(rule, "props", ()) or ((rule.prop,) if getattr(rule, "prop", None) else ())
             if prop not in rprops:
                 continue
@@ -9307,6 +9317,12 @@ class Verifier:
             extra_vids_fn=extra_v,
             filter_inputs=True,
         )
+        may_apply = not self._is_subkind(kind_key, owner_slot)
+        if res.status == "fails" and may_apply:
+            from .compiler import article
+            res.status = "unknown"
+            res.message = f'I can\'t tell whether this keeps "{rule_clean}" when {self._thing_label(sub, tid)} is {article(owner_slot)}.'
+            res.counterexample = res.transcript = None
         if res.status == "fails":
             self.rule_broken[rule.text] = True
             res.rule_text = rule.text
@@ -9319,7 +9335,7 @@ class Verifier:
             self.rule_checked[rule.text] = False
             if fail_bucket is not None and pre_state is not None:
                 fail_bucket.append(pre_state.copy())
-            if getattr(rule, "provably", False):
+            if may_apply or getattr(rule, "provably", False):
                 res.rule_text = rule.text
                 self.results.append(res)
             self._record_failure("unknown", sub, line, f'I can\'t tell whether it can break "{rule_clean}"', kind="broken rule")
@@ -9327,7 +9343,7 @@ class Verifier:
     def _check_history_rules(self, state, tid, prop=None, before=None, line=None, expr_text="", pre_state=None,
                              fail_bucket=None):
         """Check a change against the rules about what a thing was before it."""
-        for rule in self._kind_rules(state.thing_kinds.get(tid), "history_rules"):
+        for rule in self._rules_of_thing(state, tid, which="history_rules"):
             if rule.prop is not None and rule.prop != prop:
                 continue
             if rule.sym is None or before is None or before[0] == "unknown":

@@ -1157,6 +1157,18 @@ def _extract_field_rule_interval(rule, kind_name: str, field_name: str, is_perma
     return extract(sym, False)
 
 
+def _parents_of_ruled_kinds(kinds):
+    """The kinds whose fields may also have to keep a subkind's rule."""
+    found = set()
+    for kind in kinds.values():
+        if kind.rules or kind.history_rules:
+            parent = kind.parent
+            while parent is not None and parent not in found:
+                found.add(parent)
+                parent = kinds[parent].parent
+    return found
+
+
 def _collect_kind_layouts_and_rules(
     program,
     compiler,
@@ -1197,13 +1209,14 @@ def _collect_kind_layouts_and_rules(
                     first_use_idx[p.type] = idx
 
     temp_lowerer = _Lowerer("<kinds>", compiler=compiler, use_proof_facts=use_proof_facts)
+    ruled_parents = _parents_of_ruled_kinds(kinds_dict)
     layouts: dict[str, KindLayout] = {}
     field_rule_intervals: dict[str, dict[str, _Interval]] = {}
     kind_active_rules: dict[str, list] = {}
     for kname, K in kinds_dict.items():
         if kname.startswith("\0") or getattr(K, "parent", None) is not None or getattr(K, "is_record", False):
             continue
-        if getattr(K, "history_rules", ()) or getattr(K, "props", None):
+        if getattr(K, "history_rules", ()) or getattr(K, "props", None) or kname in ruled_parents:
             continue
         perm = set(getattr(K, "permanent_fields", ()) or ())
         if not perm:
