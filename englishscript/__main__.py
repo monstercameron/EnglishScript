@@ -947,6 +947,11 @@ def _integer_seed(value, parser):
         parser.error("--diff needs --seed to be a whole number")
 
 
+def _diff_case(case):
+    given = " and ".join(f"{role} is {value}" for role, value in case["inputs"].items())
+    return f"{'when ' + given if given else 'always'}: {case['old_value']} → {case['new_value']}"
+
+
 def _print_diff_report(report):
     print("Semantic comparison")
     print(f"Old syntax hash: {report.get('old_ast_sha256', 'unavailable')}")
@@ -957,10 +962,13 @@ def _print_diff_report(report):
         method = item.get("method", "unknown")
         name = item.get("name", "unnamed behavior")
         if status == "changed" and method == "symbolic":
-            witness = item.get("witness") or item.get("counterexample") or {}
-            print(f"Changed, exact counterexample for {name}: {json.dumps(witness, ensure_ascii=False)}")
+            only = {"higher": ", and is never lower", "lower": ", and is never higher"}.get(item.get("direction"), "")
+            print(f"Changed: {name}{only}. Exact examples:")
+            for case in item.get("cases") or [item["witness"]]:
+                print("  " + _diff_case(case))
         elif status == "changed":
             print(f"Changed in sampled runs for {name}; this is empirical, not an exact guarantee.")
+            print("  " + _diff_case(item["witness"]))
         elif status == "equivalent" and method == "symbolic":
             print(f"Equivalent under the checked symbolic conditions: {name}")
         elif status == "no_difference_found":
@@ -969,6 +977,9 @@ def _print_diff_report(report):
             print(f"{status.replace('_', ' ').capitalize()} for {name}: {item.get('note') or item.get('message', method)}")
     for item in report.get("signature_changes", []):
         print(f"Signature change: {item.get('message', item.get('name', 'unknown'))}")
+    for item in report.get("description_changes", []):
+        print(f'Description change: "{item["property"]}" of {item["kind"]} was {item["old_type"] or "not there"}, '
+              f'and is {item["new_type"] or "not there"} now.')
     for value in report.get("added_values", []):
         print(f"Added worked-out value: {value}")
     for value in report.get("removed_values", []):
@@ -979,6 +990,10 @@ def _print_diff_report(report):
         print(f"Removed verb: {verb}")
     for promise in report.get("broken_promises", []):
         print(f"Promise no longer holds: {promise.get('claim')} ({promise.get('new_status')})")
+        if promise.get("message"):
+            print("  " + promise["message"])
+    for claim in report.get("unstated_promises", []):
+        print(f"Promise no longer written, but it still holds: {claim}")
     print(f"Samples: {report.get('samples', 0)}; seed: {report.get('seed', 0)}")
 
 
@@ -1044,10 +1059,7 @@ def _print_removal_report(report):
         what = f'"{item["verb"]}"' if item["verb"] else "Rule at line " + str(item["line"])
         print(f"{what} {item['effect']}: {item['limit']}")
     for item in report.get("changed_values", []):
-        witness = item["witness"]
-        given = " and ".join(f"{role} is {value}" for role, value in witness["inputs"].items())
-        print(f'"{item["name"]}" gives a different answer' + (f" when {given}" if given else "") +
-              f": {witness['old_value']} became {witness['new_value']}")
+        print(f'"{item["name"]}" gives a different answer {_diff_case(item["witness"])}')
     for incident in report.get("incidents", []):
         change = incident["change"]
         if change:

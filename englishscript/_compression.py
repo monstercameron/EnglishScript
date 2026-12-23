@@ -319,7 +319,7 @@ def simplify_report(source, *, folder=None, name=None, budget=256):
                                            item.get("name") == workout.name), None)
                         if (comparison and comparison.get("status") == "equivalent" and
                                 comparison.get("method") == "symbolic" and
-                                not diff.get("broken_promises") and
+                                not diff.get("broken_promises") and not diff.get("unstated_promises") and
                                 not diff.get("signature_changes")):
                             repeated = (_term_key(workout.sym_body[0].branches[0][1][0].expr) ==
                                         _term_key(workout.sym_body[0].else_steps[0].expr))
@@ -397,7 +397,7 @@ def simplify_report(source, *, folder=None, name=None, budget=256):
                                if item.get("kind") == "workout" and item.get("name") == workout.name), None)
             if (comparison and comparison.get("status") == "equivalent" and
                     comparison.get("method") == "symbolic" and
-                    not diff.get("broken_promises") and not diff.get("signature_changes")):
+                    not diff.get("broken_promises") and not diff.get("unstated_promises") and not diff.get("signature_changes")):
                 accepted = {
                     "before": answer.line.text.strip(),
                     "proposed": candidate_source.splitlines()[answer.line.number - 1].strip(),

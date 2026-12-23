@@ -5,7 +5,7 @@ import json
 import unicodedata
 
 from .lexer import EnglishError
-from .prover import SFind
+from .prover import SAssign, SAugAssign, SBin, SBool, SCmp, SConst, SFail, SFind, SIf, SNoop, SNot, SReturn, SSeq
 
 
 _CRITIC_OMIT_KEYS = frozenset({
@@ -185,3 +185,77 @@ def parse_critic_reply(reply):
             refuse("A critic question contains console-control text.")
         questions.append(question)
     return questions
+
+
+FLIPPED = {">=": "<", "<": ">=", ">": "<=", "<=": ">", "==": "!=", "!=": "=="}
+
+
+def _facts(condition, holds=True):
+    """What a condition says about the order of two values: {("at least", a, b), ("not zero", a)}."""
+    if isinstance(condition, SNot):
+        return _facts(condition.inner, not holds)
+    if isinstance(condition, SBool) and condition.op == ("and" if holds else "or"):
+        return frozenset().union(*(_facts(part, holds) for part in condition.parts))
+    if not isinstance(condition, SCmp) or condition.op not in FLIPPED:
+        return frozenset()
+    op = condition.op if holds else FLIPPED[condition.op]
+    left, right = condition.left, condition.right
+    if op in ("<", "<="):
+        left, right, op = right, left, op.replace("<", ">")
+    found = {("at least", left, right)} if op in (">", ">=", "==") else set()
+    for value, other, above in ((left, right, True), (right, left, False)):
+        if not isinstance(other, SConst) or isinstance(other.value, (bool, str)):
+            continue
+        beyond = other.value > 0 if above else other.value < 0
+        if (op == "!=" and other.value == 0 or op == ">" and (beyond or other.value == 0)
+                or op == ">=" and beyond or op == "==" and other.value != 0):
+            found.add(("not zero", value))
+    return frozenset(found)
+
+
+def _is_guarded(step, facts):
+    from .describe import _walk_expr
+
+    risky = []
+    _walk_expr(step.expr, lambda node: risky.append(node) if isinstance(node, SBin) and node.op in "-/" else None)
+    return bool(risky) and all(
+        ("at least", node.left, node.right) in facts if node.op == "-" else ("not zero", node.right) in facts
+        for node in risky if not (node.op == "/" and isinstance(node.right, SConst) and node.right.value))
+
+
+def stated_facts(taught):
+    """What "works only when" promises about the roles of a verb or a worked-out value."""
+    return frozenset().union(*(_facts(condition) for condition, _ in taught.pre_clauses))
+
+
+def _changes_nothing(step):
+    from .describe import _collect_steps_recursive
+
+    seen = []
+    _collect_steps_recursive((step,), seen.append)
+    return all(isinstance(inner, (SNoop, SReturn, SFail, SIf, SSeq)) for inner in seen)
+
+
+def _leaves(body):
+    return bool(body) and isinstance(body[-1], (SReturn, SFail))
+
+
+def guarded_lines(steps, facts=frozenset()):
+    """Lines whose subtractions and divisions a condition around or before them has made safe."""
+    found = []
+    for step in steps or ():
+        if isinstance(step, SSeq):
+            found += guarded_lines(step.steps, facts)
+        elif isinstance(step, SIf):
+            otherwise = facts
+            for condition, body in step.branches:
+                found += guarded_lines(body, otherwise | _facts(condition))
+                otherwise = otherwise | _facts(condition, holds=False)
+            found += guarded_lines(step.else_steps, otherwise)
+        elif isinstance(step, (SAssign, SReturn)) and _is_guarded(step, facts):
+            found.append(step.line)
+        if step is not None and not _changes_nothing(step):
+            facts = frozenset()
+        elif isinstance(step, SIf) and not step.else_steps and all(_leaves(body) for _, body in step.branches):
+            facts = otherwise
+    return found

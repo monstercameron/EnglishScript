@@ -5702,6 +5702,10 @@ In every case, the number of items in results is 2.
 In every case, results is in order of cost.
 ```
 
+#### Ask what a program leaves open
+
+`python -m englishscript loan.english --questions` lists, without a model, what the program does not say: a judge's chance compared with one cutoff and no middle band, a judge, model or web request with no fallback, a verb that changes things with no `may` rule in a program that uses them, a choice property that is set without saying which moves are allowed, money that may go below zero or a divisor that may be zero, a lookup or `Find` with nothing to do when it finds nothing, and a kind with confidential properties near a model without `depends only on`. A condition around the sum, one before it that leaves first, or a `works only when` answers the money and divisor questions. `--critic --model SPEC` also asks a model for questions about the subject itself. Its questions are advice. They change nothing in the program.
+
 #### Ask why a line exists and what it holds back
 
 A promise, a rule or a `may` sentence can end with its reason and with the recorded answers of the incident behind it.
@@ -5866,7 +5870,7 @@ To work out the discount (USD) of an order (USD):
   The answer is 15% of the order.
 ```
 
-With `pricing_v1.english` defining a 10% discount for every nonnegative order, the compatibility promise holds symbolically. A 5% replacement produces a counterexample. The focused tests cover both outcomes. The separate `--diff` command can use seeded samples when symbolic comparison is unsupported, but labels those results empirical; a finite sample cannot prove equivalence. Worked-out values are the supported comparison target: matching actions are skipped, and unsupported calculations are not promoted to universal proofs. The public `--diff` behavior is covered by `tests/test_cli_integration.py` and `tests/test_sa_1_37_e12.py`.
+With `pricing_v1.english` defining a 10% discount for every nonnegative order, the compatibility promise holds symbolically. A 5% replacement produces a counterexample. The focused tests cover both outcomes. The separate `--diff` command can use seeded samples when symbolic comparison is unsupported, but labels those results empirical; a finite sample cannot prove equivalence. For an exact comparison, the report gives one example from every region of the inputs where the answers differ, such as `when price is $101: $10.1 → $15.15`, and says when the new answer is never higher or never lower. Worked-out values are compared, and so are verbs that only give a value back. Verbs that change things are skipped, and unsupported calculations are not promoted to universal proofs. Properties that a kind gained, lost or gave another type are listed. A promise that the new version no longer writes is checked on its new steps, so the report says whether it still holds. The public `--diff` behavior is covered by `tests/test_cli_integration.py` and `tests/test_sa_1_37_e12.py`.
 
 #### Keep exact ranges and shared dependencies (1.38)
 

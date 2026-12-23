@@ -2,12 +2,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from fractions import Fraction
+import copy
 import hashlib
 import json
 import math
 import os
 from pathlib import Path, PureWindowsPath
 import re
+from types import SimpleNamespace
 
 from .compiler import (
     Compiler,
@@ -28,8 +30,10 @@ from ._contracts import actor_may_call, authority_rule_metadata, authority_rules
 from ._questions import (
     add_source_evidence,
     critic_request_state,
+    guarded_lines,
     missing_find_policy_questions,
     parse_critic_reply,
+    stated_facts,
     web_mutation_questions,
 )
 from ._intent import goal_questions, review_notes
@@ -84,6 +88,7 @@ from .prover import (
     Verifier,
     _CantTell,
     _format_val,
+    rename_sym_roles,
 )
 from .runtime import (
     Env,
@@ -1766,11 +1771,15 @@ def _remap_sym_val(val, shared_count, offset):
     return val
 
 
+SHARED_SOURCES = {"field", "var", "adj"}
+
+
 def _outside_values(state):
     """What a value read outside its roles: properties by thing, and the program's own variables by name."""
     variables = {("variable", meta.label): state.env.get(name) for meta in state.metas if meta.source == "var"
                  for name in (meta.label.removeprefix("the "),)}
-    return {**state.fields, **{key: value for key, value in variables.items() if value is not None}}
+    marks = {("adjective", *key): value for key, value in state.adjs.items()}
+    return {**state.fields, **marks, **{key: value for key, value in variables.items() if value is not None}}
 
 
 def _share_outside_values(merged, old_st, new_st, base_count):
@@ -1906,6 +1915,7 @@ def _symbolic_compare_workouts(old_compiler, new_compiler, old_w, new_w):
                 "empirical": False,
                 "note": "The previous workout has no symbolically reachable input, so equivalence is not established.",
             }
+        cases = []
         for base_st in base_states:
             base_count = len(base_st.metas)
             old_returns = []
@@ -1966,44 +1976,47 @@ def _symbolic_compare_workouts(old_compiler, new_compiler, old_w, new_w):
                     sat_pair, _ = merged.check_sat()
                     if not sat_pair:
                         continue
-                    if (isinstance(oa, tuple) and oa[0] == "rat"
-                            and isinstance(na, tuple) and na[0] == "rat"):
+                    if not (isinstance(oa, tuple) and isinstance(na, tuple)):
+                        return None
+                    probes = []
+                    if oa[0] == na[0] == "rat":
                         diff_term = oa[1] - na[1]
                         if diff_term.is_const() and diff_term.const == 0:
                             continue
-                        for op in ("<", ">"):
+                        for op, direction in (("<", "higher"), (">", "lower")):
                             probe = merged.copy()
                             probe.add_lin(diff_term, op, Fraction(0))
-                            ok, model = probe.check_sat()
-                            if ok:
-                                return {
-                                    "name": old_w.name,
-                                    "kind": "workout",
-                                    "status": "changed",
-                                    "method": "symbolic",
-                                    "empirical": False,
-                                    "witness": _extract_witness(probe, model, old_w.params, oa, na, old_w.type),
-                                }
-                    elif (isinstance(oa, tuple) and oa[0] in ("lit", "sym")
-                          and isinstance(na, tuple) and na[0] in ("lit", "sym")):
+                            probes.append((probe, direction))
+                    elif oa[0] in ("lit", "sym") and na[0] in ("lit", "sym"):
                         if oa == na:
                             continue
                         probe = merged.copy()
                         probe.add_neq(oa, na)
-                        ok, model = probe.check_sat()
-                        if ok:
-                            return {
-                                "name": old_w.name,
-                                "kind": "workout",
-                                "status": "changed",
-                                "method": "symbolic",
-                                "empirical": False,
-                                "witness": _extract_witness(probe, model, old_w.params, oa, na, old_w.type),
-                            }
+                        probes.append((probe, "different"))
                     else:
                         return None
+                    for probe, direction in probes:
+                        ok, model = probe.check_sat()
+                        if not ok:
+                            continue
+                        if any(meta.source not in SHARED_SOURCES for meta in merged.metas[base_count:]):
+                            return None
+                        cases.append({**_extract_witness(probe, model, old_w.params, oa, na, old_w.type),
+                                      "direction": direction})
             if old_fails or new_fails:
                 return None
+        if cases:
+            directions = {case["direction"] for case in cases}
+            return {
+                "name": old_w.name,
+                "kind": "workout",
+                "status": "changed",
+                "method": "symbolic",
+                "empirical": False,
+                "witness": {key: cases[0][key] for key in ("inputs", "old_value", "new_value")},
+                "cases": cases,
+                "direction": directions.pop() if len(directions) == 1 else "mixed",
+            }
         return {
             "name": old_w.name,
             "kind": "workout",
@@ -2174,6 +2187,57 @@ def _promise_key(res):
     return res.rule_text or _line_text(res.line) or res.message
 
 
+def _dropped_promises(new_compiler, old, new, verify):
+    """Check what the old version promised of a value or a verb, and the new one no longer says, on the new steps."""
+    kept = set(_extract_clause_texts(new.post_clauses, new.post_line))
+    roles = {before.name: after.name for before, after in zip(old.params, new.params)}
+    found = {}
+    for condition, line in old.post_clauses:
+        if _line_text(line) in kept or isinstance(condition, SUnknown):
+            continue
+        checked = copy.copy(new)
+        checked.post_clauses = ((rename_sym_roles(condition, roles), line),)
+        checked.post_sym, checked.post_line = checked.post_clauses[0]
+        checked.never_fails_line = checked.fail_line = checked.decreases_line = None
+        verifier = Verifier(new_compiler, check_rules=False)
+        getattr(verifier, verify)(checked)
+        result = next((result for result in verifier.results if result.line is line), None)
+        if result is not None:
+            found[_line_text(line)] = {"status": result.status, "message": result.message}
+    return found
+
+
+def _only_answers(proc):
+    return proc.return_type is not None and not proc.effects.changes and not (
+        proc.actual_effects or proc.actual_reads_external or proc.actual_asks_user or proc.actual_waits)
+
+
+def _compare_answers(old_compiler, new_compiler, old, new, samples, seed):
+    """Compare two versions of a verb that only gives a value back, as a worked-out value would be."""
+    if not (_only_answers(old) and _only_answers(new)):
+        return None
+    old, new = (SimpleNamespace(**vars(proc), name=proc.verb, type=proc.return_type, asks=False) for proc in (old, new))
+    found = (_symbolic_compare_workouts(old_compiler, new_compiler, old, new)
+             or _empirical_compare_workouts(old_compiler, new_compiler, old, new, samples, seed))
+    return {**found, "kind": "verb"}
+
+
+def _description_changes(old_compiler, new_compiler):
+    """Properties that a kind gained, lost or gave another type, for kinds that both versions describe."""
+    def described(compiler):
+        return {kind.word: {name: compiler.type_text(type_) for name, type_ in kind.fields.items()}
+                for kind in compiler.kinds.values() if kind.unit is not None and not getattr(kind.line, "library", None)}
+
+    old, new = described(old_compiler), described(new_compiler)
+    changes = []
+    for word in sorted(old.keys() & new.keys()):
+        for name in sorted(old[word].keys() | new[word].keys()):
+            before, after = old[word].get(name), new[word].get(name)
+            if before != after:
+                changes.append({"kind": word, "property": name, "old_type": before, "new_type": after})
+    return changes
+
+
 def semantic_diff(old_source, new_source, *, old_folder=None, new_folder=None, samples=500, seed=0) -> dict:
     old_results, old_proved_rules, old_compiler = prove_source(old_source, folder=old_folder)
     new_results, new_proved_rules, new_compiler = prove_source(new_source, folder=new_folder)
@@ -2244,7 +2308,7 @@ def semantic_diff(old_source, new_source, *, old_folder=None, new_folder=None, s
                 "message": f'In the previous version, "{vname}" takes different roles than in the new version, so they cannot be compared automatically.',
             })
         else:
-            compared.append({
+            compared.append(_compare_answers(old_compiler, new_compiler, op, np, samples, seed) or {
                 "name": vname,
                 "kind": "verb",
                 "status": "skipped",
@@ -2258,11 +2322,23 @@ def semantic_diff(old_source, new_source, *, old_folder=None, new_folder=None, s
     new_failed_map = {_promise_key(r): r.status for r in new_results if r.status != "holds"}
 
     preserved_promises = sorted(old_holding & new_holding)
-    broken_promises = []
+    dropped = {}
+    for name in old_workouts.keys() & new_workouts.keys():
+        if _params_signature(old_workouts[name].params) == _params_signature(new_workouts[name].params):
+            dropped.update(_dropped_promises(new_compiler, old_workouts[name], new_workouts[name], "verify_workout"))
+    for name in old_procs.keys() & new_procs.keys():
+        if _params_signature(old_procs[name].params) == _params_signature(new_procs[name].params):
+            dropped.update(_dropped_promises(new_compiler, old_procs[name], new_procs[name], "verify_procedure"))
+    broken_promises, unstated_promises = [], []
     for claim in sorted(old_holding - new_holding):
+        again = dropped.get(claim)
+        if again is not None and again["status"] == "holds":
+            unstated_promises.append(claim)
+            continue
         broken_promises.append({
             "claim": claim,
-            "new_status": new_failed_map.get(claim, "removed_or_unproved"),
+            "new_status": again["status"] if again else new_failed_map.get(claim, "removed_or_unproved"),
+            **({"message": again["message"]} if again else {}),
         })
     new_promises = sorted(new_holding - old_holding)
 
@@ -2276,8 +2352,10 @@ def semantic_diff(old_source, new_source, *, old_folder=None, new_folder=None, s
         "added_verbs": added_verbs,
         "removed_verbs": removed_verbs,
         "signature_changes": signature_changes,
+        "description_changes": _description_changes(old_compiler, new_compiler),
         "preserved_promises": preserved_promises,
         "broken_promises": broken_promises,
+        "unstated_promises": unstated_promises,
         "new_promises": new_promises,
         "seed": seed,
         "samples": samples,
@@ -2779,7 +2857,7 @@ def _check_lifecycle_and_authority_and_privacy_gaps(top_steps, compiler, display
                 _collect_steps_recursive(top_syms, find_ai)
                 fline = first_ai[0]
                 key = ("confidential_near_ai_without_depends", _line_file(fline, display_file), _line_number(fline))
-                if key not in seen:
+                if fline is not None and key not in seen:
                     seen.add(key)
                     questions.append({
                         "check": "confidential_near_ai_without_depends",
@@ -2803,6 +2881,7 @@ def analyze_questions(source, *, folder=None, name=None, critic_model=None) -> l
 
     top_syms = tuple(getattr(st, "sym", None) for st in steps)
     _walk_questions_block(top_syms, compiler, display_file, proved_set, questions, seen)
+    guarded = guarded_lines(top_syms)
 
     seen_procs = set()
     for _, proc in compiler.procs.every():
@@ -2815,6 +2894,7 @@ def analyze_questions(source, *, folder=None, name=None, critic_model=None) -> l
                 shape.sym_body, compiler, display_file, proved_set, questions, seen,
                 enclosing_never_fails=nf_ok,
             )
+            guarded += guarded_lines(shape.sym_body, stated_facts(shape))
     for _, w in compiler.workouts.every():
         if w.unit is not None and not getattr(w.line, "library", None):
             nf_ok = w.never_fails_line is not None and id(w.never_fails_line) in proved_nf_lines
@@ -2822,10 +2902,16 @@ def analyze_questions(source, *, folder=None, name=None, critic_model=None) -> l
                 w.sym_body, compiler, display_file, proved_set, questions, seen,
                 enclosing_never_fails=nf_ok,
             )
+            guarded += guarded_lines(w.sym_body, stated_facts(w))
     for _, rbody, _ in getattr(compiler, "reactions_sym", ()):
         _walk_questions_block(rbody, compiler, display_file, proved_set, questions, seen)
+        guarded += guarded_lines(rbody)
     for sbody, _ in getattr(compiler, "settled_sym", ()):
         _walk_questions_block(sbody, compiler, display_file, proved_set, questions, seen)
+        guarded += guarded_lines(sbody)
+    guarded = {(_line_file(line, display_file), line.number) for line in guarded}
+    questions = [question for question in questions if question["check"] != "unguarded_money_or_division"
+                 or (question["file"], question["line"]) not in guarded]
 
     _check_lifecycle_and_authority_and_privacy_gaps(steps, compiler, display_file, parsed_lines, questions, seen)
     questions.extend(goal_questions(compiler, display_file))

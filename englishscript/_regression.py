@@ -544,7 +544,8 @@ def comparison_changed(diff):
     return (any(item.get("status") == "changed" for item in diff.get("compared", []))
             or bool(diff.get("added_values") or diff.get("removed_values")
                     or diff.get("added_verbs") or diff.get("removed_verbs")
-                    or diff.get("signature_changes") or diff.get("broken_promises")))
+                    or diff.get("signature_changes") or diff.get("broken_promises")
+                    or diff.get("unstated_promises") or diff.get("description_changes")))
 
 
 def _uncompared_program_hash(compiler, serialize_lines, read_source):
