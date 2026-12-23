@@ -32,6 +32,7 @@ This branch contains development after the recorded 1.13.0 release. `python -m e
 - A built program shares a `For each` loop among the computer's cores when the result provably stays the same (#124).
 - Built programs can wait, run strands, use time limits, and use libraries written in English, seeded randomness and the working-out parts of the system and dynamics libraries (#121, #123).
 - On a Python without the global lock, a `For each ... at the same time` can run on several threads, with the same output (#130). Random draws inside such a loop are allowed now, and each round has its own.
+- Fixed: on a busy computer, waits that ended at almost the same time could go on in the wrong order, and a `Try within` could give up on a wait that had ended in time.
 - One program can run in several places: `lives on`, `may never leave`, `On the server:` and `--build-places` (#80).
 - A program can be written in Spanish. Its first line is `Este programa está escrito en español.` Problems are shown in Spanish too, and Spanish programs can use adjectives, `Cuando`, sets, maps and chapters (#95).
 - `python -m englishscript native program.english --backend lean -o program` builds a program through Lean and leaves out every rule check that Lean proves unnecessary (#91).

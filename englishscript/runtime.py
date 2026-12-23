@@ -1600,8 +1600,14 @@ class Strands:
             if hold is not None:
                 hold.leave()
 
+    def moment(self):
+        """The time to go by: the earliest end of a wait or limit that has passed, or else now, so that
+        a run that falls behind still carries things on in the order in which they came due."""
+        now, due = self.now(), self.strands_due()
+        return now if due is None else min(now, due)
+
     def ready(self):
-        now, best = self.now(), None
+        now, best = self.moment(), None
         for strand in self.strands:
             if not strand.done and (best is None or (strand.since, strand.order) < (best.since, best.order)) \
                     and self.can_go(strand, now):
@@ -1717,7 +1723,7 @@ class Strands:
 
     def given_up(self, strand):
         """The problem of the outermost limit that has given the strand up, or None."""
-        now = self.now()
+        now = self.moment()
         for limit in strand.limits:
             if limit.test is not None:
                 try:
@@ -1776,7 +1782,7 @@ class Strands:
         else:
             strand.resume = ("send", task.result())
 
-    def next_due(self):
+    def strands_due(self):
         due = None
         for strand in self.strands:
             times = [limit.deadline for limit in strand.limits if limit.deadline is not None]
@@ -1785,6 +1791,10 @@ class Strands:
             if strand.wait is not None and times:
                 soonest = min(times)
                 due = soonest if due is None else min(due, soonest)
+        return due
+
+    def next_due(self):
+        due = self.strands_due()
         if self.strands:
             from ._deadlines import next_due as obligation_due
             obligation = obligation_due(self.world)

@@ -358,6 +358,12 @@ static double clock_now(void) {
     return raw_monotonic() - g_started;
 }
 
+static double g_handed_over;
+
+static void hand_over(void) { g_handed_over = raw_monotonic(); }
+
+static void take_over(void) { g_started += raw_monotonic() - g_handed_over; }
+
 static int kind_field_count(int kind) {
     int n = 0;
     for (int f = 0; f < es_field_count; f++) {
@@ -851,18 +857,22 @@ static void give_up_wait_locked(es_strand_t *s) {
 static void yield_to_scheduler_locked(es_strand_t *self) {
     es_strand_save(&self->ctx);
     g_current = NULL;
+    hand_over();
     self->my_turn = false;
     tcond_broadcast(&g_sched_wake);
     while (!self->my_turn) tcond_wait(&self->wake, &g_lock);
+    take_over();
     g_current = self;
     es_strand_load(&self->ctx);
 }
 
 static void run_strand_step_locked(es_strand_t *s, bool on_sched) {
     if (on_sched) es_strand_save(&g_sched_ctx);
+    hand_over();
     s->my_turn = true;
     tcond_signal(&s->wake);
     while (s->my_turn) tcond_wait(&g_sched_wake, &g_lock);
+    take_over();
     if (on_sched) es_strand_load(&g_sched_ctx);
 }
 
@@ -928,6 +938,7 @@ static void *strand_entry(void *raw) {
     es_strand_t *self = (es_strand_t *)raw;
     tmutex_lock(&g_lock);
     while (!self->my_turn) tcond_wait(&self->wake, &g_lock);
+    take_over();
     g_current = self;
     es_strand_load(&self->ctx);
     if (!self->abandoned) {
@@ -958,6 +969,7 @@ static void *strand_entry(void *raw) {
     self->done = true;
     self->wait_kind = ES_WAIT_NONE;
     g_current = NULL;
+    hand_over();
     self->my_turn = false;
     tcond_broadcast(&g_sched_wake);
     tmutex_unlock(&g_lock);
@@ -1241,6 +1253,8 @@ void es_time_run(void (*program)(void)) {
     strand_begin_locked(main_strand_trampoline, NULL, (void *)program, true, NULL, NULL, NULL, 0);
     while (g_strand_count > 0) {
         double now = clock_now();
+        double passed = 0.0;
+        if (compute_next_due(&passed) && passed < now) now = passed;
         es_strand_t *s = pick_ready(now);
         if (s != NULL) {
             if (s->wait_kind != ES_WAIT_NONE && !s->has_pending_error && s->limit_count > 0) {
