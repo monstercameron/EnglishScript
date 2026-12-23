@@ -266,9 +266,10 @@ _EVERY_BACKEND = ("auto", "python", "numpy", "compute", "webgpu", "wgpu", "xdsl"
 BACKEND_SUPPORT = {
     **dict.fromkeys(("matmul", "add", "subtract", "multiply", "scale", "transpose", "relu", "leaky_relu",
                      "row_sum", "row_mean"), _EVERY_BACKEND),
-    **dict.fromkeys(("softmax", "relu_gradient"), ("auto", "python", "numpy", "compute", "xdsl")),
-    **dict.fromkeys(("sigmoid", "tanh", "gelu", "silu", "layer_norm", "row_max", "sigmoid_gradient",
-                     "tanh_gradient"), ("auto", "python", "numpy", "compute")),
+    **dict.fromkeys(("softmax", "relu_gradient"), _EVERY_BACKEND),
+    **dict.fromkeys(("sigmoid", "tanh", "sigmoid_gradient", "tanh_gradient"),
+                    ("auto", "python", "numpy", "compute", "webgpu", "wgpu")),
+    **dict.fromkeys(("gelu", "silu", "layer_norm", "row_max"), ("auto", "python", "numpy", "compute")),
 }
 
 
@@ -461,10 +462,14 @@ def _compute_backend(backend, capabilities=None, compute_backend=None):
         return None
     selected = compute_backend
     if backend in {"webgpu", "wgpu"}:
-        if capabilities is None:
-            raise ShapeError("the WebGPU backend requires explicit measured device capabilities")
-        if selected is None:
-            selected = compute.WgpuBackend()
+        from ..native import gpu_kernels
+        try:
+            if capabilities is None:
+                capabilities = gpu_kernels.measure_device()
+            if selected is None:
+                selected = gpu_kernels.graphics_card()
+        except compute.BackendUnavailable as error:
+            raise ShapeError(str(error)) from error
     return capabilities, selected
 
 
@@ -489,13 +494,20 @@ def _compute_real_eval(tensor, fn, expected_type):
     return _compute_tensor(wrapped, expected_type)
 
 
-def _check_supported_backend(operation, backend, capabilities=None):
+def _check_supported_backend(operation, backend):
     if backend not in _EVERY_BACKEND:
         raise ValueError("backend must be 'auto', 'python', 'numpy', 'compute', 'webgpu', 'wgpu', or 'xdsl'")
-    if backend in {"webgpu", "wgpu"} and capabilities is None:
-        raise ShapeError("the WebGPU backend requires explicit measured device capabilities")
     if backend not in BACKEND_SUPPORT[operation]:
         raise ShapeError(f"{operation} is not supported by the {backend} backend")
+
+
+def _graphics_card(operation, tensor, upstream=None):
+    from ..native import compute, gpu_kernels
+
+    try:
+        return _wrap_result(gpu_kernels.execute(operation, tensor, upstream), tensor.type)
+    except (compute.ComputeError, gpu_kernels.KernelError) as error:
+        raise ShapeError(str(error)) from error
 
 
 def _python_matmul(a, b):
@@ -696,7 +708,9 @@ def relu_gradient(value, upstream, backend="auto", capabilities=None, compute_ba
     tensor, gradient = _coerce_tensor(value), _coerce_tensor(upstream)
     if tensor.shape != gradient.shape:
         raise ShapeError("ReLU gradient and input shapes must match")
-    _check_supported_backend("relu_gradient", backend, capabilities)
+    _check_supported_backend("relu_gradient", backend)
+    if backend in {"webgpu", "wgpu"}:
+        return _graphics_card("relu", tensor, gradient)
     if backend == "xdsl":
         from ..native.tensor_mlir import execute_relu_gradient
         return execute_relu_gradient(tensor, gradient)
@@ -750,7 +764,9 @@ def _map_scalar(tensor, fn):
 def sigmoid(value, backend="auto", capabilities=None, compute_backend=None):
     tensor = _coerce_tensor(value)
     expected = sigmoid_type(tensor.type)
-    _check_supported_backend("sigmoid", backend, capabilities)
+    _check_supported_backend("sigmoid", backend)
+    if backend in {"webgpu", "wgpu"}:
+        return _graphics_card("sigmoid", tensor)
     if backend == "compute":
         return _compute_real_eval(tensor, lambda raw: ([_scalar_sigmoid(x) for x in raw] if tensor.type.rank == 1 else [[_scalar_sigmoid(x) for x in row] for row in raw]), expected)
     numpy = _use_numpy(backend)
@@ -771,7 +787,9 @@ def sigmoid_gradient(value, upstream, backend="auto", capabilities=None, compute
     tensor, gradient = _coerce_tensor(value), _coerce_tensor(upstream)
     if tensor.shape != gradient.shape:
         raise ShapeError("sigmoid gradient and input shapes must match")
-    _check_supported_backend("sigmoid_gradient", backend, capabilities)
+    _check_supported_backend("sigmoid_gradient", backend)
+    if backend in {"webgpu", "wgpu"}:
+        return _graphics_card("sigmoid", tensor, gradient)
     activated = sigmoid(tensor, backend, capabilities, compute_backend)
     one_minus = subtract(_scalar_tensor(1.0, activated.type.rank), activated, backend, capabilities, compute_backend)
     local = multiply(activated, one_minus, backend, capabilities, compute_backend)
@@ -781,7 +799,9 @@ def sigmoid_gradient(value, upstream, backend="auto", capabilities=None, compute
 def tanh(value, backend="auto", capabilities=None, compute_backend=None):
     tensor = _coerce_tensor(value)
     expected = tanh_type(tensor.type)
-    _check_supported_backend("tanh", backend, capabilities)
+    _check_supported_backend("tanh", backend)
+    if backend in {"webgpu", "wgpu"}:
+        return _graphics_card("tanh", tensor)
     if backend == "compute":
         return _compute_real_eval(tensor, lambda raw: ([math.tanh(x) for x in raw] if tensor.type.rank == 1 else [[math.tanh(x) for x in row] for row in raw]), expected)
     numpy = _use_numpy(backend)
@@ -796,7 +816,9 @@ def tanh_gradient(value, upstream, backend="auto", capabilities=None, compute_ba
     tensor, gradient = _coerce_tensor(value), _coerce_tensor(upstream)
     if tensor.shape != gradient.shape:
         raise ShapeError("tanh gradient and input shapes must match")
-    _check_supported_backend("tanh_gradient", backend, capabilities)
+    _check_supported_backend("tanh_gradient", backend)
+    if backend in {"webgpu", "wgpu"}:
+        return _graphics_card("tanh", tensor, gradient)
     activated = tanh(tensor, backend, capabilities, compute_backend)
     squared = multiply(activated, activated, backend, capabilities, compute_backend)
     local = subtract(_scalar_tensor(1.0, activated.type.rank), squared, backend, capabilities, compute_backend)
@@ -806,7 +828,7 @@ def tanh_gradient(value, upstream, backend="auto", capabilities=None, compute_ba
 def gelu(value, backend="auto", capabilities=None, compute_backend=None):
     tensor = _coerce_tensor(value)
     expected = gelu_type(tensor.type)
-    _check_supported_backend("gelu", backend, capabilities)
+    _check_supported_backend("gelu", backend)
     if backend == "compute":
         return _compute_real_eval(tensor, lambda raw: ([_scalar_gelu(x) for x in raw] if tensor.type.rank == 1 else [[_scalar_gelu(x) for x in row] for row in raw]), expected)
     _use_numpy(backend)
@@ -817,7 +839,7 @@ def gelu(value, backend="auto", capabilities=None, compute_backend=None):
 def silu(value, backend="auto", capabilities=None, compute_backend=None):
     tensor = _coerce_tensor(value)
     expected = silu_type(tensor.type)
-    _check_supported_backend("silu", backend, capabilities)
+    _check_supported_backend("silu", backend)
     if backend == "compute":
         return _compute_real_eval(tensor, lambda raw: ([_scalar_silu(x) for x in raw] if tensor.type.rank == 1 else [[_scalar_silu(x) for x in row] for row in raw]), expected)
     numpy = _use_numpy(backend)
@@ -836,7 +858,7 @@ def leaky_relu(value, alpha=0.01, backend="auto", capabilities=None, compute_bac
     if slope < 0.0:
         raise ShapeError("leaky ReLU slope must be non-negative")
     expected = leaky_relu_type(tensor.type)
-    _check_supported_backend("leaky_relu", backend, capabilities)
+    _check_supported_backend("leaky_relu", backend)
     if backend in {"xdsl", "compute", "webgpu", "wgpu"}:
         positive = relu(tensor, backend, capabilities, compute_backend)
         negated = multiply(tensor, _scalar_tensor(-1.0, tensor.type.rank), backend, capabilities, compute_backend)
@@ -865,7 +887,7 @@ def layer_norm(value, eps=1e-5, backend="auto", capabilities=None, compute_backe
     if epsilon <= 0.0:
         raise ShapeError("layer normalization epsilon must be positive")
     expected = layer_norm_type(tensor.type)
-    _check_supported_backend("layer_norm", backend, capabilities)
+    _check_supported_backend("layer_norm", backend)
     if backend == "compute":
         return _compute_real_eval(tensor, lambda raw: (_normalize_row(raw, epsilon) if tensor.type.rank == 1 else [_normalize_row(row, epsilon) for row in raw]), expected)
     numpy = _use_numpy(backend)
@@ -884,7 +906,7 @@ def layer_norm(value, eps=1e-5, backend="auto", capabilities=None, compute_backe
 def row_sum(value, backend="auto", capabilities=None, compute_backend=None):
     tensor = _coerce_tensor(value)
     expected = row_sum_type(tensor.type)
-    _check_supported_backend("row_sum", backend, capabilities)
+    _check_supported_backend("row_sum", backend)
     if backend in {"xdsl", "compute", "webgpu", "wgpu"}:
         ones = Tensor([1.0] * len(tensor.data[0]))
         return matmul(tensor, ones, backend, capabilities, compute_backend)
@@ -899,7 +921,7 @@ def row_sum(value, backend="auto", capabilities=None, compute_backend=None):
 def row_mean(value, backend="auto", capabilities=None, compute_backend=None):
     tensor = _coerce_tensor(value)
     expected = row_mean_type(tensor.type)
-    _check_supported_backend("row_mean", backend, capabilities)
+    _check_supported_backend("row_mean", backend)
     cols = len(tensor.data[0])
     if backend in {"xdsl", "compute", "webgpu", "wgpu"}:
         weights = Tensor([1.0 / cols] * cols)
@@ -915,7 +937,7 @@ def row_mean(value, backend="auto", capabilities=None, compute_backend=None):
 def row_max(value, backend="auto", capabilities=None, compute_backend=None):
     tensor = _coerce_tensor(value)
     expected = row_max_type(tensor.type)
-    _check_supported_backend("row_max", backend, capabilities)
+    _check_supported_backend("row_max", backend)
     if backend == "compute":
         return _compute_real_eval(tensor, lambda raw: [max(row) for row in raw], expected)
     numpy = _use_numpy(backend)
@@ -929,7 +951,9 @@ def row_max(value, backend="auto", capabilities=None, compute_backend=None):
 def softmax(value, backend="auto", capabilities=None, compute_backend=None):
     tensor = _coerce_tensor(value)
     expected = softmax_type(tensor.type)
-    _check_supported_backend("softmax", backend, capabilities)
+    _check_supported_backend("softmax", backend)
+    if backend in {"webgpu", "wgpu"}:
+        return _graphics_card("softmax", tensor)
     if backend == "xdsl":
         from ..native.tensor_mlir import execute_softmax
         return execute_softmax(tensor)

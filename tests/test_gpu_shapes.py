@@ -1,10 +1,12 @@
 import math
 import struct
 import unittest
+from unittest.mock import patch
 
 from englishscript._real import RealValue
 from englishscript.libraries import tensors
 from englishscript.native.compute import (
+    BackendUnavailable,
     ComputeError,
     DeviceCapabilities,
     WGSL_TRANSPOSE,
@@ -91,9 +93,10 @@ class WebGpuTransposeTests(unittest.TestCase):
         self.assertEqual(result.to_list(), [[1.0, 3.0, 5.0], [2.0, 4.0, 6.0]])
         self.assertEqual(backend.calls, [(WGSL_TRANSPOSE, 3, 2)])
 
-    def test_tensor_facade_requires_measured_capabilities_for_webgpu(self):
-        with self.assertRaisesRegex(tensors.ShapeError, "explicit measured device capabilities"):
-            tensors.transpose([[1, 2], [3, 4]], "webgpu")
+    def test_tensor_facade_says_when_there_is_no_graphics_card(self):
+        with patch("englishscript.native.gpu_kernels.measure_device", side_effect=BackendUnavailable("no card")):
+            with self.assertRaisesRegex(tensors.ShapeError, "no card"):
+                tensors.transpose([[1, 2], [3, 4]], "webgpu")
 
     def test_backend_wrong_output_shape_is_rejected(self):
         class WrongShapeBackend:

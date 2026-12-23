@@ -7039,7 +7039,21 @@ result = train(layers, [[0, 0], [0, 1], [1, 0], [1, 1]], [[0], [1], [1], [0]], r
 result.layers, result.losses
 ```
 
-The activations are `relu`, `sigmoid`, `tanh` and `exp`; the losses are `squared error` and `cross entropy`. `batch=` splits the examples into equal parts. For another shape of model, build it from `Graph` in the same module and ask for its `gradients`. These kernels run on the processor, not on a graphics card.
+The activations are `relu`, `sigmoid`, `tanh` and `exp`; the losses are `squared error` and `cross entropy`. `batch=` splits the examples into equal parts. For another shape of model, build it from `Graph` in the same module and ask for its `gradients`.
+
+With the `gpu` extra as well, `train` and `evaluate` take `device="graphics card"`, and so does a function that runs the same differential equations from many starts:
+
+```python
+from englishscript.native.ode_kernels import solve_many
+
+starts = [{"angle": step / 1000, "speed": 0} for step in range(100_000)]
+ends = solve_many({"angle": "speed", "speed": "0 - sin(angle) - drag * speed"}, starts,
+                  duration=10, steps=500, parameters={"drag": 0.1}, device="automatic")
+```
+
+`"automatic"` runs a small part of the work on both devices and keeps the faster one. A start whose numbers grow past the largest number ends as `None`.
+
+A graphics card works with 32-bit numbers, which carry about 7 digits, so its answers differ slightly from the processor's. For that reason nothing moves there unless you ask, and exact numbers and money never do. It pays off when the work stays on the card for many rounds or many starts. A single tensor operation spends more time being copied than calculated: `backend="webgpu"` runs one, but the default is faster.
 
 A calculation can take matrices of any size. Name the sizes in the heading, and the body is checked once for all of them:
 

@@ -63,11 +63,9 @@ def places_within(shape, output_shape):
                      for dim, size, whole in zip("ij", shape, output_shape, strict=True))
 
 
-def row_softmax(shapes, source, target, logarithm=False):
+def row_softmax(shapes, source, target):
     rows, columns = shapes[source]
     kind = buffer_type(shapes[source])
-    kept = "%shifted" if logarithm else "%weight"
-    finish = "arith.subf %part, %size : f64" if logarithm else "arith.divf %part, %total : f64"
     return [
         "%first = arith.constant 0 : index",
         "%next = arith.constant 1 : index",
@@ -85,21 +83,20 @@ def row_softmax(shapes, source, target, logarithm=False):
         f"    %value = memref.load %b{source}[%row, %at] : {kind}",
         "    %shifted = arith.subf %value, %peak : f64",
         "    %weight = math.exp %shifted : f64",
-        f"    memref.store {kept}, %b{target}[%row, %at] : {kind}",
+        f"    memref.store %weight, %b{target}[%row, %at] : {kind}",
         "    %larger = arith.addf %sum, %weight : f64",
         "    scf.yield %larger : f64",
         "  }",
-        *(["  %size = math.log %total : f64"] if logarithm else []),
         "  scf.for %at = %first to %columns step %next {",
-        f"    %part = memref.load %b{target}[%row, %at] : {kind}",
-        f"    %share = {finish}",
+        f"    %weight = memref.load %b{target}[%row, %at] : {kind}",
+        "    %share = arith.divf %weight, %total : f64",
         f"    memref.store %share, %b{target}[%row, %at] : {kind}",
         "  }",
         "}",
     ]
 
 
-def _matrix(value):
+def matrix_of(value):
     """A tensor, its elements in one row after another, and its shape with a list seen as one row."""
     tensor = value if isinstance(value, tensors.Tensor) else tensors.Tensor(value)
     if tensor.type.rank == 1:
@@ -107,7 +104,7 @@ def _matrix(value):
     return tensor, array("d", [item for row in tensor.data for item in row]), (len(tensor.data), len(tensor.data[0]))
 
 
-def _nest(values, rank, shape):
+def nested(values, rank, shape):
     if rank == 1:
         return values
     return [values[start:start + shape[1]] for start in range(0, len(values), shape[1])]
@@ -121,11 +118,11 @@ def _run(name, inputs, shape, lines, result_type, operation_count):
         raise
     except KernelError as error:
         raise TensorMLIRError(str(error)) from error
-    return tensors.Tensor(_nest(values, result_type.rank, shape), result_type)
+    return tensors.Tensor(nested(values, result_type.rank, shape), result_type)
 
 
 def _lower(name, value, lines_for):
-    tensor, values, shape = _matrix(value)
+    tensor, values, shape = matrix_of(value)
     shapes = [shape, shape]
     try:
         _, module = parse_kernel(kernel_source(name, shapes, lines_for(shapes)))
@@ -154,18 +151,18 @@ def lower_softmax(value):
 
 
 def execute_relu(value):
-    tensor, values, shape = _matrix(value)
+    tensor, values, shape = matrix_of(value)
     return _run("relu", [(values, shape)], shape, _relu_lines([shape, shape]), tensor.type, len(values))
 
 
 def execute_softmax(value):
-    tensor, values, shape = _matrix(value)
+    tensor, values, shape = matrix_of(value)
     return _run("softmax", [(values, shape)], shape, _softmax_lines([shape, shape]), tensor.type, 5 * len(values))
 
 
 def execute_relu_gradient(value, upstream):
-    tensor, values, shape = _matrix(value)
-    gradient, slopes, gradient_shape = _matrix(upstream)
+    tensor, values, shape = matrix_of(value)
+    gradient, slopes, gradient_shape = matrix_of(upstream)
     if gradient_shape != shape or gradient.type.rank != tensor.type.rank:
         raise TensorMLIRError("ReLU gradient and input shapes must match")
     lines = ["%zero = arith.constant 0.0 : f64",
@@ -178,8 +175,8 @@ def execute_relu_gradient(value, upstream):
 
 
 def _execute_elementwise(left, right, name, arithmetic):
-    a, left_values, left_shape = _matrix(left)
-    b, right_values, right_shape = _matrix(right)
+    a, left_values, left_shape = matrix_of(left)
+    b, right_values, right_shape = matrix_of(right)
     result_type = tensors.broadcast_type(a.type, b.type)
     shape = tuple(max(pair) for pair in zip(left_shape, right_shape))
     lines = every_element(
@@ -199,7 +196,7 @@ def execute_multiply(left, right):
 
 
 def execute_transpose(value):
-    tensor, values, shape = _matrix(value)
+    tensor, values, shape = matrix_of(value)
     if tensor.type.rank == 1:
         return tensor
     turned = shape[::-1]
@@ -208,8 +205,8 @@ def execute_transpose(value):
 
 
 def execute_matmul(left, right):
-    a, left_values, left_shape = _matrix(left)
-    b, right_values, right_shape = _matrix(right)
+    a, left_values, left_shape = matrix_of(left)
+    b, right_values, right_shape = matrix_of(right)
     result_type = tensors.matmul_type(a.type, b.type)
     if b.type.rank == 1:
         right_shape = right_shape[::-1]

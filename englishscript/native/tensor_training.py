@@ -2,13 +2,16 @@ from __future__ import annotations
 
 from array import array
 from dataclasses import dataclass, field
-import ctypes
 import math
 import re
+import time
 
+from .compute import ComputeError
 from .mlir_kernels import KernelError, compile_kernel
-from .tensor_mlir import buffer_type, every_element, kernel_source, matrix_product, places_within, row_softmax
+from .tensor_mlir import LOWEST, buffer_type, every_element, kernel_source, matrix_product, places_within
 
+DEVICES = ("processor", "graphics card", "automatic")
+TIMED_ROUNDS = 2
 ACTIVATIONS = {
     "relu": ["%zero = arith.constant 0.0 : f64", "%y = arith.maximumf %x0, %zero : f64"],
     "sigmoid": ["%one = arith.constant 1.0 : f64", "%back = arith.negf %x0 : f64", "%power = math.exp %back : f64",
@@ -87,7 +90,7 @@ class Graph:
         return result
 
     def scale(self, value, factor):
-        result = self._map([value], [f"%factor = arith.constant {factor:.17e} : f64",
+        result = self.map([value], [f"%factor = arith.constant {factor:.17e} : f64",
                                      "%y = arith.mulf %x0, %factor : f64"])
         self._backward[result] = [(value, lambda slope: self.scale(slope, factor))]
         return result
@@ -95,16 +98,18 @@ class Graph:
     def activate(self, name, value):
         if name not in ACTIVATIONS:
             raise KernelError(f"no activation is called {name!r}; choose one of {', '.join(ACTIVATIONS)}")
-        result = self._map([value], ACTIVATIONS[name])
-        self._backward[result] = [(value, lambda slope: self._map([value, result, slope], SLOPES[name]))]
+        result = self.map([value], ACTIVATIONS[name])
+        self._backward[result] = [(value, lambda slope: self.map([value, result, slope], SLOPES[name]))]
         return result
 
     def log_softmax(self, value):
-        result = self.matrix(*value.shape)
-        self._write(row_softmax(self.shapes, value.index, result.index, logarithm=True))
+        rows = (value.shape[0], 1)
+        shifted = self._pair("subf", value, self._highest(value, rows))
+        result = self._pair("subf", shifted, self.map([self._sum_to(self.map([shifted], ACTIVATIONS["exp"]), rows)],
+                                                       ["%y = math.log %x0 : f64"]))
 
         def backward(slope):
-            shares = self._map([result], ACTIVATIONS["exp"])
+            shares = self.map([result], ACTIVATIONS["exp"])
             totals = self._sum_to(slope, (value.shape[0], 1))
             return self._pair("subf", slope, self._pair("mulf", shares, totals))
 
@@ -164,7 +169,8 @@ class Graph:
             [f"%y = arith.{arithmetic} %x0, %x1 : f64", "linalg.yield %y : f64"]))
         return result
 
-    def _map(self, values, body):
+    def map(self, values, body):
+        """Work out %y for each element from %x0, %x1 and so on, one for each matrix given."""
         result = self.matrix(*values[0].shape)
         self._write(every_element(self.shapes, [(value.index, "i, j") for value in values], (result.index, "i, j"),
                                   [*body, "linalg.yield %y : f64"]))
@@ -186,28 +192,93 @@ class Graph:
                                   ["%y = arith.addf %old, %x0 : f64", "linalg.yield %y : f64"]))
         return result
 
-    def _clear(self, node):
+    def _highest(self, value, shape):
+        result = self.matrix(*shape)
+        self._clear(result, LOWEST)
+        self._write(every_element(self.shapes, [(value.index, "i, j")],
+                                  (result.index, places_within(shape, value.shape)),
+                                  ["%y = arith.maximumf %old, %x0 : f64", "linalg.yield %y : f64"]))
+        return result
+
+    def _clear(self, node, value="0.0"):
         self._write(every_element(self.shapes, [], (node.index, "i, j"),
-                                  ["%y = arith.constant 0.0 : f64", "linalg.yield %y : f64"]))
+                                  [f"%y = arith.constant {value} : f64", "linalg.yield %y : f64"]))
 
     def _write(self, lines):
         tag = len(self.lines)
         self.lines += [re.sub(r"%(?!b\d|rate\b)(\w+)", rf"%\1_{tag}", line) for line in lines]
 
 
-def training_source(graph, loss):
-    kind = buffer_type((1, 1))
+class ProcessorProgram:
+    """A graph compiled into one function that works on matrices kept in this process."""
+
+    def __init__(self, graph):
+        self._graph = graph
+        self._buffers = [array("d", bytes(8 * math.prod(shape))) for shape in graph.shapes]
+
+    def write(self, node, values):
+        self._buffers[node.index][:] = array("d", values)
+
+    def read(self, node):
+        values = self._buffers[node.index].tolist()
+        if not all(map(math.isfinite, values)):
+            raise KernelError("the calculation left the finite numbers")
+        return values
+
+    def run(self, rounds=1, rate=0.0, watch=None):
+        history = array("d", bytes(8 * rounds))
+        kernel = compile_kernel(_rounds_source(self._graph, watch), "rounds")
+        kernel(*self._buffers, history, rounds, float(rate))
+        return [] if watch is None else history.tolist()
+
+
+def _rounds_source(graph, watch):
     lines = [
         "%zero = arith.constant 0 : index",
         "%one = arith.constant 1 : index",
         "scf.for %round = %zero to %rounds step %one {",
         *(f"  {line}" for line in graph.lines),
-        f"  %loss = memref.load %b{loss.index}[%zero, %zero] : {kind}",
-        "  memref.store %loss, %losses[%round] : memref<?xf64>",
+        *([] if watch is None else [
+            f"  %watched = memref.load %b{watch.index}[%zero, %zero] : {buffer_type(watch.shape)}",
+            "  memref.store %watched, %history[%round] : memref<?xf64>",
+        ]),
         "}",
     ]
-    return kernel_source("train", graph.shapes, lines,
-                         ["%losses: memref<?xf64>", "%rounds: index", "%rate: f64"])
+    return kernel_source("rounds", graph.shapes, lines, ["%history: memref<?xf64>", "%rounds: index", "%rate: f64"])
+
+
+def program_for(graph, device="processor"):
+    """Prepare a graph for a device; "automatic" times one round on each and keeps the faster."""
+    if device not in DEVICES:
+        raise KernelError(f"no device is called {device!r}; choose one of {', '.join(DEVICES)}")
+    if device == "processor":
+        return ProcessorProgram(graph)
+    from .gpu_kernels import GpuProgram, graphics_card_available
+    if device == "graphics card":
+        return GpuProgram(graph)
+    if not graphics_card_available():
+        return ProcessorProgram(graph)
+    try:
+        choices = [ProcessorProgram(graph), GpuProgram(graph)]
+        return min(choices, key=lambda program: _timed(program, Node(0, graph.shapes[0])))
+    except ComputeError:
+        return ProcessorProgram(graph)
+
+
+def _timed(program, watch):
+    program.run(TIMED_ROUNDS, watch=watch)
+    start = time.perf_counter()
+    program.run(TIMED_ROUNDS, watch=watch)
+    return time.perf_counter() - start
+
+
+def evaluate(graph, inputs, wanted, device="processor"):
+    """Work out some matrices of a graph from the values of others, each given as rows."""
+    program = program_for(graph, device)
+    for node, rows in inputs.items():
+        program.write(node, _flat(_rows(rows, "values")))
+    program.run()
+    return [_unflatten(program.read(node), node.shape) for node in wanted]
 
 
 @dataclass(frozen=True)
@@ -223,8 +294,9 @@ class Training:
     losses: tuple[float, ...]
 
 
-def train(layers, inputs, targets, *, loss="squared error", rate=0.01, rounds=1, batch=None):
-    """Fit a layered network by gradient descent, all in one compiled kernel."""
+def train(layers, inputs, targets, *, loss="squared error", rate=0.01, rounds=1, batch=None,
+          device="processor"):
+    """Fit a layered network by gradient descent, all on one device."""
     examples, answers = _rows(inputs, "inputs"), _rows(targets, "targets")
     batch = len(examples) if batch is None else batch
     if rounds < 1:
@@ -254,30 +326,23 @@ def train(layers, inputs, targets, *, loss="squared error", rate=0.01, rounds=1,
     for parameter, slope in zip(parameters, graph.gradients(cost, parameters)):
         graph.step_down(parameter, slope)
 
-    history = _run_training(graph, cost, parameters, starts, (_flat(examples), _flat(answers)), batch,
-                            len(examples) // batch, rounds, rate)
-    trained = [_unflatten(values, node.shape) for values, node in zip(starts, parameters)]
+    program = program_for(graph, device)
+    for node, values in zip(parameters, starts):
+        program.write(node, values)
+    history = []
+    whole = batch == len(examples)
+    for turn in range(1 if whole else rounds):
+        for start in range(0, len(examples), batch):
+            program.write(data, _flat(examples[start:start + batch]))
+            program.write(wanted, _flat(answers[start:start + batch]))
+            history += program.run(rounds if whole else 1, rate, cost)
+    if not all(map(math.isfinite, history)):
+        raise KernelError("the training left the finite numbers; use a smaller rate")
+    trained = [_unflatten(program.read(node), node.shape) for node in parameters]
     return Training(
         tuple(Layer(weights, biases[0], layer.activation)
               for layer, weights, biases in zip(layers, trained[::2], trained[1::2])),
-        history)
-
-
-def _run_training(graph, cost, parameters, starts, data, batch, batches, rounds, rate):
-    kernel = compile_kernel(training_source(graph, cost), "train")
-    buffers = [array("d", bytes(8 * math.prod(shape))) for shape in graph.shapes]
-    for node, values in zip(parameters, starts):
-        buffers[node.index] = values
-    calls = 1 if batches == 1 else rounds
-    history = array("d", bytes(8 * rounds * batches))
-    for turn in range(calls):
-        for part in range(batches):
-            for index, values in enumerate(data):
-                buffers[index] = (values, part * batch * graph.shapes[index][1])
-            kernel(*buffers, (history, turn * batches + part), rounds // calls, float(rate))
-    if not all(math.isfinite(item) for values in (history, *starts) for item in values):
-        raise KernelError("the training left the finite numbers; use a smaller rate")
-    return tuple(history)
+        tuple(history))
 
 
 def _rows(value, what):
@@ -295,4 +360,5 @@ def _unflatten(values, shape):
     return tuple(tuple(values[start:start + shape[1]]) for start in range(0, len(values), shape[1]))
 
 
-__all__ = ["ACTIVATIONS", "Graph", "Layer", "Node", "Training", "train", "training_source"]
+__all__ = ["ACTIVATIONS", "Graph", "Layer", "Node", "ProcessorProgram", "Training",
+           "evaluate", "program_for", "train"]

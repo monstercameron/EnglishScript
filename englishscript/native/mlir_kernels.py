@@ -84,6 +84,9 @@ def _lower_to_llvm(module):
     for function in [item for item in module.ops if isinstance(item, func.FuncOp)]:
         shapes = _lower_arguments(function)
         for operation in [item for block in function.body.blocks for item in block.ops]:
+            if operation.name == "arith.index_cast":
+                Rewriter.replace_op(operation, [], [operation.input])
+                continue
             lowered = _lower_operation(operation, shapes)
             if lowered is not None:
                 Rewriter.replace_op(operation, lowered)
@@ -134,6 +137,8 @@ def _lower_operation(operation, shapes):
     kind = type(operation)
     if kind in binary:
         return binary[kind](*operation.operands)
+    if kind is arith.SIToFPOp:
+        return llvm.SIToFPOp(operation.input, operation.result.type)
     if kind is arith.NegfOp:
         return llvm.FNegOp(operation.operand)
     if kind is arith.ConstantOp:
