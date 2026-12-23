@@ -1,3 +1,4 @@
+import re
 import shutil
 import tempfile
 import unittest
@@ -41,6 +42,14 @@ class DecisionViewTests(unittest.TestCase):
             self.assertIn("Source lines and spans", page)
             self.assertIn("&quot;Continue.&quot;", page)
             self.assertNotIn("<script", page.lower())
+
+    def test_steps_come_first_and_absent_evidence_last(self):
+        page = render_decision(compile_file(Path(__file__).resolve().parents[1] / "docs" / "red" / "battle.english"), "settle a duel")
+        titles = re.findall(r"<h2>(.*?)</h2>", page)
+        self.assertEqual(["Steps", "Boundary consequences"], titles[:2])
+        self.assertEqual("Not recorded", titles[-1])
+        self.assertIn("No visible compiled purpose is declared", page.split("<h2>Not recorded</h2>")[1])
+        self.assertIn('<code>  If the duel&#x27;s foe&#x27;s health is less than 1:</code>', page.split("<h2>")[1])
 
     def test_changed_compiled_source_is_reported_stale(self):
         with tempfile.TemporaryDirectory() as folder:

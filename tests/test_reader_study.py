@@ -1,96 +1,84 @@
 import json
-import inspect
-import tempfile
+import re
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
-from tools import reader_study
+from tools import reader_study as study
+
+
+def answers(cell, reader="person", code="r1"):
+    given = {}
+    for task, form in study.assignment(cell):
+        given[task] = {"choices": study.ANSWERS[task], "line": study.CITED[task, form][0], "confidence": 5, "seconds": 60,
+                       "trace": study.TRACED.get(task), "unclear": ""}
+        if task == "cutoff":
+            given[task]["edit"] = "\n".join(line for _, line in study.shown(task, form)[0][1]).replace("$200", "$250")
+    return {"study": study.STUDY, "reader": reader, "code": code, "cell": cell, "background": {"role": "engineer"}, "answers": given}
 
 
 class ReaderStudyTests(unittest.TestCase):
-    def test_packets_rotate_tasks_and_hide_scoring_key(self):
-        first = reader_study.packet("P001")
-        second = reader_study.packet("P002")
-        self.assertNotEqual([task["prompt"] for task in first["tasks"]], [task["prompt"] for task in second["tasks"]])
-        self.assertEqual(len(first["tasks"]), 3)
-        self.assertNotIn("answer_key", first)
-        self.assertNotIn("ANSWER_KEY", json.dumps(first))
-        self.assertIn("paper prototype", first["predeclaration"]["limits"])
-        self.assertTrue(all("Format " in task["format"] for task in first["tasks"]))
-        for packet, participant in ((first, "P001"), (second, "P002")):
-            for task, (key, arm) in zip(packet["tasks"], reader_study.assigned_tasks(participant)):
-                if arm == "named":
-                    self.assertTrue(task["source"].endswith(reader_study.excerpt(key)))
+    def test_cells_give_every_version_of_a_task_equally_often(self):
+        pairs = [pair for cell in range(8) for pair in study.assignment(cell)]
+        for task, spec in study.TASKS.items():
+            forms = {form: pairs.count((task, form)) for name, form in pairs if name == task}
+            self.assertEqual({"plain": 4, spec["experiment"]: 4} if spec["experiment"] else {"plain": 8}, forms)
+        for cell in range(4):
+            self.assertEqual(study.assignment(cell), study.assignment(cell + 4)[::-1])
 
-    def test_six_assignments_balance_task_order_and_named_conditions(self):
-        records = [reader_study.assigned_tasks(f"P00{index}") for index in range(1, 7)]
-        self.assertEqual({tuple(key for key, _ in tasks) for tasks in records}, set(__import__("itertools").permutations(reader_study.TASKS)))
-        for key in reader_study.TASKS:
-            self.assertEqual(sum(arm == "named" for tasks in records for task, arm in tasks if task == key), 3)
+    def test_the_published_page_is_current_and_holds_no_answers(self):
+        written = (study.ROOT / "docs" / "study" / "index.html").read_text(encoding="utf-8")
+        data = json.loads(re.search(r"const STUDY = (.*);\n", written)[1])
+        template = (study.ROOT / "tools" / "reader_study.html").read_text(encoding="utf-8")
+        self.assertEqual(template.split("/*STUDY*/null"), written.split(json.dumps(data, ensure_ascii=False).replace("</", "<\\/")))
+        self.assertEqual({"study", "revision", "roles", "amounts", "cells", "tasks", "sources", "views"}, set(data))
+        for name, task in data["tasks"].items():
+            self.assertLessEqual(set(task), {"setting", "questions", "cite", "edit", "trace"})
+            self.assertEqual({key: [words, list(options)] for key, (words, options) in study.TASKS[name]["questions"].items()}, task["questions"])
+        self.assertEqual([list(part[1][0]) for part in study.shown("cutoff", "named")], [part[1][0] for part in data["sources"]["cutoff/named"]])
 
-    def test_scoring_separates_prediction_citation_edit_confidence_and_time(self):
-        record = {"participant_code": "P001", "answers": {}}
-        for index, (key, _) in enumerate(reader_study.assigned_tasks("P001"), start=1):
-            spec = reader_study.TASKS[key]
-            first = {"confidence": 5, "citation": " ".join(spec["citation"])}
-            after = {"seconds": 60, "edit": {}}
-            if key == "maintenance":
-                first["prediction"] = reader_study.ANSWER_KEY[key]["prediction"]
-                after["edit"] = reader_study.ANSWER_KEY[key]["edit"]
-            elif key == "bouncer":
-                first["prediction"] = reader_study.ANSWER_KEY[key]["prediction"]
-                after["edit"] = reader_study.ANSWER_KEY[key]["edit"]
-            else:
-                first["prediction"] = reader_study.ANSWER_KEY[key]["prediction"]
-            response = {"pre_execution": first, "post_execution": after}
-            record["answers"][f"T{index}"] = response
-        result = reader_study.score_record(record)
-        self.assertTrue(all(all(row["objective"].values()) for row in result))
-        self.assertEqual({row["case_id"] for row in result}, set(reader_study.TASKS))
-        aggregate = reader_study.aggregate([record])
-        self.assertEqual(aggregate["participants"], 1)
-        self.assertIn("by_variant", aggregate["tasks"]["maintenance"])
+    def test_the_answer_key_is_what_the_programs_do(self):
+        self.assertEqual("passed", study.check_fixtures()["cases"])
 
-    def test_unknown_task_id_is_rejected(self):
-        with self.assertRaisesRegex(ValueError, "task IDs"):
-            reader_study.score_record({"participant_code": "P001", "answers": {"T4": {}}})
+    def test_an_edit_that_changes_another_case_is_noticed(self):
+        lines = "\n".join(line for _, line in study.shown("route", "plain")[0][1])
+        everywhere = lines.replace("at least 50% and the urgency is less than 30%", "at least 40% and the urgency is less than 30%")
+        self.assertEqual({"ran": True, "intended": True, "unaffected": False}, study.edit_result("route", "plain", everywhere))
+        self.assertEqual({"ran": True, "intended": False, "unaffected": True}, study.edit_result("route", "plain", lines))
+        self.assertFalse(study.edit_result("route", "plain", "Say.")["ran"])
 
-    def test_noncompletion_is_counted_without_inventing_an_answer(self):
-        result = reader_study.aggregate([{"participant_code": "P001", "answers": {}}])
-        self.assertEqual(result["participants"], 1)
-        for task in result["tasks"].values():
-            self.assertEqual(task["combined"]["assigned"], 1)
-            self.assertEqual(task["combined"]["completed"], 0)
-            self.assertEqual(task["combined"]["non_completions"], 1)
+    def test_an_edit_may_not_reach_files(self):
+        self.assertFalse(study.edit_result("cutoff", "plain", 'Write "x" to the file "y".')["ran"])
 
-    def test_source_hash_mismatch_fails_closed(self):
-        altered = dict(reader_study.PINNED)
-        altered["apps/maintenance/desk.english"] = "0" * 64
-        with patch.object(reader_study, "PINNED", altered):
-            with self.assertRaisesRegex(RuntimeError, "drifted; refusing"):
-                reader_study.verify_pin()
+    def test_people_and_models_are_never_mixed(self):
+        result = study.report([answers(0), answers(1, code="r2"), answers(0, "model:some-model", "m1")])
+        self.assertEqual((2, 1), (result["person"]["readers"], result["model:some-model"]["readers"]))
+        self.assertEqual({"engineer": 2}, result["person"]["roles"])
+        self.assertNotIn("roles", result["model:some-model"])
+        cutoff = result["person"]["tasks"]["cutoff"]["plain"]
+        self.assertEqual({"prediction": "1 of 1", "source": "1 of 1", "edit": "1 of 1", "edit left the rest alone": "1 of 1"}, cutoff["right"])
 
-    def test_successor_checkout_does_not_require_head_to_equal_pin(self):
-        self.assertNotIn("rev-parse", inspect.getsource(reader_study.verify_pin))
-        reader_study.verify_pin()
+    def test_a_skipped_task_and_a_confident_mistake_are_counted(self):
+        record = answers(0)
+        del record["answers"]["counted"]
+        record["answers"]["opinion"]["choices"] = {"no_model": 0}
+        tasks = study.report([record])["person"]["tasks"]
+        self.assertEqual((1, 0), (tasks["counted"]["plain"]["assigned"], tasks["counted"]["plain"]["answered"]))
+        self.assertEqual((1, "0 of 1"), (tasks["opinion"]["plain"]["confident mistakes"], tasks["opinion"]["plain"]["right"]["prediction"]))
 
-    def test_git_calls_ignore_inherited_config_overrides(self):
-        environment = reader_study.git_environment()
-        self.assertFalse(any(name.startswith("GIT_CONFIG_") for name in environment))
-        self.assertEqual(environment.get("PATH"), reader_study.os.environ.get("PATH"))
+    def test_records_with_other_data_or_no_reader_are_refused(self):
+        for change in ({"name": "x"}, {"reader": "someone"}, {"cell": 8}, {"study": 1}, {"background": {"email": "x"}}, {"code": "a b"}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                study.score({**answers(0), **change})
 
-    def test_unavailable_pinned_history_fails_closed_with_clear_error(self):
-        failure = reader_study.subprocess.CompletedProcess([], 128, b"", b"missing object")
-        with patch.object(reader_study, "git_run", return_value=failure):
-            with self.assertRaisesRegex(RuntimeError, "history is unavailable"):
-                reader_study.verify_pin()
+    def test_changed_or_missing_history_stops_the_study(self):
+        with patch.dict(study.PINNED, {study.DESK: "0" * 64}), self.assertRaisesRegex(RuntimeError, "missing or has changed"):
+            study.pinned(study.DESK)
+        with patch.object(study, "REVISION", "f" * 40), self.assertRaisesRegex(RuntimeError, "missing or has changed"):
+            study.pinned(study.DESK)
 
-    def test_executable_fixtures_against_pinned_checkout(self):
-        result = reader_study.check_fixtures()
-        self.assertEqual(result["maintenance_boundaries"], "passed")
-        self.assertEqual(result["bouncer_mutation"], "passed")
-        self.assertEqual(result["battle_regressions"], "passed")
+    def test_a_models_changed_lines_go_into_the_shown_text(self):
+        text = study.with_changes("cutoff", "plain", {"48": "  If the ticket's quote is more than $250:"})
+        self.assertIn("  If the ticket's quote is more than $250:\n    Set the ticket's reason", text)
 
 
 if __name__ == "__main__":

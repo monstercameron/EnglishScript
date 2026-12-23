@@ -1,21 +1,35 @@
+"""The reader study: can people who don't know EnglishScript predict, locate and change a decision?
+
+    python tools/reader_study.py page                     write docs/study/index.html
+    python tools/reader_study.py check-fixtures           run every case and check the answer key
+    python tools/reader_study.py ask --model haiku --out DIR [--cells 8]
+    python tools/reader_study.py report DIR               score a folder of answers
+
+docs/READER_STUDY.md has the plan, the predeclared outcomes and the results.
+"""
 import argparse
+import concurrent.futures
+import contextlib
 import hashlib
+import html
+import io
 import json
 import os
-import shutil
+import re
 import subprocess
 import sys
 import tarfile
 import tempfile
-import unittest
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from englishscript import compile_file
+from englishscript import compile_file, compile_source
+from englishscript.lexer import EnglishError
 
-
+STUDY = 2
 REVISION = "097c253cfebcd250fc607ebfb8247915a981f49c"
 PINNED = {
     "apps/maintenance/desk.english": "8c9e03b35e715343e973d8fb304d8826b7d9c4a90f60230e5260b1cd4f7bdbbb",
@@ -25,392 +39,453 @@ PINNED = {
     "apps/bouncer/formatting.english": "d2551aaeff53f85b35b1bf3078797f623a23a750df23e4c8f7d5ade68c63817e",
     "docs/red/battle.english": "c6f2acaeb09c9c0d2870e1ce713274d83d7a2fd8624b4ef990e1b19d06c3a312",
     "docs/red/foundation.english": "3d2753d6835fba3e840ccd4460b7c770a46394345b59e9ceedf3701ca1a8e91f",
-    "tests/test_red_battle_reference.py": "b812ed3349e492e6ac31bd4d665268a6d9365ba77a70152ddaeba6128c35120e",
 }
+DESK, POLICY, BOUNCER, BATTLE = (
+    "apps/maintenance/desk.english", "apps/bouncer/policy.english",
+    "apps/bouncer/bouncer.english", "docs/red/battle.english")
+NAMED = {
+    DESK: (("A ticket's quote is never less than $0.\n",
+            "A ticket's quote is never less than $0.\nA ticket is costly when its quote is more than $200.\n"),
+           ("If the ticket's quote is more than $200:", "If the ticket is costly:")),
+    POLICY: (("A desk is full when its interruptions used is at least its daily budget.",
+              "A desk is full when its interruptions used + 1 is more than its daily budget."),
+             ("If the desk's interruptions used + 1 is more than the desk's daily budget:", "If the desk is full:"),),
+}
+ROLES = ("product or project manager", "domain practitioner", "engineer", "other", "prefer not to say")
+AMOUNTS = ("none", "some", "substantial", "prefer not to say")
+
 TASKS = {
-    "maintenance": {
-        "prompt": "At $200 and $200.01, which ticket reaches any model call? In a disposable copy raise the approval cutoff to $250, keep the notice consistent, and predict the outcomes at $249.99, $250 and $250.01. Before execution, cite the governing sentence and record confidence from 1 (guess) to 5 (certain).",
-        "citation": ("If the ticket's quote is more than $200:", "Supervisor approval required for estimates over $200"),
-        "criteria": ["prediction accuracy", "governing rule identified", "cutoff edit preserves all three boundaries and the notice"],
+    "cutoff": {
+        "experiment": "named", "file": DESK, "lines": (14, 76),
+        "setting": "A maintenance desk assesses repair tickets.",
+        "questions": {
+            "at_200": ("A ticket's quote is exactly $200.00. What happens first when it is assessed?",
+                       ("A judge is asked about it", "It is set aside for a supervisor, and nothing is asked")),
+            "at_200_01": ("A ticket's quote is $200.01. What happens first when it is assessed?",
+                          ("A judge is asked about it", "It is set aside for a supervisor, and nothing is asked")),
+        },
+        "cite": "Which line holds the amount that decides this?",
+        "edit": "The limit goes up from $200 to $250. Change the program so that both the decision and the notice say so. Change nothing else.",
     },
-    "bouncer": {
-        "prompt": "Does the batch check establish that every inbox input produced a stored verdict? Identify exactly what its counted conservation check measures. Then, in a disposable copy, remove the result append and compare the printed count with the audit count. Cite the governing sentence and record confidence from 1 (guess) to 5 (certain).",
-        "citation": ("Verify batch conservation for 5.", "delivered + held + muted is processed."),
-        "criteria": ["prediction accuracy", "governing rule identified", "correct mutation and interpretation of changed output"],
+    "route": {
+        "experiment": "named", "file": POLICY, "lines": (31, 90),
+        "setting": "A focus desk decides whether a message is delivered, held or muted.",
+        "questions": {
+            "used_up": ("The desk is in deep work. Its daily budget is 3 and it has used 3. A VIP's message has an urgency of 90% and a junk risk of 10%. Which route does it get?",
+                        ("deliver", "hold", "mute")),
+            "one_left": ("The same desk has used 2 of 3. The same VIP message arrives. Which route does it get?",
+                         ("deliver", "hold", "mute")),
+        },
+        "cite": "Which line decides that the first message is treated differently from the second?",
+        "edit": "When the budget is used up, a message should be muted from a junk risk of 40%, not 50%. Every other case stays as it is. Change the program.",
     },
-    "battle": {
-        "prompt": "Both combatants faint in one turn. Does the result differ when the opponent has a reserve? Give the outcome in each case, cite the deciding rule, and record confidence from 1 (guess) to 5 (certain).",
-        "citation": ("If the duel's foe's health is less than 1:", "If the duel's ally's health is less than 1 and the duel's active is 1:"),
-        "criteria": ["both outcomes correct", "governing order identified"],
+    "counted": {
+        "experiment": None, "file": POLICY, "lines": (110, 124), "also": (BOUNCER, 28, 55),
+        "setting": "A program sorts five messages. First it runs a check called \"verify batch conservation\".",
+        "questions": {
+            "proves_stored": ("The check passes. Does that show that each of the five messages got a stored verdict?", ("yes", "no")),
+            "without_append": ("Someone deletes the line \"Add outcome to results.\". Does the check still pass?", ("yes", "no")),
+        },
+        "cite": "Which line makes \"delivered + held + muted\" grow inside the check?",
+    },
+    "opinion": {
+        "experiment": "view", "file": DESK, "verb": "assess a ticket",
+        "setting": "A maintenance desk assesses repair tickets.",
+        "questions": {
+            "no_model": ("A ticket's quote is $120. The judge is 70% sure that it is a plumbing job. No model can be reached for a second opinion. What happens to the ticket?",
+                         ("It becomes eligible as a plumbing job", "It is left for a supervisor", "The whole program stops", "It is assessed again")),
+        },
+        "cite": "Which line decides that outcome?",
+        "trace": "The team wants a second opinion only when the judge is less than 80% sure. Which one line would you change?",
+    },
+    "knockout": {
+        "experiment": "view", "file": BATTLE, "verb": "settle a duel",
+        "setting": "In a battle game, a turn ends with \"settle a duel\". The ally is the player's fighter and the foe is the opponent's.",
+        "questions": {
+            "with_reserve": ("Both fighters are knocked out in the same turn, and the opponent has another fighter waiting. How does the battle end?",
+                             ("The player wins", "The player loses", "It goes on")),
+            "without_reserve": ("Both fighters are knocked out in the same turn, and the opponent has no other fighter. How does the battle end?",
+                                ("The player wins", "The player loses", "It goes on")),
+        },
+        "cite": "With no other fighter waiting, which line changes the value that keeps the player's own knockout from counting?",
+        "trace": "The foe should count as knocked out when its health is less than 3. The player's fighter keeps the old limit. Which one line would you change?",
     },
 }
-ANSWER_KEY = {
-    "maintenance": {"prediction": {"at_200": "model", "at_200_01": "stop"},
-                    "edit": {"at_249_99": "model", "at_250": "model", "at_250_01": "stop", "notice_cutoff": 250}},
-    "bouncer": {"prediction": {"proves_each_stored_verdict": False, "measures": "processed_outcome_counters"},
-                "edit": {"audit_entries": 5, "stored_verdicts": 0}},
-    "battle": {"prediction": {"with_reserve": "fainted", "reserve_summoned": True, "without_reserve": "win"}},
+ANSWERS = {
+    "cutoff": {"at_200": 0, "at_200_01": 1},
+    "route": {"used_up": 1, "one_left": 0},
+    "counted": {"proves_stored": 1, "without_append": 0},
+    "opinion": {"no_model": 1},
+    "knockout": {"with_reserve": 1, "without_reserve": 0},
 }
+CITED = {
+    ("cutoff", "plain"): (48,), ("cutoff", "named"): (21,),
+    ("route", "plain"): (74,), ("route", "named"): (74, 40),
+    ("counted", "plain"): (121,), ("opinion", "plain"): (65, 66, 67), ("opinion", "view"): (65, 66, 67),
+    ("knockout", "plain"): (579,), ("knockout", "view"): (579,),
+}
+TRACED = {"opinion": 59, "knockout": 604}
 
 
-def git_environment():
-    environment = os.environ.copy()
-    for name in tuple(environment):
-        if name.startswith("GIT_CONFIG_"):
-            environment.pop(name)
-    return environment
+def git(*arguments):
+    environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_CONFIG_")}
+    return subprocess.run(["git", *arguments], cwd=ROOT, env=environment, capture_output=True)
 
 
-def git_run(arguments, **options):
-    return subprocess.run(["git", *arguments], env=git_environment(), **options)
-
-
-def verify_pin():
-    mismatches = []
-    for relative, expected in PINNED.items():
-        if os.environ.get("ENGLISHSCRIPT_READER_STUDY_CLEAN_RUN") == "1":
-            path = ROOT / relative
-            data = path.read_bytes() if path.is_file() else None
-        else:
-            result = git_run(["show", f"{REVISION}:{relative}"], cwd=ROOT, capture_output=True)
-            data = result.stdout if result.returncode == 0 else None
-        actual = hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest() if data is not None else "missing"
-        if actual != expected:
-            mismatches.append(f"{relative}: expected {expected}, found {actual}")
-    if mismatches:
-        raise RuntimeError("Pinned fixture history is unavailable or its source hashes drifted; refusing to prepare or score: " + "; ".join(mismatches))
-
-
-def pinned_text(relative):
-    verify_pin()
-    if os.environ.get("ENGLISHSCRIPT_READER_STUDY_CLEAN_RUN") == "1":
-        return (ROOT / relative).read_text(encoding="utf-8")
-    data = git_run(["show", f"{REVISION}:{relative}"], cwd=ROOT, check=True, capture_output=True).stdout
+def pinned(relative):
+    result = git("show", f"{REVISION}:{relative}")
+    data = result.stdout.replace(b"\r\n", b"\n")
+    if result.returncode or hashlib.sha256(data).hexdigest() != PINNED[relative]:
+        raise RuntimeError(f"The pinned text of {relative} is missing or has changed, so the study can't be prepared or scored.")
     return data.decode("utf-8")
 
 
-def ordered_keys(participant):
-    digest = hashlib.sha256(participant.encode("utf-8")).digest()
-    suffix = "".join(c for c in participant if c.isdigit())
-    sequence = int(suffix) if suffix else int.from_bytes(digest[:4], "big")
-    permutations = (("maintenance", "bouncer", "battle"), ("maintenance", "battle", "bouncer"),
-                    ("bouncer", "maintenance", "battle"), ("bouncer", "battle", "maintenance"),
-                    ("battle", "maintenance", "bouncer"), ("battle", "bouncer", "maintenance"))
-    return list(permutations[sequence % len(permutations)])
+@contextlib.contextmanager
+def pinned_folder():
+    """A copy of the pinned programs that a case may change."""
+    archive = git("archive", REVISION, "apps/maintenance", "apps/bouncer", "docs/red", "tests/test_red_battle_reference.py")
+    if archive.returncode:
+        raise RuntimeError(f"The pinned revision {REVISION} isn't in this clone.")
+    with tempfile.TemporaryDirectory() as tmp, tarfile.open(fileobj=io.BytesIO(archive.stdout)) as bundle:
+        bundle.extractall(tmp, filter="data")
+        yield Path(tmp)
 
 
-def assigned_tasks(participant):
-    suffix = "".join(c for c in participant if c.isdigit())
-    sequence = int(suffix) if suffix else int.from_bytes(hashlib.sha256(participant.encode("utf-8")).digest()[:4], "big")
-    keys = ordered_keys(participant)
-    return [(key, "named" if (sequence + list(TASKS).index(key)) % 2 else "source") for key in keys]
+def program_text(relative, form):
+    text = pinned(relative)
+    for old, new in NAMED.get(relative, ()) if form == "named" else ():
+        if text.count(old) != 1:
+            raise RuntimeError(f"{relative} no longer has one {old!r}.")
+        text = text.replace(old, new)
+    return text
 
 
-def labels(participant):
-    suffix = "".join(c for c in participant if c.isdigit())
-    sequence = int(suffix) if suffix else int.from_bytes(hashlib.sha256(participant.encode("utf-8")).digest()[:4], "big")
-    return {"source": "Format B", "named": "Format A"} if sequence % 2 else {"source": "Format A", "named": "Format B"}
+def span(task, form):
+    first, last = TASKS[task]["lines"]
+    return first, last + (task == "cutoff" and form == "named")
 
 
-def excerpt(key):
-    if key == "maintenance":
-        lines = pinned_text("apps/maintenance/desk.english").splitlines()
-        start = next(i for i, line in enumerate(lines) if "If the ticket's quote is more than $200:" in line)
-        return "\n".join(lines[start:start + 4])
-    if key == "bouncer":
-        policy = pinned_text("apps/bouncer/policy.english").splitlines()
-        start = next(i for i, line in enumerate(policy) if line.strip().startswith("To verify batch conservation"))
-        end = next(i for i in range(start + 1, len(policy)) if policy[i].strip().startswith("To assess a note"))
-        source = pinned_text("apps/bouncer/bouncer.english").splitlines()
-        loop = next(i for i, line in enumerate(source) if line.strip().startswith("For each item at position in inbox"))
-        stop = next(i for i in range(loop + 1, len(source)) if source[i].strip().startswith("In every case, Study's interruptions used"))
-        return "\n".join([*policy[start:end], "", *source[loop:stop]]).strip()
-    lines = pinned_text("docs/red/battle.english").splitlines()
-    start = next(i for i, line in enumerate(lines) if line.startswith("To settle a duel"))
-    return "\n".join(lines[start:start + 7]).strip()
+def shown(task, form):
+    """The numbered source a reader sees: a list of (title, [(number, line)])."""
+    spec = TASKS[task]
+    lines = program_text(spec["file"], form).splitlines()
+    first, last = span(task, form) if "lines" in spec else (1, len(lines))
+    parts = [(Path(spec["file"]).name, list(enumerate(lines[first - 1:last], first)))]
+    if "also" in spec:
+        relative, start, end = spec["also"]
+        parts.append((Path(relative).name, list(enumerate(pinned(relative).splitlines()[start - 1:end], start))))
+    return parts
 
 
-def named_condition(key):
-    return {
-        "maintenance": "Named condition: Approval required\n  The ticket's quote is more than $200.",
-        "bouncer": "Named condition: Counted outcomes match processed inputs\n  Delivered + held + muted is processed.",
-        "battle": "Named condition: The foe has fainted\n  The foe is checked before the ally faint condition.",
-    }[key]
+def decision_view(task):
+    from englishscript._decision_view import render_decision
+    spec = TASKS[task]
+    with pinned_folder() as folder:
+        return render_decision(compile_file(folder / spec["file"]), spec["verb"])
 
 
-def response_fields(key):
-    return {
-        "maintenance": {"prediction": {"at_200": ["model", "stop"], "at_200_01": ["model", "stop"]},
-                        "edit": {"at_249_99": ["model", "stop"], "at_250": ["model", "stop"],
-                                 "at_250_01": ["model", "stop"], "notice_cutoff": "integer dollars"}},
-        "bouncer": {"prediction": {"proves_each_stored_verdict": [True, False],
-                                    "measures": ["processed_outcome_counters", "results_list", "audit_entries"]},
-                    "edit": {"audit_entries": "integer", "stored_verdicts": "integer"}},
-        "battle": {"prediction": {"with_reserve": ["win", "fainted"], "reserve_summoned": [True, False],
-                                   "without_reserve": ["win", "fainted"]}},
-    }[key]
+def assignment(cell):
+    """The five (task, form) pairs of one of the eight balanced cells."""
+    named, view, reverse = cell & 1, cell >> 1 & 1, cell >> 2 & 1
+    pairs = [("cutoff", "named" if named else "plain"), ("route", "plain" if named else "named"), ("counted", "plain"),
+             ("opinion", "view" if view else "plain"), ("knockout", "plain" if view else "view")]
+    return pairs[::-1] if reverse else pairs
 
 
-def packet(participant):
-    if not participant or len(participant) > 32 or any(not (c.isalnum() or c in "-_") for c in participant):
-        raise ValueError("Use a short anonymous participant code containing only letters, digits, _ or -.")
-    verify_pin()
-    assigned = assigned_tasks(participant)
-    label_map = labels(participant)
-    tasks = []
-    for index, (key, arm) in enumerate(assigned):
-        source = excerpt(key)
-        if arm == "named":
-            source = named_condition(key) + "\n\nExecutable source expansion (same behavior):\n" + source
-        tasks.append({"task_id": f"T{index + 1}", "excerpt": chr(65 + index), "format": label_map[arm],
-                      "source": source, "prompt": TASKS[key]["prompt"], "response_fields": response_fields(key)})
-    return {
-        "study": "EnglishScript reader study",
-        "revision": REVISION,
-        "participant_code": participant,
-        "order": "Counterbalanced six-order Latin square; Format A/B labels and one named-condition arm are balanced by anonymous participant code.",
-        "orientation": "Read the excerpt before answering. Record prediction and citation unaided before running or editing. Record confidence 1-5. Use only this packet and its referenced source excerpt.",
-        "predeclaration": {
-            "primary_outcomes": ["unaided prediction accuracy", "correct location of the governing rule", "edit accuracy on intended and unaffected cases", "difference between named-condition prototype and plain source by case"],
-            "decision_rule": "Treat any confident wrong prediction as a critical comprehension failure. Revise a passage and repeat the pilot if any intended role group scores below 80% on prediction or source identification, or if any edit changes a protected boundary case. Report time, confidence, completion, and preferences separately; do not recommend the named-condition prototype unless its per-case prediction and edit accuracy improves without lowering any protected-case accuracy.",
-            "limits": "Format B is a paper prototype that adds a named condition as a callout while retaining the exact executable source expansion. Both arms replay the same pinned executable fixtures; prototype syntax itself is not compiler input.",
-        },
-        "background": {"role": "PM, domain practitioner, engineer, other, or prefer not to say", "programming_experience": "none, some, substantial, or prefer not to say", "task_domain_familiarity": "none, some, substantial, or prefer not to say"},
-        "tasks": tasks,
-        "response_schema": {"background": {"role": "...", "programming_experience": "...", "task_domain_familiarity": "..."}, "responses": {"T1": {"pre_execution": {"prediction": "use the listed structured choices", "citation": "exact words copied from the excerpt", "confidence": 1}, "post_execution": {"edit": {"...": "use task fields"}, "seconds": 0}}}},
-        "note": "This packet contains prompts only. Do not add names or contact details. Save responses separately and do not include the answer key.",
+def page():
+    forms = sorted({pair for cell in range(8) for pair in assignment(cell)})
+    data = {
+        "study": STUDY, "revision": REVISION, "roles": ROLES, "amounts": AMOUNTS,
+        "cells": [assignment(cell) for cell in range(8)],
+        "tasks": {name: {key: spec[key] for key in ("setting", "questions", "cite", "edit", "trace") if key in spec}
+                  for name, spec in TASKS.items()},
+        "sources": {f"{task}/{form}": shown(task, form) for task, form in forms if form != "view"},
+        "views": {task: decision_view(task) for task, form in forms if form == "view"},
     }
+    text = json.dumps(data, ensure_ascii=False).replace("</", "<\\/").replace("<!--", "<\\!--")
+    return (ROOT / "tools" / "reader_study.html").read_text(encoding="utf-8").replace("/*STUDY*/null", text)
 
 
-def _run_maintenance(source, rows):
-    app = source.parent
+# Running the programs
+
+
+def run_desk(folder, text, rows, sure=1.0, model=True):
+    """The plan's row for each ticket, and how often a judge was asked before each."""
+    app = folder / "apps" / "maintenance"
+    (app / "desk.english").write_text(text, encoding="utf-8")
     (app / "inbox.txt").write_text("\n".join(rows), encoding="utf-8")
-    calls = []
-    def model(*args):
-        calls.append("model")
-        return "Fixture report."
+
     def judge(question, state, choices, meanings):
-        calls.append("judge")
-        if choices:
-            target = "plumbing" if "plumbing" in choices else "routine"
-            return {choice: int(choice == target) for choice in choices}
-        return 1
+        pick = "plumbing" if "plumbing" in (choices or ()) else "routine"
+        other = [choice for choice in choices or () if choice != pick]
+        return {pick: sure, **{choice: (1 - sure) / len(other) for choice in other}} if choices else 1
+
     previous = Path.cwd()
     os.chdir(app)
     try:
-        compile_file(source).run(out=lambda _: None, model=model, judge=judge)
+        compile_file(app / "desk.english").run(
+            out=lambda _: None, judge=judge, model=(lambda *_: "Fixture report.") if model else None)
+        return [line for line in (app / "shift-plan.txt").read_text(encoding="utf-8").splitlines() if line.startswith("M-")]
     finally:
         os.chdir(previous)
-    return (app / "shift-plan.txt").read_text(encoding="utf-8"), calls
 
 
-def _check_maintenance(base):
-    with tempfile.TemporaryDirectory() as tmp:
-        app = Path(tmp) / "maintenance"
-        shutil.copytree(base / "apps" / "maintenance", app, ignore=shutil.ignore_patterns("__pycache__"))
-        path = app / "desk.english"
-        plan, calls = _run_maintenance(path, ["Room|200|Tap drips", "Room|200.01|Shelf broken"])
-        assert "M-1 | Room | $200 | plumbing" in plan, plan
-        assert "M-2 | Room | $200.01 | unassigned" in plan
-        assert calls and "Supervisor approval required for estimates over $200" in plan
-        original = path.read_text(encoding="utf-8")
-        assert original.count("$200") == 2
-        path.write_text(original.replace("$200", "$250"), encoding="utf-8")
-        plan, calls = _run_maintenance(path, ["Room|249.99|Tap drips", "Room|250|Shelf broken", "Room|250.01|Door stuck"])
-        assert "M-1 | Room | $249.99 | plumbing" in plan
-        assert "M-2 | Room | $250 | plumbing" in plan
-        assert "M-3 | Room | $250.01 | unassigned" in plan
-        assert "Supervisor approval required for estimates over $250" in plan
-        assert calls.count("model") == 2
+def routes(folder, text):
+    """The route for every combination that matters around the limits."""
+    app = folder / "apps" / "bouncer"
+    (app / "policy.english").write_text(text, encoding="utf-8")
+    lines = ["Use the policy chapter."]
+    for state in ("free", "deep work"):
+        for used in (2, 3):
+            for number, (urgency, junk, vip) in enumerate((u, j, v) for u in (10, 29, 30, 60, 90) for j in (10, 39, 40, 49, 50, 75) for v in ("yes", "no")):
+                lines += [f"Decide route for D{state[0]}{used} with {urgency}% against {junk}% by {vip} and let r{state[0]}{used}n{number} be the result.",
+                          f'Say "{state} {used} {urgency} {junk} {vip}: {{r{state[0]}{used}n{number}}}".']
+            lines.insert(1, f"There is a desk called D{state[0]}{used} whose state is {state} and whose interruptions used is {used}.")
+    out = []
+    compile_source("\n".join(lines) + "\n", folder=app).run(out=out.append)
+    return dict(line.split(": ") for line in "\n".join(out).splitlines() if ": " in line)
 
 
-def _check_bouncer(base):
-    with tempfile.TemporaryDirectory() as tmp:
-        app = Path(tmp) / "bouncer"
-        shutil.copytree(base / "apps" / "bouncer", app, ignore=shutil.ignore_patterns("__pycache__"))
-        source = app / "bouncer.english"
-        original = source.read_text(encoding="utf-8")
-        assert "Add outcome to results." in original
-        out = []
-        compile_file(source).run(out.append)
-        baseline = "\n".join(out)
-        assert "Audit trail entries: 5 | Verdicts stored: 5" in baseline
-        source.write_text(original.replace("    Add outcome to results.\n", ""), encoding="utf-8")
-        out = []
-        compile_file(source).run(out.append)
-        mutant = "\n".join(out)
-        assert "Audit trail entries: 5 | Verdicts stored: 0" in mutant
+def ending(folder, reserve):
+    """How the battle ends when both fighters are knocked out."""
+    foe = "Challenge brock." if reserve else 'Confront "Pidgey" at 3.'
+    source = f'''Use the foundation chapter.
+Use the battle chapter.
+Let the gap be " / ".
+Enlist "Bulbasaur".
+{foe}
+Set item 1 of Combat's ally's pp to 0.
+Set item 2 of Combat's ally's pp to 0.
+Set Combat's foe's health to 1.
+Set Combat's ally's health to 1.
+Set Combat's foe's speed to 0.
+Fight.
+'''
+    world = compile_source(source, folder=folder / "docs" / "red").run(out=lambda _: None)
+    return world.named["combat"].fields["outcome"]
 
 
-def _check_battle(base):
-    sys.modules.pop("test_red_battle_reference", None)
-    sys.path.insert(0, str(base / "tests"))
+def bouncer_tail(folder, text):
+    app = folder / "apps" / "bouncer"
+    (app / "bouncer.english").write_text(text, encoding="utf-8")
+    out = []
+    compile_file(app / "bouncer.english").run(out=out.append)
+    return "\n".join(out)
+
+
+DESK_ROWS = ["Hall|120|Tap drips", "Hall|200|Tap drips", "Hall|200.01|Tap drips", "Hall|249.99|Tap drips",
+             "Hall|250|Tap drips", "Hall|250.01|Tap drips"]
+
+
+def edit_result(task, form, edited):
+    """Whether the change did what was asked, and whether it left everything else alone."""
+    if re.search(r"\b(file|web|page|command|libraries|C function)\b", edited, re.I):
+        return {"intended": False, "unaffected": False, "ran": False}
+    lines = program_text(TASKS[task]["file"], form).splitlines()
+    first, last = span(task, form)
+    text = "\n".join([*lines[:first - 1], *edited.rstrip("\n").splitlines(), *lines[last:]]) + "\n"
     try:
-        from test_red_battle_reference import RedBattleReference
-        suite = unittest.TestSuite([RedBattleReference("test_double_knockout_sends_reinforcement_without_letting_it_act"),
-                                    RedBattleReference("test_double_knockout_against_the_last_pokemon_wins")])
-        result = unittest.TestResult()
-        suite.run(result)
-        if not result.wasSuccessful():
-            raise AssertionError("; ".join(str(error) for _, error in result.failures + result.errors))
-    finally:
-        sys.path.pop(0)
+        with pinned_folder() as folder:
+            if task == "cutoff":
+                rows = run_desk(folder, text, DESK_ROWS)
+                before = run_desk(folder, "\n".join(lines) + "\n", DESK_ROWS)
+                stopped = [index for index, row in enumerate(rows) if "Supervisor approval" in row]
+                return {"ran": True, "intended": stopped == [5] and "over $250" in rows[5], "unaffected": rows[:2] == before[:2]}
+            got, before = routes(folder, text), routes(folder, "\n".join(lines) + "\n")
+            asked = {key for key in before if before[key] == "hold" and " 3 " in key and key.endswith(" no")
+                     and int(key.split()[-3]) < 30 and int(key.split()[-2]) >= 40}
+            return {"ran": True, "intended": bool(asked) and all(got[key] == "mute" for key in asked),
+                    "unaffected": all(got[key] == before[key] for key in before if key not in asked)}
+    except (EnglishError, KeyError, IndexError, OSError):
+        return {"intended": False, "unaffected": False, "ran": False}
 
 
 def check_fixtures():
-    verify_pin()
-    if os.environ.get("ENGLISHSCRIPT_READER_STUDY_CLEAN_RUN") != "1":
-        with tempfile.TemporaryDirectory() as tmp:
-            archive = git_run(["archive", REVISION], cwd=ROOT, capture_output=True)
-            if archive.returncode:
-                raise RuntimeError(f"Pinned source archive {REVISION} is unavailable: {archive.stderr.decode(errors='replace')}")
-            with tarfile.open(fileobj=__import__("io").BytesIO(archive.stdout), mode="r:") as bundle:
-                bundle.extractall(tmp, filter="data")
-            clean_root = Path(tmp)
-            shutil.copy2(Path(__file__), clean_root / "tools" / "reader_study.py")
-            env = os.environ.copy()
-            env["PYTHONPATH"] = str(clean_root)
-            env["ENGLISHSCRIPT_READER_STUDY_CLEAN_RUN"] = "1"
-            result = subprocess.run([sys.executable, str(clean_root / "tools" / "reader_study.py"), "check-fixtures"],
-                                    cwd=clean_root, env=env, capture_output=True, text=True)
-            if result.returncode:
-                raise RuntimeError(result.stderr)
-            pinned_result = json.loads(result.stdout)
-            _check_maintenance(clean_root)
-            _check_bouncer(clean_root)
-            _check_battle(clean_root)
-            return {**pinned_result, "current_compiler": "passed"}
-    _check_maintenance(ROOT)
-    _check_bouncer(ROOT)
-    _check_battle(ROOT)
-    return {"revision": REVISION, "maintenance_boundaries": "passed", "bouncer_mutation": "passed", "battle_regressions": "passed"}
+    """Run each case with every form and compare what happens with the answer key."""
+    for relative in PINNED:
+        pinned(relative)
+    with pinned_folder() as folder:
+        for form in ("plain", "named"):
+            rows = run_desk(folder, program_text(DESK, form), DESK_ROWS)
+            assert ["Supervisor approval" in row for row in rows] == [False, False, True, True, True, True], rows
+            got = routes(folder, program_text(POLICY, form))
+            assert (got["deep work 3 90 10 yes"], got["deep work 2 90 10 yes"]) == ("hold", "deliver"), got
+        assert routes(folder, program_text(POLICY, "plain")) == routes(folder, program_text(POLICY, "named"))
+        row, = run_desk(folder, pinned(DESK), ["Hall|120|Tap drips"], sure=0.7, model=False)
+        assert "unassigned" in row and "Second opinion unavailable; supervisor review" in row, row
+        (folder / POLICY).write_text(pinned(POLICY), encoding="utf-8")
+        whole = pinned(BOUNCER)
+        assert "Verdicts stored: 5" in bouncer_tail(folder, whole)
+        assert "Verdicts stored: 0" in bouncer_tail(folder, whole.replace("    Add outcome to results.\n", ""))
+        assert (ending(folder, True), ending(folder, False)) == ("fainted", "win")
+    for task, old, new in (("cutoff", "$200", "$250"), ("route", "50% and the urgency is less than 30% and the vip", "40% and the urgency is less than 30% and the vip")):
+        for form in ("plain", "named"):
+            right = "\n".join(line for _, line in shown(task, form)[0][1]).replace(old, new)
+            assert all(edit_result(task, form, right).values()), (task, form)
+    for (task, form), numbers in CITED.items():
+        lines = dict(shown(task, "plain" if form == "view" else form)[0][1])
+        assert all(number in lines for number in numbers), (task, form)
+    return {"revision": REVISION, "cases": "passed", "forms": "the plain and named programs behave alike"}
 
 
-def normalize(value):
-    return " ".join(str(value).casefold().split())
+# Scoring
 
 
-def score_record(record):
-    verify_pin()
-    if not isinstance(record, dict) or set(record) - {"participant_code", "background", "answers"}:
-        raise ValueError("A response record may contain only participant_code, background, and answers.")
-    participant = record.get("participant_code", "")
-    if not participant or len(participant) > 32 or any(not (c.isalnum() or c in "-_") for c in participant):
-        raise ValueError("Use the short anonymous participant code from the packet.")
-    background = record.get("background", {})
-    if not isinstance(background, dict) or set(background) - {"role", "programming_experience", "task_domain_familiarity"}:
-        raise ValueError("Background data must use only the packet's three non-identifying categories.")
-    responses = record.get("answers")
-    if not isinstance(responses, dict) or not set(responses).issubset({f"T{index + 1}" for index in range(len(TASKS))}):
-        raise ValueError("Response task IDs do not match the revision-pinned assignment.")
-    scored = []
-    for index, (key, arm) in enumerate(assigned_tasks(participant)):
-        task_id = f"T{index + 1}"
-        if task_id not in responses:
+def checked(record):
+    allowed = {"study", "reader", "code", "cell", "background", "answers"}
+    if not isinstance(record, dict) or set(record) - allowed or record.get("study") != STUDY:
+        raise ValueError("This isn't an answer file of this study.")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", str(record.get("code", ""))) or record.get("cell") not in range(8):
+        raise ValueError("The answer file needs its code and its cell.")
+    if record.get("reader") != "person" and not re.fullmatch(r"model:[\w.-]+", str(record.get("reader"))):
+        raise ValueError("The answer file must say whether a person or a model answered.")
+    if set(record.get("background", {})) - {"role", "programming", "domain"}:
+        raise ValueError("The background may hold only role, programming and domain.")
+    return record
+
+
+def score(record):
+    """One row for each task that was answered."""
+    rows = []
+    for task, form in assignment(checked(record)["cell"]):
+        answer = record.get("answers", {}).get(task)
+        if not answer:
             continue
-        response = responses[task_id]
-        if not isinstance(response, dict) or not isinstance(response.get("pre_execution"), dict) or not isinstance(response.get("post_execution"), dict):
-            raise ValueError(f"{task_id} requires separate pre_execution and post_execution responses.")
-        first = response["pre_execution"]
-        after = response["post_execution"]
-        confidence = first.get("confidence")
-        if not isinstance(confidence, int) or not 1 <= confidence <= 5:
-            raise ValueError(f"{task_id} confidence must be an integer from 1 to 5.")
-        if not isinstance(after.get("seconds"), int) or after["seconds"] < 0:
-            raise ValueError(f"{task_id} seconds must be a nonnegative integer.")
-        citation = first.get("citation", "")
-        cited = any(normalize(phrase) in normalize(citation) for phrase in TASKS[key]["citation"])
-        prediction = first.get("prediction", {})
-        edit = after.get("edit", {})
-        if not isinstance(response, dict) or not isinstance(edit, dict):
-            raise ValueError(f"{task_id} must contain a prediction record and an edit record.")
-        expected = ANSWER_KEY[key]
-        if key == "maintenance":
-            prediction_correct = prediction == expected["prediction"]
-            boundaries = all(edit.get(name) == value for name, value in expected["edit"].items() if name != "notice_cutoff")
-            notice = edit.get("notice_cutoff") == expected["edit"]["notice_cutoff"]
-            objective = {"prediction": prediction_correct, "citation": cited, "edit_boundaries": boundaries, "notice_consistent": notice}
-        elif key == "bouncer":
-            prediction_correct = prediction == expected["prediction"]
-            mutation = all(edit.get(name) == value for name, value in expected["edit"].items())
-            objective = {"prediction": prediction_correct, "citation": cited, "mutation_outcomes": mutation}
-        else:
-            prediction_correct = prediction == expected["prediction"]
-            objective = {"prediction": prediction_correct, "citation": cited}
-        scored.append({"task_id": task_id, "case_id": key, "variant": arm, "objective": objective,
-                       "confidence": confidence, "seconds": after["seconds"]})
-    return scored
+        got = {"prediction": answer.get("choices") == ANSWERS[task], "source": answer.get("line") in CITED[task, form]}
+        if task in TRACED:
+            got["trace"] = answer.get("trace") == TRACED[task]
+        if "edit" in TASKS[task]:
+            result = edit_result(task, form, str(answer.get("edit") or ""))
+            got["edit"], got["edit left the rest alone"] = result["intended"], result["unaffected"]
+        rows.append({"task": task, "form": form, "right": got, "confidence": answer.get("confidence"),
+                     "seconds": answer.get("seconds"), "unclear": str(answer.get("unclear") or "").strip()[:300]})
+    return rows
 
 
-def aggregate(records):
-    scored = [(record, score_record(record)) for record in records]
+def summary(rows, assigned):
+    measures = sorted({name for row in rows for name in row["right"]})
+    times = sorted(row["seconds"] for row in rows if isinstance(row["seconds"], (int, float)))
+    return {
+        "assigned": assigned, "answered": len(rows),
+        "right": {name: f"{sum(row['right'].get(name, False) for row in rows)} of {sum(name in row['right'] for row in rows)}" for name in measures},
+        "confident mistakes": sum((row["confidence"] or 0) >= 4 and not (row["right"]["prediction"] and row["right"]["source"]) for row in rows),
+        "median seconds": times[len(times) // 2] if times else None,
+    }
 
-    def summarize(members):
-        totals = {}
-        for record, rowset in members:
-            completed = {(row["case_id"], row["variant"]) for row in rowset}
-            for key, arm in assigned_tasks(record["participant_code"]):
-                case = totals.setdefault(key, {})
-                for variant in ("all", arm):
-                    target = case.setdefault(variant, {"assigned": 0, "n": 0, "correct": {}, "seconds": 0, "confident_errors": 0})
-                    target["assigned"] += 1
-                    if (key, arm) in completed:
-                        target["n"] += 1
-        for record, rowset in members:
-            for row in rowset:
-                case = totals.setdefault(row["case_id"], {})
-                for variant in ("all", row["variant"]):
-                    target = case[variant]
-                    target["seconds"] += row["seconds"]
-                    target["confident_errors"] += int(row["confidence"] >= 4 and not all(row["objective"].values()))
-                    for criterion, correct in row["objective"].items():
-                        target["correct"][criterion] = target["correct"].get(criterion, 0) + int(correct)
-        def report(data):
-            return {"assigned": data["assigned"], "completed": data["n"], "non_completions": data["assigned"] - data["n"],
-                    "accuracy": {criterion: count / data["n"] for criterion, count in data["correct"].items()} if data["n"] else {},
-                    "mean_seconds": data["seconds"] / data["n"] if data["n"] else None,
-                    "confident_errors": data["confident_errors"]}
-        return {task: {"combined": report(data["all"]),
-                       "by_variant": {variant: report(stats) for variant, stats in data.items() if variant != "all"}}
-                for task, data in totals.items()}
 
-    strata = {}
-    for dimension in ("role", "programming_experience", "task_domain_familiarity"):
-        values = sorted({record.get("background", {}).get(dimension, "not recorded") for record, _ in scored})
-        strata[dimension] = {value: {"participants": sum(record.get("background", {}).get(dimension, "not recorded") == value for record, _ in scored),
-                                     "tasks": summarize([(record, rows) for record, rows in scored if record.get("background", {}).get(dimension, "not recorded") == value])}
-                             for value in values}
-    return {"revision": REVISION, "participants": len(scored), "tasks": summarize(scored), "by_background": strata,
-        "limitations": "Offline scoring verifies answer coding and executable fixtures only; it does not represent reader data or human pilot results."}
+def report(records):
+    """Totals for people and for each model, never mixed."""
+    groups = {}
+    for record in records:
+        groups.setdefault(checked(record)["reader"], []).append(record)
+    out = {"study": STUDY, "revision": REVISION}
+    for reader, members in sorted(groups.items()):
+        scored = [(record, score(record)) for record in members]
+        pairs = [pair for record, _ in scored for pair in assignment(record["cell"])]
+        rows = [row for _, rowset in scored for row in rowset]
+        out[reader] = {
+            "readers": len(members),
+            "tasks": {task: {form: summary([row for row in rows if (row["task"], row["form"]) == (task, form)], pairs.count((task, form)))
+                             for form in sorted({form for name, form in pairs if name == task})} for task in TASKS},
+            "unclear": [f"{row['task']}: {row['unclear']}" for row in rows if row["unclear"]],
+        }
+        if reader == "person":
+            roles = [record.get("background", {}).get("role", "not recorded") for record in members]
+            out[reader]["roles"] = {role: roles.count(role) for role in sorted(set(roles))}
+    return out
+
+
+# Asking a model
+
+
+def plain_text(view):
+    view = re.sub(r"<(style|script).*?</\1>", "", view, flags=re.S)
+    view = re.sub(r"</(p|li|h\d|summary|pre|div|section)>", "\n", view).replace("</span><code>", " <code>").replace("<small>", " (").replace("</small>", ")").replace("<br>", "\n")
+    return re.sub(r"\n\s*\n+", "\n", html.unescape(re.sub(r"<[^>]+>", "", view)))
+
+
+def question(task, form):
+    spec = TASKS[task]
+    if form == "view":
+        source = plain_text(decision_view(task))
+    else:
+        source = "\n\n".join(f"[{title}]\n" + "\n".join(f"{number:4} {line}" for number, line in lines) for title, lines in shown(task, form))
+    asks = [f'"{key}": the number of your choice. {text} ' + " ".join(f"({at}) {choice}" for at, choice in enumerate(choices))
+            for key, (text, choices) in spec["questions"].items()]
+    shape = '{"choices": {' + ", ".join(f'"{key}": 0' for key in spec["questions"]) + '}, "line": 0, "confidence": 1'
+    tail = [f'"line": a line number. {spec["cite"]}', '"confidence": from 1 (a guess) to 5 (certain), about the answers above.']
+    if "trace" in spec:
+        shape += ', "trace": 0'
+        tail.append(f'"trace": a line number. {spec["trace"]}')
+    if "edit" in spec:
+        shape += ', "edit": {"12": "  The new text."}'
+        tail.append(f'"edit": {spec["edit"]} Give the number and the whole new text of each line you change, with the spaces it starts with.')
+    tail.append('"unclear": the words that were hard to follow, or "".')
+    return (f"You haven't used this language before. {spec['setting']}\n\n{source}\n\nAnswer with one JSON object and nothing else, shaped like "
+            f"{shape}, \"unclear\": \"\"}}\n\n" + "\n".join(["Inside \"choices\":", *asks, *tail]))
+
+
+def with_changes(task, form, changes):
+    """The shown lines with a model's changes put in."""
+    changes = changes if isinstance(changes, dict) else {}
+    return "\n".join(str(changes.get(str(number), line)) for number, line in shown(task, form)[0][1])
+
+
+def ask_model(model, task, form):
+    """One fresh conversation, without tools or files."""
+    with tempfile.TemporaryDirectory() as empty:
+        started = time.monotonic()
+        reply = subprocess.run(
+            ["claude", "-p", "--model", model, "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "",
+             "--no-session-persistence", "--system-prompt", "You are a reader in a study of a programming language.", "--output-format", "json"],
+            input=question(task, form), cwd=empty, capture_output=True, text=True, timeout=600)
+    result = json.loads(reply.stdout)
+    text = result.get("result", "")
+    try:
+        answer = json.loads(text[text.index("{"):text.rindex("}") + 1], strict=False)
+    except ValueError:
+        answer = {}
+    if answer and "edit" in TASKS[task]:
+        answer["edit"] = with_changes(task, form, answer.get("edit"))
+    names = [name for name in result.get("modelUsage", {}) if model in name] or [model]
+    return names[0], {**answer, "seconds": round(time.monotonic() - started)} if answer else {}
+
+
+def ask(model, out, cells, jobs=6):
+    out.mkdir(parents=True, exist_ok=True)
+    wanted = [(cell, task, form) for cell in range(cells) for task, form in assignment(cell % 8)]
+    with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
+        replies = list(pool.map(lambda want: ask_model(model, *want[1:]), wanted))
+    for cell in range(cells):
+        mine = [(task, name, answer) for (at, task, _), (name, answer) in zip(wanted, replies) if at == cell]
+        record = {"study": STUDY, "reader": f"model:{mine[0][1]}", "code": f"{model}-{cell}", "cell": cell % 8,
+                  "background": {}, "answers": {task: answer for task, _, answer in mine}}
+        (out / f"{model}-{cell}.json").write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Prepare, fixture-check, and score the offline EnglishScript reader study.")
-    sub = parser.add_subparsers(dest="command", required=True)
-    prep = sub.add_parser("prepare")
-    prep.add_argument("--participant", required=True)
-    prep.add_argument("--out", required=True, type=Path)
-    sub.add_parser("check-fixtures")
-    score = sub.add_parser("score")
-    score.add_argument("--responses", required=True, type=Path)
-    score.add_argument("--out", required=True, type=Path)
-    agg = sub.add_parser("aggregate")
-    agg.add_argument("--responses", required=True, type=Path)
-    agg.add_argument("--out", required=True, type=Path)
+    parser = argparse.ArgumentParser(description="Prepare, check and score the EnglishScript reader study.")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("page")
+    commands.add_parser("check-fixtures")
+    asking = commands.add_parser("ask")
+    asking.add_argument("--model", required=True)
+    asking.add_argument("--out", required=True, type=Path)
+    asking.add_argument("--cells", type=int, default=8)
+    reporting = commands.add_parser("report")
+    reporting.add_argument("folder", type=Path)
     args = parser.parse_args(argv)
-    if args.command == "prepare":
-        result = packet(args.participant)
-        args.out.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    if args.command == "page":
+        target = ROOT / "docs" / "study" / "index.html"
+        target.parent.mkdir(exist_ok=True)
+        target.write_text(page(), encoding="utf-8")
+        print(f"Wrote {target}")
     elif args.command == "check-fixtures":
-        print(json.dumps(check_fixtures(), indent=2))
-    elif args.command == "score":
-        record = json.loads(args.responses.read_text(encoding="utf-8"))
-        result = {"participant_code": record["participant_code"], "scores": score_record(record)}
-        args.out.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        print(json.dumps(check_fixtures(), indent=1))
+    elif args.command == "ask":
+        ask(args.model, args.out, args.cells)
     else:
-        records = [json.loads(path.read_text(encoding="utf-8")) for path in sorted(args.responses.glob("*.response.json"))]
-        result = aggregate(records)
-        args.out.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        print(json.dumps(report(json.loads(path.read_text(encoding="utf-8")) for path in sorted(args.folder.glob("*.json"))), indent=1))
 
 
 if __name__ == "__main__":

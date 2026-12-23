@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Can you read this program? — EnglishScript</title>
+<style>
+:root { --ink: #1f1b16; --soft: #6a6055; --paper: #fbf7ee; --card: #fffdf8; --line: #ddd2be; --accent: #8f1d14; --pick: #f6e3b8; color-scheme: light; }
+@media (prefers-color-scheme: dark) { :root { --ink: #ece4d6; --soft: #a99d8c; --paper: #181512; --card: #211d19; --line: #3d362e; --accent: #e98b7d; --pick: #55431c; color-scheme: dark; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 17px/1.55 Georgia, 'Times New Roman', serif; }
+main { max-width: 1240px; margin: 0 auto; padding: 1.5rem 1rem 4rem; }
+.narrow { max-width: 660px; margin: 0 auto; }
+h1 { font-size: 1.7rem; line-height: 1.2; margin: 0 0 .75rem; text-wrap: balance; }
+h2 { font-size: 1.15rem; margin: 0 0 .5rem; }
+p { margin: 0 0 .9rem; }
+h1:focus { outline: none; }
+.soft { color: var(--soft); font-size: .92rem; }
+.split { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 1.5rem; align-items: start; }
+.reading { position: sticky; top: 1rem; }
+.text { background: var(--card); border: 1px solid var(--line); border-radius: 6px; height: 82vh; overflow: auto; }
+.text h3 { font: 600 .82rem/1 ui-monospace, monospace; margin: 0; padding: .7rem .8rem; border-bottom: 1px solid var(--line); color: var(--soft); }
+.row { display: grid; grid-template-columns: 3.2rem 1fr; width: 100%; padding: 0; border: 0; background: none; color: inherit; text-align: left; font: 13.5px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; cursor: pointer; }
+.row span:first-child { color: var(--soft); text-align: right; padding-right: .8rem; user-select: none; }
+.row span:last-child { white-space: pre-wrap; overflow-wrap: anywhere; padding-right: .6rem; }
+.row:hover, .row:focus-visible { background: var(--pick); outline: none; }
+fieldset { border: 0; border-top: 1px solid var(--line); margin: 0 0 1.1rem; padding: .9rem 0 0; }
+legend { float: left; width: 100%; padding: 0; margin-bottom: .45rem; font-weight: 600; }
+legend + * { clear: both; }
+label.choice { display: flex; gap: .55rem; padding: .28rem 0; cursor: pointer; }
+input[type=number], select, textarea { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 5px; padding: .45rem .55rem; }
+input[type=number] { width: 7rem; }
+select { width: 100%; }
+textarea { width: 100%; }
+textarea.program { font: 13.5px/1.5 ui-monospace, monospace; height: 60vh; white-space: pre; }
+button.go { font: inherit; font-weight: 600; line-height: 1; background: var(--accent); color: var(--paper); border: 0; border-radius: 6px; padding: .85rem 1.3rem; cursor: pointer; }
+button.other { font: inherit; background: none; color: var(--accent); border: 1px solid currentColor; border-radius: 6px; padding: .6rem 1rem; cursor: pointer; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.scale { display: flex; gap: 1rem; flex-wrap: wrap; }
+.problem { color: var(--accent); min-height: 1.5em; }
+@media (max-width: 860px) { .split { grid-template-columns: 1fr; } .reading { position: static; } .text { height: 55vh; } }
+</style>
+</head>
+<body>
+<main id="stage"></main>
+<noscript><p>This page needs JavaScript.</p></noscript>
+<script>
+const STUDY = /*STUDY*/null;
+const stage = document.getElementById('stage');
+const chosen = Number(new URLSearchParams(location.search).get('cell') ?? NaN);
+const cell = Number.isInteger(chosen) && chosen >= 0 && chosen < 8 ? chosen : crypto.getRandomValues(new Uint8Array(1))[0] % 8;
+const code = Array.from(crypto.getRandomValues(new Uint8Array(4)), n => n.toString(16).padStart(2, '0')).join('');
+const record = { study: STUDY.study, reader: 'person', code, cell, background: {}, answers: {} };
+const order = STUDY.cells[cell];
+
+function make(tag, props = {}, ...inside) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...inside);
+  return node;
+}
+function show(...nodes) {
+  stage.replaceChildren(...nodes);
+  scrollTo(0, 0);
+  const heading = stage.querySelector('h1');
+  if (heading) { heading.tabIndex = -1; heading.focus({ preventScroll: true }); }
+}
+function choices(name, words, options) {
+  return make('fieldset', {}, make('legend', { textContent: words }),
+    ...options.map((text, at) => make('label', { className: 'choice' }, make('input', { type: 'radio', name, value: at, required: true }), make('span', { textContent: text }))));
+}
+function scale() {
+  return make('fieldset', {}, make('legend', { textContent: 'How sure are you of these answers?' }),
+    make('div', { className: 'scale' }, ...[1, 2, 3, 4, 5].map(n => make('label', { className: 'choice' },
+      make('input', { type: 'radio', name: 'confidence', value: n, required: true }), n === 1 ? '1, a guess' : n === 5 ? '5, certain' : String(n)))));
+}
+function lineBox(name, words) {
+  const box = make('input', { type: 'number', name, min: 1, required: true });
+  box.setAttribute('aria-label', words);
+  box.addEventListener('focus', () => { lineBox.active = box; });
+  return make('fieldset', {}, make('legend', { textContent: words }), make('div', {}, 'Line ', box, make('span', { className: 'soft', textContent: '  Type its number, or click here and then the line.' })));
+}
+function fill(number) {
+  if (lineBox.active && lineBox.active.isConnected) lineBox.active.value = number;
+}
+function reading(task, form) {
+  if (form === 'view') {
+    const box = make('div', { className: 'text' }), root = box.attachShadow({ mode: 'open' });
+    const view = new DOMParser().parseFromString(STUDY.views[task], 'text/html');
+    const style = make('style', { textContent: view.querySelector('style').textContent.replace('body{', '.view{').replaceAll(':target', '.found') + '.view{margin:0;background:#fff}.line{cursor:pointer}' });
+    const page = make('div', { className: 'view' }, ...view.body.childNodes);
+    page.addEventListener('click', event => {
+      const link = event.target.closest('a[href^="#"]'), line = event.target.closest('.line');
+      if (link) {
+        event.preventDefault();
+        const found = root.getElementById(link.getAttribute('href').slice(1));
+        for (const old of root.querySelectorAll('.found')) old.classList.remove('found');
+        if (found) { found.classList.add('found'); found.scrollIntoView({ block: 'center' }); }
+      } else if (line) fill(line.querySelector('span').textContent);
+    });
+    root.append(style, page);
+    return make('div', { className: 'reading' }, box);
+  }
+  const box = make('div', { className: 'text' });
+  for (const [title, lines] of STUDY.sources[task + '/' + form]) {
+    box.append(make('h3', { textContent: title }));
+    for (const [number, text] of lines) {
+      const row = make('button', { type: 'button', className: 'row', tabIndex: -1 }, make('span', { textContent: number }), make('span', { textContent: text }));
+      row.addEventListener('click', () => fill(number));
+      box.append(row);
+    }
+  }
+  return make('div', { className: 'reading' }, box);
+}
+
+function welcome() {
+  const form = make('form', { className: 'narrow' });
+  const pick = (name, words, options) => make('fieldset', {}, make('legend', { textContent: words }),
+    make('select', { name, required: true, ariaLabel: words }, make('option', { value: '', textContent: 'Choose one' }), ...options.map(text => make('option', { textContent: text }))));
+  form.append(
+    make('h1', { textContent: 'Can you read this program?' }),
+    make('p', { textContent: 'EnglishScript is a programming language written in English sentences. You’ll read five short pieces of real programs, say what they do, and change two of them. It takes about 20 minutes.' }),
+    make('p', { textContent: 'This tests the language, not you. Wrong answers and “I found this confusing” are the most useful results. Please don’t look anything up or ask anyone.' }),
+    make('p', { textContent: 'Your answers stay in this page until you save them yourself at the end. They hold no name, only a random code. You can stop at any time by closing the page.' }),
+    pick('role', 'Which is closest to your work?', STUDY.roles),
+    pick('programming', 'How much programming have you done?', STUDY.amounts),
+    pick('domain', 'How much do you know about repair desks, message filters or turn-based games?', STUDY.amounts),
+    make('label', { className: 'choice' }, make('input', { type: 'checkbox', required: true }), make('span', { textContent: 'I agree that my anonymous answers may be counted in published totals.' })),
+    make('p', {}), make('button', { className: 'go', textContent: 'Start' }));
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    const data = new FormData(form);
+    for (const name of ['role', 'programming', 'domain']) record.background[name] = data.get(name);
+    orientation();
+  });
+  show(form);
+}
+function orientation() {
+  const go = make('button', { className: 'go', textContent: 'Show the first one' });
+  go.addEventListener('click', () => read(0));
+  show(make('div', { className: 'narrow' },
+    make('h1', { textContent: 'Before you start' }),
+    make('p', { textContent: 'Each sentence is an instruction. Indented lines belong to the line above them. “To assess a ticket:” starts a set of steps with that name, and “Stop.” ends those steps early. “The answer is …” gives a result and ends the steps too.' }),
+    make('p', { textContent: 'Some pieces come as a program and some as a review page made from one. Answer from what is on the screen. The page notes how long each takes, but there is no limit.' }), go));
+}
+function read(at) {
+  if (at === order.length) return finish();
+  const [task, shape] = order[at], spec = STUDY.tasks[task], started = Date.now();
+  const form = make('form', { noValidate: true });
+  form.append(make('p', { className: 'soft', textContent: `Part ${at + 1} of ${order.length}` }), make('h1', { textContent: spec.setting }));
+  for (const [name, [words, options]] of Object.entries(spec.questions)) form.append(choices(name, words, options));
+  form.append(lineBox('line', spec.cite), scale());
+  if (spec.trace) form.append(lineBox('trace', spec.trace));
+  const unclear = make('textarea', { name: 'unclear', rows: 2, maxLength: 300 });
+  form.append(make('fieldset', {}, make('legend', { textContent: 'Which words or sentences were hard to follow, if any?' }), unclear));
+  const problem = make('p', { className: 'problem' });
+  problem.setAttribute('role', 'alert');
+  const skip = make('button', { type: 'button', className: 'other', textContent: 'Skip this one' });
+  skip.addEventListener('click', () => read(at + 1));
+  form.append(problem, make('button', { className: 'go', textContent: spec.edit ? 'Next: change it' : 'Next' }), ' ', skip);
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    if (!form.checkValidity()) {
+      problem.textContent = 'Something is still empty. A guess is fine.';
+      const empty = form.querySelector(':invalid:not(fieldset)');
+      if (empty) empty.focus();
+      return;
+    }
+    const data = new FormData(form);
+    const answer = { choices: {}, line: Number(data.get('line')), confidence: Number(data.get('confidence')), unclear: data.get('unclear'), seconds: Math.round((Date.now() - started) / 1000) };
+    for (const name of Object.keys(spec.questions)) answer.choices[name] = Number(data.get(name));
+    if (spec.trace) answer.trace = Number(data.get('trace'));
+    record.answers[task] = answer;
+    spec.edit ? change(at) : read(at + 1);
+  });
+  show(make('div', { className: 'split' }, reading(task, shape), form));
+}
+function change(at) {
+  const [task, shape] = order[at], spec = STUDY.tasks[task], started = Date.now();
+  const box = make('textarea', { className: 'program', spellcheck: false, value: STUDY.sources[task + '/' + shape][0][1].map(([, text]) => text).join('\n') });
+  box.setAttribute('aria-label', 'The program');
+  const go = make('button', { className: 'go', textContent: 'Done' });
+  go.addEventListener('click', () => {
+    Object.assign(record.answers[task], { edit: box.value, edit_seconds: Math.round((Date.now() - started) / 1000) });
+    read(at + 1);
+  });
+  show(make('div', { style: 'max-width: 900px; margin: 0 auto' }, make('p', { className: 'soft', textContent: `Part ${at + 1} of ${order.length}, the change` }),
+    make('h1', { textContent: 'Now change the program' }), make('p', { textContent: spec.edit }), box, make('p', {}), go));
+}
+function finish() {
+  const text = JSON.stringify(record, null, 1), said = make('p', { className: 'soft' });
+  said.setAttribute('role', 'status');
+  const save = make('a', { className: 'go', download: `reader-${code}.json`, href: URL.createObjectURL(new Blob([text], { type: 'application/json' })) });
+  const button = make('button', { className: 'go', textContent: 'Save my answers' });
+  button.addEventListener('click', () => { save.click(); said.textContent = `Saved as reader-${code}.json.`; });
+  const copy = make('button', { className: 'other', textContent: 'Copy them instead' });
+  copy.addEventListener('click', () => navigator.clipboard.writeText(text).then(() => { said.textContent = 'Copied.'; }, () => { said.textContent = 'The browser wouldn’t copy them. Save them instead.'; }));
+  show(make('div', { className: 'narrow' }, make('h1', { textContent: 'Thank you' }),
+    make('p', { textContent: 'Nothing has been sent. Save your answers and send the file to the person who gave you this link.' }), button, ' ', copy, said));
+}
+welcome();
+</script>
+</body>
+</html>

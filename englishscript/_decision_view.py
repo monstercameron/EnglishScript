@@ -1132,6 +1132,51 @@ def _examples(program, proc, source_status):
     return tuple(examples)
 
 
+_SECTION_ORDER = (
+    "Steps", "Declared purpose", "Boundary consequences", "Decision branches (in execution order)",
+    "Applicable rules, reactions, and possible failures", "Recorded effects and calls", "Compiler-recognized conditions",
+    "Named scenario evidence", "Declared examples", "Compiler proof evidence", "Values read and changed",
+    "Source lines and spans", "Human review attribution",
+)
+
+
+def _in_reading_order(body):
+    """The sections that say something in the order a reader needs them, then what is not recorded."""
+    first = next(at for at, part in enumerate(body) if part.startswith("<h2>"))
+    sections = {}
+    for part in body[first:]:
+        if part.startswith("<h2>"):
+            title = part[4:-5]
+            sections[title] = []
+        else:
+            sections[title].append(part)
+    said = {title: parts for title, parts in sections.items() if not all(part.startswith("<p>No ") for part in parts)}
+    out = body[:first]
+    for title in _SECTION_ORDER:
+        if title in said:
+            out += [f"<h2>{title}</h2>", *said[title]]
+    absent = [title for title in _SECTION_ORDER if title in sections and title not in said]
+    if absent:
+        out += ["<h2>Not recorded</h2>", "<ul>",
+                *(f"<li>{title}: {' '.join(part[3:-4] for part in sections[title])}</li>" for title in absent), "</ul>"]
+    return out
+
+
+def _listing(items, file_name, withheld, notes):
+    """Source sentences as a numbered listing, with a gap wherever sentences are left out."""
+    out, last = [], None
+    for (source_file, number), line in items:
+        loc = _location(line, source_file, number)
+        if last is None or last[0] != source_file or number > last[1] + 1:
+            out.append(("</div>" if out else "") + f'<div class="listing"><div class="label">{escape(loc.rsplit(":", 1)[0])}</div>')
+        last = source_file, number
+        reason = withheld(line)
+        text = f"<em>{escape(reason)}</em>" if reason else escape(_line_text(line))
+        out.append(f'<div class="line" id="source-{escape(loc, quote=True)}"><span title="{escape(loc, quote=True)}">'
+                   f"{escape(loc.rsplit(':', 1)[1])}</span><code>{text}</code>{notes(line)}</div>")
+    return [*out, "</div>"] if out else out
+
+
 def render_decision(program, name, *, human_reviews=(), trusted_reviewers=None) -> str:
     """Render a read-only, source-linked review of one visible compiled verb."""
     proc = _proc_for(program, name)
@@ -1195,7 +1240,10 @@ def render_decision(program, name, *, human_reviews=(), trusted_reviewers=None) 
         "<style>body{font:16px/1.5 system-ui,sans-serif;max-width:64rem;margin:2rem auto;padding:0 1rem;color:#17202a}"
         "details{border:1px solid #ccd3d8;border-radius:.4rem;padding:.65rem;margin:.7rem 0}"
         "summary{cursor:pointer;font-weight:650}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f5f7f8;"
-        "padding:.7rem;border-radius:.3rem}.label{color:#415563;font-size:.9rem}.alert{color:#8a2c0d;font-weight:650}</style>",
+        "padding:.7rem;border-radius:.3rem}.listing{background:#f5f7f8;border-radius:.3rem;padding:.5rem .7rem;margin:.7rem 0}"
+        ".line{display:flex;gap:.8rem}.line span{color:#415563;min-width:2.6rem;text-align:right;font:14px/1.7 ui-monospace,monospace}"
+        ".line code{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.7 ui-monospace,monospace}.line small{color:#415563}"
+        ".line:target{background:#fbe9b0}.label{color:#415563;font-size:.9rem}.alert{color:#8a2c0d;font-weight:650}</style>",
         "</head><body>",
         f"<h1>Decision review: {escape(proc.verb)}</h1>",
         f'<p class="label">Compiled entry: {escape(file_name)} · source heading: {escape(heading)}</p>',
@@ -1316,7 +1364,8 @@ def render_decision(program, name, *, human_reviews=(), trusted_reviewers=None) 
             exact = "true" if decision["exact_true"] else "false"
             above = "true" if decision["above_true"] else "false"
             below = "true" if decision["below_true"] else "false"
-            body.append(f'<p><strong>At exactly {escape(decision["label"])}</strong>, this condition is {exact} '
+            asked = "A private condition" if id(line) in private_source_ids else _line_text(line).strip()
+            body.append(f'<p><code>{escape(asked)}</code><br><strong>At exactly {escape(decision["label"])}</strong>, this condition is {exact} '
                         f'(<a href="{href}">{escape(loc)}</a>).')
             body.append(f'<br><strong>Below {escape(decision["label"])}</strong>, this condition is {below}.')
             body.append(f'<br><strong>Above {escape(decision["label"])}</strong>, this condition is {above}.')
@@ -1362,7 +1411,7 @@ def render_decision(program, name, *, human_reviews=(), trusted_reviewers=None) 
                             getattr(line, "number", 0))
             has_priv = id(line) in private_source_ids or any(b["has_private"] for b in entry["branches"])
             summary_text = "Private condition (details withheld)" if has_priv else _line_text(line).strip()
-            body.append(f'<details><summary>Check {idx}: {escape(summary_text)} · {escape(loc)}</summary>')
+            body.append(f'<details open><summary>Check {idx}: {escape(summary_text)} · {escape(loc)}</summary>')
             body.append(f'<p>Source: <a href="#source-{escape(loc, quote=True)}">{escape(loc)}</a></p>')
             for branch in entry["branches"]:
                 if branch["has_private"]:
@@ -1550,29 +1599,28 @@ def render_decision(program, name, *, human_reviews=(), trusted_reviewers=None) 
     if getattr(proc, "uses_opaque_verb", False) or getattr(proc, "uses_contract_dispatch", False):
         body.append("<p class=\"alert\">This verb uses opaque or contract-dispatched behavior; inspect the source and linked contracts.</p>")
 
-    body.append("<h2>Source lines and spans</h2>")
-    body.append("<p>Mapped lines open their original source sentence. Generated lines without a mapping are marked.</p>")
-    if related:
-        body.append("<p>Source from directly and indirectly called procedures is included only when the entry can see that procedure.</p>")
-    if not items:
-        body.append("<p>No source lines are attached to this compiled verb.</p>")
     scenario_source_ids = {id(line) for line in scenario_items.values()}
     core_source_ids = {id(line) for _, line in core_items}
-    for (source_file, number), line in items:
-        loc = _location(line, source_file, number)
-        text = _line_text(line)
-        call_note = ""
-        if id(line) in call_lines:
-            call_note = " · compiler-recorded call"
-        summary = f"<summary>{escape(loc)}{call_note}</summary>"
+
+    def withheld(line):
         if id(line) in scenario_source_ids and id(line) not in core_source_ids:
-            body.append(f'<details id="source-{escape(loc, quote=True)}">{summary}'
-                        "<p>Scenario source is omitted from this view.</p></details>")
-        elif id(line) in private_source_ids:
-            body.append(f'<details id="source-{escape(loc, quote=True)}">{summary}'
-                        "<p>Source line withheld because it accesses a private or confidential value.</p></details>")
-        else:
-            body.append(f'<details id="source-{escape(loc, quote=True)}">{summary}'
-                        f"<pre>{escape(text)}</pre></details>")
+            return "Scenario source is omitted from this view."
+        if id(line) in private_source_ids:
+            return "Source line withheld because it accesses a private or confidential value."
+        return None
+
+    def notes(line):
+        return "<small>calls a verb</small>" if id(line) in call_lines else ""
+
+    own = dict(_source_lines(proc))
+    body.append("<h2>Steps</h2>")
+    body += _listing([item for item in items if item[0] in own], file_name, withheld, notes) or [
+        "<p>No source lines are attached to this compiled verb.</p>"]
+    body.append("<h2>Source lines and spans</h2>")
+    others = [item for item in items if item[0] not in own]
+    if others:
+        body.append("<p>Other sentences that these steps use, with their line numbers. Source from called procedures is included only when the entry can see that procedure.</p>")
+    body += _listing(others, file_name, withheld, notes) or ["<p>No other source sentences are used.</p>"]
+    body = _in_reading_order(body)
     body.extend(("</body></html>", ""))
     return "\n".join(body)
