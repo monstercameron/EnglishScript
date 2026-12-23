@@ -11,6 +11,7 @@ from ..project import ProjectError, load_project
 from .build import NativeBuildError, build_native
 from .c11 import C11EmissionError, emit_c11
 from .ir import IRValidationError, UnsupportedSemanticsError, lower_program
+from .lean import LeanNativeError
 from .llvm import LLVMEmissionError, emit_llvm
 from .report import render_performance_report
 
@@ -54,9 +55,9 @@ def _same_file(left: Path, right: Path) -> bool:
     return left.resolve(strict=False) == right.resolve(strict=False)
 
 
-def _check_destinations(inputs, output, emitted_source):
+def _check_destinations(inputs, output, emitted_source, emitted_object=None):
     destinations = []
-    for label, raw in (("executable", output), ("emitted source", emitted_source)):
+    for label, raw in (("executable", output), ("emitted source", emitted_source), ("emitted object", emitted_object)):
         if raw is None:
             continue
         target = Path(raw).expanduser()
@@ -75,6 +76,25 @@ def _emit(module, backend: str) -> str:
     return emit_llvm(module)
 
 
+def _build_with_lean(args, program, program_path):
+    from .lean_program import build_lean_program, emit_lean_program, render_checks
+
+    for given, option in ((args.compiler, "--compiler"), (args.target, "--target"),
+                          (args.optimize != "O0", "--optimize"), (args.report_perf, "--report-perf"),
+                          (args.emit_object, "--emit-object")):
+        if given:
+            raise ProjectError(f"{option} can't be used with --backend lean, because Lean chooses its own compiler.")
+    if not args.output:
+        source, _ = emit_lean_program(program, program_path)
+        Path(args.emit_source).expanduser().write_text(source, encoding="utf-8")
+        print(f"Wrote Lean source to {args.emit_source}. Its proofs haven't been checked yet.")
+        return 0
+    build = build_lean_program(program, args.output, source_name=program_path, source_output=args.emit_source)
+    print(f"Built Lean program at {build.output}.")
+    print(render_checks(build.checks))
+    return 0
+
+
 def main(argv=None):
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -87,35 +107,48 @@ def main(argv=None):
     )
     parser.add_argument("source", help="a .english file, project folder, or project.english")
     parser.add_argument("-o", "--output", help="path for the native executable")
-    parser.add_argument("--backend", choices=("c11", "llvm"), default="c11")
+    parser.add_argument("--backend", choices=("c11", "llvm", "lean"), default="c11",
+                        help="lean leaves out only the checks that Lean proves unnecessary")
     parser.add_argument("--workers", type=int, default=0, help="use up to 64 workers for eligible C11 counted sums")
     parser.add_argument("--compiler", help="Clang or Zig compiler name or executable path")
     parser.add_argument("--target", help="Clang or Zig target triple")
     parser.add_argument("--optimize", choices=("O0", "O1", "O2", "O3", "Os", "Oz"), default="O0")
     parser.add_argument("--emit-source", metavar="PATH", help="write generated C11 or LLVM source")
+    parser.add_argument("--emit-object", metavar="PATH", help="write a host native object file directly via optional llvmlite")
     parser.add_argument("--report-perf", action="store_true", help="report native IR facts and compiler optimization remarks")
     args = parser.parse_args(argv)
-    if not args.output and not args.emit_source:
-        parser.error("-o/--output is required unless --emit-source is used")
+    if not args.output and not args.emit_source and not args.emit_object:
+        parser.error("-o/--output is required unless --emit-source or --emit-object is used")
 
     try:
         source = _resolve_source(args.source)
         program, program_path, protected_sources = _load_program(source)
-        _check_destinations(protected_sources, args.output, args.emit_source)
+        _check_destinations(protected_sources, args.output, args.emit_source, args.emit_object)
         if not 0 <= args.workers <= 64 or (args.workers > 1 and args.backend != "c11"):
             raise ProjectError("Choose 0 through 64 workers. Parallel sums require the C11 backend.")
+        if args.backend == "lean":
+            return _build_with_lean(args, program, program_path)
         module = lower_program(program, source_name=str(program_path), parallel_workers=args.workers,
                                fold_constants=args.optimize != "O0")
+        if args.emit_object:
+            from .jit import JITError, write_object
+            obj_opt = args.optimize if args.optimize in {"O0", "O1", "O2", "O3"} else "O2"
+            try:
+                obj_path = write_object(module, args.emit_object, optimize=obj_opt, triple=args.target)
+            except JITError as error:
+                raise NativeBuildError(str(error)) from error
+            print(f"Wrote native object file to {obj_path}.")
         if args.emit_source and not args.output:
             generated = _emit(module, args.backend)
             target = Path(args.emit_source).expanduser().resolve()
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(generated, encoding="utf-8", newline="\n")
             print(f"Wrote {args.backend.upper()} source to {target}.")
+        if not args.output:
             if args.report_perf:
                 print()
-                print(render_performance_report(module, backend=args.backend, optimize=args.optimize,
-                                                compiler=args.compiler, compiled=False, program=program))
+                print(render_performance_report(module, backend="llvm" if args.emit_object and not args.emit_source else args.backend,
+                                                optimize=args.optimize, compiler=args.compiler, compiled=False, program=program))
             return 0
         build = build_native(
             module,
@@ -141,7 +174,7 @@ def main(argv=None):
         print("\n" + error.render(args.source), file=sys.stderr)
         return 1
     except (OSError, ProjectError, NativeBuildError, IRValidationError,
-            UnsupportedSemanticsError, C11EmissionError, LLVMEmissionError) as error:
+            UnsupportedSemanticsError, C11EmissionError, LLVMEmissionError, LeanNativeError) as error:
         print(f"Native build error: {error}", file=sys.stderr)
         return 1
 

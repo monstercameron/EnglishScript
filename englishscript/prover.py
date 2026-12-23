@@ -1086,6 +1086,7 @@ class SReturn:
 class SFail:
     kind: object
     line: object
+    message: object = None
 
 
 @dataclass(frozen=True)

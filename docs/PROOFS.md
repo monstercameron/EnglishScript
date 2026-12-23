@@ -539,7 +539,25 @@ With `--prover lean`, the compiler translates supported obligations into Lean th
 
 **What is only tested.** Lean proves properties of the Lean model, not of the Python codebase itself. [tests/test_lean_semantics.py](../tests/test_lean_semantics.py) translates compiled programs directly from the compiler's symbolic (`sym`) trees into `Semantics.lean` (refusing anything outside the fragment by name) and runs differential tests comparing the Lean model's execution against the Python interpreter and the Lean checker against the Python prover (checking that Python never reports `holds` when a Lean run breaks a promise or `works only when`). [tests/test_lean_core.py](../tests/test_lean_core.py) keeps the smaller integer comparison for `Core.lean`. Both comparisons with Python are empirical tests, not machine-checked proofs of the Python interpreter, prover or translator.
 
-The experimental `build_native_lean` function in `englishscript.native.lean` accepts a smaller fragment. It translates closed integer assignments and assumption-free promises into that model. A Lake build must first prove that the model accepts the translated commands and that all their obligations hold. The resulting executable prints `verified` and each variable's final value in order of first assignment. The [native test](../tests/test_native_lean.py) starts a total at 3, adds 2 and checks the result against the interpreter. This does not prove that the translator itself preserves every program.
+### Programs built through Lean
+
+`native ... --backend lean` turns a program into Lean and builds it with Lean's own compiler:
+
+```text
+$ python -m englishscript native bank.english --backend lean -o bank
+Built Lean program at bank.
+Lean proved 1 of 2 checks. The program runs without the ones that are proved.
+- Line 8, rule check: left out, proved. An account's balance is never less than 0.
+- Line 13, rule check: still checked while it runs. An account's balance is never less than 0.
+```
+
+In the built program an account can't exist without a proof that its rules hold. A change to it needs a new proof. Where Lean finds that proof from the `If` around the change, what the verb works only when, and the rules that held before, no check is left in the program. Everywhere else the program makes the check as it runs, and stops with the same message as the interpreter. Checks for dividing by zero and for what a verb needs are treated in the same way. Lean checks the final program again before it is built, with only its three standard assumptions, so a check can't be left out by mistake.
+
+The build accepts one file with kinds, named things, numbers, money, percentages, text, choices, stored adjectives, rules about a thing's own properties, verbs, values worked out in one step, `If`, `Repeat`, `While`, `For each <kind>`, `Say`, `Stop` and `Fail because`. It names anything else and refuses, such as reactions, `Try`, lists, asking, kinds of kinds, and things made after the start.
+
+The translation from EnglishScript to Lean is tested, not proved: [the tests](../tests/test_native_lean_program.py) compare built programs with the interpreter. `By the end` and `Each time round` promises are proved by the built-in prover and not checked again here.
+
+The older `build_native_lean` function in `englishscript.native.lean` accepts a smaller fragment. It translates closed integer assignments and assumption-free promises into that model. A Lake build must first prove that the model accepts the translated commands and that all their obligations hold. The resulting executable prints `verified` and each variable's final value in order of first assignment. The [native test](../tests/test_native_lean.py) starts a total at 3, adds 2 and checks the result against the interpreter. This does not prove that the translator itself preserves every program.
 
 When Lean can't finish by itself, a model may suggest the steps of the proof. Add `--model` with any listener that answers `Ask the model`:
 

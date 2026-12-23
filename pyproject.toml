@@ -26,4 +26,4 @@ packages = ["englishscript", "englishscript.libraries", "englishscript.native", 
 
 [tool.setuptools.package-data]
 "englishscript._runtime" = ["*.c", "*.h"]
-"englishscript._lean" = ["Core.lean"]
+"englishscript._lean" = ["Core.lean", "Native.lean"]

@@ -40,6 +40,7 @@ class PackagingTests(unittest.TestCase):
                 self.assertIn('englishscript/native/build.py', names)
                 self.assertIn('englishscript/native/ir.py', names)
                 self.assertIn('englishscript/_lean/Core.lean', names)
+                self.assertIn('englishscript/_lean/Native.lean', names)
                 expected = {p.name for p in (source / 'runtime').iterdir() if p.suffix in ('.c', '.h')}
                 actual = {Path(p).name for p in names if p.startswith('englishscript/_runtime/')}
                 self.assertEqual(actual, expected)

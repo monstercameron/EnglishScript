@@ -23807,14 +23807,17 @@ class Compiler:
         # A path that fails never falls off the end, so in "To work out" it
         # needs no answer of its own.
         step.answers = step.leaves = True
-        step.sym = SFail(None, s.line)
+        step.sym = SFail(None, s.line, getattr(raise_it, "message", None))
         return step
 
     def failure(self, s):
         """What follows "fail because": a text, or "of <kind>[, saying <text>]". Gives env -> the problem."""
         if not s.eat_word("of"):
-            rf = self.reason(s).fn
-            return lambda env: EnglishError(rf(env), stage="run", recoverable=True, teach="fail")
+            reason = self.reason(s)
+            rf = reason.fn
+            raised = lambda env: EnglishError(rf(env), stage="run", recoverable=True, teach="fail")  # noqa: E731
+            raised.message = reason.sym
+            return raised
         key, said, _ = self.problem_named(s, raised=True)
         name, slot = said.split(" ", 1)[1], key[1]
         if s.eat_punct(","):
