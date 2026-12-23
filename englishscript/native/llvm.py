@@ -72,12 +72,108 @@ class _MetadataContext:
         return [self.nodes[index] for index in order], indices
 
 
+def _function_ret_is_i64(function: Function, i64_values: set[str]) -> bool:
+    if function.return_type != "number":
+        return False
+    returns = [
+        block.terminator.operands[0]
+        for block in function.blocks
+        if block.terminator.opcode == "return" and block.terminator.operands
+    ]
+    return bool(returns) and all(isinstance(op, Value) and op.id in i64_values for op in returns)
+
+
+def _compute_module_signatures(module: Module, *, trap_on_error: bool = True) -> dict[str, dict]:
+    callee_i64_returns: set[str] = set()
+    analyses: dict[str, tuple[set[str], dict, dict]] = {}
+    changed = True
+    while changed:
+        changed = False
+        for function in module.functions:
+            analysis = analyze_i64_values(function, callee_i64_returns=callee_i64_returns)
+            analyses[function.id] = analysis
+            if _function_ret_is_i64(function, analysis[0]) and function.id not in callee_i64_returns:
+                callee_i64_returns.add(function.id)
+                changed = True
+
+    can_fail_map: dict[str, bool] = {}
+    for function in module.functions:
+        i64_values, _verified, _nz = analyses[function.id]
+        has_boxed = any(
+            (v.type in {"number", "percent", "money"} and v.id not in i64_values)
+            for v in (
+                *function.params,
+                *(ins.result for blk in function.blocks for ins in blk.instructions if ins.result is not None),
+            )
+        )
+        has_fail_ins = any(
+            ins.opcode in {"output", "div", "mod"} or "may_fail" in ins.effects
+            for blk in function.blocks
+            for ins in blk.instructions
+        )
+        has_boxed_ret = function.return_type == "number" and not _function_ret_is_i64(function, i64_values)
+        can_fail_map[function.id] = has_boxed or has_fail_ins or has_boxed_ret
+    changed = True
+    while changed:
+        changed = False
+        for function in module.functions:
+            if can_fail_map[function.id]:
+                continue
+            for blk in function.blocks:
+                for ins in blk.instructions:
+                    if ins.opcode == "call" and ins.operands and isinstance(ins.operands[0], Literal):
+                        cid = ins.operands[0].value
+                        if can_fail_map.get(cid, False):
+                            can_fail_map[function.id] = True
+                            changed = True
+
+    signatures: dict[str, dict] = {}
+    for function in module.functions:
+        i64_values, verified, nonzero_divs = analyses[function.id]
+        ret_is_i64 = _function_ret_is_i64(function, i64_values)
+        ret_llvm = _llvm_type(function.return_type, is_i64=ret_is_i64)
+        param_specs = []
+        for param in function.params:
+            p_i64 = param.id in i64_values
+            kind = "i64" if p_i64 else ("bool" if param.type == "yes or no" else ("rat_ptr" if param.type in {"number", "percent"} else param.type))
+            param_specs.append((param.id, param.type, p_i64, _llvm_type(param.type, is_i64=p_i64), kind))
+        ret_kind = "i64" if ret_is_i64 else ("bool" if function.return_type == "yes or no" else ("rat_ptr" if function.return_type in {"number", "percent"} else ("void" if function.return_type == "nothing" else function.return_type)))
+        has_err_out = (not trap_on_error) and can_fail_map[function.id] and ret_llvm != "ptr"
+        signatures[function.id] = {
+            "symbol": f"es_{_identifier(function.id)}",
+            "i64_values": i64_values,
+            "verified": verified,
+            "nonzero_divs": nonzero_divs,
+            "ret_is_i64": ret_is_i64,
+            "ret_llvm": ret_llvm,
+            "ret_kind": ret_kind,
+            "params": tuple(param_specs),
+            "can_fail": can_fail_map[function.id],
+            "has_err_out": has_err_out,
+        }
+    return signatures
+
+
+def describe_llvm_signatures(module: Module, *, trap_on_error: bool = True) -> dict[str, dict]:
+    return _compute_module_signatures(module, trap_on_error=trap_on_error)
+
+
 class _FunctionEmitter:
-    def __init__(self, function: Function, metadata: _MetadataContext):
+    def __init__(self, function: Function, metadata: _MetadataContext, signatures: dict[str, dict], *, trap_on_error: bool = True, emitted_attrs: dict[str, tuple[str, ...]] | None = None):
         self.function = function
         self.metadata = metadata
+        self.signatures = signatures
+        self.sig = signatures[function.id]
+        self.trap_on_error = trap_on_error
+        self.emitted_attrs = emitted_attrs if emitted_attrs is not None else {}
         self.lines: list[str] = []
-        self.i64_values, self.verified_intervals, self.nonzero_divs = analyze_i64_values(function)
+        self.i64_values = self.sig["i64_values"]
+        self.verified_intervals = self.sig["verified"]
+        self.nonzero_divs = self.sig["nonzero_divs"]
+        self.ret_is_i64 = self.sig["ret_is_i64"]
+        self.has_err_out = self.sig["has_err_out"]
+        self.has_fail_block = False
+        self.called_functions: set[str] = set()
         definitions = [*function.params, *(instruction.result for block in function.blocks for instruction in block.instructions if instruction.result is not None)]
         self.ssa_names = {value.id: f"%es.v.{index}" for index, value in enumerate(definitions)}
         self.values = dict(self.ssa_names)
@@ -89,6 +185,7 @@ class _FunctionEmitter:
         self.needs_rat = False
         self.needs_money = False
         self.needs_output = False
+        self.needs_trap = False
         self.function_has_output = any(instruction.opcode == "output" for block in function.blocks for instruction in block.instructions)
         self.strings: dict[str, bytes] = {}
         self.allocas: list[str] = []
@@ -206,6 +303,21 @@ class _FunctionEmitter:
         md = self.metadata.proof(fact, uses_assume=True)
         self._emit(f"call void @llvm.assume(i1 noundef {cond}), {md}")
 
+    def _branch_on_ok(self, status: str, ok_prefix: str, fail_prefix: str) -> None:
+        ok_label = self._label(ok_prefix)
+        if self.trap_on_error:
+            fail_label = self._label(fail_prefix)
+            self._emit(f"br i1 {status}, label %{ok_label}, label %{fail_label}")
+            self.lines.append(f"{fail_label}:")
+            self.needs_trap = True
+            self._emit("call void @llvm.trap()")
+            self._emit("unreachable")
+        else:
+            self.has_fail_block = True
+            self._emit(f"br i1 {status}, label %{ok_label}, label %es.fail")
+        self.lines.append(f"{ok_label}:")
+        self.current_label = ok_label
+
     def _box_i64_to_rat(self, i64_val: str, denominator: str = "1") -> str:
         self.needs_rat = True
         slot = self._alloca("ptr", "rat.box.slot")
@@ -213,18 +325,11 @@ class _FunctionEmitter:
         self.temporary_value_destroy[slot] = "es_rat_destroy"
         old_ptr = self._temporary("rat.box.old")
         success = self._temporary("rat.box.ok")
-        ok_label = self._label("rat.box.ok")
-        fail_label = self._label("rat.box.fail")
         self._emit(f"{old_ptr} = load ptr, ptr {slot}")
         self._emit(f"call void @es_rat_destroy(ptr {old_ptr})")
         self._emit(f"store ptr null, ptr {slot}")
         self._emit(f"{success} = call i1 @es_rat_create(i64 {i64_val}, i64 {denominator}, ptr {slot})")
-        self._emit(f"br i1 {success}, label %{ok_label}, label %{fail_label}")
-        self.lines.append(f"{fail_label}:")
-        self._emit("call void @llvm.trap()")
-        self._emit("unreachable")
-        self.lines.append(f"{ok_label}:")
-        self.current_label = ok_label
+        self._branch_on_ok(success, "rat.box.ok", "rat.box.fail")
         result = self._temporary("rat.boxed")
         self._emit(f"{result} = load ptr, ptr {slot}")
         self.temporary_value_slots_by_pointer[result] = (slot, "es_rat_destroy")
@@ -272,15 +377,8 @@ class _FunctionEmitter:
             self.temporary_value_slots.append(slot)
             self.temporary_value_destroy[slot] = destroy_symbol
             success = self._temporary("rat.ok")
-            ok_label = self._label("rat.literal.ok")
-            fail_label = self._label("rat.literal.fail")
             self._emit(f"{success} = call i1 @{constructor}(i64 {number.numerator}, i64 {number.denominator}, ptr {slot})")
-            self._emit(f"br i1 {success}, label %{ok_label}, label %{fail_label}")
-            self.lines.append(f"{fail_label}:")
-            self._emit("call void @llvm.trap()")
-            self._emit("unreachable")
-            self.lines.append(f"{ok_label}:")
-            self.current_label = ok_label
+            self._branch_on_ok(success, "rat.literal.ok", "rat.literal.fail")
             result = self._temporary("rat")
             self._emit(f"{result} = load ptr, ptr {slot}")
             self.temporary_value_slots_by_pointer[result] = (slot, destroy_symbol)
@@ -368,14 +466,7 @@ class _FunctionEmitter:
         self.current_label = ok_label
 
     def _check_rat(self, status: str, prefix: str) -> None:
-        ok_label = self._label(f"{prefix}.ok")
-        fail_label = self._label(f"{prefix}.failed")
-        self._emit(f"br i1 {status}, label %{ok_label}, label %{fail_label}")
-        self.lines.append(f"{fail_label}:")
-        self._emit("call void @llvm.trap()")
-        self._emit("unreachable")
-        self.lines.append(f"{ok_label}:")
-        self.current_label = ok_label
+        self._branch_on_ok(status, f"{prefix}.ok", f"{prefix}.failed")
 
     def _release_temporary_rational(self, value: str) -> None:
         owner = self.temporary_value_slots_by_pointer.pop(value, None)
@@ -523,16 +614,9 @@ class _FunctionEmitter:
         self.temporary_value_slots.append(slot)
         self.temporary_value_destroy[slot] = destroy_symbol
         success = self._temporary("rat.ok")
-        ok_label = self._label("rat.call.ok")
-        fail_label = self._label("rat.call.fail")
         suffix = f", {proof_meta}" if proof_meta else ""
         self._emit(f"{success} = call i1 @{symbol}(ptr {operands[0]}, ptr {operands[1]}, ptr {slot}){suffix}")
-        self._emit(f"br i1 {success}, label %{ok_label}, label %{fail_label}")
-        self.lines.append(f"{fail_label}:")
-        self._emit("call void @llvm.trap()")
-        self._emit("unreachable")
-        self.lines.append(f"{ok_label}:")
-        self.current_label = ok_label
+        self._branch_on_ok(success, "rat.call.ok", "rat.call.fail")
         result = self._temporary("rat")
         self._emit(f"{result} = load ptr, ptr {slot}")
         self.temporary_value_slots_by_pointer[result] = (slot, destroy_symbol)
@@ -549,14 +633,7 @@ class _FunctionEmitter:
         success = self._temporary("compare.ok")
         ordering = self._temporary("ordering")
         self._emit(f"{success} = call i1 @{compare_symbol}(ptr {left}, ptr {right}, ptr {slot})")
-        ok_label = self._label("compare.ok")
-        fail_label = self._label("compare.fail")
-        self._emit(f"br i1 {success}, label %{ok_label}, label %{fail_label}")
-        self.lines.append(f"{fail_label}:")
-        self._emit("call void @llvm.trap()")
-        self._emit("unreachable")
-        self.lines.append(f"{ok_label}:")
-        self.current_label = ok_label
+        self._branch_on_ok(success, "compare.ok", "compare.fail")
         self._emit(f"{ordering} = load i64, ptr {slot}, {self.metadata.range('comparison-ordering', 'i64 -1, i64 2')}")
         predicate = {"eq": "eq", "ne": "ne", "lt": "slt", "le": "sle", "gt": "sgt", "ge": "sge"}[opcode]
         result = self._temporary("cmp")
@@ -615,6 +692,75 @@ class _FunctionEmitter:
             self._finish_phis()
         opcode = instruction.opcode
         result = instruction.result
+        if opcode == "call":
+            if not instruction.operands or not isinstance(instruction.operands[0], Literal) or instruction.operands[0].type != "function":
+                raise LLVMEmissionError("malformed 'call' instruction")
+            callee_id = instruction.operands[0].value
+            if callee_id not in self.signatures:
+                raise LLVMEmissionError(f"call targets unknown function {callee_id!r}")
+            callee_sig = self.signatures[callee_id]
+            self.called_functions.add(callee_id)
+            raw_args = instruction.operands[1:]
+            if len(raw_args) != len(callee_sig["params"]):
+                raise LLVMEmissionError(f"call argument count mismatch for {callee_id!r}")
+            llvm_args = []
+            temp_ptrs = []
+            for arg, (_, _ptype, p_is_i64, p_llvm, _pkind) in zip(raw_args, callee_sig["params"]):
+                arg_is_i64 = isinstance(arg, Value) and arg.id in self.i64_values
+                if p_is_i64:
+                    if not arg_is_i64:
+                        raise LLVMEmissionError(f"cannot pass boxed value to unboxed i64 parameter of {callee_id!r}")
+                    val_str, _ = self._value(arg)
+                    llvm_args.append(f"i64 {val_str}")
+                elif arg_is_i64 and p_llvm == "ptr":
+                    boxed, _, _ = self._as_rat_ptr(arg)
+                    temp_ptrs.append(boxed)
+                    llvm_args.append(f"ptr {boxed}")
+                else:
+                    val_str, _ = self._value(arg)
+                    llvm_args.append(f"{p_llvm} {val_str}")
+            err_slot = None
+            if callee_sig["has_err_out"]:
+                err_slot = self._alloca("i8", "call.err")
+                self._emit(f"store i8 0, ptr {err_slot}")
+                llvm_args.append(f"ptr {err_slot}")
+            arg_list = ", ".join(llvm_args)
+            callee_ret_llvm = callee_sig["ret_llvm"]
+            if callee_ret_llvm == "void":
+                self._emit(f"call void @{callee_sig['symbol']}({arg_list})")
+                call_val = None
+            else:
+                call_val = self._temporary("call.res")
+                self._emit(f"{call_val} = call {callee_ret_llvm} @{callee_sig['symbol']}({arg_list})")
+            for boxed in temp_ptrs:
+                self._release_temporary_rational(boxed)
+            if err_slot is not None:
+                err_flag = self._temporary("call.err.val")
+                err_ok = self._temporary("call.err.ok")
+                self._emit(f"{err_flag} = load i8, ptr {err_slot}")
+                self._emit(f"{err_ok} = icmp eq i8 {err_flag}, 0")
+                self._branch_on_ok(err_ok, "call.ok", "call.fail")
+            elif not self.trap_on_error and callee_ret_llvm == "ptr" and callee_sig["can_fail"]:
+                non_null = self._temporary("call.nonnull")
+                self._emit(f"{non_null} = icmp ne ptr {call_val}, null")
+                self._branch_on_ok(non_null, "call.ok", "call.fail")
+            if result is not None:
+                res_is_i64 = result.id in self.i64_values
+                if callee_sig["ret_is_i64"] and not res_is_i64:
+                    boxed_res = self._box_i64_to_rat(call_val)
+                    self._define(instruction, boxed_res)
+                elif res_is_i64 and not callee_sig["ret_is_i64"]:
+                    raise LLVMEmissionError(f"call to {callee_id!r} returns boxed rational for i64 result")
+                else:
+                    if not res_is_i64 and callee_ret_llvm == "ptr":
+                        call_slot = self._alloca("ptr", "call.ret.slot")
+                        self.temporary_value_slots.append(call_slot)
+                        destroy_sym = "es_money_destroy" if result.type == "money" else "es_rat_destroy"
+                        self.temporary_value_destroy[call_slot] = destroy_sym
+                        self._emit(f"store ptr {call_val}, ptr {call_slot}")
+                        self.temporary_value_slots_by_pointer[call_val] = (call_slot, destroy_sym)
+                    self._define(instruction, call_val)
+            return
         if opcode == "output":
             if result is not None or len(instruction.operands) != 1:
                 raise LLVMEmissionError("malformed 'output' instruction")
@@ -891,10 +1037,37 @@ class _FunctionEmitter:
                 return
             if len(instruction.operands) != 1 or self.function.return_type == "nothing":
                 raise LLVMEmissionError("malformed return instruction")
-            value, value_type = self._value(instruction.operands[0])
+            operand = instruction.operands[0]
+            op_is_i64 = isinstance(operand, Value) and operand.id in self.i64_values
+            if self.ret_is_i64:
+                value, value_type = self._value(operand)
+                if value_type != self.function.return_type:
+                    raise LLVMEmissionError("return value has the wrong type")
+                self._release_rationals()
+                if self.function_has_output:
+                    status = self._temporary("flush.status")
+                    self._emit(f"{status} = call i32 @fflush(ptr null)")
+                    self._check_output(status, "output.flush")
+                self._emit(f"ret i64 {value}")
+                return
+            if op_is_i64 and self.function.return_type in {"number", "percent"}:
+                value, value_type, _ = self._as_rat_ptr(operand)
+                if value_type != self.function.return_type:
+                    raise LLVMEmissionError("return value has the wrong type")
+                temp_owner = self.temporary_value_slots_by_pointer.pop(value, None)
+                if temp_owner is not None:
+                    self._emit(f"store ptr null, ptr {temp_owner[0]}")
+                self._release_rationals()
+                if self.function_has_output:
+                    status = self._temporary("flush.status")
+                    self._emit(f"{status} = call i32 @fflush(ptr null)")
+                    self._check_output(status, "output.flush")
+                self._emit(f"ret ptr {value}")
+                return
+            value, value_type = self._value(operand)
             if value_type != self.function.return_type:
                 raise LLVMEmissionError("return value has the wrong type")
-            returned_id = instruction.operands[0].id if isinstance(instruction.operands[0], Value) else None
+            returned_id = operand.id if isinstance(operand, Value) else None
             self._release_rationals(returned_id=returned_id)
             if self.function_has_output:
                 status = self._temporary("flush.status")
@@ -904,16 +1077,53 @@ class _FunctionEmitter:
             return
         raise LLVMEmissionError(f"LLVM backend does not support terminator {opcode!r}")
 
-    def emit(self) -> tuple[str, bool, bool, bool, dict[str, bytes]]:
+    def _verified_llvm_attributes(self) -> tuple[str, ...]:
+        requested = tuple(getattr(self.function, "attributes", ()))
+        if not requested:
+            return ()
+        body_lines = self.lines[1:]
+        has_trap_or_exit = any("@llvm.trap(" in ln or "@exit(" in ln for ln in body_lines)
+        runtime_mem_calls = (
+            "@es_rat_create(", "@es_rat_retain(", "@es_rat_add(", "@es_rat_subtract(",
+            "@es_rat_multiply(", "@es_rat_divide(", "@es_rat_destroy(", "@es_rat_format(",
+            "@es_rat_compare(", "@es_money_", "@malloc(", "@free(", "@puts(", "@fflush(", "@exit(",
+        )
+        has_runtime_mem = any(sym in ln for ln in body_lines for sym in runtime_mem_calls)
+        callee_attrs = [self.emitted_attrs.get(cid, ()) for cid in self.called_functions]
+        attrs: list[str] = []
+        if "nounwind" in requested and all("nounwind" in ca for ca in callee_attrs):
+            attrs.append("nounwind")
+        if ("willreturn" in requested and not has_trap_or_exit and not self.has_fail_block
+                and all("willreturn" in ca for ca in callee_attrs)):
+            attrs.append("willreturn")
+        if ("memory(none)" in requested and not has_runtime_mem and not self.has_err_out
+                and all("memory(none)" in ca for ca in callee_attrs)):
+            attrs.append("memory(none)")
+        elif ("memory(read)" in requested and not has_runtime_mem and not self.has_err_out
+                and all("memory(none)" in ca or "memory(read)" in ca for ca in callee_attrs)):
+            attrs.append("memory(read)")
+        return tuple(attrs)
+
+    def emit(self) -> tuple[str, bool, bool, bool, bool, dict[str, bytes], tuple[str, ...]]:
         function = self.function
-        parameters = ", ".join(f"{_llvm_type(value.type, is_i64=value.id in self.i64_values)} {self.values[value.id]}" for value in function.params)
+        param_parts = [f"{_llvm_type(value.type, is_i64=value.id in self.i64_values)} {self.values[value.id]}" for value in function.params]
+        if self.has_err_out:
+            param_parts.append("ptr %es.err")
+        parameters = ", ".join(param_parts)
         symbol = _identifier(function.id)
-        self.lines.append(f"define {_llvm_type(function.return_type)} @es_{symbol}({parameters}) {{")
+        ret_llvm = self.sig["ret_llvm"]
+        self.lines.append(f"define {ret_llvm} @es_{symbol}({parameters}) {{")
         for block in function.blocks:
             self.current_label = self.block_ids[block.id]
             self.lines.append(f"{self.current_label}:")
             if block is function.blocks[0]:
                 self._initialize_rationals()
+                for param in function.params:
+                    if param.id in self.i64_values and param.id in self.verified_intervals:
+                        fact, _iv = self.verified_intervals[param.id]
+                        bounds = self._interval_bounds(param.id)
+                        if bounds is not None:
+                            self._emit_i64_range_assume(self.values[param.id], fact, bounds)
             for instruction in block.instructions:
                 self._instruction(instruction)
             if self.pending_phi_results:
@@ -924,6 +1134,19 @@ class _FunctionEmitter:
                 self.phi_boxed_values[(block.id, to_box.id)] = boxed
             self.block_end_ids[block.id] = self.current_label
             self._terminator(block.terminator)
+        if self.has_fail_block:
+            self.lines.append("es.fail:")
+            self._release_rationals()
+            if self.has_err_out:
+                self._emit("store i8 1, ptr %es.err")
+            if ret_llvm == "void":
+                self._emit("ret void")
+            elif ret_llvm == "ptr":
+                self._emit("ret ptr null")
+            elif ret_llvm == "i1":
+                self._emit("ret i1 false")
+            else:
+                self._emit(f"ret {ret_llvm} 0")
         for index, line in enumerate(self.lines):
             for placeholder in sorted(self.phi_patches, key=len, reverse=True):
                 predecessor = self.phi_patches[placeholder]
@@ -940,11 +1163,15 @@ class _FunctionEmitter:
                 allocation_end += 1
             uninitialized = [slot for slot in self.temporary_value_slots if slot not in self.initialized_pointer_slots]
             self.lines[allocation_end:allocation_end] = [f"  store ptr null, ptr {slot}" for slot in uninitialized]
+        verified_attrs = self._verified_llvm_attributes()
+        if verified_attrs:
+            attr_text = " ".join(verified_attrs)
+            self.lines[0] = f"define {ret_llvm} @es_{symbol}({parameters}) {attr_text} {{"
         self.lines.append("}")
-        return "\n".join(self.lines), self.needs_rat, self.needs_money, self.needs_output, self.strings
+        return "\n".join(self.lines), self.needs_rat, self.needs_money, self.needs_output, self.needs_trap, self.strings, verified_attrs
 
 
-def emit_llvm(module: Module) -> str:
+def emit_llvm(module: Module, *, trap_on_error: bool = True) -> str:
     verification_module = replace(
         module,
         functions=tuple(
@@ -963,18 +1190,25 @@ def emit_llvm(module: Module) -> str:
         ),
     )
     verify_module(verification_module)
+    signatures = _compute_module_signatures(module, trap_on_error=trap_on_error)
     metadata = _MetadataContext()
     declarations: set[str] = set()
     strings: dict[str, bytes] = {}
     functions: list[str] = []
+    emitted_attrs: dict[str, tuple[str, ...]] = {}
     needs_output = False
     needs_money = False
+    needs_trap = False
     for function in module.functions:
-        emitted, needs_rat, function_needs_money, function_needs_output, function_strings = _FunctionEmitter(function, metadata).emit()
+        emitted, needs_rat, function_needs_money, function_needs_output, fn_needs_trap, function_strings, fn_attrs = _FunctionEmitter(
+            function, metadata, signatures, trap_on_error=trap_on_error, emitted_attrs=emitted_attrs
+        ).emit()
+        emitted_attrs[function.id] = fn_attrs
         functions.append(emitted)
         strings.update(function_strings)
         needs_money = needs_money or function_needs_money
         needs_output = needs_output or function_needs_output
+        needs_trap = needs_trap or fn_needs_trap
         if needs_rat:
             declarations.update({
                 "declare i1 @es_rat_create(i64, i64, ptr)",
@@ -986,10 +1220,18 @@ def emit_llvm(module: Module) -> str:
                 "declare i1 @es_rat_compare(ptr, ptr, ptr)",
                 "declare i1 @es_rat_format(ptr, ptr, i64, ptr)",
                 "declare void @es_rat_destroy(ptr)",
-                "declare ptr @malloc(i64)",
-                "declare void @free(ptr)",
-                "declare void @llvm.trap() cold noreturn nounwind",
             })
+            if function_needs_output:
+                declarations.update({
+                    "declare ptr @malloc(i64)",
+                    "declare void @free(ptr)",
+                })
+            if trap_on_error:
+                declarations.update({
+                    "declare ptr @malloc(i64)",
+                    "declare void @free(ptr)",
+                    "declare void @llvm.trap() cold noreturn nounwind",
+                })
     if needs_money:
         declarations.update({
             "declare i1 @es_money_create_ratio(i64, i64, ptr)",
@@ -1004,8 +1246,11 @@ def emit_llvm(module: Module) -> str:
             "declare void @es_money_destroy(ptr)",
             "declare ptr @malloc(i64)",
             "declare void @free(ptr)",
-            "declare void @llvm.trap() cold noreturn nounwind",
         })
+        if trap_on_error:
+            declarations.add("declare void @llvm.trap() cold noreturn nounwind")
+    if needs_trap:
+        declarations.add("declare void @llvm.trap() cold noreturn nounwind")
     if needs_output:
         declarations.update({
             "declare i32 @puts(ptr)",

@@ -6166,6 +6166,8 @@ This says `$5`, `2`, then `$10`. Revision 1 is the original body. `Install` make
 
 A verb that changes stored properties can be rewritten too. Its contract lists what it may change.
 
+With the `llvm` extra installed and a C compiler on the machine, a rewritable verb with a loop runs as machine code in the same process, and so does each revision of it from the moment it takes over. Answers, error messages and the limit on steps are the same as on the interpreter. A verb without a loop, one that needs something machine code can't do yet, or a call that would run out of steps uses the interpreter.
+
 ```englishscript-standalone
 An account has a balance (money).
 An account's balance is never less than $0.

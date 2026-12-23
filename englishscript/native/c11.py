@@ -178,14 +178,67 @@ def _materialize_i64_operand(operand, names: dict[str, str], i64_values: set[str
     return tmp_name
 
 
-def _emit_function(function) -> list[str]:
-    if function.name != "main" or function.params:
-        raise C11EmissionError("C11 backend currently supports only a parameterless main entrypoint")
+def _function_ret_is_i64(function, i64_values: set[str]) -> bool:
+    if function.return_type != "number":
+        return False
+    returns = [
+        block.terminator.operands[0]
+        for block in function.blocks
+        if block.terminator.opcode == "return" and block.terminator.operands
+    ]
+    return bool(returns) and all(hasattr(op, "id") and op.id in i64_values for op in returns)
+
+
+def _c11_module_signatures(module) -> dict[str, dict]:
+    callee_i64_returns: set[str] = set()
+    analyses: dict[str, tuple[set[str], dict, dict]] = {}
+    changed = True
+    while changed:
+        changed = False
+        for function in module.functions:
+            analysis = analyze_i64_values(function, callee_i64_returns=callee_i64_returns)
+            analyses[function.id] = analysis
+            if _function_ret_is_i64(function, analysis[0]) and function.id not in callee_i64_returns:
+                callee_i64_returns.add(function.id)
+                changed = True
+    sigs: dict[str, dict] = {}
+    for function in module.functions:
+        i64_values, verified, nonzero_divs = analyses[function.id]
+        ret_is_i64 = _function_ret_is_i64(function, i64_values)
+        is_entry = function.id == "main" and not function.params and function.return_type == "nothing"
+        symbol = "es_main" if is_entry else f"es_fn_{_identifier(function.id)}"
+        params = tuple((p.id, p.type, p.id in i64_values) for p in function.params)
+        sigs[function.id] = {
+            "symbol": symbol,
+            "is_entry": is_entry,
+            "i64_values": i64_values,
+            "verified": verified,
+            "nonzero_divs": nonzero_divs,
+            "ret_is_i64": ret_is_i64,
+            "ret_type": function.return_type,
+            "params": params,
+        }
+    return sigs
+
+
+def _c11_prototype(function, sig: dict) -> str:
+    if sig["is_entry"]:
+        return "static int es_main(void)"
+    parts = [f"{_c_type(ptype, p_i64)} es_arg_{idx}" for idx, (_pid, ptype, p_i64) in enumerate(sig["params"])]
     if function.return_type != "nothing":
-        raise C11EmissionError("C11 backend currently supports only an entrypoint that returns nothing")
+        parts.append(f"{_c_type(function.return_type, sig['ret_is_i64'])} *es_out")
+    param_str = ", ".join(parts) if parts else "void"
+    return f"static bool {sig['symbol']}({param_str})"
+
+
+def _emit_function(function, signatures: dict[str, dict]) -> list[str]:
+    sig = signatures[function.id]
+    is_entry = sig["is_entry"]
     constant_rationals = _constant_rationals(function)
-    i64_values, _verified_facts, nonzero_divs = analyze_i64_values(function)
-    values = {}
+    i64_values = sig["i64_values"]
+    nonzero_divs = sig["nonzero_divs"]
+    ret_is_i64 = sig["ret_is_i64"]
+    values = {param.id: param for param in function.params}
     for block in function.blocks:
         for instruction in block.instructions + (block.terminator,):
             if instruction.result is not None:
@@ -202,7 +255,7 @@ def _emit_function(function) -> list[str]:
             if instruction.result is None:
                 raise C11EmissionError("A phi instruction has no result")
             phi_names[instruction.result.id] = f"es_phi_{block_index}_{phi_index}"
-    lines = ["static int es_main(void) {"]
+    lines = [f"{_c11_prototype(function, sig)} {{"]
     for value in values.values():
         is_i64 = value.id in i64_values
         lines.append(f"  {_c_type(value.type, is_i64)} {names[value.id]} = {_initial(value.type, is_i64)};")
@@ -211,7 +264,13 @@ def _emit_function(function) -> list[str]:
             if instruction.opcode == "phi":
                 is_i64 = instruction.result.id in i64_values
                 lines.append(f"  {_c_type(instruction.result.type, is_i64)} {phi_names[instruction.result.id]} = {_initial(instruction.result.type, is_i64)};")
-    lines.extend(["  int es_status = 0;", "  int es_predecessor = -1;", f"  goto es_block_{0};"])
+    lines.extend(["  int es_status = 0;", "  int es_predecessor = -1;"])
+    for idx, (pid, ptype, p_i64) in enumerate(sig["params"]):
+        if not p_i64 and (_is_number(ptype) or _is_money(ptype)):
+            lines.append(f"  if (!{_retain_function(ptype)}(es_arg_{idx}, &{names[pid]})) goto es_fail;")
+        else:
+            lines.append(f"  {names[pid]} = es_arg_{idx};")
+    lines.append(f"  goto es_block_{0};")
     block_indices = {block.id: index for index, block in enumerate(function.blocks)}
     for index, block in enumerate(function.blocks):
         lines.append(f"es_block_{index}:")
@@ -463,6 +522,55 @@ def _emit_function(function) -> list[str]:
                     lines.append(f"  if (!es_money_scale({_operand(instruction.operands[0], names)}, INT64_C(-1), INT64_C(1), &{target})) goto es_fail;")
                 else:
                     raise C11EmissionError(f"C11 backend does not support {opcode!r} for {instruction.result.type!r}")
+            elif opcode == "call":
+                if not instruction.operands or getattr(instruction.operands[0], "type", None) != "function":
+                    raise C11EmissionError("Malformed call instruction")
+                callee_id = instruction.operands[0].value
+                if callee_id not in signatures:
+                    raise C11EmissionError(f"Unknown call target {callee_id!r}")
+                callee_sig = signatures[callee_id]
+                raw_args = instruction.operands[1:]
+                temps = []
+                c_args = []
+                for arg_idx, (arg_op, (_pid, ptype, p_i64)) in enumerate(zip(raw_args, callee_sig["params"])):
+                    if p_i64:
+                        if arg_op.id not in i64_values:
+                            raise C11EmissionError(f"C11 call to {callee_id!r} requires unboxed i64 argument")
+                        c_args.append(_operand(arg_op, names))
+                    elif _is_number(ptype) and arg_op.id in i64_values:
+                        c_args.append(_materialize_i64_operand(arg_op, names, i64_values, f"es_tmp_arg_{arg_idx}", lines, temps))
+                    else:
+                        c_args.append(_operand(arg_op, names))
+                cleanup = " ".join(f"es_rat_destroy({t});" for t in temps)
+                if instruction.result is not None:
+                    target = _op_result(instruction, names)
+                    target_is_i64 = instruction.result.id in i64_values
+                    if callee_sig["ret_is_i64"] and not target_is_i64:
+                        lines.append("  int64_t es_call_i64 = INT64_C(0);")
+                        c_args.append("&es_call_i64")
+                        call_expr = f"{callee_sig['symbol']}({', '.join(c_args)})"
+                        lines.extend(_release_lines(target, "    ", instruction.result.type))
+                        if temps:
+                            lines.append(f"  if (!{call_expr} || !es_rat_create(es_call_i64, INT64_C(1), &{target})) {{ {cleanup} goto es_fail; }}")
+                        else:
+                            lines.append(f"  if (!{call_expr} || !es_rat_create(es_call_i64, INT64_C(1), &{target})) goto es_fail;")
+                    else:
+                        if not target_is_i64 and (_is_number(instruction.result.type) or _is_money(instruction.result.type)):
+                            lines.extend(_release_lines(target, "    ", instruction.result.type))
+                        c_args.append(f"&{target}")
+                        call_expr = f"{callee_sig['symbol']}({', '.join(c_args)})"
+                        if temps:
+                            lines.append(f"  if (!{call_expr}) {{ {cleanup} goto es_fail; }}")
+                        else:
+                            lines.append(f"  if (!{call_expr}) goto es_fail;")
+                else:
+                    call_expr = f"{callee_sig['symbol']}({', '.join(c_args)})"
+                    if temps:
+                        lines.append(f"  if (!{call_expr}) {{ {cleanup} goto es_fail; }}")
+                    else:
+                        lines.append(f"  if (!{call_expr}) goto es_fail;")
+                for t in temps:
+                    lines.append(f"  es_rat_destroy({t});")
             elif opcode == "output":
                 if len(instruction.operands) != 1:
                     raise C11EmissionError("Malformed output instruction")
@@ -520,9 +628,23 @@ def _emit_function(function) -> list[str]:
             lines.append(f"  if ({_operand(condition, names)}) goto es_block_{_block_index(block_indices, yes.value)};")
             lines.append(f"  goto es_block_{_block_index(block_indices, no.value)};")
         elif term.opcode == "return":
-            if term.operands:
-                raise C11EmissionError("C11 backend currently supports only a void return")
-            lines.append("  goto es_done;")
+            if function.return_type == "nothing":
+                if term.operands:
+                    raise C11EmissionError("Void function cannot return a value")
+                lines.append("  goto es_done;")
+            else:
+                if len(term.operands) != 1:
+                    raise C11EmissionError("Malformed return terminator")
+                ret_op = term.operands[0]
+                if ret_is_i64:
+                    lines.append(f"  *es_out = {_operand(ret_op, names)};")
+                elif _is_number(function.return_type) and ret_op.id in i64_values:
+                    lines.append(f"  if (!es_rat_create({_operand(ret_op, names)}, INT64_C(1), es_out)) goto es_fail;")
+                elif _is_number(function.return_type) or _is_money(function.return_type):
+                    lines.append(f"  if (!{_retain_function(function.return_type)}({_operand(ret_op, names)}, es_out)) goto es_fail;")
+                else:
+                    lines.append(f"  *es_out = {_operand(ret_op, names)};")
+                lines.append("  goto es_done;")
         else:
             raise C11EmissionError(f"Unsupported terminator {term.opcode!r}")
     lines.extend(["es_fail:", "  es_status = 1;", "es_done:"])
@@ -541,7 +663,10 @@ def _emit_function(function) -> list[str]:
     )
     for name, type_name in owned_slots:
         lines.extend(_release_lines(name, type_name=type_name))
-    lines.extend(["  if (fflush(stdout) == EOF) es_status = 1;", "  return es_status;", "}"])
+    if is_entry:
+        lines.extend(["  if (fflush(stdout) == EOF) es_status = 1;", "  return es_status;", "}"])
+    else:
+        lines.extend(["  return es_status == 0;", "}"])
     return lines
 
 
@@ -566,9 +691,7 @@ def _block_index(indices: dict[str, int], block_id: str) -> int:
 
 def emit_c11(module) -> str:
     verify_module(module)
-    if len(module.functions) != 1:
-        raise C11EmissionError("C11 backend currently supports one entrypoint function")
-    function = module.functions[0]
+    signatures = _c11_module_signatures(module)
     lines = [
         "#include <stdbool.h>",
         "#include <stdint.h>",
@@ -597,7 +720,7 @@ def emit_c11(module) -> str:
         "bool es_money_format(const es_money_t *value, char *buffer, int64_t capacity, int64_t *required);",
         "void es_money_destroy(es_money_t *value);",
     ]
-    if any(ins.opcode == "parallel_sum" for block in function.blocks for ins in block.instructions):
+    if any(ins.opcode == "parallel_sum" for fn in module.functions for block in fn.blocks for ins in block.instructions):
         lines.extend([
             "#include <stdatomic.h>",
             "typedef struct { _Atomic int64_t sum; int64_t term; } es_parallel_sum_context_t;",
@@ -611,6 +734,10 @@ def emit_c11(module) -> str:
             "  return 0;",
             "}",
         ])
-    lines.extend(_emit_function(function))
-    lines.extend(["int main(void) {", "  return es_main();", "}"])
+    for function in module.functions:
+        lines.append(_c11_prototype(function, signatures[function.id]) + ";")
+    for function in module.functions:
+        lines.extend(_emit_function(function, signatures))
+    if any(signatures[fn.id]["is_entry"] for fn in module.functions):
+        lines.extend(["int main(void) {", "  return es_main();", "}"])
     return "\n".join(lines) + "\n"

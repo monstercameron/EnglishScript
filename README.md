@@ -47,7 +47,7 @@ The compiler is plain Python with no third-party dependencies, and it uses no AI
 
 Run `python -m englishscript` from the checkout or install the development package in a virtual environment with `python -m pip install .`. The installed command is `englishscript`. The wheel includes the native runtime sources and the Lean model. The site, example projects and study tools stay in the checkout.
 
-Optional Python backends have separate dependencies. Install only the one you need, for example `python -m pip install ".[mlir]"` for the [vector calculation](docs/SYNTAX.md#check-tensor-shapes). The `gpu` extra provides WebGPU for explicitly approximate matrix multiplication. The `llvm` extra provides the LLVM binding for the experimental [JIT runner](docs/CONTINUATION.md#native-runtime-status). These experiments require a compatible Python environment and, for GPU execution, an available adapter.
+Optional Python backends have separate dependencies. Install only the one you need, for example `python -m pip install ".[mlir]"` for the [vector calculation](docs/SYNTAX.md#check-tensor-shapes). The `gpu` extra provides WebGPU for approximate calculations that a program asks to run on a graphics card. The `llvm` extra compiles rewritable verbs with loops, and with `mlir` also tensor calculations and long simulations, to machine code while the program runs. These experiments require a compatible Python environment and, for GPU execution, an available adapter.
 
 The version in [`CHANGELOG.md`](CHANGELOG.md) records releases. A development checkout may accept newer syntax. Run `python -m englishscript --version` to see the parser's current syntax-header ceiling. That number describes the parser in this checkout. It does not mark a release.
 

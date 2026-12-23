@@ -201,6 +201,23 @@ def _render_removed_checks(module) -> list[str]:
     return ["", "Checks removed using proofs", *entries]
 
 
+def render_jit_report(statuses) -> list[str]:
+    entries = []
+    for item in statuses or ():
+        rev_label = f" (revision {item.revision})" if item.revision is not None else ""
+        if item.native:
+            attrs = f" [{', '.join(item.attributes)}]" if item.attributes else ""
+            timing = f" in {item.compile_time_ms:.2f} ms" if item.compile_time_ms is not None else ""
+            entries.append(
+                f'- "{item.name}"{rev_label}: Runs as in-process native code ({item.mode}{attrs}){timing}.'
+            )
+        else:
+            entries.append(f'- "{item.name}"{rev_label}: {item.reason}')
+    if not entries:
+        return []
+    return ["", "In-process native JIT", *entries]
+
+
 def render_performance_report(
     module,
     *,
@@ -211,6 +228,7 @@ def render_performance_report(
     compiled: bool = False,
     generated_source: str | None = None,
     program=None,
+    jit_statuses=None,
 ) -> str:
     instructions = list(_instructions(module))
     opcodes = Counter(instruction.opcode for instruction in instructions)
@@ -251,6 +269,10 @@ def render_performance_report(
     removed_checks = _render_removed_checks(module)
     if removed_checks:
         lines.extend(removed_checks)
+
+    jit_lines = render_jit_report(jit_statuses)
+    if jit_lines:
+        lines.extend(jit_lines)
 
     lines.extend(["", "Compiler feedback"])
     if not compiled:

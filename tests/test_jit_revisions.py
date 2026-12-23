@@ -87,25 +87,24 @@ class RevisionJITTests(unittest.TestCase):
             dispatch_revision(world, slot.verb_id, {"amount": -4})
 
     @unittest.skipUnless(importlib.util.find_spec("llvmlite"), "llvmlite is not installed")
-    def test_shadow_check_refuses_a_wrong_native_result(self):
+    def test_in_process_dispatch_uses_no_child_process(self):
         world, slot = initialized_world()
         accepted = offer_jit_revision(world, slot.verb_id, "The answer is the amount divided by 4.")
         self.assertIsNone(accepted.error)
         world.settle()
-        with patch("englishscript.native.jit._call_revision_jit", return_value=Fraction(999)):
-            with self.assertRaisesRegex(JITError, "disagrees with the checked interpreter result"):
-                dispatch_revision(world, slot.verb_id, {"amount": 80})
+        with patch("multiprocessing.get_context", side_effect=AssertionError("no subprocess")):
+            self.assertEqual(dispatch_revision(world, slot.verb_id, {"amount": 80}), Fraction(20))
 
     @unittest.skipUnless(importlib.util.find_spec("llvmlite"), "llvmlite is not installed")
-    def test_jit_timeout_is_reported_without_returning_native_or_partial_result(self):
+    def test_native_runtime_failure_falls_back_cleanly_to_interpreter(self):
+        from englishscript.native.jit import _CompiledNativeUnit, _NativeRuntimeFailure
+
         world, slot = initialized_world()
         accepted = offer_jit_revision(world, slot.verb_id, "The answer is the amount divided by 4.")
         self.assertIsNone(accepted.error)
         world.settle()
-        timeout = JITError("Verified revision JIT execution timed out in its isolated worker process.")
-        with patch("englishscript.native.jit._call_revision_jit", side_effect=timeout):
-            with self.assertRaisesRegex(JITError, "timed out"):
-                dispatch_revision(world, slot.verb_id, {"amount": 80})
+        with patch.object(_CompiledNativeUnit, "call", side_effect=_NativeRuntimeFailure("simulated fault")):
+            self.assertEqual(dispatch_revision(world, slot.verb_id, {"amount": 80}), Fraction(20))
 
     def test_unsupported_but_proved_candidate_remains_checked_interpreter_revision(self):
         world, slot = initialized_world()

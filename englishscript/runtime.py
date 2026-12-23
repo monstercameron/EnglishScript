@@ -512,6 +512,8 @@ class World:
             slot.active_rev = rev_id
         self.code_epoch += len(pending)
         self.pending_swaps.clear()
+        from .native.jit import reconcile_world_jit
+        reconcile_world_jit(self)
 
     def current_auth_date(self):
         if self.in_test_mode or (self.strands is not None and self.strands.simulated):

@@ -173,7 +173,7 @@ def build_native(
             command.append("-Wno-override-module")
         command.append(str(input_path))
         if backend == "llvm":
-            if len(module.functions) != 1 or module.functions[0].name != "main" or module.functions[0].return_type != "nothing" or module.functions[0].params:
+            if not any(fn.name == "main" and fn.return_type == "nothing" and not fn.params for fn in module.functions):
                 raise NativeBuildError("Native LLVM build currently requires one parameterless main entrypoint that returns nothing.")
             harness = Path(temp) / "entrypoint.c"
             harness.write_text("extern void es_main(void);\nint main(void) { es_main(); return 0; }\n", encoding="utf-8", newline="\n")

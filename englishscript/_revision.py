@@ -1082,6 +1082,11 @@ def offer_revision(world, slot_id: str, candidate_source: str, *, type_prelude: 
     world.revision_trials.pop(slot_id, None)
     _record_previous_rev(world, slot, next_revision)
     world.pending_swaps[slot_id] = next_revision
+    from .native.jit import _attach_inproc_jit_to_revision
+    _attach_inproc_jit_to_revision(
+        world, slot_id, next_revision, type_prelude=type_prelude,
+        warn_on_fallback=False, only_if_profitable=True,
+    )
     return RevisionResult(next_revision, None)
 
 
@@ -1104,6 +1109,11 @@ def start_trial_rollout(
     if error is not None or trial_rev is None:
         return RevisionResult(None, error or "The trial revision did not pass every required proof.")
     world.revision_trials[slot_id] = _TrialState(trial_rev=trial_rev, share_percent=share_percent, seed=seed)
+    from .native.jit import _attach_inproc_jit_to_revision
+    _attach_inproc_jit_to_revision(
+        world, slot_id, trial_rev, type_prelude=type_prelude,
+        warn_on_fallback=False, only_if_profitable=True,
+    )
     return RevisionResult(trial_rev, None)
 
 
@@ -1144,6 +1154,10 @@ def restore_revision(world, slot_id: str, revision: int, *, _internal_rollback: 
     world.revision_trials.pop(slot_id, None)
     _record_previous_rev(world, slot, revision)
     world.pending_swaps[slot_id] = revision
+    from .native.jit import _attach_inproc_jit_to_revision
+    _attach_inproc_jit_to_revision(
+        world, slot_id, revision, warn_on_fallback=False, only_if_profitable=True,
+    )
     return None
 
 
@@ -1410,5 +1424,8 @@ def prepare_compiled_program(world, compiler) -> None:
                 teach="promise_broken",
             ) from None
 
+    if shapes:
+        from .native.jit import enable_world_jit
+        enable_world_jit(world, only_if_profitable=True)
     from . import _live_upgrades
     _live_upgrades.prepare_compiled_program(world, compiler)
