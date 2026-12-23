@@ -9,6 +9,7 @@ Inside Root Shell:
     There is a panel called Top Nav Inner, dressed as Nav Inner.
     Inside Top Nav Inner:
       There is a link called Nav Brand whose wording is "EnglishScript" and whose target is "#/", dressed as Nav Home.
+      There is a link called Nav Desk whose wording is "Support desk" and whose target is "support.html", dressed as Nav Link.
       There is a link called Nav Red whose wording is "Play Pokémon Red" and whose target is "red/index.html", dressed as Nav Link.
       There is a link called Nav Treatise whose wording is "The treatise" and whose target is "#/", dressed as Nav Link.
       There is a link called Nav Playground whose wording is "The playground" and whose target is "#/playground", dressed as Nav Link.

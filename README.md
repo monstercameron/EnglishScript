@@ -10,6 +10,7 @@ with a message that says what is unclear and how to mend it.
 
 <p align="center">
   <a href="https://monstercameron.github.io/EnglishScript/playground.html"><img alt="Write a program in your browser" src="https://img.shields.io/badge/Write_a_program_in_your_browser-%E2%96%B6-8f1d14?style=for-the-badge&labelColor=8f1d14"></a>
+  <a href="https://monstercameron.github.io/EnglishScript/support.html"><img alt="Open the support desk" src="https://img.shields.io/badge/Open_the_support_desk-%E2%96%B6-3a45c4?style=for-the-badge&labelColor=3a45c4"></a>
 </p>
 
 <p align="center">

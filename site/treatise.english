@@ -29,6 +29,7 @@ Inside Treatise View:
     There is a paragraph called Title Lede whose wording is "A programming language made of English sentences, and a compiler that accepts a sentence only if it has exactly one meaning. Written in EnglishScript itself, and running in your browser via WebAssembly.", dressed as Lede Text.
     There is a panel called Title Actions, dressed as Button Row.
     Inside Title Actions:
+      There is a link called Hero Desk Link whose wording is "Open the support desk" and whose target is "support.html", dressed as Primary Button.
       There is a link called Hero Red Link whose wording is "Play Pokémon Red" and whose target is "red/index.html", dressed as Primary Button.
       There is a link called Hero Play Link whose wording is "Open the playground" and whose target is "#/playground", dressed as Book Button.
       There is a link called Hero Systems Link whose wording is "Four systems" and whose target is "#/systems", dressed as Book Button.
