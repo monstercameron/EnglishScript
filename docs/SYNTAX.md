@@ -1,18 +1,18 @@
 # EnglishScript syntax reference
 
-This guide covers the EnglishScript 1.0.0 reference and the compiler in this checkout. Development additions begin in section 18.7. Their presence here does not imply a published release. Sections 12 and 13 retain design proposals and point to the sections that describe their implemented forms. Section 14 lists open questions.
+This guide covers the EnglishScript 1.0.0 reference and the compiler in this checkout. Section 18.7 onward describes what has been added since the 1.0.0 release. Section 12 describes the implemented time and concurrency forms. Section 13 retains design notes and marks each subsection as built, partly built, or still proposed. Section 14 lists open gaps.
 
 The examples are checked by the test suite:
 
 - A block marked `englishscript` is compiled and run. A comment starting `#>` states a line the program says, and the test compares them.
 - A block marked `english` is source for the opt-in `Use structured English.` front end. It is compiled or checked by its feature tests, which lower these readable forms into ordinary EnglishScript constructs before the compiler checks them.
 - A block marked `englishscript-ai` is direct EnglishScript that needs a judge or model callback. Its example states the callback result used for the check.
-- A block marked `englishscript-dev` is direct source for this development branch. Examples that need a listener or a tool are checked through the public compiler and the named feature tests.
+- A block marked `englishscript-dev` uses forms added since the 1.0.0 release. Examples that need a listener or a tool are checked through the public compiler and the named feature tests.
 - A block marked `refused` must be rejected by the compiler (or stopped while running).
 
 The standard documentation test runs `englishscript` blocks with the small world above. AI examples are compiled and run with the listener described beside each example. Structured examples are checked by their focused feature tests.
 
-Sections 12 and 13 are design notes, not accepted source. The newer structured forms in section 18.7 are implemented behind `Use structured English.` and are checked by the focused tests for those forms. Their concise spelling is a front-end convention, not a promise that arbitrary natural-language paraphrases are accepted.
+Section 12 is built apart from the open items in section 12.10; section 13 marks each subsection with what the compiler accepts today and what remains proposed. The newer structured forms in section 18.7 are implemented behind `Use structured English.` and are checked by the focused tests for those forms. Their concise spelling is a front-end convention, not a promise that arbitrary natural-language paraphrases are accepted.
 
 In the sentence forms, `<angle brackets>` mark something you supply, `[square brackets]` mark an optional part, `a | b` is a choice, and `...` means the part before it may repeat.
 
@@ -165,7 +165,7 @@ a list of <value>, <value> ... and <value> a list written out
 an empty list of <plural type>             a list with no items
 ```
 
-- The plural type is `numbers`, `percentages`, `money`, `text`, or the plural of a kind, such as `dragons`.
+- The plural type is `numbers`, `percentages`, `money`, `text`, `dates`, or the plural of a kind, a choice set, a value record, or a measure (such as `dragons`, `moods`, `lengths`), as well as nested containers.
 - A list may be kept in a variable, a role, a worked-out value or a property (`A knight has a trophy shelf (list of treasures).`). A list property that is not given when a thing is made starts empty.
 - **A list written out may appear only as the whole value** of `Let`, `Set`, a `whose` part or `The answer is`, so that its commas and its `and` can't be taken for anything else. Its items must have one of the list item types above. `a list of 5` has one item.
 - **A group given where a list is expected becomes a list** of the things in it at that moment: as the whole value of `Let`, `Set`, a `whose` part or `The answer is`, and as a role of a verb or a worked-out value whose type is a list. `Let the suspects be all poor dragons.` makes a list of dragons; making another poor dragon afterwards does not change it.
@@ -177,8 +177,10 @@ Reading a list:
 |---|---|
 | `the number of items in <list>` | a number |
 | `item <number> of <list>` | the item, if any: nothing when there is no such item (a number that is not a whole number from 1 to the number of items) |
-| `the first of <list>`, `the last of <list>` | an item, if any: nothing for an empty list |
-| `the total of <list>` | a number or money: the items added up, 0 or $0 for an empty list |
+| `the first of <list>`, `the last of <list>` | an item, if any: nothing for an empty list (no stand-in needed once the list is known to have at least one item, section 18.9) |
+| `the total of <list>` | a number, money, or a measure: the items added up, 0 or $0 for an empty list |
+| `the average of <list>`, `the largest of <list>`, `the smallest of <list>` | a value, if any (no stand-in needed when the list is known to have at least one item): works on numbers, money, percentages, and measures |
+| `<list> in order`, `<list> in reverse order` | a new list, smallest or alphabetically first (or reversed) |
 | `<list> joined with <text>` | text: the items, each said as `Say` would say it, with the text between them. A list of text, numbers, money or percentages only. |
 | `<value> is [not] in <list>` | a condition: is the value one of the items? |
 | `For each <name> in <list>:` | goes through the items in order (section 8.2) |
@@ -211,6 +213,11 @@ Say item 9 of the scores.                      #> nothing
 Set item 2 of the scores to 7.
 Remove 3 from the scores.
 Say the first of the scores or else 0.         #> 7
+Say the average of the scores or else 0.       #> 7.3333
+Say the largest of the scores or else 0.       #> 10
+Say the smallest of the scores or else 0.      #> 5
+Say the scores in order joined with ", "       #> 5, 7, 10
+Say the scores in reverse order joined with ", "   #> 10, 7, 5
 If 10 is in the scores and 3 is not in the scores:
   Say "ten, and no three"                      #> ten, and no three
 Let the parts (list of text) be the words of "fire and smoke"
@@ -805,7 +812,7 @@ A | An <name> is one of <choice>, <choice> ... or <choice>.
 - **`<choice> as a number`** is its place in its set, counting from 1. It may be nothing exactly when the choice may be. `as a number` applies to the single value before it, as it does to text (section 5.6).
 - **"Not yet" is `nothing`.** A property, variable or role of a set may be marked `if any`, and is then nothing until it is given a choice (section 2, "Nothing").
 - **`the next choice after <value>`** and **`the choice before <value>`** give the next or the previous choice of the value's set, in its order, or nothing at either end or when the value is nothing, so going round is `or else`: `Set the cursor to the next choice after the cursor or else fight.` The value is one value or a bracketed expression, and the set is never named. Where a name `next choice` or `choice before` is in view, it keeps its meaning.
-- Still proposed: lists of choices (section 13.7). A person can't yet be asked for a choice with `Ask` (section 13.15); a model can.
+- Lists of choices are built (section 2, "Lists"). A person still can't be asked for a choice with `Ask` (section 13.15); a model can.
 
 **A choice word may belong to several sets.** Which set is meant is known from the other side of the sentence: the value on the left of `is` or `is one of`, the target of `Set`, the subject of `Depending on` or `Choose the answer by`, the type of a `whose` property, of a variable made with a type, of a role, of a worked-out value's answer, of a fact table's column, or the value before `or else`. A choice on the left of `is` is read from the value on the right (`If caught is Dawn's outcome:`). Where nothing says which set (`Say caught.`, `Let the last be caught.`), the sentence is refused, and the mend is to name the set: `Let the last (outcome) be caught.`
 
@@ -1720,9 +1727,9 @@ together. The library itself opens no sockets and persists nothing.
 Ask <text> and let [the] <name> (<type>) be the reply.
 ```
 
-- The type may be `text`, `number`, `money`, `percent` or `yes or no`. It is required.
+- The type may be `text`, `number`, `money`, `percent`, `yes or no` or `date`. It is required.
 - This makes a variable, as `Let` does, so the name must be new.
-- If the reply cannot be read as that type, a short message says what is wanted and the question is asked again. Numbers are read as they are written in a program (`1,000`, `2.5`); money with or without `$`; a percentage with `%`; `yes`, `no`, `y` or `n` in any capitals. Text is kept exactly as typed.
+- If the reply cannot be read as that type, a short message says what is wanted and the question is asked again. Numbers are read as they are written in a program (`1,000`, `2.5`); money with or without `$`; a percentage with `%`; `yes`, `no`, `y` or `n` in any capitals; a date as `YYYY-MM-DD` (such as `2026-11-19`). Text is kept exactly as typed.
 - The question is shown followed by a space, and the reply is read from the keyboard. If there is nothing more to read, the program ends quietly, as `End the program.` does.
 - `Ask` is refused inside `To work out`.
 
@@ -2187,7 +2194,7 @@ the problem is [not] a | an <kind of problem>
 - `Try:` carries out its block. If a problem arises, the rest of the block is abandoned and the clause that catches it is carried out. At least one `If that fails` clause follows the `Try` directly: any number of `If that fails because of ...:`, then perhaps one plain `If that fails:`, which comes last.
 - **Catching one kind of problem.** `If that fails because of <kind>:` catches only problems of that kind, and `or` joins more kinds: `If that fails because of a missing file or a bad reply:`. As many of these clauses as needed follow the `Try`, one after another, and at most one plain `If that fails:` comes last, for every other kind. The first clause whose kind fits is carried out, and only that one. A problem that no clause catches goes on out of the `Try` unchanged, as `Fail again.` would pass it on, after the world is put back. A kind named twice is refused, and so is a kind of the program's own named after `a failure`, which already catches it: the later clause could never be carried out.
 - **A program's own kinds.** `A missing move is a kind of problem.`, at the top level of a file, names a kind of problem of the program's own. Its name is words, with `a` or `an` before it, and it is used with the same article. `Fail because of a missing move, saying "..."` raises one, with that text as `the problem` (without `saying`, the text is the kind's name: `A missing move.`). Each such kind is a kind of `a failure`: `the problem is a failure` holds for it, and a clause for `a failure` catches it. Only a program's own kinds can be raised: the language's own kinds in the table below are raised only by the language. A kind of problem is shared between chapters like any other name (section 9.6).
-- These names are set aside for kinds of problem the language will raise, so no program can name a kind of problem so: `no web`, `a missing page`, `a refused request` and `a failed request`. Nor can a program's own kind start with `no`, or take a name of the table below.
+- These names are set aside for kinds of problem the language raises (section 9.4), so no program can name a kind of problem so: `no web`, `a missing page`, `a refused request` and `a failed request`. Nor can a program's own kind start with `no`, or take a name of the table below.
 - **A time limit.** `Try within 20 seconds:` is a `Try` whose block is abandoned, at the wait it has reached, once the time is up; the problem is `a timeout`. `Try while <condition>:` tests the condition when the block starts and each time its work comes back from a wait (section 12.2), and abandons the block there once the condition no longer holds; the problem is `an interruption`. The condition is not watched in between: a long `Wait`, or a person slow to answer, is not cut short. It reads the world as other strands see it. The two go together: `Try within 20 seconds while Talk's phase is waiting:`. If the time is up at the same wait at which the condition fails, the problem is `an interruption`. These two problems belong to the `Try` that raised them: a `Try` inside its block does not catch them, though its `Either way:` still runs. `within` is not reserved: it is read so only straight after `Try`.
 - **Held changes.** In a program that starts strands (section 12: `Meanwhile`, `At the same time`, `Whichever` or `Every`, or a library that keeps the program going, as a page does), a `Try` whose block may wait holds its changes: its own sentences see them, and no other strand does until the block ends well. They are then applied at once, as one step: the rules are checked, and the reactions run. If a rule would be broken, nothing is applied, and the `Try` has failed with `a broken rule`. If the block fails, or is abandoned, its held changes are dropped. A held `Add` is kept as the amount added, so another strand's change in between is not lost; a held `Set` writes its value. A `Try` inside a held block keeps its changes in the outer block's held set. A `Try` whose block can't wait, or in a program with no other strands, works as described above.
 - `Either way:` may follow the `If that fails:` block, at the same indent. Its block is carried out after the `Try` and its `If that fails:`, whether the `Try` failed or not, and however they end: normally, by a problem that goes on out of `If that fails:`, or by `Stop.`, `Skip`, `Stop repeating.` or `The answer is` leaving them. It is not carried out when the program is ending (`End the program.`, or a problem that always ends the program). A problem inside `Either way:` is an ordinary problem at that point. `either` is not reserved: it is read this way only at the start of a sentence followed by `way`.
@@ -2219,7 +2226,7 @@ These problems can be recovered from. The text is what `the problem` holds, with
 | `a failure` | `Fail because <text>.`, `or else fail because <text>`, and every kind the program names | the text |
 | a kind the program names, such as `a missing move` | `Fail because of a missing move, saying <text>.` | the text, or the kind's name |
 
-These always end the program, because they are faults in the program rather than events in the world: a `For example` that does not hold, a `While` passing 1,000,000 rounds, a verb or worked-out value using itself more than 200 levels deep, and reactions setting off reactions more than 200 levels deep.
+These always end the program, because they are faults in the program rather than events in the world: a `For example` that does not hold, a `While` passing 1,000,000 rounds, a verb or worked-out value using itself more than 2,000 levels deep, and reactions setting off reactions more than 200 levels deep.
 
 ```englishscript
 To move an amount (money) from a giver (knight) to a taker (knight):
@@ -2388,7 +2395,7 @@ A role is written in one of two ways:
 - A verb does not produce a value. It may use itself, to a depth of 200.
 - **A verb may be several words**: every word after `To` up to the first `a`, `an`, linking word or colon (`To pick up a treasure for a knight:`). It may go on with `the` and plain words that name what it does (`To draw the battle screen:`); those words are part of the verb, not a role, and the sentence that uses it writes them the same way. They have no `'s` and no `of`, because `the rival's name` and `the moves of Gawain` are values, and, like every name, no reserved word: `To name the rival` and `To list the moves` are refused. Where two verbs would both fit a sentence, such as `To draw the battle screen:` and `To draw a screen:` with a variable `the battle screen`, the sentence is refused with both readings.
 - **A verb may have several shapes.** The same verb may be taught again with other linking words: `To send a knight against a dragon:` and `To send a treasure to a knight:` are two shapes of `send`. Having a direct object or not counts as a difference, so `To send:` is a third. Two shapes with the same linking words are refused, whatever their kinds (`To greet a knight:` and `To greet a dragon:`): which verb a sentence uses must never depend on looking at its values. All the shapes of a verb are taught in one file.
-- A verb, like a worked-out value, must be taught before it is used, so two verbs cannot use each other. The way round it is one verb with a role that says which work to do, or a worked-out value that both use.
+- Two verbs may call each other inside their bodies regardless of which is defined first (section 17.3). Calling a verb at the top level before its definition is still refused.
 
 ### 9.2 Using a verb
 
@@ -2468,7 +2475,7 @@ the <name> [<preposition> <value>]...
 - `The answer is ...` ends the work and gives the value. Every path through the block must reach one, or end with `Fail because` (section 8.5).
 - **Working out changes nothing.** The block may make and change its own variables, loop, use other worked-out values, read files, and use `Try` and `Fail because`. It may not change a thing or an outside variable, use `Now`, make or remove a thing, say or ask anything, write to a file, or use a verb.
 - It may, however, read what can change outside it: a file, or what a library remembers. So the same worked-out value, asked for twice with the same roles, may give two answers. "Changes nothing" is promised; "gives the same answer each time" is not.
-- Like a verb, a worked-out value must be defined before it is used, so two cannot use each other. The way round it is one worked-out value with a role that says which answer is wanted.
+- Two worked-out values may call each other inside their bodies regardless of which is defined first (section 17.3). Using one at the top level before its definition is still refused.
 - Because of that, a worked-out value may be used anywhere a value may, including in the definition of an adjective.
 - Each role takes a single value. Arithmetic in a role needs brackets: `the change from ($10 + $10) for $12.50`.
 - A worked-out value takes every role written after it. Brackets end it early: `(the bounty for Smaug) + $5`.
@@ -2611,7 +2618,7 @@ Use the <name> library.
 - When the program ends, for any reason, each library it used is told, so that it can let go of what it holds.
 - A library may go on working after the program's last sentence, as a page does that waits for clicks. It starts only when the sentences ran to their end, not after `End the program.` or a problem. What then happens outside, such as a click, comes in as a change to things, and is treated as one sentence: the rules are checked, and it sets off reactions (section 9.5) as a sentence would. If the change breaks a rule, or a reaction to it meets a problem, all of it is undone, as by a failed `Try`. A reaction that says `End the program.` ends the program, and nothing more comes in.
 - Only the libraries that come with EnglishScript can be used, from the folder `englishscript/libraries`. Naming any other is refused, and the message lists the libraries there are.
-- Three libraries come with EnglishScript today: `vulkan`, which draws shaded triangles on the graphics card (its words are described in [VULKAN.md](VULKAN.md), and `examples/gpu_triangle.english` uses it), `page`, which shows a program as a web page of panels, fields and buttons that the person can click (its words are described in [PAGE.md](PAGE.md)), and `web`, which reads from and sends to web addresses (below).
+- These libraries come with EnglishScript: `vulkan`, which draws shaded triangles on the graphics card (its words are described in [VULKAN.md](VULKAN.md), and `examples/gpu_triangle.english` uses it), `page`, which shows a program as a web page of panels, fields and buttons that the person can click (its words are described in [PAGE.md](PAGE.md)), `web`, which reads from and sends to web addresses (below), `service`, which answers requests from a host program (section 7.6), `system`, for files, folders and the command line (section 17.6), `random`, for repeatable randomness (section 18.6), `calculus`, `dynamics` and `tensors`, for slopes, simulations and neural networks (sections 18.12 and 18.13), `decisions`, for waiting for a person's decision (section 18.8), and `sandbox`, which runs the compiler inside a page.
 
 #### Asking the web
 
@@ -2842,7 +2849,7 @@ A stored property or a stored adjective that is kept in step with something else
 - **At the end of every turn in which something changed**, before the settled blocks, each kept property is worked out and set if it differs, and each kept adjective is stored or cleared to match its condition. If that changed anything, they are all worked out again, up to ten rounds; if they are still changing after that, the program stops with a problem that names the ones that would not settle. The sentence that says `Keep` is a turn of its own, so the value is kept from then.
 - The compiler also refuses certain cycles before the program runs. It recognizes a chain of kept numeric properties where each is another property's value plus or minus exact constants, and the constants around the cycle add up to a nonzero amount. It names the cycle. This check applies to files without a version header and to `EnglishScript 1.14.` or later; files with an earlier version retain the runtime check. It does not analyze every expression or every kind of dependency. A cycle it cannot decide still uses the ten-round runtime limit. A cycle that can settle is allowed, as are two-way keeps.
 - A change made this way sets off reactions as any change does, and the kind's rules still hold for it.
-- A kept property or adjective can't be changed any other way: `Set`, `Add` and the rest, and `Now`, are refused when the program is compiled, with the `Keep` sentence named. For the form with a named thing, that is a change written with the thing's name; a change made through a variable that holds the thing is put right at the end of the turn.
+- A kept property or adjective can't be changed any other way unless it is a two-way `Keep` (`flowing in both directions` or with a `When ... is changed: Adjust ...` clause, section 18.9): otherwise `Set`, `Add` and the rest, and `Now`, are refused when the program is compiled, with the `Keep` sentence named. For the form with a named thing, that is a change written with the thing's name; a change made through a variable that holds the thing is put right at the end of the turn.
 - A kept property may still be given when a thing is made, which it must be if it is not `if any`; it is put right at the end of the turn.
 - `keep` is not reserved: a sentence is read as a kept value only when it is `Keep each ...`, or `Keep <thing>'s ... as ...`. If the program has a verb `keep` and the sentence could be either, it is refused.
 
@@ -3105,10 +3112,10 @@ Spelling (line 14):
 - `Remove` is refused, or a removed thing is used;
 - `Fail because` is reached;
 - `Ask the model` or `Judge` finds no model listening, or gets a reply it can't read or a judgement that is not well-formed (section 7.8);
-- a `While` passes 1,000,000 rounds, a verb or a worked-out value uses itself more than 200 levels deep, or reactions set off reactions more than 200 levels deep (the message then names the reactions that repeat, if they go round in a circle);
+- a `While` passes 1,000,000 rounds, a verb or a worked-out value uses itself more than 2,000 levels deep, or reactions set off reactions more than 200 levels deep (the message then names the reactions that repeat, if they go round in a circle);
 - a library reports a problem, or fails in a way it did not expect (section 9.4), or what is connected as the model fails in a way it did not expect (section 7.8).
 
-All of these except a `For example`, the 1,000,000 rounds, the 200 levels and an unexpected failure of a library or of what is connected as the model are problems that a `Try` can recover from (section 8.5). When input runs out during `Ask`, the program ends quietly; that is not a problem.
+All of these except a `For example`, the 1,000,000 rounds, the limits on levels and an unexpected failure of a library or of what is connected as the model are problems that a `Try` can recover from (section 8.5). When input runs out during `Ask`, the program ends quietly; that is not a problem.
 
 A sentence of a chapter that can't be read, or a problem while running one, is reported with the chapter's file and line, such as `almanac/calendar.english, line 12`, followed by where the chapter is used from (section 9.6).
 
@@ -3165,11 +3172,14 @@ python -m englishscript my_program.english --trace
 The compiler stops at the first sentence it can't read. The linter reads on, and reports every problem in the program at once:
 
 ```text
+python -m englishscript my_program.english --check
 python -m englishscript my_program.english --lint
 python -m englishscript my_program.english --lint --json
+python -m englishscript my_program.english --lint --style ascii-only
+python -m englishscript my_program.english --strict-a11y
 ```
 
-- It only compiles; it never runs the program or asks anything.
+- `--check` compiles and proves the program without running it. `--lint` only compiles; it never runs the program or asks anything. `--style {mixed,english-only,ascii-only}` with `--lint` checks notation style. `--strict-a11y` turns accessibility warnings into errors without running the program.
 - After a sentence it can't read, it goes on with the next sentence, in the same block where it can. A problem with the layout, such as a missing period or a line that doesn't line up, does not stop it either.
 - The block of a sentence it can't read is not compiled, so nothing there is reported except problems with the layout and the advice above for sentences from other languages.
 - When a definition is refused, the mistakes that follow only because its name is now unknown are left out, so one mistake in a kind's description gives one error, not ten. At most one error is given for each line.
@@ -3428,6 +3438,8 @@ filter      = "whose" PROPERTY comparison { "and whose" PROPERTY comparison }
 
 ## 12. Time, and doing things at once
 
+> **Status: built.** Everything in sections 12.1 to 12.9 is accepted by the compiler today. Section 12.10 lists what remains unbuilt.
+
 Other languages call these ideas "async" and "threading". EnglishScript does not use either word. It adds the two things English already says:
 
 - **Waiting.** Something takes time, and other work can go on during it.
@@ -3634,15 +3646,15 @@ block-opener = ...
 
 ### 12.10 Left for later
 
-- **Stopping** another strand.
-- **Calendar time**: times of day and "every Monday". Dates and the present moment are in section 13.15.
-- **Reactions to a plain condition**, not only to a thing becoming an adjective.
+- **Stopping** another named strand explicitly (`Try within`, `Try while`, `Whichever finishes first`, `, stopping any earlier run`, `End the program.`, and `Pause worker` / `Resume worker` on supervised workers are built).
+- **Calendar time**: times of day and "every Monday". Calendar dates (`date`, `today`, `tomorrow`, `yesterday`) are built (section 16.1).
+- **Reactions to an arbitrary plain condition** across things (`Whenever` already reacts to an adjective, a stored property `changes`, a threshold crossing such as `becomes more than`, expiry with `is no longer current`, and retroactive corrections with `is retroactively changed`).
 
 ## 13. Proposed: the rest of the language
 
-> **Status: designed, partly built.** Subsections marked **Built** have moved into sections 2 to 9, and those marked **Partly built** say what remains. The compiler does not accept the rest yet. The examples left here are not run by the tests; a `#>` comment shows what a line would say. Each example assumes the world at the top of this document, changed as its own subsection describes.
+> **Status: mostly built.** Most subsections below are now built or partly built; each subsection says what the compiler accepts today and what remains proposed. Examples marked `text` below include unbuilt syntax and are not run by the tests; a `#>` comment shows what a line would say. Each example assumes the world at the top of this document, changed as its own subsection describes.
 
-This section gives a syntax to every gap that used to be listed here. Many of its subsections have since been built and moved into the sections above; their headings remain so that the numbering stays the same. Three habits run through it:
+This section gives a syntax to every gap that used to be listed here. Most of its subsections have since been built and moved into the sections above; their headings remain so that the numbering stays the same. Three habits run through it:
 
 - **Brackets carry the detail.** As with `(number)`, anything extra about a name goes in brackets after it: `(dragon, if any)`, `(list of numbers)`, `(plural people)`, `(written £)`.
 - **What may be missing must be checked.** A value that might be nothing cannot be used until the program has shown that it is there.
@@ -3658,16 +3670,16 @@ This section gives a syntax to every gap that used to be listed here. Many of it
 | Leaving early | Built: section 8.4 |
 | Lists | Partly built: section 2, "Lists"; the rest in 13.7 |
 | Naming a loop's thing | Built: section 8.2 |
-| Picking from a group, and ordering | 13.9 |
-| Asking about a group; averages, largest, smallest | 13.10 |
+| Picking from a group, and ordering | Partly built: `in [reverse] order of` in 13.9 and 18.8; picks still in 13.9 |
+| Asking about a group; averages, largest, smallest | Partly built: `there is` and `every` built; group averages/largest/smallest still in 13.10 |
 | Creating and removing things while running | Built: sections 5.7 and 7.5 |
 | Remainders and mathematical functions | Built: section 5.3 |
 | Text operations, and quotes and braces inside text | Built: sections 2 and 5.6 |
-| More units | 13.14 |
-| Input: a line, a file, the clock | Partly built: sections 7.6 and 7.7; the clock in 13.15 |
+| More units | Mostly built: sections 13.14, 18.6, and 18.8 |
+| Input: a line, a file, the clock | Partly built: sections 7.6, 7.7, and 16.1; `moment` clock still in 13.15 |
 | Recovering from a problem | Built: section 8.5 |
-| Irregular plurals, multi-word verbs, kinds that extend kinds | 13.17 |
-| Time and concurrency | 12, with 13.18 |
+| Irregular plurals, multi-word verbs, kinds that extend kinds | Built: sections 4.1, 9.1, and 13.17 |
+| Time and concurrency | Built: section 12, with 13.18 |
 | Copying the properties of a named kind | Proposed in section 13.20 |
 | Starting values for a kind's properties | Built: section 4.2 |
 | Fact tables with keys of more than one part | Built: section 4.7 |
@@ -3678,17 +3690,17 @@ This section gives a syntax to every gap that used to be listed here. Many of it
 
 One thing was added while building it: a check also counts after an `If` that showed the value missing and whose block always leaves, so that a guard such as `If the knight has no mount: ... Stop.` works.
 
-Averages, largest and smallest (section 13.10) will leave out things whose property is nothing, as `the total` already does.
+`the total` of a group skips things whose property is nothing; group averages, largest and smallest remain unbuilt (section 13.10).
 
 ### 13.2 Yes-or-no facts and values
 
 **Built.** See "Yes or no" in section 2, and stored adjectives in section 4.3.
 
-A stored adjective works in `Whenever` (section 9.5). One part waits for another subsection: a list of yes-or-no values needs a plural type for it (section 13.7). `Now` is also refused for a thing that may be nothing, and inside `To work out`.
+A stored adjective works in `Whenever` (section 9.5). One part remains unbuilt: a list of yes-or-no values is still refused. `Now` is also refused for a thing that may be nothing, and inside `To work out`.
 
 ### 13.3 A fixed set of choices
 
-**Built.** See section 4.6. Lists of choices (section 13.7) and asking for a choice (section 13.15) remain proposed.
+**Built.** See section 4.6. Lists of choices are also built (section 2, "Lists"). Asking a person for a choice with `Ask` remains proposed (section 13.15).
 
 ### 13.4 Variables that cannot change
 
@@ -3700,32 +3712,25 @@ A stored adjective works in `Whenever` (section 9.5). One part waits for another
 
 ### 13.6 Stopping early
 
-**Built.** See section 8.4. `Skip this round.` will also apply to `Every` (section 12.5) once that exists.
+**Built.** See section 8.4. Both `Skip this round.` and `Stop repeating.` work inside `Every` (section 12.5).
 
 ### 13.7 Lists
 
-**Partly built.** See "Lists" in section 2: writing a list out, an empty list, a group given where a list is expected, lists as properties and roles, `item <number> of`, `the first of`, `the last of`, `the total of`, `joined with`, `is in`, and `Add`, `Remove ... from` and `Set item ... of`. What remains proposed:
+**Partly built.** Built in section 2 ("Lists"): writing a list out, an empty list, a group given where a list is expected, lists as properties and roles, lists of things, lists of choices, lists of dates, records, and measures, `item <number> of`, `the first of`, `the last of`, `the total of`, `the average of`, `the largest of`, `the smallest of`, `<list> in order`, `<list> in reverse order`, `joined with`, `is in`, `the number of <list of things>`, and `Add`, `Remove ... from` and `Set item ... of`.
 
-| Form | Gives |
-|---|---|
-| `the average of <list>`, `the largest of <list>`, `the smallest of <list>` | a value, if any |
-| `<list> in order`, `<list> in reverse order` | a list, smallest or alphabetically first |
+What remains proposed:
 
-- Saying a whole list, and comparing two lists.
-- Lists of choices (section 13.3): the plural type may then be the plural of a set of choices.
-- A list of things used wherever a group may be used (section 5.5), such as `the number of <list>` or `For each knight in the company whose purse is $0:`.
-
-```text
-Let the scores be a list of 3, 8 and 5.
-Say the largest of the scores or else 0.       #> 8
-Say the scores in order joined with ", "       #> 3, 5, 8
-```
+- Saying a whole list directly, and comparing two lists with `is`.
+- Lists of yes-or-no values (`list of yes or no`).
+- Filtering a list of things directly with `whose` on a `For each` heading (`For each knight in the company whose purse is $0:`).
 
 ### 13.8 Naming a loop's thing
 
 **Built.** See section 8.2, which also covers `For each <name> in <list>:`.
 
 ### 13.9 Picking from a group, and ordering
+
+**Partly built.** `<group> in order of <property>` and `<group> in reverse order of <property>` are built as list expressions (for example, `Let ordered be treasures in reverse order of worth.`), and multi-key sorting is in section 18.8. Still proposed: the single-thing picks (`the first | last <group, in the singular>`, `the <group, in the singular> with the largest | smallest <property>`), `the first | last <number> <group>`, superlative definitions (`The richest dragon is the one with the largest hoard.`), and writing `in order of` directly on a `For each` heading.
 
 ```text
 the first | last <group, in the singular>
@@ -3770,7 +3775,9 @@ If the champion is not nothing:
 
 ### 13.10 Asking about a group
 
-Three conditions:
+**Partly built.** The three conditions (`there is a | an <group, in the singular>`, `there is no <group, in the singular>`, and `every <group, in the singular> is [not] <adjective>`) are built. The three group summary values (`the average <property> of <group>`, `the largest <property> of <group>`, and `the smallest <property> of <group>`) remain proposed; for now, build a list with `the list of <value> for each ...` (section 18.5) and take `the average of`, `the largest of`, or `the smallest of` that list.
+
+Three conditions (built):
 
 ```text
 there is a | an <group, in the singular>
@@ -3803,11 +3810,11 @@ Say the largest worth of treasures of Smaug.         #> $3,000
 
 **Built.** See sections 5.7 and 7.5.
 
-As built, using a removed thing's properties or adjectives is a problem, and so is changing it, making something point at it, or using it as the owner of a group; a variable or role may still hold it, and it may still be said and compared. A `For each` that has started skips things removed before their turn. `There is a new` and `Remove` are refused inside `To work out`. Leaving every list will matter once lists can hold things (section 13.7).
+As built, using a removed thing's properties or adjectives is a problem, and so is changing it, making something point at it, or using it as the owner of a group; a variable or role may still hold it, and it may still be said and compared. A `For each` that has started skips things removed before their turn. `There is a new` and `Remove` are refused inside `To work out`. A removed thing leaves every list property of other things, while a variable holding a list keeps it (section 2, "Lists").
 
 ### 13.12 Remainders and other arithmetic
 
-**Built.** See "More arithmetic" in section 5.3. One change from the design: a power is written `<value> raised to the power of <value>`, because `2 to the power of 10` could not be told from the `to` of `Add ... to ...`. Rounding a measure (section 13.14) waits for measures.
+**Built.** See "More arithmetic" in section 5.3. One change from the design: a power is written `<value> raised to the power of <value>`, because `2 to the power of 10` could not be told from the `to` of `Add ... to ...`. Measures are built (section 13.14), though rounding a measure with `rounded to the nearest` is still not supported.
 
 ### 13.13 Text
 
@@ -3817,58 +3824,67 @@ Two details were settled while building it: `in upper case`, `in lower case` and
 
 ### 13.14 Units
 
+**Mostly built.** Declaring measures and units (`A metre is a unit of length.`, `A kilometre is 1,000 metres.`, `A foot (plural feet) is 0.3048 metres.`), unit arithmetic, `in <units>`, `shown in <units>`, lists and `total`/`average`/`larger of`/`smaller of`/`clamped between` on measured values, compound units (`square`, `cubic`, `per`, square roots of square units, and money rates such as `$20 per hour`), and affine units such as Celsius (section 18.8) are built. Built-in currencies (`$`, `€`, `£`, `¥`, `CAD`, `AUD`, `CHF`) and custom currencies (`<CODE> (written "<symbol>") is a currency.`) are built in section 18.6.
+
+Three details differ from the original proposal below:
+
+- `(written <symbol>)` is not supported on non-currency measure declarations; use `is a currency.` (section 18.6) for currency symbols.
+- `Say` prints a measured value as its plain number in the base unit (`2500`); use `shown in <units>` to include the unit name (`(2 kilometres + 500 metres) shown in metres` says `2,500 metres`).
+- Rounding a measure with `rounded to the nearest` is not supported yet.
+
 ```text
-A | An <unit> [(plural <word>)] [(written <symbol>)] is a unit of <measure>.
-A | An <unit> [(plural <word>)] [(written <symbol>)] is <number> <units>.
+A | An <unit> [(plural <word>)] is a unit of <measure>.
+A | An <unit> [(plural <word>)] is <number> <units>.
 <number> <unit>                a value, such as 5 metres
-<symbol><number>               a value, such as £5
 <value> in <units>             a plain number: how many of that unit
+<value> shown in <units>       text with the unit name, such as "2.5 kilometres"
 ```
 
 - The first form names a **measure**, which becomes a type, and its first unit. The second form defines a further unit of the same measure.
-- Values of one measure follow the same arithmetic as money (section 5.3): add and subtract with each other, multiply and divide by a plain number, and divide by each other to give a plain number.
-- **Different measures never mix**, and there is no conversion between them. Sterling cannot be added to money.
-- A value is said in the first unit of its measure. `in <units>` gives a plain number in any other.
-- `money`, written `$`, is built in. So is `time`: section 12.1 is the same as writing `A second is a unit of time. A minute is 60 seconds. An hour is 60 minutes.`
-- Measures cannot be combined into new ones, such as a speed from a length and a time.
+- Values of one measure can be added and subtracted with each other, multiplied and divided by a plain number, divided by each other to give a plain number, and combined by multiplication or division into compound units such as `square metres`, `cubic metres`, `metres per second`, or `$20 per hour`.
+- **Different measures never mix** in addition or subtraction, and different currencies require explicit `converted to ... at ...` (section 18.6).
+- `money`, written `$`, is built in. So is `time` (section 12.1).
 
-```text
+```englishscript-standalone
 A metre is a unit of length.
 A kilometre is 1,000 metres.
 A foot (plural feet) is 0.3048 metres.
-A pound (written £) is a unit of sterling.
 
-A dragon has an age (number) and a wingspan (length).
-A relic has a price (sterling).
+A runner has a stride (length).
+There is a runner called Lin whose stride is 10 feet.
 
-Say 2 kilometres + 500 metres.                     #> 2,500 metres
-Say (2 kilometres + 500 metres) in kilometres.     #> 2.5
-Say 10 feet rounded to the nearest 1 metre.        #> 3 metres
-Say £5 * 3.                                        #> £15
+Say 2 kilometres + 500 metres.                         #> 2500
+Say (2 kilometres + 500 metres) in kilometres.         #> 2.5
+Say (2 kilometres + 500 metres) shown in metres.       #> 2,500 metres
+Say the square root of 9 square metres.                #> 3
+Say $20 per hour * 3 hours.                            #> $60
+Say £5 * 3.                                            #> £15
 ```
 
 Refused, because the measures differ:
 
-```text
-Say £5 + $5.
+```refused
+A metre is a unit of length.
+A gram is a unit of mass.
+Say 5 metres + 5 grams.
 ```
 
 ### 13.15 Input, files and the clock
 
-**Partly built.** Asking (section 7.6) and files (section 7.7) are built. Still proposed: asking for a set of choices (section 13.3) or a measure (section 13.14), and the clock below.
+**Partly built.** Asking (section 7.6, including `date`), files (section 7.7), calendar `date` values (`today`, `tomorrow`, `yesterday`, `the date "YYYY-MM-DD"`, section 16.1), and `time` durations (section 12.1) are built. Still proposed: asking a person for a set of choices (section 13.3) or a custom measure (section 13.14), and the `moment` clock below (`now`, `19 November 2026`, `comes before`/`comes after`, and `the year/month/day/hour/minute/weekday of`).
 
 ```text
 Ask "What mood is it in?" and let the feeling (mood) be the reply.
 ```
 
-**The clock**
+**The clock (proposed)**
 
 ```text
 now                              the present moment
 <day> <month name> <year>        a date, such as 19 November 2026
 ```
 
-These give a new type, `moment`.
+These would give a new type, `moment`.
 
 | Form | Gives |
 |---|---|
@@ -3878,7 +3894,7 @@ These give a new type, `moment`.
 | `the year of`, `the month of`, `the day of`, `the hour of`, `the minute of` a moment | a number |
 | `the weekday of` a moment | text, such as `Thursday` |
 
-A moment is said as `19 November 2026, 14:05`.
+A moment would be said as `19 November 2026, 14:05`.
 
 ```text
 Let the deadline be 25 December 2026.
@@ -3888,9 +3904,11 @@ If now comes before the deadline:
 
 ### 13.16 Recovering from a problem
 
-**Built.** See section 8.5. The square root of a negative number will join the problems that can be recovered from when section 13.12 is built.
+**Built.** See section 8.5. The square root of a negative number raises `a bad number`, which `Try` can catch.
 
 ### 13.17 More about kinds and verbs
+
+**Built.** Irregular plurals, subkinds (`is a kind of`, including `thing`), and multi-word verbs are all built (sections 4.1 and 9.1).
 
 **Irregular plurals** go in brackets after the kind:
 
@@ -3909,7 +3927,7 @@ A | An <kind> [(plural <word>)] is a kind of <kind>.
 
 - The new kind has every property, adjective, worked-out property and rule of the kind it extends. It may add its own with further sentences, but may not redefine any.
 - It can be used wherever the wider kind is expected: as a role, in a property, and in the wider kind's groups.
-- There is a built-in kind, `thing`, that every kind extends. `A ghost is a kind of thing.` describes a kind with no properties. `thing` and `kind` would be recognised only in `is a kind of`, in brackets as a type and in `is a <kind>`, so they stay free for names.
+- There is a built-in kind, `thing`, that every kind extends. `A ghost is a kind of thing.` describes a kind with no properties. `thing` and `kind` are recognised only in `is a kind of`, in brackets as a type and in `is a <kind>`, so they stay free for names.
 - Inside an `If` whose condition is `<thing> is a <kind>`, the thing counts as that kind.
 
 ```text
@@ -3943,7 +3961,7 @@ Because a preposition ends the name, `To carry on:` is read as the verb `carry` 
 
 ### 13.18 How this fits with time and doing things at once
 
-Section 12 stands as written. These points join the two:
+**Built.** Section 12 stands as written, and these points are implemented:
 
 - A `To work out` block cannot `Wait`, because it changes nothing and takes no time.
 - `Stop repeating.` and `Skip this round.` apply to `Every` as they do to `Repeat` and `While`.
@@ -3954,36 +3972,24 @@ Section 12 stands as written. These points join the two:
 
 ### 13.19 New words and grammar
 
-No word would become reserved: the list in section 3 is frozen. Every word of these forms is recognised by where it stands, as `item`, `first`, `last`, `larger`, `smaller`, `rounded` and the rest already are in the forms that have been built: `unit` only in `is a unit of`, `moment` only in brackets as a type, `average`, `largest` and `smallest` only after `the` and before `of` or a group, a month's name only between a day and a year (`19 November 2026`), and `order` only in `in order` and `in reverse order`. Each stays free for names elsewhere.
+No word becomes reserved: the list in section 3 is frozen. Every word of these forms is recognised by where it stands, as `item`, `first`, `last`, `larger`, `smaller`, `rounded` and the rest already are: `unit` only in `is a unit of`, `moment` only in brackets as a type, `average`, `largest` and `smallest` only after `the` and before `of` or a group, a month's name only between a day and a year (`19 November 2026`), and `order` only in `in order` and `in reverse order`. Each stays free for names elsewhere.
 
-The grammar still to be built, beyond section 11:
+Units (`13.14`), subkinds (`13.17`), multi-word verbs (`13.17`), `there is` and `every ... is` (`13.10`), `<group> in [reverse] order of <property>` (`13.9`), and list `average`, `largest`, `smallest`, `in order`, and `in reverse order` (`13.7`) are built. The grammar still to be built, beyond section 11:
 
 ```text
-base-type    = ... | MEASURE | "moment"
-PLURAL-TYPE  = ... | the plural of a CHOICE-SET
+base-type    = ... | "moment"
 
-definition   = ... | superlative | unit | kind-of
+definition   = ... | superlative
 superlative  = "The" WORD KIND "is the one with the" ( "largest" | "smallest" ) PROPERTY "."
-unit         = article UNIT { "(" unit-note ")" } "is a unit of" MEASURE "."
-             | article UNIT { "(" unit-note ")" } "is" NUMBER UNITS "."
-unit-note    = "plural" WORD | "written" SYMBOL
-kind-of      = article KIND [ "(" "plural" WORD ")" ] "is a kind of" KIND "."
-verb         = "To" VERB-WORD { VERB-WORD } [ role ] { PREPOSITION role } ":"
 
-test         = ... | "there is" ( article | "no" ) singular-group
-             | "every" singular-group "is" [ "not" ] ADJECTIVE
-tail         = ... | article KIND
-
-value        = ... | "now"
-             | NUMBER UNIT | SYMBOL NUMBER | NUMBER MONTH NUMBER
-             | pick | list-form | number-form | clock-form
+value        = ... | "now" | NUMBER MONTH NUMBER
+             | pick | group-summary | clock-form
 pick         = "the" ( "first" | "last" | SUPERLATIVE ) singular-group
              | "the" singular-group "with the" ( "largest" | "smallest" ) PROPERTY
              | "the" ( "first" | "last" ) value group
-group        = ... | group "in order of" PROPERTY | group "in reverse order of" PROPERTY
 ```
 
-`list-form`, `number-form` and `clock-form` are the forms in the tables of sections 13.7, 13.10, 13.12 and 13.15 that are not built yet.
+`group-summary` and `clock-form` are the unbuilt forms in sections 13.10 (`average`/`largest`/`smallest <property> of <group>`) and 13.15 (`moment` arithmetic and fields).
 
 Section 13.20 adds this proposed form. Its words are recognised in context.
 
@@ -4021,9 +4027,9 @@ Sections 12 and 13 settle most of what used to be listed here. These remain open
 
 **Programs**
 - Chapters and books (section 9.6) reach only the chapters beside a file, and the books beside it or beside the program: there is no shelf of books shared by programs.
-- General rules that span several things beyond uniqueness (section 18.4), rules about worked-out properties or adjectives, and rules that read a variable that can change. Today a rule may read only values written out, variables made with `always`, and its own thing's stored properties (section 4.5), because it is checked only when that thing's stored properties change; a rule that read anything else could be broken without anyone noticing.
+- General rules that span several things beyond uniqueness (section 18.4), rules about worked-out properties or adjectives, and rules that read a variable that can change. Today a rule may read only values written out, variables made with `always`, and its own thing's stored properties (including rules about a thing's past in section 4.5 and domain intervals in section 18.8), because it is checked only when that thing's stored properties change; a rule that read anything else could be broken without anyone noticing.
 - Fact-table keys beyond text, threshold and several-part keys (section 4.7), and a table with both a threshold and a second key. Value columns beyond number, money, currencies, percent, text and choice literals also remain open.
-- Asking a model (section 7.8) for a thing of a kind, or for a list of things; a limit on how long a model may take; and handing a model a group of things, or a thing's adjectives and worked-out properties, other than by filling them into the question.
+- Asking a model with `Ask the model` (section 7.8) for a thing of a kind, or for a list of things; and handing `Ask the model` a group of things, or a thing's adjectives and worked-out properties, other than by filling them into the question. (Time limits on model calls are built with `Try within` in section 8.5 and thinking profile `within` limits in section 18.8; `Compare` and `Rank` pass a thing's stored properties to the judge and `Rank` accepts a whole kind, section 18.8.)
 
 **Values**
 - Times of day, time zones, and calendar arithmetic such as "a month from now" or "every Monday".
@@ -4031,8 +4037,8 @@ Sections 12 and 13 settle most of what used to be listed here. These remain open
 - Choosing how many decimal places a value is said with, beyond rounding it first.
 
 **Doing things at once** (from section 12.10)
-- Stopping another named strand explicitly (detached work with `Meanwhile`, time limits with `Try within`, racing with `Whichever finishes first`, and cancelling earlier reaction runs with `, stopping any earlier run` are built).
-- Reactions to a plain condition, not only to a thing becoming an adjective.
+- Stopping another named strand explicitly (detached work with `Meanwhile`, time limits with `Try within`, racing with `Whichever finishes first`, cancelling earlier reaction runs with `, stopping any earlier run`, and pausing/resuming supervised workers are built).
+- Reactions to an arbitrary plain condition across things (`Whenever` already handles adjectives, stored property `changes`, threshold crossings such as `becomes more than`, expiry with `is no longer current`, and retroactive corrections with `is retroactively changed`).
 
 **Layout**
 - Whether indentation should give way to numbered steps or paragraphs. This was considered and set aside.
@@ -4052,9 +4058,15 @@ To inspect every promise and every proved `never` or `always` rule without runni
 ```text
 python -m englishscript my_program.english --prove
 python -m englishscript my_program.english --prove --write-case case.txt
+python -m englishscript my_program.english --prove --prover auto
+python -m englishscript my_program.english --prove --prover lean --model SPEC
+python -m englishscript my_program.english --emit-lean my_program.lean
+python -m englishscript my_program.english --certificate --format markdown
 ```
 
-`--write-case` saves the first failing case: a replayable transcript for `Judge` failures (usable with `--model replay:case.txt`) or plain-English case notes for verb and value failures.
+- `--write-case` saves the first failing case: a replayable transcript for `Judge` failures (usable with `--model replay:case.txt`) or plain-English case notes for verb and value failures.
+- `--prover {simplex,lean,auto}` selects the built-in simplex prover (default), Lean 4, or automatic Lean 4 escalation for obligations the built-in prover cannot settle. `--emit-lean FILE` writes a self-contained core Lean 4 module for the program's definitions and promises. With `--prover lean` or `--prover auto`, `--model SPEC` lets a model suggest proof steps that Lean could not find; Lean checks every suggestion, and steps outside a fixed list of proof words never reach Lean.
+- `--certificate` emits a tiered Guarantee Certificate (with `--format markdown`, `json`, `openapi`, or `mcp-tools`). Add `--strict-guarantees` (with `--prove` or `--certificate`) to exit non-zero if any guarantee relies on an assumption or declassification, and `--allow-assumptions [FILE]` to allow all assumptions or only those listed in `FILE`.
 
 ### 15.1 Promises at a point
 
@@ -4206,6 +4218,7 @@ While n is more than 0:
 
 - If every change keeps the rule, `--prove` and `--explain` report the rule as proved.
 - If a change can break it, `--prove` and `--lint` report a suggestion with a counterexample and, when a guard over a verb's inputs prevents it, the exact condition to add to `This verb works only when`.
+- Any rule the prover cannot settle (including a `No two ... may have the same ...` uniqueness rule it cannot verify) is listed as `CAN'T TELL for every change`.
 - `For each ... at the same time` is checked as an ordinary loop is, because its rounds can't clash. `At the same time:`, `Meanwhile:`, `Every` and `Whichever finishes first:` are not followed, so what comes after them can't be told.
 
 ### 15.4 See how loops run
@@ -4225,9 +4238,29 @@ Line 7: For each order:
 
 It suggests this only when running the reaction once gives the same result. A reaction that counts, says something, or needs to know which item changed has to stay as it is, and the report says why. The report has no timings.
 
-`python -m englishscript native my_program.english -o my_program --report-perf` adds which loops became machine code and what the C compiler said about them.
+`python -m englishscript native` builds a program into a standalone executable with Clang or Zig (see [NATIVE.md](NATIVE.md)):
 
-The native report also has a part named `Checks removed using proofs`. Machine code normally checks every division for zero and every sum for numbers too large for 64 bits. Where a promise, an `If`, a constrained type or a `Repeat` count proves that neither can happen, the check is left out, and the report names the line and the sentence that allowed it:
+```text
+python -m englishscript native my_program.english -o my_program
+python -m englishscript native my_program.english -o my_program --backend lean
+python -m englishscript native my_program.english -o my_program --report-perf
+```
+
+| Option | What it does |
+|---|---|
+| `-o`, `--output PATH` | path for the native executable |
+| `--backend {c11,llvm,lean}` | `c11` (default) builds whole programs through C; `llvm` builds scalar numeric programs; `lean` builds through Lean and leaves out every rule check Lean proves unnecessary (filtered `For each` loops that it cannot translate are refused) |
+| `--workers WORKERS` | use up to 64 workers for eligible C11 counted sums |
+| `--compiler COMPILER` | Clang or Zig compiler name or executable path |
+| `--target TARGET` | Clang or Zig target triple |
+| `--optimize {O0,O1,O2,O3,Os,Oz}` | C/LLVM optimization level (default `O0`) |
+| `--emit-source PATH` | write generated C11 or LLVM source |
+| `--emit-object PATH` | write a host native object file directly via optional `llvmlite` |
+| `--report-perf` | report native IR facts, removed checks, and compiler optimization remarks |
+
+The C11 build translates whole programs with things, rules, verbs, `Try`, `Whenever`, `Keep`, keyboard `Ask`, waits, strands, time limits, English libraries, seeded randomness, and the working-out parts of the `system` and `dynamics` libraries. Output, problems and exit codes match the interpreter; unsupported sentences are refused with their line number. When a program loops over many things of one kind with scalar properties, properties are stored in columns with money in exact cents, and eligible `For each ... at the same time:` loops share work across cores when the result provably stays the same.
+
+The native `--report-perf` output also has a part named `Checks removed using proofs`. Machine code normally checks every division for zero and every sum for numbers too large for 64 bits. Where a promise, an `If`, a constrained type, a proved `works only when` condition, a permanent property rule, a `Repeat` count, or a `While` loop with a proved measure proves that neither can happen, the check is left out, and the report names the line and the sentence that allowed it:
 
 ```text
 Checks removed using proofs
@@ -4235,6 +4268,18 @@ Checks removed using proofs
 ```
 
 A promise that is not proved removes nothing.
+
+Three read-only analysis commands help tighten and check existing programs:
+
+```text
+python -m englishscript --simplify my_program.english
+python -m englishscript improve original.english candidate.english --spec spec.json
+python -m englishscript --mine-specs trace.jsonl --min-support 3 --against my_program.english --draft draft.english
+```
+
+- `--simplify FILE` reports symbolically checked simplifications (unused `Let` values, repeated checks, redundant policy rules, and simpler arithmetic) without editing the file.
+- `improve ORIGINAL CANDIDATE --spec JSON [--accept REVIEW_SHA256] [--json]` proves equivalence and benchmarks a pure calculation rewrite (including `If` branches, comparisons, text or choice answers, and helpers) before applying an accepted review digest.
+- `--mine-specs TRACE.jsonl [--min-support N] [--json] [--against FILE.english] [--draft FILE.english [--model SPEC]]` proposes candidate rules from a JSONL trace (including checks inside `If` branches and sums such as `opening + received == closing`), optionally checks them against a program with `--against`, and writes candidates to a new review file with `--draft`.
 
 ### 15.5 Connect two programs
 
@@ -4333,8 +4378,8 @@ If parsed is not nothing:
 
 ### 17.1 Version header and command-line programs
 
-- **Optional version header:** A file may begin on line 1 with `EnglishScript 1.0.` (or `EnglishScript 0.1.` for backward-compatible 0.1 chapters), before `This chapter shares ...` and `Use ...`. Leading zeros and unsupported version numbers are refused (see section 18.6).
-- **CLI version and arguments:** `python -m englishscript --version` prints `EnglishScript 1.0.0`. Arguments after `--` are passed to `the command line arguments` in the `system` library.
+- **Optional version header:** A file may begin on line 1 with `EnglishScript 1.0.` (or `EnglishScript 0.1.` for backward-compatible 0.1 chapters, or any syntax version up to `EnglishScript 1.41.`), before `This chapter shares ...` and `Use ...`. Leading zeros and unsupported version numbers are refused (see section 18.6).
+- **CLI version and arguments:** `python -m englishscript --version` prints `EnglishScript 1.41.0` in this checkout. Arguments after `--` are passed to `the command line arguments` in the `system` library.
 - **Error output and exit status:** `Say <value> to the error stream.` writes to standard error. `End the program.` or `End the program with status <number>.` stops cleanly with a whole-number status from 0 to 255.
 
 ```refused
@@ -4745,7 +4790,7 @@ Depending on outcome:
 - **Retries (`Try up to <n> times`):** `Try up to <count> times[, waiting <duration> between attempts]:` retries only when a recoverable problem matches an attached `If that fails` clause (or any recoverable problem with a catch-all `If that fails:` or catchless `Either way:`), rolling back world state before each retry and running `Either way:` once after all attempts finish.
 - **Multi-currency money:** Built-in ISO 4217 currency types are `USD` (`$`, exact alias for `money`), `EUR` (`€`), `GBP` (`£`), `JPY` (`¥`, 0 decimal places), `CAD`, `AUD`, and `CHF`. Programs may declare custom currencies at the top level with `<CODE> [(written "<symbol>")] [with <n> decimal places] is a currency.` Different currencies never mix silently; convert explicitly with `<amount> converted to <currency> at <rate>` (requiring `<rate> > 0`, raising `a bad number` if a dynamic rate is not positive).
 - **Seeded, replayable randomness (`Use the random library.`):** Pure cross-platform 64-bit SplitMix64 randomness with `Seed randomness with <whole number>.`, `Seed randomness from <text>.`, `Draw a whole number from <lo> to <hi> and let <x> be the result.`, `Draw a chance and let <p> be the result.`, `Pick from <list> and let <item> be the result.`, and `Shuffle <list>.` (and CLI `--seed <value>`). PRNG state rolls back on failed `Try:` and `Together as one change:`, counts as world mutation (refused in `To work out` and pure verbs), has zero external effects, and gives exact System 3 bounds (`lo <= roll <= hi`, `0% <= luck <= 100%`, preserved list length on `Shuffle`).
-- **Version `1.0.0` header and compatibility:** `python -m englishscript --version` prints `EnglishScript 1.0.0`. Files may start on line 1 with `EnglishScript 1.0.` (canonical 1.0 header) or `EnglishScript 0.1.` (backward-compatible), and a `1.0` program may freely `Use` `0.1` chapters.
+- **Version headers and compatibility:** `python -m englishscript --version` prints `EnglishScript 1.41.0` in this checkout. Files may start on line 1 with `EnglishScript 0.1.`, `EnglishScript 1.0.`, or any syntax version through `EnglishScript 1.41.`, and a newer program may freely `Use` `0.1` or `1.0` chapters.
 
 ```englishscript
 Use the random library.
@@ -4782,7 +4827,7 @@ Say $10 + €10.
 
 ### 18.7 Structured English and other development branch additions
 
-This section documents the checked-out development branch. It does not claim that these additions are part of a published release.
+This section describes what has been added since the 1.0.0 release.
 
 `Use structured English.` enables a set of fixed sentence forms. The front end reads the file and its imported chapters, then turns these forms into regular EnglishScript definitions and actions. The compiler checks the result for names, types, effects, and proof obligations. These forms are tested source, but they are not unrestricted prose. Lowering alone proves no business rule. A rule is proved only when it becomes a regular compiler promise and System 3 proves it.
 
@@ -5031,7 +5076,7 @@ Run it with `python -m englishscript run . --author Sam`. The front end reads th
 
 #### AI-assisted work and proof boundaries in versions 1.14–1.19
 
-The following features are present on this development branch. The version labels identify branch milestones. They are not release claims.
+The version numbers below say when each form was added during development. They are not release numbers.
 
 **Recognize (1.14)** asks a judge to score a closed set of labels. Confidence and margin thresholds can make the result `nothing`. The optional likelihood is the top score. With a 65% threshold and no margin, a score of 64% leaves the label absent and 65% qualifies. The guarantee covers this decision. Whether the judge is right remains an empirical question. Evaluation warns about uncalibrated or unverified scores. A certificate records the distinction.
 
@@ -5108,7 +5153,7 @@ There is a heading called Title whose wording is "Policy Guide".
 There is a paragraph called Body whose wording is "Read the policy before proceeding.".
 ```
 
-Build a static page with `python -m englishscript guide.english --build-hybrid dist`. A page with no interactive route has no browser runtime in its output. To request hydration, add `--interactive-routes /` to the build command and define an interactive control on that route. Generated browser code is not a System 3 proof.
+Build a static page with `python -m englishscript guide.english --build-hybrid dist`. A page with no interactive route has no browser runtime in its output. To request hydration, add `--interactive-routes /` to the build command and define an interactive control on that route. Other web build targets are `--build-static DIR` (zero-JavaScript static site), `--build-web DIR` (standalone HTML/CSS/JS app, with optional `--ai-proxy URL` for browser model calls), and `--build-app HTML` (single-HTML Pyodide app; both `--build-app` and `--build-hybrid` accept `--pyodide URL_OR_PATH`). Generated browser code is not a System 3 proof.
 
 **Verified calculations and rules (1.19)** let a model propose an expression over named inputs. The compiler rejects extra variables, loops and effects. The prover checks the expression against the declared input bounds and result promise. If the prover finds a counterexample or cannot decide, the model can try again. After three failed attempts the caller receives a recoverable problem. Reusing an accepted expression checks the inputs again and requires no further model call.
 
@@ -5235,7 +5280,17 @@ There is a note called Secret whose panel is Vault and whose wording is "classif
 Now Vault is omitted.
 ```
 
-The compiler accepts the palette in both light and dark modes. The page contains the labelled field and excludes the text `classified`. Static contrast checks do not assess whether a page is understandable or easy to use. A dynamic color such as `current` cannot be resolved statically, so it produces an accessibility warning for linting instead of a proved contrast ratio.
+The compiler accepts the palette in both light and dark modes. The page contains the labelled field and excludes the text `classified`. Static contrast checks do not assess whether a page is understandable or easy to use. A dynamic color such as `current` cannot be resolved statically, so it produces an accessibility warning for linting instead of a proved contrast ratio. While a page runs, each visible element is also checked with the colors it inherits from its panels; `--strict-a11y` turns accessibility warnings into errors.
+
+A field can expect an `email` without declaring a custom pattern first:
+
+```englishscript-dev
+Use the page library.
+There is a field called Contact whose label is "Email address", expecting an email.
+There is a button called Submit whose label is "Subscribe".
+```
+
+The page library provides the `email` type, sets the browser's email input type, and checks addresses such as `ada@example.com`. Changing a field's `wording` from the program clears what the prover knew about its `value`.
 
 To see which operations a customer can request, run `python -m englishscript support.english --describe --role customer`. The description includes public conditions and withholds private details. `--actor` is another spelling of `--role`. Add `--format mcp-tools` for a tool description. A customer may still fail a condition when the operation runs.
 
@@ -5280,7 +5335,7 @@ A message is frustrated according to a judge:
     "Can you share the tracking number?" is no.
 ```
 
-Evaluate this chapter with `python -m englishscript support.english --eval --model replay:answers.jsonl --json`. The two test cases are scored separately from the teaching examples. A passing score records how the configured judge handled this small suite. It does not prove the concept definition is complete.
+Evaluate this chapter with `python -m englishscript support.english --eval --model replay:answers.jsonl --json`. The two test cases are scored separately from the teaching examples. A passing score records how the configured judge handled this small suite. It does not prove the concept definition is complete. `--certificate` and `--describe` list taught concepts; add `--eval-results report.json` to include the held-out results and failure kinds from `--eval --json`, marked stale whenever the concept or its test cases have changed since that report.
 
 If you have verified that the material is public and synthetic, `python -m englishscript support.english --concept-package support.json --public-synthetic` exports the definitions and cases to a new file. The exporter checks for common identifiers and credentials. A passing screen cannot establish anonymity. The package includes fingerprints to detect edits.
 
@@ -5532,7 +5587,7 @@ To resize a box to a size (number):
 
 Run `python -m englishscript guard.english --challenge --runs 10 --max-depth 3 --seed 1 --json`. In the feature test, the generated counterexample is `Resize box #1 to -1.` and the violated promise is reported. A verified exploit makes the command exit with status 1. A finite run that finds no attack is not a proof of immunity. The challenge sandbox also suppresses file writes during generation and execution. Rules and promises that are proved are listed as proved immune, apart from those that only survived the runs. Calls that break `works only when` are not attacks. With `--actor`, only verbs that actor may use are tried. A verb that never waits runs without interruption, so two workers switch between calls, never inside one.
 
-Add `--write-case attack.jsonl` to keep an attack, and run it again later with `--challenge --replay-case attack.jsonl`. The command exits with status 1 while the attack still works and 0 once every rule holds.
+Add `--write-case attack.jsonl` to keep an attack, and run it again later with `--challenge --replay-case attack.jsonl`. The command exits with status 1 while the attack still works and 0 once every rule holds. Add `--red-team --model SPEC` to ask a model for additional candidate attacks, which are verified by running them like any other case.
 
 #### Find the best plan under stated limits
 
@@ -5859,7 +5914,17 @@ In every case, extracted's urgency's value is at most 80%.
 
 A `must` rule is a condition checked exactly. It can compare a property with fixed values, with other properties or with arithmetic on them, as in `its total must be its net + its tax.` It can also use `contain`, `start with`, `end with`, `match` and `not be`. When a reply breaks a rule, the model is told which one and asked again, up to three times in all. After that the problem is `a must rule`. A property named in a rule has to be found, unless the rule says `its affected order, if any, must ...`. Such a property needs no check for nothing afterwards, and the prover knows every rule that names no `if any` property.
 
-A `should` rule is the judge's opinion. The certificate lists it, and the `Understand` sentence, under Empirical Properties. The finished record was inferred, and so is anything made from it.
+A `should` rule is the judge's opinion. The certificate lists `Understand`, `Extract`, `Interpret`, `Summarize`, `Rewrite`, and `Translate` under Empirical Properties. The finished record was inferred, and so is anything made from it.
+
+Records read from JSON or a model can also hold pattern fields:
+
+```englishscript-standalone
+A ticket code looks like "#", and 3 digits.
+A ticket is a record with a code (ticket code).
+Let raw be the json of (a ticket whose code is "#104").
+Let parsed be raw from json as ticket or else fail because "bad json".
+Say parsed's code.   #> #104
+```
 
 #### Compare meanings and sort by more than one property
 
@@ -6067,7 +6132,7 @@ To work out the discount (USD) of an order (USD):
   The answer is 15% of the order.
 ```
 
-With `pricing_v1.english` defining a 10% discount for every nonnegative order, the compatibility promise holds symbolically. A 5% replacement produces a counterexample. The focused tests cover both outcomes. The separate `--diff` command can use seeded samples when symbolic comparison is unsupported, but labels those results empirical; a finite sample cannot prove equivalence. For an exact comparison, the report gives one example from every region of the inputs where the answers differ, such as `when price is $101: $10.1 → $15.15`, and says when the new answer is never higher or never lower. Worked-out values are compared, and so are verbs that only give a value back. Verbs that change things are skipped, and unsupported calculations are not promoted to universal proofs. Properties that a kind gained, lost or gave another type are listed. A promise that the new version no longer writes is checked on its new steps, so the report says whether it still holds. The public `--diff` behavior is covered by `tests/test_cli_integration.py` and `tests/test_sa_1_37_e12.py`.
+With `pricing_v1.english` defining a 10% discount for every nonnegative order, the compatibility promise holds symbolically. A 5% replacement produces a counterexample. The focused tests cover both outcomes. The separate `--diff OLD NEW` command accepts `--baseline-pin SHA256` (requiring `OLD` and its imported chapters to match that AST pin) and `--samples SAMPLES` (default 500) for seeded empirical comparison when symbolic comparison is unsupported, labeling those results empirical; a finite sample cannot prove equivalence. For an exact comparison, the report gives one example from every region of the inputs where the answers differ, such as `when price is $101: $10.1 → $15.15`, and says when the new answer is never higher or never lower. Worked-out values are compared, and so are verbs that only give a value back. Verbs that change things are skipped, and unsupported calculations are not promoted to universal proofs. Properties that a kind gained, lost or gave another type are listed. A promise that the new version no longer writes is checked on its new steps, so the report says whether it still holds. The public `--diff` behavior is covered by `tests/test_cli_integration.py` and `tests/test_sa_1_37_e12.py`.
 
 #### Keep exact ranges and shared dependencies (1.38)
 
@@ -6345,7 +6410,7 @@ A property can't be removed without saying what happens to its values, or while 
 
 `Replace the pricing chapter with "pricing_v2.english".` replaces a whole chapter: its verbs, worked-out values, reactions, `Keep` sentences, rules and added properties change together, or not at all. The new file has to be in the program's folder, share everything the old one shared in the same form, and keep the program's protected rules. `Restore the pricing chapter to the original.` goes back. Chapters used inside the replaced chapter are not replaced with it.
 
-These upgrades live in memory for the current run. A stored state file is not converted.
+These upgrades live in memory for the current run. A stored state file is not converted. To check a reaction replacement against an existing file before applying it, run `python -m englishscript check-upgrade current.english candidate.english --reaction 1 [--pin SHA256] [--json]`.
 
 
 The CLI can persist the verified revision history and active selection across program runs:
@@ -6447,6 +6512,8 @@ Before running, let y always be x * 4.
 Say y.
 ```
 
+This prints `12`.
+
 A table can be worked out the same way. Name the type in brackets, then write a block that ends with `The answer is`.
 
 ```englishscript-standalone
@@ -6464,7 +6531,7 @@ For example, the last of the squares or else 0 is 25.
 
 The calculation can use numbers, text, lists, sets, `If`, `Repeat`, `While`, `For each` and pure worked-out values. It stops after 100,000 steps. A problem such as division by zero is reported before the program runs. It cannot ask a model, read the date or a file, use chance, or read a variable that can change. The prover sees the exact result. `tests/test_compile_time_blocks.py` checks these limits.
 
-This prints `12`. Runtime values, effects, unsupported expressions, divide-by-zero, and violated refinements are rejected before the program runs. `tests/test_compile_time.py` exercises these checks.
+Runtime values, effects, unsupported expressions, divide-by-zero, and violated refinements are rejected before the program runs. `tests/test_compile_time.py` exercises these checks.
 
 **Which checks need a judge?** A `must` clause applies every time someone supplies a value of the declared type. A `should` clause supplies a goal for an explicit assessment. Creating the response makes no external call.
 
@@ -6911,7 +6978,28 @@ Upgrade bill from version 1.0 to version 2.0 pinned "sha256:43a3532c61bea8b0555e
   By the end, the migrated "amount" is the previous "amount" * 100.
 ```
 
-The pin is for the exact old schema shown. The expression uses exact arithmetic, so an old amount of `1.25` becomes `125`; the input dataset remains unchanged and a new record set is returned. Every new required field must be supplied, and every mapping or calculation must satisfy its `By the end` condition. Calculations are limited to supported, pure numeric expressions over declared previous fields. Unknown names, unproved expressions, missing invariants or a division that may divide by zero are refused. `tests/test_migration_calculations.py` checks exact calculations, source-data preservation and these refusal cases. See `tests/test_migrations.py` for supported types and optional-to-list handling.
+The pin is for the exact old schema shown. The expression uses exact arithmetic, so an old amount of `1.25` becomes `125`; the input dataset remains unchanged and a new record set is returned. Every new required field must be supplied, and every mapping or calculation must satisfy its `By the end` condition. Calculations are limited to supported, pure numeric or money expressions over declared previous fields. Unknown names, unproved expressions, missing invariants or a division that may divide by zero are refused. `tests/test_migration_calculations.py` checks exact calculations, source-data preservation and these refusal cases. See `tests/test_migrations.py` for supported types and optional-to-list handling.
+
+Upgrades also support `money` fields, defaults (`Default the migrated "<field>" to <literal>.` and `Copy the previous "<src>" to the migrated "<dst>", or <literal> if nothing.`), conditional calculations (`Calculate the migrated "<field>" as <expr> if <cond>, otherwise <expr>.`), kept totals (`By the end, the total migrated "<dst>" is the total previous "<src>" [* <factor>].`), and chains of versions:
+
+```englishscript-dev
+Upgrade bill from version 1.0 to version 2.0 pinned "sha256:8de4c9b8f775281645095135282b8bf3d0743dd02d6e38db99ad2a67e5b255e3":
+  Previously, a bill had permanent id (text) and amount (money) and note (text, if any).
+  Now, a bill has permanent id (text) and amount (money) and fee (money) and note (text) and status (text).
+  Copy the previous "permanent id" to the migrated "permanent id".
+  Copy the previous "amount" to the migrated "amount".
+  Copy the previous "note" to the migrated "note", or "none" if nothing.
+  Default the migrated "status" to "open".
+  Calculate the migrated "fee" as the previous "amount" * 2 if the previous "amount" is at least $10, otherwise the previous "amount".
+  By the end, the migrated "permanent id" is the previous "permanent id".
+  By the end, the migrated "amount" is the previous "amount".
+  By the end, if the previous "note" is not nothing, the migrated "note" is the previous "note".
+  By the end, if the previous "note" is nothing, the migrated "note" is "none".
+  By the end, the migrated "status" is "open".
+  By the end, if the previous "amount" is at least $10, the migrated "fee" is the previous "amount" * 2.
+  By the end, if the previous "amount" is less than $10, the migrated "fee" is the previous "amount".
+  By the end, the total migrated "amount" is the total previous "amount".
+```
 
 To upgrade a file of records without writing any Python, put the upgrades in `upgrades.english`:
 
@@ -7576,7 +7664,7 @@ The customer device also gets a web page in `built/customer_device/web`. When a 
 
 #### Write a program in Spanish
 
-A program whose first line is `Este programa está escrito en español.` is read as Spanish. Everything else works as usual, such as running, proving and building it.
+A program whose first line is `Este programa está escrito en español.` is read as Spanish. Running, proving, testing and formatting it work as usual. It can't be built into an executable yet.
 
 ```bash
 python -m englishscript examples/tienda_es.english

@@ -11,6 +11,7 @@ These changes came after the recorded 1.13.0 release. They are in `main` and hav
 - Fixed: a program's own `To compose mail:` could not be used, because `Compose` was always read as writing a kind of text. The hotel in `apps/grand-english` failed for this reason.
 - Fixed: `native` crashed on a program written in Spanish. It now says that it doesn't take them.
 - Fixed: the message about a verb that keeps using itself named a limit of 200 levels. The limit is 2,000.
+- Fixed: an `Upgrade` refused `Previously, an order had ...`, because only `a` was accepted.
 - Fixed: Prove on the website left out the rules that the prover can't settle. It lists them now, as `--prove` does.
 - Fixed: `check` and `install` refused `apps/red-syntax`, because its lock was out of date. The suite now checks the lock, and runs the hotel's tests and the campaign's examples.
 - The website has pages about [building an executable](https://monstercameron.github.io/EnglishScript/native.html), [other languages](https://monstercameron.github.io/EnglishScript/languages.html) and [the reader study](https://monstercameron.github.io/EnglishScript/reader-study.html).

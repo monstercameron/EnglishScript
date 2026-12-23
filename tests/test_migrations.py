@@ -41,6 +41,11 @@ class MigrationTests(unittest.TestCase):
         plain = 'Say "Upgrade customer from version 1.0 to version 2.0".\n'
         self.assertEqual(extract_upgrades(plain), (plain, ()))
 
+    def test_a_kind_that_starts_with_a_vowel(self):
+        old = OLD.replace("a customer", "an order")
+        source = SOURCE.replace(schema_pin(OLD), schema_pin(old)).replace("a customer", "an order")
+        self.assertEqual(parse_upgrade(source.replace("Upgrade customer", "Upgrade order")).entity, "order")
+
     def test_pinned_typed_mapping_transforms_entire_dataset(self):
         upgrade = parse_upgrade(SOURCE)
         original = Dataset(ENTITY, "1.0", schema_pin(OLD), (

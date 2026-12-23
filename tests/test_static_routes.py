@@ -217,12 +217,12 @@ There is a paragraph called P whose wording is "Instant HTML.".
         self.assertEqual(first.reports, second.reports)
 
         by_route = {r.route: r for r in first.reports}
-        self.assertEqual(len(by_route), 19)
+        self.assertEqual(len(by_route), 22)
         static_routes = {r.route for r in first.reports if r.mode == "static"}
         lazy_routes = {r.route for r in first.reports if r.mode == "lazy-live"}
         live_routes = {r.route for r in first.reports if r.mode == "live"}
 
-        self.assertTrue({"/reference", "/research", "/opposition", "/how", "/vulkan", "/page", "/web", "/editors", "/concerns", "/proofs-spec"} <= static_routes)
+        self.assertTrue({"/reference", "/research", "/opposition", "/how", "/vulkan", "/page", "/web", "/editors", "/concerns", "/proofs-spec", "/native", "/languages", "/reader-study"} <= static_routes)
         self.assertTrue({"/compare", "/systems", "/fizzbuzz", "/demos", "/proofs"} <= lazy_routes)
         self.assertTrue({"/", "/playground", "/todo", "/studio"} <= live_routes)
 

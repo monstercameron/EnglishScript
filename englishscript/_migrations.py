@@ -131,7 +131,7 @@ def migrate_program(program, dataset, to_version=None):
 def schema_pin(schema_sentence: str) -> str:
     normalized = " ".join(schema_sentence.split()).casefold()
     normalized = re.sub(r"^(?:previously|now),\s*", "", normalized)
-    normalized = re.sub(r"^(a\s+.+?)\s+(?:had|has)\s+", r"\1 fields ", normalized)
+    normalized = re.sub(r"^an?\s+(.+?)\s+(?:had|has)\s+", r"a \1 fields ", normalized)
     canonical = normalized.encode("utf-8")
     return "sha256:" + hashlib.sha256(b"EnglishScript schema v1\0" + canonical).hexdigest()
 
@@ -746,8 +746,8 @@ def _parse_upgrade(source: str) -> Upgrade:
     if len(lines) < 5:
         raise MigrationError("An upgrade is incomplete.")
     header = _HEADER.fullmatch(lines[0])
-    previous = re.fullmatch(r"  Previously, a ([a-z][a-z0-9 _-]*) had (.+)\.", lines[1], re.I)
-    current = re.fullmatch(r"  Now, a ([a-z][a-z0-9 _-]*) has (.+)\.", lines[2], re.I)
+    previous = re.fullmatch(r"  Previously, an? ([a-z][a-z0-9 _-]*) had (.+)\.", lines[1], re.I)
+    current = re.fullmatch(r"  Now, an? ([a-z][a-z0-9 _-]*) has (.+)\.", lines[2], re.I)
     if not header or not previous or not current:
         raise MigrationError("An upgrade needs a pinned version and explicit old and new schemas.")
     entity = header.group(1).casefold()
