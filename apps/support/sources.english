@@ -1,0 +1,55 @@
+# Shows the sentence that made a step. It looks it up in the program's own chapters.
+
+Use structured English.
+Use the page library.
+Use the sandbox library.
+Use the looks, tickets and cases chapters.
+
+A citation is a kind of thing.
+A citation has a chapter (text), a start (count), a spot (count) and a clue (text).
+
+A source line is a kind of note.
+
+Let the shown chapter be "".
+
+To work out the fragment (text) of a sentence (text) for an opening (text):
+  Let the halves be the sentence split by the opening.
+  If the number of items in the halves is less than 2:
+    The answer is "".
+  Let the best be "".
+  Let the half be item 2 of the halves or else "".
+  Let the parts be the half split by "{{".
+  For each part in the parts:
+    Let the tails be the part split by "}}".
+    Let the tail be item (the number of items in the tails) of the tails or else "".
+    Let the bits be the tail split by """".
+    Let the piece be item 1 of the bits or else "".
+    If the length of the piece is more than the length of the best:
+      Set the best to the piece.
+  The answer is the best.
+
+To index a chapter (text):
+  Let the body be the bundled wording of the chapter or else "".
+  Let the start (count) be 1.
+  Let the openings be a list of "  Note """ and "Hold the ticket over """.
+  For each saying at spot in the lines of the body:
+    If the first 3 letters of the saying is "To ":
+      Set the start to spot as a count or else 1.
+    For each opening in the openings:
+      Let the clue words be the fragment of the saying for the opening.
+      If the length of the clue words is more than 3:
+        There is a new citation whose chapter is the chapter and whose start is the start and whose spot is (spot as a count or else 1) and whose clue is the clue words.
+
+To index the program:
+  Let the chapters be a list of "triage.english", "tickets.english", "pipeline.english", "foresight.english" and "desk.english".
+  For each chapter in the chapters:
+    Index the chapter.
+
+To work out the origin line (citation, if any) of a remark (text):
+  Let the best (citation, if any) be nothing.
+  Let the reach be 0.
+  For each citation:
+    If the length of the citation's clue is more than the reach and the remark contains the citation's clue:
+      Set the best to the citation.
+      Set the reach to the length of the citation's clue.
+  The answer is the best.

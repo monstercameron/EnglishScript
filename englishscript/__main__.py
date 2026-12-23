@@ -990,9 +990,10 @@ def _serve_page(args, source, folder):
     from . import models
     from ._page_server import QUESTIONS, page_server
     try:
-        listeners = models.connect(args.model) if args.model else models.Listeners(None, None)
+        def connect():
+            return models.connect(args.model) if args.model else models.Listeners(None, None)
         page = build_app_html(source, folder=folder, name=Path(args.file).name, pyodide_url=args.pyodide, ai_proxy=QUESTIONS)
-        server = page_server(page, listeners, args.serve)
+        server = page_server(page, connect, args.serve)
     except EnglishError as error:
         print("\n" + error.render(args.file), file=sys.stderr)
         return 1

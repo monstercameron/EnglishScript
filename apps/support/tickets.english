@@ -69,6 +69,7 @@ A ticket can be answered.
 A ticket can be corrected.
 A ticket can be escalated.
 A ticket can be automatic.
+A ticket can be unaided.
 A purchase can be delivered.
 
 A comeback has a sender (client) and a wording (text).

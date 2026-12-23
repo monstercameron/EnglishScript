@@ -28,9 +28,11 @@ Listeners supported by `--model` (from `englishscript/models.py`):
 - `anthropic` or `anthropic:<model id>` — Claude answers `Ask the model` and `Judge` (needs the `anthropic` package and Anthropic credentials).
 - `jev` or `jev:<model id>` — Jev answers `Judge` (`TYPESAFE_API_KEY`).
 - `openai` or `openai:<model id>` — OpenAI Responses API answers `Ask the model` (`OPENAI_API_KEY`).
-- `A+B` — combines two listeners, such as `jev+anthropic` or `jev+openai`.
+- `A+B` — combines two listeners, such as `jev+anthropic`, `jev+openai` or `jev+replay:<file>`.
 - `replay:<file>` — replays recorded answers from a JSONL file.
 - `record:<file>:<listener>` — asks `<listener>` and saves answers to `<file>`.
+
+To let Jev judge for real and keep the recorded writing, use `--model jev+replay:apps/support/answers.jsonl`. New letters then get a real judgement, but no written reply.
 
 If you omit `--model` with `--serve 8000`, no judge or model listens. Each complaint is sorted by single words and waits in `Needs a person`.
 
@@ -42,9 +44,11 @@ python -m englishscript apps/support/desk.english --prove
 
 ## What the desk does at each stage
 
-Every ticket moves through a fixed lifecycle: `arrived`, `checking`, `ready`, `working`, `waiting`, `solved`. Each case page shows five progress chips (`Came in`, `Sorted`, `Given to ...`, `Answered`, `Closed`) with their times.
+Every ticket moves through a fixed lifecycle: `arrived`, `checking`, `ready`, `working`, `waiting`, `solved`. Each case shows a track of five stages (`Came in`, `Sorted`, `Given to ...`, `Answered`, `Closed`) with their times.
 
-1. **Arrival (`arrived`)**: A complaint enters from an envelope (`Open the next complaint` or `Let the post arrive`) or from `Write one`. The desk stamps the opening time and logs the arrival.
+The first page (`/`) has three parts: the letters, the open case, and `Who decided what`. The last part lists every step in one of four colors: green for a rule, amber for the judge, blue for the model and magenta for a person. Press a step to read the English sentence that did it. `/board` shows all cases in lanes.
+
+1. **Arrival (`arrived`)**: A complaint enters from an envelope (`Next letter` or `Letters keep arriving`) or from `Write one`. The desk stamps the opening time and logs the arrival.
 2. **Sorting (`checking` or `ready`)**:
    - The judge picks a team (`returns`, `billing`, `delivery`, `technical`), an urgency (`low`, `normal`, `high`, `critical`), and a mood (`calm`, `annoyed`, `angry`).
    - If the judge is at least 85% sure of the team, the ticket moves to `ready`.
@@ -104,6 +108,7 @@ Every history entry is tagged with one of four systems:
 | Staff optimizer | `Find an agent count ... and a lead count ... where: ... Minimize ...` | `apps/support/desk.english` |
 | Undoable desk actions | `Do as a step called "move {the moves}": ...` and `Undo the step called "move {the moves - 1}".` | `apps/support/desk.english` |
 | Live views, lanes, and routing | `Keep a ticket card, dressed as Ticket, for each wanted ticket whose stage is its stage in order of due:` and `At "/case/{case code (text)}":` | `apps/support/desk.english` |
+| The sentence behind each step | `Let the body be the bundled wording of the chapter or else "".` and `To work out the origin line (citation, if any) of a remark (text):` | `apps/support/sources.english` |
 | Visual palette and layout rules | `A look called ...` and contrast/label checks | `apps/support/looks.english` |
 | Workflow pipeline | Sorting, assignment, dispatch, escalation, reply send, park, closing checklist, merge, reopen, lapse sweep | `apps/support/pipeline.english` |
 
@@ -135,6 +140,7 @@ Not proved:
 
 ## Known limits
 
+- The panel finds a sentence by comparing the words of a step with the sentences in the program. It shows where the step was written down, not every sentence that led to it.
 - Nothing is saved. Reloading the page resets every ticket, note, voucher, and refund.
 - One refund per ticket. Once a ticket has paid back an amount, the refund panel marks it settled.
 - The clock is a pretend one. It starts at 9:00 and advances only when letters arrive or complaints are submitted.

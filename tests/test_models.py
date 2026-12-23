@@ -244,6 +244,14 @@ class Connecting(unittest.TestCase):
         model, _ = models.connect("anthropic:claude-haiku-5-5")
         self.assertEqual(model.__self__.name, "claude-haiku-5-5")
 
+    def test_a_recording_can_stand_in_for_one_listener(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "answers.jsonl"
+            path.write_text("", encoding="utf-8")
+            model, judge = models.connect(f"jev+replay:{path}")
+        self.assertEqual(model.__self__.__class__.__name__, "Transcript")
+        self.assertEqual(judge.__self__.__class__.__name__, "Jev")
+
     def test_the_judge_and_its_way_of_judging_several_go_together(self):
         listeners = models.connect("jev+anthropic")
         model, judge = listeners  # still a pair

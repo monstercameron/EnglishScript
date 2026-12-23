@@ -1168,6 +1168,9 @@ def connect(spec, *, f4_profiles=None):
         elif name == "openai":
             found = OpenAIWriter(which or "gpt-6-luna", f4_profile=f4_profiles)
             found_model, found_judge, found_judges = found.model, None, None
+        elif name == "replay":
+            found = Transcript(which, f4_profile=f4_profiles)
+            found_model, found_judge, found_judges = found.model, found.judge, found.judges
         else:
             raise problem(f'I don\'t know a listener called "{name}". There are: person, anthropic, jev, openai, '
                           f'replay:<file> and record:<file>:<listener>.')

@@ -29353,6 +29353,7 @@ class Program:
         from ._panels import validate_provider_bindings
         world.panel_providers = validate_provider_bindings(panel_providers)
         self._bind_project(world, cli_args)
+        world.folder = self.compiler.main.folder
         world.trace = trace
         if testing:
             world.testing = []
@@ -29423,6 +29424,7 @@ class Program:
         from ._panels import validate_provider_bindings
         world.panel_providers = validate_provider_bindings(panel_providers)
         self._bind_project(world, cli_args)
+        world.folder = self.compiler.main.folder
         world.trace = trace
         for name in self.compiler.libraries:
             world.libraries[name] = {}

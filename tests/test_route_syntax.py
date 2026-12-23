@@ -79,6 +79,23 @@ At "/orders/{order id (text)}":
         page.navigate(world, "/orders/spring-42")
         self.assertEqual(world.globals.vars["\0page:title"], "Order spring-42")
 
+    def test_a_route_can_send_the_visitor_on_to_another_route(self):
+        source = '''Use the page library.
+There is a panel called Home.
+At "/":
+  Now Home is not hidden.
+At "/other":
+  Now Home is hidden.
+At any other path:
+  Go to "/".
+'''
+        world = compile_source(source).run(lambda *_: None, testing=True)
+        page.navigate(world, "/other")
+        self.assertIn("hidden", world.named["home"].marks)
+        page.navigate(world, "/nowhere")
+        self.assertEqual(world.globals.vars["\0page:route"], "/")
+        self.assertNotIn("hidden", world.named["home"].marks)
+
     def test_overlapping_route_shapes_are_compile_errors(self):
         source = '''Use the page library.
 At "/orders/{order id (text)}":

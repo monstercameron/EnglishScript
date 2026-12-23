@@ -10,9 +10,13 @@ QUESTIONS = "/api/ai"
 MOST_BYTES = 1_000_000
 
 
-def page_server(html, listeners, port):
-    """A server for this computer only. A page of another site can't use it to ask questions."""
+def page_server(html, connect, port):
+    """A server for this computer only. A page of another site can't use it to ask questions.
+
+    It connects again whenever the page is opened, so a recording starts from its beginning.
+    """
     page = html.encode("utf-8")
+    listeners = connect()
 
     class Handler(BaseHTTPRequestHandler):
         def reply(self, status, kind, body):
@@ -26,7 +30,9 @@ def page_server(html, listeners, port):
             return self.headers.get("Host") in (f"127.0.0.1:{server.server_port}", f"localhost:{server.server_port}")
 
         def do_GET(self):
+            nonlocal listeners
             if self.is_local() and self.path.split("?")[0] == "/":
+                listeners = connect()
                 self.reply(200, "text/html; charset=utf-8", page)
             else:
                 self.reply(404, "text/plain", b"Not found.")

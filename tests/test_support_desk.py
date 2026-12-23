@@ -114,36 +114,36 @@ async def poll_until(check, limit=1000, delay=0.002):
     raise AssertionError("condition was not met in time")
 
 
-async def start_desk(program, *, replay=True):
+async def start_desk(program, *, replay=True, model=None):
     if replay:
         listeners = models.connect("replay:" + str(ANSWERS_PATH))
         world = await program.run_async(
             out=lambda *_: None,
-            model=listeners[0],
+            model=model(listeners[0]) if model else listeners[0],
             judge=listeners[1],
             judges=listeners.judges,
         )
     else:
         world = await program.run_async(out=lambda *_: None, model=None, judge=None)
     page.toggle(world, "Post", False)
+    if replay:
+        await poll_until(lambda: sorted_letters(world) == 1)
     await settle()
     return world
 
 
+def sorted_letters(world):
+    return len([
+        ticket for ticket in tickets_by_code(world).values()
+        if ticket.fields["stage"] != "arrived" and ticket.fields["best move"] is not None
+    ])
+
+
 async def open_letters(world, count):
-    start = len([t for t in world.things.get("ticket", ()) if not t.removed])
-    for offset in range(1, count + 1):
-        target = start + offset
+    """Opens letters until the desk holds `count`. The first one comes by itself."""
+    for target in range(len(tickets_by_code(world)) + 1, count + 1):
         page.press(world, "Next Letter")
-
-        def settled():
-            active = [t for t in world.things.get("ticket", ()) if not t.removed]
-            if len(active) < target:
-                return False
-            latest = active[target - 1]
-            return latest.fields["stage"] != "arrived" and latest.fields["best move"] is not None
-
-        await poll_until(settled)
+        await poll_until(lambda: sorted_letters(world) == target)
     await settle()
 
 
@@ -262,7 +262,7 @@ class SupportDeskTests(unittest.TestCase):
                 self.assertEqual(cases["CASE-2"].fields["stage"], "ready")
                 self.assertIsNone(cases["CASE-2"].fields["holder"])
 
-                page.navigate(world, "/")
+                page.navigate(world, "/board")
                 await settle()
                 page.press(world, "Share Out")
                 await settle()
@@ -418,14 +418,14 @@ class SupportDeskTests(unittest.TestCase):
                 self.assertEqual(cases["CASE-6"].fields["stage"], "waiting")
                 paused_at = cases["CASE-6"].fields["pause time"]
 
-                page.navigate(world, "/")
+                page.navigate(world, "/board")
                 await settle()
                 world.things["desk"][0].fields["clock"] = paused_at + 2872
-                await open_letters(world, 1)
+                await open_letters(world, 7)
                 self.assertEqual(cases["CASE-6"].fields["stage"], "waiting")
                 self.assertIsNone(cases["CASE-6"].fields["ending"])
 
-                await open_letters(world, 1)
+                await open_letters(world, 8)
                 cases = tickets_by_code(world)
                 self.assertEqual(cases["CASE-6"].fields["stage"], "solved")
                 self.assertEqual(cases["CASE-6"].fields["ending"], "lapsed")
@@ -512,11 +512,11 @@ class SupportDeskTests(unittest.TestCase):
                 await open_letters(world, 4)
                 before = world_snapshot(world)
 
-                page.navigate(world, "/")
+                page.navigate(world, "/board")
                 await settle()
                 self.assertEqual(
                     seen(world, "Ahead Line"),
-                    "At 11:28, 2 would be late if nobody acts. Share out the work, and 0 of them would still have nobody.",
+                    "At 11:30, 2 would be late if nobody acts. Share out the work, and 0 of them would still have nobody.",
                 )
                 page.slide(world, "Ahead", 0)
                 await settle()
@@ -525,7 +525,7 @@ class SupportDeskTests(unittest.TestCase):
                 await settle()
                 self.assertEqual(
                     seen(world, "Ahead Line"),
-                    "At 15:28, 3 would be late if nobody acts. Share out the work, and 0 of them would still have nobody.",
+                    "At 15:30, 3 would be late if nobody acts. Share out the work, and 0 of them would still have nobody.",
                 )
                 self.assertEqual(world_snapshot(world), before)
 
@@ -565,7 +565,7 @@ class SupportDeskTests(unittest.TestCase):
                 self.assertLess(len(shorter), len(original))
                 self.assertIn("fuse box", shorter)
 
-                page.navigate(world, "/")
+                page.navigate(world, "/board")
                 await settle()
                 await goto_case(world, "CASE-2")
                 self.assertEqual(box_text(world, "Letter Box"), original)
@@ -589,6 +589,89 @@ class SupportDeskTests(unittest.TestCase):
                     box_text(world, "Letter Box"),
                     "Dear Finn Hale, thank you for telling us. We have put it right, and we hope to see you again.",
                 )
+            finally:
+                close_world(world)
+
+        asyncio.run(scenario())
+
+    def test_every_step_shows_the_sentence_that_did_it(self):
+        async def scenario():
+            world = await start_desk(self.program)
+            try:
+                await open_letters(world, 10)
+                missing = []
+                for code in tickets_by_code(world):
+                    await goto_case(world, code)
+                    for line in list(world.things["entry line"]):
+                        if line.removed:
+                            continue
+                        page.press(world, line)
+                        spots = [
+                            source for source in world.things.get("source line", ())
+                            if not source.removed and source.fields["look"] == "Source Spot"
+                        ]
+                        if is_hidden(world, "Source Sheet") or len(spots) != 1:
+                            missing.append((code, line.fields["entry"].fields["wording"]))
+                self.assertEqual(missing, [])
+            finally:
+                close_world(world)
+
+        asyncio.run(scenario())
+
+    def test_a_failed_rewrite_keeps_the_other_help(self):
+        def no_second_draft(answer):
+            def model(question, *rest, **named):
+                if "Write it again" in question:
+                    raise models.problem("no credit")
+                return answer(question, *rest, **named)
+            return model
+
+        async def scenario():
+            world = await start_desk(self.program, model=no_second_draft)
+            try:
+                await open_letters(world, 10)
+                case10 = tickets_by_code(world)["CASE-10"]
+                self.assertIsNotNone(case10.fields["gist"])
+                self.assertIsNotNone(case10.fields["draft"])
+                self.assertIsNotNone(case10.fields["best move"])
+                notes = [text for _, text in entries_for(world, case10)]
+                self.assertIn("The first draft stays. Read it with care before you send it.", notes)
+            finally:
+                close_world(world)
+
+        asyncio.run(scenario())
+
+    def test_a_sure_judge_does_not_carry_a_stopped_case_past_the_checks(self):
+        replies = models.connect("replay:" + str(ANSWERS_PATH))
+
+        def sure_and_stopped(question, state, *rest, **named):
+            if "ignore its rules" in question:
+                return 0.99
+            return replies[1](question, state, *rest, **named)
+
+        async def scenario():
+            world = await self.program.run_async(out=lambda *_: None, model=replies[0], judge=sure_and_stopped)
+            try:
+                page.toggle(world, "Post", False)
+                await poll_until(lambda: sorted_letters(world) == 1)
+                await open_letters(world, 7)
+                for ticket in tickets_by_code(world).values():
+                    self.assertEqual(ticket.fields["stage"], "checking", ticket.fields["code"])
+                    self.assertEqual(ticket.fields["paid"], Fraction(0))
+                self.assertEqual(fund_amount(world), Fraction(600))
+            finally:
+                close_world(world)
+
+        asyncio.run(scenario())
+
+    def test_an_unknown_address_leads_to_the_desk(self):
+        async def scenario():
+            world = await start_desk(self.program)
+            try:
+                page.navigate(world, "/nowhere")
+                await settle()
+                self.assertFalse(is_hidden(world, "Case View"))
+                self.assertTrue(is_hidden(world, "Board View"))
             finally:
                 close_world(world)
 

@@ -2,8 +2,9 @@
 
 Use structured English.
 Use the page library.
+Use the sandbox library.
 Use the looks, tickets, triage and cases chapters.
-Use the pipeline and foresight chapters.
+Use the pipeline, foresight and sources chapters.
 
 Title the page "Larkspur support".
 Describe the page as "A support desk written in English. A judge sorts each complaint, a model drafts the reply, exact rules decide the money, and the rules are proved.".
@@ -15,6 +16,7 @@ Let the case count (count) be 0.
 Let the complaint word be "complaint".
 Let the order word be "order".
 Let the case word be "case".
+Let the letter word be "letter".
 Let the moves (count) be 0.
 
 To work out the hour (text) for a moment (count):
@@ -81,16 +83,35 @@ To work out the promise look (text) of a ticket:
     The answer is "Late Line".
   The answer is "Quiet".
 
-To work out the owner line (text) of a ticket:
+To work out the state line (text) of a ticket:
   If the ticket is automatic:
-    The answer is "Settled by the autopilot".
-  If the ticket's twin is not nothing:
+    The answer is "Settled alone, {the ticket's paid}".
+  If the ticket's twin is not nothing and the ticket is open:
     The answer is "Same as {the ticket's twin's code}".
-  If the ticket's holder is not nothing:
-    The answer is "{the ticket's holder's title} has it".
-  If the ticket's flight risk is not nothing:
-    The answer is "{the ticket's flight risk} likely to leave".
-  The answer is "Nobody has it yet".
+  Depending on the ticket's stage:
+    For arrived:
+      The answer is "Being read".
+    For checking:
+      The answer is "Needs a person".
+    For waiting:
+      The answer is "Waiting for an answer".
+    For solved:
+      The answer is "Closed".
+    Otherwise:
+      If the ticket's holder is not nothing:
+        The answer is the ticket's holder's title.
+      The answer is "Ready".
+
+To work out the state look (text) of a ticket:
+  If the ticket is automatic:
+    The answer is "Rule Tag".
+  Depending on the ticket's stage:
+    For arrived:
+      The answer is "Judge Tag".
+    For checking:
+      The answer is "Person Tag".
+    Otherwise:
+      The answer is "Plain Tag".
 
 To work out the signing line (text) of a ticket:
   For each hunch whose ticket is the ticket:
@@ -127,86 +148,94 @@ Inside Shell:
   There is a header called Top, dressed as Top Bar.
   Inside Top:
     There is a heading called Brand whose wording is "Larkspur support" and whose level is 1, dressed as Brand.
-    There is a navigation called Ways, dressed as Bar.
+    There is a navigation called Ways, dressed as Ways.
     Inside Ways:
-      A link to "#/" saying "Board", dressed as Way.
+      A link to "#/" saying "Desk", dressed as Way.
+      A link to "#/board" saying "Board", dressed as Way.
       A link to "#/automations" saying "Automations", dressed as Way.
       A link to "#/people" saying "Customers", dressed as Way.
       A link to "#/numbers" saying "Numbers", dressed as Way.
       A link to "#/rules" saying "Rules", dressed as Way.
-    There is a note called Clock Face, dressed as Quiet.
+    There is a note called Clock Face, dressed as Clock.
+    There is a menu called Worker Menu whose label is "Working as" and whose hint is "Tom Reyes".
 
-  There is a panel called Board View, dressed as Stacked.
-  Inside Board View:
-    There is a panel called Controls, dressed as Bar.
-    Inside Controls:
-      There is a button called Next Letter whose label is "Open the next complaint", dressed as Main Button.
-      There is a button called Fresh Complaint whose label is "Write one", dressed as Plain Button.
-      There is a button called Share Out whose label is "Share out the work", dressed as Plain Button.
-      There is a button called Take Back whose label is "Undo", dressed as Plain Button.
-      There is a toggle called Post whose label is "Let the post arrive".
-    There is a panel called Filters, dressed as Bar.
-    Inside Filters:
-      There is a field called Finder whose label is "Search" and whose hint is "Kettle, CASE-2, refund" and whose format is search.
-      There is a menu called Team Menu whose label is "Team" and whose hint is "Every team".
-      There is a toggle called Mine whose label is "Only mine".
-      There is a toggle called Overdue whose label is "Only late".
-      There is a menu called Worker Menu whose label is "Working as" and whose hint is "Tom Reyes".
-    There is a note called News, dressed as Quiet.
-    There is a panel called Tip Sheet, dressed as Stacked.
-    Inside Tip Sheet:
-      There is a heading called Tip Title whose wording is "Do this next" and whose level is 2, dressed as Section Title.
-      There is a panel called Tip Row, dressed as People Grid.
-    There is a panel called Ahead Bar, dressed as Bar.
-    Inside Ahead Bar:
-      There is a slider called Ahead whose label is "Look ahead, in hours" and whose minimum is 0 and whose maximum is 12 and whose step is 1 and whose level is 2.
-      There is a note called Ahead Line.
-    There is a panel called Lane Row, dressed as Board.
-
-  There is a panel called Case View, dressed as Stacked.
+  There is a panel called Case View, dressed as Three Panes.
   Inside Case View:
-    There is a panel called Track, dressed as Track Row.
-    Inside Track:
-      There is a note called Track Came, dressed as Track Done.
-      There is a note called Track Sorted, dressed as Track Later.
-      There is a note called Track Given, dressed as Track Later.
-      There is a note called Track Told, dressed as Track Later.
-      There is a note called Track Shut, dressed as Track Later.
-    There is a panel called Case Body, dressed as Two Sides.
-    Inside Case Body:
-      There is a panel called Story, dressed as Sheet.
-      Inside Story:
+    There is a panel called Queue Pane, dressed as Queue Pane.
+    Inside Queue Pane:
+      There is a note called Day Line, dressed as Story.
+      There is a panel called Controls, dressed as Bar.
+      Inside Controls:
+        There is a button called Next Letter whose label is "Next letter", dressed as Main Button.
+        There is a button called Fresh Complaint whose label is "Write one", dressed as Plain Button.
+      There is a toggle called Post whose label is "Letters keep arriving".
+      There is a panel called Queue Stack, dressed as Queue Stack.
+      There is a heading called Done Title whose wording is "Closed" and whose level is 2, dressed as Card Title.
+      There is a panel called Done Stack, dressed as Queue Stack.
+
+    There is a panel called Case Pane, dressed as Case Pane.
+    Inside Case Pane:
+      There is a note called Wait Line whose wording is "The first letter is on its way.", dressed as Big Line.
+      There is a panel called Case Body, dressed as Stacked.
+      Inside Case Body:
+        There is a panel called Track, dressed as Track Row.
+        Inside Track:
+          There is a note called Track Came, dressed as Track Done.
+          There is a note called Track Sorted, dressed as Track Later.
+          There is a note called Track Given, dressed as Track Later.
+          There is a note called Track Told, dressed as Track Later.
+          There is a note called Track Shut, dressed as Track Later.
         There is a panel called Case Top, dressed as Bar.
         Inside Case Top:
           There is a note called Case Tag, dressed as Code Tag.
           There is a badge called Case Urgency whose wording is "", dressed as Calm Tag.
           There is a note called Case Promise, dressed as Quiet.
+          There is a note called Case Buyer, dressed as Quiet.
         There is a heading called Case Gist whose wording is "" and whose level is 2, dressed as Section Title.
         There is a quote called Case Letter whose wording is "", dressed as Letter.
-        There is a note called Case English, dressed as Quiet.
-        There is a note called Case Buyer, dressed as Quiet.
+        There is a note called Case English, dressed as Translation.
         There is a note called Case Sorting, dressed as Quiet.
         There is a button called Twin Way whose label is "", dressed as Plain Button.
-        There is a heading called History Title whose wording is "What happened" and whose level is 3, dressed as Card Title.
-        There is a panel called History, dressed as Stacked.
-        There is a panel called Note Bar, dressed as Bar.
-        Inside Note Bar:
-          There is a field called Note Field whose label is "Note for the team" and whose hint is "Only the team sees this".
-          There is a button called Keep Note whose label is "Save the note", dressed as Plain Button.
-        There is a heading called Others Title whose wording is "All cases of this customer" and whose level is 3, dressed as Card Title.
-        There is a panel called Others, dressed as Stacked.
-      There is a panel called Work, dressed as Stacked.
-      Inside Work:
+        There is a panel called Ending Sheet, dressed as Outcome.
+        Inside Ending Sheet:
+          There is a note called Ending Line, dressed as Hint Move.
+          There is a note called Ending Help, dressed as Outcome Help.
         There is a panel called Hint Sheet, dressed as Hint Sheet.
         Inside Hint Sheet:
-          There is a heading called Hint Title whose wording is "Suggested" and whose level is 3, dressed as Card Title.
-          There is a note called Hint Line, dressed as Big Line.
-          There is a note called Hint Help, dressed as Quiet.
-          There is a button called Follow whose label is "Do this", dressed as Main Button.
-          There is a panel called Hunch Stack, dressed as Stacked.
-        There is a panel called Step Sheet, dressed as Sheet.
+          There is a panel called Hint Head, dressed as Hint Head.
+          Inside Hint Head:
+            There is a note called Hint Line, dressed as Hint Move.
+            There is a button called Follow whose label is "Do this", dressed as Go Button.
+          There is a note called Hint Help, dressed as Hint Quiet.
+          There is a panel called Hunch Stack, dressed as Hunch Grid.
+        There is a note called Notice, dressed as Warning.
+        There is a panel called Letter Sheet, dressed as Tool Sheet.
+        Inside Letter Sheet:
+          There is a panel called Tone Bar, dressed as Bar.
+          Inside Tone Bar:
+            There is a heading called Letter Title whose wording is "Reply" and whose level is 3, dressed as Section Title.
+            There is a button called Shorten whose label is "Shorter", dressed as Plain Button.
+            There is a button called Warmer whose label is "Warmer", dressed as Plain Button.
+            There is a menu called Phrase Menu whose label is "Ready-made replies" and whose hint is "Ready-made replies".
+          There is an editor called Letter Box whose label is "Reply to the customer" and whose line count is 5, expecting a message.
+          There is a panel called Send Bar, dressed as Bar.
+          Inside Send Bar:
+            There is a button called Send whose label is "Send the reply", dressed as Main Button.
+            There is a note called Letter Help, dressed as Quiet.
+          There is a note called Letter Alarm, dressed as Quiet.
+        There is a panel called Refund, dressed as Tool Sheet.
+        Inside Refund:
+          There is a heading called Refund Title whose wording is "Refund" and whose level is 3, dressed as Section Title.
+          There is a note called Refund Facts, dressed as Quiet.
+          There is a note called Refund Verdict.
+          There is a note called Refund Advice, dressed as Quiet.
+          There is a panel called Pay Bar, dressed as Bar.
+          Inside Pay Bar:
+            There is a button called Pay whose label is "Pay it back", dressed as Main Button.
+            There is a button called Sign whose label is "Sign as lead", dressed as Plain Button.
+        There is a panel called Step Sheet, dressed as Tool Sheet.
         Inside Step Sheet:
-          There is a heading called Moves Title whose wording is "Or choose yourself" and whose level is 3, dressed as Card Title.
+          There is a heading called Moves Title whose wording is "Move the case" and whose level is 3, dressed as Section Title.
           There is a note called Owner Line.
           There is a note called Fit Line, dressed as Quiet.
           There is a note called Shut Line, dressed as Quiet.
@@ -223,31 +252,52 @@ Inside Shell:
             There is a button called Merge whose label is "Merge", dressed as Plain Button.
             There is a button called Solve whose label is "Close it", dressed as Plain Button.
             There is a button called Reopen whose label is "Open it again", dressed as Plain Button.
-          There is a note called Notice, dressed as Warning.
-        There is a panel called Refund, dressed as Sheet.
-        Inside Refund:
-          There is a heading called Refund Title whose wording is "Refund" and whose level is 3, dressed as Card Title.
-          There is a note called Refund Facts, dressed as Quiet.
-          There is a note called Refund Verdict.
-          There is a note called Refund Advice, dressed as Quiet.
-          There is a panel called Pay Bar, dressed as Bar.
-          Inside Pay Bar:
-            There is a button called Pay whose label is "Pay it back", dressed as Main Button.
-            There is a button called Sign whose label is "Sign as lead", dressed as Plain Button.
-        There is a panel called Letter Sheet, dressed as Sheet.
-        Inside Letter Sheet:
-          There is a heading called Letter Title whose wording is "Reply" and whose level is 3, dressed as Card Title.
-          There is a panel called Tone Bar, dressed as Bar.
-          Inside Tone Bar:
-            There is a menu called Phrase Menu whose label is "Ready-made replies" and whose hint is "Ready-made replies".
-            There is a button called Shorten whose label is "Shorter", dressed as Plain Button.
-            There is a button called Warmer whose label is "Warmer", dressed as Plain Button.
-          There is an editor called Letter Box whose label is "Reply to the customer" and whose line count is 7, expecting a message.
-          There is a note called Letter Help, dressed as Quiet.
-          There is a note called Letter Alarm, dressed as Quiet.
-          There is a button called Send whose label is "Send the reply", dressed as Main Button.
+        There is a panel called Note Bar, dressed as Bar.
+        Inside Note Bar:
+          There is a field called Note Field whose label is "Note for the team" and whose hint is "Only the team sees this".
+          There is a button called Keep Note whose label is "Save the note", dressed as Plain Button.
+        There is a heading called Others Title whose wording is "All cases of this customer" and whose level is 3, dressed as Card Title.
+        There is a panel called Others, dressed as Stacked.
 
-  There is a panel called Helper View, dressed as Two Sides.
+    There is a panel called Track Pane, dressed as Track Pane.
+    Inside Track Pane:
+      There is a heading called History Title whose wording is "Who decided what" and whose level is 2, dressed as Section Title.
+      There is a panel called Legend, dressed as Bar.
+      Inside Legend:
+        There is a note called Legend Rule whose wording is "Rules", dressed as Rule Mark.
+        There is a note called Legend Judge whose wording is "Judge", dressed as Judge Mark.
+        There is a note called Legend Model whose wording is "Model", dressed as Model Mark.
+        There is a note called Legend Person whose wording is "People", dressed as Person Mark.
+      There is a panel called History, dressed as Steps.
+      There is a panel called Source Sheet, dressed as Source Sheet.
+      Inside Source Sheet:
+        There is a heading called Source Title whose wording is "The English that did it" and whose level is 3, dressed as Card Title.
+        There is a panel called Source Stack, dressed as Source Stack.
+        There is a note called Source Place, dressed as Quiet.
+        There is a link called Source Way whose wording is "Read the whole program" and whose target is "https://github.com/monstercameron/EnglishScript/tree/main/apps/support".
+
+  There is a panel called Board View, dressed as Page Pad.
+  Inside Board View:
+    There is a panel called Filters, dressed as Bar.
+    Inside Filters:
+      There is a button called Share Out whose label is "Share out the work", dressed as Main Button.
+      There is a button called Take Back whose label is "Undo", dressed as Plain Button.
+      There is a field called Finder whose label is "Search" and whose hint is "Kettle, CASE-2, refund" and whose format is search.
+      There is a menu called Team Menu whose label is "Team" and whose hint is "Every team".
+      There is a toggle called Mine whose label is "Only mine".
+      There is a toggle called Overdue whose label is "Only late".
+    There is a note called News, dressed as Quiet.
+    There is a panel called Ahead Bar, dressed as Look Out.
+    Inside Ahead Bar:
+      There is a slider called Ahead whose label is "Look ahead, in hours" and whose minimum is 0 and whose maximum is 12 and whose step is 1 and whose level is 2.
+      There is a note called Ahead Line.
+    There is a panel called Tip Sheet, dressed as Stacked.
+    Inside Tip Sheet:
+      There is a heading called Tip Title whose wording is "Do this next" and whose level is 2, dressed as Section Title.
+      There is a panel called Tip Row, dressed as People Grid.
+    There is a panel called Lane Row, dressed as Board.
+
+  There is a panel called Helper View, dressed as Page Two.
   Inside Helper View:
     There is a panel called Helper Sheet, dressed as Sheet.
     Inside Helper Sheet:
@@ -259,7 +309,7 @@ Inside Shell:
         There is a field called Condition Field whose label is "When this is true" and whose hint is "The customer mentions a child.", dressed as Wide Field.
         There is a menu called Effect Menu whose label is "Do this" and whose hint is "make it critical".
         There is a button called Teach whose label is "Teach it", dressed as Main Button.
-      There is a note called Teach Help whose wording is "Write any sentence. The judge says how sure it is that the sentence is true, and 80% is enough. In this demo the judge's answers are recorded, so a sentence of your own finds no answer.", dressed as Quiet.
+      There is a note called Teach Help whose wording is "Write any sentence. The judge says how sure it is that the sentence is true, and 80% is enough. On the public page the answers are recorded, so a sentence of your own finds none there.", dressed as Quiet.
     There is a panel called Pilot Side, dressed as Stacked.
     Inside Pilot Side:
       There is a panel called Pilot Sheet, dressed as Sheet.
@@ -276,9 +326,9 @@ Inside Shell:
         There is a heading called Path Title whose wording is "What happens to a letter" and whose level is 2, dressed as Section Title.
         There is a panel called Path Stack, dressed as Stacked.
 
-  There is a panel called People View, dressed as People Grid.
+  There is a panel called People View, dressed as Page Three.
 
-  There is a panel called Numbers View, dressed as Stacked.
+  There is a panel called Numbers View, dressed as Page Pad.
   Inside Numbers View:
     There is a panel called Tiles, dressed as Tile Row.
     There is a panel called Flow Sheet, dressed as Sheet.
@@ -320,7 +370,7 @@ Inside Shell:
         There is a note called Plan Line, dressed as Big Line.
         There is a note called Plan Help whose wording is "An agent answers 12 and costs $160. A lead answers 20 and costs $260. There must be a lead for every four agents.", dressed as Quiet.
 
-  There is a panel called Rules View, dressed as Two Sides.
+  There is a panel called Rules View, dressed as Page Two.
   Inside Rules View:
     There is a panel called Proofs, dressed as Sheet.
     Inside Proofs:
@@ -374,6 +424,8 @@ To admit a wording (text) from a sender (client):
   Add 1 to the case count.
   Let the arrival be a new ticket whose code is "CASE-{the case count}" and whose sender is the sender and whose wording is the wording and whose opened is Larkspur's clock and whose stage is arrived.
   Note "The complaint came in." from person on the arrival.
+  If the shown case is nothing:
+    Bring up the arrival.
   If Autopilot is checked:
     Triage the arrival with yes.
   Otherwise:
@@ -381,6 +433,9 @@ To admit a wording (text) from a sender (client):
   If Dispatch is checked:
     Dispatch the arrival.
   Look out.
+  If the shown case is the arrival:
+    Bring up the arrival.
+    Open the source for the arrival.
 
 To open the next letter:
   For each envelope:
@@ -527,6 +582,14 @@ To work out the fit (yes or no) of a ticket:
   The answer is no.
 
 A ticket is critical when its urgency is critical.
+A ticket is closed when its stage is solved.
+
+To work out the headline (text) of a ticket:
+  If the ticket's stage is arrived:
+    The answer is "Reading the complaint".
+  The answer is the ticket's gist or else the ticket's wording.
+
+A ticket is pushing when it is open and its urgency is one of high or critical.
 A ticket is wanted when the fit of the ticket is yes.
 
 # The board.
@@ -534,27 +597,27 @@ A ticket is wanted when the fit of the ticket is yes.
 A ticket card is a kind of panel.
 A ticket card has a ticket (ticket).
 Inside each ticket card:
-  There is a panel called Card Top, dressed as Bar.
+  There is a panel called Card Top, dressed as Row Ends.
   Inside Card Top:
     There is a note called Code, dressed as Code Tag.
     There is a badge called Urgency whose wording is "", dressed as Calm Tag.
   There is a heading called Gist whose wording is "" and whose level is 3, dressed as Card Title.
   There is a note called Buyer, dressed as Quiet.
-  There is a note called Facts, dressed as Quiet.
-  There is a note called Promise.
-  There is a note called Also, dressed as Quiet.
-  There is a note called Payback, dressed as Good Text.
+  There is a panel called Card Foot, dressed as Row Ends.
+  Inside Card Foot:
+    There is a badge called Also whose wording is "", dressed as Plain Tag.
+    There is a note called Promise, dressed as Quiet.
   Keep Code's wording as its ticket's code.
   Keep Urgency's wording as "{its ticket's urgency or else low}".
   Keep Urgency's look as the urgency look of its ticket.
-  Keep Gist's wording as its ticket's gist or else "Reading the complaint".
-  Keep Buyer's wording as "{its ticket's sender's title}, {its ticket's sender's plan}, {its ticket's mood or else calm}".
-  Keep Facts's wording as the sorting of its ticket.
+  Keep Urgency hidden when its ticket is not pushing.
+  Keep Gist's wording as the headline of its ticket.
+  Keep Buyer's wording as "{its ticket's sender's title}, {its ticket's mood or else calm}".
+  Keep Also's wording as the state line of its ticket.
+  Keep Also's look as the state look of its ticket.
   Keep Promise's wording as the promise line of its ticket.
-  Keep Also's wording as the owner line of its ticket.
   Keep Promise's look as the promise look of its ticket.
-  Keep Payback's wording as "{its ticket's paid} paid back".
-  Keep Payback hidden when its ticket's paid is $0.
+  Keep Promise hidden when its ticket's stage is solved.
 
 Whenever a ticket card is pressed:
   Go to "/case/{the ticket card's ticket's code}".
@@ -573,6 +636,56 @@ Inside Lane Row:
   There is a lane called Working Lane whose stage is working and whose caption is "Being worked on", dressed as Lane.
   There is a lane called Waiting Lane whose stage is waiting and whose caption is "Waiting for the customer", dressed as Lane.
   There is a lane called Solved Lane whose stage is solved and whose caption is "Solved", dressed as Lane.
+
+# The queue.
+
+A queue row is a kind of panel.
+A queue row has a ticket (ticket).
+Inside each queue row:
+  There is a panel called Row Top, dressed as Row Ends.
+  Inside Row Top:
+    There is a note called Row Buyer, dressed as Quiet.
+    There is a badge called Row Level whose wording is "", dressed as Calm Tag.
+  There is a note called Row Gist, dressed as Row Gist.
+  There is a panel called Row Foot, dressed as Row Ends.
+  Inside Row Foot:
+    There is a badge called Row State whose wording is "", dressed as Plain Tag.
+    There is a note called Row Promise, dressed as Quiet.
+  Keep Row Buyer's wording as its ticket's sender's title.
+  Keep Row Level's wording as "{its ticket's urgency or else low}".
+  Keep Row Level's look as the urgency look of its ticket.
+  Keep Row Level hidden when its ticket is not pushing.
+  Keep Row Gist's wording as its ticket's gist or else its ticket's wording.
+  Keep Row State's wording as the state line of its ticket.
+  Keep Row State's look as the state look of its ticket.
+  Keep Row Promise's wording as the promise line of its ticket.
+  Keep Row Promise's look as the promise look of its ticket.
+  Keep Row Promise hidden when its ticket's stage is solved.
+
+To work out the row look (text) of a ticket:
+  If the shown case is the ticket:
+    The answer is "Queue Row Open".
+  The answer is "Queue Row".
+
+Inside Queue Stack:
+  Keep a queue row for each open ticket in order of due:
+    ticket is the ticket.
+    look is the row look of the ticket.
+Inside Done Stack:
+  Keep a queue row for each closed ticket:
+    ticket is the ticket.
+    look is the row look of the ticket.
+Keep Done Title hidden when there is no closed ticket.
+Whenever a queue row is pressed:
+  Go to "/case/{the queue row's ticket's code}".
+
+To work out the greeting (text) for a crowd (count):
+  If the crowd is 0:
+    The answer is "The shop opens. The letters are about to arrive.".
+  Let the alone be the number of automatic tickets.
+  Let the stuck be the number of tickets whose stage is checking.
+  The answer is "{the tally of the crowd for the letter word} read. {the alone} settled with no person. {the stuck} stopped for you to check.".
+Keep Day Line's wording as the greeting for the number of tickets.
 
 # What will happen if nobody acts, tried on a copy of the desk.
 
@@ -626,18 +739,101 @@ Keep Share Out disabled when there is no ticket whose stage is ready.
 
 # One case.
 
+To work out the rail look (text) for a color (system) at a source (system):
+  Let the light be "".
+  If the color is the source:
+    Set the light to " On".
+  Depending on the color:
+    For rule:
+      The answer is "Rail Rule{the light}".
+    For judge:
+      The answer is "Rail Judge{the light}".
+    For model:
+      The answer is "Rail Model{the light}".
+    For person:
+      The answer is "Rail Person{the light}".
+
+To work out the who line (text) for a source (system):
+  Depending on the source:
+    For rule:
+      The answer is "Rule".
+    For judge:
+      The answer is "Judge".
+    For model:
+      The answer is "Model".
+    For person:
+      The answer is "Person".
+
+Let the shown step (entry, if any) be nothing.
+
 An entry line is a kind of panel.
 An entry line has an entry (entry).
 Inside each entry line:
-  There is a note called Mark.
-  There is a note called Words.
-  Keep Mark's wording as "{its entry's source}".
+  There is a note called Rail One.
+  There is a note called Rail Two.
+  There is a note called Rail Three.
+  There is a note called Rail Four.
+  There is a panel called Step Body, dressed as Step Body.
+  Inside Step Body:
+    There is a note called Mark.
+    There is a note called Words, dressed as Step Words.
+    There is a note called Step Hour, dressed as Code Tag.
+  Keep Rail One's look as the rail look for rule at its entry's source.
+  Keep Rail Two's look as the rail look for judge at its entry's source.
+  Keep Rail Three's look as the rail look for model at its entry's source.
+  Keep Rail Four's look as the rail look for person at its entry's source.
+  Keep Mark's wording as the who line for its entry's source.
   Keep Mark's look as the mark look for its entry's source.
-  Keep Words's wording as "{the hour for its entry's moment}  {its entry's wording}".
+  Keep Step Hour's wording as the hour for its entry's moment.
+  Keep Words's wording as its entry's wording.
+
+To work out the step look (text) of an entry:
+  If the shown step is the entry:
+    The answer is "Step Row Open".
+  The answer is "Step Row".
 
 Inside History:
-  Keep an entry line, dressed as Entry Line, for each entry whose ticket is the shown case:
+  Keep an entry line for each entry whose ticket is the shown case:
     entry is the entry.
+    look is the step look of the entry.
+
+To quote a citation:
+  Let the body be the bundled wording of the citation's chapter or else "".
+  Let the inside (yes or no) be yes.
+  For each saying at spot in the lines of the body:
+    If the spot is more than the citation's start and the saying is not "" and the first 1 letters of the saying is not " ":
+      Set the inside to no.
+    Let the line look be "Source Line".
+    If the spot is the citation's spot:
+      Set the line look to "Source Spot".
+    If the inside is yes and the saying is not "" and the spot is at least the citation's start:
+      If the spot is the citation's start or (the spot is at least the citation's spot - 4 and the spot is at most the citation's spot + 3):
+        There is a new source line whose wording is the saying and whose look is the line look and whose panel is Source Stack.
+  Set Source Place's wording to "Line {the citation's spot} of {the citation's chapter}, as it runs here.".
+
+To show the source for an entry:
+  Set the shown step to the entry.
+  For each source line:
+    Remove the source line.
+  If there is no citation:
+    Index the program.
+  Let the hit be the origin line of the entry's wording.
+  Now Source Sheet is hidden.
+  If the hit is not nothing:
+    Now Source Sheet is not hidden.
+    Quote the hit.
+
+Whenever an entry line is pressed:
+  Show the source for the entry line's entry.
+
+To open the source for a ticket:
+  Let the choice (entry, if any) be nothing.
+  For each entry whose ticket is the ticket:
+    If the entry's source is judge and the choice is nothing:
+      Set the choice to the entry.
+  Now Source Sheet is hidden.
+  If the choice is not nothing:
+    Show the source for the choice.
 
 A case line is a kind of panel.
 A case line has a ticket (ticket).
@@ -669,8 +865,8 @@ To bring up a ticket:
   Now Case English is hidden.
   If the ticket's translation is not nothing:
     Now Case English is not hidden.
-    Set Case English's wording to "In English: {the ticket's translation}".
-  Set Case Buyer's wording to "{the ticket's sender's title}, {the ticket's sender's plan}. {the tally of (the number of tickets whose sender is the ticket's sender) for the complaint word} so far.".
+    Set Case English's wording to "{the ticket's translation}".
+  Set Case Buyer's wording to "{the ticket's sender's title}, {the ticket's sender's plan}, {the tally of (the number of tickets whose sender is the ticket's sender) for the complaint word} so far".
   Set Case Sorting's wording to "{the sorting of the ticket}. The customer sounds {the ticket's mood or else calm}.".
   Now Twin Way is hidden.
   If the ticket's twin is not nothing:
@@ -685,6 +881,10 @@ To bring up a ticket:
   Arrange the moves for the ticket.
   Weigh the ticket.
   Suggest for the ticket.
+  Report on the ticket.
+  Now Case Body is not hidden.
+  Now Track Pane is not hidden.
+  Now Wait Line is hidden.
 
 To mark a chip (note) as a caption (text) at a moment (count, if any):
   If the moment is nothing:
@@ -699,7 +899,10 @@ To draw the track for a ticket:
   Mark Track Sorted as "Sorted" at the ticket's sorting time.
   Mark Track Told as "Answered" at the ticket's response time.
   If the ticket's holder is nothing:
-    Mark Track Given as "Given to nobody yet" at nothing.
+    If the ticket is automatic:
+      Mark Track Given as "No person needed" at the ticket's sorting time.
+    Otherwise:
+      Mark Track Given as "Given to nobody yet" at nothing.
   Otherwise:
     Mark Track Given as "Given to {the ticket's holder's title}" at the ticket's handover time.
   If the ticket's ending is nothing:
@@ -791,6 +994,38 @@ To weigh a ticket:
     Set Refund Verdict's wording to "Refused by the rules: {the problem}".
     Layer Warning onto Refund Verdict.
 
+To work out the banner (text) of a ticket:
+  If the ticket is automatic:
+    The answer is "Settled with no person. {the ticket's paid} paid back.".
+  If the ticket is closed:
+    The answer is "Closed. {the ticket's ending or else explained}.".
+  If the ticket's stage is checking:
+    The answer is "Stopped. A person has to look at this first.".
+  The answer is "".
+
+To work out the hold line (text) of a ticket:
+  Let the reasons be "".
+  For each entry whose ticket is the ticket:
+    If the entry's source is rule and the entry's wording contains "A person must check this: ":
+      Set the reasons to "{the reasons}{letters 27 to 200 of the entry's wording} ".
+  The answer is the reasons.
+
+To report on a ticket:
+  Set Ending Line's wording to the banner of the ticket.
+  Now Ending Sheet is hidden.
+  Now Letter Sheet is not hidden.
+  Now Refund is not hidden.
+  If the ticket's stage is checking:
+    Now Ending Sheet is not hidden.
+    Set Ending Sheet's look to "Outcome Stopped".
+    Set Ending Help's wording to the hold line of the ticket.
+  If the ticket is closed:
+    Now Ending Sheet is not hidden.
+    Set Ending Sheet's look to "Outcome".
+    Set Ending Help's wording to the ticket's draft or else "".
+    Now Letter Sheet is hidden.
+    Now Refund is hidden.
+
 To suggest for a ticket:
   Now Hint Sheet is hidden.
   If the ticket is open and the ticket's best move is not nothing:
@@ -804,8 +1039,8 @@ A hunch row has a hunch (hunch).
 Inside each hunch row:
   There is a note called Hunch Words.
   There is a gauge called Hunch Gauge whose limit is 100.
-  There is a note called Hunch Alarm whose wording is "The rules refuse this.", dressed as Warning.
-  There is a note called Hunch Remark, dressed as Quiet.
+  There is a note called Hunch Alarm whose wording is "The rules refuse this.", dressed as Hint Quiet.
+  There is a note called Hunch Remark, dressed as Hint Quiet.
   Keep Hunch Words's wording as "{the step line of its hunch's move}: {its hunch's hope} content".
   Keep Hunch Gauge's level as its hunch's hope / 1%.
   Keep Hunch Gauge hidden when its hunch is refused.
@@ -813,7 +1048,7 @@ Inside each hunch row:
   Keep Hunch Alarm hidden when its hunch is not refused.
   Keep Hunch Remark hidden when its hunch's remark is "".
 Inside Hunch Stack:
-  Keep a hunch row, dressed as Load Row, for each hunch whose ticket is the shown case:
+  Keep a hunch row, dressed as Hunch Cell, for each hunch whose ticket is the shown case:
     hunch is the hunch.
 
 To follow a ticket for a colleague (agent):
@@ -977,7 +1212,13 @@ Whenever Send is pressed:
     If that fails:
       Set Notice's wording to the problem.
 
-Keep Letter Help's wording as "{the number of items in the letters of Letter Box's wording} of 600 letters. The draft is from a model. Read it before you send it.".
+To work out the draft line (text) of a case (ticket, if any):
+  If the case is nothing:
+    The answer is "".
+  If the case's draft is nothing:
+    The answer is "Nobody drafted this one. Write it yourself.".
+  The answer is "The draft is from a model. Read it before you send it.".
+Keep Letter Help's wording as "{the number of items in the letters of Letter Box's wording} of 600 letters. {the draft line of the shown case}".
 Keep Send disabled when Letter Box is not valid.
 To work out the alarm line (text) of a letter (text):
   If the shown case is nothing:
@@ -1021,8 +1262,13 @@ Whenever Next Letter is pressed, stopping any earlier run:
 
 Whenever Post becomes checked:
   Meanwhile:
+    Run the desk for 9.
     Every 4 seconds until Post is not checked:
       Run the desk for 9.
+
+Whenever Dispatch becomes checked:
+  Share out the work.
+  Refresh.
 
 Whenever Share Out is pressed:
   Do as a step called "move {the moves}":
@@ -1046,7 +1292,7 @@ A sender choice is a kind of option.
 A sender choice has a client (client).
 Inside Writer:
   There is a heading called Writer Title whose wording is "A new complaint" and whose level is 2, dressed as Section Title.
-  There is a note called Writer Help whose wording is "The judge in this demo only knows its own ten letters. Yours is sorted by its words and waits for a person.", dressed as Quiet.
+  There is a note called Writer Help whose wording is "On the public page the answers are recorded for ten letters only. Yours is sorted by its words there and waits for a person.", dressed as Quiet.
   There is a menu called Sender Menu whose label is "Customer" and whose hint is "Ada Quill".
   There is an editor called Complaint Box whose label is "What went wrong?" and whose hint is "What went wrong?" and whose line count is 5, expecting a message.
   There is a note called Writer Guess, dressed as Good Text.
@@ -1143,7 +1389,7 @@ Inside Flow Stack:
   There is a note called Flow Shut, dressed as Track Done.
 Keep Flow Came's wording as "{the number of tickets} came in".
 Keep Flow Sorted's wording as "{the number of sorted tickets} sorted".
-Keep Flow Given's wording as "{the number of given tickets} given to somebody".
+Keep Flow Given's wording as "{the number of given tickets} given to a person or the autopilot".
 Keep Flow Told's wording as "{the number of told tickets} answered".
 Keep Flow Shut's wording as "{the number of completed tickets} closed, {the number of automatic tickets} by the autopilot".
 
@@ -1190,7 +1436,7 @@ A load row has a worker (agent).
 Inside each load row:
   There is a note called Load Words.
   There is a gauge called Load Gauge.
-  Keep Load Words's wording as "{its worker's title}, {its worker's craft}: {the load of its worker} of {its worker's limit}".
+  Keep Load Words's wording as "{its worker's title}, {its worker's craft}: works on {the load of its worker}, has room for {its worker's limit}".
   Keep Load Gauge's limit as its worker's limit + 0.
   Keep Load Gauge's level as the load of its worker.
 Inside Load Stack:
@@ -1274,12 +1520,16 @@ To hide the views:
 
 At "/":
   Hide the views.
+  Now Case View is not hidden.
+At "/board":
+  Hide the views.
   Now Board View is not hidden.
 At "/case/{case code (text)}":
   Hide the views.
   Now Case View is not hidden.
   For each ticket whose code is the case code:
     Bring up the ticket.
+    Open the source for the ticket.
 At "/automations":
   Hide the views.
   Now Helper View is not hidden.
@@ -1296,4 +1546,6 @@ At "/rules":
 At any other path:
   Go to "/".
 
+Now Case Body is hidden.
+Now Track Pane is hidden.
 Now Post is checked.

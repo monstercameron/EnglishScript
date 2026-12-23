@@ -2502,6 +2502,9 @@ def _sync_routers(world, state):
             path = backend.read_browser_route()
             if path != world.globals.vars.get("\0page:route", "/"):
                 navigate(world, path)
+                landed = world.globals.vars.get("\0page:route", "/")
+                if landed != path:
+                    backend.set_route(landed)
 
         backend.listen(js.window, "hashchange", on_hash)
 
@@ -3139,10 +3142,7 @@ def route_mount_scope(world, owner, allowed):
     try:
         yield
     finally:
-        if previous is None:
-            delattr(holder, name)
-        else:
-            setattr(holder, name, previous)
+        setattr(holder, name, previous)
 
 
 def _invalidate_guarded_route_mounts(world, state):

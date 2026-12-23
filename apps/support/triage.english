@@ -35,6 +35,11 @@ To route a ticket to a team (team):
     Set the ticket's stage to ready.
     Set the ticket's sorting time to Larkspur's clock.
 
+To release a ticket:
+  If the ticket's stage is arrived:
+    Set the ticket's stage to ready.
+    Set the ticket's sorting time to Larkspur's clock.
+
 To hold a ticket over a reason (text):
   Note "A person must check this: {the reason}" from rule on the ticket.
   If the ticket's stage is arrived:
@@ -61,14 +66,12 @@ To sort a ticket:
   Note "{the pick}, {the certainty} sure. Urgency {the level}." from judge on the ticket.
   Depending on the certainty:
     For at least 85%:
-      Route the ticket to the pick.
+      Set the ticket's team to the pick.
     For at least 50%:
       Ask the model "Which team should handle this complaint? Think it through on your own." about the ticket's wording and let the second (team) be the reply.
       Note "Second opinion: {the second}." from model on the ticket.
-      If the second is the pick:
-        Route the ticket to the pick.
-      Otherwise:
-        Set the ticket's team to the pick.
+      Set the ticket's team to the pick.
+      If the second is not the pick:
         Hold the ticket over "The two opinions disagree.".
     Otherwise:
       Set the ticket's team to the pick.
@@ -114,6 +117,11 @@ To automate a ticket:
     If the automation is not paused:
       Run the automation on the ticket.
 
+To redraft a ticket from a pair (text):
+  Ask the model "This reply misses a part of the complaint. Write it again and answer every part. Name no amount and promise no date." about the pair and let the better (text) be the reply where the length of the better is at most 400 and the better does not contain "$".
+  Set the ticket's draft to the better.
+  Note "Wrote the reply again." from model on the ticket.
+
 To proofread a ticket:
   Let the letter be the ticket's draft or else "".
   Let the pair (text) be "Complaint: {the ticket's wording} Reply: {the letter}".
@@ -123,9 +131,10 @@ To proofread a ticket:
     Note "The draft answers the letter, {the grip} sure." from judge on the ticket.
     Stop.
   Note "The draft misses something, only {the grip} sure. The model writes it again." from judge on the ticket.
-  Ask the model "This reply misses a part of the complaint. Write it again and answer every part. Name no amount and promise no date." about the pair and let the better (text) be the reply where the length of the better is at most 400 and the better does not contain "$".
-  Set the ticket's draft to the better.
-  Note "Wrote the reply again." from model on the ticket.
+  Try:
+    Redraft the ticket from the pair.
+  If that fails:
+    Note "The first draft stays. Read it with care before you send it." from rule on the ticket.
 
 To fly alone with a ticket:
   Let the claim be the ticket's claim.
@@ -233,6 +242,11 @@ To draft for a ticket:
   Set the ticket's draft to the letter.
   Note "Wrote a summary and a draft reply." from model on the ticket.
 
+To excuse a ticket over a trouble (text):
+  If the ticket is not unaided:
+    Now the ticket is unaided.
+    Note "Some help is missing here: {the trouble}" from rule on the ticket.
+
 To triage a ticket with an autopilot (yes or no):
   Try:
     Sort the ticket.
@@ -243,12 +257,22 @@ To triage a ticket with an autopilot (yes or no):
     Render the ticket.
     Read the ticket.
     Review the ticket.
+  If that fails:
+    Excuse the ticket over the problem.
+  Try:
     Automate the ticket.
+  If that fails:
+    Excuse the ticket over the problem.
+  Release the ticket.
+  Try:
     Foresee the ticket.
+  If that fails:
+    Excuse the ticket over the problem.
+  Try:
     Draft for the ticket.
     Proofread the ticket.
   If that fails:
-    Note "The model gave no usable answer: {the problem}" from rule on the ticket.
+    Excuse the ticket over the problem.
   Check the parcel for the ticket.
   If the autopilot is yes:
     Fly alone with the ticket.

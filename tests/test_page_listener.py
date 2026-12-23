@@ -223,13 +223,33 @@ class BuildAppAndServerTests(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("recorded answers", missing_stderr.getvalue().lower())
 
+    def test_opening_the_page_again_starts_a_recording_again(self):
+        ask_body = json.dumps({
+            "mode": "ask", "question": "Greet", "state": None, "shape": {"type": "text"}, "complaint": None,
+        }).encode("utf-8")
+
+        def connect():
+            canned = models.Canned(replies=["Hello."], verdicts=[])
+            return models.Listeners(canned.model, canned.judge, None)
+
+        server = page_server("<!doctype html><html></html>", connect, 0)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            for _ in range(2):
+                raw_request(server.server_port, "GET", "/")
+                _, _, body = raw_request(server.server_port, "POST", QUESTIONS, ask_body, {"Content-Type": "application/json"})
+                self.assertEqual(json.loads(body), {"answer": "Hello."})
+        finally:
+            server.shutdown()
+            server.server_close()
+
     def test_real_page_server_answers_json_and_refuses_bad_requests(self):
         canned = models.Canned(
             replies=["Hello from server", "Still alive"],
             verdicts=[{"returns": 0.95, "billing": 0.05}],
         )
         listeners = models.Listeners(canned.model, canned.judge, models.one_by_one(canned.judge))
-        server = page_server("<!doctype html><html><body>hi</body></html>", listeners, 0)
+        server = page_server("<!doctype html><html><body>hi</body></html>", lambda: listeners, 0)
         port = server.server_port
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
