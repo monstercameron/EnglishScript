@@ -687,7 +687,7 @@ def _walk_expr(expr, visit):
 def _compile_full_steps(source, folder=None, name=None):
     with no_digit_limit():
         compiler = Compiler(folder, name)
-        lines = read_source(source, unit=compiler.main)
+        lines = compiler.read_main(source)
         steps = compiler.program(lines)
     compiler.check_conflicts()
     results = compiler.check_promises(steps, linting=True, check_rules=True)

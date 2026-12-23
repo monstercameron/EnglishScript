@@ -1,8 +1,8 @@
 # Smoother English: what the Pokémon program teaches
 
-> **Status: All 17 changes (Changes 1–17) are built.** This file is not part of the site (`tools/build_site.py` lists the pages it prints).
+> **Status: All 17 changes (Changes 1–17) are built.** This is a historical design plan written before those changes were implemented; "**Today.**" and "left for later" notes below describe the pre-refinement compiler, not the current language. This file is not part of the site (`tools/build_site.py` lists the pages it prints).
 
-The Pokémon Red remake (`docs/red`, 6,216 lines in 29 files) is the only large program written in EnglishScript. Reading all of it shows where the language stops sounding like English. This plan turns what it shows into changes to the language, two to the page library, and a style guide for programs.
+When this plan was written, the Pokémon Red remake (`docs/red`, then 6,216 lines in 29 files; now 6,529 lines in 31 files alongside other large programs such as `apps/red-syntax` and `apps/grand-english`) was the only large program written in EnglishScript. Reading all of it showed where the language stopped sounding like English. This plan turned what it showed into changes to the language, two to the page library, and a style guide for programs.
 
 ## The rules for every change
 

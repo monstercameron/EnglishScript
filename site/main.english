@@ -18,7 +18,7 @@ Inside Root Shell:
   There is a footer called Site Footer, dressed as Colophon.
   Inside Site Footer:
     There is a note called Footer Finis whose wording is "Finis.", dressed as Finis Mark.
-    There is a prose called Footer Note whose wording is "This entire site — markup, typography, vellum and candlelight themes, hash router, and live compiler workbench — is written in **EnglishScript** and runs on Pyodide WebAssembly. Also explore [Live Async Demo](async_demo.html), [Boulder Field Lab](boulder/index.html), [Research & Thesis](#/research), [FizzBuzz, Every Way](#/fizzbuzz), [Unified Web Language](#/web), [The Page Library](#/page), [Vulkan Library](#/vulkan), [In an Editor](#/editors), and [Risks and Questions](#/concerns).", dressed as Colophon Note.
+    There is a prose called Footer Note whose wording is "This entire site — markup, typography, vellum and candlelight themes, hash router, and live compiler workbench — is written in **EnglishScript** and runs on Pyodide WebAssembly. Also explore [Live Async Demo](async_demo.html), [Boulder Field Lab](boulder/index.html), [Research & Thesis](#/research), [FizzBuzz, Every Way](#/fizzbuzz), [Unified Web Language](#/web), [The Page Library](#/page), [Vulkan Library](#/vulkan), [In an Editor](#/editors), [Building an Executable](#/native), [Other Languages](#/languages), and [Risks and Questions](#/concerns). Help test how well people read it: [take the reader study](study/index.html).", dressed as Colophon Note.
 
 To hide every view:
   Now Treatise View is hidden.
@@ -98,6 +98,18 @@ To show route for a path (text):
       Now Doc View is not hidden.
       Load document with "In an Editor" under "Language server diagnostics, hover, completion, and safe renaming." from "docs/EDITORS.md".
       Title the page "In an editor — EnglishScript".
+    For "/native":
+      Now Doc View is not hidden.
+      Load document with "Building an Executable" under "One file that runs without Python or EnglishScript, what can go into it, and what is refused." from "docs/NATIVE.md".
+      Title the page "Building an executable — EnglishScript".
+    For "/languages":
+      Now Doc View is not hidden.
+      Load document with "Other Languages" under "The same program in English and in Spanish, and what a third language would need." from "docs/LANGUAGES.md".
+      Title the page "Other languages — EnglishScript".
+    For "/reader-study":
+      Now Doc View is not hidden.
+      Load document with "The Reader Study" under "Whether people who don't know EnglishScript can predict, find and change what a program decides." from "docs/READER_STUDY.md".
+      Title the page "The reader study — EnglishScript".
     For "/concerns":
       Now Doc View is not hidden.
       Load document with "Risks and Open Questions" under "Forty-two concerns measured against the compiler." from "docs/CONCERNS.md".

@@ -17,7 +17,7 @@ The [project page](https://monstercameron.github.io/EnglishScript/) explains the
 - A graphics card with a Vulkan driver. Most recent cards have one.
 - Nothing else. The library is plain Python and installs nothing: it calls the driver's own Vulkan loader (`vulkan-1.dll` on Windows, `libvulkan.so.1` on Linux) through Python's built-in `ctypes`.
 
-It has been run on one computer: Windows 11 with an NVIDIA card. The Linux path is written but untested, and macOS is not supported.
+It has been run on Windows 11 with an NVIDIA card and on Linux (ARM64) with an Adreno card. macOS is not supported.
 
 If there is no usable card, `Start Vulkan.` reports a problem, which a program can catch with `Try:`.
 

@@ -72,6 +72,12 @@ class WhatTheSiteServes(unittest.TestCase):
                 self.assertIn("<h1", content.lower())
                 self.assertIn(f'"{route}"', index_html)
 
+    def test_no_page_links_to_an_unprinted_document(self):
+        for path in sorted(DOCS.glob("*.html")):
+            with self.subTest(path.name):
+                links = re.findall(r'href="([^"]+)"', path.read_text(encoding="utf-8"))
+                self.assertEqual([link for link in links if ".md" in link and not link.startswith("https://")], [])
+
     def test_studio_standalone_app_is_current(self):
         self.assertEqual(read("studio.html"), build_site.studio_page(), REBUILD)
 
@@ -170,6 +176,9 @@ class EnglishScriptSpaBehavior(unittest.TestCase):
             ("/page", "The Page Library"),
             ("/web", "Unified Web Language"),
             ("/editors", "In an Editor"),
+            ("/native", "Building an Executable"),
+            ("/languages", "Other Languages"),
+            ("/reader-study", "The Reader Study"),
             ("/concerns", "Risks and Open Questions"),
         ):
             with self.subTest(route):

@@ -2,10 +2,18 @@
 
 All notable changes to EnglishScript are documented in this file.
 
-## Unreleased — `codex/language-integration`
+## Unreleased
 
-This branch contains development after the recorded 1.13.0 release. `python -m englishscript --version` currently reports 1.41.0 as the parser syntax ceiling. These changes remain unreleased. Release completeness is pending.
+These changes came after the recorded 1.13.0 release. They are in `main` and have no release number yet. `python -m englishscript --version` prints 1.41.0, the newest syntax header that the compiler accepts.
 
+- Fixed: `--questions`, `--challenge`, `--emit-lean` and `--eval` refused programs that begin with `Use structured English.` or are written in Spanish.
+- Fixed: `Once a journey is <state>, it may never become <state>.` was refused for the states of a lifecycle when a state has more than one word.
+- Fixed: a program's own `To compose mail:` could not be used, because `Compose` was always read as writing a kind of text. The hotel in `apps/grand-english` failed for this reason.
+- Fixed: `native` crashed on a program written in Spanish. It now says that it doesn't take them.
+- Fixed: the message about a verb that keeps using itself named a limit of 200 levels. The limit is 2,000.
+- Fixed: Prove on the website left out the rules that the prover can't settle. It lists them now, as `--prove` does.
+- Fixed: `check` and `install` refused `apps/red-syntax`, because its lock was out of date. The suite now checks the lock, and runs the hotel's tests and the campaign's examples.
+- The website has pages about [building an executable](https://monstercameron.github.io/EnglishScript/native.html), [other languages](https://monstercameron.github.io/EnglishScript/languages.html) and [the reader study](https://monstercameron.github.io/EnglishScript/reader-study.html).
 - Added a value for each item (#56): `the set of`, `the list of`, `the total of` and `the product of` `<value> for each <word> in <collection>`, with an optional `where`. The math forms `{...}`, `[...]`, `Σ` and `∏` accept worked-out values, conditions and groups of things.
 - Values worked out before running (#86) can be lists and sets and can use loops. `Let the <name> (<type>) always be worked out before running:` opens a block for a longer calculation.
 - Ordering by several properties (#120) no longer depends on the order of the source list: things that tie follow their creation order. `<list> is in order of <keys>` is a new condition, and the prover follows length, members and order.
@@ -116,9 +124,9 @@ This branch contains development after the recorded 1.13.0 release. `python -m e
 - A variable remembers that its list has at least one item (#53), so `the first of` and similar selections need no stand-in until a sentence may empty the list.
 - Closed a privacy gap: `Stop.` and `The answer is` inside a loop, reached because of private data, now count as revealing it to the sentences after the loop.
 - Corrected three false proofs about filtered collections. The prover now checks whether a condition can fail, keeps the values that a condition used, and drops a fact once a property it read may have changed. A loop over a filtered collection knows that each item met the condition.
-- Added branch implementations for System 1 `Recognize` with calibrated abstention (#13), grounded System 2 `Extract` (#14), role projected views (#15), semantic collection filtering (#111), hybrid site building (#16), and verified calculations (#112). The six focused suites pass 82 tests in this checkout.
-- Rechecked the earlier findings on model tools, generated cases, integrity and explanations. The four focused suites pass 71 tests. See [the follow-up review](docs/RESEARCH.md#49-follow-up-on-the-release-reviews) for the remaining limits.
-- Added local prototypes for event history (#135), named relationships (#136), a source-linked decision view (#137), and reader-study packets and scoring (#138). Their focused suites pass 50 tests. All four issues remain open. The reader study has no participant results.
+- Added System 1 `Recognize` with calibrated abstention (#13), grounded System 2 `Extract` (#14), role projected views (#15), semantic collection filtering (#111), hybrid site building (#16), and verified calculations (#112).
+- Rechecked the earlier findings on model tools, generated cases, integrity and explanations. See [the follow-up review](docs/RESEARCH.md#49-follow-up-on-the-release-reviews) for the remaining limits.
+- Added event history (#135), named relationships (#136), a source-linked decision view (#137), and the tasks and scoring of a reader study (#138). The study has no results from people yet, so #138 is still open.
 - The campaign project reads typed data from JSON and shares the same chapters across the program, browser and authored checks. Its [progress diagram](apps/red-syntax/progress.md) is checked against every pair of milestones.
 - Added typed page routes, unnamed markup, container queries and fields whose validity follows a declared value type. A field's wording remains available when it cannot be read as that type.
 - Added explicit judge assessments, glossary checks for translation, and comparison in both presentation orders. A tie yields `nothing`. The judge's score remains an opinion.
@@ -126,7 +134,7 @@ This branch contains development after the recorded 1.13.0 release. `python -m e
 - Added export of reviewed public, synthetic concept examples and a model comparison command. The report separates measured outcomes on held-out cases from configured cost estimates.
 - Added library effect declarations and host-managed approval requests. The same file-access restrictions apply when an authored verb calls the library.
 - Added checks for linear changes across versions, exact ranges, finite pairs, answer counts and bounded lifecycle paths. Unsupported proof cases can remain unknown. See [the proof guide](docs/PROOFS.md) for the limits.
-- The experimental C11 and LLVM paths support a scalar subset with exact rational and USD arithmetic. The compiler checks proof metadata against the values used by the generated program before emitting LLVM assumptions.
+- The LLVM path supports a scalar subset with exact rational and USD arithmetic. The compiler checks proof metadata against the values used by the generated program before emitting LLVM assumptions.
 
 ## 1.13.0 — `E2`: Explainable Programming (`because`, `Explain`, & `Explain what would have to change`)
 - Added optional `because <text>` causal reason tags on `The answer is <value> because <text>.` (and `Choose the answer by:` rows) plus the built-in `explanation` record type with `summary (text)` and `factors (list of text)` (saying an explanation prints its `summary`).

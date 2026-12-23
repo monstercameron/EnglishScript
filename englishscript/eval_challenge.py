@@ -24,7 +24,7 @@ from .compiler import (
     map_types,
     set_item_type,
 )
-from .lexer import EnglishError, read_source
+from .lexer import EnglishError
 from ._teaching import TeachingConcept, concept_hash as teaching_concept_hash, summarize_failure_categories
 from .runtime import (
     BUILTIN_CURRENCIES,
@@ -1786,7 +1786,7 @@ def _compute_concept_hash(definition: str, examples: list[str], counterexamples:
 def _extract_concepts_from_source(source: str, folder=None, name=None) -> list[dict]:
     with no_digit_limit():
         compiler = Compiler(folder, name)
-        lines = read_source(source, unit=compiler.main)
+        lines = compiler.read_main(source)
         compiler.program(lines)
     registry = getattr(compiler, "concepts", ())
     items = registry.every() if hasattr(registry, "every") else (
@@ -2856,7 +2856,7 @@ def replay_challenge_case(source: str, case_or_path, *, folder=None, name=None) 
 
     with no_digit_limit():
         compiler = Compiler(folder, name)
-        lines = read_source(source, unit=compiler.main)
+        lines = compiler.read_main(source)
         steps = compiler.program(lines)
     compiler.check_conflicts()
     program = Program(steps, compiler.notes, compiler)
@@ -2943,7 +2943,7 @@ def challenge_program(
         raise EnglishError('The challenge depth must be a whole number of at least 1.', stage="run")
     with no_digit_limit():
         compiler = Compiler(folder, name)
-        lines = read_source(source, unit=compiler.main)
+        lines = compiler.read_main(source)
         steps = compiler.program(lines)
     compiler.check_conflicts()
     proof_results = compiler.check_promises(steps, linting=True, check_rules=True)

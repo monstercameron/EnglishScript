@@ -191,7 +191,7 @@ SPANISH_RULES: dict[str, str] = {
     "removed": "Una cosa eliminada no puede volver a usarse.",
     "fail": '"Falle porque" detiene el programa salvo que un bloque "Intente:" alrededor lo capture.',
     "loop_limit": 'Un bucle "Mientras" debe terminar: se detiene tras 1.000.000 de rondas.',
-    "depth": "Un verbo, cálculo o reacción no puede llamarse a sí mismo más de 200 niveles.",
+    "depth": "Un verbo o un cálculo puede usarse a sí mismo hasta 2,000 niveles, y las reacciones pueden provocar otras hasta 200 niveles.",
     "library_run": "El fallo proviene de la biblioteca externa, no del programa.",
     "keep_rounds": "Los valores mantenidos deben estabilizarse en diez rondas.",
     "kept": "Un valor mantenido por su propia regla no puede cambiarse directamente.",

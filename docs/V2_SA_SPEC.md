@@ -4,6 +4,8 @@
 **Baseline:** EnglishScript `1.0.0` (`docs/V1_DESIGN.md`, `docs/SYNTAX.md`, `docs/PROOFS.md`, `englishscript/compiler.py`, `prover.py`, `runtime.py`, `lexer.py`, `models.py`, `libraries/page.py`, `app_builder.py`)
 **Source Research:** `docs/RESEARCH.md` (§46 Master Impact Ranking & Pillars I–IX deep dives)
 
+**Read this first (2026-12-23):** This is a design document. For the sentences the compiler accepts today, read [SYNTAX.md](SYNTAX.md). For what works and what its limits are, read [the feature review](../TODO.md#feature-review-for-december-12-2026). The status lines below are dated December 12 and describe that day; many features have grown since.
+
 **Status note (2026-12-12):** This document combines proposed design with checkout evidence. The version numbers and feature schedule are roadmap labels, not evidence of published releases. The checkout reports EnglishScript `1.41.0`; source and public CLI already contain some later roadmap features, but that does not change the reported package version or imply a release. The table below summarizes focused evidence through `1.53.0`. Status is development evidence only. A design goal or example does not imply an implemented sentence form, CLI command, or proof guarantee; untested portions remain proposed, and finite tests do not establish universal behavior.
 
 ---

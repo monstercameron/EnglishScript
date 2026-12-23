@@ -71,7 +71,7 @@ def value_lint_report(world, source):
 
 def value_proof_report(world, source):
     try:
-        results, proved_rules, _ = prove_source(str(source), folder=_shelf_folder())
+        results, proved_rules, compiler = prove_source(str(source), folder=_shelf_folder())
     except EnglishError as error:
         return error.render()
     lines = []
@@ -83,6 +83,8 @@ def value_proof_report(world, source):
             lines.append("  " + res.hint)
     for text in proved_rules:
         lines.append(f'[holds] Proved rule: "{text}"')
+    for text in compiler.unsettled_rules:
+        lines.append(f'[unknown] Can\'t tell for every change: "{text}"')
     if not lines:
         src_text = str(source)
         if any(tok in src_text for tok in ("works only when", "changes only")):

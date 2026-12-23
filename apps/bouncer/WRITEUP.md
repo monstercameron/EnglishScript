@@ -1,6 +1,6 @@
 # Personal Focus & Notification Bouncer — Technical Write-Up & Edge-Case Report
 
-**Built with:** EnglishScript `0.1.0` · TypeSafe Jev (System 1) · OpenAI `gpt-6-luna` (System 2) · EnglishScript Exact Rational Prover (System 3)
+**Built with:** EnglishScript `0.1.0` · TypeSafe Jev (System 1) · OpenAI `gpt-6-luna` (System 2) · EnglishScript Exact Rational Prover (System 3) · **Recorded:** 2026-12-10 (deterministic proofs and unit tests re-verified on 2026-12-23)
 
 ---
 
@@ -87,6 +87,8 @@ Testing extreme inputs, compiler proofs, and live Jev + OpenAI calls uncovered *
 - **Formatting & escaping boundaries:** `""`, `"   "`, exact 64-char vs. 65-char truncation, clock clamping at `-10`, `0`, `65.9`, `9999`, ratios `0/0`, `0/5`, `4/6` → `2/3`, multi-space token summaries, and brace/quote injection through `serve.run_single_triage`.
 
 ### B. Live Adversarial Matrix (TypeSafe Jev + OpenAI `gpt-6-luna`)
+
+The table below records a live API run from 2026-12-10 against TypeSafe Jev and OpenAI `gpt-6-luna`; it is a historical test log rather than a fresh run.
 
 | # | Scenario | Mode / Budget | Live Jev `[urgency, spam, channel]` | Live Outcome |
 | --- | --- | --- | --- | --- |

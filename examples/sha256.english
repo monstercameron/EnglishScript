@@ -2,8 +2,8 @@
 #
 #   python -m englishscript examples/sha256.english
 #
-# EnglishScript has no bit operators and no arrays. This program builds both
-# from exact whole numbers of any size, halving, and "is divisible by".
+# EnglishScript has no bit operators. This program builds them, and arrays of
+# its own, from exact whole numbers of any size, halving, and "is divisible by".
 #
 #   - A number's lowest bit is whether it is divisible by 2. Halving it shifts
 #     every bit one place to the right; doubling shifts them to the left.

@@ -66,7 +66,11 @@ def _names_lifecycle_states(c, s):
     fields = {name.rstrip("?") for name in kind.fields.values()}
     states = {choice for name in fields if name in c.lifecycles
               for choice in c.choice_sets[c.lifecycles[name].choice_set].choices}
-    return bool(states) and s.peek(3 + noun[1]).low in states and s.toks[-2].low in states
+    words = [token.low if token.kind == "WORD" else token.text for token in s.toks[:-1]]
+    if "," not in words or "become" not in words:
+        return False
+    named = " ".join(words[3 + noun[1]:words.index(",")]), " ".join(words[words.index("become") + 1:])
+    return states.issuperset(named)
 
 
 def define(c, s):

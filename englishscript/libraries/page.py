@@ -1,7 +1,7 @@
 """The page library: things that are elements of a web page.
 
-A program that says "Use the page library." gets sixteen kinds of thing. Each
-thing of one of those kinds *is* an element of the page:
+A program that says "Use the page library." gets the kinds of thing in KINDS.
+Each thing of one of those kinds *is* an element of the page. The oldest are:
 
     panel     a box that holds other elements, side by side where they fit
     heading   a title
@@ -1978,6 +1978,17 @@ _DOC_LINK_ROUTES = {
     "RESEARCH.md": "#/research",
     "docs/RESEARCH.md": "#/research",
     "research.html": "#/research",
+    "native.html": "#/native",
+    "NATIVE.md": "#/native",
+    "docs/NATIVE.md": "#/native",
+    "languages.html": "#/languages",
+    "LANGUAGES.md": "#/languages",
+    "docs/LANGUAGES.md": "#/languages",
+    "reader-study.html": "#/reader-study",
+    "READER_STUDY.md": "#/reader-study",
+    "docs/READER_STUDY.md": "#/reader-study",
+    "V1_DESIGN.md": "https://github.com/monstercameron/EnglishScript/blob/main/docs/V1_DESIGN.md",
+    "docs/V1_DESIGN.md": "https://github.com/monstercameron/EnglishScript/blob/main/docs/V1_DESIGN.md",
     "REFINEMENTS.md": "https://github.com/monstercameron/EnglishScript/blob/main/docs/REFINEMENTS.md",
     "docs/REFINEMENTS.md": "https://github.com/monstercameron/EnglishScript/blob/main/docs/REFINEMENTS.md",
 }

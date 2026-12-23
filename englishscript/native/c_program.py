@@ -83,6 +83,9 @@ def nodes(value):
 
 
 def line_heads(line, source_name):
+    if getattr(getattr(line, "source_map", None), "language", None) == "es":
+        refuse("programs written in Spanish")
+
     def rendered(traced):
         error = EnglishError("\2", line, stage="run")
         if traced:

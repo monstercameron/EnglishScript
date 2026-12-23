@@ -444,7 +444,7 @@ _COMPOSE = 'Write: Compose a customer response about the order and let message b
 
 
 def compose_ahead(compiler, sentence):
-    return (sentence.at_word("compose") and "compose" not in compiler.procs
+    return (sentence.at_word("compose") and not compiler.verbs_ahead(sentence)
             and sentence.line.terminator != ":")
 
 

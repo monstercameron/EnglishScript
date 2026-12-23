@@ -18,7 +18,7 @@ Above all three sits **System 3**: compile-time **promises**. Where `For example
 | Can be wrong without saying so | No: what it cannot read, it refuses | Yes, but it says how sure it is | Yes, and it does not say | No: what it cannot prove, it refuses with a case or a reason |
 | Examples | This compiler | TypeSafe's Jev | Claude, GPT, and other language models | The built-in exact rational prover (`--prove`) |
 
-The design follows from two rules: **the decision is always System 0's**, and **the guardrail is always System 3's.** A model may judge, and may write, but what happens next is decided by sentences anyone can read, and proved by the compiler before a single line runs. In **EnglishScript 0.1.0**, all four systems interoperate seamlessly over immutable value records, recursive tagged unions, collections, and returning verbs (`, giving (<type>):`): `Judge` and `Ask the model` accept records and unions directly in `about <value>` and typed JSON replies, while System 3 proves `By the end, the answer ...` contracts, structural record equality, and rule preservation on `and set ... to the result.`.
+The design follows from two rules: **the decision is always System 0's**, and **the guardrail is always System 3's.** A model may judge, and may write, but what happens next is decided by sentences anyone can read, and proved by the compiler before a single line runs. All four systems share the same values. `Judge` and `Ask the model` can be asked about a record, a list or a thing, and a model's reply is checked against the type the program expects. System 3 proves what the program does with the answers. It can also prove that spending on a model stays under a limit, if the provider keeps to its declared one.
 
 ## Multiple dimensions for different roles
 
@@ -28,10 +28,10 @@ Because EnglishScript expresses requirements, implementation, intelligence and p
 
 | Role | Dimension of the same source | What they write or inspect |
 | --- | --- | --- |
-| Domain expert or analyst | Intent, policy and guarantees | Domain vocabulary, `never` / `always` rules, and System 3 promises (`In every case, ...`) without having to read low-level mechanics |
+| Domain expert or analyst | Intent, policy and guarantees | Domain vocabulary, `never` / `always` rules, System 3 promises (`In every case, ...`), and the read-only HTML decision view (`--decision NAME`) or role summary (`--describe`) without reading low-level mechanics |
 | Software engineer | Exact execution and boundaries | Kinds, chapters, verbs, reactions, and System 0 control flow bounded by `This verb changes only ...` |
-| AI engineer | Uncertain judgement and reasoning | System 1 `Judge` bands and System 2 `Ask the model` boundaries written beside the rules that act on them |
-| QA and verification | Examples, replays and universal proofs | `For example` checks, `--model replay:` transcripts, and `--prove` / `--write-case` counterexamples |
+| AI engineer | Uncertain judgement and reasoning | System 1 `Judge` bands and System 2 `Ask the model` / `Compose` boundaries written beside the rules that act on them |
+| QA and verification | Examples, replays, certificates and proofs | `For example` checks, `--model replay:` transcripts, `--prove` / `--write-case` counterexamples, `--certificate` reports and `--challenge` runs |
 | AI coding agent | Implementation under machine-checked guardrails | Edits verbs and workflows while the compiler and System 3 prover reject any change that breaks a domain promise |
 
 A business analyst can add one sentence — `In every case, an employee's new salary is at least the employee's previous salary.` — and hand the workflow to an engineer or an AI coding agent. The analyst does not have to audit every loop or helper; the agent does not have to be trusted voluntarily. The compiler checks every path against the promise and refuses any implementation that can violate it.
@@ -375,9 +375,11 @@ Without the first branch, the compiler refuses the program before it runs and gi
 
 ## Testing and proving a program that asks a model
 
-A program whose answers come from a model is only as repeatable as the model. Four things make it testable and provable all the same.
+A program whose answers come from a model is only as repeatable as the model. Six things make it testable, auditable and provable all the same.
 
-- **Compile-time promises (System 3).** Write `In every case, ...`, `works only when`, `changes only`, `By the end` and `Each time round`, and run `--prove` to verify every path before running, or `--write-case` to save a failing counterexample.
+- **Compile-time promises (System 3).** Write `In every case, ...`, `works only when`, `changes only`, `By the end` and `Each time round`, and run `--prove` to check every path before running (with unsettled rules listed honestly as `CAN'T TELL for every change`), or `--write-case` to save a failing counterexample.
+- **Guarantee certificates and challenges.** `--certificate` lists proved promises, declared assumptions and empirical model or judge calls separately; `--challenge` combines proofs with seeded action-sequence runs and distinguishes proved guarantees from ones that only survived testing.
+- **Decision views.** `--decision NAME` renders a read-only HTML review of a decision verb: numbered steps, boundary consequences, checks in execution order and values read or changed, with private values withheld.
 - **Record and replay.** Run it once with a model and keep what was said: `--model record:answers.txt:anthropic`. Replay it as often as you like with no model at all: `--model replay:answers.txt`. `examples/triage.english` comes with answers to replay.
 - **One answer per question.** In a run, the same question about the same thing is asked once, so two sentences cannot be given two different answers to one question.
 - **The examples run alone.** `--test` runs a program's `For example` sentences with nothing connected, so a test never depends on a model being there, and a program with a fallback goes on.
@@ -499,7 +501,7 @@ Research into **Lean 4** (interactive theorem proving and tactic ergonomics) and
 
 ### 7. Honest Partial-Proof Workflows and Trust Accounting
 - **Precedent:** Lean 4 `sorry` / `#print axioms`; Inform 7's Index and Skein (`Test me with`).
-- **EnglishScript design:** `--prove` prints a clear ledger of proved promises, failed promises, unknown promises, and proved rules, and `--write-case` writes reproducible cases (replayable JSON transcripts for `Judge` failures compatible with `--model replay:`, and plain-English case notes for verb and value failures). Future work can explore explicit runtime-checked assumptions (`For now, in every case, ...`) and whole-number loop termination (`Each time round, <measure> gets smaller.`).
+- **EnglishScript design:** `--prove` prints a clear ledger of proved promises, failed promises, unknown promises, proved rules, and rules it could not settle (`CAN'T TELL for every change`). `--write-case` writes reproducible cases (replayable JSON transcripts for `Judge` failures compatible with `--model replay:`, and plain-English case notes for verb and value failures). Explicit assumptions (`An assumption called ... is that ...`, `Provided ...:`), Guarantee Certificates (`--certificate`), and loop or recursive termination measures (`Each time round, <measure> gets smaller.`, `Each recursive call uses a smaller ...`) are built.
 
 ---
 
@@ -523,18 +525,20 @@ Beyond the built-in pure-Python Simplex prover (`englishscript/prover.py`), thre
 
 ### Using Lean 4 with EnglishScript: A Four-Tier Roadmap
 
-EnglishScript's prover already lowers source sentences into a typed symbolic IR (`SConst`, `SVar`, `SField`, `SBin`, `SCmp`, `SIf`, `PathState`). That IR maps cleanly onto **Lean 4** without sacrificing our zero-dependency in-browser prover:
+EnglishScript's prover lowers source sentences into a typed symbolic IR (`SConst`, `SVar`, `SField`, `SBin`, `SCmp`, `SIf`, `PathState`). All four tiers below now have working implementations alongside the default zero-dependency pure-Python Simplex prover, each with explicit limits:
 
-1. **Tier 1 — Escalation Backend & Auditable Certificates (`--emit-lean` / `--prover lean`):**
-   - Keep the built-in Simplex solver as the default for instant, zero-dependency browser/WASM checking and friendly counterexamples.
-   - Lower kinds (`structure`), choice sets (`inductive`), pure worked-out values/verbs (`def` over scaled `Int` / exact rationals), and `works only when` / `By the end` / `In every case` / `never` promises (`theorem`) into **core Lean 4 (`Init`)** discharged automatically by `by grind` and `by omega` — requiring **zero Mathlib download**.
-   - Unlocks nonlinear arithmetic, inductive properties over lists/collections, loop termination (`termination_by`), and independently verifiable `.lean` proof certificates.
-2. **Tier 2 — Proof-Carrying AI Agent Loop (`PyPantograph` / `LeanInteract`):**
-   - When `by grind` cannot close a complex invariant automatically, hand the open Lean goal over JSON REPL (`PyPantograph` or `LeanInteract`) to an AI proof agent (System 2) to synthesize tactics in a closed loop against Lean's kernel, while domain experts continue to read and edit only EnglishScript.
-3. **Tier 3 — Verification-Guided Development for EnglishScript Itself (AWS Cedar Playbook):**
-   - Formalize EnglishScript's core semantics and System 3 obligation checker as a compact executable Lean 4 model, prove prover soundness (a `[holds]` verdict can never be violated at runtime), and run differential fuzzing against `englishscript/runtime.py` and `englishscript/prover.py`.
-4. **Tier 4 — Verified Native Compilation (Long-Term):**
-   - Compile pure System 0 + System 3 EnglishScript modules lowered to Lean 4 via `lake build` into native binaries, eliding runtime rule checks wherever Lean proved them statically.
+1. **Tier 1 — Escalation Backend & Auditable Certificates (`--emit-lean` / `--prover lean|auto`) — built:**
+   - The built-in Simplex solver stays the default for instant, zero-dependency browser/WASM checking and plain-English counterexamples.
+   - `englishscript/lean_backend.py` lowers supported kinds (`structure`), choice sets (`inductive`), pure worked-out values, state-passing verbs, explicit assumptions (`axiom`), and promises (`theorem`) into **core Lean 4 (`Init`)** with exact rational arithmetic and zero-divisor obligations, requiring **no Mathlib download**. `--prover auto` escalates `[unknown]` obligations to Lean 4 when available.
+2. **Tier 2 — Proof-Carrying AI Agent Loop (`--prove --prover lean --model SPEC`) — built:**
+   - When Lean cannot finish a proof alone, `--prover lean --model SPEC` sends the theorem, its definitions, and Lean's complaint to a model listener and retries up to three times per promise.
+   - Suggested steps are restricted to a fixed list of proof words, checked by Lean's kernel, and audited for axioms so no wrong suggestion can turn a false promise into a proved one.
+3. **Tier 3 — Verification-Guided Development for EnglishScript Itself (`lean/Core.lean`, `lean/Semantics.lean`) — built for a core fragment:**
+   - `lean/Semantics.lean` formalizes both operational semantics (`EnglishScriptSemantics`) and a symbolic obligation checker (`EnglishScriptSymbolic`) in core Lean 4 (no Mathlib, no `sorry`), with machine-checked soundness and termination theorems over numbers, yes/no values, text equality, branches, `Repeat`/`While` loops with measures, calls, aliasing things, and `Try` rollback.
+   - `tests/test_lean_semantics.py` runs differential tests comparing Python execution and symbolic verdicts against the Lean model. Lean proves properties of the Lean model itself; equivalence with the Python codebase is tested, not proved.
+4. **Tier 4 — Verified Native Compilation (`native --backend lean`) — built for a single-file subset:**
+   - `python -m englishscript native program.english --backend lean -o program` lowers a supported single-file subset into Lean and builds a native executable, leaving out rule, zero-division, and precondition checks that Lean proves unnecessary (and refusing unsupported features such as reactions, `Try`, lists, or models by name).
+   - For general whole programs, `python -m englishscript native` (default `--backend c11`) compiles through C instead ([Building an executable](native.html)).
 
 | Practical Constraint | Engineering Trade-Off | Mitigation |
 | --- | --- | --- |

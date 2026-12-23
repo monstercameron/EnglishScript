@@ -2,18 +2,19 @@
 
 EnglishScript comes with a language server and a rename tool. The server lets an editor that speaks the Language Server Protocol mark problems as you write, offer corrections, and find where a name is defined. Both are plain Python with no dependencies, like the compiler.
 
-The server has been run and tested on Windows with Python 3.12, by the test suite, which drives it directly and also starts it as a separate program and talks to it over pipes. It has not been run inside Neovim, Helix or VS Code. The configurations below for Neovim and Helix are written from those editors' documentation and are untested.
+The server has been run and tested on Windows and Linux with Python 3.12 by the test suite (`tests/test_server.py`, 64 tests), which drives it directly and also starts it as a separate program and talks to it over pipes. It has not been run inside Neovim, Helix or VS Code. The configurations below for Neovim and Helix are written from those editors' documentation and are untested.
 
 ## What the server does
 
 - **Problems.** Every problem the linter finds is marked in the text, with its message, its advice and the rule to remember. An error is an error; a suggestion is a warning. Where the reference teaches the rule, the problem links to that section.
 - **Corrections.** When the linter is certain how to mend a problem, the correction is offered as a quick fix, titled `Mend:` and the corrected line. When there are two or more, `Mend all that can be mended` applies them together.
-- **Hover.** Over a sentence the compiler read, the notes that `--explain` prints: what `its` meant, which definition a word led to. A mistake on another line does not hide them. Over a name, the sentence that defines it. Over a line with a problem, the problem.
+- **Hover.** Over a sentence the compiler read, the notes that `--explain` prints: what `its` meant, which definition a word led to. A mistake on another line does not hide them. Over a name, the sentence that defines it. Over a math symbol or `\command` where math symbols are enabled, its English meaning. Over a line with a problem, the problem.
 - **Outline.** The kinds (with their properties), sets of choices (with their choices), things, adjectives, verbs, worked-out values, top-level variables and reactions of the file.
 - **Go to definition.** From a name to the sentence that defines it, in the same file or in a chapter the file uses. From a `Use the ... chapter` sentence, to the chapter's file.
-- **Suggestions.** At the start of a line, the sentence forms (`Say`, `Let the ... be`, `If ...:`, `To ...:` and the rest) and the file's own verbs. After `'s`, `its` or `whose`, the properties. Elsewhere, the names that can be said there.
+- **Suggestions.** At the start of a line, the sentence forms (`Say`, `Let the ... be`, `If ...:`, `To ...:` and the rest) and the file's own verbs. After `'s`, `its` or `whose`, the properties. Where math symbols are enabled, typing a backslash command such as `\forall` offers the matching symbol. Elsewhere, the names that can be said there.
 - **Unsaved chapters.** A chapter that is open in the editor is read as it stands there, saved or not, for all of the above. Changing it marks the open files that use it again.
 - **Rename.** Renames a name throughout the file, and refuses if the result would read any worse than what was there. See "The rename tool" below.
+- **Formatting.** Formats files that begin with a controlled-language header (`This program is written in controlled English.` or `Este programa está escrito en español.`). Ordinary files without that header are left unchanged.
 
 ## Starting it
 
@@ -23,7 +24,7 @@ python -m englishscript.server
 
 It reads messages on standard input and answers on standard output, and writes nothing else there. Anything it has to say about itself goes to standard error. Run by hand, it will simply wait: it is meant to be started by an editor.
 
-Python must be able to find the `englishscript` package. It is not installed anywhere by default, so either start the server from the repository's folder, or set `PYTHONPATH` to that folder. The configurations below set `PYTHONPATH`; change `/path/to/EnglishScript` to where the repository is.
+Python must be able to find the `englishscript` package. Either install it from the repository (`pip install -e .`), start the server from the repository's folder, or set `PYTHONPATH` to that folder. The configurations below set `PYTHONPATH`; change `/path/to/EnglishScript` to where the repository is.
 
 ## The file type
 
@@ -111,6 +112,6 @@ A word that is both a verb and something else (the language allows a verb to sha
 - **Suggestions are not checked against types.** Every name that could be said at that place is offered, not only those that would fit.
 - **A chapter changed outside the editor is noticed late.** A chapter that is not open is read from the disk when a file that uses it is next changed or saved in the editor, not at the moment it changes.
 - **A library's words can be suggested and hovered, but not gone to.** They are defined inside the library's Python file, and the compiler's table of names does not list them.
-- **No formatting, find references, signature help, workspace symbols or semantic tokens.**
+- **No formatting for ordinary files, and no find references, signature help, workspace symbols or semantic tokens.** Formatting runs only on files with a controlled-language header (controlled English or Spanish).
 - **The whole text is sent and linted on every change.** On the computer this was written on, linting any example in this repository took under a twentieth of a second, apart from the first use of a library, and the table of names behind the outline and the suggestions took as long again. Open files that use chapters are linted again when any other open file changes. The server does not wait for a pause in typing; that is left to the editor.
 - **Positions are counted in UTF-16**, which every editor supports; the server does not offer another encoding.

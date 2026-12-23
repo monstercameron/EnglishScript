@@ -25,6 +25,9 @@ Inside Doc View:
     There is a link called Doc Link Web whose wording is "Unified Web Language" and whose target is "#/web", dressed as Toc Link.
     There is a link called Doc Link Vulkan whose wording is "The Vulkan Library" and whose target is "#/vulkan", dressed as Toc Link.
     There is a link called Doc Link Editors whose wording is "In an Editor" and whose target is "#/editors", dressed as Toc Link.
+    There is a link called Doc Link Native whose wording is "Building an Executable" and whose target is "#/native", dressed as Toc Link.
+    There is a link called Doc Link Languages whose wording is "Other Languages" and whose target is "#/languages", dressed as Toc Link.
+    There is a link called Doc Link Reader Study whose wording is "The Reader Study" and whose target is "#/reader-study", dressed as Toc Link.
     There is a link called Doc Link Concerns whose wording is "Risks & Questions" and whose target is "#/concerns", dressed as Toc Link.
 
   There is an article called Doc Main, dressed as Doc Article.

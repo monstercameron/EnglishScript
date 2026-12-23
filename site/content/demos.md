@@ -220,7 +220,7 @@ Meanwhile:
     Set ClockNote's wording to "Ticks: {ticks}".
 ```
 
-Try all three running together in real WebAssembly right now: **[Open Live Async, Fetch & Components App](async_demo.html)**, or read the full web specification in **[Unified Web Language](WEB.md)**.
+Try all three running together in real WebAssembly right now: **[Open Live Async, Fetch & Components App](async_demo.html)**, or read the full web specification in **[Unified Web Language](web.html)**.
 
 ## 7. EnglishScript 0.1.0 — Value Records, Returning Verbs & Self-Hosting
 
@@ -352,4 +352,83 @@ Confirmed: PAID-ACC-01 for $99 (ticket #14, left $101).
 ```
 
 Load **`EnglishScript 1.0 showcase`** in [the playground](playground.html#showcase_1_0) and press **Run** or **Prove** to explore the full 1.0.0 checkout program, or see live 1.0.0 verification demos in [Proofs](proofs.html).
+
+## 9. Lists from Lists, Units, Spanish and Executables
+
+### A value for each item
+
+`the list of`, `the set of`, `the total of` and `the product of` work out a value for each item. A `where` at the end chooses the items.
+
+```englishscript-run
+Let prices be a list of $10, $25, $40 and $15.
+Let doubled be the list of price * 2 for each price in prices where price is at least $20.
+Let distinct be the set of price for each price in prices where price is at least $20.
+Let total large be the total of price for each price in prices where price is at least $20.
+Let summary be doubled joined with ", ".
+Say "Doubled: {summary}."
+Say "Total at least $20: {total large} ({the number of items in distinct} distinct)."
+```
+
+```output
+Doubled: $50, $80.
+Total at least $20: $65 (2 distinct).
+```
+
+### Units
+
+A program can declare units and combine them. Adding a distance to a time is refused before the program runs.
+
+```englishscript-run
+A metre (plural metres) is a unit of length.
+A kilometre (plural kilometres) is 1,000 metres.
+A speed is a length per time.
+
+Let distance be 1.5 kilometres.
+Let elapsed be 5 minutes.
+Let pace (speed) be distance / elapsed.
+Say "Distance: {distance in metres} m, pace: {pace} m/s."
+```
+
+```output
+Distance: 1,500 m, pace: 5 m/s.
+```
+
+### Spanish
+
+A file whose first line is `Este programa está escrito en español.` is checked, proved and run like an English one. Its problems are shown in Spanish, and `--translate-to en` prints the same program in English. See [Other languages](languages.html).
+
+```englishscript-run
+Este programa está escrito en español.
+
+Un libro tiene un precio (dinero).
+El precio de un libro nunca es menor que $0.00.
+Hay un libro llamado Quijote cuyo precio es $18.00.
+
+Diga "{Quijote}: {el precio de Quijote}".
+Por ejemplo, el precio de Quijote es $18.00.
+```
+
+```output
+Quijote: $18
+```
+
+### Many at the same time
+
+`For each ... at the same time:` starts a strand of work for each thing. In an executable, the strands share the computer's cores when the result provably stays the same.
+
+```englishscript-run
+A parcel has a weight (number).
+There is a parcel called BoxA whose weight is 3.
+There is a parcel called BoxB whose weight is 5.
+Let total be 0.
+For each parcel at the same time:
+  Add the parcel's weight to total.
+Say "Total weight: {total}."
+```
+
+```output
+Total weight: 8.
+```
+
+On your own computer, `python -m englishscript native FILE -o OUT` [builds an executable](native.html), and `python -m englishscript FILE --decision NAME` prints a page that explains one verb: its steps, its limits, what it checks and what it changes.
 

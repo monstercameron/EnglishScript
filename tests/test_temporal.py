@@ -35,6 +35,9 @@ Once a request is shipped, it may never become cancelled.
         self.assertIn("shipped", unsafe_results[0].message)
         self.assertIn("cancelled", unsafe_results[0].message)
         self.assertIn("shipped → cancelled", unsafe_results[0].message)
+        for name, status in ((safe, "holds"), (unsafe, "fails")):
+            longer = name.replace("shipped", "sent out").replace("cancelled", "taken back")
+            self.assertEqual(prove_source(longer)[0][0].status, status)
 
     def test_public_bounded_liveness_distinguishes_holds_fails_and_unknown(self):
         common = '''EnglishScript 1.13.

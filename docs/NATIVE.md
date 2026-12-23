@@ -13,34 +13,34 @@ You need Clang or Zig. `pip install ziglang` is enough. The program can be a `.e
 | Option | What it does |
 |---|---|
 | `-o`, `--output PATH` | Where to write the executable. |
-| `--backend {c11,llvm,lean}` | `c11` is the default and takes whole programs. `llvm` takes programs that only calculate with numbers. `lean` builds through Lean and leaves out the rule checks that Lean proves unnecessary. |
+| `--backend {c11,llvm,lean}` | `c11` is the default and takes whole programs. `llvm` takes the smaller scalar subset (numbers, money, yes or no, text, branches, loops and simple verbs). `lean` builds through Lean and leaves out the rule checks that Lean proves unnecessary. |
 | `--optimize {O0,O1,O2,O3,Os,Oz}` | How hard the C compiler works to make the program fast. The default is `O0`, which builds quickly. |
 | `--target TRIPLE` | Builds for another system. |
 | `--compiler COMMAND` | Which Clang or Zig to use. |
 | `--workers N` | Shares out sums over a range among up to 64 workers. |
 | `--emit-source PATH` | Also writes the generated source. |
 | `--emit-object PATH` | Writes an object file. It needs `llvmlite`. |
-| `--report-perf` | Says what the compiler made faster and what stopped it. |
+| `--report-perf` | Says what the compiler made faster and what stopped it (for programs lowered through the optimizing C11 or LLVM path; not supported with `--backend lean`). |
 
 ## What it translates
 
 - numbers of any size, money, dates, times, measures, text, lists, sets, maps and records;
 - things with properties, adjectives, rules, subkinds and `No two ...` rules;
 - verbs, worked-out values and properties, chapters and examples;
-- `If`, `Repeat`, `While`, `For each` and `Try` with everything it puts back;
-- `Whenever` and `Keep`;
+- `If`, `Repeat`, `While`, `For each`, `Try` (with retries and everything it puts back), and `Suppose:` (without returning a value);
+- `Whenever` and `Keep` (one-way);
 - questions to the person at the keyboard;
-- `Wait`, `Every`, `Meanwhile`, `At the same time`, `Whichever finishes first` and `Try` with a time limit, on the real clock;
+- `Wait`, `Wait until`, `Every`, `Meanwhile`, `At the same time`, `Whichever finishes first`, `Try within` and `Try while`, on the real clock;
 - libraries written in English, seeded randomness from the random library, and the parts of the system and dynamics libraries that only work something out.
 
 `For each ... at the same time:` runs on several cores when the compiler can prove that the result stays the same and there is enough work. `ES_WORKERS=1` in the environment turns that off. `ES_SIMULATED_TIME=1` lets a program that waits run through without waiting, which helps when you test it.
 
 ## What it refuses
 
-Questions to a model, judges, the page and tensors libraries, reading and writing files, the web, randomness without a seed, supervised workers, live upgrades, permissions, assumptions, lifecycles and values that expire. The message names the first one it finds:
+Programs written in Spanish, questions to a model, judges, the page and tensors libraries, reading and writing files, the web, randomness without a seed, supervised workers, live upgrades, two-way linked values, undoing named steps, effect providers, allowances, permissions, assumptions, lifecycles, history rules, threshold reactions and values that expire. The message names the first one it finds:
 
 ```
-The native build doesn't support asking a model on line 3 yet.
+Native build error: The native build doesn't support asking a model on line 3 yet.
 ```
 
 ## Building for another system
@@ -59,7 +59,7 @@ python -m englishscript native program.english -o app --compiler "python -m zigl
 | `aarch64-windows-gnu` | Windows on ARM |
 | `x86_64-windows-gnu` | Windows on Intel and AMD |
 
-The tests build for all five and run both ARM Linux ones. The other three are built and inspected, but not run.
+On ARM64 Linux, the tests build for all five and run both ARM Linux ones. The other three are built and inspected, but not run.
 
 ## How it works
 
@@ -69,6 +69,6 @@ The tests build for all five and run both ARM Linux ones. The other three are bu
 - **Memory** is given back as soon as nothing uses a value. There are no pauses to collect it.
 - **`Try`** keeps a list of every change and undoes them in reverse order.
 
-A program that goes through many things of one kind, such as `For each active account:`, keeps each property in a column of its own (`englishscript/native/_columns.py`). Adding to a sum of money or counting then handles several things in one step. The compiler chooses this by itself when every property is a number, money, a percentage, a yes or no or a choice.
+A program that goes through many things of one kind, such as `For each active account:`, keeps each property in a column of its own (`englishscript/native/_columns.py`). Adding to a sum of money or counting then handles several things in one step. The compiler chooses this by itself when every property is a number, money, a percentage, a yes or no, a choice or another kind, and the program stays within the columnar subset.
 
 A long list that a variable holds grows in place. Inside `Try`, or when the list is a property, each `Add` copies it, which is slow for very long lists.

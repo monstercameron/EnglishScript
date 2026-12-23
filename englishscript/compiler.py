@@ -21242,6 +21242,10 @@ class Compiler:
                         "a name a file keeps to itself is never in view anywhere else.",
                    teach="taken")
 
+    def read_main(self, source):
+        prepared = self.prepare_source(source, self.main)
+        return read_source(prepared, unit=self.main, source_map=self.main.source_map)
+
     def prepare_source(self, source, unit):
         from ._languages import prepare_multilingual
         lowered = prepare_multilingual(source, unit, read=self.read)
@@ -29211,8 +29215,7 @@ def compile_source(source, folder=None, name=None, read=None, *, unfinished=Fals
     try:
         with no_digit_limit():
             compiler = Compiler(folder, name, read)
-            lines = read_source(compiler.prepare_source(source, compiler.main), unit=compiler.main,
-                                source_map=compiler.main.source_map)
+            lines = compiler.read_main(source)
             steps = compiler.program(lines)
         compiler.check_conflicts()
         if not compiler.unfinished:
@@ -29327,8 +29330,7 @@ def prove_source(source, folder=None, name=None, read=None, *, prover="simplex",
     try:
         with no_digit_limit():
             compiler = Compiler(folder, name, read)
-            lines = read_source(compiler.prepare_source(source, compiler.main), unit=compiler.main,
-                                source_map=compiler.main.source_map)
+            lines = compiler.read_main(source)
             steps = compiler.program(lines)
         compiler.check_conflicts()
         compiler.main.source = source

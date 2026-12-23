@@ -1,5 +1,7 @@
 # EnglishScript 1.0 Design Specification
 
+**Read this first:** This is the design from December 10, 2026, for version 1.0, which has been built. For the sentences the compiler accepts now, read [SYNTAX.md](SYNTAX.md).
+
 **Target version:** `1.0.0` (`__version__ = "1.0.0"`, `SYNTAX_VERSION = "1.0.0"`)
 **Baseline:** EnglishScript `0.1.0` (`docs/SYNTAX.md`, `docs/PROOFS.md`, `apps/bouncer/policy.english`) plus the six landed System 3 prover upgrades (tagged-union implications `if <cond>, <cond>`, symbolic collections, symbolic strings, path deduplication + deferred clauses, `is [not] a whole number` + `Each time round, <expr> gets smaller.`, and `This verb never fails.` / `This value never fails.`).
 

@@ -1,6 +1,6 @@
 # Unified English Web System: Replacing HTML, CSS, and JavaScript
 
-> **Goal:** One strict, natural-English language for markup, styling, layout, and interaction. EnglishScript can build a single HTML app or a prerendered site with interactive routes.
+> **Goal:** One strict, natural-English language for markup, styling, layout, and interaction. EnglishScript can build a zero-JavaScript static site, a standalone HTML/CSS/JS app, a prerendered hybrid site, or a single-HTML Pyodide app.
 
 ## 1. Design Principles
 
@@ -13,11 +13,13 @@
    - Unknown palette colors, unknown fonts, unknown look names, duplicate style properties in one block, unsafe URLs, and invalid CSS values are refused at compile time.
    - `Dress` and `Clear the look of` respect `Keep` ownership.
    - CSS rules compile into deterministic `@layer es-base, es-kind, es-look, es-layer;` buckets independent of declaration order.
-   - `prose` elements render safe formatted paragraphs, headings, tables, blockquotes, lists, links, bold, italic, and inline code purely through DOM text nodes — never `innerHTML`.
-5. **Two browser build shapes.**
+   - `prose` elements render safe formatted paragraphs, headings, tables, blockquotes, lists, links, bold, italic, and inline code purely through DOM text nodes, never `innerHTML`.
+5. **Four browser build shapes.**
+   - `python -m englishscript site.english --build-static dist/` compiles and proves the program and writes prerendered HTML files and `style.css` with no JavaScript (except a small inline theme toggle when a dark palette is declared).
+   - `python -m englishscript app.english --build-web dist/ [--ai-proxy URL]` compiles and proves the program and writes standalone `index.html`, `style.css` and `app.js` without Pyodide.
+   - `python -m englishscript site/main.english --build-hybrid dist/ [--interactive-routes PATHS] [--pyodide URL_OR_PATH]` writes prerendered HTML files and shared assets. Pyodide is loaded only on routes chosen for live interaction or when a reader starts a live example.
    - `python -m englishscript app.english --build-app app.html [--pyodide URL_OR_PATH]` compiles and proves the program, collects imported chapters, and writes one HTML file with the EnglishScript runtime and source payload embedded.
-   - `python -m englishscript site/main.english --build-hybrid dist/` writes prerendered HTML files and shared assets. Pyodide is loaded only on routes chosen for live interaction or when a reader starts a live example.
-   - Generated HTML may contain source code or other text rendered into the page. Neither browser build is a server-side secret boundary.
+   - Generated HTML may contain source code or other text rendered into the page. None of the browser builds is a server-side secret boundary.
 
 ---
 
@@ -26,43 +28,44 @@
 ### Landmarks and Containers (subkinds of `panel`, all supporting `Inside <holder>:`)
 | Kind | HTML element | Extra properties | Extra adjectives |
 |---|---|---|---|
-| `panel` | `<section>` | `title (text, if any)`, `look`, `anchor (text, if any)`, `panel` | `hidden`, `pressed` |
+| `panel` | `<section>` | `title (text, if any)`, `look`, `anchor (text, if any)`, `pointer x (number)`, `pointer y (number)`, `panel` | `hidden`, `omitted`, `pressed` |
+| `confidential panel` | `<section>` | inherits `panel` | inherits `panel` (build checks refuse confidential page text reaching client output) |
 | `header` | `<header>` | inherits `panel` | inherits `panel` |
 | `navigation` | `<nav>` | inherits `panel` | inherits `panel` |
 | `sidebar` | `<aside>` | inherits `panel` | inherits `panel` |
 | `article` | `<article>` | inherits `panel` | inherits `panel` |
 | `footer` | `<footer>` | inherits `panel` | inherits `panel` |
-| `dialog` | `<dialog>` | inherits `panel` | `opened`, `dismissed` (momentary) |
+| `dialog` | `<dialog>` | inherits `panel`, `opener (button, if any)` | `opened`, `dismissed` (momentary) |
 | `expander` | `<details>` | `summary (text, starts "")` | `opened` |
 
 ### Prose and Visuals
 | Kind | HTML element | Properties | Adjectives |
 |---|---|---|---|
-| `heading` | `<h1>`–`<h6>` | `wording`, `level` (1..6), `look`, `anchor`, `panel` | `hidden` |
-| `paragraph` | `<p>` | `wording`, `look`, `panel` | `hidden` |
-| `quote` | `<blockquote>` | `wording`, `look`, `panel` | `hidden` |
-| `prose` | `<div>` | `wording` (safe formatted Markdown subset), `look`, `panel` | `hidden` |
-| `badge` | `<span>` | `wording`, `look`, `panel` | `hidden` |
-| `divider` | `<hr>` | `look`, `panel` | `hidden` |
-| `note`, `card`, `gauge`, `picture`, `canvas`, `table`, `row`, `cell`, `code` | existing page elements | all extended with `look` | existing + `row` can be `pressed` |
+| `heading` | `<h1>`–`<h6>` | `wording`, `level` (1..6), `look`, `anchor`, `panel` | `hidden`, `omitted` |
+| `paragraph` | `<p>` | `wording`, `look`, `panel` | `hidden`, `omitted` |
+| `quote` | `<blockquote>` | `wording`, `look`, `panel` | `hidden`, `omitted` |
+| `prose` | `<div>` | `wording` (safe formatted Markdown subset), `look`, `panel` | `hidden`, `omitted` |
+| `badge` | `<span>` | `wording`, `look`, `panel` | `hidden`, `omitted` |
+| `divider` | `<hr>` | `look`, `panel` | `hidden`, `omitted` |
+| `note`, `card`, `gauge`, `picture`, `canvas`, `table`, `row`, `cell`, `code` | existing page elements | all extended with `look`; `canvas` also has `pointer x`, `pointer y` | existing + `omitted` on all, `decorative` on `picture`, `pressed` on `row` and `canvas` |
 
 ### Controls, Navigation, and Live Mounting
 | Kind | HTML element | Key properties & adjectives |
 |---|---|---|
-| `button` | `<button>` | `label`, `pressed`, `chosen`, `disabled`, `hidden` |
-| `link` | `<a>` | `wording`, `target`, `outbound` (`_blank`), `chosen` (auto `aria-current="page"` on matching `#/...` routes) |
-| `field` | `<input>` | `wording`, `hint`, `label`, `format`, optional `expecting a <type>`, typed read-only `value`, `valid` (worked out from the current wording), `entered`, `changed`, `disabled`; legacy `invalid` mark |
-| `editor` | `<textarea>` | `wording`, `hint`, `label`, `line count`, optional `expecting a <type>`, typed read-only `value`, `valid` (worked out from the current wording), `changed`, `disabled`; legacy `invalid` mark |
-| `toggle` | `<input role="switch">` | `label`, `checked`, `disabled`, `changed` |
-| `checkbox` | `<input type="checkbox">` | `label`, `checked`, `disabled`, `changed` |
-| `slider` | `<input type="range">` | `label`, `level`, `minimum`, `maximum`, `step`, `disabled`, `changed` |
-| `menu` / `option` | `<select>` / `<option>` | `hint`, `disabled` / `wording`, `picked` |
-| `router` | `window.location.hash` | `path` (starts `"/"`), `changed` (momentary) |
-| `keyboard` | window shortcuts | supports single keys and chords (`"Mod+k"`, `"Ctrl+s"`, `"Escape"`) |
+| `button` | `<button>` | `label`, `pressed`, `chosen`, `disabled`, `hidden`, `omitted` |
+| `link` | `<a>` | `wording`, `target`, `outbound` (`_blank`), `chosen` (auto `aria-current="page"` on matching `#/...` routes), `hidden`, `omitted` |
+| `field` | `<input>` | `wording`, `hint`, `label`, `format` (`plain`, `password`, `email`, `search`, `numeric`, `date`, `url`), optional `expecting a <type>` (built-in `email` needs no declaration), typed read-only `value`, `valid` (worked out from the current wording), `entered`, `changed`, `disabled`, `hidden`, `omitted`; legacy `invalid` mark |
+| `editor` | `<textarea>` | `wording`, `hint`, `label`, `line count`, optional `expecting a <type>`, typed read-only `value`, `valid` (worked out from the current wording), `changed`, `disabled`, `hidden`, `omitted`; legacy `invalid` mark |
+| `toggle` | `<input role="switch">` | `label`, `checked`, `disabled`, `changed`, `hidden`, `omitted` |
+| `checkbox` | `<input type="checkbox">` | `label`, `checked`, `disabled`, `changed`, `hidden`, `omitted` |
+| `slider` | `<input type="range">` | `label`, `level`, `minimum`, `maximum`, `step`, `disabled`, `changed`, `hidden`, `omitted` |
+| `menu` / `option` | `<select>` / `<option>` | `hint`, `label`, `disabled`, `hidden`, `omitted` / `wording`, `picked`, `omitted` |
+| `router` | `window.location.hash` | `path` (starts `"/"`), `changed` (momentary), `omitted` |
+| `keyboard` | window shortcuts | supports single keys and chords (`"Mod+k"`, `"Ctrl+s"`, `"Escape"`), `omitted` |
 
 ### Unnamed elements inside a holder
 
-For one-off content, W2 lets an `Inside` block say what to make without giving every element a name and a separate holder property:
+For one-off content, an `Inside` block lets you say what to make without giving every element a name and a separate holder property:
 
 ```text
 There is a navigation called Top Nav.
@@ -170,24 +173,40 @@ Every field has a label.
 Every picture is captioned or decorative.
 ```
 
-The label check covers fields, editors and menus. The picture check verifies that a caption or decorative mark is present. The contrast check evaluates resolvable text and background colors for base, hovered, focused and chosen looks in light and dark modes. It uses WCAG AA or AAA contrast thresholds. Dynamic or inherited colors it cannot resolve are skipped. These are focused checks of declared looks and accessible text, not a complete accessibility audit. See [the page library](PAGE.md#accessibility-checks) for `--strict-a11y` and its limits.
+The label check covers fields, editors and menus. The picture check verifies that a caption or decorative mark is present. The contrast check evaluates resolvable text and background colors for base, hovered, focused and chosen looks in light and dark modes, using WCAG AA or AAA thresholds. In `--lint`, a look that sets only a text color or only a background is compared with the page's colors. On a running page, each visible element is checked with the colors it inherits from its panels. Unresolvable dynamic colors, pictures behind text, filters and outside style sheets are not checked. These are focused checks of declared looks and accessible text, not a complete accessibility audit. See [the page library](PAGE.md#accessibility-checks) for `--strict-a11y` and its limits.
 
 Supported rule categories include:
 - **Layout:** `Row`, `Stack`, `Grid of <n> columns`, `Grid of <n> pixels and the rest`, `Columns of ...`, `Auto grid of at least <n> pixels`, `Gap is <n> pixels`, `Spanning <n> columns`, `Spanning all columns`, `Items aligned to the center|start|end|stretched`, `Items spaced apart|centered|at the start|at the end`, `Align self to the ...`, `Wrapped`, `Growing`, `Fixed size`, `Pushed to the left|right`, `Centered block`.
 - **Positioning & Sizing:** `Full width`, `Full height`, `Full screen height`, `Width is <n> pixels | <p>% | at most <n> pixels [, centered] | at least <n> pixels`, `Height is ...`, `Sticky at the top|bottom`, `Sticky <n> pixels from the top`, `Fixed at the top right`, `Layer is <n>`, `Scrollable [up to <n> pixels]`, `Scroll horizontally`, `Clipped`.
-- **Surface & Borders:** `Background is <color>`, `Vellum grain`, `Border is none | double in <color> | dotted in <color> | <n> pixels [solid|double|dotted|dashed] in <color>`, `Top/Bottom/Left/Right border is ...`, `Outline is <n> pixels in <color> [, offset by <n> pixels]`, `Rounded corners are <n> pixels`, `Pill shaped`, `Shadow is none|soft|raised|deep|crisp [of <n> pixels] in <color>`, `Opacity is <p>%`.
+- **Surface & Borders:** `Background is <color>`, `Vellum grain`, `Border is none | double in <color> | dotted in <color> | <n> pixels [solid|double|dotted|dashed] in <color>`, `Top/Bottom/Left/Right border is ...`, `Outline is <n> pixels in <color> [, offset by <n> pixels]`, `Rounded corners are <n> pixels`, `Pill shaped`, `Shadow is none|soft|raised|deep | crisp [of <n> pixels] in <color>`, `Opacity is <p>%`.
 - **Typography:** `Font is <Name>`, `Text color is <color>`, `Text size is <n> pixels`, `Fluid text size from <lo> to <hi> pixels`, `Line height is <n>`, `Letter spacing is <n> pixels`, `Text aligned to the left|center|right`, `Bold text`, `Medium text`, `Normal text`, `Italic text`, `Small caps`, `Uppercase text`, `Lowercase text`, `Underlined text`, `No underline`, `Struck through`, `Oldstyle numbers`, `Tabular numbers`, `Drop cap in <color>`, `Balanced text`, `Preformatted`, `Single line`, `Not selectable`.
 - **Motion & Interaction:** `Pointer cursor`, `Default cursor`, `Lifted by <n> pixels`, `Scaled to <p>%`, `Smooth transition over <s> seconds`, `Fade in over <s> seconds`, `Slide up over <s> seconds`.
 
-### Imperative Styling & Sandbox Execution
+### Imperative Styling, Routes, and Sandbox Execution
 - `Dress <thing> as <Look>.`, `Layer <Look> onto <thing>.`, `Strip <Look> from <thing>.`, `Clear the look of <thing>.`
 - `Style <thing>:` block with live expressions (`Background is the swatch.`, `Opacity is the strength.`, `Width is the share.`, `Gap is the spacing pixels.`).
 - `Arrange <panel> as a grid of the columns with a gap of 12 pixels.`
-- `Use the sandbox library.` provides `the run output of`, `the run status of`, `the lint report of`, `the proof report of`, and `the bundled wording of`, while `Mount <source> into <panel>.` runs live scoped nested EnglishScript apps without affecting host styles or routes.
+- `the current route` and `the current theme`, plus guarded routes (`At "/admin", when <condition>:`) whose views stay omitted unless a guard holds, and page proofs (`Checkout is provably disabled when ...`, `mounted only when ...`).
+- `Use the sandbox library.` provides `the run output of`, `the run status of`, `the lint report of`, `the proof report of`, `the explanation of`, `the section outline of`, and `the bundled wording of`, while `Mount <source> into <panel>.` and `Clear the mount on <panel>.` run and clear live scoped nested EnglishScript apps without affecting host styles or routes.
 
 ---
 
-## 4. Packaging a Single-HTML WebAssembly App
+## 4. Packaging a Browser Build
+
+**Static site (zero JavaScript, except a small theme toggle if dark mode is declared):**
+
+```bash
+python -m englishscript site.english --build-static dist/
+```
+
+**Standalone HTML/CSS/JS web app (no Pyodide):**
+
+```bash
+python -m englishscript app.english --build-web dist/
+python -m englishscript app.english --build-web dist/ --ai-proxy https://api.example/ai
+```
+
+**Single-HTML WebAssembly app (Pyodide):**
 
 ```bash
 python -m englishscript examples/web_studio.english --build-app docs/studio.html

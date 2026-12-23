@@ -155,6 +155,10 @@ A customer response is text where:
         self.assertIn("quoted text after", caught.exception.message)
         self.assertIn('it must contain "ORD-42"', caught.exception.hint)
 
+    def test_a_verb_of_the_program_named_compose_wins(self):
+        source = 'To compose mail:\n  Say "Written.".\n\nCompose mail.\n'
+        self.assertEqual(run_output(source), ["Written."])
+
     def test_semantic_type_checks_hard_rules_on_construction_and_write(self):
         with self.assertRaises(EnglishError) as caught:
             compile_source(self.semantic_reply('"Hello there."'))

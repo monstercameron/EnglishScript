@@ -148,7 +148,7 @@ When translating between English and Spanish with different identifier names (fo
 What is implemented today:
 
 - Modular language front ends in `englishscript/_languages/` (`en`, `es`) parsing strictly into one shared typed syntax tree.
-- Exact source-mapped lowering into canonical core English so Spanish programs compile, prove, lint, test, format, build natively, and run through the one existing core compiler, prover, and runtime.
+- Exact source-mapped lowering into canonical core English so Spanish programs compile, prove, lint, test, format, and run through the one existing core compiler, prover, and runtime. The native build doesn't take Spanish programs yet, because the program it builds can't write its messages in Spanish. It says so and stops.
 - Full Spanish error rendering (headings, fixed words, rule texts, and common diagnostics) with exact Spanish line and column pointers.
 - Support for kinds, records, adjectives (stored and worked out), `Whenever`/`Cuando` reactions, things, variables, booleans, lists, sets, maps, `If`/`Otherwise`, `Repeat`, `While`, `For each`, verbs and worked-out values with promises, rules, `Try`/`Fail`, `Say` with fill-ins, examples, and chapters.
 

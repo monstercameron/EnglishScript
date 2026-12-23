@@ -43,7 +43,7 @@ Say "{Smaug's name} now sits on {Smaug's hoard}."
 For example, the hoard of Smaug is $2,700.
 ```
 
-The compiler is plain Python with no third-party dependencies, and it uses no AI. Its reading of the source is deterministic. A program that calls a model still depends on the model's reply.
+The compiler is plain Python (3.10 or newer) with no third-party dependencies, and it uses no AI. Its reading of the source is deterministic. A program that calls a model still depends on the model's reply.
 
 Run `python -m englishscript` from the checkout or install the development package in a virtual environment with `python -m pip install .`. The installed command is `englishscript`. The wheel includes the native runtime sources and the Lean model. The site, example projects and study tools stay in the checkout.
 
@@ -84,7 +84,7 @@ python -m englishscript test apps/red-syntax
 
 [Follow the story as a state machine](apps/red-syntax/progress.md). Losing the first rival battle still advances the story. The badge and TM34 arrive at different times. The campaign tests check the arrows against the action that changes the stage, then compare the timing with three recorded playthroughs.
 
-For a business decision, try `python -m englishscript apps/maintenance/desk.english --decision assess`. It prints an HTML review of the [ticket assessment](apps/maintenance/desk.english#L47). At exactly $200 the approval check lets the ticket continue. At $200.01 it stops the assessment before the first judge call. The review links those outcomes to the condition and the early exit.
+For a business decision, try `python -m englishscript apps/maintenance/desk.english --decision assess`. It prints an HTML review of the [ticket assessment](apps/maintenance/desk.english#L47). The page starts with the numbered steps. Then it says what happens just below, at and above each limit: at exactly $200 the ticket continues, and at $200.01 the assessment stops before the first judge call. If another sentence tests the same limit, the page lists it.
 
 The [relationships and history examples](docs/SYNTAX.md#named-relationships-and-event-history) show how to answer two different questions. Who looks after this device today? Has this person ever visited? The first answer comes from a current reference. The second needs recorded events and can be unknown.
 
@@ -159,7 +159,7 @@ This is a development checkout. Some syntax and project features shown here are 
 | | |
 |---|---|
 | **[The treatise](https://monstercameron.github.io/EnglishScript/)** | The argument for the language, with examples that run where they stand, and a chapter on agents and what a program means. |
-| **[The playground](https://monstercameron.github.io/EnglishScript/playground.html)** | An editor that marks your program as a teacher would, with corrections you can accept, thirty examples (including a self-hosted mini expression compiler, 4-system provable guardrails, value records, maps, sets, tagged unions, dates, reusable components, and Pyodide async), and a list of how to say things. |
+| **[The playground](https://monstercameron.github.io/EnglishScript/playground.html)** | An editor that marks your program as a teacher would, with corrections you can accept, thirty-two examples (including a self-hosted mini expression compiler, 4-system provable guardrails, value records, maps, sets, tagged unions, dates, reusable components, and Pyodide async), and a list of how to say things. |
 | **[Demos & new syntax](https://monstercameron.github.io/EnglishScript/demos.html)** | Public runnable walkthrough of records, recursive tagged unions, returning verbs, typed maps and sets, dates, cleanup, JSON, chapter aliases, components, keyed lists, and debounced async. The hosted examples may lag this development checkout. |
 | **[Async & components app](https://monstercameron.github.io/EnglishScript/async_demo.html)** | A standalone single-HTML Pyodide WebAssembly app demonstrating debounced search with automatic cancellation, live browser fetch (`pyfetch`), background clock ticks, dates, tagged unions, and encapsulated keyed components. |
 | **[EnglishScript Studio](https://monstercameron.github.io/EnglishScript/studio.html)** | A standalone single-HTML web application written entirely in EnglishScript — markup, palettes, looks, hash routing, dialogs, and System 3 proofs. |
@@ -173,6 +173,11 @@ This is a development checkout. Some syntax and project features shown here are 
 | **[The grammar](https://monstercameron.github.io/EnglishScript/reference.html)** | Every sentence the compiler accepts. Its examples run in the page, and the test suite runs them too. |
 | **[The machinery](https://monstercameron.github.io/EnglishScript/how.html)** | How a compiler written in Python runs in a browser, and what that costs. |
 | **[Risks and open questions](https://monstercameron.github.io/EnglishScript/concerns.html)** | Forty-two concerns about the design, each measured against the compiler and given a verdict. |
+| **[The page library](https://monstercameron.github.io/EnglishScript/page.html)**, **[Web apps](https://monstercameron.github.io/EnglishScript/web.html)** and **[In an editor](https://monstercameron.github.io/EnglishScript/editors.html)** | How to write a web page, style it and publish it, and how to use the language server. |
+| **[Building an executable](https://monstercameron.github.io/EnglishScript/native.html)** | How to turn a program into one file that runs without Python, and what is refused. |
+| **[Other languages](https://monstercameron.github.io/EnglishScript/languages.html)** | Programs written in Spanish, and translating them to English and back. |
+| **[The proof guide](https://monstercameron.github.io/EnglishScript/proofs-spec.html)** and **[Research](https://monstercameron.github.io/EnglishScript/research.html)** | What the prover can and can't settle, and the work this design draws on. |
+| **[The reader study](https://monstercameron.github.io/EnglishScript/study/)** | Twenty minutes of reading and changing short programs. It measures whether people who don't know EnglishScript can do it. [How it works and what is known so far](https://monstercameron.github.io/EnglishScript/reader-study.html). |
 
 The site is dressed as a printed English book: blackletter, the Fell types and Garamond.
 
@@ -190,7 +195,7 @@ Run `python -m unittest tests.test_red_campaign` for the controller replay and `
 
 **[Maintenance Desk](apps/maintenance/README.md)** is a complete application written in EnglishScript. It takes a facilities inbox, gets a trade and urgency from System 1, asks System 2 for handoffs and second opinions, and applies System 0 budget and crew limits to produce a shift plan. Its Windows launcher includes a replayable six-ticket demo.
 
-The compiler needs Python 3 and has no third-party Python dependencies.
+The compiler needs Python 3.10 or newer and has no third-party Python dependencies.
 
 ```bash
 python -m englishscript
@@ -214,7 +219,18 @@ python -m englishscript examples/invoices.english
 | `--simplify FILE [--json]` | Suggests shorter numeric expressions for self-contained files, and calculations or closed policies without unused `Let` values, repeated checks or unreachable branches. Each suggestion needs a symbolic equivalence check. The command leaves the file untouched. |
 | `--diff OLD NEW --baseline-pin sha256:…` | Checks the earlier program and its chapters against the supplied digest before comparing behavior. A changed or inconclusive result exits with a nonzero status. |
 | `--check-amendment CURRENT PROPOSED` | Checks whether the proposed constitution preserves supported rules, including those from imported chapters. |
-| `--describe --role KIND` | Lists operations available to a role and shows public conditions without disclosing private details. |
+| `--describe --role KIND` | Lists operations available to a role and shows public conditions without disclosing private details. Add `--ask "What may a customer do?"` to ask one question. |
+| `--decision NAME` | Prints an HTML page about one verb: its steps, limits, checks, reactions and failures, each with its line. |
+| `--certificate` | Prints what the program guarantees, sorted into proved, proved under an assumption, and only tested or judged. |
+| `--questions` | Lists what the program leaves open, such as a subtraction nobody checked. |
+| `--challenge` | Looks for a series of actions that breaks a promise. |
+| `--why LINE` and `--what-if-removed LINE` | Say why a line is there, and what would change without it. |
+| `--report-perf` | Says how each loop runs, what slows it and what to change. |
+| `--synthesize FILE --target VERB` | Checks proposed steps for a verb that so far only has promises. The steps come from `--candidate FILE` or from a model with `--model SPEC`. |
+| `--eval --model SPEC` | Tests taught concepts against the cases kept back for that. |
+| `native FILE -o PROGRAM` | Builds an executable that needs no Python. See [docs/NATIVE.md](docs/NATIVE.md). |
+| `migrate UPGRADES DATA --to VERSION --output FILE` | Applies checked upgrades to a JSON file of records and writes a new file. |
+| `--build-app`, `--build-static`, `--build-web`, `--build-hybrid`, `--build-places` | Build a web page or site, or one program for each place that a program runs in. See [docs/WEB.md](docs/WEB.md). |
 | `--language en` or `--language es` | Reads the shared English and Spanish subset. Add `--glossary FILE.json` for project names or `--translate-to en` or `--translate-to es` to print a checked translation without running the program. |
 | `causes FILE [--event N] [--json]` | Runs a self-contained program and reports observed links between a change and the reactions it triggered. Omits state values. |
 | `check-upgrade CURRENT CANDIDATE --reaction N [--pin DIGEST] [--json]` | Checks a proposed change to one reaction body in isolation. Shows both chapter pins and the changed lines. Leaves files and live programs alone. |
@@ -223,7 +239,7 @@ python -m englishscript examples/invoices.english
 | `--lint` | Lists every problem at once, with advice and warnings, and runs nothing. The exit status is 1 if there is an error. |
 | `--lint --json` | The same, as data, for an editor or an agent. |
 | `--test` | Carries the program out with nothing said, asked or written, and reports every `For example`, going on past one that does not hold. |
-| `--prove` | Checks every promise (`In every case`, `works only when`, `By the end`, `Each time round`) and every `never`/`always` rule before running, and prints a ledger of what held, failed or could not be told. |
+| `--prove` | Checks every promise (`In every case`, `works only when`, `By the end`, `Each time round`) and every `never`/`always` rule before running, and prints a ledger of what held, failed or could not be told. A rule it can't settle is listed as `CAN'T TELL for every change` and is still checked while the program runs. |
 | `--prove --write-case FILE` | Also writes the first failing case to `FILE` (a replayable JSON transcript for `Judge` failures, or plain-English case notes for verb and value failures). |
 | `--trace` | Says each sentence as it is carried out, indented by depth, and what set off each reaction. |
 
@@ -313,15 +329,37 @@ Go- and JavaScript-style scaling features make full web applications clean to wr
 | Use a library | `Use the vulkan library.`, `Use the page library.` |
 | Use another file | `Use the calendar chapter.`, `Use the billing chapter as billing.`, `Use the calendar chapter of the almanac book.`, and in the chapter, `This chapter shares only leapness and weekday.` |
 | Test | `For example, the hoard of Smaug is $12,000.` |
+| Rules about the past | `A patient's chart version may never decrease.`, `Once an order is shipped, it may never become cancelled.`, `An order may never become shipped before it is paid.` |
+| Relations between things | `A junior (clinician) reports to a senior (clinician) when:`, used as `If Ana reports to Lin:` |
+| A value for each item | `the list of n * 2 for each n in the numbers where n is more than 4`, also `the set of`, `the total of` and `the product of` |
+| Values worked out before running | `Let the squares (list of numbers) always be worked out before running:` |
+| Search for an answer | `Find whole numbers x and y at least 0 where:`, with `Maximize`, `Minimize`, `Prefer:` and `If none exists:` |
+| Try something without doing it | `Suppose:`, `Consider these possibilities:` |
+| Undo a step | `Do as a step called "new chart":`, then `Undo the step called "new chart".` |
+| Give values one at a time | `To count the evens up to a limit (number), giving each (number):` with `Give the next value n.` |
+| Domains and intervals (needs the header `EnglishScript 1.35.` or later) | `A probability belongs to [0, 1].`, `A quantity is ℕ₀.` |
+| Another language | `Este programa está escrito en español.` as the first line |
 | Promise | `In every case, ...`, `This verb works only when ...`, `This verb changes only ...` (or `This verb changes nothing.`), `By the end, ...`, `Each time round, ...` |
 
 </details>
 
-Types are `number`, `money`, `text`, `percent`, `yes or no`, `date`, any kind or tagged union you describe, `list of ...`, `map from ... to ...`, and `set of ...`. Comments start with `#`. Layout carries the nesting: one sentence to a line, a colon and an indent for a block.
+Types are `number`, `money`, `text`, `percent`, `yes or no`, `date`, `time`, measures whose units the program describes (`A kilometre is 1,000 metres.`), any kind or tagged union you describe, `list of ...`, `map from ... to ...`, and `set of ...`. Comments start with `#`. Layout carries the nesting: one sentence to a line, a colon and an indent for a block.
 
 **Chapters and books.** A program can be split over files. A chapter is a file, a book is a folder of them, chapters can be imported under Go-style aliases (`Use the billing chapter as billing.`), and a chapter says in its first sentence which of its words other files may use.
 
-**Libraries.** Built-in libraries include [`page`](docs/PAGE.md) (declarative markup, palettes, looks, components, keyed lists, hash routing, and single-HTML WebAssembly bundling in [`docs/WEB.md`](docs/WEB.md)), `web` (typed HTTP/browser `fetch` requests), `sandbox` (in-browser compiler/prover workbench), and [`vulkan`](docs/VULKAN.md) (shaded triangles on a real graphics card).
+**Libraries.** A program asks for a library by name, as in `Use the page library.`
+
+| Library | What it adds |
+|---|---|
+| [`page`](docs/PAGE.md) | Web pages: markup, palettes, looks, components, keyed lists, addresses, and [one-file web apps](docs/WEB.md). |
+| `web` | Typed requests to other sites and `fetch` in the browser. |
+| `service` | Reads typed requests from a host program and replies to them. |
+| `system` | The command line, environment values, folders, file names and checksums. |
+| `random` | Seeded, repeatable randomness. |
+| `calculus`, `dynamics` and `tensors` | Slopes, integrals, simulations and neural networks. |
+| `decisions` | Waiting for a person's decision. |
+| `sandbox` | The compiler and prover inside a page. |
+| [`vulkan`](docs/VULKAN.md) | Shaded triangles on a real graphics card. |
 
 ## Examples
 
@@ -349,7 +387,12 @@ Types are `number`, `money`, `text`, `percent`, `yes or no`, `date`, any kind or
 | `examples/web_studio.english` | Single-HTML EnglishScript web app with palettes, looks, hash routing, dialogs, and live System 3 proofs. |
 | `examples/triangle.english` | A shaded triangle drawn in characters, following the steps of a Vulkan program without a graphics card. |
 | `examples/gpu_triangle.english` | The same triangle on a real graphics card, through the Vulkan API. |
-| `examples/sha256.english` | SHA-256 from first principles, in a language with no bit operators, remainders or arrays. It agrees with other implementations. |
+| `examples/four_systems.english` | A claim handled by exact rules, a judge, a model and a proof in one file. |
+| `examples/revision_lab.english` | Two proved rewrites of a verb while the program runs, and a return to the first version. |
+| `examples/mini_compiler.english` | A small compiler for arithmetic, written in EnglishScript. |
+| `examples/showcase_1_0.english` | Named value types, privacy, retries, several currencies, randomness and proofs. |
+| `examples/tienda_es.english` and `examples/gremio_es.english` | Programs in Spanish. `tienda_en` and `gremio_en` are the same programs in English. |
+| `examples/sha256.english` | SHA-256 from first principles, using only whole numbers, halving and `is divisible by`. It agrees with other implementations. |
 
 </details>
 
@@ -377,10 +420,11 @@ Types are `number`, `money`, `text`, `percent`, `yes or no`, `date`, any kind or
 - **EnglishScript is controlled English.** Each sentence must match a declared language form. `Use structured English.` adds fixed front-end patterns, not arbitrary paraphrases.
 - **Model features need a provider.** A `Recognize` result is a judge's opinion. `Extract` checks evidence against its source. Other model replies need their own declared validation before the program can rely on them.
 - **Proofs cover a defined fragment.** System 3 proves stated propositions within the logic it supports and under visible assumptions. An example tests one execution. Neither discovers missing requirements.
-- **Native builds are experimental.** `python -m englishscript native program.english -o program` builds one executable that needs no Python. It refuses programs that use a model, libraries or waiting. See [docs/NATIVE.md](docs/NATIVE.md) for what it takes and how to build for another system.
+- **Native builds cover part of the language.** `python -m englishscript native program.english -o program` builds one executable that needs no Python. It takes things, rules, verbs, `Try`, `Whenever`, `Keep`, waiting and libraries written in English. It refuses models, judges, web pages, files and the web, and names the first sentence it can't translate. See [docs/NATIVE.md](docs/NATIVE.md).
 - **Physical units carry their dimensions.** Declare `A speed is length per time.` and the compiler can check a calculation in kilometres per hour. It rejects an attempt to add a distance to a time. See the [worked example](docs/SYNTAX.md#188-integrated-examples-from-development-milestones-120136).
 - **Plurals follow a rule.** An irregular form must be declared, as in `A child (plural children) has ...`.
-- **No general external package registry.** The compiler includes `page`, `web`, `sandbox` and `vulkan`, with no third-party Python runtime dependencies.
+- **No general external package registry.** A project can use the built-in libraries and libraries in its own folder.
+- **Whether people read it well is not yet known.** The [reader study](docs/READER_STUDY.md) has answers from models and none from people.
 
 Where the design will strain has been looked at properly. Forty-two concerns were measured against the compiler one by one, and an adversarial review of the reference found twenty-four more things to settle. The verdicts, the figures and what matters most are in **[docs/CONCERNS.md](docs/CONCERNS.md)**.
 
@@ -389,17 +433,21 @@ Where the design will strain has been looked at properly. Forty-two concerns wer
 | Path | What is there |
 |---|---|
 | `englishscript/` | The compiler: `lexer.py` splits the source into sentences, `compiler.py` reads, checks and compiles each one into a Python function in a single pass, `prover.py` checks promises and rules with exact rational linear arithmetic, `runtime.py` holds what exists while a program runs, `linter.py` reports every problem at once, and `tour.py` is the guided tour. `server.py` and `rename.py` are the editor tools. |
+| `englishscript/native/`, `runtime/` | The builder for executables, and the C code that every built program shares. |
+| `lean/` | Models of the language in Lean, with proofs about them. |
+| `apps/` | Larger programs: the [Maintenance Desk](apps/maintenance/README.md), the [Notification Bouncer](apps/bouncer/README.md), [Grand English](apps/grand-english/README.md) and the [Red campaign project](apps/red-syntax/README.md). |
+| `site/` | The website's own source, written in EnglishScript and Markdown. |
 | `englishscript/libraries/` | The libraries a program can `Use`. Its `__init__.py` explains how to write one. |
 | `examples/` | The example programs. `examples/almanac/` and `examples/tasks/` are books of chapters. |
 | `tests/` | The test suite. |
 | `docs/` | The reference and the other documents, and the site that GitHub Pages serves. |
-| `tools/` | `build_site.py` builds what the site loads, `pages.py` prints the Markdown documents as pages, and `research/` holds the scripts behind `docs/CONCERNS.md`. |
+| `tools/` | `build_site.py` builds what the site loads, `reader_study.py` runs and scores the reader study, and `research/` holds the scripts behind `docs/CONCERNS.md`. |
 
 ```bash
 python -m unittest discover -s tests
 ```
 
-The tests that draw on a graphics card skip themselves where there is no Vulkan driver.
+The tests that need a graphics card, Lean, Clang or Zig skip themselves where it is missing.
 
 After changing the compiler, an example or one of the Markdown documents in `docs`, rebuild what the site loads. Tests fail if any of it is out of date.
 
@@ -417,7 +465,7 @@ python -m http.server --directory docs
 
 This repository began in June 2023 as a notebook that asked GPT-3.5 to translate English sentences into JavaScript. That experiment's files have been removed; they are in the history at commit `90340fd`.
 
-The present compiler takes the opposite approach. It uses no language model, and it refuses what it cannot read in exactly one way. A language model's natural place is in front of it: rewriting loose English into this strict form, with the compiler as the judge of whether the result is unambiguous. That step is not built.
+The present compiler takes the opposite approach. It uses no language model, and it refuses what it cannot read in exactly one way. A language model's natural place is in front of it: rewriting loose English into this strict form, with the compiler as the judge of whether the result is unambiguous. For the steps of a single verb that exists: `--synthesize` takes a model's proposal and accepts it only if every promise is proved. Rewriting a whole loose text is not built.
 
 Most of the code here was written by AI models (Claude) under a person's direction, with one model reviewing another's changes to the compiler.
 

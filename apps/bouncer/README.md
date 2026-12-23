@@ -20,7 +20,7 @@ See **[WRITEUP.md](WRITEUP.md)** for the full architecture write-up, proof break
 ## Quick Start
 
 ```powershell
-# 1. Verify all 24 System 3 proofs + 3 world rules
+# 1. Verify all 25 System 3 proofs + 3 world rules
 .\apps\bouncer\Run.ps1 -Mode Prove
 
 # 2. See System 3 catch a broken weighted-score policy with exact counterexamples

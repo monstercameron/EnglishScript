@@ -1,50 +1,22 @@
 # To do
 
-[Jump to the 118-issue feature review](#feature-review-for-december-12-2026).
+[Jump to the review of 118 features](#feature-review-for-december-12-2026).
 
-## Release boundary
+## Open
 
-- Keep work on `codex/language-integration` marked unreleased. The recorded release is 1.13.0. `python -m englishscript --version` reports the live parser ceiling.
-- After a Page library change, inspect the dependency hashes and refresh them with `python -m englishscript update apps/red-syntax`. Check the lock with `python -m englishscript install apps/red-syntax` and run all 404 examples with `python -m englishscript test apps/red-syntax`.
-- After documentation and source changes settle, run `python tools/build_site.py`, `python -m unittest tests.test_site`, and the full test suite.
+- **#138 Reader study.** Send <https://monstercameron.github.io/EnglishScript/study/> to at least two readers in each role, score their files with `python tools/reader_study.py report FOLDER` and publish the totals in `docs/READER_STUDY.md`. Models have answered it; people haven't.
+- **A release.** The last recorded release is 1.13.0. Everything since then is under "Unreleased" in `CHANGELOG.md`. Choosing a number and cutting a release has not been done.
 
-## Existing release hardening
+## Before every merge
 
-The [follow-up review](docs/RESEARCH.md#49-follow-up-on-the-release-reviews) records the regression checks for #7, #8, #12 and #110. The generated-case checks for #7 now pass on the CLI and Pyodide.
-
-- Keep recursive generator tests in both environments. The CLI tests reproduce a shrunk failure with distinct nested records and reject impossible uniqueness constraints.
-- Check explanatory output when a helper gains access to private evidence indirectly. Distinguish local output from release to another reader.
-- Recheck effects and evidence whenever a library adds an external operation. Verify that calling the operation through a helper preserves the same restrictions.
-
-## Unreleased feature series through 1.19.0
-
-The focused suites for #13–16 and #111–112 passed 82 tests at the review checkpoint. The feature review below tracks the current acceptance decisions.
-
-| Version | Issue | Feature | Remaining work |
-|---|---:|---|---|
-| 1.14.0 | #13 | `Recognize` with calibrated abstention | Preserve replay, judge and multi-label regression checks. |
-| 1.15.0 | #14 | Grounded `Extract` | Preserve nested replay, provenance, missing values and typed evidence checks. |
-| 1.16.0 | #15 | Role projected views | Review privacy, field selection and serialization boundaries. |
-| 1.17.0 | #111 | Semantic collection filtering | Preserve budget, batching, caching and stable ordering checks. |
-| 1.18.0 | #16 | Hybrid site builder | Review generated routes, lazy loading and current browser behavior. |
-| 1.19.0 | #112 | Verified calculations and predicates | Review the expression fragment, proof obligations and failure behavior. |
-
-## Recent proposals
-
-The review below records acceptance decisions for each proposal.
-
-- **#135 Event history** passed the identity, rollback, replay and incomplete-history checks. The map and dialogue now consult the same recorded victory.
-- **#136 Named relationships:** Test reverse queries through identity, transfer, deletion, privacy and rollback. Keep one explicit stored reference as the source of truth.
-- **#138 Reader study:** Send <https://monstercameron.github.io/EnglishScript/study/> to at least two readers in each role, score their files with `tools/reader_study.py report` and publish the totals in `docs/READER_STUDY.md`. Models have answered it; people haven't.
+- After a change to the page library, run `python -m englishscript update apps/red-syntax`, then `python -m englishscript test apps/red-syntax` (404 examples).
+- After a change to rules, lifecycles or the campaign's chapters, run `python -m unittest discover -s apps/red-syntax`. It takes about a minute and a half and is not part of the main suite.
+- When the sources and documents have settled, run `python tools/build_site.py` and then `python -m unittest discover -s tests`.
+- When a library gains an external operation, check that calling it through a verb of the program keeps the same limits.
 
 ## Feature review for December 12, 2026
 
-This review tracks the 118 issues open when the review began. The integration branch is unreleased. Each completed row records a verified implementation and a GitHub closure. Other rows record the most important remaining gap or design boundary.
-
-- **Completed (20)**. Verified on the integration branch and closed on GitHub.
-- **Partial (86)**. Part of the proposal works. The row identifies missing capability or integration.
-- **Design limit (10)**. The current design is deliberately narrower or requires a policy choice.
-- **Validation (2)**. Evidence is incomplete. The remaining work includes testing or research.
+The review covers the 118 issues that were open when it began. 117 are closed. A closed row names what works, its limits, and the source or test. Only #138 is still open.
 
 ### Rules, evidence and interfaces
 
@@ -196,9 +168,5 @@ This review tracks the 118 issues open when the review began. The integration br
 |---|---|---|---|
 | [#135](https://github.com/monstercameron/EnglishScript/issues/135) Event history | Completed | Two active customers retain distinct counts and dates through rollback, replay and hypothetical changes. One victory list supplies map and dialogue checks against both original flags. | `tests/test_history.py` |
 | [#136](https://github.com/monstercameron/EnglishScript/issues/136) Relationships | Completed | Identity, transfer, deletion, rollback and privacy match explicit reference queries. Ambiguous possessives now suggest both named and explicit forms. | `tests/test_relationship_hints.py` |
-| [#137](https://github.com/monstercameron/EnglishScript/issues/137) Decision review | Done | One page follows a decision from its steps through limits, ordered checks, values, reactions and failures to the exact source, lists other sentences with the same limit, and withholds private details. Models did no better with it than with the whole chapter. Whether people do is part of #138. | `tests/test_decision_zoom.py`, `tests/test_decision_view.py`, `docs/READER_STUDY.md` |
-| [#138](https://github.com/monstercameron/EnglishScript/issues/138) Reader study | Validation | A public study page, an answer key checked by running the programs, scoring by running each edit, and a pilot with two models. The pilot with people remains. | `tests/test_reader_study.py`, `docs/READER_STUDY.md` |
-
-## Native work
-
-`runtime/` and `tests/test_native_*.py` contain experimental C and LLVM work. Verify the supported platforms, runtime behavior and complete build path before describing a native backend as complete.
+| [#137](https://github.com/monstercameron/EnglishScript/issues/137) Decision review | Completed | One page follows a decision from its steps through limits, ordered checks, values, reactions and failures to the exact source, lists other sentences with the same limit, and withholds private details. Models did no better with it than with the whole chapter. Whether people do is part of #138. | `tests/test_decision_zoom.py`, `tests/test_decision_view.py`, `docs/READER_STUDY.md` |
+| [#138](https://github.com/monstercameron/EnglishScript/issues/138) Reader study | Open | A public study page, an answer key checked by running the programs, scoring by running each edit, and a pilot with two models. The pilot with people remains. | `tests/test_reader_study.py`, `docs/READER_STUDY.md` |

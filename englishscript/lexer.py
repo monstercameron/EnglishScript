@@ -301,8 +301,8 @@ RULES = {
                            'is not "if any" points at it.', "7.5"),
     "fail": ("running", '"Fail because" stops the program, unless a "Try" around it catches the problem.', "8.5"),
     "loop_limit": ("running", 'A "While" loop has to end: I stop one after 1,000,000 rounds.', "8.3"),
-    "depth": ("running", "A verb, a worked-out value or a reaction may set off itself, but not more than 200 "
-                         "levels deep.", "9.1"),
+    "depth": ("running", "A verb or a worked-out value may use itself up to 2,000 levels deep, and reactions "
+                         "may set off reactions up to 200 levels deep.", "9.1"),
     "library_run": ("running", "A library's own fault is the library's, not the program's.", "9.4"),
     "conversion": ("kinds", 'A value is read as another type with "as": text as a number, money, a percent, yes or '
                             "no, a choice or a pattern; a number as money and money as a number; a choice as a number "

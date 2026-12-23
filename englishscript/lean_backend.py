@@ -2746,12 +2746,12 @@ def emit_lean_module(program, *, target_names: set[str] | None = None, allow_gri
 
 def emit_lean_source(source: str, *, folder=None, name=None, read=None, target_names: set[str] | None = None) -> tuple[str, list[LeanObligation]]:
     from .compiler import Compiler, Program
-    from .lexer import EnglishError, read_source
+    from .lexer import EnglishError
     from .runtime import no_digit_limit
     try:
         with no_digit_limit():
             compiler = Compiler(folder, name, read)
-            lines = read_source(source, unit=compiler.main)
+            lines = compiler.read_main(source)
             steps = compiler.program(lines)
         compiler.check_conflicts()
     except RecursionError:

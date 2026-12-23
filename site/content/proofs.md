@@ -6,7 +6,7 @@ Promises are **System 3** in [the four-system architecture](systems.html). Befor
 
 - **Holds** — proved for every input and every answer a judge, model or person could give.
 - **Doesn't hold** — refused with a concrete plain-English counterexample (and, when a guard fixes it, a drop-in suggestion).
-- **I can't tell** — refused with the exact line that stopped the proof (such as an unannotated loop or multiplying two unknowns) and the smallest hint to unblock it.
+- **I can't tell** — refused with the exact line that stopped the proof (such as an unannotated loop or multiplying two unknowns) and a hint. A rule it can't settle is listed as `CAN'T TELL for every change`. Such a rule is still checked while the program runs.
 
 Click **Run it** on any demo below to run the real compiler in your browser, or **Open in the playground** to edit a failing program and watch the proof turn green.
 
@@ -178,7 +178,7 @@ Promises (line 7):
     By the end, the giver's purse is the giver's purse as it was minus the amount.
     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-  This doesn't hold by the end in every case. When the giver and the taker are the same knight, the amount is $0.05, and the giver's purse starts at $1, the giver's purse stays $1.
+  This doesn't hold by the end in every case. When the giver and the taker are the same knight, the amount is $0.05, and the giver's purse starts at $1, the giver's purse ends up $1.
   Try adding to "This verb works only when": the giver is not the taker.
   The rule: a promise holds for every answer a judge, a model or a person could give, and for every value a verb is given. (See section 15.1.)
 ```
@@ -220,7 +220,7 @@ What `--prove` verified before running:
 line 12: holds: By the end, the giver's purse is the giver's purse as it was minus the amount.
 line 13: holds: By the end, the taker's purse is the taker's purse as it was + the amount.
 line 14: holds: By the end, the giver's courage stayed the same.
-Proved rule: A knight's purse is never less than $0.
+Proved rule: "A knight's purse is never less than $0."
 ```
 
 Each short contract sentence is proved independently, and every stored change is checked against the frame list.
@@ -403,7 +403,7 @@ Gawain has $60 left.
 ```ledger
 What `--prove` verified before running:
 line 9: holds: By the end, the knight's purse is at least $0.
-Proved rule: A knight's purse is never less than $0.
+Proved rule: "A knight's purse is never less than $0."
 ```
 
 The runtime check still stays on as a safety net, while the prover certifies that no change in the program can ever trigger it.
@@ -438,12 +438,12 @@ Promises (line 4):
     By the end, the answer is more than 0.
     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-  I can't tell whether every promise in "the common measure" holds: it is changed by the loop on line 8, which has no "Each time round" promise.
-  Add a condition to "works only when" or an "Each time round" promise to help.
+  I can't tell whether this holds in every case: it is changed by the loop on line 8, which has no "Each time round" promise.
+  Check one case while running with "For example, ..." instead, or add a condition to help.
   The rule: a promise must be provable from what the program says. (See section 15.1.)
 ```
 
-Instead of guessing, the prover tells you exactly which loop stopped the proof and suggests adding `Each time round`.
+Instead of guessing, the prover names the exact loop that stopped the proof and points out that it has no `Each time round` promise.
 
 ### **Refused** · Failing (broken invariant): an Each time round claim that fails on the last step
 
@@ -576,7 +576,7 @@ What `--prove` verified before running:
 line 20: holds: In every case, the bonus is at least $0.
 line 9: holds: By the end, the employee's salary is at least the employee's salary as it was.
 line 10: holds: By the end, the employee's level stayed the same.
-Proved rule: An employee's salary is never less than $0.
+Proved rule: "An employee's salary is never less than $0."
 ```
 
 ```given
@@ -611,7 +611,7 @@ Promises (line 6):
     By the end, the answer is at least $0 and the answer is at most $500.
     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-  This doesn't hold by the end in every case. When the model gives the suggested -$1, the answer is -$1.
+  This doesn't hold by the end in every case. When the model replies -$1 for the suggested, the answer is -$1.
   The rule: a promise holds for every answer a judge, a model or a person could give, and for every value a verb is given. (See section 15.1.)
 ```
 
@@ -663,10 +663,34 @@ line 7: holds: By the end, the answer is at least $0 and the answer is at most $
 
 ```text
 python -m englishscript program.english --prove
+python -m englishscript program.english --prove --prover auto
+python -m englishscript program.english --prove --prover lean --model anthropic
 python -m englishscript program.english --prove --write-case case.txt
 python -m englishscript program.english --model replay:case.txt
+python -m englishscript program.english --certificate
+python -m englishscript program.english --challenge
 ```
 
-`--prove` checks every promise and rule without running the program and prints a complete ledger. `--write-case` saves the first failing case — a replayable JSON transcript for `Judge` failures or plain-English case notes for verb and value failures.
+`--prove` checks every promise and rule without running the program and prints a complete ledger. `--write-case` saves the first failing case: a replayable JSON transcript for `Judge` failures or plain-English case notes for verb and value failures.
 
-Read [section 15 of the grammar](reference.html#s15) for every promise form, or [Four systems](systems.html) to see how System 3 fits with exact rules, judges, models and multiple team roles.
+When the prover can't settle a rule for every change, `--prove` says so:
+
+```text
+$ cat unique.english
+A member has an email (text).
+No two members may have the same email.
+There is a member called Ada whose email is "ada@example.com".
+To rename a member to a mail (text):
+  Set the member's email to the mail.
+
+$ python -m englishscript unique.english --prove
+CAN'T TELL for every change: "No two members may have the same email"
+
+0 held, 0 did not hold, 1 couldn't tell.
+```
+
+The prover follows more than these examples show: the order of a list and the positions in it, intervals, the number of words in a text, spending limits, and assumptions that the program names. [The proof guide](proofs-spec.html) says how far each goes.
+
+When the built-in prover can't tell, `--prover auto` hands the promise to Lean, a separate proof checker that has to be installed. `--prover lean --model SPEC` lets a model suggest the steps, and Lean checks every one. `--emit-lean FILE` writes the Lean file. `--certificate` prints what is proved, what rests on an assumption and what is only a model's opinion. `--challenge` looks for a series of actions that breaks a promise.
+
+Read [section 15 of the grammar](reference.html#s15) for every promise form, [the proof guide](proofs-spec.html) for the limits, or [Four systems](systems.html) to see how System 3 fits with exact rules, judges, models and multiple team roles.

@@ -305,6 +305,9 @@ SITE_DOCS = (
     "docs/RESEARCH.md",
     "docs/PROOFS.md",
     "docs/V1_DESIGN.md",
+    "docs/NATIVE.md",
+    "docs/LANGUAGES.md",
+    "docs/READER_STUDY.md",
 )
 
 SPA_REDIRECTS = (
@@ -334,6 +337,12 @@ SPA_REDIRECTS = (
      "Web pages written in EnglishScript."),
     ("editors.html", "/editors", "In an editor — EnglishScript",
      "Language server diagnostics, hover, completion, and safe renaming."),
+    ("native.html", "/native", "Building an executable — EnglishScript",
+     "Build an EnglishScript program into one file that runs without Python."),
+    ("languages.html", "/languages", "Other languages — EnglishScript",
+     "Write an EnglishScript program in Spanish and translate it to English."),
+    ("reader-study.html", "/reader-study", "The reader study — EnglishScript",
+     "Whether people who don't know EnglishScript can read and change its programs."),
     ("concerns.html", "/concerns", "Risks and open questions — EnglishScript",
      "Forty-two concerns measured against the EnglishScript compiler."),
 )

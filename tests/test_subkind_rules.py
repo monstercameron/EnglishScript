@@ -3,6 +3,7 @@ import unittest
 
 from englishscript import EnglishError, run_source
 from englishscript.compiler import prove_source
+from englishscript.libraries import sandbox
 
 KINDS = """A creature has a health (number), a goal (number), and a badge (text).
 A knight is a kind of creature.
@@ -64,6 +65,7 @@ class SubkindProofTests(unittest.TestCase):
                 _, proved, compiler = prove_source(source)
                 self.assertEqual([], proved)
                 self.assertEqual(["No two knights may have the same badge"], compiler.unsettled_rules)
+                self.assertIn("Can't tell for every change", sandbox.value_proof_report(None, source))
 
     def test_values_that_differ_are_proved(self):
         source = f'{KINDS}No two knights may have the same badge.\n{ADA}Set Ada\'s badge to "c".\n'

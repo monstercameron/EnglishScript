@@ -65,6 +65,9 @@ class ProjectLockTests(unittest.TestCase):
         with self.assertRaisesRegex(EnglishError, 'out of date'):
             check_lock(project)
 
+    def test_the_campaign_lock_is_current(self):
+        check_lock(load_project(Path(__file__).resolve().parent.parent / 'apps' / 'red-syntax'))
+
     def test_missing_library_version_and_lock(self):
         project = self.project(self.root, 'Demo', extra='Use the alpha library version 2.0.0 or later.\n')
         with self.assertRaisesRegex(EnglishError, 'missing'):

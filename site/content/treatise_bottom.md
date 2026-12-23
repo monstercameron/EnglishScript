@@ -8,7 +8,7 @@ An ordinary small application: it asks for commands, makes and removes tasks, ma
 
 ### SHA-256, from first principles
 
-EnglishScript has no bit operators, no remainders and no arrays. This program builds them. A number's lowest bit is whether it is divisible by two, halving it shifts every bit one place to the right, and an array is a kind of thing with a place and a value. The algorithm's 72 constants are not typed in: the program finds the first 64 primes and takes their cube and square roots by bisection on whole numbers about 105 bits long.
+EnglishScript has no bit operators and no fixed-size arrays, and this program was written without remainders or lists. It builds what it needs from whole numbers and things. A number's lowest bit is whether it is divisible by two, halving it shifts every bit one place to the right, and an array is a kind of thing with a place and a value. The algorithm's 72 constants are not typed in: the program finds the first 64 primes and takes their cube and square roots by bisection on whole numbers about 105 bits long.
 
 It gives the same answers as Python's own `hashlib`, including for messages several blocks long. It is also slow, at about 300 bytes a second. It is in the playground too.
 
@@ -28,8 +28,8 @@ Every example in [the grammar](reference.html) is run by the test suite, and so 
 
 - **You still have to learn which sentences are accepted.** This is the old weakness of English-like languages, and it is not gone. The error messages are the defence against it, and whether they are enough is an open question that only people who did not write the compiler can answer.
 - **Arithmetic reads worse in words.** For this reason sums are written in symbols, as English writing has done for centuries.
-- **It is slow.** Each sentence becomes a Python closure and numbers are exact fractions. That suits bookkeeping, interactive pages and teaching, and it does not suit heavy computation.
-- **Units and some higher-order abstractions are still ahead.** Maps, sets, dates, sorting, projection, tagged unions, encapsulated components, keyed lists, and live Pyodide async concurrency are built and runnable ([see the Demos](demos.html)), while dimensional units and native compilation remain future work.
+- **It is slow.** Each sentence becomes a Python closure and numbers are exact fractions. That suits bookkeeping, interactive pages and teaching, and it does not suit heavy computation. For that, a program can be [built into an executable](native.html), and some loops can run as machine code.
+- **Some of it covers only part of the language.** An executable can't ask a model or a judge, show a page, or read files and the web; the builder refuses such a program and names the line. A program can be [written in Spanish](languages.html), but only with the sentences that have been translated so far, and it can't be made into an executable yet.
 - **Strictness is sometimes tedious.** In a nested loop the compiler makes you write “the treasure's worth” where a person would have understood “its worth”.
 
 ---
@@ -40,9 +40,9 @@ The first column of the table above is still “No”. EnglishScript does not ac
 
 A language model can. The arrangement this thesis points to has two steps. A model rewrites what you said into strict sentences like the ones on this page. The compiler then accepts the result or refuses it and says why. The model does the part that needs judgement, and the compiler does the part that needs to be certain. Neither is asked to do the other's job. Because the strict form is English, a person can read what the model wrote and see whether it is what they meant.
 
-That step is not built here. What is built is the half that had to come first: a form of English precise enough to be worth translating into.
+That step is not built here for whole programs. What is built is the half that had to come first: a form of English precise enough to be worth translating into. Two small steps in that direction exist. A model can propose the body of one verb (`--synthesize`), and it is accepted only when every promise is proved. A model can also propose the steps of a proof, and Lean checks each one.
 
-There is one more thing to say plainly. Most of this compiler was itself written by language models, under a person's direction, with one model reviewing another's work. That fits the thesis. The models were useful because a strict checker, a test suite of more than 400 tests, stood behind everything they wrote.
+There is one more thing to say plainly. Most of this compiler was itself written by language models, under a person's direction, with one model reviewing another's work. That fits the thesis. The models were useful because a strict checker, and a test suite of more than 6,000 tests, stood behind everything they wrote.
 
 ---
 
@@ -107,7 +107,7 @@ The same question about the same thing gets one answer in a run, so a sentence s
 
 This repository is a small trial of the idea, in one direction only. Its example programs were written by a model working from [the grammar](reference.html). The first drafts were often refused: a reserved word used in a name, a preposition the language does not have, a variable given the name of one already in view. One program claimed that sorting eight numbers took thirteen swaps. The compiler ran it and answered that it took fourteen. Each was put right from the message alone.
 
-What has not been tried is the claim that matters most. Nobody has measured whether a person reviewing an agent's work catches more mistakes in these sentences than in Python. There is a real danger on the other side, too: a sentence that reads easily may be read carelessly, and looking right is not the same as being right. The language is also wordier than code, which costs an agent time, and no model has been trained on it. And there is no agent here. There is only the language it would write in, and the checker that would stand behind it.
+What has not been tried with people is the claim that matters most. Nobody has measured whether a person reviewing an agent's work catches more mistakes in these sentences than in Python. There is now a [reader study](study/index.html) that anyone can take. It asks readers who don't know EnglishScript to predict a decision, find the line that makes it and change a limit. So far only two language models have answered it, and [their results](reader-study.html) are not results from people. There is a real danger on the other side, too: a sentence that reads easily may be read carelessly, and looking right is not the same as being right. The language is also wordier than code, which costs an agent time, and no model has been trained on it. And there is no agent here. There is only the language it would write in, and the checker that would stand behind it.
 
 ---
 
@@ -127,5 +127,8 @@ What has not been tried is the claim that matters most. Nobody has measured whet
 - [The vulkan library](vulkan.html): each English sentence beside the Vulkan calls it makes.
 - [In an editor](editors.html): a language server that marks a program as you write it, and a rename that the compiler checks.
 - [Risks and open questions](concerns.html): forty-two concerns raised about the language, each measured against the compiler and given a verdict.
-- [The page library](page.html): the thirteen kinds of thing that are elements of a page, and how they are bound.
+- [Building an executable](native.html): how to turn a program into one file that needs no Python, and what is refused.
+- [Other languages](languages.html): programs written in Spanish, and translating them to English and back.
+- [The reader study](reader-study.html): whether people can read these programs and change them, and what is known so far.
+- [The page library](page.html): the thirty-four kinds of thing that are elements of a page, and how they are bound.
 - [The source](https://github.com/monstercameron/EnglishScript), which needs only Python 3, and [the example programs](https://github.com/monstercameron/EnglishScript/tree/main/examples).

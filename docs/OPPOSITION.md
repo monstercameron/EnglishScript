@@ -117,7 +117,7 @@ Much of EnglishScript's design is already in Inform 7: kinds, adjectives with de
 
 The difference is what happens when a sentence could be read two ways. Inform 7 chooses, by rules. When a phrase matches two definitions, the one with more words wins ([Writing with Inform, 22.10](https://ganelson.github.io/inform-website/book/WI_22_10.html)). Types are used to choose between readings. Nelson documents the failures himself: an early version read "The life support unit fits the egg" with "support" as the verb, and a handbook warns that names containing prepositions are misread ([Inform 7 Handbook](https://inform-7-handbook.readthedocs.io/en/v2.0/chapter_3_things/the_names_of_things/)). No general mechanism was found that refuses a sentence because it has two valid readings, though that absence could not be confirmed.
 
-**The lesson, and the threat.** Inform 7 proves that a deterministic compiler can build real programs out of real sentences, and its documented weak point is the silent misreading. EnglishScript's refusal is aimed exactly there, and is the one real difference between them. Against that, Inform 7 has a twenty-year start in documentation, worked examples, an editor and a community. Nelson's own list of its troubles is worth reading as a list of EnglishScript's future ones: a high barrier to entry for people who are not its intended writers, a code base too large for one person, and years between releases.
+**The lesson, and the threat.** Inform 7 proves that a deterministic compiler can build real programs out of real sentences, and its documented weak point is the silent misreading. EnglishScript's refusal is aimed exactly there, and is the main difference in how the two read a sentence. Against that, Inform 7 has a twenty-year start in documentation, worked examples, an editor and a community. Nelson's own list of its troubles is worth reading as a list of EnglishScript's future ones: a high barrier to entry for people who are not its intended writers, a code base too large for one person, and years between releases.
 
 ### Osmosian Plain English
 
@@ -205,7 +205,14 @@ The claims need care. Its speed and price advantages, about two hundred and four
 
 **What works, across all of them.** Declare the type of the answer and let the declaration do much of the asking. Make a malformed answer impossible where possible, and otherwise check it, ask again with the error, and fail with the raw answer attached. Keep written-down answers so that tests run without a model: only Jac ships that, and only DSPy caches by default. Treat a refusal, an answer cut short and an uncertain answer as different outcomes. Jev is alone in returning its doubt as a value a program can branch on.
 
-**Where EnglishScript stands.** EnglishScript's compiler has no model in it, and never will. A program may now ask one, in two ways. `Ask the model ... and let the summary (text) be the reply.` asks a model that writes, and the reply is read by the same strict reader that reads a person's typed reply: if it cannot be read as the type, the model is told why and asked again, and then it is a problem a program can recover from. `Judge ... about the letter and let the team (team) be the verdict.` asks a model that only decides, in Jev's manner, and gives back a choice or a chance for ordinary sentences to act on. A judgement may also be a *grade* on an ordered scale, worked out from all the probabilities rather than picked from the top, in the manner of Jev's Score; and consecutive judgements about the same thing go to the judge in one request, as Jev is meant to be asked. The same question about the same thing gets one answer in a run. Answers can be recorded and replayed, so a program that asks a model can be tested without one. Section 7.8 of [the grammar](reference.html) gives the details, and `examples/triage.english` sorts a post bag this way.
+**Where EnglishScript stands.** Compiling, checking, linting, proving and running a program use no model. Optional command-line tools (`--synthesize`, `--prover lean --model`, `--questions --critic`, `--challenge --red-team` and `--mine-specs --draft --model`) can ask a model to suggest a verb body, proof steps, review questions, attacks or pattern names, and the compiler or Lean checks every suggestion deterministically.
+
+A program itself may ask a model in two groups of forms:
+
+- **Models that write (System 2):** `Ask the model ... and let the summary (text) be the reply.` reads the reply through the same strict reader that reads typed input, retries with the error if it does not fit, and can grant bounded, typed tool calls (`allowing up to ... calls to:`). Structured forms cover `Extract`, `Understand`, `Interpret`, `Summarize`, `Rewrite`, `Translate`, `Compose` (with `must` and `should` rules checked and retried), `Propose` and `Revise`.
+- **Models that judge (System 1):** `Judge ... about the letter and let the team (team) be the verdict.` asks closed questions and returns a choice, a chance, or a grade on an ordered scale. `Recognize` adds calibrated abstention, and `Assess`, `Compare` and `Rank` judge or order items. Consecutive judgements about the same thing, and consecutive `according to a judge` comparisons or both presentation orders, go to a batch judge in one request.
+
+The same question about the same thing gets one answer in a run. Spending can be capped with `Within an allowance of`, and `This verb may use checked rules.` lets proved and tested rules answer clear cases ahead of a judge. Answers can be recorded and replayed (`Using the replay "..." as the judge/model:`), and `--eval` checks semantic concepts against held-out cases without changing the program. Section 7.8 of [the grammar](reference.html) gives the details, and `examples/triage.english` sorts a post bag this way.
 
 ## The arguments
 
@@ -231,7 +238,7 @@ The claims need care. Its speed and price advantages, about two hundred and four
 
 **What to fear.**
 
-- Cook's verdict on AppleScript: easy to read, hard to write. Nobody outside this project has tried to write EnglishScript, so it is not known whether the refusals and their corrections are enough.
+- Cook's verdict on AppleScript: easy to read, hard to write. Nobody outside this project has tried to write EnglishScript, and [the reader study](READER_STUDY.md) has no results from people yet (only a model pilot that tested the questions). It is not known whether the refusals and their corrections are enough.
 - Kuhn's trade-off. Each refusal that makes EnglishScript more precise makes it less natural to write.
 - Inform 7's twenty-year start, in the very design EnglishScript shares.
 - The finding from Gherkin and SQL that the people a language is written for read it and do not write it.
@@ -239,11 +246,11 @@ The claims need care. Its speed and price advantages, about two hundred and four
 
 **What to borrow.**
 
-- From Attempto: show the reading that was taken, always. `--explain` does this; the playground could show it beside each sentence as it is written.
+- From Attempto: show the reading that was taken, always. `--explain` and the playground's Explain button do this on demand; showing it live beside each sentence as it is written is still undone.
 - From PENG: offer only what may come next. The language server's completion is the start of it.
 - From Inform 7: worked examples by the hundred, and a book that teaches.
 - From Jac: a stand-in model for tests, built in. From DSPy: answers kept, so a program runs the same twice. EnglishScript's recorded and replayed answers do both.
-- From Jev: an answer's doubt as a value, and three bands written as ordinary sentences.
+- From Jev: an answer's doubt as a value, and three bands written as ordinary sentences. `Judge` and `Recognize` already expose likelihood, chance and abstention for ordinary `Depending on` bands, as in `examples/triage.english`.
 - From HyperTalk: an environment in which a beginner can see what the program is doing.
 
 ## Sources
