@@ -42,6 +42,7 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 
 from . import libraries
+from ._real_proof import SRealCall, SRealRound, approximate_amount, approximate_type, written_number
 from ._intervals import Interval, IntervalError, always_compare, could_compare
 from . import _omission
 from . import _positions
@@ -110,7 +111,7 @@ from .runtime import (
     read_match, read_model_reply, read_number, read_reply, remainder, rounded, said, same_values, shortened, split_lines,
     square_root, thing_state, to_json_text, today_date, tomorrow_date, unique_items, using_currencies, value_state, verdict_of, write_file, yesterday_date,
 )
-from ._real import (RealValue, as_real, real_cos, real_exp, real_log, real_power, real_sigmoid, real_sin, real_sqrt, real_tan, real_to_exact)
+from ._real import (RealValue, as_real, exact_square_root, real_cos, real_exp, real_log, real_power, real_sigmoid, real_sin, real_sqrt, real_tan, real_to_exact)
 
 BASE_TYPES = ("number", "money", "text", "percent")
 POSSESSIVES = ("its", "their")
@@ -352,6 +353,10 @@ def set_item_type(type_):
 
 def is_map(type_):
     return base(type_).startswith(MAP)
+
+
+def exact_words(type_):
+    return {"number": "an exact number", "percent": "an exact percentage"}.get(type_, f"exact {type_}")
 
 
 def interval_value_type(type_):
@@ -2857,6 +2862,8 @@ class Compiler:
         return line
 
     def describe(self, type_):
+        if approximate_amount(type_) is not None:
+            return f"an approximate amount ({approximate_amount(type_)})"
         if self.structured and type_ in self.structured.amounts:
             return article(self.structured.amounts[type_])
         if self.is_measure_type(type_):
@@ -4670,7 +4677,17 @@ class Compiler:
         value = self._with_boundary_disambiguation(s, lambda: self._expr_inner(s), is_expr=True)
         if any(getattr(cb, "is_imagined", False) for cb in self.counterfactual_stack):
             value.imagined = True
+        if approximate_amount(value.type) is not None and not s.peek().is_punct(")"):
+            self.refuse_approximate_amount(s, value)
         return value
+
+    def refuse_approximate_amount(self, s, value):
+        amount = approximate_amount(value.type)
+        step = {"money": "$0.01", "percent": "1%"}.get(amount, "0.01")
+        written = value.text if value.text.startswith("(") else f"({value.text})"
+        s.fail_span(f"This value is an approximate amount, which cannot become {exact_words(amount)} "
+                    "without rounding.", value.span,
+                    hint=f'Write: "{written} rounded to the nearest {step}".', teach="rounding")
 
     def _expr_inner(self, s):
         start = s.i
@@ -4846,6 +4863,20 @@ class Compiler:
         s.expect_word("to", hint='Write "from <low> to <high>" for an interval.', teach="types")
         return self.interval_up_to(s, low, first.col)
 
+    def approximate_result(self, op, left, right):
+        """The amount an approximate calculation comes to, such as money for $10 * the sigmoid of x."""
+        plain = ("number", "real")
+        amounts = [approximate_amount(kind) or kind for kind in (left, right)]
+        approximate = "real" in (left, right) or amounts != [left, right]
+        if not approximate or any(kind not in (*plain, "money", "percent") and kind not in self.currencies
+                                  for kind in amounts):
+            return None
+        if op in "+-":
+            return amounts[0] if amounts[0] == amounts[1] else None
+        if amounts[1] in plain:
+            return amounts[0]
+        return amounts[1] if op == "*" and amounts[0] in plain else None
+
     def has_interval_ends(self, type_):
         plain = self.base_prim(type_)
         return (plain in ("number", "money", "percent", "time") or self.is_measure_type(plain)
@@ -4962,7 +4993,7 @@ class Compiler:
             out_type = inner.type if interval_inner is not None else ib
             out = Expr(out_type, lambda env: -fn(env), literal=inner.literal)
             self.propagate_privacy(out, inner)
-            if inner.sym is not None and ib != "real":
+            if inner.sym is not None:
                 out.sym = SNeg(inner.sym, ib)
             return self.stamp(s, out, tok.col)
         expr = self.postfix(s, self.primary(s))
@@ -5194,6 +5225,8 @@ class Compiler:
                 s.expect_word("places", teach="rounding")
                 vf = expr.fn
                 new = Expr("number", lambda env, vf=vf, places=places: real_to_exact(vf(env), places=places))
+                if expr.sym is not None:
+                    new.sym = SRealRound(expr.sym, Fraction(1, 10 ** places), "nearest", "number")
             elif s.at_word("rounded") and (s.at_words("rounded", "to", "the", "nearest")
                                            or s.at_words("rounded", "up", "to", "the", "nearest")
                                            or s.at_words("rounded", "down", "to", "the", "nearest")):
@@ -5209,10 +5242,13 @@ class Compiler:
                 self.need(s, expr)
                 self.need(s, step)
                 eb, sb = self.base_prim(expr.type), self.base_prim(step.type)
-                real_gate = self.real_math_enabled() and expr.type == "real"
+                amount = approximate_amount(expr.type)
+                real_gate = amount is not None or self.real_math_enabled() and expr.type == "real"
                 if real_gate:
-                    if sb != "number":
-                        s.fail_span("Rounding an approximate real number needs an exact number for its step.",
+                    if sb != (amount or "number"):
+                        s.fail_span("Rounding an approximate real number needs an exact number for its step."
+                                    if amount is None else
+                                    f"Rounding an approximate amount needs a step that is {self.describe(amount)}.",
                                     step.span, teach="rounding")
                 elif (eb not in ("number", "money", "percent") and eb not in self.currencies) or sb != eb:
                     s.fail_span(f"Rounding needs a number, money or a percentage, and a step of the same sort: "
@@ -5227,7 +5263,10 @@ class Compiler:
                                    "needed.", None, "rounded_whole", swap(s.line, said.end, one.end, ""))
                 vf, sf = expr.fn, step.fn
                 if real_gate:
-                    new = Expr("number", lambda env, vf=vf, sf=sf, how=how: real_to_exact(vf(env), step=sf(env), how=how))
+                    new = Expr(amount or "number",
+                               lambda env, vf=vf, sf=sf, how=how: real_to_exact(vf(env), step=sf(env), how=how))
+                    if expr.sym is not None and isinstance(step.sym, SConst) and step.sym.value > 0:
+                        new.sym = SRealRound(expr.sym, Fraction(step.sym.value), how, new.type)
                 else:
                     new = Expr(eb, lambda env, vf=vf, sf=sf, how=how: rounded(vf(env), sf(env), how))
                 self.propagate_privacy(new, step)
@@ -5632,7 +5671,7 @@ class Compiler:
         if want == "real" and have_prim in ("number", "real") and self.real_math_enabled():
             return Expr("real", lambda env, fn=fn: as_real(fn(env)))
         if have_prim == "real" and want in ("number", "money", "percent") and self.real_math_enabled():
-            s.fail_span(f"This value is an approximate real number, which cannot become exact {self.describe(want)} without rounding.", span, teach="rounding")
+            s.fail_span(f"This value is an approximate real number, which cannot become {exact_words(want)} without rounding.", span, teach="rounding")
         if want == "text":
             if is_list(have):
                 s.fail_span(f"{cap(expr.text)} is {self.describe(have)}, and a list can't be said as text yet.",
@@ -5765,6 +5804,8 @@ class Compiler:
                 result = interval_type("number")
         elif self.real_math_enabled() and lt in ("number", "real") and rt in ("number", "real"):
             result = "real" if "real" in (lt, rt) else "number"
+        elif (amount := self.approximate_result(op, lt, rt)) is not None:
+            result = approximate_type(amount)
         elif op in "+-":
             if lt == rt and (lt in ("number", "money", "percent", "time") or lt in self.currencies):
                 result = lt
@@ -8525,12 +8566,18 @@ class Compiler:
             fn = {"exponential": real_exp, "natural logarithm": real_log, "sigmoid": real_sigmoid,
                   "sine": real_sin, "cosine": real_cos, "tangent": real_tan}[name]
             out = Expr("real", lambda env, ff=ff, fn=fn: fn(ff(env)))
+            out.sym = SRealCall(name, first.sym)
             self.propagate_privacy(out, first)
             self.record_oracle_dep(first)
             return out
         if name == "square root":
-            if self.real_math_enabled():
+            exact = exact_square_root(written_number(first.sym))
+            if self.real_math_enabled() and exact is not None:
+                out = Expr("number", lambda env: exact, literal=True)
+                out.sym = SConst(exact, "number")
+            elif self.real_math_enabled():
                 out = Expr("real", lambda env: real_sqrt(ff(env)))
+                out.sym = SRealCall(name, first.sym)
             else:
                 out = Expr("number", lambda env: square_root(ff(env)))
             self.propagate_privacy(out, first)
@@ -21856,7 +21903,7 @@ class Compiler:
             declared = value.type
         elif not self.fits(value.type, declared):
             if self.real_math_enabled() and value.type == "real" and declared in ("number", "money", "percent"):
-                s.fail_span(f"This value is an approximate real number, which cannot become exact {self.describe(declared)} without rounding.", value.span, teach="rounding")
+                s.fail_span(f"This value is an approximate real number, which cannot become {exact_words(declared)} without rounding.", value.span, teach="rounding")
             if base(value.type) == base(declared):
                 self.need(s, value)
             s.fail_span(

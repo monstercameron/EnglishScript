@@ -23,17 +23,19 @@ To compare a value (real) with a limit (real):
         self.assertEqual([result.status for result in results], ["holds"])
         self.assertTrue(results[0].uses_real)
 
-    def test_mixed_real_and_large_exact_comparison_is_refused_and_labeled(self):
+    def test_a_real_that_holds_a_whole_number_is_compared_with_an_exact_number_as_it_runs(self):
         source = '''EnglishScript 1.24.
 Let amount (real) be 100000000000000000.
 In every case, amount is less than 100000000000000001.
+If amount is less than 100000000000000001:
+  Say "yes".
 '''
         results, _, _ = prove_source(source)
-        self.assertEqual([result.status for result in results], ["unknown"])
+        self.assertEqual([result.status for result in results], ["holds"])
         self.assertTrue(results[0].uses_real)
-        self.assertIn("mixed real and exact-number comparison", results[0].message)
-        with self.assertRaisesRegex(EnglishError, "mixed real and exact-number comparison"):
-            compile_source(source)
+        output = []
+        compile_source(source).run(output.append)
+        self.assertEqual(output, ["yes"])
 
     def test_real_arithmetic_is_not_simplified_as_exact_rational_math(self):
         source = '''EnglishScript 1.24.

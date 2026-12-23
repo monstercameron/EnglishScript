@@ -9,6 +9,7 @@ from .runtime import active_currencies, using_currencies
 from .solver import InfVal, ZERO_INF, LinTerm, SimplexSolver
 from .lexer import EnglishError
 from ._semantic_proof import SSemanticFilter, constrain_semantic_length
+from ._real_proof import SRealCall, SRealRound, is_approximate, combine as combine_real, eval_call as eval_real_call, eval_round as eval_real_round
 from ._quantified import MAX_FINITE_QUANTIFIER_ITEMS, SQuantifiedPair, split_double_universal, use_pair_rules
 from ._positions import POSITION_NODES, SIsPermutation, SItemAt, SPositions, eval_item, split_permutation, split_positions
 from ._temporal import (
@@ -1563,6 +1564,10 @@ def rename_sym_roles(node, role_map):
         return SNeg(rename_sym_roles(node.inner, role_map), node.type_)
     if isinstance(node, SAbs):
         return SAbs(rename_sym_roles(node.inner, role_map), node.type_)
+    if isinstance(node, SRealCall):
+        return SRealCall(node.name, rename_sym_roles(node.inner, role_map))
+    if isinstance(node, SRealRound):
+        return replace(node, inner=rename_sym_roles(node.inner, role_map))
     if isinstance(node, SMinMax):
         return SMinMax(node.op, rename_sym_roles(node.left, role_map), rename_sym_roles(node.right, role_map), node.type_)
     if isinstance(node, STextTest):
@@ -1870,28 +1875,7 @@ def _expr_uses_real(expr):
         if ident in seen:
             return False
         seen.add(ident)
-        if getattr(value, "type_", None) == "real":
-            return True
-        if isinstance(value, (tuple, list, set, frozenset)):
-            return any(walk(item) for item in value)
-        if is_dataclass(value):
-            return any(walk(getattr(value, field.name)) for field in dataclass_fields(value))
-        return False
-
-    return walk(expr)
-
-
-def _expr_has_real_arithmetic(expr):
-    seen = set()
-
-    def walk(value):
-        if value is None or isinstance(value, (str, bytes, int, float, bool, Fraction)):
-            return False
-        ident = id(value)
-        if ident in seen:
-            return False
-        seen.add(ident)
-        if isinstance(value, (SBin, SNeg, SAbs, SMinMax, SRound)) and getattr(value, "type_", None) == "real":
+        if is_approximate(getattr(value, "type_", None)):
             return True
         if isinstance(value, (tuple, list, set, frozenset)):
             return any(walk(item) for item in value)
@@ -2272,7 +2256,7 @@ class Verifier:
                 return self._alloc_coll(state, CollInfo("set", expr.type_, LinTerm.num(0), exact_members=True))
             return self._alloc_coll(state, self._written_set(state, expr.type_, values))
         terms = [self._to_lin(value) for value in values]
-        if any(term is None for term in terms) or expr.type_ == "real":
+        if any(term is None for term in terms) or is_approximate(expr.type_):
             raise _CantTell("the values that are combined are not exact numbers", expr.line)
         result = LinTerm.num(int(expr.form == "product"))
         for term in terms:
@@ -2987,7 +2971,7 @@ class Verifier:
         elif isinstance(expr, (SBin, SCmp, STextTest, SMinMax, SOrElse)):
             self._check_nested_workouts(expr.left, state)
             self._check_nested_workouts(expr.right, state)
-        elif isinstance(expr, (SNeg, SAbs, SNot, SIsNone, SIsKind, SIsWhole, SCollLen, SStrLen, SStrTrim, SRound, SMustSucceed)):
+        elif isinstance(expr, (SNeg, SAbs, SRealCall, SRealRound, SNot, SIsNone, SIsKind, SIsWhole, SCollLen, SStrLen, SStrTrim, SRound, SMustSucceed)):
             sub = getattr(expr, "inner", getattr(expr, "target", getattr(expr, "expr", None)))
             self._check_nested_workouts(sub, state)
         elif isinstance(expr, SFilter):
@@ -3247,9 +3231,11 @@ class Verifier:
             for fst in self._split_cond(expr.cond, False, state.copy(), answer_val):
                 out.extend(self._eval_expr_branches(expr.else_expr, fst, answer_val))
             return out
+        if isinstance(expr, SRealCall):
+            return eval_real_call(self, expr, state, answer_val)
+        if isinstance(expr, SRealRound):
+            return eval_real_round(self, expr, state, answer_val)
         if isinstance(expr, SRound):
-            if _expr_uses_real(expr.inner):
-                raise _CantTell("rounding an approximate real uses runtime precision the exact-number prover cannot certify")
             out = []
             for st, v in self._eval_expr_branches(expr.inner, state, answer_val):
                 if v[0] != "rat":
@@ -3688,46 +3674,20 @@ class Verifier:
                 raise _CantTell(f'"{self._thing_label(st, tid)}\'s {expr.prop} as it was" could not be tracked')
             return out
         if isinstance(expr, SNeg):
-            if expr.type_ == "real":
-                raise _CantTell("real arithmetic rounds at runtime, so the exact-number prover cannot certify it")
             out = []
             for st, v in self._eval_expr_branches(expr.inner, state, answer_val):
+                if v[0] == "real_bounds":
+                    out.append((st, ("real_bounds", -v[1])))
+                    continue
                 if v[0] != "rat":
                     raise _CantTell("negating a value that isn't a number")
                 out.append((st, ("rat", -v[1])))
             return out
         if isinstance(expr, SBin):
-            if expr.type_ == "real":
-                if expr.op != "+":
-                    raise _CantTell("real arithmetic rounds at runtime, so the exact-number prover cannot certify it")
-                out = []
-                for st1, lv in self._eval_expr_branches(expr.left, state, answer_val):
-                    for st2, rv in self._eval_expr_branches(expr.right, st1, answer_val):
-                        if lv[0] != "rat" or rv[0] != "rat":
-                            raise _CantTell("real arithmetic rounds at runtime, so the exact-number prover cannot certify it")
-                        from ._real import RealEnclosure, as_real
-                        try:
-                            if lv[1].is_const():
-                                left = RealEnclosure.point(as_real(lv[1].const))
-                            else:
-                                left_low, _, left_high, _ = self._term_bounds(st2, lv[1])
-                                if left_low is None or left_high is None:
-                                    raise _CantTell("real arithmetic rounds at runtime, so the exact-number prover cannot certify it")
-                                left = RealEnclosure.from_exact_bounds(left_low, left_high)
-                            if rv[1].is_const():
-                                right = RealEnclosure.point(as_real(rv[1].const))
-                            else:
-                                right_low, _, right_high, _ = self._term_bounds(st2, rv[1])
-                                if right_low is None or right_high is None:
-                                    raise _CantTell("real arithmetic rounds at runtime, so the exact-number prover cannot certify it")
-                                right = RealEnclosure.from_exact_bounds(right_low, right_high)
-                            bounds = left + right
-                        except _CantTell:
-                            raise
-                        except EnglishError:
-                            raise _CantTell("real arithmetic rounds at runtime, so the exact-number prover cannot certify it") from None
-                        out.append((st2, ("real_bounds", bounds)))
-                return out
+            if is_approximate(expr.type_):
+                return [(st2, combine_real(self, expr.op, st2, lv, rv))
+                        for st1, lv in self._eval_expr_branches(expr.left, state, answer_val)
+                        for st2, rv in self._eval_expr_branches(expr.right, st1, answer_val)]
             out = []
             for st1, lv in self._eval_expr_branches(expr.left, state, answer_val):
                 for st2, rv in self._eval_expr_branches(expr.right, st1, answer_val):
@@ -5420,17 +5380,6 @@ class Verifier:
         return out
 
     def _split_cmp(self, cond, truth, state, answer_val):
-        lreal = _expr_uses_real(cond.left)
-        rreal = _expr_uses_real(cond.right)
-        if lreal != rreal:
-            raise _CantTell("a mixed real and exact-number comparison cannot be certified safely")
-        if lreal:
-            for side in (cond.left, cond.right):
-                if _expr_has_real_arithmetic(side) and not (
-                        isinstance(side, SBin) and side.type_ == "real" and side.op == "+"
-                        and not _expr_has_real_arithmetic(side.left)
-                        and not _expr_has_real_arithmetic(side.right)):
-                    raise _CantTell("real arithmetic rounds at runtime, so the exact-number prover cannot certify this comparison")
         op = cond.op
         if not truth:
             op = {"==": "!=", "!=": "==", "<": ">=", "<=": ">", ">": "<=", ">=": "<"}[op]
@@ -5480,7 +5429,7 @@ class Verifier:
             elif isinstance(node, (SBin, SCmp, STextTest, SMinMax, SOrElse)):
                 walk(node.left)
                 walk(node.right)
-            elif isinstance(node, (SNeg, SAbs, SNot, SIsNone, SIsKind, SIsWhole, SCollLen, SStrLen, SStrTrim, SRound, SMustSucceed)):
+            elif isinstance(node, (SNeg, SAbs, SRealCall, SRealRound, SNot, SIsNone, SIsKind, SIsWhole, SCollLen, SStrLen, SStrTrim, SRound, SMustSucceed)):
                 walk(getattr(node, "inner", getattr(node, "target", getattr(node, "expr", None))))
             elif isinstance(node, SBetween):
                 walk(node.val)
@@ -5854,7 +5803,7 @@ class Verifier:
             elif isinstance(node, (SBin, SCmp, STextTest, SMinMax, SOrElse)):
                 walk(node.left)
                 walk(node.right)
-            elif isinstance(node, (SNeg, SAbs, SNot, SIsNone, SIsKind, SIsWhole, SCollLen, SStrLen, SStrTrim, SRound, SMustSucceed)):
+            elif isinstance(node, (SNeg, SAbs, SRealCall, SRealRound, SNot, SIsNone, SIsKind, SIsWhole, SCollLen, SStrLen, SStrTrim, SRound, SMustSucceed)):
                 walk(getattr(node, "inner", getattr(node, "target", getattr(node, "expr", None))))
             elif isinstance(node, SBetween):
                 walk(node.val)
@@ -6229,7 +6178,9 @@ class Verifier:
                     if not ok:
                         continue
                 if bad.approx_used or bad.text_facts != st.text_facts:
-                    why = ("it involves a product whose bounds are too loose" if bad.approx_used
+                    why = ("it depends on an approximate calculation"
+                           if uses_real or any(meta.source == "real" for meta in bad.metas)
+                           else "it involves a product whose bounds are too loose" if bad.approx_used
                            else "nothing here says what the text holds")
                     return ProofResult(
                         "unknown", line,
@@ -8501,7 +8452,7 @@ class Verifier:
             return self._expr_has_pre_workout(expr.value) or self._expr_has_pre_workout(expr.threshold)
         if isinstance(expr, (SBin, SCmp, STextTest, SMinMax, SOrElse)):
             return self._expr_has_pre_workout(expr.left) or self._expr_has_pre_workout(expr.right)
-        if isinstance(expr, (SNeg, SAbs, SNot, SIsNone, SIsKind, SIsWhole, SCollLen, SStrLen, SStrTrim, SRound, SMustSucceed)):
+        if isinstance(expr, (SNeg, SAbs, SRealCall, SRealRound, SNot, SIsNone, SIsKind, SIsWhole, SCollLen, SStrLen, SStrTrim, SRound, SMustSucceed)):
             sub = getattr(expr, "inner", getattr(expr, "target", getattr(expr, "expr", None)))
             return self._expr_has_pre_workout(sub)
         if isinstance(expr, SField):
@@ -9377,7 +9328,7 @@ class Verifier:
             elif isinstance(node, (SBin, SCmp, STextTest, SMinMax, SOrElse)):
                 walk_expr(node.left)
                 walk_expr(node.right)
-            elif isinstance(node, (SNeg, SAbs, SNot, SIsNone, SIsKind, SIsWhole, SCollLen, SStrLen, SStrTrim, SRound, SMustSucceed)):
+            elif isinstance(node, (SNeg, SAbs, SRealCall, SRealRound, SNot, SIsNone, SIsKind, SIsWhole, SCollLen, SStrLen, SStrTrim, SRound, SMustSucceed)):
                 walk_expr(getattr(node, "inner", getattr(node, "target", getattr(node, "expr", None))))
             elif isinstance(node, SWhether):
                 walk_expr(node.cond)

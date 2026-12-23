@@ -5236,9 +5236,22 @@ If 1 ≤ 2 ∧ 3 ≠ 4:
   Say "{exact total} | {approximate root} | {rounded root}".
 ```
 
-This says `0.3 | 1.4142135623730951 | 1.4142`. A `real` cannot be compared for exact equality or assigned to an exact number without rounding. The checker also refuses exact money calculations that use an approximate rate.
+This says `0.3 | 1.4142135623730951 | 1.4142`. A `real` cannot be compared for exact equality or assigned to an exact number without rounding. The square root of a perfect square that is written out, such as `the square root of 9` or `√(1/4)`, is an exact number.
 
-For a comparison such as `left value plus right value is more than limit`, the prover can bound a single addition of real values. It rounds the lower bound down and the upper bound up. If the interval straddles the limit, the answer is `unknown`.
+Money or a percentage can be multiplied or divided by a `real`, but the result is only an approximate amount until it is rounded. Anywhere else it is refused, and the message shows the rounding to write.
+
+```englishscript-standalone
+EnglishScript 1.41.
+To charge for a level (number):
+  Let chance be the sigmoid of the level.
+  Let fee (money) be ($50 * chance) rounded to the nearest $0.05.
+  In every case, chance is more than 0.
+  In every case, fee is at most $50.
+  Say fee.
+Charge for 3.                              #> $47.65
+```
+
+The prover works with a range for every approximate value. It rounds the lower end down and the upper end up, so what it proves is also true of the rounded calculation. The sigmoid lies between 0 and 1, the exponential is more than 0, a square root is at least 0, and a sine or cosine lies between -1 and 1. When the input is limited, so is the sigmoid, exponential, logarithm or square root of it. Sums, differences, products, quotients and rounding carry their ranges along. If the range straddles the limit in a promise, the answer is `unknown`.
 
 A comprehension has an English form and a math form with the same meaning. The math form needs header 1.25 or later.
 

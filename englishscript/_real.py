@@ -149,6 +149,34 @@ class RealEnclosure:
     def __radd__(self, other):
         return self + other
 
+    def __neg__(self):
+        return RealEnclosure(-self.high, -self.low)
+
+    def __sub__(self, other):
+        return self + -other
+
+    def __mul__(self, other):
+        return self._corners(other, lambda a, b: a * b)
+
+    def __truediv__(self, other):
+        if other.low <= 0 <= other.high:
+            raise _bad("A real value cannot be divided by zero.")
+        return self._corners(other, lambda a, b: a / b)
+
+    def _corners(self, other, op):
+        found = [op(Fraction.from_float(a), Fraction.from_float(b))
+                 for a in (self.low, self.high) for b in (other.low, other.high)]
+        return RealEnclosure.from_exact_bounds(min(found), max(found))
+
+
+def exact_square_root(value):
+    """The square root of a perfect square such as 9 or 1/4, or None."""
+    if isinstance(value, bool) or not isinstance(value, (int, Fraction)) or value < 0:
+        return None
+    value = Fraction(value)
+    root = Fraction(math.isqrt(value.numerator), math.isqrt(value.denominator))
+    return root if root * root == value else None
+
 
 def real_sqrt(value):
     x = _operand(value)

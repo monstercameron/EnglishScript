@@ -58,7 +58,7 @@ Say "{exact}; {approximate}; {rounded result}".
 Let approximate be the square root of 2.
 Let exact (number) be approximate.
 '''
-        with self.assertRaisesRegex(EnglishError, "cannot become exact.*without rounding"):
+        with self.assertRaisesRegex(EnglishError, "cannot become an exact number without rounding"):
             compile_source(source)
 
     def test_public_real_functions_and_fractional_power_are_checked(self):
