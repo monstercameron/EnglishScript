@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from fractions import Fraction
 
 from .lexer import EnglishError
@@ -138,26 +139,7 @@ def statement(compiler, sentence):
                       hint=usage, teach="model_form")
     for word in ("be", "the", "result"):
         sentence.expect_word(word, hint=usage, teach="model_form")
-    where_fn = None
-    where_text = None
-    where_sym = None
-    if sentence.eat_word("where"):
-        from .compiler import Binding, Scope
-
-        start_col = sentence.peek().col
-        slot_preview = compiler.slot(name, compiler.unit) if compiler.scope is compiler.globals else name
-        where_scope = Scope(compiler.scope)
-        where_scope.names[slot_preview] = Binding(name, type_, focus=True, let=False, slot=slot_preview)
-        old_scope = compiler.scope
-        compiler.scope = where_scope
-        try:
-            constraint = compiler.condition(sentence)
-        finally:
-            compiler.scope = old_scope
-        compiler.check_disclosure_sink(sentence, constraint, "a model constraint")
-        where_text = sentence.line.text[start_col:sentence.prev_end(start_col)].strip()
-        where_fn = (constraint.fn, slot_preview)
-        where_sym = constraint.sym
+    rule = _result_rule(compiler, sentence, name, type_)
     compiler.end(sentence)
     slot = compiler.bind_reply(sentence, name, tokens, type_, "an unverified model proposal",
                                integrity="opinion", integrity_from=f"a {mode}")
@@ -179,16 +161,8 @@ def statement(compiler, sentence):
         if env.world.model is None and env.world.active_handler("model") is None:
             from .compiler import no_model
             raise no_model()
-        check = None
-        if where_fn is not None:
-            cf, where_slot = where_fn
-
-            def check(candidate, cf=cf, where_slot=where_slot, env=env):
-                from .compiler import Env
-                local = Env(env)
-                local.vars[where_slot] = candidate
-                return bool(cf(local))
-
+        check = rule.check(env) if rule is not None else None
+        where_text = rule.text if rule is not None else None
         if mode == "plan":
             env.vars[slot] = request_value(env.world, question_fn(env),
                                            about_fn(env) if about_fn is not None else None,
@@ -198,10 +172,52 @@ def statement(compiler, sentence):
                                                 about_fn(env) if about_fn is not None else None,
                                                 shape, count, where_check=check, where_text=where_text)
 
-    from .prover import SAsk
+    from .prover import SAsk, SBool, SCmp, SCollLen, SConst, SVar
 
-    step.sym = SAsk(slot, name, "model", base(type_), sentence.line, where_sym=where_sym)
+    known = [rule.sym] if rule is not None and rule.sym is not None else []
+    if mode != "plan":
+        length = SCollLen(SVar(slot, name, base(type_)))
+        known.append(SCmp("==", length, SConst(Fraction(count), "number")))
+    step.sym = SAsk(slot, name, "model", base(type_), sentence.line,
+                    where_sym=SBool("and", tuple(known)) if known else None)
     return step
+
+
+@dataclass(frozen=True)
+class ResultRule:
+    """The condition after "where" that a model's result has to meet."""
+    holds: object
+    slot: str
+    text: str
+    sym: object
+
+    def check(self, env):
+        from .compiler import Env
+
+        def met(candidate):
+            local = Env(env)
+            local.vars[self.slot] = candidate
+            return bool(self.holds(local))
+        return met
+
+
+def _result_rule(compiler, sentence, name, type_):
+    if not sentence.eat_word("where"):
+        return None
+    from .compiler import Binding, Scope
+
+    start = sentence.peek().col
+    slot = compiler.slot(name, compiler.unit) if compiler.scope is compiler.globals else name
+    scope = Scope(compiler.scope)
+    scope.names[slot] = Binding(name, type_, focus=True, let=False, slot=slot)
+    outer, compiler.scope = compiler.scope, scope
+    try:
+        condition = compiler.condition(sentence)
+    finally:
+        compiler.scope = outer
+    compiler.check_disclosure_sink(sentence, condition, "a model constraint")
+    text = sentence.line.text[start:sentence.prev_end(start)].strip()
+    return ResultRule(condition.fn, slot, text, condition.sym)
 
 
 def _revise(compiler, sentence, usage):
@@ -260,6 +276,7 @@ def _revise(compiler, sentence, usage):
     sentence.expect_word("be", hint=usage, teach="model_form")
     sentence.expect_word("the", hint=usage, teach="model_form")
     sentence.expect_word("result", hint=usage, teach="model_form")
+    rule = _result_rule(compiler, sentence, name, "text")
     score_expr = None
     score_slot = None
     if sentence.eat_punct(","):
@@ -306,6 +323,11 @@ def _revise(compiler, sentence, usage):
         if any(term not in text for term in terms):
             raise EnglishError("The original draft does not contain every required term.", line,
                                stage="run", teach="unmet_quality")
+        meets_rule = rule.check(env) if rule is not None else lambda draft: True
+        if not meets_rule(text):
+            raise EnglishError(f"The original draft does not meet the condition: {rule.text}.", line,
+                               stage="run", teach="unmet_quality")
+        wanted = f"Keep this true: {rule.text}. " if rule is not None else ""
         round_number = [0]
 
         def critique(draft):
@@ -318,12 +340,12 @@ def _revise(compiler, sentence, usage):
         def improve(draft, feedback):
             prompt = (f'Revision round {round_number[0]}. Revise the supplied draft using this critique: {feedback}. '
                       f'Apply this rubric: "{rubric}". Preserve every required term exactly: '
-                      f'{", ".join(terms) if terms else "none"}. Return only the revised draft.')
+                      f'{", ".join(terms) if terms else "none"}. {wanted}Return only the revised draft.')
             return request_value(env.world, prompt, draft, {"type": "text", "choices": None,
                                     "items": None, "optional": False})
 
         def preserves(draft):
-            return isinstance(draft, str) and all(term in draft for term in terms)
+            return isinstance(draft, str) and all(term in draft for term in terms) and meets_rule(draft)
 
         score = None
         if score_expr is not None:
@@ -339,5 +361,5 @@ def _revise(compiler, sentence, usage):
 
     from .prover import SAsk
 
-    step.sym = SAsk(slot, name, "model", "text", line)
+    step.sym = SAsk(slot, name, "model", "text", line, where_sym=rule.sym if rule is not None else None)
     return step

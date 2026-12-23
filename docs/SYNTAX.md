@@ -6458,7 +6458,7 @@ Wait 31 days.
 
 #### Ask for drafts, a typed plan, or a revision
 
-`Propose N` asks for a list of exactly `N` distinct typed items. A malformed count, duplicate item, or wrong-shaped reply is retried with a complaint. The count is from 1 through 20.
+`Propose N` asks for a list of exactly `N` distinct typed items. A malformed count, duplicate item, or wrong-shaped reply is retried with a complaint. The count is from 1 through 20, and a promise can rely on it.
 
 ```englishscript-dev
 EnglishScript 1.41.
@@ -6477,7 +6477,7 @@ Plan "Plan this delivery." and let schedule (delivery plan) be the result where 
 Say schedule's load.
 ```
 
-With replies whose loads are `15` and `8`, the program says `8`. The limit constrains the load. It cannot establish that the plan is useful. `Imagine N` returns a list like `Propose N` and marks its values imagined. `Revise` allows up to five rounds. Each accepted draft must keep every required term. You can supply quoted words or text variables. The program reads those variables once, before the first critique.
+With replies whose loads are `15` and `8`, the program says `8`. The limit constrains the load. It cannot establish that the plan is useful. A plan is only data: nothing changes until a sentence of the program uses it. To let only some people carry it out, put that in a verb with a rule such as `Only a dispatcher may load.` and call it inside `Acting as <person>:`. `Imagine N` returns a list like `Propose N` and marks its values imagined. `Revise` allows up to five rounds. Each accepted draft must keep every required term. You can supply quoted words or text variables. The program reads those variables once, before the first critique.
 
 ```englishscript-dev
 EnglishScript 1.41.
@@ -6487,7 +6487,7 @@ Revise draft using "accuracy and clarity" up to 3 rounds preserving "ACME" and t
 Say polished.
 ```
 
-If a later draft drops `ACME` or the order code, the earlier valid draft survives. To compare acceptable drafts, end the request with `, scored by the number of items in the words of polished.` The highest score wins and the earlier draft wins a tie. A score never turns a model’s opinion into verified evidence.
+If a later draft drops `ACME` or the order code, the earlier valid draft survives. To compare acceptable drafts, end the request with `, scored by the number of items in the words of polished.` The highest score wins and the earlier draft wins a tie. For anything else that has to stay true, add a condition about the result, as in `and let polished (text) be the result where polished contains "42" and the length of polished is at most 40.` The first draft has to meet it too, a revision that breaks it is dropped, and a promise afterwards can rely on it. A score never turns a model’s opinion into verified evidence.
 
 #### Retry a proposal with a typed fallback
 
@@ -6751,6 +6751,24 @@ For example, the slope is at most 11.01.
 
 The formula uses a limited arithmetic grammar with named variables, powers and elementary functions. The numerical calculation carries the rate of change alongside each value. It can refuse a point where the derivative is undefined. Compare an approximate answer to bounds.
 
+The symbolic antiderivative is `nothing` when the library knows no formula for it. The approximate definite integral is a separate question with a visible number of steps, so an estimate is never presented as a formula.
+
+```englishscript-standalone
+EnglishScript 1.24.
+Use the calculus library.
+Let wave (text, if any) be the symbolic antiderivative of "sin(2*x)" for "x".
+Let product (text, if any) be the symbolic antiderivative of "x * exp(x)" for "x".
+Let bell (text, if any) be the symbolic antiderivative of "exp(-(x^2))" for "x".
+Let area be the approximate definite integral of "exp(-(x^2))" for "x" from 0 to 1 with 100.
+For example, wave is "-cos(2 * x) / 2".
+For example, product is "x * exp(x) - exp(x)".
+For example, bell is nothing.
+For example, the area is at least 0.7468.
+For example, the area is at most 0.7469.
+```
+
+It handles polynomials, powers, `sin`, `cos`, `exp`, square roots, products of a polynomial with one of these, and a function whose inner rate of change is also a factor. The antiderivative of `1 / x` is `log(x)`, which is for positive `x`. Partial fractions and inverse trigonometric answers are not covered.
+
 #### Calculate motion over a stated interval
 
 The dynamics library assumes constant acceleration for one interval. Keep the units on the inputs and the duration visible.
@@ -6780,6 +6798,18 @@ Say "{the growth}; {the decay}; {the combined}".
 ```
 
 This says `2.718279744135166; 0.3678797744124984; 3.0861595185476642`. These are approximate values from two independent simulations and their sum. `tests/test_dynamics_ode.py` checks typed rates, convergence, sampled crossings and solver bounds.
+
+When the acceleration is a formula, ask whether the simulated path crosses a boundary. The formula can use `position`, `velocity`, `t`, `metre` and `second`.
+
+```englishscript-standalone
+Use the dynamics library.
+Let reached be the simulated boundary crossing of 0.5 metres from 0 metres with 1 metre per second under "-position / second ^ 2" over 3 seconds at 0.1 seconds.
+Let too far be the simulated boundary crossing of 1.5 metres from 0 metres with 1 metre per second under "-position / second ^ 2" over 3 seconds at 0.1 seconds.
+For example, reached is yes.
+For example, too far is no.
+```
+
+The search looks inside each step, so a path that crosses and comes back between two samples counts. If it cannot tell, it stops with an error that asks for a smaller step. The answer is about the simulated path. That path drifts from the true motion by the solver's error, so a boundary that the motion only just reaches needs a small step and a margin.
 
 For probability calculations, `independent sum of` combines two sources with matching units. Normal distributions add their means and variances and need an exactly rational combined standard deviation. Discrete and uniform distributions can be mixed. Reusing a source or mixing a Normal distribution with another family is refused.
 

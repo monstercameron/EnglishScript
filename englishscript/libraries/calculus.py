@@ -17,6 +17,7 @@ SOURCE = """
 To work out the symbolic derivative (text) of an expression (text) for a variable (text) is done by the library.
 To work out the approximate slope (real) of an expression (text) for a variable (text) at a point (number) is done by the library.
 To work out the symbolic antiderivative (text, if any) of an expression (text) for a variable (text) is done by the library.
+To work out the approximate definite integral (real) of an expression (text) for a variable (text) from a lower bound (number) to an upper bound (number) with a step count (number) is done by the library.
 To work out the approximate partial derivative (real) of an expression (text) for a variable (text) at a point (text) is done by the library.
 To work out the simulated value (real) of an expression (text) for a variable (text) from a starting value (real) over a duration (time) at a step (time) is done by the library.
 """
@@ -61,6 +62,9 @@ MAX_LITERAL_DIGITS = 64
 MAX_INTEGER_EXPONENT = 256
 MAX_CONSTANT_BITS = 4096
 MAX_OUTPUT_LENGTH = 16384
+MAX_QUADRATURE_STEPS = 100000
+MAX_POLY_EXPANSION_DEGREE = 12
+MAX_IBP_DEGREE = 8
 
 
 @dataclass(frozen=True)
@@ -121,6 +125,16 @@ class ADResult:
     derivative: RealValue
     value_type: QuantityType
     derivative_type: QuantityType
+
+
+@dataclass(frozen=True)
+class QuadratureResult:
+    value: RealValue
+    quantity_type: QuantityType
+    lower: RealValue
+    upper: RealValue
+    steps: int
+    method: str
 
 
 _TOKEN = re.compile(r"\s*(?:(\d+(?:\.\d+)?)|([A-Za-z_][A-Za-z0-9_]*)|(\*\*|[()+\-*/^,]))")
@@ -384,6 +398,8 @@ def _add(left, right):
         return left
     if _is_const(left) and _is_const(right):
         return _const(left.value + right.value)
+    if right.op == "neg":
+        return _sub(left, right.left)
     return Expr("+", left=left, right=right)
 
 
@@ -404,6 +420,8 @@ def _mul(left, right):
         return left
     if _is_const(left) and _is_const(right):
         return _const(left.value * right.value)
+    if _is_const(left) and right.op == "*" and _is_const(right.left):
+        return _mul(_const(left.value * right.left.value), right.right)
     return Expr("*", left=left, right=right)
 
 
@@ -412,6 +430,8 @@ def _div(left, right):
         return _const(0)
     if _is_const(right, 1):
         return left
+    if _is_const(right, -1):
+        return _neg(left)
     if _is_const(left) and _is_const(right) and right.value:
         return _const(left.value / right.value)
     return Expr("/", left=left, right=right)
@@ -498,53 +518,474 @@ def differentiate(source, variable, variables=None):
     return Derivative(expression, derivative_type, variable, variable_type, typed.quantity_type, source)
 
 
-def _integrate(node, variable):
+def _integrate(node, variable, depth=0):
     if not _depends_on(node, variable):
         return _mul(node, Expr("variable", variable))
     if node.op == "variable" and node.value == variable:
         return _div(_pow(node, _const(2)), _const(2))
     if node.op == "neg":
-        result = _integrate(node.left, variable)
+        result = _integrate(node.left, variable, depth)
         return None if result is None else _neg(result)
     if node.op == "+":
-        left, right = _integrate(node.left, variable), _integrate(node.right, variable)
-        return None if left is None or right is None else _add(left, right)
+        left, right = _integrate(node.left, variable, depth), _integrate(node.right, variable, depth)
+        if left is not None and right is not None:
+            return _add(left, right)
     if node.op == "-":
-        left, right = _integrate(node.left, variable), _integrate(node.right, variable)
-        return None if left is None or right is None else _sub(left, right)
+        left, right = _integrate(node.left, variable, depth), _integrate(node.right, variable, depth)
+        if left is not None and right is not None:
+            return _sub(left, right)
     if node.op == "*":
         if not _depends_on(node.left, variable):
-            result = _integrate(node.right, variable)
+            result = _integrate(node.right, variable, depth)
             return None if result is None else _mul(node.left, result)
         if not _depends_on(node.right, variable):
-            result = _integrate(node.left, variable)
+            result = _integrate(node.left, variable, depth)
             return None if result is None else _mul(node.right, result)
-        left_monomial, right_monomial = _monomial(node.left, variable), _monomial(node.right, variable)
-        if left_monomial is not None and right_monomial is not None:
-            coefficient = _mul(left_monomial[0], right_monomial[0])
-            exponent = left_monomial[1] + right_monomial[1]
-            if exponent == -1:
-                return None
-            primitive = _div(_pow(Expr("variable", variable), _const(exponent + 1)), _const(exponent + 1))
-            return _mul(coefficient, primitive)
-    if node.op == "^" and node.left.op == "variable" and node.left.value == variable:
+    if node.op == "/":
+        if not _depends_on(node.right, variable):
+            result = _integrate(node.left, variable, depth)
+            return None if result is None else _div(result, node.right)
+        if node.left.op in {"+", "-"} and _monomial(node.right, variable) is not None:
+            left = _integrate(_div(node.left.left, node.right), variable, depth)
+            right = _integrate(_div(node.left.right, node.right), variable, depth)
+            if left is not None and right is not None:
+                return _add(left, right) if node.left.op == "+" else _sub(left, right)
+    monomial = _monomial(node, variable)
+    if monomial is not None:
+        return _integrate_monomial(monomial[0], monomial[1], variable)
+    elementary = _integrate_elementary(node, variable)
+    if elementary is not None:
+        return elementary
+    poly = _as_polynomial(node, variable, MAX_POLY_EXPANSION_DEGREE)
+    if poly is not None:
+        return _integrate_polynomial(poly, variable)
+    if depth == 0:
+        by_parts = _integrate_by_parts(node, variable)
+        if by_parts is not None:
+            return by_parts
+        substituted = _integrate_u_substitution(node, variable)
+        if substituted is not None:
+            return substituted
+    return None
+
+
+def _integrate_monomial(coefficient, exponent, variable):
+    variable_node = Expr("variable", variable)
+    if exponent == -1:
+        return _mul(coefficient, _call("log", variable_node))
+    raised = exponent + 1
+    primitive = _div(_pow(variable_node, _const(raised)), _const(raised))
+    return _mul(coefficient, primitive)
+
+
+def _affine(node, variable):
+    """Return (a, b) with a independent of variable when node == a * variable + b, else None."""
+    if not _depends_on(node, variable):
+        return _const(0), node
+    if node.op == "variable" and node.value == variable:
+        return _const(1), _const(0)
+    if node.op == "neg":
+        inner = _affine(node.left, variable)
+        return None if inner is None else (_neg(inner[0]), _neg(inner[1]))
+    if node.op in {"+", "-"}:
+        left, right = _affine(node.left, variable), _affine(node.right, variable)
+        if left is None or right is None:
+            return None
+        if node.op == "+":
+            return _add(left[0], right[0]), _add(left[1], right[1])
+        return _sub(left[0], right[0]), _sub(left[1], right[1])
+    if node.op == "*":
+        if not _depends_on(node.left, variable):
+            inner = _affine(node.right, variable)
+            return None if inner is None else (_mul(node.left, inner[0]), _mul(node.left, inner[1]))
+        if not _depends_on(node.right, variable):
+            inner = _affine(node.left, variable)
+            return None if inner is None else (_mul(inner[0], node.right), _mul(inner[1], node.right))
+    if node.op == "/" and not _depends_on(node.right, variable):
+        inner = _affine(node.left, variable)
+        return None if inner is None else (_div(inner[0], node.right), _div(inner[1], node.right))
+    return None
+
+
+def _integrate_elementary(node, variable):
+    if node.op == "^":
         exponent = _constant(node.right)
         if exponent is not None and exponent != -1:
-            raised = exponent + 1
-            return _div(_pow(node.left, _const(raised)), _const(raised))
-    if node.op == "call" and node.args[0].op == "variable" and node.args[0].value == variable:
-        if node.value == "sin":
-            return _neg(_call("cos", node.args[0]))
-        if node.value == "cos":
-            return _call("sin", node.args[0])
-        if node.value == "exp":
-            return _call("exp", node.args[0])
+            affine = _affine(node.left, variable)
+            if affine is not None and not _is_const(affine[0], 0):
+                raised = exponent + 1
+                divisor = _mul(affine[0], _const(raised))
+                return _div(_pow(node.left, _const(raised)), divisor)
+    if node.op == "/" and not _depends_on(node.left, variable):
+        if node.right.op == "call" and node.right.value == "sqrt":
+            arg = node.right.args[0]
+            affine = _affine(arg, variable)
+            if affine is not None and not _is_const(affine[0], 0):
+                return _div(_mul(_mul(node.left, _const(2)), _call("sqrt", arg)), affine[0])
+        if node.right.op == "^":
+            exponent = _constant(node.right.right)
+            if exponent is not None and exponent != 1:
+                affine = _affine(node.right.left, variable)
+                if affine is not None and not _is_const(affine[0], 0):
+                    raised = 1 - exponent
+                    divisor = _mul(affine[0], _const(raised))
+                    return _div(_mul(node.left, _pow(node.right.left, _const(raised))), divisor)
+    if node.op == "call":
+        arg = node.args[0]
         if node.value == "log":
-            argument = node.args[0]
-            primitive = _sub(_mul(argument, _call("log", argument)), argument)
-            derivative = _differentiate(primitive, variable)
-            if _integral_derivative_matches(derivative, node, variable):
-                return primitive
+            if arg.op == "variable" and arg.value == variable:
+                primitive = _sub(_mul(arg, _call("log", arg)), arg)
+                derivative = _differentiate(primitive, variable)
+                if _integral_derivative_matches(derivative, node, variable):
+                    return primitive
+            return None
+        affine = _affine(arg, variable)
+        if affine is not None and not _is_const(affine[0], 0):
+            slope = affine[0]
+            if node.value == "sin":
+                return _div(_neg(_call("cos", arg)), slope)
+            if node.value == "cos":
+                return _div(_call("sin", arg), slope)
+            if node.value == "exp":
+                return _div(_call("exp", arg), slope)
+            if node.value == "sqrt":
+                raised = Fraction(3, 2)
+                return _div(_pow(arg, _const(raised)), _mul(slope, _const(raised)))
+    return None
+
+
+def _as_polynomial(node, variable, max_degree):
+    """Expand node into {degree: coeff_expr} if it is a polynomial in variable up to max_degree."""
+    if not _depends_on(node, variable):
+        return {0: node}
+    if node.op == "variable" and node.value == variable:
+        return {1: _const(1)}
+    if node.op == "neg":
+        inner = _as_polynomial(node.left, variable, max_degree)
+        return None if inner is None else {deg: _neg(coeff) for deg, coeff in inner.items()}
+    if node.op in {"+", "-"}:
+        left = _as_polynomial(node.left, variable, max_degree)
+        right = _as_polynomial(node.right, variable, max_degree)
+        if left is None or right is None:
+            return None
+        out = dict(left)
+        for deg, coeff in right.items():
+            combined = _add(out[deg], coeff) if deg in out and node.op == "+" else (
+                _sub(out[deg], coeff) if deg in out else (coeff if node.op == "+" else _neg(coeff))
+            )
+            if _is_const(combined, 0):
+                out.pop(deg, None)
+            else:
+                out[deg] = combined
+        return out
+    if node.op == "*":
+        left = _as_polynomial(node.left, variable, max_degree)
+        right = _as_polynomial(node.right, variable, max_degree)
+        if left is None or right is None:
+            return None
+        if not left or not right:
+            return {}
+        if max(left) + max(right) > max_degree:
+            return None
+        out = {}
+        for d1, c1 in left.items():
+            for d2, c2 in right.items():
+                deg = d1 + d2
+                term = _mul(c1, c2)
+                out[deg] = _add(out[deg], term) if deg in out else term
+        return {deg: coeff for deg, coeff in out.items() if not _is_const(coeff, 0)}
+    if node.op == "/" and not _depends_on(node.right, variable):
+        inner = _as_polynomial(node.left, variable, max_degree)
+        return None if inner is None else {deg: _div(coeff, node.right) for deg, coeff in inner.items()}
+    if node.op == "^":
+        exponent = _constant(node.right)
+        if exponent is not None and exponent.denominator == 1 and 0 <= exponent.numerator <= max_degree:
+            base = _as_polynomial(node.left, variable, max_degree)
+            if base is None:
+                return None
+            n = exponent.numerator
+            if n == 0:
+                return {0: _const(1)}
+            if base and max(base) * n > max_degree:
+                return None
+            acc = {0: _const(1)}
+            for _ in range(n):
+                nxt = {}
+                for d1, c1 in acc.items():
+                    for d2, c2 in base.items():
+                        deg = d1 + d2
+                        term = _mul(c1, c2)
+                        nxt[deg] = _add(nxt[deg], term) if deg in nxt else term
+                acc = {deg: coeff for deg, coeff in nxt.items() if not _is_const(coeff, 0)}
+            return acc
+    return None
+
+
+def _poly_to_expr(poly, variable):
+    if not poly:
+        return _const(0)
+    variable_node = Expr("variable", variable)
+    total = None
+    for deg in sorted(poly, reverse=True):
+        coeff = poly[deg]
+        term = coeff if deg == 0 else _mul(coeff, _pow(variable_node, _const(deg)))
+        total = term if total is None else _add(total, term)
+    return total
+
+
+def _integrate_polynomial(poly, variable):
+    if not poly:
+        return _const(0)
+    total = None
+    for deg in sorted(poly, reverse=True):
+        term = _integrate_monomial(poly[deg], Fraction(deg), variable)
+        total = term if total is None else _add(total, term)
+    return total
+
+
+def _flatten_product(node):
+    if node.op == "*":
+        return _flatten_product(node.left) + _flatten_product(node.right)
+    return [node]
+
+
+def _product_expr(factors):
+    result = _const(1)
+    for factor in factors:
+        result = _mul(result, factor)
+    return result
+
+
+def _integrate_by_parts(node, variable):
+    if node.op != "*":
+        return None
+    factors = _flatten_product(node)
+    special_indices = [
+        i for i, factor in enumerate(factors)
+        if factor.op == "call" and factor.value in {"exp", "sin", "cos", "log"}
+    ]
+    if len(special_indices) != 1:
+        return None
+    special = factors[special_indices[0]]
+    rest = _product_expr(factor for i, factor in enumerate(factors) if i != special_indices[0])
+    poly = _as_polynomial(rest, variable, MAX_IBP_DEGREE)
+    if poly is None or not poly or max(poly) == 0:
+        return None
+    if special.value == "log":
+        arg = special.args[0]
+        if not (arg.op == "variable" and arg.value == variable):
+            return None
+        integrated_poly = {deg + 1: _div(coeff, _const(deg + 1)) for deg, coeff in poly.items()}
+        q_expr = _poly_to_expr(integrated_poly, variable)
+        q_over_x = {deg - 1: coeff for deg, coeff in integrated_poly.items()}
+        tail = _integrate_polynomial(q_over_x, variable)
+        return _sub(_mul(q_expr, special), tail)
+    affine = _affine(special.args[0], variable)
+    if affine is None or _is_const(affine[0], 0):
+        return None
+    current_poly = rest
+    current_special = special
+    total = None
+    sign = 1
+    for _ in range(max(poly) + 1):
+        antideriv = _integrate(current_special, variable, depth=1)
+        if antideriv is None:
+            return None
+        piece = _mul(current_poly, antideriv)
+        piece = piece if sign == 1 else _neg(piece)
+        total = piece if total is None else _add(total, piece)
+        next_poly = _differentiate(current_poly, variable)
+        poly_next = _as_polynomial(next_poly, variable, MAX_IBP_DEGREE)
+        if poly_next is None or not poly_next:
+            break
+        current_poly = _poly_to_expr(poly_next, variable)
+        current_special = antideriv
+        sign = -sign
+    return total
+
+
+def _is_manifestly_positive(node, variable):
+    value = _constant(node)
+    if value is not None:
+        return value > 0
+    if node.op == "call" and node.value == "exp":
+        return True
+    if node.op == "^":
+        exponent = _constant(node.right)
+        if exponent is not None and exponent.denominator == 1 and exponent.numerator > 0 and exponent.numerator % 2 == 0:
+            return False
+    if node.op == "+":
+        return (
+            (_is_manifestly_positive(node.left, variable) and _is_manifestly_nonnegative(node.right, variable))
+            or (_is_manifestly_nonnegative(node.left, variable) and _is_manifestly_positive(node.right, variable))
+        )
+    if node.op == "*":
+        return _is_manifestly_positive(node.left, variable) and _is_manifestly_positive(node.right, variable)
+    return False
+
+
+def _is_manifestly_nonnegative(node, variable):
+    value = _constant(node)
+    if value is not None:
+        return value >= 0
+    if _is_manifestly_positive(node, variable):
+        return True
+    if node.op == "^":
+        exponent = _constant(node.right)
+        if exponent is not None and exponent.denominator == 1 and exponent.numerator >= 0 and exponent.numerator % 2 == 0:
+            return True
+    if node.op == "+":
+        return _is_manifestly_nonnegative(node.left, variable) and _is_manifestly_nonnegative(node.right, variable)
+    if node.op == "*":
+        return _is_manifestly_nonnegative(node.left, variable) and _is_manifestly_nonnegative(node.right, variable)
+    return False
+
+
+def _collect_u_candidates(node, variable):
+    found = []
+    seen = set()
+
+    def visit(current):
+        if current is None or not _depends_on(current, variable):
+            return
+        if current.op == "call":
+            arg = current.args[0]
+            if _depends_on(arg, variable) and not (arg.op == "variable" and arg.value == variable):
+                if arg not in seen:
+                    seen.add(arg)
+                    found.append(arg)
+            if current not in seen:
+                seen.add(current)
+                found.append(current)
+            visit(arg)
+            return
+        if current.op == "^":
+            base = current.left
+            if _depends_on(base, variable) and not (base.op == "variable" and base.value == variable):
+                if base not in seen:
+                    seen.add(base)
+                    found.append(base)
+            visit(current.left)
+            visit(current.right)
+            return
+        if current.op == "/":
+            denom = current.right
+            if _depends_on(denom, variable) and not (denom.op == "variable" and denom.value == variable):
+                if denom not in seen:
+                    seen.add(denom)
+                    found.append(denom)
+            visit(current.left)
+            visit(current.right)
+            return
+        visit(current.left)
+        visit(current.right)
+
+    visit(node)
+    return found
+
+
+def _replace_subexpr(node, target, replacement):
+    if node == target:
+        return replacement
+    if node.op == "neg":
+        return _neg(_replace_subexpr(node.left, target, replacement))
+    if node.op in {"+", "-", "*", "/", "^"}:
+        left = _replace_subexpr(node.left, target, replacement)
+        right = _replace_subexpr(node.right, target, replacement)
+        return {"+": _add, "-": _sub, "*": _mul, "/": _div, "^": _pow}[node.op](left, right)
+    if node.op == "call":
+        return _call(node.value, _replace_subexpr(node.args[0], target, replacement))
+    return node
+
+
+def _constant_ratio(numerator, denominator, variable):
+    """Return constant ratio c (independent of variable) when numerator == c * denominator, else None."""
+    if numerator == denominator:
+        return _const(1)
+    if numerator == _neg(denominator) or _neg(numerator) == denominator:
+        return _const(-1)
+    p_num = _as_polynomial(numerator, variable, MAX_POLY_EXPANSION_DEGREE)
+    p_den = _as_polynomial(denominator, variable, MAX_POLY_EXPANSION_DEGREE)
+    if p_num is not None and p_den is not None and p_den:
+        if set(p_num) != set(p_den):
+            return None
+        lead = max(p_den)
+        ratio = _div(p_num[lead], p_den[lead])
+        if _depends_on(ratio, variable):
+            return None
+        for deg in p_den:
+            diff = _sub(p_num[deg], _mul(ratio, p_den[deg]))
+            val = _constant(diff)
+            if val is None:
+                if diff != _const(0):
+                    return None
+            elif val != 0:
+                return None
+        return ratio
+    num_factors = _flatten_product(numerator)
+    den_factors = _flatten_product(denominator)
+    num_consts, num_vars = [], []
+    for factor in num_factors:
+        (num_vars if _depends_on(factor, variable) else num_consts).append(factor)
+    den_consts, den_vars = [], []
+    for factor in den_factors:
+        (den_vars if _depends_on(factor, variable) else den_consts).append(factor)
+    if num_vars == den_vars:
+        return _div(_product_expr(num_consts), _product_expr(den_consts))
+    return None
+
+
+def _contains_log(node, target_var):
+    if node.op == "call" and node.value == "log" and _depends_on(node.args[0], target_var):
+        return True
+    return ((node.left is not None and _contains_log(node.left, target_var))
+            or (node.right is not None and _contains_log(node.right, target_var))
+            or any(_contains_log(arg, target_var) for arg in node.args))
+
+
+def _integrate_u_substitution(node, variable):
+    dummy_name = "\0u"
+    dummy = Expr("variable", dummy_name)
+    for u in _collect_u_candidates(node, variable):
+        du = _differentiate(u, variable)
+        if _is_const(du, 0):
+            continue
+        if node.op == "/":
+            ratio = _constant_ratio(node.left, du, variable)
+            if ratio is not None:
+                body_denom = _replace_subexpr(node.right, u, dummy)
+                if not _depends_on(body_denom, variable):
+                    if body_denom == dummy and not _is_manifestly_positive(u, variable):
+                        continue
+                    integrand_u = _div(_const(1), body_denom)
+                    antideriv_u = _integrate(integrand_u, dummy_name, depth=1)
+                    if antideriv_u is not None:
+                        if _contains_log(antideriv_u, dummy_name) and not _is_manifestly_positive(u, variable):
+                            continue
+                        return _mul(ratio, _replace_subexpr(antideriv_u, dummy, u))
+        if node.op == "*":
+            factors = _flatten_product(node)
+            for idx in range(len(factors)):
+                kept = factors[idx]
+                others = _product_expr(factor for j, factor in enumerate(factors) if j != idx)
+                ratio = _constant_ratio(others, du, variable)
+                if ratio is not None:
+                    body = _replace_subexpr(kept, u, dummy)
+                    if not _depends_on(body, variable):
+                        antideriv_u = _integrate(body, dummy_name, depth=1)
+                        if antideriv_u is not None:
+                            if _contains_log(antideriv_u, dummy_name) and not _is_manifestly_positive(u, variable):
+                                continue
+                            return _mul(ratio, _replace_subexpr(antideriv_u, dummy, u))
+                ratio_rev = _constant_ratio(kept, du, variable)
+                if ratio_rev is not None:
+                    body_rev = _replace_subexpr(others, u, dummy)
+                    if not _depends_on(body_rev, variable):
+                        antideriv_u = _integrate(body_rev, dummy_name, depth=1)
+                        if antideriv_u is not None:
+                            if _contains_log(antideriv_u, dummy_name) and not _is_manifestly_positive(u, variable):
+                                continue
+                            return _mul(ratio_rev, _replace_subexpr(antideriv_u, dummy, u))
     return None
 
 
@@ -583,19 +1024,83 @@ def _integral_derivative_matches(derivative, integrand, variable):
     return simplify(derivative) == simplify(integrand)
 
 
+def _free_variables(node):
+    if node.op == "variable":
+        return {node.value}
+    out = set()
+    if node.left is not None:
+        out.update(_free_variables(node.left))
+    if node.right is not None:
+        out.update(_free_variables(node.right))
+    for arg in node.args:
+        out.update(_free_variables(arg))
+    return out
+
+
+def _verify_antiderivative(derivative, integrand, variable):
+    """Verify F'(x) == f(x) algebraically or across deterministic in-domain sample points."""
+    if derivative == integrand or _integral_derivative_matches(derivative, integrand, variable):
+        return True
+    p_der = _as_polynomial(derivative, variable, MAX_POLY_EXPANSION_DEGREE)
+    p_int = _as_polynomial(integrand, variable, MAX_POLY_EXPANSION_DEGREE)
+    if p_der is not None and p_int is not None:
+        if set(p_der) == set(p_int):
+            all_const_match = True
+            for deg in p_der:
+                diff = _constant(_sub(p_der[deg], p_int[deg]))
+                if diff is None or diff != 0:
+                    all_const_match = False
+                    break
+            if all_const_match:
+                return True
+    other_vars = sorted((_free_variables(derivative) | _free_variables(integrand)) - {variable})
+    base_env = {name: 1.13 + 0.37 * idx for idx, name in enumerate(other_vars)}
+    samples = (0.37, 0.73, 1.19, 1.63, 2.29)
+    checked = 0
+    der_typed = TypedExpression(derivative, DIMENSIONLESS, "")
+    int_typed = TypedExpression(integrand, DIMENSIONLESS, "")
+    for point in samples:
+        env = dict(base_env)
+        env[variable] = point
+        try:
+            lhs = evaluate_expression(der_typed, env).value
+            rhs = evaluate_expression(int_typed, env).value
+        except ValueError:
+            continue
+        if abs(lhs - rhs) > 1e-8 * max(1.0, abs(rhs)):
+            return False
+        checked += 1
+    return checked >= 3
+
+
 def _monomial(node, variable):
     if not _depends_on(node, variable):
         return node, Fraction(0)
     if node.op == "variable" and node.value == variable:
         return _const(1), Fraction(1)
-    if node.op == "^" and node.left.op == "variable" and node.left.value == variable:
+    if node.op == "neg":
+        inner = _monomial(node.left, variable)
+        return None if inner is None else (_neg(inner[0]), inner[1])
+    if node.op == "^":
         exponent = _constant(node.right)
         if exponent is not None:
-            return _const(1), exponent
+            if node.left.op == "variable" and node.left.value == variable:
+                return _const(1), exponent
+            if exponent.denominator == 1:
+                inner = _monomial(node.left, variable)
+                if inner is not None:
+                    return _pow(inner[0], node.right), inner[1] * exponent
+    if node.op == "call" and node.value == "sqrt":
+        if node.args[0].op == "variable" and node.args[0].value == variable:
+            return _const(1), Fraction(1, 2)
     if node.op == "*":
         left, right = _monomial(node.left, variable), _monomial(node.right, variable)
         if left is not None and right is not None:
             return _mul(left[0], right[0]), left[1] + right[1]
+    if node.op == "/":
+        left, right = _monomial(node.left, variable), _monomial(node.right, variable)
+        if left is not None and right is not None:
+            return _div(left[0], right[0]), left[1] - right[1]
     return None
 
 
@@ -609,8 +1114,15 @@ def integrate(source, variable, variables=None):
     expression = _integrate(typed.expression, variable)
     if expression is not None:
         _check_expression_bounds(expression)
-        _infer(expression, environment)
-        _constant(expression)
+        try:
+            _infer(expression, environment)
+            _constant(expression)
+            derivative = _differentiate(expression, variable)
+        except ValueError:
+            expression = None
+        else:
+            if not _verify_antiderivative(derivative, typed.expression, variable):
+                expression = None
     return Integral(expression, None if expression is None else typed.quantity_type * variable_type,
                     variable, variable_type, typed.quantity_type, source)
 
@@ -946,9 +1458,54 @@ def value_approximate_slope(world, expression, variable, point):
     return result.derivative
 
 
+def approximate_integral(source, variable, lower, upper, steps, *, variables=None):
+    """Explicit composite Simpson numerical quadrature returning a Tier-2 approximate real."""
+    variable = variable.casefold()
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", variable):
+        raise ValueError("The integration variable must be one identifier.")
+    try:
+        step_frac = Fraction(steps) if not isinstance(steps, RealValue) else Fraction(repr(steps.value))
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("The step count must be a positive whole number.") from None
+    if step_frac.denominator != 1 or step_frac.numerator <= 0:
+        raise ValueError("The step count must be a positive whole number.")
+    panels = step_frac.numerator if step_frac.numerator % 2 == 0 else step_frac.numerator * 2
+    if panels > MAX_QUADRATURE_STEPS:
+        raise ValueError(f"Numerical integration may use at most {MAX_QUADRATURE_STEPS} panels.")
+    a = _finite(lower.value if isinstance(lower, RealValue) else lower)
+    b = _finite(upper.value if isinstance(upper, RealValue) else upper)
+    environment = _environment(variables)
+    variable_type = environment.get(variable, DIMENSIONLESS)
+    typed = parse_expression(source, environment)
+    extra = _free_variables(typed.expression) - {variable}
+    if extra:
+        raise ValueError(f'No value was supplied for "{min(extra)}".')
+    result_type = typed.quantity_type * variable_type
+    if a == b:
+        return QuadratureResult(as_real(0.0), result_type, as_real(a), as_real(b), panels, "Simpson")
+    h = (b - a) / panels
+    total = (
+        evaluate_expression(typed, {variable: a}, environment).value
+        + evaluate_expression(typed, {variable: b}, environment).value
+    )
+    for index in range(1, panels):
+        point = a + index * h
+        weight = 4.0 if index % 2 == 1 else 2.0
+        total += weight * evaluate_expression(typed, {variable: point}, environment).value
+    area = _finite(total * h / 3.0)
+    return QuadratureResult(as_real(area), result_type, as_real(a), as_real(b), panels, "Simpson")
+
+
 def value_symbolic_antiderivative(world, expression, variable):
     try:
         return integrate(expression, variable).text
+    except ValueError as error:
+        raise EnglishError(str(error), stage="run", recoverable=True, teach="rounding") from None
+
+
+def value_approximate_definite_integral(world, expression, variable, lower_bound, upper_bound, step_count):
+    try:
+        return approximate_integral(expression, variable, lower_bound, upper_bound, step_count).value
     except ValueError as error:
         raise EnglishError(str(error), stage="run", recoverable=True, teach="rounding") from None
 
@@ -978,7 +1535,9 @@ def value_simulated_value(world, expression, variable, starting_value, duration,
 
 
 __all__ = [
-    "QuantityType", "TypedExpression", "Derivative", "Integral", "ADResult", "DIMENSIONLESS",
-    "parse_expression", "differentiate", "integrate", "evaluate_expression", "value_and_derivative",
-    "gradient", "format_expression", "value_simulated_value",
+    "QuantityType", "TypedExpression", "Derivative", "Integral", "ADResult", "QuadratureResult",
+    "DIMENSIONLESS", "MAX_QUADRATURE_STEPS",
+    "parse_expression", "differentiate", "integrate", "approximate_integral", "evaluate_expression",
+    "value_and_derivative", "gradient", "format_expression", "value_simulated_value",
+    "value_approximate_definite_integral",
 ]
