@@ -1,6 +1,6 @@
 import unittest
 
-from englishscript import EnglishError, compile_source
+from englishscript import EnglishError, compile_source, prove_source
 
 
 class FindStaticFeasibilityTests(unittest.TestCase):
@@ -67,15 +67,24 @@ Maximize x + weight * y.
             compile_source(source)
         self.assertIn('needs an "If none exists:" block', caught.exception.message)
 
-    def test_a_feasible_non_singleton_still_needs_a_none_branch(self):
+    def test_a_search_with_written_numbers_is_solved_before_running(self):
         source = '''EnglishScript 1.31.
 Find x, y ∈ ℕ₀ where:
-  x + y is 3.
-Maximize x + y.
+  x + y is at most 3.
+Maximize x + 2 * y.
+Say "{x}, {y}".
+In every case, x + y is at most 3.
 '''
-        with self.assertRaises(EnglishError) as caught:
-            compile_source(source)
-        self.assertIn('needs an "If none exists:" block', caught.exception.message)
+        lines = []
+        compile_source(source).run(lines.append)
+        self.assertEqual(lines, ["0, 3"])
+        self.assertEqual([result.status for result in prove_source(source)[0]], ["holds"])
+
+    def test_a_search_without_a_best_or_any_value_needs_a_none_branch(self):
+        for rules in ("  x is at least y.\n", "  x + y is at least 10.\n  x + y is at most 9.\n",
+                      "  2 * x is 7.\n  y is 1.\n"):
+            with self.subTest(rules=rules), self.assertRaisesRegex(EnglishError, 'needs an "If none exists:" block'):
+                compile_source("EnglishScript 1.31.\nFind x, y ∈ ℕ₀ where:\n" + rules + "Maximize x + y.\n")
 
 
 if __name__ == "__main__":

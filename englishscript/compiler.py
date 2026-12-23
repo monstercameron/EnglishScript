@@ -68,6 +68,7 @@ from . import _semantic_join as semantic_join
 from . import _semantic_types as semantic_type_syntax
 from . import _history_rules as history_rules
 from . import _lenses
+from . import _math_domains
 from . import _relations as relations_syntax
 from . import _temporal as temporal_syntax
 from . import _find_syntax as find_syntax
@@ -3673,7 +3674,6 @@ class Compiler:
 
     def read_type_spec(self, s, also=None, allow_opt=False):
         if getattr(s.line, "math_symbols", False):
-            from . import _math_domains
             domain = _math_domains.read_domain_type(self, s)
             if domain is not None:
                 type_ = domain
@@ -4940,7 +4940,7 @@ class Compiler:
         if tok.is_punct("-"):
             if s.peek(1).kind == "NUMBER" and self.measure_unit_ahead(s, 2):
                 s.next()
-                return self.postfix(s, self.read_measure_literal(s, negative=True))
+                return self.postfix(s, self.stamp(s, self.read_measure_literal(s, negative=True), tok.col))
             s.next()
             inner = self.unary(s)
             self.need(s, inner)
@@ -5003,7 +5003,7 @@ class Compiler:
                 if shown is None:
                     s.fail("After \"shown in\", name the unit to display.", s.peek(2), teach="arith")
                 dimensions, scale, count, label, offset = shown
-                value_dimensions = _dimensions.dimensions_for_type(expr.type)
+                value_dimensions = _dimensions.dimensions_for_type(self.base_prim(expr.type))
                 if value_dimensions is None or not value_dimensions:
                     s.fail_span(f"Only a measured value can be shown in a unit, but {expr.text} is {self.describe(expr.type)}.",
                                 expr.span, teach="arith")
@@ -13608,9 +13608,9 @@ class Compiler:
             elif name_toks and anxt.is_word("is") and s.peek(after_pl + 1).is_word("a", "an") \
                     and s.peek(after_pl + 2).is_word("kind") and s.peek(after_pl + 3).is_word("of"):
                 definition = self.define_kind
-            elif (s.line.math_symbols and name_toks and anxt.is_word("belongs")
-                  and s.peek(after_pl + 1).is_word("to")):
-                from . import _math_domains
+            elif s.line.math_symbols and name_toks and (
+                    anxt.is_word("belongs") and s.peek(after_pl + 1).is_word("to")
+                    or anxt.is_word("is") and _math_domains.names_domain(s.peek(after_pl + 1))):
                 definition = lambda stream: _math_domains.define_interval_refinement(self, stream)
             elif name_toks and semantic_type_syntax.definition_ahead(self, s, after_pl):
                 definition = lambda stream: semantic_type_syntax.define(self, stream)
@@ -18559,13 +18559,18 @@ class Compiler:
                 subject.key = ("var", kind)
                 subject.sym = SVar(kind, K.word, kind)
                 left = self.member(s, subject, match)
-                s.expect_word("is", teach="rule_form")
+                belongs = s.line.math_symbols and s.at_words("belongs", "to")
+                if belongs:
+                    s.next()
+                    s.next()
+                else:
+                    s.expect_word("is", teach="rule_form")
                 prov_tok = s.eat_word("provably")
                 is_provably = prov_tok is not None
                 if is_provably:
                     self.promise_comes_first(s, K, prov_tok)
-                mode = s.next()
-                if not mode.is_word("never", "always"):
+                mode = s.toks[s.i - 1] if belongs else s.next()
+                if not belongs and not mode.is_word("never", "always"):
                     if mode.kind == "WORD" and len(close_words(mode.text, ["never", "always"])) == 1:
                         right = close_words(mode.text, ["never", "always"])[0]
                         s.fail(f'I don\'t know the word "{mode.text}". Did you mean "{right}"?', mode,
@@ -18579,15 +18584,16 @@ class Compiler:
                     left.type = base(left.type)
                 self.rule_for = kind
                 try:
-                    cond_expr = self.tail(s, left)
+                    cond_expr = self.in_domain(s, left) if belongs else self.tail(s, left)
                     cond = cond_expr.fn
                 finally:
                     self.rule_for = None
                 self.end(s)
         finally:
             self.scope = self.globals
-        holds = cond if mode.low == "always" else (lambda env: not cond(env))
-        rule_sym = cond_expr.sym if mode.low == "always" else (SNot(cond_expr.sym) if cond_expr.sym is not None else None)
+        stated = belongs or mode.low == "always"
+        holds = cond if stated else (lambda env: not cond(env))
+        rule_sym = cond_expr.sym if stated else (SNot(cond_expr.sym) if cond_expr.sym is not None else None)
         if maybe:
             value, test = left.fn, holds
             holds = lambda env: value(env) is None or test(env)  # noqa: E731
@@ -18619,6 +18625,15 @@ class Compiler:
             world.rules.setdefault(kind, []).append(rule)
         step.sym = SNoop()
         return step
+
+    def in_domain(self, s, left):
+        """The condition of a rule "<property> belongs to <interval>"."""
+        domain = _math_domains.read_property_domain(self, s, left)
+        value = left.fn
+        out = Expr("yes or no", (lambda env: True) if domain is None else (lambda env: domain.check(value(env))))
+        out.sym = SConst(True, "yes or no") if domain is None else domain.sym_fn(left.sym)
+        self.propagate_privacy(out, left)
+        return out
 
     def define_unique_rule(self, s):
         prov_tok = None
@@ -21724,7 +21739,6 @@ class Compiler:
         toks = []
         while s.peek().kind == "WORD" and not s.at_word("be", "always"):
             if s.at_word("in") and getattr(s.line, "math_symbols", False):
-                from . import _math_domains
                 if _math_domains.interval_ahead(s, 1):
                     break
             toks.append(s.next())
@@ -21732,7 +21746,6 @@ class Compiler:
             s.fail('After "Let" comes the name of the variable, as in "Let the total be 0."', teach="let_form")
         declared = self.bracket_type(s) if s.eat_punct("(") else None
         if declared is None and s.line.math_symbols and s.eat_word("in"):
-            from . import _math_domains
             declared = _math_domains.read_interval_type(self, s)
         fixed = bool(s.eat_word("always"))
         if s.peek().is_punct("=") and toks:

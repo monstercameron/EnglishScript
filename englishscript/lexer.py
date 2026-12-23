@@ -785,6 +785,7 @@ TOKEN_RE = re.compile(
   | (?P<POS>'s\b)
   | (?P<WORD>[^\W\d_]\w*)
   | (?P<MATH_DOMAIN>∞)
+  | (?P<DEGREE>°)
   | (?P<MATH><=>|!=|=>|\|\||[@×√≤≥≠∧∨¬∈∉⊆⇒⇔∀∃∏→·|])
   | (?P<PUNCT><=|>=|[()\[\]+\-*/<>=,.:])
   | (?P<WS>\s+)
@@ -933,7 +934,7 @@ def tokenize(text, line, start, end, partial=None, *, math_symbols=False):
         kind, raw = m.lastgroup, m.group()
         if math_symbols and raw == "Σ" and re.match(r"\s*(?:\(|[^\W\d_]\w*\s+∈)", text[m.end():end]):
             kind = "MATH"
-        if not math_symbols and (kind in ("MATH", "MATH_DOMAIN") or raw in ("[", "]")):
+        if not math_symbols and (kind in ("MATH", "MATH_DOMAIN", "DEGREE") or raw in ("[", "]")):
             message, hint, rule, at, width, fix = _symbol_advice(text, pos, line)
             raise EnglishError(message, line, at, width, hint, teach=rule, fix=fix)
         if kind in ("NUMBER", "MONEY", "PERCENT") and "," in raw and raw.lstrip("$€£¥").startswith("0"):
@@ -955,7 +956,10 @@ def tokenize(text, line, start, end, partial=None, *, math_symbols=False):
                     raise EnglishError('EnglishScript doesn\'t use "\\x00".', line, nul_at, 1,
                                        "Take the NUL character out of the quoted text.", teach="marks")
                 value = raw[1:-1].replace('""', '"')
-            tokens.append(Token(kind, raw, pos, value))
+            if kind == "DEGREE":
+                tokens.append(Token("WORD", "degrees", pos, span_end=pos + 1, source_text=raw))
+            else:
+                tokens.append(Token(kind, raw, pos, value))
         pos = m.end()
     if math_symbols:
         from ._math_notation import normalize

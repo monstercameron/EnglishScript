@@ -1461,6 +1461,7 @@ class SFind:
     none_body: tuple
     has_none: bool
     line: object = None
+    certain: bool = False
 
 
 @dataclass(frozen=True)
@@ -7629,7 +7630,7 @@ class Verifier:
                     ist.env[slot] = ("lit", None)
                 if step.has_none:
                     out.extend(self._exec_steps(step.none_body, [ist], return_bucket, loop_stack, fail_bucket))
-                else:
+                elif not step.certain:
                     out.append(ist)
             return self._dedup_states(out)
         if isinstance(step, SSuppose):

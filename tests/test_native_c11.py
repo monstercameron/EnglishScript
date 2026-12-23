@@ -85,13 +85,13 @@ class NativeC11(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             output = Path(folder) / "io.exe"
             build_native(module_for('Say "buffered".'), output, compiler=CLANG)
-            process = subprocess.Popen([str(output)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            self.assertIsNotNone(process.stdout)
-            process.stdout.close()
-            returncode = process.wait(timeout=10)
-            if process.stderr is not None:
-                process.stderr.close()
-            self.assertNotEqual(returncode, 0)
+            reader, writer = os.pipe()
+            os.close(reader)
+            try:
+                result = subprocess.run([str(output)], stdout=writer, stderr=subprocess.DEVNULL, check=False, timeout=10)
+            finally:
+                os.close(writer)
+            self.assertNotEqual(result.returncode, 0)
 
     @unittest.skipUnless(CLANG, "A local Clang compiler is required for native integration checks")
     def test_llvm_build_uses_the_same_native_entrypoint_contract(self):

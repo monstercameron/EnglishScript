@@ -489,158 +489,53 @@ def _extract_linear_constraints(node, scalar_slots, env, label="", c=None):
     return None
 
 
-_STATIC_UNKNOWN = object()
+STATIC_SEARCH_STEPS = 20_000
 
 
-def _static_value(node, values):
-    from .prover import SBin, SConst, SNeg, SVar
+def _fixed_before_running(node, slots):
+    """Whether a rule or goal uses only written values and the values being found."""
+    from .prover import SBetween, SBin, SBool, SCmp, SConst, SIsWhole, SNeg, SNot, SVar
 
     if isinstance(node, SConst):
-        value = node.value
-        if isinstance(value, bool):
-            return value
-        if isinstance(value, (int, Fraction)):
-            return Fraction(value)
-        if type(value) is str or value is None:
-            return value
-        return _STATIC_UNKNOWN
+        return isinstance(node.value, (int, Fraction, str, bool))
     if isinstance(node, SVar):
-        return values.get(node.slot, _STATIC_UNKNOWN)
-    if isinstance(node, SNeg):
-        value = _static_value(node.inner, values)
-        if isinstance(value, Fraction):
-            return -value
-        return _STATIC_UNKNOWN
-    if isinstance(node, SBin):
-        left = _static_value(node.left, values)
-        right = _static_value(node.right, values)
-        if not isinstance(left, Fraction) or not isinstance(right, Fraction):
-            return _STATIC_UNKNOWN
-        if node.op == "+":
-            return left + right
-        if node.op == "-":
-            return left - right
-        if node.op == "*":
-            return left * right
-        if node.op == "/" and right:
-            return left / right
-    return _STATIC_UNKNOWN
-
-
-def _static_condition(node, values):
-    from .prover import SBetween, SBool, SCmp, SIsWhole, SNot
-
-    if isinstance(node, SBool):
-        parts = [_static_condition(part, values) for part in node.parts]
-        if any(part is _STATIC_UNKNOWN for part in parts):
-            return _STATIC_UNKNOWN
-        if node.op == "and":
-            return all(parts)
-        if node.op == "or":
-            return any(parts)
-        return _STATIC_UNKNOWN
-    if isinstance(node, SNot):
-        value = _static_condition(node.inner, values)
-        return not value if value is not _STATIC_UNKNOWN else _STATIC_UNKNOWN
+        return node.slot in slots
+    if isinstance(node, (SNeg, SNot)):
+        return _fixed_before_running(node.inner, slots)
     if isinstance(node, SIsWhole):
-        value = _static_value(node.target, values)
-        return value.denominator == 1 if isinstance(value, Fraction) else _STATIC_UNKNOWN
+        return _fixed_before_running(node.target, slots)
+    if isinstance(node, (SBin, SCmp)):
+        return _fixed_before_running(node.left, slots) and _fixed_before_running(node.right, slots)
     if isinstance(node, SBetween):
-        value = tuple(_static_value(part, values) for part in (node.val, node.lo, node.hi))
-        if all(isinstance(part, Fraction) for part in value):
-            return value[1] <= value[0] <= value[2]
-        return _STATIC_UNKNOWN
-    if isinstance(node, SCmp):
-        left = _static_value(node.left, values)
-        right = _static_value(node.right, values)
-        if left is _STATIC_UNKNOWN or right is _STATIC_UNKNOWN:
-            return _STATIC_UNKNOWN
-        comparisons = {
-            "=": lambda a, b: a == b,
-            "==": lambda a, b: a == b,
-            "!=": lambda a, b: a != b,
-            "<": lambda a, b: a < b,
-            "<=": lambda a, b: a <= b,
-            ">": lambda a, b: a > b,
-            ">=": lambda a, b: a >= b,
-        }
-        compare = comparisons.get(node.op)
-        if compare is not None:
-            try:
-                return compare(left, right)
-            except (TypeError, ValueError):
-                return _STATIC_UNKNOWN
-    return _STATIC_UNKNOWN
+        return all(_fixed_before_running(part, slots) for part in (node.val, node.lo, node.hi))
+    if isinstance(node, SBool):
+        return all(_fixed_before_running(part, slots) for part in node.parts)
+    return False
 
 
-def _statically_feasible_find(var_defs, entries, all_diff_groups, where_syms, objectives_spec,
-                              priority_specs, guidance_spec):
-    from .prover import SCmp, SBool, SVar
-
-    if guidance_spec is not None or all_diff_groups or len(entries) != len(where_syms):
+def _statically_feasible_find(var_defs, entries, where_syms, objectives_spec, priority_specs, guidance_spec, solve):
+    """Solve a search whose numbers are all written in the program, before it runs."""
+    if guidance_spec is not None or len(entries) != len(where_syms):
         return False
     if any(entry[0] != "cond" for entry in entries):
         return False
-
     slots = {vd.slot for vd in var_defs}
-    fixed = {}
-
-    def conjuncts(node):
-        if isinstance(node, SBool) and node.op == "and":
-            for part in node.parts:
-                yield from conjuncts(part)
-        else:
-            yield node
-
-    for condition in where_syms:
-        for part in conjuncts(condition):
-            if not isinstance(part, SCmp) or part.op not in ("=", "=="):
-                continue
-            if isinstance(part.left, SVar) and part.left.slot in slots:
-                slot, expression = part.left.slot, part.right
-            elif isinstance(part.right, SVar) and part.right.slot in slots:
-                slot, expression = part.right.slot, part.left
-            else:
-                continue
-            value = _static_value(expression, {})
-            if not isinstance(value, Fraction):
-                continue
-            if slot in fixed and fixed[slot] != value:
-                return False
-            fixed[slot] = value
-
-    if set(fixed) != slots:
+    if any(vd.solver_kind not in ("int", "rat") or vd.domain_fn is not None for vd in var_defs):
         return False
-    for vd in var_defs:
-        if vd.domain_fn is not None or vd.ref_check is not None:
-            return False
-        if vd.lo_expr is not None and vd.lo_sym is None or vd.hi_expr is not None and vd.hi_sym is None:
-            return False
-        value = fixed[vd.slot]
-        if vd.solver_kind not in ("int", "rat"):
-            return False
-        if vd.solver_kind == "int" and value.denominator != 1:
-            return False
-        for bound_expr, strict, lower in (
-            (vd.lo_sym, vd.strict_lo, True),
-            (vd.hi_sym, vd.strict_hi, False),
-        ):
-            if bound_expr is None:
-                continue
-            bound = _static_value(bound_expr, {})
-            if not isinstance(bound, Fraction):
-                return False
-            if lower and (value < bound or strict and value == bound):
-                return False
-            if not lower and (value > bound or strict and value == bound):
-                return False
-
-    objectives = [objective for _, objective, _ in objectives_spec]
-    objectives.extend(objective for _, tier in priority_specs for _, _, objective, _ in tier)
-    if any(_static_value(objective.sym, fixed) is _STATIC_UNKNOWN for objective in objectives):
+    bounds = [sym for vd in var_defs for expr, sym in ((vd.lo_expr, vd.lo_sym), (vd.hi_expr, vd.hi_sym))
+              if expr is not None]
+    objectives = [objective.sym for _, objective, _ in objectives_spec]
+    objectives.extend(objective.sym for _, tier in priority_specs for _, _, objective, _ in tier)
+    if not all(_fixed_before_running(node, ()) for node in bounds):
         return False
-
-    return all(_static_condition(condition, fixed) is True for condition in where_syms)
+    if not all(_fixed_before_running(node, slots) for node in (*where_syms, *objectives)):
+        return False
+    from .runtime import World
+    try:
+        result = solve(Env(None, World(testing=True)), STATIC_SEARCH_STEPS)
+    except EnglishError:
+        return False
+    return result.primal_verified and result.status in ("optimal", "feasible")
 
 
 def _parse_finite_source(c, s, allow_int_range=False):
@@ -1740,45 +1635,9 @@ def find_chain(c, lines, i):
                 )
         i += 1
 
-    statically_feasible = (
-        none_steps is None
-        and _statically_feasible_find(var_defs, entries, all_diff_groups, where_syms, objectives_spec,
-                                      priority_specs, guidance_spec)
-    )
-    if len(var_defs) > 1 and none_steps is None and not statically_feasible:
-        s.fail(
-            'A "Find" with more than one value needs an "If none exists:" block.',
-            line.tokens[0],
-            hint='Add "If none exists:" after the Find block to say what to do when no solution exists.',
-            teach="sentence_form",
-        )
-
-    is_optional_out = not none_leaves and not statically_feasible
-    for vd in var_defs:
-        out_t = opt(vd.var_type) if is_optional_out else vd.var_type
-        b = Binding(vd.name, out_t, let=True, slot=vd.slot)
-        if c.scope is c.globals:
-            b.unit = c.unit
-        if find_prot or c.type_contains_protected(out_t):
-            b.protected = True
-            b.protected_from = find_pfrom or c._protected_reason_for_type(out_t)
-        b.global_deps = fg_fs
-        b.role_deps = fr_fs
-        b.call_deps = fc_fs
-        b.field_deps = ff_fs
-        b.source_deps = fs_fs
-        b.integrity = find_int
-        b.integrity_from = find_ifrom
-        if c.scope is c.globals and b.integrity == "opinion":
-            policy_syntax.record_opinion_write(c, "global", b.slot, b.integrity_from or "Find", line.number)
-        c.scope.names[b.slot] = b
-        c.declare("variable", vd.name, line, (vd.toks[0].col, vd.toks[-1].end - vd.toks[0].col),
-                  lambda b=b: b.reads > 0, type_=out_t)
-
-    run_block = c.run_block
     has_rat_vars = bool(rat_slots)
 
-    def _build_and_solve(env):
+    def _build_and_solve(env, step_limit=max_steps):
         specs = []
         extra_linear = []
         extra_preds = []
@@ -1908,7 +1767,7 @@ def find_chain(c, lines, i):
             predicates=preds,
             objectives=[] if priority_specs else objs,
         )
-        solve_options = {"max_steps": max_steps}
+        solve_options = {"max_steps": step_limit}
         if guidance_spec is not None:
             from ._search_order import branch_scorer as make_branch_scorer
             question, call_cap, _ = guidance_spec
@@ -1932,7 +1791,7 @@ def find_chain(c, lines, i):
                     tier.append((solver_mod.Objective(direction, affine[0], affine[1]), weight))
                 tiers.append(tier)
             try:
-                result = solve_priorities(model, tiers, max_steps=max_steps)
+                result = solve_priorities(model, tiers, max_steps=step_limit)
             except ValueError as exc:
                 raise EnglishError(
                     f'This weighted Find is outside the supported numeric search: {exc}',
@@ -1951,6 +1810,42 @@ def find_chain(c, lines, i):
             )
         return result
 
+    statically_feasible = (
+        none_steps is None
+        and _statically_feasible_find(var_defs, entries, where_syms, objectives_spec, priority_specs,
+                                      guidance_spec, _build_and_solve)
+    )
+    if len(var_defs) > 1 and none_steps is None and not statically_feasible:
+        s.fail(
+            'A "Find" with more than one value needs an "If none exists:" block.',
+            line.tokens[0],
+            hint='Add "If none exists:" after the Find block to say what to do when no solution exists.',
+            teach="sentence_form",
+        )
+
+    is_optional_out = not none_leaves and not statically_feasible
+    for vd in var_defs:
+        out_t = opt(vd.var_type) if is_optional_out else vd.var_type
+        b = Binding(vd.name, out_t, let=True, slot=vd.slot)
+        if c.scope is c.globals:
+            b.unit = c.unit
+        if find_prot or c.type_contains_protected(out_t):
+            b.protected = True
+            b.protected_from = find_pfrom or c._protected_reason_for_type(out_t)
+        b.global_deps = fg_fs
+        b.role_deps = fr_fs
+        b.call_deps = fc_fs
+        b.field_deps = ff_fs
+        b.source_deps = fs_fs
+        b.integrity = find_int
+        b.integrity_from = find_ifrom
+        if c.scope is c.globals and b.integrity == "opinion":
+            policy_syntax.record_opinion_write(c, "global", b.slot, b.integrity_from or "Find", line.number)
+        c.scope.names[b.slot] = b
+        c.declare("variable", vd.name, line, (vd.toks[0].col, vd.toks[-1].end - vd.toks[0].col),
+                  lambda b=b: b.reads > 0, type_=out_t)
+
+    run_block = c.run_block
     def record_solution_certificate(env, result):
         if not result.primal_verified:
             raise EnglishError(
@@ -2060,6 +1955,7 @@ def find_chain(c, lines, i):
         none_body=none_sym,
         has_none=none_steps is not None,
         line=line,
+        certain=statically_feasible,
     )
     return i, step
 

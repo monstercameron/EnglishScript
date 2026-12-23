@@ -5392,7 +5392,7 @@ Run `python -m englishscript guard.english --challenge --runs 10 --max-depth 3 -
 
 #### Find the best plan under stated limits
 
-`Find` makes decision variables visible by name. State their domains, the limits and the objective. For a search with several variables, write `If none exists:` to handle an infeasible problem. You can omit that branch when exact equalities fix every numeric variable and the compiler can check all bounds, constraints and objectives with those values. A search limit can still interrupt the calculation.
+`Find` makes decision variables visible by name. State their domains, the limits and the objective. For a search with several variables, write `If none exists:` to handle an infeasible problem. You can omit that branch when every number in the search is written in the program and the compiler finds a solution before the program runs. The found values are then never `nothing`. A search that depends on a variable or a role still needs the branch.
 
 ```englishscript-dev
 EnglishScript 1.31.
@@ -5547,7 +5547,23 @@ Let share (probability) be 3 / 4.
 Say "{positive count}, {signed adjustment}, {share}".
 ```
 
-The output is `2, -3, 0.75`. `ℕ` excludes zero. Use `ℕ₀` when zero is allowed. These declarations check membership in the named domains. They do not infer a range from surrounding business rules.
+The output is `2, -3, 0.75`. `ℕ` excludes zero. Use `ℕ₀` when zero is allowed.
+
+A property can belong to a domain too. It is then a rule about every thing of the kind, checked at each change and used by the prover. One unit after the interval covers both endpoints, and `°` reads as `degrees`.
+
+```englishscript-dev
+EnglishScript 1.41.
+A quantity is ℕ₀.
+A customer has a balance (money).
+A customer's balance belongs to [$0, ∞).
+There is a customer called Ann whose balance is $5.
+A kelvin is an affine unit of temperature.
+A degree Celsius (plural degrees Celsius) is 1 kelvin with zero at 273.15 kelvins.
+A warmth belongs to [-273.15, ∞) in Celsius.
+Let heat (warmth) be 20 degrees Celsius.
+```
+
+Money is exact and `ℝ` is approximate, so `A customer's balance belongs to ℝ≥0.` is refused and the message suggests `[$0, ∞)`. These declarations check membership in the named domains. They do not infer a range from surrounding business rules.
 
 #### Interpret uncertain date wording explicitly
 
