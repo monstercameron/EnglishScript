@@ -67,6 +67,7 @@ from . import _semantic_filter as semantic_filter
 from . import _semantic_join as semantic_join
 from . import _semantic_types as semantic_type_syntax
 from . import _history_rules as history_rules
+from . import _lenses
 from . import _relations as relations_syntax
 from . import _temporal as temporal_syntax
 from . import _find_syntax as find_syntax
@@ -2515,9 +2516,11 @@ class Compiler:
         self.lifetimes = {}
         self.keepers_sym = []
         self.keep_cycle_rules = []
-        self.lens_defs = {}
-        self.lens_nested_writes = []
-        self.lens_unsafe_writes = []
+        self.links = {}
+        self.keep_formulas = {}
+        self.linked_kind_fields = set()
+        self.nested_writes = []
+        self.pairing = False
         self.ui_keep_rules = []
         self.ui_promises = []
         self.settled_sym = []
@@ -13656,6 +13659,12 @@ class Compiler:
             web_block_def = True
         elif word == "keep" and self.keep_ahead(s):
             definition = self.define_keep
+        elif word == "keep" and _lenses.write_ahead(self, s):
+            kept = _lenses.write_ahead(self, s)
+            definition = self.define_keep if kept == "kind" else lambda stream: _lenses.keep_variable(self, stream)
+        elif word == "when" and _lenses.change_ahead(s):
+            definition = lambda stream: _lenses.define_change(self, stream)
+            web_block_def = True
         elif word == "no" and s.peek(1).is_word("two"):
             definition = self.define_unique_rule
         elif word == "provably" and s.peek(1).is_punct(",") and s.peek(2).is_word("no") and s.peek(3).is_word("two"):
@@ -19283,17 +19292,16 @@ class Compiler:
         return form
 
     def define_keep(self, s):
-        from . import _lenses
-        lens_options = _lenses.strip_suffix(s)
-        bidirectional = bool(lens_options)
+        both = _lenses.strip_suffix(s)
+        bidirectional = both is not None
         start = s.next()
         usage = "For example: \"Keep each card's line as its wording.\" or \"Keep each card open when ...\"."
         if not self.reactive:
             raise EnglishError("This sentence was not expected by the compiler.", s.line, start.col, len(start.text))
-        line, thing_slot, part_slot, each = s.line, None, None, bool(s.eat_word("each"))
-        if bidirectional and (each or self.comp_stack or self.structured or self.verb is not None
+        line, thing_slot, part_slot, each = s.line, None, None, bool(s.eat_word("each", "the"))
+        if bidirectional and (self.comp_stack or self.structured or self.verb is not None
                               or self.current_reaction_effects is not None):
-            s.fail('A two-way Keep currently needs a named thing at the top level in ordinary English.', start, teach="keep_form")
+            s.fail('A two-way Keep is written at the top level in ordinary English.', start, teach="keep_form")
         if each:
             if self.comp_stack:
                 s.fail('Inside "Inside each ...", keep a named part rather than "each <kind>".', start, teach="keep_form")
@@ -19348,12 +19356,10 @@ class Compiler:
         s.expect_word("as", hint=usage, teach="keep_form")
         scope = self.comp_stack[-1][1] if part_slot is not None else (self.subject_scope(K.name) if each else self.globals)
         want = K.fields[fname]
-        if (thing_slot is not None and (thing_slot, fname) in self.lens_defs) or (each and any(
-                data[0] in self.names and self.names[data[0]][1] == K.name and fname in (data[1], data[2])
-                for data in self.lens_defs.values())):
-            s.fail('A two-way Keep field cannot be kept by another sentence.', ftok, teach="kept")
-        if bidirectional and want != "number":
-            s.fail('A two-way Keep currently requires an exact number field.', ftok, teach="keep_form")
+        owner = None if part_slot is not None else ("kind", K.name) if each else ("thing", thing_slot)
+        if owner is not None and self.links and _lenses.linked(self, owner, fname):
+            s.fail('A two-way Keep field cannot be kept by another sentence.', ftok,
+                   hint="Write this sentence above the two-way one.", teach="kept")
         if is_verified_type(want):
             s.fail(
                 'A "verified evidence" property can only be set with "Establish ... using ...", not "Keep".',
@@ -19407,45 +19413,15 @@ class Compiler:
         finally:
             self.current_reaction_effects = saved_rx
             self.scope = saved
-        lens = None
-        if bidirectional:
+        if owner is not None:
             try:
-                adjustable = lens_options[0] if isinstance(lens_options, tuple) else None
-                preserved = lens_options[1] if isinstance(lens_options, tuple) else None
-                (source_slot, source_name, source_kind), scale, offset, held_field, held_scale = _lenses.affine(value.sym, adjustable)
-            except ValueError as error:
-                s.fail(str(error), ftok, teach="keep_form")
-            if source_slot != thing_slot or source_kind != K.name or source_name == fname:
-                s.fail('A two-way Keep needs a different numeric field on the same named thing.', ftok, teach="keep_form")
-            if source_name not in K.fields or K.fields[source_name] != "number" or source_name in K.permanent_fields:
-                s.fail('The adjustable field must be a mutable exact number.', ftok, teach="keep_form")
-            if held_field is not None and (held_field[0] != thing_slot or held_field[2] != K.name
-                                           or held_field[1] != preserved):
-                s.fail('Name the other numeric field to preserve, on the same thing.', ftok, teach="keep_form")
-            if held_field is None and preserved is not None:
-                s.fail('The field you preserve must be the other input to this calculation.', ftok, teach="keep_form")
-            if fname in K.private_fields or source_name in K.private_fields:
-                s.fail('Two-way Keep does not yet support private fields.', ftok, teach="keep_form")
-            if K.kept.get(source_name) is not None or self.kept_things.get((thing_slot, source_name)) is not None:
-                s.fail('The adjustable field cannot already be kept.', ftok, teach="kept")
-            if (thing_slot, source_name) in self.lens_defs:
-                s.fail('A numeric field may belong to only one two-way Keep.', ftok, teach="kept")
-            for kind, field, owner_key, prior_line in self.lens_nested_writes:
-                if field in (fname, source_name) and _lenses.may_target(self, kind, owner_key, K.name, thing_slot):
-                    s.fail(f'Two-way Keep cannot follow a verb or reaction that writes either field (line {prior_line.number}).', ftok, teach="keep_form")
-            for kind, field, owner_key, prior_line in self.lens_unsafe_writes:
-                if field in (fname, source_name) and _lenses.may_target(self, kind, owner_key, K.name, thing_slot):
-                    s.fail(f'Two-way Keep cannot follow an unverified or dependent write (line {prior_line.number}).', ftok, teach="keep_form")
-            owner = Expr(K.name, lambda env, slot=thing_slot: env.world.named[slot])
-            source = Expr("number", None)
-            source.target = ("field", owner, source_name, K)
-            source_put = self.store(source)
-            target = Expr("number", None)
-            target.target = ("field", owner, fname, K)
-            target_put = self.store(target)
-            lens = (thing_slot, fname, source_name, scale, offset, source_put, line, target_put, value.fn)
-            self.lens_defs[(thing_slot, fname)] = lens
-            self.lens_defs[(thing_slot, source_name)] = lens
+                formula = _lenses.affine(self, value.sym, _lenses.field_place(owner))
+            except _lenses.Unlinkable as error:
+                formula = None
+                if bidirectional:
+                    s.fail(str(error), ftok, teach="keep_form")
+            if formula is not None:
+                self.keep_formulas[(owner, fname)] = (*formula, line)
         if not bidirectional and part_slot is None and (self.language_version() is None or self.syntax_at_least(14)):
             self.keep_cycle_rules.append((K.name, fname, thing_slot, value.sym, line))
         keep_eff.changes.append((("field", K.name, fname, None), "set", line))
@@ -19524,7 +19500,17 @@ class Compiler:
                 thing = world.named.get(thing_slot)
                 if thing is not None and not thing.removed:
                     set_one(world, thing, env, changes)
-        return self.keeper_step(line, apply, changes, lens=lens)
+        kept_step = self.keeper_step(line, apply, changes)
+        if not bidirectional:
+            return kept_step
+        _lenses.link(self, s, ftok, owner, fname, *formula, *both)
+        agree = _lenses.start(self, s, owner, fname, ftok)
+
+        def step(env):
+            agree(env)
+            kept_step(env)
+        step.sym = agree.sym
+        return self.changing(step)
 
     def keep_adjective(self, s, K, line, thing_slot=None, part_slot=None):
         atok = s.next()
@@ -19924,7 +19910,7 @@ class Compiler:
         step.sym = SNoop()
         return step
 
-    def keeper_step(self, line, apply, changes, lens=None):
+    def keeper_step(self, line, apply, changes):
         """The step of a "Keep" sentence: from here on, `apply` keeps the value in step
         at the end of each turn; its changes set off reactions (watched)."""
         watched = self.watched(apply, line)
@@ -19933,8 +19919,6 @@ class Compiler:
             changes.clear()
             watched(Env(world.globals))
             return list(changes)
-
-        keeper.lens = lens
 
         def step(env):
             env.world.keepers.append((line, keeper))
@@ -21941,11 +21925,16 @@ class Compiler:
             kept = K.kept.get(fname)
             if kept is None and owner.key is not None and owner.key[0] == "thing":
                 kept = self.kept_things.get((owner.key[1], fname))
-            lens = self.lens_defs.get((owner.key[1], fname)) if owner.key is not None and owner.key[0] == "thing" else None
-            if kept is not None and not (lens and lens[1] == fname and lens[6] is kept):
+            group = _lenses.group_of(self, expr) if self.links else None
+            if kept is not None and (group is None or self.links[group].adjust is None):
                 s.fail_span(f"{cap(expr.text)} is kept in step by its own sentence ({where(kept)}: "
                             f"\"{kept.text.strip()}\"), so it can't be changed any other way.", expr.span,
                             hint="Change what it is kept as instead.", teach="kept")
+        if kind == "var" and self.links and not _lenses.settable(self, expr):
+            kept = self.links[(None, expr.target[1])].line
+            s.fail_span(f"{cap(expr.text)} is kept in step by its own sentence ({where(kept)}: "
+                        f"\"{kept.text.strip()}\"), so it can't be changed any other way.", expr.span,
+                        hint='To change it as well, add ", flowing in both directions" to that sentence.', teach="kept")
         if self.workout is not None and (kind == "field" or expr.target[1] in self.globals.names):
             s.fail_span(
                 f"Working something out can't change anything, and {expr.text} belongs to the world outside.",
@@ -21961,22 +21950,22 @@ class Compiler:
             put_map = self.store(mapping)
             mf, kf = mapping.fn, key.fn
             return lambda env, value: put_map(env, mf(env).with_entry(kf(env), value))
+        if self.links and not self.pairing and _lenses.group_of(self, expr):
+            raise EnglishError(f'{cap(expr.text)} is linked to other values, so change it with "Set".', self.line,
+                               hint='Keep the result in a variable first, then write "Set ... to ...".', teach="keep_form")
+        nested_write = self.verb is not None or self.current_reaction_effects is not None or bool(self.comp_stack)
         if expr.target[0] == "var":
             name = expr.target[1]
+            if nested_write and self.scope.find(name) is self.globals.names.get(name):
+                self.nested_writes.append((None, name, None, self.line))
             return lambda env, value: env.set(name, value)
         _, owner, fname, K = expr.target
         owner_fn, ftype = owner.fn, self.runtime_type(expr.declared)
         forgettable = fname in self.forgettable_fields(K.name)
-        nested_write = self.verb is not None or self.current_reaction_effects is not None or bool(self.comp_stack)
         if nested_write:
-            from ._lenses import may_target
-            if any(fname in (data[1], data[2]) and may_target(self, K.name, owner.key, self.names[data[0]][1], data[0])
-                   for data in self.lens_defs.values()):
-                raise EnglishError('A two-way kept field cannot yet be changed inside a verb or reaction.', self.line,
-                                   teach="keep_form")
-            self.lens_nested_writes.append((K.name, fname, owner.key, self.line))
+            self.nested_writes.append((K.name, fname, owner.key, self.line))
 
-        def put(env, value, *, _lens_bypass=False):
+        def put(env, value):
             thing = alive(owner_fn(env))
             if isinstance(value, Thing):
                 alive(value)
@@ -21986,35 +21975,13 @@ class Compiler:
             if fname in self.expiring_fields(K.name):
                 from ._retention import assert_expiration_write_allowed
                 assert_expiration_write_allowed(env.world, thing, fname)
-            lens = next((getattr(keeper, "lens", None) for _, keeper in env.world.keepers
-                         if getattr(keeper, "lens", None) is not None
-                         and fname in (keeper.lens[1], keeper.lens[2])
-                         and env.world.named.get(keeper.lens[0]) is thing), None) if self.lens_defs and not _lens_bypass else None
-            if lens is not None:
-                if nested_write:
-                    raise EnglishError('A two-way kept field can currently be changed only at the top level.', stage="run")
-                restore, _ = env.world._snapshot(env)
-                try:
-                    if fname == lens[1]:
-                        source_value = env.world.named[lens[0]].fields[lens[2]]
-                        dynamic_offset = lens[8](env) - lens[3] * source_value
-                        lens[5](env, (value - dynamic_offset) / lens[3], _lens_bypass=True)
-                        return _lenses_put_target(env, value, thing)
-                    _lenses_put_target(env, value, thing)
-                    return lens[7](env, lens[8](env), _lens_bypass=True)
-                except BaseException:
-                    restore()
-                    raise
-            return _lenses_put_target(env, value, thing)
-
-        def _lenses_put_target(env, value, thing):
             old = thing.fields[fname]
             if self.structured and (K.word, fname) in self.structured.bounds:
                 from ._bounded_forms import validate
                 validate(self.structured.bounds, K.word, fname, old, value)
             env.world.check_and_update_unique(thing, fname, old, value)
             thing.fields[fname] = value
-            for rule in env.world.rules_for(K.name):
+            for rule in () if env.world.pairing else env.world.rules_for(K.name):
                 if not rule.fn(env.world, thing):
                     thing.fields[fname] = old
                     env.world.check_and_update_unique(thing, fname, value, old)
@@ -22023,7 +21990,8 @@ class Compiler:
                         hint=f"({thing.name}'s {fname} is {fmt(old, ftype)} and would become {fmt(value, ftype)}.)",
                         teach="rule_broken",
                     )
-            env.world.remember(thing)
+            if not env.world.pairing:
+                env.world.remember(thing)
             if env.world.indexes:
                 env.world.changed_field(thing, fname, old)
             if forgettable and value is None:
@@ -22275,6 +22243,10 @@ class Compiler:
     def finish_assignment(self, s, target, new, value, expr_text=None, allow_verified_establish=False):
         judged_adjectives_syntax.refuses_manual_write(self, s, target)
         assessment_syntax.refuses_manual_write(self, s, target)
+        if self.links and not self.pairing:
+            group = _lenses.group_of(self, target)
+            if group is not None:
+                return _lenses.change(self, s, target, new, value, group, expr_text)
         want = target.declared
         real_target = target
         while real_target.target[0] in ("entry", "item"):
@@ -22364,13 +22336,6 @@ class Compiler:
                     self.field_write_role_deps.append((pick_owner, fkey, all_r, s.line.number))
                 pc_lvl, pc_isrc, pc_iln = policy_syntax.current_pc_integrity(self)
                 dir_op = (getattr(new, "integrity", "verified") == "opinion") or (pc_lvl == "opinion")
-                if dir_op or new.protected or all_g or all_f or all_r or all_c:
-                    from ._lenses import may_target
-                    if any(fname in (data[1], data[2]) and may_target(self, K.name, owner_t.key, self.names[data[0]][1], data[0])
-                           for data in self.lens_defs.values()):
-                        s.fail_span('A two-way kept field currently accepts only verified values without external dependencies.',
-                                    value.span, teach="keep_form")
-                    self.lens_unsafe_writes.append((K.name, fname, owner_t.key, s.line))
                 dir_src = (
                     getattr(new, "integrity_from", None) or new.text
                     if getattr(new, "integrity", "verified") == "opinion"
@@ -28109,19 +28074,8 @@ class Compiler:
         verifier = Verifier(self, check_rules=check_rules or self.has_promises)
         top_syms = tuple(getattr(step, "sym", None) for step in steps)
         raw_results = verifier.verify_program(top_syms)
-        if self.lens_defs:
-            from ._lenses import independent_promises
-            independent, owners = independent_promises(top_syms, self)
-            for result in raw_results:
-                if id(result.line) in owners or (result.status == "holds" and id(result.line) in independent
-                        and "never reached" not in result.message):
-                    continue
-                result.status = "unknown"
-                result.message = "I can't prove this while a two-way Keep is present."
-                result.hint = "Check the two-way updates with examples."
-                result.counterexample = None
-                result.transcript = None
-                result.teach = "promise_unknown"
+        if self.links and check_rules:
+            raw_results = [*raw_results, *_lenses.law_results(verifier)]
         final_results = []
         for res in raw_results:
             if (res.status == "fails" and res.rule_text is None and res.is_top_level
@@ -28140,7 +28094,7 @@ class Compiler:
                 else:
                     self.note_at(res.line, "promise proved for every case")
         self.proof_results = final_results
-        self.proved_rules = [] if self.lens_defs else [text for text, ok in verifier.rule_checked.items() if ok and text not in verifier.rule_broken]
+        self.proved_rules = [text for text, ok in verifier.rule_checked.items() if ok and text not in verifier.rule_broken]
         proved_set = set(self.proved_rules)
         for K in self.kinds.values():
             for rule in [*K.rules, *K.history_rules]:
@@ -28638,10 +28592,6 @@ def prove_source(source, folder=None, name=None, read=None, *, prover="simplex",
         compiler.check_conflicts()
         compiler.main.source = source
         compiler.main_steps_sym = tuple(getattr(step, "sym", None) for step in steps)
-        if compiler.lens_defs and prover == "lean":
-            raise EnglishError("Lean cannot yet verify two-way Keep updates.", stage="compile", teach="promise_unknown")
-        if compiler.lens_defs and prover == "auto":
-            prover = "simplex"
         if prover == "lean":
             from .lean_backend import check_with_lean
             from .prover import ProofResult

@@ -59,23 +59,26 @@ class TwoWayKeepTests(unittest.TestCase):
                   "  Say Meter's celsius.\n  Say Meter's fahrenheit.\n")
         self.assertEqual(run(source), ['0', '32'])
 
-    def test_nested_writes_are_rejected_before_and_after_keep(self):
+    def test_a_verb_written_before_keep_is_refused_and_one_after_works(self):
         procedure = "To adjust:\n  Set Meter's fahrenheit to 86.\n"
-        source_write = procedure.replace('fahrenheit', 'celsius')
-        for source in (BASE + procedure + LENS, BASE + LENS + procedure,
-                       BASE + source_write + LENS, BASE + LENS + source_write):
+        source_write = procedure.replace("fahrenheit to 86", "celsius to 30")
+        for source in (BASE + procedure + LENS, BASE + source_write + LENS):
             with self.subTest(source=source), self.assertRaises(EnglishError):
                 compile_source(source)
+        for verb in (procedure, source_write):
+            with self.subTest(verb=verb):
+                shown = "Adjust.\nSay Meter's celsius.\nSay Meter's fahrenheit.\n"
+                self.assertEqual(run(BASE + LENS + verb + shown), ['30', '86'])
 
     def test_independent_constant_proof_still_holds(self):
         results = prove_source(BASE + LENS + 'In every case, 1 is 1.\n')[0]
-        self.assertEqual([result.status for result in results], ['holds'])
+        self.assertEqual([result.status for result in results], ['holds', 'holds'])
 
-    def test_dependent_writes_and_private_fields_are_refused(self):
-        dependent = "Set Meter's fahrenheit to Meter's celsius.\n"
-        for source in (BASE + dependent + LENS, BASE + LENS + dependent):
-            with self.subTest(source=source), self.assertRaises(EnglishError):
-                compile_source(source)
+    def test_a_dependent_write_updates_both_fields(self):
+        dependent = "Set Meter's fahrenheit to Meter's celsius + 86.\nSay Meter's celsius.\n"
+        self.assertEqual(run(BASE + LENS + dependent), ['30'])
+
+    def test_a_public_field_cannot_follow_a_private_one(self):
         private = BASE.replace('a celsius (number)', 'a private celsius (number)')
         with self.assertRaises(EnglishError):
             compile_source(private + LENS)
@@ -103,12 +106,15 @@ class TwoWayKeepTests(unittest.TestCase):
         value = ('To work out the increment (number) of a value (number):\n'
                  '  This value never fails.\n  The answer is the value + 1.\n')
         results = prove_source(BASE + LENS + value)[0]
-        self.assertEqual([result.status for result in results], ['holds'])
+        self.assertEqual([result.status for result in results], ['holds', 'holds'])
 
-    def test_proof_is_not_claimed(self):
-        results = prove_source(BASE + LENS + "In every case, Meter's celsius is 0.\n")[0]
-        self.assertTrue(results)
-        self.assertTrue(all(result.status == 'unknown' for result in results))
+    def test_proofs_follow_both_directions(self):
+        change = BASE + LENS + "Set Meter's fahrenheit to 86.\nIn every case, Meter's celsius is "
+        for value, status in (('30', 'holds'), ('0', 'fails')):
+            with self.subTest(value=value):
+                results = prove_source(change + value + ".\n")[0]
+                self.assertEqual([result.status for result in results if result.line.text.startswith('In every')],
+                                 [status])
 
 
 if __name__ == '__main__':

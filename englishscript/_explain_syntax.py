@@ -121,7 +121,7 @@ def _has_opaque_effectful_call(obj):
             cls = type(step).__name__
             if cls == "SIndirectCall" and not getattr(step, "pure", False):
                 return True
-            if cls == "SSeq" and visit(getattr(step, "steps", ())):
+            if cls in ("SSeq", "SPaired") and visit(getattr(step, "steps", ())):
                 return True
             if cls == "SAtomic" and visit(getattr(step, "body", ())):
                 return True
@@ -807,7 +807,7 @@ class _SymRecourseExtractor:
                 cls = type(st).__name__
                 if cls in ("SNoop", "SRefinementCheck", "SPromise"):
                     continue
-                if cls == "SSeq":
+                if cls in ("SSeq", "SPaired"):
                     inner = list(st.steps)
                     seq = inner + list(seq[idx:])
                     idx = 0

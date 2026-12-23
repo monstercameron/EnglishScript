@@ -834,6 +834,11 @@ class SJudgeScope(SSeq):
 
 
 @dataclass(frozen=True)
+class SPaired(SSeq):
+    """Writes that happen together: rules are checked once, after the last."""
+
+
+@dataclass(frozen=True)
 class SUnderstood:
     """A check on an understood record. It can fail; if not, the fields are present and each rule holds."""
     slot: object
@@ -1911,6 +1916,7 @@ class Verifier:
     def __init__(self, compiler, check_rules=False):
         self.compiler = compiler
         self.check_rules = check_rules
+        self.paired = None
         self.results = []
         self.rule_checked = {}
         self.rule_broken = {}
@@ -6624,6 +6630,8 @@ class Verifier:
                 for state in ctx["skips"][skip_mark:] + ctx["stops"][stop_mark:]:
                     state.known_judges.clear()
             return result
+        if isinstance(step, SPaired) and self.check_rules:
+            return self._exec_paired(step, states, fail_bucket)
         if isinstance(step, SSeq):
             return self._exec_steps(step.steps, states, return_bucket, loop_stack, fail_bucket)
         if isinstance(step, SPromise):
@@ -6768,7 +6776,8 @@ class Verifier:
                                                         tst.old_fields.setdefault((tid, rp), tst.fields[(tid, rp)])
                                                     except _CantTell:
                                                         pass
-                                            self._assume_rules_for_thing(tst, tid, only_prop=step.prop)
+                                            if not self.paired:
+                                                self._assume_rules_for_thing(tst, tid, only_prop=step.prop)
                                 fkey = (tid, step.prop)
                                 pre_tst = tst.copy()
                                 old_val = tst.fields.get(fkey)
@@ -6817,6 +6826,8 @@ class Verifier:
                                                     )
                                         if fail_bucket is not None and kind_key is not None and self._kind_rules(kind_key):
                                             fail_bucket.append(pre_tst)
+                                    elif self.paired is not None:
+                                        self.paired.append((tid, step.prop, step.line, step.expr_text, old_val))
                                     else:
                                         self._check_mutation_rules(tst, tid, step.prop, step.line, step.expr_text,
                                                                    pre_state=pre_tst, fail_bucket=fail_bucket)
@@ -7227,6 +7238,9 @@ class Verifier:
                     if not self._is_subkind(step.kind, ak)
                 ]
                 self._after_mutation_reactions(nst, kind_key=step.kind)
+                for kind, prop in self.compiler.linked_kind_fields:
+                    if self._is_subkind(step.kind, kind) and (tid, prop) in nst.fields:
+                        nst.fields[(tid, prop)] = ("unknown", "a kept value may change it")
                 out.append(nst)
             return out
         if isinstance(step, SRemove):
@@ -8957,6 +8971,30 @@ class Verifier:
             if len(parts) == 2:
                 return f'{base_hint} To make sure it never happens, add to "works only when": {parts[0].strip()} is at least {parts[1].strip()}.'
         return f'{base_hint} To make sure it never happens, guard {label} in "works only when" or an "If" sentence.'
+
+    def _exec_paired(self, step, states, fail_bucket):
+        out = []
+        for before in states:
+            self.paired = []
+            failed = None if fail_bucket is None else []
+            try:
+                after = self._exec_steps(step.steps, [before.copy()], fail_bucket=failed)
+                writes = self.paired
+            finally:
+                self.paired = None
+            if failed:
+                fail_bucket.append(before.copy())
+            for state in after:
+                checked = set()
+                for tid, prop, line, text, old in writes:
+                    for rule in self._kind_rules(state.thing_kinds.get(tid)):
+                        props = getattr(rule, "props", ()) or (getattr(rule, "prop", None),)
+                        if prop in props and (tid, id(rule)) not in checked:
+                            checked.add((tid, id(rule)))
+                            self._check_mutation_rule(rule, state, tid, prop, line, text, before, fail_bucket)
+                    self._check_history_rules(state, tid, prop, old, line, text, before, fail_bucket)
+            out.extend(after)
+        return out
 
     def _check_mutation_rules(self, state, tid, prop, line, expr_text="", pre_state=None, fail_bucket=None):
         kind_key = state.thing_kinds.get(tid)

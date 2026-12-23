@@ -265,6 +265,8 @@ class _HandlerFrame:
 
 
 class World:
+    pairing = False
+
     def __init__(self, out=print, ask=None, model=None, judge=None, judges=None, web=None, *,
                  err=None, cli_args=(), blocked_env=(), seed=None, testing=False):
         self._out = out

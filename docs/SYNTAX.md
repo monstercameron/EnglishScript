@@ -6145,7 +6145,37 @@ Set Meter's celsius to 20.
 Say Meter's fahrenheit.
 ```
 
-This prints `30` and `68`. If a rule refuses either value, both fields keep their earlier values. When a calculation depends on two inputs, name the one that should change. For example, `Keep Meter's total as Meter's subtotal + Meter's tax, flowing in both directions, adjusting subtotal and preserving tax.` Setting the total to 50 with tax fixed at 5 makes the subtotal 45. These updates apply to top-level edits of mutable number fields on one named thing. Proofs about the inverse calculation can return `unknown`.
+This prints `30` and `68`. Each change updates every linked value at once, in the top level, in verbs and in reactions, and then the rules are checked. If a rule refuses the result, everything keeps its earlier value. The prover follows the same updates, and `--prove` also checks that a value set in one direction reads back unchanged.
+
+Variables work the same way. Without `flowing in both directions`, the kept variable follows the others and can't be set.
+
+```englishscript-standalone
+Let the Celsius temperature be 20.
+Let the Fahrenheit temperature be 68.
+Keep the Fahrenheit temperature as the Celsius temperature * 1.8 + 32, flowing in both directions.
+Set the Fahrenheit temperature to 86.
+In every case, the Celsius temperature is 30.
+Say the Celsius temperature.
+#> 30
+```
+
+When a calculation depends on several inputs, say which one changes and which are preserved. Either write `Keep Meter's total as Meter's subtotal + Meter's tax, flowing in both directions, adjusting subtotal and preserving tax.`, or say it in a sentence of its own:
+
+```englishscript-standalone
+An invoice has a subtotal (money), a tax (money) and a total (money).
+Keep the invoice's total as the invoice's subtotal + the invoice's tax.
+Keep the invoice's tax as 7% of the invoice's subtotal.
+When the invoice's total is changed:
+  Adjust the invoice's subtotal, preserving the tax rate.
+There is an invoice called Lunch whose subtotal is $100, whose tax is $7 and whose total is $107.
+Set Lunch's total to $214.
+Say Lunch's subtotal.
+#> $200
+Say Lunch's tax.
+#> $14
+```
+
+The tax follows the subtotal, so its rate can be preserved but its amount can't. The formula may only add, subtract, multiply by a constant and divide by a constant other than zero. Write the two-way sentence above the verbs and reactions that change its values, and change those values with `Set`, `Add`, `Subtract`, `Multiply` or `Divide`.
 
 **Page rules and proofs.** A `Keep` rule describes the state the page should maintain. A `provably` claim asks System 3 to check the rule. Adding the claim alone cannot change what the page shows.
 
