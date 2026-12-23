@@ -67,7 +67,7 @@ class AmendmentCliTests(unittest.TestCase):
                 status, stdout, stderr = self.invoke("--check-amendment", str(old), str(new), "--json")
 
             self.assertEqual(status, 1)
-            checker.assert_called_once_with("old source", "new source")
+            checker.assert_called_once_with("old source", "new source", (os.path.abspath(folder),) * 2)
             self.assertTrue(json.loads(stdout)["reasons"])
             self.assertEqual(stderr, "")
 

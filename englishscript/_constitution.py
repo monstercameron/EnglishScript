@@ -48,6 +48,11 @@ def mark_constitution(unit, source, pin):
     unit.constitution_declared = False
 
 
+def unpinned_message(name, source):
+    return (f"A constitution has to pin every chapter it uses, because a change to one would change its laws. "
+            f'Write: Use the {name} chapter (pinned "{canonical_sha256(source)}").')
+
+
 def header_ahead(s):
     return s.at_words("this", "chapter", "is", "a", "constitution") and s.line.terminator == "."
 
@@ -75,25 +80,32 @@ def statement(c, s):
     return None
 
 
-def check_constitution_non_weakening(old_source, new_source):
+def _unpinned_chapters(program):
+    return [unpinned_message(unit.name, unit.source) for unit in program.compiler.chapters.values()
+            if getattr(unit, "chapter_pin", None) is None]
+
+
+def check_constitution_non_weakening(old_source, new_source, folders=(None, None)):
     from .compiler import compile_source
     from .pgre import check_constitution_non_weakening as check
     from .lexer import EnglishError
-    for label, source in (("old", old_source), ("new", new_source)):
+    for label, source, folder in zip(("old", "new"), (old_source, new_source), folders):
         executable_source = "\n".join(
             line for line in source.splitlines()
             if line.strip().casefold() != "this chapter is a constitution."
         )
         try:
-            compile_source(executable_source)
+            unpinned = _unpinned_chapters(compile_source(executable_source, folder=folder))
         except EnglishError as error:
             return False, [f"The {label} constitution could not be checked: {error.message}"]
-    accepted, reasons = check(old_source, new_source)
+        if unpinned:
+            return False, [f"The {label} constitution could not be checked: {message}" for message in unpinned]
+    accepted, reasons = check(old_source, new_source, folders)
     if not accepted:
         return accepted, reasons
     from . import pgre
-    old_comp, old_directives, old_error = pgre._compile_constitution(old_source, "old")
-    new_comp, new_directives, new_error = pgre._compile_constitution(new_source, "new")
+    old_comp, old_directives, old_error = pgre._compile_constitution(old_source, "old", folders[0])
+    new_comp, new_directives, new_error = pgre._compile_constitution(new_source, "new", folders[1])
     if old_error is not None or new_error is not None:
         return False, [old_error or new_error]
 

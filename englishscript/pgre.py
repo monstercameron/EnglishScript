@@ -959,18 +959,18 @@ def _constitution_source(src: str, compiler) -> str:
     return "\n".join((src, *imported_sources))
 
 
-def _compile_constitution(src: str, label: str):
+def _compile_constitution(src: str, label: str, folder=None):
     from .compiler import compile_source
     from .lexer import EnglishError
 
     directives = _extract_constitution_directives(src)
     try:
-        prog = compile_source(src)
+        prog = compile_source(src, folder=folder)
         return prog.compiler, _extract_constitution_directives(_constitution_source(src, prog.compiler)), None
     except EnglishError as first_err:
         if directives.stripped_source.strip() != src.strip():
             try:
-                prog = compile_source(directives.stripped_source)
+                prog = compile_source(directives.stripped_source, folder=folder)
                 return prog.compiler, _extract_constitution_directives(
                     _constitution_source(directives.stripped_source, prog.compiler)
                 ), None
@@ -1344,6 +1344,18 @@ def _check_privacy_non_weakening(old_comp, new_comp, old_dir: _ConstitutionDirec
                 reasons.append(
                     f'The proposed amendment weakens the constitution: "{old_kind.word}\'s {fld}" is no longer permanent.'
                 )
+        still_forgettable = new_comp.forgettable_fields(kind_name)
+        new_expiry = new_comp.expiring_fields(kind_name)
+        for fld in old_comp.forgettable_fields(kind_name):
+            if fld in new_fields and fld not in still_forgettable:
+                reasons.append(
+                    f'The proposed amendment weakens the constitution: "{old_kind.word}\'s {fld}" can no longer be forgotten.'
+                )
+        for fld, limit in old_comp.expiring_fields(kind_name).items():
+            if fld in new_fields and not (fld in new_expiry and new_expiry[fld] <= limit):
+                reasons.append(
+                    f'The proposed amendment weakens the constitution: "{old_kind.word}\'s {fld}" is kept for longer.'
+                )
 
     for cname, old_cs in old_comp.choice_sets.items():
         old_pf = getattr(old_cs, "private_fields", {})
@@ -1532,11 +1544,12 @@ def _check_contract_laws_non_weakening(old_source: str, new_source: str) -> list
 def check_constitution_non_weakening(
     old_constitution_src: str,
     new_constitution_src: str,
+    folders=(None, None),
 ) -> tuple[bool, list[str]]:
-    old_comp, old_dir, old_err = _compile_constitution(old_constitution_src, "old")
+    old_comp, old_dir, old_err = _compile_constitution(old_constitution_src, "old", folders[0])
     if old_err is not None:
         return False, [old_err]
-    new_comp, new_dir, new_err = _compile_constitution(new_constitution_src, "new")
+    new_comp, new_dir, new_err = _compile_constitution(new_constitution_src, "new", folders[1])
     if new_err is not None:
         return False, [new_err]
 

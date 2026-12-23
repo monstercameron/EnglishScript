@@ -936,7 +936,7 @@ def check_amendment_files(current_path, proposed_path, *, as_json=False):
                 print(message, file=sys.stderr)
             return 1
     from ._constitution import check_constitution_non_weakening
-    accepted, reasons = check_constitution_non_weakening(*sources)
+    accepted, reasons = check_constitution_non_weakening(*sources, tuple(map(os.path.dirname, paths)))
     report = {"accepted": bool(accepted), "status": "preserved" if accepted else "rejected",
               "current": paths[0], "proposed": paths[1], "reasons": list(reasons)}
     if as_json:

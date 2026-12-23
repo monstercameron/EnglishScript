@@ -234,5 +234,26 @@ class AmendmentLawTests(unittest.TestCase):
         self.assertEqual(output, ["deleted"])
 
 
+class RetentionAmendmentTests(unittest.TestCase):
+    def reasons(self, old, new):
+        source = "Use structured English.\nA person has a {}note (text, if any){}.\n"
+        from englishscript._constitution import check_constitution_non_weakening
+        return check_constitution_non_weakening(source.format(*old), source.format(*new))
+
+    def test_a_forgettable_field_stays_forgettable(self):
+        accepted, reasons = self.reasons(("forgettable ", ""), ("", ""))
+        self.assertFalse(accepted)
+        self.assertIn("can no longer be forgotten", reasons[0])
+        self.assertTrue(self.reasons(("", ""), ("forgettable ", ""))[0])
+
+    def test_an_expiry_can_be_shortened_but_not_lengthened(self):
+        day, week = (("forgettable ", f", expiring after {days} days") for days in (1, 7))
+        self.assertTrue(self.reasons(week, day)[0])
+        accepted, reasons = self.reasons(day, week)
+        self.assertFalse(accepted)
+        self.assertIn("kept for longer", reasons[0])
+        self.assertFalse(self.reasons(day, ("forgettable ", ""))[0])
+
+
 if __name__ == "__main__":
     unittest.main()

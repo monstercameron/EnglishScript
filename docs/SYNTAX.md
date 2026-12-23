@@ -6016,7 +6016,7 @@ The exact optimum is `6, 0` whether the judge's advice is valid, malformed, or u
 
 #### Pin the root authority chapter (1.40)
 
-A program may import one constitution first and pin it to a canonical source digest. The imported file starts with `This chapter is a constitution.`. Its pin is checked before the program uses other chapters. In this checkout, loading and selected authority checks are exercised; amendment checking is a Python API, not an EnglishScript sentence or CLI command.
+A program may import one constitution first and pin it to a canonical source digest. The imported file starts with `This chapter is a constitution.`. Its pin is checked before the program uses other chapters. A constitution must pin every chapter it uses, as in `Use the guard chapter (pinned "sha256:...").`, because a change to one of them would change its laws. The error for a missing pin gives the pin to write. The laws in those chapters count as part of the constitution.
 
 ```text
 This chapter is a constitution.
@@ -6032,7 +6032,15 @@ EnglishScript 1.40.
 Use the constitution chapter as the constitution pinned to "<canonical-sha256>".
 ```
 
-The test computes the pin with `englishscript._constitution.canonical_sha256`, writes the root chapter into the project folder, and imports it as the first chapter. Changed content, authority added outside the pinned root, and unruled writes or external effects are refused in the tested paths. `check_constitution_non_weakening(old_source, new_source)` checks only a limited authority-rule fragment; it does not prove general policy equivalence. See `tests/test_constitution.py`.
+The test computes the pin with `englishscript._constitution.canonical_sha256`, writes the root chapter into the project folder, and imports it as the first chapter. Changed content, authority added outside the pinned root, and unruled writes or external effects are refused in the tested paths. See `tests/test_constitution.py`.
+
+To change a constitution, compare the old and new files first:
+
+```bash
+python -m englishscript --check-amendment current.english proposed.english
+```
+
+The new one is accepted only if it keeps every old law: who may do what, permitted effects, rules about things, conditions on verbs, and which fields are private, permanent, forgettable or expiring. A stricter law is fine. A law that can't be compared counts as weakened. Keep the old chapters and their pins, since the old laws can't be known once a file is overwritten. The checker compares laws and doesn't protect the files themselves or the machine they run on.
 
 #### Verify and install a procedure revision (1.41)
 

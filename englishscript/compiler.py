@@ -20790,6 +20790,11 @@ class Compiler:
             if not ok:
                 s.fail(message, words[0], teach="chapter")
             chapter_pin.mark_pinned_unit(unit, text, chapter_pin_value)
+        if getattr(here, "is_constitution", False):
+            if chapter_pin_value is None:
+                s.fail(constitution.unpinned_message(name, text), words[0], teach="chapter")
+            unit.is_constitution = True
+            self.constitutions.append(unit)
         if constitution_pin is not None:
             ok, message = constitution.verify_root_source(text, constitution_pin)
             if not ok:
