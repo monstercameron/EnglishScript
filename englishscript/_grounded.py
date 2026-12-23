@@ -336,7 +336,7 @@ def extract(c, s):
     return extract_parsed(c, s, kind, source)
 
 
-def extract_parsed(c, s, kind, source, *, capture_source=False):
+def extract_parsed(c, s, kind, source, *, capture_source=False, broken=None):
     usage = 'Write: Extract a record from source text and let the result (grounded record) be the result.'
     c.need(s, source)
     if source.type != "text":
@@ -385,6 +385,7 @@ def extract_parsed(c, s, kind, source, *, capture_source=False):
                 reply = compiler.ask_model(env.world, question, original, shape)
                 grounded = []
                 complaint = None
+                rule_broken = False
                 for field_name, field_type in field_types:
                     candidate = reply.field(field_name)
                     result, complaint = _ground_field(candidate, original, field_name, field_type, c.currencies)
@@ -404,7 +405,11 @@ def extract_parsed(c, s, kind, source, *, capture_source=False):
                         completed.append((field_name, RecordValue(
                             result.kind, result.fields + (("provenance", provenance),),
                         )))
-                    env.vars[slot] = RecordValue(outer_type, completed)
+                    found = RecordValue(outer_type, completed)
+                    complaint = broken(env, found) if broken is not None else None
+                    rule_broken = complaint is not None
+                if complaint is None:
+                    env.vars[slot] = found
                     env.vars.pop(source_slot, None)
                     env.world.answers.pop(attempt_key, None)
                     env.world.answers.pop(complaint_key, None)
@@ -424,6 +429,8 @@ def extract_parsed(c, s, kind, source, *, capture_source=False):
         env.vars.pop(source_slot, None)
         env.world.answers.pop(attempt_key, None)
         env.world.answers.pop(complaint_key, None)
+        if rule_broken:
+            raise EnglishError(complaint, s.line, stage="run", recoverable=True, problem="must rule", teach="unmet_quality")
         raise EnglishError(complaint or "The extraction could not be grounded.", s.line, stage="run",
                            recoverable=True, problem="ungrounded extraction", teach="ungrounded_extraction")
 

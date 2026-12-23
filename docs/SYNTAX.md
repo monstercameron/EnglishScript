@@ -5649,15 +5649,20 @@ Each block starts a fresh budget. A nested call counts against every active prof
 A complaint is a record with:
   a customer issue (text).
   an urgency (percent).
-A complaint is understood from a message (text), grounded in its passages, where:
+It is understood from a message (text), grounded in its passages, where:
   its urgency must be between 20% and 80%.
   it should faithfully represent the message (at least 85%).
 Let message be "The delivery is late. Urgency is 70%.".
 Understand message as a complaint and let extracted be the result.
 Say extracted's customer issue's value.
+In every case, extracted's urgency's value is at most 80%.
 ```
 
-`Understand` uses the same source text for extraction and assessment. Each extracted value needs a supporting passage. The range check is exact. The assessment of faithfulness is the judge's opinion. Either check can prevent the program from accepting the result.
+`It is understood from` gives the rules of the record described just before. `A complaint is understood from` does the same anywhere later. `Understand` uses the same source text for extraction and assessment. Each extracted value needs a supporting passage.
+
+A `must` rule is a condition checked exactly. It can compare a property with fixed values, with other properties or with arithmetic on them, as in `its total must be its net + its tax.` It can also use `contain`, `start with`, `end with`, `match` and `not be`. When a reply breaks a rule, the model is told which one and asked again, up to three times in all. After that the problem is `a must rule`. A property named in a rule has to be found, unless the rule says `its affected order, if any, must ...`. Such a property needs no check for nothing afterwards, and the prover knows every rule that names no `if any` property.
+
+A `should` rule is the judge's opinion. The certificate lists it, and the `Understand` sentence, under Empirical Properties. The finished record was inferred, and so is anything made from it.
 
 #### Compare meanings and sort by more than one property
 

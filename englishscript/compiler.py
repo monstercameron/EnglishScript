@@ -4549,7 +4549,9 @@ class Compiler:
         else:
             expr = Expr(type_, lambda env: get(env.world, owner_fn(env)))
         K = self.kinds[kind]
-        if not K.is_record:
+        if K.is_record:
+            fallbacks_syntax.propagate_origins(expr, owner)
+        else:
             self.affects(None, ("field", kind, name if name in K.fields else "*", self.owner_tag(owner)))
         if name in K.fields:
             if K.is_record:
@@ -5407,6 +5409,9 @@ class Compiler:
             return ("refined", self.json_type_spec(s, R.base_type, defs), R.check, R.rule_text)
         if type_ in ("text", "number", "money", "percent", YES_NO, "date") or type_ in self.currencies:
             return (type_,)
+        if type_ in self.match_kinds:
+            pattern = self.match_kinds[type_]
+            return ("pattern", pattern.program, pattern.parts)
         if type_ in self.choice_sets:
             cs = self.choice_sets[type_]
             if getattr(cs, "payloads", None) and any(cs.payloads.values()):
@@ -13435,6 +13440,10 @@ class Compiler:
         if word == "recognize" and recognition_syntax.recognize_ahead(self, s):
             self.needs_block(s, False)
             return recognition_syntax.recognize(self, s)
+        if understand_syntax.continued_ahead(s):
+            if not top:
+                s.fail("Describe how a record is understood at the top level.", first, teach="top_level")
+            return understand_syntax.define_last_record(self, s)
         if understand_syntax.understand_ahead(s) and not self.verbs_ahead(s):
             self.needs_block(s, False)
             return understand_syntax.understand(self, s)
@@ -24114,6 +24123,8 @@ class Compiler:
             res = {**inner, "description": R.rule_text} if isinstance(inner, dict) else inner
         elif type_ == "text":
             res = {"type": "string"}
+        elif type_ in self.match_kinds:
+            res = {"type": "string", "description": f"looks like {self.match_kinds[type_].looks}"}
         elif type_ == YES_NO:
             res = {"type": "boolean"}
         elif type_ == "number":

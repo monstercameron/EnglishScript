@@ -38,7 +38,7 @@ class CrossFieldUnderstandTests(unittest.TestCase):
         source = SOURCE.replace("a total (number)", "a total (percent)")
         with self.assertRaises(EnglishError) as caught:
             compile_source(source)
-        self.assertIn("same numeric type", caught.exception.message)
+        self.assertIn("can't compare", caught.exception.message)
 
 
 if __name__ == "__main__":

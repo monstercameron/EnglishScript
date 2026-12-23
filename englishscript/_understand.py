@@ -1,25 +1,20 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, fields as dataclass_fields, is_dataclass, replace
 from fractions import Fraction
 
-from .lexer import EnglishError
+
+RESULT = "\0understood"
 
 
 @dataclass(frozen=True)
-class HardFieldRule:
-    field: str
-    low: Fraction
-    high: Fraction
-    type: str
-    optional: bool = False
-
-
-@dataclass(frozen=True)
-class CrossFieldRule:
-    field: str
-    operator: str
-    other_field: str
+class MustRule:
+    text: str
+    holds: object
+    sym: object
+    fields: tuple
+    optional: str = ""
 
 
 @dataclass(frozen=True)
@@ -35,9 +30,22 @@ def definition_ahead(compiler, sentence, after_name):
             and sentence.line.terminator == ":")
 
 
-def define(compiler, sentence, after_name):
-    from .compiler import Sentence, base
+def continued_ahead(sentence):
+    return sentence.at_words("it", "is", "understood", "from") and sentence.line.terminator == ":"
 
+
+def define_last_record(compiler, sentence):
+    """It is understood from ...: the rules of the record described just before."""
+    records = [kind for kind in compiler.kinds.values()
+               if kind.is_record and kind.unit is compiler.unit and not kind.name.startswith("\0")
+               and kind.line is not None and kind.line.number < sentence.line.number]
+    if not records:
+        sentence.fail('"It is understood from" follows the description of a record.', teach="types")
+    sentence.next()
+    return _define_rules(compiler, sentence, max(records, key=lambda kind: kind.line.number))
+
+
+def define(compiler, sentence, after_name):
     name_tokens, _plural, _ = compiler._scan_a_def_head(sentence.toks)
     name = " ".join(token.low for token in name_tokens)
     kind_match = compiler.match_noun(sentence, offset=1, singular_only=True)
@@ -47,6 +55,12 @@ def define(compiler, sentence, after_name):
     if not kind.is_record:
         sentence.fail(f'"{name}" must be a record before its understanding rules are given.', name_tokens[0], teach="types")
     sentence.i = after_name
+    return _define_rules(compiler, sentence, kind)
+
+
+def _define_rules(compiler, sentence, kind):
+    from .compiler import Sentence
+
     sentence.expect_word("is")
     sentence.expect_word("understood")
     sentence.expect_word("from")
@@ -67,102 +81,12 @@ def define(compiler, sentence, after_name):
     sentence.expect_punct(",")
     sentence.expect_word("where")
     compiler.end(sentence)
-    hard = []
-    cross_field = []
+    must = []
     soft = []
     for child in sentence.line.children:
         row = Sentence(child)
         if row.at_words("its"):
-            row.next()
-            field_tokens = []
-            while not row.at_word("must") and not row.at_end():
-                field_tokens.append(row.next())
-            while field_tokens and field_tokens[-1].is_punct(","):
-                field_tokens.pop()
-            optional = len(field_tokens) >= 2 and field_tokens[-2].is_word("if") and field_tokens[-1].is_word("any")
-            if optional:
-                field_tokens = field_tokens[:-2]
-                while field_tokens and field_tokens[-1].is_punct(","):
-                    field_tokens.pop()
-            field = " ".join(token.low for token in field_tokens)
-            if field not in kind.fields:
-                row.fail(f'"{field}" is not a field of {name}.', field_tokens[0] if field_tokens else row.peek(), teach="types")
-            row.expect_word("must")
-            field_type = kind.fields[field]
-            if row.eat_word("be"):
-                operator = None
-                if row.at_words("less", "than"):
-                    row.next()
-                    row.next()
-                    operator = "<"
-                elif row.at_words("greater", "than"):
-                    row.next()
-                    row.next()
-                    operator = ">"
-                elif row.at_words("at", "most"):
-                    row.next()
-                    row.next()
-                    operator = "<="
-                elif row.at_words("at", "least"):
-                    row.next()
-                    row.next()
-                    operator = ">="
-                elif row.eat_word("equal"):
-                    row.eat_word("to")
-                    operator = "=="
-                if operator is not None:
-                    row.expect_word("its")
-                    other_tokens = []
-                    while not row.at_end():
-                        other_tokens.append(row.next())
-                    other_field = " ".join(token.low for token in other_tokens).rstrip(".")
-                    if other_field not in kind.fields:
-                        row.fail(f'"{other_field}" is not a field of {name}.',
-                                 other_tokens[0] if other_tokens else row.peek(), teach="types")
-                    if optional or (len(other_tokens) >= 2 and other_tokens[-2].is_word("if")
-                                    and other_tokens[-1].is_word("any")):
-                        row.fail("A comparison between fields requires both fields to be present.", teach="types")
-                    other_type = kind.fields[other_field]
-                    expected = base(field_type)
-                    other_expected = base(other_type)
-                    numeric_types = {"number", "percent", "money", *compiler.currencies}
-                    if expected != other_expected or expected not in numeric_types:
-                        row.fail(f'Fields compared by a must rule need the same numeric type; '
-                                 f'"{field}" is {field_type} and "{other_field}" is {other_type}.',
-                                 teach="types")
-                    cross_field.append(CrossFieldRule(field, operator, other_field))
-                    continue
-                row.i -= 1
-            if row.eat_word("match"):
-                row.eat_word("the")
-                named = []
-                while not row.at_end() and not row.at_word("pattern"):
-                    named.append(row.next())
-                row.expect_word("pattern")
-                compiler.end(row)
-                pattern_type = base(field_type)
-                refinement = compiler.refinements.get(pattern_type)
-                pattern = compiler.match_kinds.get(pattern_type)
-                expected_name = refinement.word if refinement is not None and refinement.pattern_ref is not None else (pattern.name if pattern is not None else None)
-                if not optional or expected_name is None or " ".join(t.low for t in named) != expected_name:
-                    row.fail(f'The pattern rule for "{field}" must repeat its declared pattern type and say "if any".', teach="types")
-            else:
-                row.expect_word("be")
-                row.expect_word("between")
-                low = compiler.primary(row)
-                compiler.need(row, low)
-                row.expect_word("and")
-                high = compiler.primary(row)
-                compiler.need(row, high)
-                compiler.end(row)
-                expected = base(field_type)
-                if low.type != expected or high.type != expected or not low.literal or not high.literal:
-                    row.fail(f'The bounds for "{field}" must be fixed values of its declared type ({field_type}).', teach="types")
-                lo = Fraction(low.fn(None))
-                hi = Fraction(high.fn(None))
-                if lo > hi:
-                    row.fail(f'The lower bound for "{field}" comes after its upper bound.', teach="types")
-                hard.append(HardFieldRule(field, lo, hi, expected, optional))
+            must.append(_must_rule(compiler, row, kind))
         elif row.at_words("it", "should"):
             row.next()
             row.next()
@@ -185,10 +109,81 @@ def define(compiler, sentence, after_name):
             soft.append(SoftFieldRule(description,
                                       f"Does the extracted record {description}? Give your chance.", amount))
         else:
-            row.fail('An understanding rule starts with "its <field> must be between" or "it should".')
-    if not hard and not cross_field and not soft:
+            row.fail('An understanding rule starts with "its <field> must" or "it should".')
+    if not must and not soft:
         sentence.fail("Give the understanding type at least one must or should rule.", teach="types")
-    kind.understanding_spec = (tuple(hard), tuple(cross_field), tuple(soft))
+    kind.understanding_spec = (tuple(must), tuple(soft))
+
+
+_PLAIN = (
+    (r"^not be\b", "is not"),
+    (r"^be equal to\b", "is"),
+    (r"^be\b", "is"),
+    (r"^match\b", "matches"),
+    (r"^(contain|start|end|come)\b", r"\1s"),
+    (r"^not (contain|start|end|match)\b", r"does not \1"),
+)
+
+
+def _must_rule(compiler, row, kind):
+    """its <field>[, if any,] must <condition>: compiled as a condition on the finished record."""
+    from ._fallbacks import _in_place
+    from .compiler import Binding, Effects, Scope, Sentence
+
+    row.next()
+    found = compiler.match_words(row, kind.fields)
+    if found is None:
+        row.fail(f'"{row.peek().text}" is not a field of {kind.word}.', row.peek(), teach="types")
+    field, count = found
+    for _ in range(count):
+        row.next()
+    optional = row.at_words("if", "any") or (row.peek().is_punct(",") and row.peek(1).is_word("if"))
+    if optional:
+        row.eat_punct(",")
+        row.expect_word("if")
+        row.expect_word("any")
+        row.eat_punct(",")
+    must = row.peek()
+    if kind.fields[field].endswith("?") and not optional:
+        row.fail(f'The {field} may be missing, so write "its {field}, if any, must ...".', must, teach="types")
+    row.expect_word("must")
+    wanted = row.line.text[must.end:].strip().rstrip(".")
+    named = tuple(dict.fromkeys(
+        [field] + [match[0] for i in range(row.i, len(row.toks) - 1) if row.toks[i].is_word("its")
+                   for match in (compiler.match_words(row, kind.fields, i - row.i + 1),) if match is not None]))
+    predicate = next((re.sub(pattern, plain, wanted) for pattern, plain in _PLAIN if re.match(pattern, wanted)), None)
+    if predicate is None:
+        row.fail('After "must" comes a condition, such as "be between", "be less than its ...", "contain" or "match".',
+                 teach="types")
+    binding = Binding(kind.word, kind.name, focus=True, let=False, slot=RESULT)
+    scope = Scope(compiler.globals)
+    scope.names[RESULT] = binding
+    effects = Effects(scope)
+    saved = compiler.scope, compiler.present, compiler.line
+    compiler.scope = scope
+    compiler.present = compiler.present | {("field", ("var", RESULT), name) for name in named}
+    try:
+        with compiler.recording(effects):
+            condition_row = Sentence(_in_place(compiler, f"If its {field} {_pattern_article(compiler, predicate)}:", row.line))
+            condition_row.next()
+            condition = compiler.condition(condition_row)
+            compiler.end(condition_row)
+    finally:
+        compiler.scope, compiler.present, compiler.line = saved
+    if effects.direct_effects or condition.integrity == "opinion":
+        row.fail('A "must" rule is checked exactly, so it cannot ask a model or a judge.',
+                 hint='Write "it should ... (at least 85%)" for a matter of judgement.', teach="types")
+    text = re.sub(r"\bits (" + "|".join(sorted(map(re.escape, kind.fields), key=len, reverse=True)) + r")\b",
+                  r'"\1"', row.line.text.strip().replace(", if any,", ""), flags=re.I)
+    return MustRule(f"The understood {text}", condition.fn, condition.sym, named, field if optional else "")
+
+
+def _pattern_article(compiler, predicate):
+    """"matches the order code pattern" reads as the condition "matches an order code"."""
+    from .compiler import article
+
+    match = re.fullmatch(r"matches (?:the )?(.+?) pattern", predicate)
+    return predicate if match is None else f"matches {article(match.group(1))}"
 
 
 def understand_ahead(sentence):
@@ -198,8 +193,10 @@ def understand_ahead(sentence):
 def understand(compiler, sentence):
     from .compiler import Sentence, base
     from . import _grounded
+    from ._fallbacks import mark_inferred
     from ._semantic_types import SoftGoal, assess_soft
-    from .prover import SOpaque, SSeq
+    from .prover import SSeq, SUnderstood, SVar
+    from .runtime import Env, RecordValue
 
     tokens = sentence.toks
     source_start = sentence.i + 1
@@ -222,13 +219,31 @@ def understand(compiler, sentence):
         sentence.fail(f'"{kind.word}" has no understanding rules.', sentence.peek(), teach="types")
     for _ in range(match[1]):
         sentence.next()
+    must, soft = kind.understanding_spec
+
+    def broken(env, found):
+        """The first must rule the grounded record breaks, as a sentence for the model."""
+        values = {name: grounded.field("value") for name, grounded in found.fields}
+        checked = Env(env.world.globals)
+        checked.vars[RESULT] = RecordValue(kind.name, tuple(values.items()))
+        for rule in must:
+            missing = next((name for name in rule.fields if values[name] is None), None)
+            if missing is not None and missing == rule.optional:
+                continue
+            if missing is not None:
+                return f'The understood "{missing}" is required.'
+            if not rule.holds(checked):
+                return rule.text
+        return None
+
     before = set(compiler.scope.names)
-    step = _grounded.extract_parsed(compiler, sentence, kind, source, capture_source=True)
+    step = _grounded.extract_parsed(compiler, sentence, kind, source, capture_source=True, broken=broken)
     added = [binding for key, binding in compiler.scope.names.items() if key not in before]
     if len(added) != 1:
         sentence.fail("Understand must bind exactly one result name.")
     binding = added[0]
-    hard, cross_field, soft = kind.understanding_spec
+    required = {name for rule in must if not rule.optional for name in rule.fields}
+    compiler.present = compiler.present | {("field", ("field", ("var", binding.slot), name), "value") for name in required}
     if soft:
         compiler.check_disclosure_sink(sentence, source, "a judge")
         compiler.asking = True
@@ -238,32 +253,7 @@ def understand(compiler, sentence):
     def run(env):
         source_value = original_step(env)
         value = env.vars[binding.slot]
-        for rule in hard:
-            grounded = value.field(rule.field)
-            found = grounded.field("value") if grounded is not None else None
-            if found is None:
-                if not rule.optional:
-                    raise EnglishError(f'The understood "{rule.field}" is required.', sentence.line,
-                                       stage="run", recoverable=True, problem="must rule", teach="unmet_quality")
-            elif not rule.low <= Fraction(found) <= rule.high:
-                raise EnglishError(f'The understood "{rule.field}" must be between {rule.low} and {rule.high}.',
-                                   sentence.line, stage="run", recoverable=True, problem="must rule", teach="unmet_quality")
-        for rule in cross_field:
-            grounded = value.field(rule.field)
-            other_grounded = value.field(rule.other_field)
-            found = grounded.field("value") if grounded is not None else None
-            other = other_grounded.field("value") if other_grounded is not None else None
-            if found is None or other is None:
-                raise EnglishError(f'The understood "{rule.field}" and "{rule.other_field}" must both be present.',
-                                   sentence.line, stage="run", recoverable=True, problem="must rule", teach="unmet_quality")
-            comparisons = {"<": found < other, ">": found > other, "<=": found <= other,
-                           ">=": found >= other, "==": found == other}
-            if not comparisons[rule.operator]:
-                wording = {"<": "less than", ">": "greater than", "<=": "at most",
-                           ">=": "at least", "==": "equal to"}[rule.operator]
-                raise EnglishError(f'The understood "{rule.field}" must be {wording} '
-                                   f'the understood "{rule.other_field}".', sentence.line, stage="run",
-                                   recoverable=True, problem="must rule", teach="unmet_quality")
+        mark_inferred(env, binding.slot)
         if soft:
             detail = "; ".join(f"{key}: {val.field('value') if val is not None else None}"
                                 for key, val in value.fields)
@@ -273,11 +263,31 @@ def understand(compiler, sentence):
 
     run.line = sentence.line
     proof_steps = [getattr(step, "sym", None)]
-    if hard or cross_field:
-        proof_steps.append(SOpaque("a hard understanding rule can fail", sentence.line))
+    if must:
+        outer = compiler.kinds[binding.type]
+        result = SVar(binding.slot, binding.name, binding.type)
+        proof_steps.append(SUnderstood(
+            binding.slot, "a hard understanding rule can fail", sentence.line,
+            tuple((name, base(kind.fields[name])) for name in sorted(required)),
+            tuple(_about_result(rule.sym, result, outer) for rule in must if not rule.optional and rule.sym is not None)))
     if soft:
-        proof_steps.append(SOpaque("assessing an empirical quality goal can fail", sentence.line))
+        proof_steps.append(SUnderstood(
+            binding.slot, "assessing an empirical quality goal can fail", sentence.line))
     run.sym = SSeq(tuple(proof_steps))
     run.answers = getattr(step, "answers", False)
     run.leaves = getattr(step, "leaves", False)
     return run
+
+
+def _about_result(node, result, outer):
+    """A must rule's condition, said of the grounded result instead of the plain record."""
+    from .prover import SField, SVar
+
+    if isinstance(node, SField) and isinstance(node.target, SVar) and node.target.slot == RESULT:
+        return SField(SField(result, node.prop, outer.fields[node.prop]), "value", node.type_)
+    if isinstance(node, tuple):
+        return tuple(_about_result(part, result, outer) for part in node)
+    if is_dataclass(node) and type(node).__module__ == SField.__module__:
+        return replace(node, **{each.name: _about_result(getattr(node, each.name), result, outer)
+                                for each in dataclass_fields(node)})
+    return node

@@ -834,6 +834,16 @@ class SJudgeScope(SSeq):
 
 
 @dataclass(frozen=True)
+class SUnderstood:
+    """A check on an understood record. It can fail; if not, the fields are present and each rule holds."""
+    slot: object
+    reason: str
+    line: object
+    required: tuple = ()
+    rules: tuple = ()
+
+
+@dataclass(frozen=True)
 class SMethodOrigin:
     """How a value was obtained: a fixed set of origins, one variable's own, or worked out from several."""
     origins: frozenset = frozenset()
@@ -6856,6 +6866,33 @@ class Verifier:
             else:
                 self._record_unreachable_promises(step.else_steps)
             return self._dedup_states(done)
+        if isinstance(step, SUnderstood):
+            if self.fail_record is not None and states:
+                self._record_failure("fails", states[0], step.line, step.reason)
+            out = []
+            for st in states:
+                nst = st.copy()
+                if fail_bucket is not None:
+                    fail_bucket.append(st.copy())
+                self._set_origins(nst, step.slot, {"model_inferred"})
+                outer = nst.env.get(step.slot)
+                known = isinstance(outer, tuple) and outer[0] == "thing"
+                for name, type_ in step.required if known else ():
+                    nested = nst.fields.get((outer[1], name))
+                    if isinstance(nested, tuple) and nested[0] == "thing":
+                        try:
+                            nst.fields[(nested[1], "value")] = self._make_unknown_for_type(
+                                nst, type_, f"understood {name}", source="model")
+                        except _CantTell:
+                            continue
+                kept = [nst]
+                for rule in step.rules if known else ():
+                    try:
+                        kept = [branch for state in kept for branch in self._split_cond(rule, True, state)]
+                    except _CantTell:
+                        continue
+                out.extend(kept)
+            return out
         if isinstance(step, SExtract):
             if self.fail_record is not None:
                 for state in states:

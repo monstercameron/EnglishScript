@@ -2895,6 +2895,9 @@ def _from_json_typed(obj, spec, defs=None, depth=0):
         return _MISSING_JSON
     if kind == "text":
         return obj if isinstance(obj, str) else _MISSING_JSON
+    if kind == "pattern":
+        read, found = read_match(obj, False, *spec[1:]) if isinstance(obj, str) else (False, None)
+        return found if read else _MISSING_JSON
     if kind == "yes or no":
         return obj if isinstance(obj, bool) else _MISSING_JSON
     if kind == "percent":

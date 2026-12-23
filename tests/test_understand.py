@@ -3,7 +3,7 @@ import json
 import unittest
 
 from englishscript import EnglishError, compile_source, prove_source
-from englishscript.prover import SOpaque
+from englishscript.prover import SUnderstood
 
 
 SOURCE = '''EnglishScript 1.15.
@@ -115,7 +115,7 @@ To interpret a message (text):
                             for result in results))
         program = compile_source(source.replace("  This verb never fails.\n", ""))
         symbol = program.compiler.procs["interpret"].body[0].sym
-        reasons = [step.reason for step in symbol.steps if isinstance(step, SOpaque)]
+        reasons = [step.reason for step in symbol.steps if isinstance(step, SUnderstood)]
         self.assertIn("a hard understanding rule can fail", reasons)
         self.assertIn("assessing an empirical quality goal can fail", reasons)
 
@@ -129,8 +129,8 @@ A complaint is understood from a message (text), grounded in its passages, where
 '''
         compile_source(source)
         with self.assertRaises(EnglishError) as caught:
-            compile_source(source.replace("its affected order, if any", "its affected order"))
-        self.assertIn("pattern rule", caught.exception.message)
+            compile_source(source.replace("its affected order, if any,", "its affected order"))
+        self.assertIn("if any, must", caught.exception.message)
 
     def test_plain_record_definition_has_no_model_effect(self):
         program = compile_source('''EnglishScript 1.15.

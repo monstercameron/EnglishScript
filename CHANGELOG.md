@@ -19,6 +19,7 @@ This branch contains development after the recorded 1.13.0 release. `python -m e
 - `In every case, total spending from Monthly AI never exceeds $500.` can be proved, under the named assumption that model providers stay within their declared limits (#29).
 - `First, read the description as a date.` with `If that fails:` and `If the date remains unknown:` tries the exact reader, then a model, then a person. Origins such as `was inferred` follow values through verbs, text and worked-out values, and the prover checks them (#113). `Ask` accepts a date.
 - Corrected a false proof: after `Interpret ... and set <name> to the result`, the prover still believed the old value.
+- `It is understood from a message (text), ...` gives a record its reading rules (#118). A `must` rule can be any exact condition, a broken rule sends the model back to try again, and the prover knows the rules. Records read from JSON or a model can hold patterns. Certificates list `Understand`, `Extract`, `Interpret`, `Summarize`, `Rewrite` and `Translate` as empirical.
 - `--pin` prints the content pin of a chapter, and the message about a changed chapter gives the new pin (#79).
 - `Find agreement for price from $700 through $1,200 in steps of $10:` accepts money and values worked out by the program, and can stand inside a verb (#67).
 - `A premium plan behaves like a standard plan, except that:` describes a kind by its differences, and every rule is checked again for the new kind (#78).

@@ -416,35 +416,35 @@ def _compile_full_steps(source, folder=None, name=None):
     return steps, results, compiler.proved_rules, compiler, lines
 
 
-def _scan_lines_for_empirical(lines, default_file, empirical, seen_keys):
+_MODEL_DETAIL = "Model reply is empirical and validated only on each run."
+_EMPIRICAL_SENTENCES = (
+    (("ask", "the", "model"), "model", _MODEL_DETAIL),
+    (("ask", "the", "web"), "web", "External web call depends on live network responses."),
+    *(((word,), "model", _MODEL_DETAIL)
+      for word in ("understand", "extract", "interpret", "summarize", "rewrite", "translate")),
+    (("it", "should"), "judge", "A judge's opinion is empirical. It is asked for on each run and never proved."),
+)
+
+
+def _scan_lines_for_empirical(lines, default_file, empirical, seen_keys, verbs=()):
     for line in lines:
-        toks = line.tokens
-        if len(toks) >= 3:
-            if toks[0].is_word("ask") and toks[1].is_word("the"):
-                if toks[2].is_word("model"):
-                    key = ("model", _line_file(line, default_file), line.number)
-                    if key not in seen_keys:
-                        seen_keys.add(key)
-                        empirical.append({
-                            "category": "model",
-                            "file": key[1],
-                            "line": line.number,
-                            "claim": _line_text(line),
-                            "detail": "Model reply is empirical and validated only on each run.",
-                        })
-                elif toks[2].is_word("web"):
-                    key = ("web", _line_file(line, default_file), line.number)
-                    if key not in seen_keys:
-                        seen_keys.add(key)
-                        empirical.append({
-                            "category": "web",
-                            "file": key[1],
-                            "line": line.number,
-                            "claim": _line_text(line),
-                            "detail": "External web call depends on live network responses.",
-                        })
+        words = [token.low if token.kind == "WORD" else "" for token in line.tokens[:3]]
+        found = next(((category, detail) for start, category, detail in _EMPIRICAL_SENTENCES
+                      if tuple(words[:len(start)]) == start and start[0] not in verbs), None)
+        if found is not None:
+            category, detail = found
+            key = (category, _line_file(line, default_file), line.number)
+            if key not in seen_keys:
+                seen_keys.add(key)
+                empirical.append({
+                    "category": category,
+                    "file": key[1],
+                    "line": line.number,
+                    "claim": _line_text(line),
+                    "detail": detail,
+                })
         if line.children:
-            _scan_lines_for_empirical(line.children, default_file, empirical, seen_keys)
+            _scan_lines_for_empirical(line.children, default_file, empirical, seen_keys, verbs)
 
 
 def _is_real_type(type_):
@@ -704,7 +704,7 @@ def build_certificate(
         _collect_steps_recursive(sym_body, record_step)
 
     parsed_lines = read_source(source, unit=compiler.main)
-    _scan_lines_for_empirical(parsed_lines, display_file, empirical, seen_emp)
+    _scan_lines_for_empirical(parsed_lines, display_file, empirical, seen_emp, compiler.procs)
 
     for ptest in getattr(compiler, "property_tests", ()):
         raw_line = ptest.get("line") if isinstance(ptest, dict) else getattr(ptest, "line", None)
