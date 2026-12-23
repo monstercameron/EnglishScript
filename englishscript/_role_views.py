@@ -21,6 +21,12 @@ def init_role_views(c):
     c.role_views = {}
 
 
+def _titled(role):
+    from .compiler import article
+
+    return article(role).capitalize()
+
+
 def _head(s):
     if not s.peek().is_word("a", "an"):
         return None
@@ -76,16 +82,32 @@ def _record_kind(c, spec):
         return spec.record_kind
     from .compiler import Kind, View
 
-    key = f"\0role-view:{spec.role}:{spec.kind}"
     word = f"{spec.role} view of {c.kinds[spec.kind].word}"
+    key = f"\0role-view:{spec.kind}\0{word}"
     kind = Kind(key, f"{word}s", spec.line, unit=c.unit, word=word, has_own=False, is_record=True)
     for name in spec.shows:
         type_, _ = c.getter(spec.kind, name)
         kind.fields[name] = type_
     kind.props = View(lambda name, prop: False)
+    kind.private_fields = _confidential(c, spec)
     c.kinds[key] = kind
     spec.record_kind = key
     return key
+
+
+def _confidential(c, spec):
+    """The shown properties that stay confidential inside the view."""
+    K = c.kinds[spec.kind]
+    found = set()
+    for name in spec.shows:
+        prop = K.props.get(name) if name not in K.fields else None
+        if (name in K.private_fields or name in c.forgettable_fields(spec.kind)
+                or c.type_contains_protected(c.getter(spec.kind, name)[0])
+                or (prop is not None and prop.protected)
+                or any(field_name in c.kinds[kind].private_fields
+                       for kind, field_name in _dependency_fields(c, spec.kind, name) if kind in c.kinds)):
+            found.add(name)
+    return found
 
 
 def _dependency_fields(c, kind, prop_name):
@@ -102,17 +124,13 @@ def _validate_exposure(c, s, spec, prop_name, tok):
         s.fail(f'{c.describe(spec.kind).capitalize()} has no "{prop_name}".', tok,
                hint=f'{c.describe(spec.kind).capitalize()} has: ' + ", ".join(c.member_list(spec.kind)) + ".",
                teach="unknown_property")
-    type_, _ = c.getter(spec.kind, prop_name)
     fields = _dependency_fields(c, spec.kind, prop_name)
     blocked = next((name for name in spec.never_reveal if name == prop_name or
                     any(field_name == name for _, field_name in fields)), None)
     if blocked is not None:
         detail = f'"{prop_name}" depends on "{blocked}".' if blocked != prop_name else f'"{prop_name}" is "{blocked}".'
-        s.fail(f'A {spec.role} view of {K.word} may never reveal its "{blocked}", and {detail}', tok,
+        s.fail(f'{_titled(spec.role)} view of {K.word} may never reveal its "{blocked}", and {detail}', tok,
                teach="privacy")
-    if prop_name in K.private_fields or c.type_contains_protected(type_):
-        name = prop_name
-        s.fail(f'A {spec.role} view of {K.word} cannot show its private "{name}".', tok, teach="privacy")
 
 
 def stmt_view(c, s):
@@ -123,7 +141,7 @@ def stmt_view(c, s):
         c.needs_block(s, True)
         key = (role.lower(), kind.name)
         if key in c.role_views:
-            s.fail(f'A {role} view of {kind.word} is already described.', s.toks[0], teach="taken")
+            s.fail(f'{_titled(role)} view of {kind.word} is already described.', s.toks[0], teach="taken")
         spec = RoleView(role, kind.name, line=s.line)
         names = []
         for line in s.line.children:
@@ -212,14 +230,15 @@ def view_expr(c, s):
         source = c.member_expr(owner, name)
         getter = c.getter(kind, name)[1]
         pairs.append((name, lambda env, fn=getter, own=owner.fn: fn(env.world, own(env))))
-        sources.append(source)
+        if name not in c.kinds[record_kind].private_fields:
+            sources.append(source)
     from .compiler import Expr
 
     out = Expr(record_kind, lambda env, rk=record_kind, ps=tuple(pairs):
                RecordValue(rk, tuple((name, fn(env)) for name, fn in ps)))
+    if c.is_value_protected(owner):
+        sources.append(owner)
     c.propagate_privacy(out, *sources)
-    out.protected = False
-    out.protected_from = None
     out.sym = None
     return out
 
@@ -228,24 +247,19 @@ def check_role_views(c):
     for spec in c.role_views.values():
         K = c.kinds[spec.kind]
         for name in spec.shows:
-            type_, _ = c.getter(spec.kind, name)
-            fields = _dependency_fields(c, spec.kind, name)
-            private = []
-            for kind, field_name in fields:
-                source = c.kinds.get(kind)
-                if source is not None and field_name in source.private_fields:
-                    private.append(field_name)
-            if private:
-                field_name = next((item for item in spec.never_reveal if item in private), private[0])
-                if field_name in spec.never_reveal:
-                    message = (f'A {spec.role} view of {K.word} may never reveal its "{field_name}", and '
-                               f'"{name}" depends on "{field_name}".')
-                    line = spec.disclosure_lines.get(field_name, spec.line)
-                else:
-                    message = f'A {spec.role} view of {K.word} cannot show its private "{field_name}".'
-                    line = spec.line
-                raise EnglishError(message, line, line.tokens[0].col, 1, teach="privacy")
-            if c.type_contains_protected(type_):
+            fields = {field_name for _, field_name in _dependency_fields(c, spec.kind, name)}
+            blocked = next((item for item in spec.never_reveal if item in fields), None)
+            if blocked is not None:
+                line = spec.disclosure_lines.get(blocked, spec.line)
                 raise EnglishError(
-                    f'A {spec.role} view of {K.word} cannot show its private "{name}".',
-                    spec.line, spec.line.tokens[0].col, 1, teach="privacy")
+                    f'{_titled(spec.role)} view of {K.word} may never reveal its "{blocked}", and '
+                    f'"{name}" depends on "{blocked}".', line, line.tokens[0].col, 1, teach="privacy")
+        if spec.record_kind is None:
+            continue
+        late = _confidential(c, spec) - c.kinds[spec.record_kind].private_fields
+        if late:
+            name = min(late)
+            raise EnglishError(
+                f'The {spec.role} view of {K.word} was used before its "{name}" was known to be private.',
+                spec.line, spec.line.tokens[0].col, 1,
+                hint=f'Describe the "{name}" of {K.word} before using the view.', teach="privacy")

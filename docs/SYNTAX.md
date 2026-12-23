@@ -4947,7 +4947,7 @@ Say "{found's amount's value}|{found's amount's passage}|{found's amount's start
 
 The test model returns `$250` with `$250.00` as its passage at offsets 21 through 27. The program says `$250|$250.00|21|27`. A present field carries sealed `provenance` with an `origin` and both offsets. The origin is `sha256:` followed by the SHA-256 digest of the full source text encoded as UTF-8. It identifies the text without authenticating its author. An absent field has `nothing` for its value and evidence. A private source cannot be extracted, and a private extracted field cannot be sent to another model.
 
-**Role views (1.16)** create a typed record that contains only the fields named in the view. A field omitted from the view is not available through that value. A view cannot expose a private field, a private nested kind, or a derived field that depends on information it is forbidden to reveal.
+**Role views (1.16)** create a typed record that contains only the fields named in the view. A field omitted from the view is not available through that value. A view may show a private field, or one worked out from it, but naming a role does not release it: the field stays private inside the view, and so does the whole view when it is sent anywhere. `may never reveal its <property>` refuses a view that shows the property or anything worked out from it.
 
 ```englishscript
 An order has a code (text), a total (money), and a private cost (money).
@@ -4959,7 +4959,20 @@ Let public order be the customer view of First.
 Say "{public order's code}: {public order's total}".  #> ORD-1: $80
 ```
 
-This says `ORD-1: $80`. `public order's cost` is a compile error because the customer view has no such field. A view controls the fields carried into its projection. Other privacy rules still apply to other values.
+This says `ORD-1: $80`. `public order's cost` is a compile error because the customer view has no such field.
+
+```englishscript
+An order has a total (money) and a confidential cost (money).
+The profit of an order is its total - its cost.
+An accountant view of an order shows:
+  Its total.
+  Its profit.
+There is an order called First whose total is $80 and whose cost is $50.
+Let books be the accountant view of First.
+Say books's profit.  #> $30
+```
+
+The accountant sees the profit. Writing `books's profit` to a file, or asking a model about it, is refused as it would be for the order itself. `books's total` may be sent. A view controls the fields carried into its projection. Other privacy rules still apply to other values.
 
 **Semantic filters (1.17)** check ordinary conditions before asking a judge. `Judge at most <count> <plural>.` sets a hard ceiling on the surviving items. You can omit it inside `Within an allowance of` if the judge declares a cost profile. The runtime checks that the allowance can pay for every uncached batch before sending the first request. A missing profile or insufficient allowance stops the scan. Results carry the judge's opinion. Private fields stay out of the request and cannot appear in the judged condition.
 

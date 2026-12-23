@@ -2384,7 +2384,7 @@ def fmt(value, type_):
         if value.kind == "\0explanation" and "summary" in value._map:
             return str(value._map["summary"])
         parts = [f"{k} is {fmt(v, '')}" for k, v in value.fields]
-        return f"{value.kind} ({', '.join(parts)})"
+        return f"{value.kind.rpartition(chr(0))[2]} ({', '.join(parts)})"
     if isinstance(value, TaggedValue):
         if not value.fields:
             return value.tag
