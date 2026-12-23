@@ -2241,6 +2241,8 @@ class ProjectPage(unittest.TestCase):
         cls.build = build_site
         cls.docs = ROOT / "docs"
         cls.page = (cls.docs / "index.html").read_text(encoding="utf-8")
+        cls.built = {name: data.decode("utf-8") for name, data in
+                     build_site.build_site_pages(runtime_zip=b"").files.items() if name != "es-runtime.zip"}
 
     def test_the_bundled_compiler_is_the_current_compiler(self):
         import io
@@ -2256,26 +2258,20 @@ class ProjectPage(unittest.TestCase):
         self.assertEqual(text, self.build.examples_text(), "run: python tools/build_site.py")
 
     def test_every_program_printed_on_the_page_shows_what_the_compiler_says(self):
-        self.assertIn('<script id="es-payload"', self.page)
-        self.assertIn('<script id="es-runtime"', self.page)
-        self.assertEqual(self.page, self.build.spa_page(), "run: python tools/build_site.py")
+        self.assertIn("es-hydrate.js", self.page)
+        self.assertEqual(self.page, self.built["index.html"], "run: python tools/build_site.py")
 
     def test_the_pages_printed_from_markdown_are_current(self):
-        for name, route, title, desc in self.build.SPA_REDIRECTS:
+        for name, _, _, _ in self.build.SPA_REDIRECTS:
+            self.assertIn(name, self.built)
+        for name, text in self.built.items():
             with self.subTest(name):
-                self.assertEqual(
-                    (self.docs / name).read_text(encoding="utf-8"),
-                    self.build.redirect_page(name, route, title, desc),
-                    "run: python tools/build_site.py",
-                )
+                self.assertEqual((self.docs / name).read_text(encoding="utf-8"), text, "run: python tools/build_site.py")
 
     def test_the_grammar_page_carries_every_example_of_the_reference(self):
-        import base64
         import json
 
-        match = re.search(r'<script id="es-payload" type="application/octet-stream">([^<]+)</script>', self.page)
-        self.assertIsNotNone(match)
-        payload = json.loads(base64.b64decode(match.group(1)).decode("utf-8"))
+        payload = json.loads((self.docs / "es-app.json").read_text(encoding="utf-8"))
         source = (self.docs / "SYNTAX.md").read_text(encoding="utf-8").replace("\r\n", "\n")
         self.assertEqual(payload["chapters"].get("docs/SYNTAX.md"), source, "run: python tools/build_site.py")
 
@@ -2292,7 +2288,16 @@ class ProjectPage(unittest.TestCase):
 
     def test_every_page_links_only_to_what_exists(self):
         self.assertIn("UnifrakturMaguntia", self.page)
-        self.assertIn("cdn.jsdelivr.net/pyodide/v0.26.4/full/", self.page)
+        self.assertIn("cdn.jsdelivr.net/pyodide/v0.26.4/full/", (self.docs / "es-hydrate.js").read_text(encoding="utf-8"))
+        links = re.compile(r'(?:href|src)="([^"#?:]+)(?:[#?][^"]*)?"')
+        for name, text in self.built.items():
+            if not name.endswith(".html"):
+                continue
+            body = re.sub(r"<script[^>]*>.*?</script>", "", text, flags=re.S)
+            for target in sorted(set(links.findall(body))):
+                with self.subTest(page=name, target=target):
+                    found = (self.docs / name).parent / target
+                    self.assertTrue(found.is_file() or (found / "index.html").is_file())
         self.assertTrue((self.docs / "red" / "index.html").is_file())
         self.assertTrue((self.docs / "boulder" / "index.html").is_file())
         self.assertTrue((self.docs / "studio.html").is_file())

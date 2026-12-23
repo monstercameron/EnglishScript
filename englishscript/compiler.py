@@ -12312,13 +12312,12 @@ class Compiler:
             from . import _intent
             _intent.finish(self)
             handles = self.linear_handles
-            if handles.records or handles.consumers:
-                try:
-                    handles.validate(steps)
-                except EnglishError as err:
-                    if self.lint is None:
-                        raise
-                    self.lint.add(err, "error", line=self.main.first)
+            try:
+                handles.validate(steps)
+            except EnglishError as err:
+                if self.lint is None:
+                    raise
+                self.lint.add(err, "error", line=self.main.first)
             return steps
 
     def _program_inner(self, lines):
@@ -23334,7 +23333,7 @@ class Compiler:
             if world.strands is None:
                 cannot_wait(env)
             world.strands.begin(strand(frame))
-        step.sym = SOpaque('"Meanwhile"', s.line)
+        step.sym = SOpaque('"Meanwhile"', s.line, tuple(getattr(st, "sym", None) for st in body))
         return step
 
     def together(self, s):
@@ -23361,7 +23360,7 @@ class Compiler:
             await join(env.world.strands, [strand_of(step, Env(env)) for step in steps])
         step = lambda env: cannot_wait(env)  # noqa: E731
         step.waits = waiting
-        step.sym = SOpaque('"At the same time"', s.line)
+        step.sym = SOpaque('"At the same time"', s.line, tuple(getattr(st, "sym", None) for st in steps))
         return step
 
     def together_step(self, name, items, loop, body, group, pos_name=None, concurrency_limit=None):
@@ -23419,7 +23418,7 @@ class Compiler:
                 await join_bounded(env.world.strands, rounds, limit)
         step = lambda env: cannot_wait(env)  # noqa: E731
         step.waits = waiting
-        step.sym = SOpaque('"For each ... at the same time"', None)
+        step.sym = SOpaque('"For each ... at the same time"', None, tuple(getattr(st, "sym", None) for st in body))
         return step
 
     def every(self, s):
@@ -23466,7 +23465,7 @@ class Compiler:
         self.forget_after_verb()
         step = lambda env: cannot_wait(env)  # noqa: E731
         step.waits = waiting
-        step.sym = SOpaque('"Every"', s.line)
+        step.sym = SOpaque('"Every"', s.line, tuple(getattr(st, "sym", None) for st in body))
         return step
 
     def whichever(self, s):
@@ -23501,7 +23500,7 @@ class Compiler:
                 raise race.strands[-1].failure
         step = lambda env: cannot_wait(env)  # noqa: E731
         step.waits = waiting
-        step.sym = SOpaque('"Whichever finishes first"', s.line)
+        step.sym = SOpaque('"Whichever finishes first"', s.line, tuple(getattr(st, "sym", None) for st in steps))
         return step
 
     def remember_why_it_leaves(self, loop):

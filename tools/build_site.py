@@ -415,31 +415,6 @@ def async_demo_page(runtime_zip=None):
     return site_metadata(rendered, "async_demo.html")
 
 
-def redirect_page(name, route, title, description):
-    target = f"./#{route}"
-    page = f'''<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{html.escape(title, quote=False)}</title>
-<meta name="description" content="{html.escape(description, quote=True)}">
-<meta http-equiv="refresh" content="0;url={html.escape(target, quote=True)}">
-<style>
-  body {{ margin: 0; min-height: 100dvh; display: flex; align-items: center; justify-content: center;
-         background: #f5eedc; color: #2a2118; font: 1.25rem/1.5 Georgia, serif; text-align: center; padding: 24px; }}
-  a {{ color: #8f1d14; }}
-</style>
-<script>location.replace({json.dumps(target)} + (location.hash || ""));</script>
-</head>
-<body>
-<p>Opening <a href="{html.escape(target, quote=True)}">{html.escape(title, quote=False)}</a>…</p>
-</body>
-</html>
-'''
-    return site_metadata(page, name)
-
-
 WRITTEN = []
 PRINTED = []
 

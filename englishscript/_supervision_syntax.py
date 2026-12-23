@@ -63,12 +63,17 @@ def statement(c, s):
             s.fail(f'Worker "{key}" is supervised already.', teach='taken')
         c.supervised_workers.add(key)
     workers = tuple((key, needs, strand_body(c, line, body)) for key, needs, body in headers)
-    plan = Plan(workers, allowance, window, delay, strategy, run_out_steps(c, s, run_out), line)
+    on_run_out = run_out_steps(c, s, run_out)
+    plan = Plan(workers, allowance, window, delay, strategy, on_run_out, line)
 
     def step(env):
         supervise(env, plan)
 
-    step.sym = SOpaque('"Supervise workers"' if several else '"Supervise worker"', line)
+    from .prover import SSeq
+    strand_syms = tuple(SSeq(tuple(getattr(st, "sym", None) for st in wsteps)) for _, _, wsteps in workers)
+    if on_run_out:
+        strand_syms = strand_syms + (SSeq(tuple(getattr(st, "sym", None) for st in on_run_out)),)
+    step.sym = SOpaque('"Supervise workers"' if several else '"Supervise worker"', line, strand_syms)
     step.line = line
     return step
 

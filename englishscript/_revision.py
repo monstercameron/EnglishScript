@@ -1005,7 +1005,7 @@ def initialize_revisions(world, contract: SealedContract, initial: VerifiedImpl,
     return slot, None
 
 
-def _certify_candidate_for_world(world, slot_id: str, candidate_source: str, type_prelude: str = "") -> tuple[int | None, VerifiedImpl | None, str | None]:
+def _certify_candidate_for_world(world, slot_id: str, candidate_source: str, type_prelude: str = "", *, reuse_active: bool = False) -> tuple[int | None, VerifiedImpl | None, str | None]:
     slot = world.revisions.get(slot_id)
     if slot is None:
         return None, None, f'No revision slot is registered for "{slot_id}".'
@@ -1019,6 +1019,8 @@ def _certify_candidate_for_world(world, slot_id: str, candidate_source: str, typ
         return None, None, "The candidate did not pass every required proof."
     cleaned_source = textwrap.dedent(candidate_source).strip()
     for rev_id, rec in sorted(slot.revisions.items()):
+        if rev_id == slot.active_rev and not reuse_active:
+            continue
         existing = rec.get("implementation") if isinstance(rec, dict) else None
         if (
             existing is not None
@@ -1083,7 +1085,7 @@ def start_trial_rollout(
         return RevisionResult(None, "A trial share must be a whole percentage from 1% to 99%.")
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
         return RevisionResult(None, "A trial seed must be a non-negative whole number.")
-    trial_rev, _, error = _certify_candidate_for_world(world, slot_id, candidate_source, type_prelude)
+    trial_rev, _, error = _certify_candidate_for_world(world, slot_id, candidate_source, type_prelude, reuse_active=True)
     if error is not None or trial_rev is None:
         return RevisionResult(None, error or "The trial revision did not pass every required proof.")
     world.revision_trials[slot_id] = _TrialState(trial_rev=trial_rev, share_percent=share_percent, seed=seed)

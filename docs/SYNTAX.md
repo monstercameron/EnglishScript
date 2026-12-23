@@ -40,7 +40,7 @@ There is a knight called Robin whose purse is $20 and whose courage is 2.
 
 ### Reading the same rules in English and Spanish
 
-The ordinary compiler reads EnglishScript. With `--language en` or `--language es`, the command instead reads a shared subset with explicit types, named values, fields, arithmetic, simple verbs, output and promises. For example, save these four sentences in `price.english`.
+The ordinary compiler reads EnglishScript. With `--language en` or `--language es`, the command instead reads a shared subset with explicit types, named values, fields, dates, negative and decimal numbers, arithmetic, verbs with several roles, loops over things, output and promises. For example, save these four sentences in `price.english`.
 
 ```text
 Un producto tiene un precio (dinero).
@@ -49,7 +49,7 @@ Diga el precio de Widget.
 En todos los casos, el precio de Widget es $19.95.
 ```
 
-Run `python -m englishscript price.english --language es` to see `$19.95`. Add `--prove` to check the last sentence. For English names, put `{"product":{"en":"product","es":"producto"},"price":{"en":"price","es":"precio"}}` in `terms.json`. Use `--glossary terms.json --translate-to en` with the original command. Translation compiles the input and checks that reading the output recovers the same declarations and expressions. It does not run the program. Supply the same glossary when reading either version. A glossary names concepts. It cannot add grammar or change a rule.
+Run `python -m englishscript price.english --language es` to see `$19.95`. Add `--prove` to check the last sentence. For English names, put `{"product":{"en":"product","es":"producto"},"price":{"en":"price","es":"precio"}}` in `terms.json`. Use `--glossary terms.json --translate-to en` with the original command. Translation compiles the input and checks that reading the output recovers the same declarations and expressions. It does not run the program. Supply the same glossary when reading either version. A Spanish noun needs its gender before a program can be translated into Spanish: `{"box":{"en":"box","es":"caja","gender":"f"}}`. A glossary names concepts. It cannot add grammar or change a rule.
 
 - **One sentence per line, or wrapped with indented continuations.** A sentence ends with a period. A long sentence that does not end with `.` or `:` may wrap onto further lines indented more deeply than its first line (section 18.1).
 - **A colon opens a block.** The sentences that belong to it are indented further, with spaces. Tabs are refused. Any depth of indent works, but sentences in the same block must line up.
@@ -6143,9 +6143,9 @@ Repeat 10 times:
 Let tried be the trial calls of compute fee.
 Let different be the trial differences of compute fee.
 Say tried.
-#> 6
+#> 3
 Say different.
-#> 6
+#> 3
 ```
 
 The same seed picks the same calls every time. `the trial matches of <verb>` counts the calls that agreed. Installing the revision for all calls, or restoring another one, ends the trial.
@@ -6447,7 +6447,9 @@ Let rx be a prescription token whose patient code is "P-14" and whose medicine i
 Dispense rx at "North Wing".
 ```
 
-This says `Dispensing Amoxicillin at North Wing.` The consuming procedure must use its role exactly once. Every branch must agree on whether a local value was consumed, and a local single-use value must be consumed before leaving its scope. It cannot be copied, returned as an ordinary value, or stored in a field or collection. A borrowed role cannot pass it to a consuming procedure. A loop cannot consume an outer value, and a linear value cannot cross a strand boundary. `Before leaving` can consume a local value during cleanup. These checks enforce ownership flow in the written program; they do not provide transactional recovery for external effects.
+This says `Dispensing Amoxicillin at North Wing.` The consuming procedure must use its role exactly once. Every branch must agree on whether a local value was consumed, and a local single-use value must be consumed before leaving its scope. It cannot be copied, returned as an ordinary value, or stored in a field or collection. A borrowed role cannot pass it to a consuming procedure. A loop cannot consume an outer value, and a linear value cannot cross a strand boundary. `Before leaving` can consume a local value during cleanup. A verb may make a single-use value and give it back; the sentence that receives it must then use it up. The same rules hold in reactions, worked-out values, `Try`, possibilities and strands: a `Try` may not use up a value from outside it, because a failed `Try` could use it again. These checks enforce ownership flow in the written program; they do not provide transactional recovery for external effects.
+
+Inside a verb, reading or changing a thing after `Remove` has certainly removed it is refused before the program runs. Saying its name and comparing it are still allowed.
 
 #### Produce a stream one value at a time
 
