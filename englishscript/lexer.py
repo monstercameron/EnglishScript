@@ -599,6 +599,21 @@ class Token:
         return self.kind == "PUNCT" and self.text in marks
 
 
+class WrittenNumber(int):
+    """The number of a line as the compiler reads it, which a message shows as the number of the line as written."""
+
+    def __new__(cls, number, written):
+        self = super().__new__(cls, number)
+        self.written = written
+        return self
+
+    def __format__(self, spec):
+        return format(self.written, spec)
+
+    def __getnewargs__(self):
+        return int(self), self.written
+
+
 @dataclass
 class Line:
     number: int
@@ -1089,6 +1104,10 @@ def read_source(source, library=None, problems=None, unit=None, source_map=None,
     k = 0
     while k < len(written):
         number, raw, text, _, line_offset = written[k]
+        origins = source_map.positions[line_offset:line_offset + len(text)] if source_map is not None else ()
+        origin = next(filter(None, origins), None)
+        if origin is not None:
+            number = WrittenNumber(number, origin.line)
         indent = len(text) - len(text.lstrip())
         end_number = number
         joined_any = False

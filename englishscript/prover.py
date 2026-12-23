@@ -1634,7 +1634,7 @@ def rename_sym_roles(node, role_map):
     if isinstance(node, SIsKind):
         return SIsKind(rename_sym_roles(node.target, role_map), node.kind)
     if isinstance(node, SAdj):
-        return SAdj(rename_sym_roles(node.target, role_map), node.adj)
+        return SAdj(rename_sym_roles(node.target, role_map), node.adj, node.kind)
     if isinstance(node, SCollLen):
         return SCollLen(rename_sym_roles(node.target, role_map))
     if isinstance(node, SCollFirst):
@@ -1733,7 +1733,8 @@ def rename_sym_roles(node, role_map):
             node.line,
         )
     if isinstance(node, SLoop):
-        return SLoop(
+        chosen = tuple((slot, rename_sym_roles(cond, role_map)) for slot, cond in detail_of(node).get("chosen", ()))
+        return detailed(SLoop(
             node.kind,
             rename_sym_roles(node.cond, role_map),
             rename_sym_roles(node.invariant, role_map),
@@ -1746,7 +1747,7 @@ def rename_sym_roles(node, role_map):
             tuple((rename_sym_roles(d, role_map), *rest) for d, *rest in node.decreases_exprs),
             node.item_slot,
             rename_sym_roles(node.source, role_map),
-        )
+        ), chosen=chosen, item_kind=detail_of(node).get("item_kind"))
     if isinstance(node, SPromise):
         return SPromise(rename_sym_roles(node.cond, role_map), node.line, node.text, node.assumptions)
     if isinstance(node, SReturn):
@@ -2563,13 +2564,53 @@ class Verifier:
             return None
         return state.colls.get(value[1]) if isinstance(value, tuple) and value[0] == "coll" else None
 
-    def _bind_loop_item(self, step, info, state):
-        if info is None:
+    def _still_chosen(self, step):
+        """What was asked of the things of a loop, as far as it is still so of each when its round begins.
+
+        Each comes round once, so a round that changes only its own thing leaves the later ones as they were.
+        """
+        chosen = detail_of(step).get("chosen", ())
+        if not chosen:
+            return ()
+        slots, fields, adjs, _, _ = self._modified_in(step.body)
+        _, others_fields, others_adjs, opaque, _ = self._modified_in(step.body, own=step.item_slot)
+        if opaque or step.item_slot in slots:
+            return ()
+        return tuple(ItemFact(slot, cond) for slot, cond in chosen if cond is not None and self._is_untouched(
+            cond, slot, slots, (fields, adjs), (others_fields, others_adjs)))
+
+    def _is_untouched(self, cond, own, slots, changed, changed_elsewhere):
+        """Does a condition read nothing that changes, apart from what each round changes of its own thing?"""
+        for node in _sym_nodes(cond):
+            if isinstance(node, (SField, SAdj)):
+                mine = isinstance(node.target, SVar) and node.target.slot == own
+                fields, adjs = changed_elsewhere if mine else changed
+            if isinstance(node, SField):
+                if node.prop in fields or "*" in fields:
+                    return False
+            elif isinstance(node, SAdj):
+                K = self.compiler.kinds.get(node.kind)
+                adj = K.adjectives.get(node.adj) if K is not None else None
+                if adj is None or node.adj in adjs or "*" in adjs:
+                    return False
+                if not adj.stored and (getattr(adj, "sym", None) is None or not self._is_untouched(
+                        adj.sym, getattr(adj, "owner_kind", None) or node.kind, slots,
+                        changed, changed_elsewhere if mine else changed)):
+                    return False
+            elif not isinstance(node, LASTING_NODES) or isinstance(node, SVar) and node.slot in slots:
+                return False
+        return True
+
+    def _bind_loop_item(self, step, info, state, facts=()):
+        if info is None and not facts:
             return [state]
         try:
-            value = self._unknown_item(state, info.type_.split(" of ", 1)[1])
-            state.add_lin(info.len_term, ">=", Fraction(1))
-            states = self._assume_item_facts([state.copy()], info.item_facts, value)
+            kind = info.type_.split(" of ", 1)[1] if info is not None else detail_of(step)["item_kind"]
+            value = self._unknown_item(state, kind)
+            if info is not None:
+                state.add_lin(info.len_term, ">=", Fraction(1))
+                facts = (*info.item_facts, *facts)
+            states = self._assume_item_facts([state.copy()], facts, value)
         except _CantTell:
             return [state]
         for bound in states:
@@ -8233,7 +8274,8 @@ class Verifier:
                 return f"thing:{val[1]}"
         return None
 
-    def _modified_in(self, steps):
+    def _modified_in(self, steps, own=None):
+        """What these sentences may change, without what they change directly of the thing in `own`."""
         vars_mod = set()
         fields_mod = set()
         adjs_mod = set()
@@ -8241,6 +8283,9 @@ class Verifier:
         touches_global = False
         has_opaque = False
         beliefs_mod = False
+
+        def is_own(target):
+            return own is not None and isinstance(target, SVar) and target.slot == own
 
         def walk(seq):
             nonlocal has_opaque, touches_global, beliefs_mod
@@ -8289,11 +8334,13 @@ class Verifier:
                         if st.target in self.compiler.globals.names:
                             touches_global = True
                     elif st.target_kind == "field":
-                        fields_mod.add(st.prop)
+                        if not is_own(st.target):
+                            fields_mod.add(st.prop)
                         if st.thing_kind is not None:
                             kinds_mod.add(st.thing_kind)
                 elif isinstance(st, SSetAdj):
-                    adjs_mod.add(st.adj)
+                    if not is_own(st.target):
+                        adjs_mod.add(st.adj)
                     for k, K in self.compiler.kinds.items():
                         if st.adj in K.adjectives:
                             kinds_mod.add(k)
@@ -8307,6 +8354,7 @@ class Verifier:
                         walk(h)
                     walk(st.always_steps)
                 elif isinstance(st, SLoop):
+                    has_opaque = has_opaque or own is not None and st.item_slot == own
                     walk(st.body)
                 elif isinstance(st, SFind):
                     for slot, *_ in st.vars:
@@ -8358,6 +8406,7 @@ class Verifier:
                                         fields_mod.add("*")
                                         adjs_mod.add("*")
                 elif isinstance(st, SCall):
+                    own_roles = {("role", p.name) for p, arg in zip(st.proc.params, st.args) if is_own(arg)}
                     if st.proc.effects is not None:
                         for key, _, _ in st.proc.effects.changes:
                             if key[0] == "var":
@@ -8365,10 +8414,12 @@ class Verifier:
                                 if key[1].slot in self.compiler.globals.names:
                                     touches_global = True
                             elif key[0] == "field":
-                                fields_mod.add(key[2])
+                                if key[3] not in own_roles:
+                                    fields_mod.add(key[2])
                                 kinds_mod.add(key[1])
                             elif key[0] == "mark":
-                                adjs_mod.add(self._resolve_adj_name(key[1], key[2]))
+                                if key[3] not in own_roles:
+                                    adjs_mod.add(self._resolve_adj_name(key[1], key[2]))
                                 kinds_mod.add(key[1])
                             elif key[0] == "beliefs":
                                 touches_global = True
@@ -8972,6 +9023,7 @@ class Verifier:
             adjs_mod = set(adjs_mod) | {"*"}
 
         inductive = []
+        still_chosen = self._still_chosen(step)
         for st in states:
             st = st.copy()
             loop_items = self._loop_items(step, st)
@@ -8984,7 +9036,7 @@ class Verifier:
                 if step.kind == "while" and step.cond is not None:
                     inductive.extend(self._split_cond(step.cond, True, inv_st))
                 else:
-                    inductive.extend(self._bind_loop_item(step, loop_items, inv_st))
+                    inductive.extend(self._bind_loop_item(step, loop_items, inv_st, still_chosen))
 
         dec_meta = []
         for d_idx, (d_expr, d_line) in enumerate(dec_list):

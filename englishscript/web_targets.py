@@ -1147,7 +1147,7 @@ def _check_web_app_eligibility(program, texts: list[tuple[str, str]], ai_proxy: 
                 "Indirect calls are not supported in --build-web. Use --build-hybrid or --build-app instead.",
                 getattr(sym, "line", None),
             )
-        if isinstance(sym, prover.SMutate):
+        if isinstance(sym, prover.SMutate) and sym.kind not in ("library", "var"):
             _fail_unsupported_web(
                 "This change is not supported in --build-web. Use --build-hybrid or --build-app instead.",
                 getattr(sym, "line", None),

@@ -5,7 +5,7 @@ from fractions import Fraction
 from ..lexer import EnglishError, Token
 from .. import _accessibility
 from .. import _form_validation
-from ..prover import SConst, SMutate, SNoop, SSeq, SOpaque, SVar
+from ..prover import SConst, SMutate, SNoop, SOpaque, SSeq, SSetAdj, SVar
 from . import _web_style as web_style
 from . import page as page_lib
 
@@ -1714,7 +1714,7 @@ def compile_dress(compiler, s):
     _record_element_style_effect(compiler, target.type, s.line)
     tf = target.fn
     step = lambda env, tf=tf, lk=look_key: page_lib.dress_thing(env.world, tf(env), lk)
-    step.sym = SMutate(frozenset({("field", target.type, "look")}), s.line)
+    step.sym = SMutate("field", prop="look", thing_kind=target.type, line=s.line)
     return compiler.changing(step)
 
 
@@ -1766,7 +1766,7 @@ def compile_clear_look(compiler, s):
     _record_element_style_effect(compiler, target.type, s.line)
     tf = target.fn
     step = lambda env, tf=tf: page_lib.clear_look(env.world, tf(env))
-    step.sym = SMutate(frozenset({("field", target.type, "look")}), s.line)
+    step.sym = SMutate("field", prop="look", thing_kind=target.type, line=s.line)
     return compiler.changing(step)
 
 
@@ -2042,6 +2042,12 @@ def compile_copy_clipboard(compiler, s):
     return compiler.changing(step)
 
 
+def _opening(target, opened, line):
+    if target.sym is None:
+        return SOpaque("opening or closing a dialog", line)
+    return SSetAdj(target.sym, "opened", opened, line)
+
+
 def compile_open_dialog(compiler, s):
     _need_page(compiler, s)
     compiler.no_change_here(s, "open a dialog")
@@ -2054,7 +2060,7 @@ def compile_open_dialog(compiler, s):
     _record_page_effect(compiler, s.line)
     tf = target.fn
     step = lambda env, tf=tf: page_lib.verb_open(env.world, tf(env))
-    step.sym = SMutate(frozenset({("mark", target.type, "opened")}), s.line)
+    step.sym = _opening(target, True, s.line)
     return compiler.changing(step)
 
 
@@ -2070,5 +2076,5 @@ def compile_close_dialog(compiler, s):
     _record_page_effect(compiler, s.line)
     tf = target.fn
     step = lambda env, tf=tf: page_lib.verb_close(env.world, tf(env))
-    step.sym = SMutate(frozenset({("mark", target.type, "opened")}), s.line)
+    step.sym = _opening(target, False, s.line)
     return compiler.changing(step)

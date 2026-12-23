@@ -1,0 +1,370 @@
+# Haven: a small harbour with a tide. Bring each ship to a berth deep enough for it before it gives up waiting.
+
+Use structured English.
+Use the page and random libraries.
+Title the page "Haven".
+Describe the page as "A small harbour with a tide. Every rule of the port is written in English.".
+
+A palette called Chart has:
+  Surface is "#efe7d3".
+  Panel is "#fbf7ec".
+  Ink is "#182634".
+  Muted is "#55636f".
+  Accent is "#0b5877".
+  Accent ink is "#ffffff".
+  Border is "#d6cbb0".
+  Bad is "#9c2f1c".
+  Lightest shade is "#fbf7ec".
+  Light shade is "#9cc3cf".
+  Dark shade is "#8a7a5c".
+  Darkest shade is "#182634".
+  In dark mode:
+    Surface is "#0b1620".
+    Panel is "#122230".
+    Ink is "#e9e2cf".
+    Muted is "#9fb0bb".
+    Accent is "#7cc4dc".
+    Accent ink is "#0b1620".
+    Border is "#22384a".
+    Bad is "#f2a08e".
+    Lightest shade is "#122230".
+    Light shade is "#1f5d78".
+    Dark shade is "#4b5f6d".
+    Darkest shade is "#e9e2cf".
+
+A font called Display uses "Georgia", serif.
+A font called Sans uses "Inter", system.
+Use the palette Chart.
+Use the font Sans.
+Every look meets WCAG AA contrast.
+
+A look called Harbour has:
+  Stack with a gap of 16 pixels.
+  Items aligned to the stretched.
+  Width is at most 980 pixels, centered.
+  Padding is 24 pixels.
+  On a narrow screen:
+    Padding is 12 pixels.
+
+A look called Masthead has:
+  Font is Display.
+  Text size is 34 pixels.
+  Italic text.
+
+A look called Section Title has:
+  Font is Display.
+  Text size is 20 pixels.
+
+A look called Card Title has:
+  Text size is 16 pixels.
+  Bold text.
+
+A look called Quiet has:
+  Text color is muted.
+
+A look called Warning has:
+  Text color is bad.
+  Bold text.
+
+A look called Advice Line has:
+  Text color is accent.
+  Bold text.
+
+A look called Scene has:
+  Full width.
+  Border is 1 pixel in border.
+  Rounded corners are 12 pixels.
+
+A look called Bar has:
+  Row with a gap of 10 pixels.
+  Items aligned to the center.
+  Wrapped.
+
+A look called Shelf has:
+  Auto grid of at least 220 pixels.
+  Gap is 12 pixels.
+
+A look called Tile has:
+  Stack with a gap of 6 pixels.
+  Items aligned to the start.
+  Padding is 14 pixels.
+  Background is panel.
+  Border is 1 pixel in border.
+  Rounded corners are 12 pixels.
+  Smooth transition over 0.2 seconds.
+
+A look called Main Button has:
+  Background is accent.
+  Text color is accent ink.
+  Border is none.
+  Padding is 9 pixels vertically and 16 pixels horizontally.
+  Rounded corners are 8 pixels.
+  Bold text.
+  Pointer cursor.
+  When disabled:
+    Opacity is 45%.
+
+A look called Plain Button has:
+  Background is panel.
+  Text color is ink.
+  Border is 1 pixel in border.
+  Padding is 8 pixels vertically and 14 pixels horizontally.
+  Rounded corners are 8 pixels.
+  Pointer cursor.
+  When hovered:
+    Background is surface.
+  When disabled:
+    Opacity is 45%.
+
+# What there is.
+
+A cargo is one of fish, timber, medicine or coal.
+A count is a whole number that is never less than 0.
+A depth is a number between 0 and 20.
+A ship stage is one of waiting, moored or gone.
+A ship stage begins as waiting.
+A ship stage may move from waiting to moored.
+A ship stage may move from waiting to gone.
+A ship stage may move from moored to gone.
+
+A ship has a title (text), a cargo (cargo), a draught (depth), a patience (count), a stay (count) and a stage (ship stage).
+A berth has a title (text), a floor (depth), a column (count), a guest (ship, if any) and a way (berth, if any).
+A port has an hour (count), a purse (money) and a tide (depth).
+A port's purse may never decrease.
+A port's hour may never decrease.
+Once a ship is moored, it may never become waiting.
+Once a ship is gone, it may never become waiting.
+A berth is free when its guest is nothing.
+
+An inner (berth) lies behind an outer (berth) when:
+  the inner's way is the outer.
+  or there is a middle (berth) where the inner's way is the middle and the middle lies behind the outer.
+
+The tides are rise, in that order:
+  "sea" from 0 has 2.
+  "sea" from 1 has 3.
+  "sea" from 2 has 4.
+  "sea" from 3 has 5.
+  "sea" from 5 has 4.
+  "sea" from 6 has 3.
+  "sea" from 7 has 2.
+  "sea" from 8 has 1.
+  "sea" from 9 has 0.
+  "sea" from 11 has 1.
+
+The fees give a pay (money) and a stay (count) for a cargo (cargo):
+  fish gives $80 and 2.
+  timber gives $120 and 3.
+  medicine gives $60 and 1.
+  coal gives $150 and 4.
+
+There is a port called Haven whose hour is 0 and whose purse is $0 and whose tide is 2.
+There is a berth called Quay whose title is "Quay" and whose floor is 3 and whose column is 40.
+There is a berth called Middle Dock whose title is "Middle Dock" and whose floor is 5 and whose column is 120 and whose way is Quay.
+There is a berth called Deep Dock whose title is "Deep Dock" and whose floor is 7 and whose column is 200 and whose way is Middle Dock.
+
+# The rules of the port.
+
+Policy for the mooring leave (yes or no) of a ship at a berth with a port:
+  Refuse when the ship's draught is more than the berth's floor + the port's tide because "The water is too low there now.".
+  If the berth is not free, the answer is no.
+  Normally, the answer is yes.
+
+To moor a ship to a berth:
+  Let leave be the mooring leave of the ship at the berth with Haven.
+  If leave is no:
+    Fail because "{the berth's title} is taken.".
+  Let closed berths be all berths where each outer is not free and the berth lies behind the outer.
+  If the number of items in closed berths is more than 0 and the ship's cargo is not medicine:
+    Fail because "A ship is lying in the way to {the berth's title}.".
+  Let the tariff be the fees for the ship's cargo.
+  If the ship's stage is not waiting:
+    Fail because "{the ship's title} is not waiting.".
+  Set the ship's stage to moored.
+  Set the ship's stay to the tariff's stay or else 1.
+  Set the berth's guest to the ship.
+
+To occupy a berth:
+  For each ship whose stage is waiting in reverse order of draught:
+    Try:
+      Moor the ship to the berth.
+      Stop.
+    If that fails:
+      Skip this ship.
+  Fail because "No waiting ship can go there now.".
+
+To clear a berth:
+  Let leaving be the berth's guest.
+  If leaving is not nothing:
+    Let the tariff be the fees for leaving's cargo.
+    Add (the tariff's pay or else $0) to Haven's purse.
+    If leaving's stage is moored:
+      Set leaving's stage to gone.
+    Set the berth's guest to nothing.
+
+To turn the clock:
+  Add 1 to Haven's hour.
+  Let the reading be the tides for "sea" at (the remainder of Haven's hour divided by 12).
+  Set Haven's tide to the reading's rise or else 0.
+  For each berth:
+    If its guest is not nothing:
+      If its guest's stay is more than 0:
+        Subtract 1 from its guest's stay.
+      If its guest's stay is 0:
+        Clear the berth.
+  For each ship whose stage is waiting:
+    If its patience is more than 0:
+      Subtract 1 from its patience.
+    Otherwise:
+      Set its stage to gone.
+
+To welcome a title (text) as a cargo (cargo) at a draught (depth):
+  There is a new ship whose title is the title and whose cargo is the cargo and whose draught is the draught and whose patience is 8 and whose stay is 0.
+
+Let arrivals be 0.
+Let the roster be a list of "Gull", "Heron", "Plover", "Tern", "Auk", "Curlew", "Petrel", "Gannet", "Skua", "Avocet", "Dunlin" and "Eider".
+Let the goods (list of cargos) be a list of fish, fish, timber, timber, coal and medicine.
+
+To sight sails:
+  Let turn be the remainder of arrivals divided by 12.
+  Add 1 to arrivals.
+  Let title be item (turn + 1) of the roster.
+  Pick from the goods and let load be the result.
+  Draw a whole number from 2 to 11 and let draught be the result.
+  If title is not nothing:
+    Welcome title as (load or else fish) at draught.
+
+# The page.
+
+Let the pick (ship, if any) be nothing.
+
+A berth card is a kind of panel.
+A berth card has a berth (berth).
+Inside each berth card:
+  There is a heading called Heading whose wording is "" and whose level is 3, dressed as Card Title.
+  There is a note called Water, dressed as Quiet.
+  There is a note called Lying.
+  There is a button called Moor Here whose label is "Moor here", dressed as Main Button.
+  Keep Heading's wording as its berth's title.
+  Keep Water's wording as "{its berth's floor + Haven's tide} m of water".
+  Keep Lying's wording as its berth's guest's title or else "Nobody here".
+  Keep Moor Here disabled when the pick is nothing or its berth is not free.
+  Whenever Moor Here is pressed:
+    If the pick is not nothing:
+      Try:
+        Moor the pick to its berth.
+        Report "{the pick's title} is moored at {its berth's title}.".
+        Set the pick to nothing.
+        Advise.
+      If that fails:
+        Warn with the problem.
+
+A ship card is a kind of panel.
+A ship card has a ship (ship).
+Inside each ship card:
+  There is a heading called Heading whose wording is "" and whose level is 3, dressed as Card Title.
+  There is a note called Facts, dressed as Quiet.
+  There is a gauge called Patience whose limit is 8.
+  There is a button called Choose whose label is "Pick", dressed as Plain Button.
+  Keep Heading's wording as its ship's title.
+  Keep Facts's wording as "{its ship's cargo}, needs {its ship's draught} m".
+  Keep Patience's level as its ship's patience.
+  Keep Choose disabled when its ship is the pick.
+  Whenever Choose is pressed:
+    Set the pick to its ship.
+    Report "Where shall {its ship's title} go?".
+
+There is a panel called Harbour, dressed as Harbour.
+Inside Harbour:
+  There is a heading called Port Title whose wording is "Haven" and whose level is 1, dressed as Masthead.
+  There is a note called Status, dressed as Quiet.
+  There is a canvas called Scene whose width is 240 and whose height is 84 and whose caption is "The harbour, with its three berths and the tide", dressed as Scene.
+  There is a panel called Controls, dressed as Bar.
+  Inside Controls:
+    There is a button called Next Hour whose label is "Next hour", dressed as Main Button.
+    There is a toggle called Running whose label is "Let time run".
+    There is a note called Notice.
+  There is a note called Advice, dressed as Advice Line.
+  There is a heading called Berths Title whose wording is "Berths" and whose level is 2, dressed as Section Title.
+  There is a panel called Dockside, dressed as Shelf.
+  Inside Dockside:
+    Keep a berth card, dressed as Tile, for each berth:
+      berth is the berth.
+  There is a heading called Ships Title whose wording is "Waiting outside" and whose level is 2, dressed as Section Title.
+  There is a panel called Roadstead, dressed as Shelf.
+  Inside Roadstead:
+    Keep a ship card, dressed as Tile, for each ship whose stage is waiting in order of patience:
+      ship is the ship.
+
+Keep Status's wording as "Hour {Haven's hour}. {Haven's purse} earned. The tide adds {Haven's tide} m.".
+
+To report a message (text):
+  Set Notice's wording to the message.
+  Strip Warning from Notice.
+
+To warn with a message (text):
+  Set Notice's wording to the message.
+  Layer Warning onto Notice.
+
+To advise:
+  Look 3 steps ahead, giving the first move (text, if any) and the outcome (money, if any):
+    Each step:
+      Turn the clock.
+    Option "wait" does nothing.
+    Option "Quay":
+      Occupy Quay.
+    Option "Middle Dock":
+      Occupy Middle Dock.
+    Option "Deep Dock":
+      Occupy Deep Dock.
+    Score by Haven's purse.
+    Search at most 400 states.
+  If the first move is nothing or the first move is "wait":
+    Set Advice's wording to "Harbour master: wait for the tide.".
+  Otherwise:
+    Set Advice's wording to "Harbour master: use the {the first move} next. {the outcome or else $0} in three hours.".
+
+To draw the ship at a column (count) by a line (count):
+  Move the pen to the column by the line.
+  Let the hull be a list of 0, 0, 40, 0, 34, 7 and 5, 7.
+  Shade Scene at 0 by 0 with the hull as black.
+  Fill Scene from 12 by -14 with 1 over 14 as black.
+  Let the sail be a list of 14, -13, 14, -3 and 28, -3.
+  Shade Scene at 0 by 0 with the sail as dark gray.
+  Move the pen to 0 by 0.
+
+To draw the harbour:
+  Let the surface be 60 - Haven's tide * 4.
+  Fill Scene from 0 by 0 with 240 over 84 as white.
+  Fill Scene from 0 by the surface with 240 over (84 - the surface) as light gray.
+  For each berth:
+    Let the bed be 60 + its floor * 2.
+    Fill Scene from (its column - 32) by the bed with 72 over (84 - the bed) as dark gray.
+    Fill Scene from (its column + 36) by 34 with 4 over 50 as black.
+    If its guest is not nothing:
+      Draw the ship at (its column - 20) by (the surface - 4).
+
+Whenever everything has settled:
+  Draw the harbour.
+
+To pass one hour:
+  Turn the clock.
+  If the remainder of Haven's hour divided by 2 is 0:
+    Sight sails.
+  If the pick is not nothing:
+    If the pick's stage is not waiting:
+      Set the pick to nothing.
+  Advise.
+
+Whenever Next Hour is pressed:
+  Pass one hour.
+
+Whenever Running is changed, stopping any earlier run:
+  If Running is checked:
+    Every 2 seconds until Running is not checked:
+      Pass one hour.
+
+Sight sails.
+Sight sails.
+Sight sails.
+Advise.

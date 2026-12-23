@@ -96,7 +96,8 @@ Let ruling be the potion allowed from Stock.
 """)
         with self.assertRaises(EnglishError) as caught:
             program.run(out=lambda text: None)
-        self.assertIn("NO POTIONS", caught.exception.render())
+        self.assertEqual(caught.exception.message, "NO POTIONS.")
+        self.assertIn('The policy "potion allowed" refuses this.', caught.exception.render())
         self.assertIn("line 4", caught.exception.render())
 
 

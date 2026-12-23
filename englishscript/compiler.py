@@ -2101,6 +2101,7 @@ class Coll:
     field_deps: frozenset = frozenset()
     group: object = None
     items: object = None
+    chosen: tuple = ()  # what is asked of each thing: (slot, condition) pairs
 
 
 class Binding:
@@ -2264,7 +2265,7 @@ class Expr:
                  "verb_targets", "verb_opaque", "verb_binding",
                  "integrity", "integrity_from", "field_deps", "user_confirmed", "nonempty", "selected",
                  "reason_expr", "provenance_origins", "imagined", "method_origin", "method_origin_slot", "origin_parts", "counts",
-                 "one_at_a_time", "length_sym", "of_a_group")
+                 "one_at_a_time", "length_sym", "of_a_group", "chosen")
 
     def __init__(self, type_, fn, literal=False):
         self.type = type_
@@ -2295,6 +2296,7 @@ class Expr:
         self.verb_binding = None
         self.one_at_a_time = None
         self.of_a_group = False
+        self.chosen = None
         self.length_sym = None
         self.integrity = "verified"
         self.integrity_from = None
@@ -5756,6 +5758,7 @@ class Compiler:
             self.propagate_privacy(out, expr)
             self.trace_order_keys(out, K, keys)
             out.sym = _ordering.symbolic(expr.sym, out_type, _ordering.symbolic_keys(self, item, keys))
+            out.chosen = expr.chosen
             return out
         self.need_orderable(s, expr, item)
         sort_key = str.casefold if self.base_prim(item) == "text" else None
@@ -7964,6 +7967,7 @@ class Compiler:
         cf = coll.fn
         expr = Expr(LIST + coll.kind, lambda env: tuple(cf(env)))
         self.propagate_privacy(expr, coll)
+        expr.chosen = coll.chosen
         return expr
 
     def group_as_list(self, s):
@@ -9258,6 +9262,8 @@ class Compiler:
             field_deps=coll_fdeps,
             group={"kind": kind, "adjectives": tuple(t.low for t in adjectives), "filters": tuple(filter_syms),
                    "link": None if link is None else (link, owner.sym)},
+            chosen=(*((f"\0each_{t.low}", SAdj(SVar(f"\0each_{t.low}", f"the {K.word}", kind), t.low, kind))
+                      for t in adjectives), *filter_syms),
         )
 
     COMPARING = {"is", "are", "not", "more", "less", "greater", "than", "at", "least", "most", "divisible", "by",
@@ -17592,6 +17598,8 @@ class Compiler:
         self.propagate_privacy(out, source_expr, cond)
         if source_expr.sym is not None and cond.sym is not None:
             out.sym = SFilter(source_expr.sym, slot, cond.sym, source_expr.type, s.line)
+        if source_expr.chosen is not None:
+            out.chosen = (*source_expr.chosen, (slot, cond.sym))
         return self.stamp(s, out, source_expr.span[0])
 
     def _proc_mutates_world(self, proc):
@@ -25878,7 +25886,7 @@ class Compiler:
         try:
             if source is not coll:
                 return self.each_loop(s, name, source.fn, loop_b, group=False, source=source)
-            return self.each_loop(s, name, coll.fn, loop_b, chosen=coll.group)
+            return self.each_loop(s, name, coll.fn, loop_b, source=coll, chosen=coll.group)
         finally:
             if source.protected:
                 policy_syntax.pop_pc_protected(self)
@@ -26045,7 +26053,8 @@ class Compiler:
             step.sym = SLoop("each", None, inv_sym, inv_line, tuple(getattr(st, "sym", None) for st in body),
                              s.line, loop, inv_clauses=inv_clauses, decreases_exprs=dec_exprs,
                              item_slot=binding.slot, source=getattr(source, "sym", None))
-            detailed(step.sym, group=chosen, position=pos_binding.slot if pos_binding else None)
+            detailed(step.sym, group=chosen, position=pos_binding.slot if pos_binding else None,
+                     chosen=getattr(source, "chosen", None) or (), item_kind=binding.type)
             self.note_loop(s.line, "for_each", effects, body, source_kind=src_kind, item_type=binding.type)
             return step
         self.strand_form(s, "For each ... at the same time")

@@ -61,8 +61,8 @@ def _line_number(line):
     return getattr(line, "number", line) or 0
 
 
-def _fail(message, line=None, *, stage="compile", recoverable=False):
-    raise EnglishError(message, line if hasattr(line, "text") else None, stage=stage, recoverable=recoverable,
+def _fail(message, line=None, *, hint=None, stage="compile", recoverable=False):
+    raise EnglishError(message, line if hasattr(line, "text") else None, hint=hint, stage=stage, recoverable=recoverable,
                        teach="forbidden_policy" if stage == "run" else "policy",
                        problem="forbidden policy action" if stage == "run" else None)
 
@@ -277,8 +277,10 @@ def run_policy(policy, context):
         _record_policy_event(context, policy, rule,
                              "refused the action" if matched else "did not match")
         if matched:
-            reason = f' because "{rule.reason}"' if rule.reason else ""
-            _fail(f'This action is refused by the policy "{policy.name}"{reason}.', rule.line,
+            refused = f'The policy "{policy.name}" refuses this.'
+            if not rule.reason:
+                _fail(refused, rule.line, stage="run", recoverable=True)
+            _fail(rule.reason if rule.reason[-1] in ".!?" else f"{rule.reason}.", rule.line, hint=refused,
                   stage="run", recoverable=True)
     for tier in (OVERRIDE, CONDITION, DEFAULT):
         for rule in by_tier[tier]:

@@ -16,6 +16,12 @@ These changes came after the recorded 1.13.0 release. They are in `main` and hav
 - `For each waiting ship in reverse order of draught:` goes through a group in order. So does `For each vessel in ships in order of ...:`.
 - The prover settles many more rules in programs with a page. One sentence that it couldn't follow, such as `Title the page`, used to leave every rule in the program unsettled. Now it leaves only those that the sentences beside it could break. It also follows `is divisible by` with a written number, and requests to the web.
 - A palette can name the four shades of a drawing, so a canvas follows dark mode.
+- In `For each ship whose stage is waiting:`, the prover knows that each ship is still waiting when its round begins, unless another round may change that. The same goes for an adjective, for `where`, and for a group in order.
+- `Look ahead`, `Imagine` and `Suppose` can be used in a program where `Whenever everything has settled:`, `Keep` or a button changes the page. None of those happens inside the block.
+- The prover follows `Open <dialog>.` and `Close <dialog>.`.
+- When a policy refuses with a reason, `the problem` is that reason.
+- Fixed: in structured English, a message that named another line gave its number in the lowered program.
+- `examples/web_harbour.english` is a new example: a harbour with a tide, a mooring policy and a harbour master who looks ahead.
 - `examples/web_basecamp.english` is a new example: a bag to pack for a walk, with undo, a food planner and a walk that goes on by itself.
 - Fixed: `Stack` on a panel could leave a gap below a grid inside it, because the stack still wrapped like a row. `Growing` can be used with `Width is at least ...`.
 - Fixed: a program in structured English couldn't have a look or a palette, or a note above `Use structured English.`

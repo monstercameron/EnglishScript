@@ -1868,8 +1868,6 @@ def check_counterfactual_blocks(c, linting=False):
             _walk_workout_transitive(cw, cln or cb.line)
         checked_providers = set()
         triggered_rx = set()
-        keepers_checked = False
-        settled_checked = False
         rx_changed = True
         def _check_and_walk_eff(eff):
             _check_eff_block(cb, eff, frozenset())
@@ -1900,28 +1898,8 @@ def check_counterfactual_blocks(c, linting=False):
                         _walk_workout_transitive(impl, cln or cb.line)
                     if _collect_changes(getattr(impl, "effects", None), kinds):
                         touches_global = True
-            if not keepers_checked and (kinds or touches_global) and getattr(c, "keeper_effects", ()):
-                keepers_checked = True
-                rx_changed = True
-                for keff in c.keeper_effects:
-                    _check_and_walk_eff(keff)
-                for key in getattr(c, "keep_and_settled_changes", ()):
-                    if key[0] in ("field", "mark", "things"):
-                        kinds.add(key[1])
-                    elif key[0] in ("var", "file", "library"):
-                        touches_global = True
-            if not settled_checked and (kinds or touches_global or keepers_checked) and getattr(c, "settled_effects", ()):
-                settled_checked = True
-                rx_changed = True
-                for seff in c.settled_effects:
-                    _check_and_walk_eff(seff)
-                for key in getattr(c, "keep_and_settled_changes", ()):
-                    if key[0] in ("field", "mark", "things"):
-                        kinds.add(key[1])
-                    elif key[0] in ("var", "file", "library"):
-                        touches_global = True
             for reacting, eff in c.reaction_effects:
-                if id(eff) in triggered_rx:
+                if id(eff) in triggered_rx or eff.answers_outside:
                     continue
                 triggers = (touches_global and id(eff) in nonlocal_ids) or any(
                     reacting == k or c.is_subkind(k, reacting) or c.is_subkind(reacting, k)

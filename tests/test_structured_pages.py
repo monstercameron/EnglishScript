@@ -25,6 +25,18 @@ Keep Info's wording as Gull's title.
 
 
 class StructuredPageTests(unittest.TestCase):
+    def test_a_message_names_another_line_as_it_is_numbered_in_the_file(self):
+        source = APP + """To unload a ship:
+  This verb works only when the ship's draught is at least 1.
+  Subtract 1 from the ship's draught.
+For each ship:
+  Unload the ship.
+"""
+        with self.assertRaises(EnglishError) as caught:
+            compile_source(source)
+        written = source.splitlines().index("For each ship:") + 1
+        self.assertIn(f"the loop on line {written} has no", caught.exception.message)
+
     def test_looks_and_grouped_descriptions_go_together_below_a_note(self):
         world = compile_source(APP).run(out=lambda *_: None)
         self.assertEqual(page.element(world, "Info").node.textContent, "Gull")

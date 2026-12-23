@@ -4192,7 +4192,7 @@ Each time round, <condition>.
 Zero or more `Each time round` sentences may open a `While`, `Repeat` or `For each` block.
 
 - Each sentence must hold when the loop starts, and at every point a round can finish (the end of the block, `Skip this round` and `Stop repeating`).
-- A loop without `Each time round` is checked from any state that a round could start in. The prover knows only what the loop doesn't change and what the sentences inside check. If that isn't enough, it says that the loop has no `Each time round` promise.
+- A loop without `Each time round` is checked from any state that a round could start in. The prover knows only what the loop doesn't change and what the sentences inside check. In a `For each` over a chosen group, such as `For each ship whose stage is waiting:`, it also knows that the thing still fits the choice, unless another round may change that. If that isn't enough, it says that the loop has no `Each time round` promise.
 - After a `While`, the prover relies on every `Each time round` promise together with the loop's condition being false.
 - A `By the end` or `In every case` promise is proved assuming loops end (`While` still stops at 1,000,000 rounds while running, section 8.3).
 
@@ -5551,7 +5551,7 @@ Explain verdict.
 In every case, verdict is yes.
 ```
 
-For this $75 purchase, the explanation says that the mandatory exception on line 5 applied and that the refusal on line 4 did not. The prover checks the answer against the same rules. A purchase above $100 causes a recoverable refusal. Choosing the limit remains a business decision.
+For this $75 purchase, the explanation says that the mandatory exception on line 5 applied and that the refusal on line 4 did not. The prover checks the answer against the same rules. A purchase above $100 causes a recoverable refusal, and `the problem` is then the reason on line 4. Choosing the limit remains a business decision.
 
 #### Compare an imagined outcome with a real change
 
