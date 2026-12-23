@@ -117,7 +117,7 @@ Seek 3.
         output = []
         compile_source(source).run(out=output.append)
         self.assertEqual(output, ["missing"])
-        with self.assertRaisesRegex(EnglishError, "inside or after this loop"):
+        with self.assertRaisesRegex(EnglishError, "This fails when Crate's size is 0"):
             compile_source(source.replace("To seek a part (number):", "To seek a part (number):\n  By the end, Crate's size is 3."))
 
 

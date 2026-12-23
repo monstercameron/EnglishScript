@@ -48,6 +48,11 @@ class UnpromisedLoops(unittest.TestCase):
             else:
                 self.assertIn("the repeat count may be less than 0", self.refusal(source))
 
+    def test_a_loop_that_may_never_end_can_fail(self):
+        message = self.refusal("To spin a size (number):\n  This verb never fails.\n  Let left be the size.\n"
+                               "  While left is more than 0:\n    Subtract 1 from left.\nSpin 3.\n")
+        self.assertIn("was not checked for failures", message)
+
 
 if __name__ == "__main__":
     unittest.main()

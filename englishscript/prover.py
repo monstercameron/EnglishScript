@@ -1343,6 +1343,16 @@ class SOpaque:
 
 
 @dataclass(frozen=True)
+class SPause:
+    """Time passes, and other strands go on. It ends once `until` holds, if there is one."""
+    reason: str
+    line: object
+    exprs: tuple = ()
+    length: object = None
+    until: object = None
+
+
+@dataclass(frozen=True)
 class SMayFail:
     """A step that changes nothing and can fail."""
     reason: str
@@ -1728,6 +1738,9 @@ def rename_sym_roles(node, role_map):
     if type(node) is SOpaque and node.loop is not None:
         return replace(node, exprs=tuple(rename_sym_roles(e, role_map) for e in node.exprs),
                        loop=rename_sym_roles(node.loop, role_map))
+    if isinstance(node, SPause):
+        return replace(node, **{name: rename_sym_roles(getattr(node, name), role_map) for name in ("length", "until")},
+                       exprs=tuple(rename_sym_roles(expr, role_map) for expr in node.exprs))
     if isinstance(node, SRank):
         return SRank(
             node.reason, node.line,
@@ -1770,8 +1783,41 @@ class ProofResult:
     proof_condition: object = None
 
 
+def strands_in_turn(steps, line, reason):
+    """What the strands of "At the same time" do, or None if one of them leaves the verb or a loop."""
+    return None if None in steps or _leaves(steps) else SSeq((*steps, SPause(reason, line)))
+
+
+def _leaves(steps, inside=()):
+    for step in map(_followable, steps):
+        if isinstance(step, SReturn) or isinstance(step, SLoopCtrl) and step.loop_id not in inside:
+            return True
+        loops = (*inside, step.loop_id) if isinstance(step, SLoop) else inside
+        if any(_leaves(part, loops) for part in _parts(step)):
+            return True
+    return False
+
+
+def _parts(step):
+    """The blocks of sentences inside a step."""
+    if isinstance(step, SIf):
+        return [*(body for _, body in step.branches), step.else_steps]
+    if isinstance(step, STry):
+        return [step.body, *(body for _, body in step.handlers), step.always_steps]
+    names = ("steps", "body", "none_body", "branches")
+    found = [getattr(step, name, None) for name in names]
+    return [part for value in found if isinstance(value, (tuple, list)) and value
+            for part in (value if isinstance(value[0], (tuple, list)) else [value])]
+
+
+def every_as_loop(length, cond, body, loop_id, line, reason, promises):
+    """What "Every <length> until <cond>" does: wait, then while the condition doesn't hold, do the block and wait."""
+    pause = SPause(reason, line, (length,), length)
+    return SSeq((pause, SLoop("while", SNot(cond), body=(*body, pause), line=line, loop_id=loop_id, **promises)))
+
+
 def _followable(step):
-    """The rounds of "For each ... at the same time" can't clash, so they do what an ordinary loop does."""
+    """Strands that can't clash do what the same sentences do one after another (section 12.7)."""
     loop = getattr(step, "loop", None)
     return loop if loop is not None and isinstance(step, SOpaque) else step
 
@@ -2436,7 +2482,7 @@ class Verifier:
 
     def _change_reach(self, step):
         step = _followable(step)
-        if isinstance(step, (SSeq, SAtomic, SIf, SNoop, SPromise, SLoopCtrl, SReturn, SFail)):
+        if isinstance(step, (SSeq, SAtomic, SIf, SNoop, SPromise, SLoopCtrl, SReturn, SFail, SPause)):
             return "nothing"
         if isinstance(step, SLoop):
             return self._widest_change(step.body)
@@ -6647,6 +6693,8 @@ class Verifier:
         return after
 
     def _exec_step(self, step, states, return_bucket, loop_stack, fail_bucket=None):
+        if fail_bucket is not None and isinstance(step, SOpaque) and isinstance(step.loop, SSeq):
+            return self._exec_strands(step, states, return_bucket, loop_stack, fail_bucket)
         step = _followable(step)
         if step is None:
             raise _CantTell("I can't follow a sentence here yet")
@@ -8000,6 +8048,8 @@ class Verifier:
                             branch.var_types[step.target_slot] = step.target_type
                             out.append(branch)
             return self._dedup_states(out)
+        if isinstance(step, SPause):
+            return self._exec_pause(step, states)
         if isinstance(step, SMayFail):
             if self.fail_record is not None and states:
                 self._record_failure("fails", states[0], step.line, step.reason)
@@ -8015,6 +8065,44 @@ class Verifier:
                 self._record_failure("unknown", states[0], step.line, f"I can't tell whether {step.reason} can fail")
             raise _CantTell(step.reason, step.line)
         return states
+
+    def _exec_pause(self, step, states):
+        for state in states:
+            for expr in step.exprs:
+                self._check_nested_workouts(expr, state)
+                self._check_expr_failures(expr, state)
+        if self.compiler.works_alongside:
+            if self.fail_record is not None and states:
+                self._record_failure("unknown", states[0], step.line, f"I can't tell whether {step.reason} can fail")
+            raise _CantTell(step.reason, step.line)
+        if step.until is not None:
+            if self.fail_record is not None and states:
+                self._record_failure("unknown", states[0], step.line, "a wait for something may never end")
+            return [after for state in states for after in self._split_cond(step.until, True, state)]
+        if step.length is not None and self.fail_record is not None:
+            for state in states:
+                self._check_length(step, state)
+        return states
+
+    def _check_length(self, step, state):
+        try:
+            term = self._to_lin(self._eval_one_val(step.length, state))
+        except _CantTell:
+            term = None
+        below = state.copy()
+        if term is not None:
+            below.add_lin(term, "<", Fraction(0))
+        if term is None or below.check_sat()[0]:
+            self._record_failure("unknown" if term is None else "fails", below, step.line,
+                                 "the length of a wait may be negative")
+
+    def _exec_strands(self, step, states, return_bucket, loop_stack, fail_bucket):
+        """A strand that fails leaves the others as far as they had come."""
+        failed = []
+        after = self._exec_steps(step.loop.steps, states, return_bucket, loop_stack, failed)
+        changed = self._modified_in(step.loop.steps)
+        fail_bucket.extend(self._havoc(state, *changed[:3], beliefs_mod=changed[4]) for state in failed)
+        return after
 
     def _eval_judge_text(self, expr, fallback_text, state):
         if expr is None:
@@ -8044,7 +8132,7 @@ class Verifier:
             nonlocal has_opaque, touches_global, beliefs_mod
             for st in seq:
                 st = _followable(st)
-                if st is None or isinstance(st, SOpaque):
+                if st is None or isinstance(st, SOpaque) or isinstance(st, SPause) and self.compiler.works_alongside:
                     has_opaque = True
                     touches_global = True
                     beliefs_mod = True
@@ -8605,7 +8693,7 @@ class Verifier:
 
     def _check_unpromised_loop(self, step, states, return_bucket, loop_stack, fail_bucket):
         """Check the body of a loop that has no "Each time round", from any state a round could start in."""
-        results, failures = self.results, self.fail_record
+        results, failures, broken = self.results, self.fail_record, dict(self.rule_broken)
         self.results, self.fail_record = [], None if failures is None else []
         returned = None if return_bucket is None else []
         failed = None if fail_bucket is None else []
@@ -8616,8 +8704,11 @@ class Verifier:
         except _CantTell:
             return False
         finally:
-            self.results, self.fail_record = results, failures
+            self.results, self.fail_record, self.rule_broken = results, failures, broken
         missing = f'the loop on line {step.line.number} has no "Each time round" promise'
+        unsettled = {result.rule_text for result in found if result.status == "fails"} - self._provable_rules() - {None}
+        self.rule_checked.update(dict.fromkeys(unsettled, False))
+        found = [result for result in found if result.rule_text not in unsettled]
         results.extend(result if result.status != "fails" else replace(
             result, status="unknown", counterexample=None, teach="promise_unknown",
             message=f"I can't tell whether this holds on every round: {missing}.",
@@ -8630,6 +8721,10 @@ class Verifier:
         if failed:
             fail_bucket.extend(failed)
         return True
+
+    def _provable_rules(self):
+        return {rule.text for kind in self.compiler.kinds.values() for rule in (*kind.rules, *kind.history_rules)
+                if getattr(rule, "provably", False)}
 
     def _exec_loop(self, step, states, return_bucket, loop_stack, fail_bucket=None):
         if step.count_expr is not None:
@@ -8662,7 +8757,7 @@ class Verifier:
                         for prop in fields_mod:
                             self._mark_rules_unknown_for_prop(None, prop)
                 self._mark_unique_unknown_for_loop(step.line, step.body, fields_mod, has_opaque)
-            if self.fail_record is not None and states and not checked:
+            if self.fail_record is not None and states and (step.kind == "while" or not checked):
                 self._record_failure(
                     "unknown", states[0], step.line,
                     'a loop without an "Each time round" promise was not checked for failures',

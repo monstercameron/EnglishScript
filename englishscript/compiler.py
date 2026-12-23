@@ -98,7 +98,7 @@ from . import _fallbacks as fallbacks_syntax
 from .libraries import _web_syntax as web_syntax
 from .imports import import_parts
 from .prover import (
-    detail_of, detailed,
+    detail_of, detailed, every_as_loop, strands_in_turn, SPause,
     SAbs, SAdj, SAnswer, SAsk, SAssign, SAtomic, SAugAssign, SBetween, SBin, SBool, SCall, SCmp, SCollFirst, SCollLen, SCollUpdate,
     SCond, SConsider, SConst, SCreate, SFail, SField, SFind, SIf, SIn, SInColl, SIsKind, SIsNone, SIsWhole, SJudge, SListLit, SLoop,
     SLoopCtrl, SMapGet, SMapLit, SMinMax, SMustSucceed, SMutate, SNeg, SNoop, SNot, SOldField, SOldVar, SOpaque,
@@ -2542,6 +2542,7 @@ class Compiler:
         self.unsettled_rules = []
         self.fixed_syms = {}
         self.has_keeps_or_settled = False
+        self.has_detached_work = False
         self.keep_and_settled_changes = []
         self.settled_effects = []
         self.keeper_effects = []
@@ -6109,7 +6110,7 @@ class Compiler:
             ttl = _knowledge.read_lifetime(s) if s.eat_word("for") else None
             inner_fn = inner.fn
             type_ = KNOWN + inner.type
-            self.timed = True
+            self.timed = self.has_detached_work = True
             expr = Expr(type_, lambda env, fn=inner_fn, src=source_text, duration=ttl:
                         _knowledge.known(fn(env), env.world.strands.now(), duration, (src,)))
             expr.role_deps = inner.role_deps
@@ -20658,8 +20659,7 @@ class Compiler:
 
         async_mode = stillness_fn is not None or stopping or may_wait(body)
         if async_mode:
-            self.timed = True
-            self.strands_started = True
+            self.timed = self.strands_started = self.has_detached_work = True
         reaction_uid = self.uid()
         per_thing_key = any(t[1] is None for t in triggers)
 
@@ -23611,13 +23611,17 @@ class Compiler:
         self.forget_after_verb()
         step = lambda env: cannot_wait(env)  # noqa: E731
         step.waits = waiting
-        step.sym = detailed(SOpaque('"Wait"', line), **wait_detail)
+        pause = SPause('"Wait"', line, tuple(filter(None, (wait_detail.get("seconds"), wait_detail["cond"]
+                                                           if "cond" in wait_detail else None))),
+                       wait_detail.get("seconds"), wait_detail.get("cond"))
+        step.sym = detailed(SOpaque('"Wait"', line, loop=pause), **wait_detail)
         return step
 
     def meanwhile(self, s):
         """Meanwhile:   Its block is a strand of its own; the sentence after it goes on at once."""
         s.next()
         self.end(s)
+        self.has_detached_work = True
         self.strand_form(s, "Meanwhile")
         if self.trying:
             s.fail('"Meanwhile" can\'t be used inside a "Try" block, whose held changes it could not share.',
@@ -23679,8 +23683,15 @@ class Compiler:
         step = lambda env: cannot_wait(env)  # noqa: E731
         step.waits = waiting
         step_syms = tuple(getattr(st, "sym", None) for st in steps)
-        step.sym = detailed(SOpaque('"At the same time"', s.line, step_syms), time_form="together", steps=step_syms)
+        step.sym = detailed(SOpaque('"At the same time"', s.line, step_syms,
+                                    strands_in_turn(step_syms, s.line, '"At the same time"')), time_form="together", steps=step_syms)
         return step
+
+    @property
+    def works_alongside(self):
+        """Can anything but the sentences being followed change the world while they wait?"""
+        return (self.has_detached_work or self.has_keeps_or_settled
+                or bool(set(self.libraries) - counterfactual_syntax.SAFE_COUNTERFACTUAL_LIBRARIES))
 
     def together_step(self, name, items, loop, body, group, pos_name=None, concurrency_limit=None,
                       free_thread_safety=None):
@@ -23780,6 +23791,9 @@ class Compiler:
         finally:
             self._tick_context = previous_context
         cond = found.fn
+        inv_sym, inv_line, inv_clauses = getattr(self, "last_loop_inv", (None, None, ()))
+        promises = {"invariant": inv_sym, "inv_line": inv_line, "inv_clauses": inv_clauses,
+                    "decreases_exprs": getattr(self, "last_loop_decreases", ())}
 
         async def waiting(env):
             length = await awaited(seconds, env)
@@ -23799,7 +23813,8 @@ class Compiler:
         step.waits = waiting
         body_syms = tuple(getattr(st, "sym", None) for st in body)
         step.sym = detailed(
-            SOpaque('"Every"', s.line, body_syms),
+            SOpaque('"Every"', s.line, body_syms, None if None in body_syms else every_as_loop(
+                sec_expr.sym, found.sym, body_syms, loop, s.line, '"Every"', promises)),
             time_form="every",
             seconds=sec_expr.sym,
             cond=found.sym,

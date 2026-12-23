@@ -10,6 +10,7 @@ These changes came after the recorded 1.13.0 release. They are in `main` and hav
 - `Undo the step called "...".` can be used in an answer to something a person does, so a page can have an undo button. It works in programs with pages, accounts, random numbers and providers, and a step can be done again once it is undone.
 - `Undo` never brings back forgotten data. A step that records an event or makes an obligation is refused, because neither can be taken back.
 - A verb with `This verb works only when` can be used in a loop without `Each time round`. The prover checks the loop's sentences from any state that a round could start in.
+- The prover follows `Wait`, `At the same time:` and `Every ... until`, when nothing else can change the world during a wait. Before, one of them in a program meant that none of its promises could be told.
 - `While` inside `Imagine` can go by a value that the block changes.
 - Corrected a false proof: a verb with `Repeat 1.5 times` was proved never to fail.
 - Fixed: a value changed inside `Imagine` still counted as imagined after the block, so real sentences refused it. In the other direction, a change inside `Suppose` could make an imagined value or an opinion count as real.

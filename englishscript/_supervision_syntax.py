@@ -51,7 +51,7 @@ def statement(c, s):
     if not lines:
         s.fail('A supervised group needs at least one worker.' if several
                else 'A supervised worker needs an indented body.', s.toks[0], teach='empty_block')
-    c.timed = True
+    c.timed = c.has_detached_work = True
     c.record_wait(line)
     if several:
         headers = [worker_header(c, type(s)(each)) for each in lines]

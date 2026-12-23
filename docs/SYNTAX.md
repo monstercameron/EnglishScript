@@ -4223,7 +4223,9 @@ While n is more than 0:
 - If every change keeps the rule, `--prove` and `--explain` report the rule as proved.
 - If a change can break it, `--prove` and `--lint` report a suggestion with a counterexample and, when a guard over a verb's inputs prevents it, the exact condition to add to `This verb works only when`.
 - Any rule the prover cannot settle (including a `No two ... may have the same ...` uniqueness rule it cannot verify) is listed as `CAN'T TELL for every change`.
-- `For each ... at the same time` is checked as an ordinary loop is, because its rounds can't clash. `At the same time:`, `Meanwhile:`, `Every` and `Whichever finishes first:` are not followed, so what comes after them can't be told.
+- `For each ... at the same time` is checked as an ordinary loop is, and `At the same time:` as the same sentences one after another, because strands can't clash (section 12.7).
+- `Wait` changes nothing, and `Every ... until` is checked as a loop, so it can start with `Each time round`. After `Wait until`, the prover relies on the condition.
+- That holds only when nothing else can change the world during a wait. In a program with `Meanwhile:`, `Keep`, `Whenever everything has settled:`, a reaction that waits, a supervisor or a page, what comes after a wait can't be told. `Whichever finishes first:` is never followed.
 
 ### 15.4 See how loops run
 
