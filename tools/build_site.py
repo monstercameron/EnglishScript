@@ -18,6 +18,7 @@ page. A test compares all three with the source and fails if one is out of date.
 """
 from __future__ import annotations
 
+import argparse
 import hashlib
 import html
 import importlib.util
@@ -365,19 +366,25 @@ def site_extra_files():
     return files
 
 
-def spa_page(runtime_zip=None):
+def build_site_pages(runtime_zip=None):
     sys.path.insert(0, str(ROOT))
-    from englishscript.app_builder import build_app_html
+    from englishscript.app_builder import build_hybrid_app_site
 
     entry = ROOT / "site" / "main.english"
-    rendered = build_app_html(
+    return build_hybrid_app_site(
         entry.read_text(encoding="utf-8"),
         folder=entry.parent,
         name=entry.name,
         runtime_zip=runtime_zip,
         extra_files=site_extra_files(),
+        flat_html=True,
+        reserved_files=("studio.html", "async_demo.html"),
+        postprocess_html=site_metadata,
     )
-    return site_metadata(rendered, "index.html")
+
+
+def spa_page(runtime_zip=None):
+    return build_site_pages(runtime_zip=runtime_zip).files["index.html"].decode("utf-8")
 
 
 def studio_page(runtime_zip=None):
@@ -623,58 +630,80 @@ def red_host_version():
     return digest.hexdigest()[:12]
 
 
-def stamp_red_page():
+def stamped_red_page():
     page = ROOT / "docs" / "red" / "index.html"
     text = page.read_text(encoding="utf-8")
-    stamped = re.sub(r'((?:src|href)="(?:\.\./play/)?[\w-]+\.(?:js|css))(?:\?v=[0-9a-f]+)?"', rf'\1?v={red_host_version()}"', text)
-    page.write_text(stamped, encoding="utf-8", newline="\n")
+    return re.sub(r'((?:src|href)="(?:\.\./play/)?[\w-]+\.(?:js|css))(?:\?v=[0-9a-f]+)?"', rf'\1?v={red_host_version()}"', text)
 
 
-def main():
+def stamp_red_page():
+    page = ROOT / "docs" / "red" / "index.html"
+    page.write_text(stamped_red_page(), encoding="utf-8", newline="\n")
+
+
+def _all_outputs():
     sys.path.insert(0, str(ROOT / "tools"))
-    PLAY.mkdir(parents=True, exist_ok=True)
-    (ROOT / "docs" / "red" / "chapters.json").write_text(
-        json.dumps(red_chapters(), indent=2) + "\n", encoding="utf-8")
-    stamp_red_page()
-    bundle = build_zip()
-    (PLAY / "englishscript.zip").write_bytes(bundle)
-    (PLAY / "examples.json").write_text(examples_text(), encoding="utf-8", newline="\n")
-    (PLAY / "phrases.json").write_text(phrases_text(), encoding="utf-8", newline="\n")
-    (PLAY / "shelf.json").write_text(shelf_text(), encoding="utf-8", newline="\n")
-    print(f"docs/play/shelf.json: the chapters of {len(SHELF)} book(s)")
-    for name in COPIES:
-        (PLAY / name).write_text(copy_text(name), encoding="utf-8", newline="\n")
-        print(f"docs/play/{name}: a copy of examples/{name}")
-    sources = package_sources()
-    print(f"docs/play/englishscript.zip: {len(sources)} modules with their bytecode, {len(bundle):,} bytes")
-    print(f"docs/play/examples.json: {len(EXAMPLES)} programs")
-    print(f"docs/play/phrases.json: {len(PHRASES)} ways to say things")
     sys.path.insert(0, str(ROOT))
     from englishscript.app_builder import build_runtime_zip
 
+    outputs = {}
+    outputs["red/chapters.json"] = (json.dumps(red_chapters(), indent=2) + "\n").encode("utf-8")
+    bundle = build_zip()
+    outputs["play/englishscript.zip"] = bundle
+    outputs["play/examples.json"] = examples_text().encode("utf-8")
+    outputs["play/phrases.json"] = phrases_text().encode("utf-8")
+    outputs["play/shelf.json"] = shelf_text().encode("utf-8")
+    for name in COPIES:
+        outputs[f"play/{name}"] = copy_text(name).encode("utf-8")
+
     app_zip = build_runtime_zip()
+    hybrid = build_site_pages(runtime_zip=app_zip)
+    for rel, data in hybrid.files.items():
+        outputs[rel] = data
+    outputs["studio.html"] = studio_page(runtime_zip=app_zip).encode("utf-8")
+    outputs["async_demo.html"] = async_demo_page(runtime_zip=app_zip).encode("utf-8")
+
+    red_index = ROOT / "docs" / "red" / "index.html"
+    if red_index.exists():
+        outputs["red/index.html"] = site_metadata(stamped_red_page(), "red/index.html").encode("utf-8")
+    boulder_index = ROOT / "docs" / "boulder" / "index.html"
+    if boulder_index.exists():
+        outputs["boulder/index.html"] = site_metadata(boulder_index.read_text(encoding="utf-8"), "boulder/index.html").encode("utf-8")
+    return outputs, hybrid
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Build or check the published EnglishScript site in docs/.")
+    parser.add_argument("--check", action="store_true", help="Verify docs/ matches a fresh build without writing files.")
+    args = parser.parse_args(argv)
+
+    outputs, hybrid = _all_outputs()
+    for report in hybrid.reports:
+        print(f"route {report.route} -> docs/{report.file_path} [{report.mode}]: {report.reason}")
+
     docs = ROOT / "docs"
-    generated = {
-        "index.html": spa_page(runtime_zip=app_zip),
-        "studio.html": studio_page(runtime_zip=app_zip),
-        "async_demo.html": async_demo_page(runtime_zip=app_zip),
-    }
-    for name, route, title, desc in SPA_REDIRECTS:
-        generated[name] = redirect_page(name, route, title, desc)
-    for name, content in sorted(generated.items()):
-        path = docs / name
-        original = path.read_text(encoding="utf-8") if path.exists() else ""
-        if content != original:
-            path.write_text(content, encoding="utf-8", newline="\n")
-            print(f"docs/{name}: updated")
-    for name in ("red/index.html", "boulder/index.html"):
-        path = docs / name
-        if path.exists():
-            original = path.read_text(encoding="utf-8")
-            updated = site_metadata(original, name)
-            if updated != original:
-                path.write_text(updated, encoding="utf-8", newline="\n")
-                print(f"docs/{name}: updated")
+    if args.check:
+        mismatched = []
+        for rel, expected in sorted(outputs.items()):
+            path = docs / rel
+            if not path.exists() or path.read_bytes() != expected:
+                mismatched.append(f"docs/{rel}")
+        if mismatched:
+            print("Site build is out of date:", file=sys.stderr)
+            for item in mismatched:
+                print(f"  {item}", file=sys.stderr)
+            return 1
+        print(f"Site build check passed ({len(outputs)} files match).")
+        return 0
+
+    PLAY.mkdir(parents=True, exist_ok=True)
+    for rel, data in sorted(outputs.items()):
+        path = docs / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.exists() or path.read_bytes() != data:
+            path.write_bytes(data)
+            print(f"docs/{rel}: updated")
+    return 0
 
 
 

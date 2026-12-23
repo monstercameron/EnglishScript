@@ -6120,6 +6120,38 @@ Each body is proved alone, against the contract and the program's own descriptio
 
 Suppose a strand calculates a 10% discount on `$600` and waits for confirmation. While it waits, the host installs a new rule that gives 5% below `$500` and 20% from `$500` upward. The waiting strand still calculates `$60` when it resumes. A new strand calculates `$120`. Each strand keeps the revision it first used for each verb until it finishes or is cancelled. Calls outside a strand use the current revision.
 
+A body may use other verbs of the same file. Their bodies are proved with it. If you replace one of those verbs later, every verb that uses it is proved again first, and the replacement is refused if one of them no longer holds. A body may also use `Repeat`, with an `Each time round` promise and a number of times that is fixed or limited by the contract.
+
+`Install <name> for <N>% of calls.` tries a revision on part of the calls. For those calls the active revision runs first, its changes are undone, and the results are compared.
+
+```englishscript-standalone
+To compute fee for a purchase (money), giving (money):
+  This verb may be rewritten.
+  This verb works only when the purchase is at least $0.
+  This verb changes nothing.
+  This verb produces no external effects.
+  This verb never fails.
+  By the end, the answer is at least $0.
+  By the end, the answer is at most 20% of the purchase.
+  The answer is 10% of the purchase.
+A revision called lower fee for compute fee:
+  The answer is 5% of the purchase.
+Install lower fee for 50% of calls with seed 7.
+Repeat 10 times:
+  Each time round, 1 is at least 1.
+  Compute fee for $100 and let paid be the result.
+Let tried be the trial calls of compute fee.
+Let different be the trial differences of compute fee.
+Say tried.
+#> 6
+Say different.
+#> 6
+```
+
+The same seed picks the same calls every time. `the trial matches of <verb>` counts the calls that agreed. Installing the revision for all calls, or restoring another one, ends the trial.
+
+If a revision breaks a rule while it runs, the call's changes are undone, the verb goes back to the revision before it, and the call fails with a problem that `Try` can catch. `Let why be the last rollback reason of <verb>.` gives the reason as text, without any values. A revision on trial is dropped in the same way.
+
 Each outer revision call has a budget of 100,000 counted steps, shared with nested calls. Executing a statement and entering a loop iteration both consume steps. Exhaustion stops the call. This limit does not measure elapsed time or memory.
 
 A host can supply a candidate rule and signed evidence in `Program.run(checked_rules=...)` or `run_async`. The program chooses where the rule applies and when to stop using it.

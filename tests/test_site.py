@@ -29,34 +29,48 @@ class WhatTheSiteServes(unittest.TestCase):
             self.assertTrue((DOCS / "red" / name).is_file(), name)
 
     def test_the_site_spa_is_current_and_has_book_design_tokens(self):
+        hybrid = build_site.build_site_pages()
+        self.assertEqual(read("index.html"), hybrid.files["index.html"].decode("utf-8"), REBUILD)
+        css = read("style.css")
+        self.assertEqual(css, hybrid.files["style.css"].decode("utf-8"), REBUILD)
+        self.assertIn("--es-token-surface: #f5eedc;", css)
+        self.assertIn("--es-token-accent: #8f1d14;", css)
+        self.assertIn("--es-token-surface: #1b1611;", css)
+        self.assertIn("3px double var(--es-token-ink)", css)
         page_html = read("index.html")
-        self.assertEqual(page_html, build_site.spa_page(), REBUILD)
         self.assertIn("UnifrakturMaguntia", page_html)
         self.assertIn("IM+Fell+English", page_html)
         self.assertIn("EB+Garamond", page_html)
-        self.assertIn("--es-token-surface: #f5eedc;", page_html)
-        self.assertIn("--es-token-accent: #8f1d14;", page_html)
-        self.assertIn("--es-token-surface: #1b1611;", page_html)
-        self.assertIn("3px double var(--es-token-ink)", page_html)
         self.assertIn('id="englishscript-page"', page_html)
-        self.assertIn('id="es-payload"', page_html)
-        self.assertIn('id="es-runtime"', page_html)
-        payload_match = re.search(r'<script id="es-payload" type="application/octet-stream">([^<]+)</script>', page_html)
-        self.assertIsNotNone(payload_match)
-        payload = json.loads(base64.b64decode(payload_match.group(1)).decode("utf-8"))
+        self.assertIn("es-hydrate.js", page_html)
+        payload = json.loads(read("es-app.json"))
         for chapter in ("theme.english", "chrome.english", "treatise.english", "playground.english", "todo_page.english", "showcase.english", "reader.english"):
             self.assertIn(chapter, payload["chapters"])
         for doc in build_site.SITE_DOCS:
             self.assertIn(doc, payload["chapters"])
         for md in sorted((SITE / "content").glob("*.md")):
             self.assertIn(f"content/{md.name}", payload["chapters"])
+        for report in hybrid.reports:
+            with self.subTest(route=report.route):
+                rendered = read(report.file_path)
+                self.assertEqual(rendered, hybrid.files[report.file_path].decode("utf-8"), REBUILD)
+                self.assertIn("<h1", rendered.lower())
+                if report.mode == "static":
+                    scripts = "\n".join(re.findall(r"<script[^>]*>.*?</script>", rendered, re.S))
+                    self.assertNotIn("es-hydrate.js", scripts)
+                    self.assertNotIn("pyodide", scripts.lower())
+                    self.assertNotIn("es-runtime.zip", scripts)
+                    self.assertNotIn('type="module"', scripts)
 
     def test_legacy_pages_redirect_to_hash_routes(self):
-        for name, route, title, desc in build_site.SPA_REDIRECTS:
+        hybrid = build_site.build_site_pages()
+        index_html = read("index.html")
+        for name, route, _, _ in build_site.SPA_REDIRECTS:
             with self.subTest(name):
                 content = read(name)
-                self.assertEqual(content, build_site.redirect_page(name, route, title, desc), REBUILD)
-                self.assertIn(f'./#{route}', content)
+                self.assertEqual(content, hybrid.files[name].decode("utf-8"), REBUILD)
+                self.assertIn("<h1", content.lower())
+                self.assertIn(f'"{route}"', index_html)
 
     def test_studio_standalone_app_is_current(self):
         self.assertEqual(read("studio.html"), build_site.studio_page(), REBUILD)

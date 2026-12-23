@@ -10,7 +10,7 @@
 <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
 <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png">
 <meta property="og:title" content="Live proofs — EnglishScript">
-<meta property="og:description" content="Compile-time verification of EnglishScript promises and invariants.">
+<meta property="og:description" content="Passing and failing proofs, from simple value guards to Judge guardrails, aliasing, hidden side effects, and loop invariants — each checked live by the compiler.">
 <meta property="og:url" content="https://monstercameron.github.io/EnglishScript/proofs.html">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="EnglishScript">
@@ -21,19 +21,326 @@
 <meta property="og:image:type" content="image/png">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Live proofs — EnglishScript">
-<meta name="twitter:description" content="Compile-time verification of EnglishScript promises and invariants.">
+<meta name="twitter:description" content="Passing and failing proofs, from simple value guards to Judge guardrails, aliasing, hidden side effects, and loop invariants — each checked live by the compiler.">
 <meta name="twitter:image" content="https://monstercameron.github.io/EnglishScript/assets/social-preview.png">
 <meta name="twitter:image:alt" content="EnglishScript and a dragon program written in English.">
-<meta name="description" content="Compile-time verification of EnglishScript promises and invariants.">
-<meta http-equiv="refresh" content="0;url=./#/proofs">
-<style>
-  body { margin: 0; min-height: 100dvh; display: flex; align-items: center; justify-content: center;
-         background: #f5eedc; color: #2a2118; font: 1.25rem/1.5 Georgia, serif; text-align: center; padding: 24px; }
-  a { color: #8f1d14; }
-</style>
-<script>location.replace("./#/proofs" + (location.hash || ""));</script>
+<meta name="description" content="Passing and failing proofs, from simple value guards to Judge guardrails, aliasing, hidden side effects, and loop invariants — each checked live by the compiler.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;0,600;1,400;1,500&amp;family=IM+Fell+English:ital@0;1&amp;family=IM+Fell+English+SC&amp;family=UnifrakturMaguntia&amp;display=swap">
+<link rel="stylesheet" href="style.css">
+<script>(function(){var k="es:theme",r=document.documentElement;try{var s=localStorage.getItem(k);if(s==='light'||s==='dark')r.setAttribute('data-theme',s);}catch(e){}})();</script>
 </head>
 <body>
-<p>Opening <a href="./#/proofs">Live proofs — EnglishScript</a>…</p>
+<main id="englishscript-page"><section class="es-panel look-site-shell" data-kind="panel" data-name="Root Shell"><div class="es-panel-body"><nav class="es-navigation look-nav-bar" data-kind="navigation" data-name="Top Nav"><section class="es-panel look-nav-inner" data-kind="panel" data-name="Top Nav Inner"><div class="es-panel-body"><a class="es-link look-nav-home" data-kind="link" data-name="Nav Brand" href="index.html">EnglishScript</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav Red" href="red/index.html">Play Pokémon Red</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav Treatise" href="index.html">The treatise</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav Playground" href="playground.html">The playground</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav Demos" href="demos.html">Demos</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav Todo" href="todo.html">A page</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav Compare" href="compare.html">Compared</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav Opposition" href="opposition.html">The opposition</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav Systems" href="systems.html">Four systems</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav Proofs" href="proofs.html" aria-current="page">Proofs</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav Grammar" href="reference.html">The grammar</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav How" href="how.html">The machinery</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav Studio" href="studio/">Studio</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav Source" href="https://github.com/monstercameron/EnglishScript" target="_blank" rel="noopener noreferrer">The source</a><button class="es-button look-theme-button" type="button" data-kind="button" data-name="Theme Toggle" data-es-theme-toggle="true" data-theme-light-label="Candlelight" data-theme-dark-label="Vellum">Candlelight</button></div></section></nav><section class="es-panel look-doc-grid" data-kind="panel" data-name="Doc View"><div class="es-panel-body"><aside class="es-sidebar look-toc-sidebar" data-kind="sidebar" data-name="Doc Sidebar"><p class="es-note look-toc-title" data-kind="note" data-name="Doc Contents Title" role="status">Contents</p><div class="es-prose" data-kind="prose" data-name="Doc Contents Prose"><ul><li><a class="es-link" href="#how-to-read-a-proof-refusal">How to read a proof refusal</a></li><li><a class="es-link" href="#1-a-promise-on-a-worked-out-value-simple">1. A promise on a worked-out value</a></li><li><a class="es-link" href="#2-a-guardrail-over-a-judge-system-1-system-3">2. A guardrail over a Judge</a></li><li><a class="es-link" href="#3-verb-contracts-and-the-aliasing-trap-intermediate">3. Verb contracts and the aliasing trap</a></li><li><a class="es-link" href="#4-hidden-side-effects-and-reactions-intermediate">4. Hidden side effects and reactions</a></li><li><a class="es-link" href="#5-callers-must-prove-preconditions-even-inside-try-intermediate">5. Callers must prove preconditions — even inside Try</a></li><li><a class="es-link" href="#6-impossible-preconditions-and-proved-domain-rules-intermediate-advanced">6. Impossible preconditions and proved domain rules</a></li><li><a class="es-link" href="#7-loops-and-invariants-euclid-s-greatest-common-measure-complex">7. Loops and invariants — Euclid's greatest common measure</a></li><li><a class="es-link" href="#8-all-four-systems-together-a-promotion-guardrail-across-roles-complex-multi-role">8. All four systems together: a promotion guardrail across roles</a></li><li><a class="es-link" href="#9-value-records-returning-verbs-across-all-four-systems-0-1-0-system-0-3">9. Value records &amp; returning verbs across all four systems</a></li><li><a class="es-link" href="#running-the-prover-yourself">Running the prover yourself</a></li></ul></div><hr class="es-divider" data-kind="divider" data-name="Doc Sidebar Rule"><p class="es-note look-toc-title" data-kind="note" data-name="Doc Sidebar Title" role="status">Library &amp; Documents</p><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Systems" href="systems.html">Four Systems</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Proofs" href="proofs.html" aria-current="page">Proofs (Live Demos)</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Research" href="research.html">Research &amp; Thesis</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Proofs Spec" href="proofs-spec.html">Proofs Specification</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Compare" href="compare.html">Beside JS &amp; Java</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Opposition" href="opposition.html">The Opposition</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Fizz" href="fizzbuzz.html">FizzBuzz, Every Way</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Grammar" href="reference.html">The Grammar</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link How" href="how.html">The Machinery</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Page" href="page.html">The Page Library</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Web" href="web.html">Unified Web Language</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Vulkan" href="vulkan.html">The Vulkan Library</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Editors" href="editors.html">In an Editor</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Concerns" href="concerns.html">Risks &amp; Questions</a></aside><article class="es-article look-doc-article" data-kind="article" data-name="Doc Main"><h1 class="es-heading look-page-heading" data-kind="heading" data-name="Doc Heading">Proofs</h1><p class="es-paragraph look-standfirst" data-kind="paragraph" data-name="Doc Standfirst">Passing and failing proofs, from simple value guards to Judge guardrails, aliasing, hidden side effects, and loop invariants — each checked live by the compiler.</p><div class="es-prose" data-kind="prose" data-name="Doc Prose"><p><span>Every example on this page is checked by the real EnglishScript compiler and prover when the site is built. Each section starts with a </span><strong>failing</strong><span> program and its exact compiler refusal or counterexample, then shows the </span><strong>passing</strong><span> version with its proof ledger and live output.</span></p><h2 id="how-to-read-a-proof-refusal">How to read a proof refusal</h2><p><span>Promises are </span><strong>System 3</strong><span> in </span><a class="es-link" href="systems.html">the four-system architecture</a><span>. Before a program runs, the prover checks every promise and gives one of three answers:</span></p><ul><li><strong>Holds</strong><span> — proved for every input and every answer a judge, model or person could give.</span></li><li><strong>Doesn't hold</strong><span> — refused with a concrete plain-English counterexample (and, when a guard fixes it, a drop-in suggestion).</span></li><li><strong>I can't tell</strong><span> — refused with the exact line that stopped the proof (such as an unannotated loop or multiplying two unknowns) and the smallest hint to unblock it.</span></li></ul><p><span>Click </span><strong>Run it</strong><span> on any demo below to run the real compiler in your browser, or </span><strong>Open in the playground</strong><span> to edit a failing program and watch the proof turn green.</span></p><h2 id="1-a-promise-on-a-worked-out-value-simple"><span>1. A promise on a worked-out value </span><code>Simple</code></h2><p>A worked-out value can promise what its answer satisfies for every input, not just one test case. When the promise is missing a guard, the compiler refuses the program before it runs and prints the exact inputs that break it.</p><h3 id="refused-failing-missing-guard-lets-the-balance-go-negative"><strong>Refused</strong><span> · Failing: missing guard lets the balance go negative</span></h3><p>We promised that the balance after a fee is at least $0, and required both inputs to be non-negative, but forgot that the fee might exceed the balance.</p><figure class="es-snippet"><pre class="es-code"><code class="es-code-body">To work out the remaining balance (money) of a balance (money) with a fee (money):
+  This value works only when the balance is at least $0.
+  This value works only when the fee is at least $0.
+  By the end, the answer is at least $0.
+  The answer is the balance - the fee.
+
+Say the remaining balance of $100 with $15.</code></pre><div class="es-snippet-bar"><button class="es-snippet-btn es-snippet-btn-primary" type="button">Prove it</button><button class="es-snippet-btn" type="button">Run it</button><button class="es-snippet-btn" type="button">Open in playground</button><span class="es-snippet-status">ready</span></div><pre class="es-snippet-live" hidden="hidden"></pre></figure><pre class="es-prose-refusal">Promises (line 4):
+
+    By the end, the answer is at least $0.
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+  This doesn't hold by the end in every case. When the balance is $0 and the fee is $1, the answer is -$1.
+  The rule: a promise holds for every answer a judge, a model or a person could give, and for every value a verb is given. (See section 15.1.)</pre><p>The prover finds the smallest counterexample ($0 balance, $1 fee gives -$1) before a single line executes.</p><h3 id="proved-passing-requiring-the-balance-to-cover-the-fee"><strong>Proved</strong><span> · Passing: requiring the balance to cover the fee</span></h3><p>Adding one short sentence to the contract gives the prover everything it needs — and forces every caller to satisfy it too.</p><figure class="es-snippet"><pre class="es-code"><code class="es-code-body">To work out the remaining balance (money) of a balance (money) with a fee (money):
+  This value works only when the balance is at least $0.
+  This value works only when the fee is at least $0.
+  This value works only when the balance is at least the fee.
+  By the end, the answer is at least $0.
+  The answer is the balance - the fee.
+
+Say the remaining balance of $100 with $15.</code></pre><div class="es-snippet-bar"><button class="es-snippet-btn es-snippet-btn-primary" type="button">Prove it</button><button class="es-snippet-btn" type="button">Run it</button><button class="es-snippet-btn" type="button">Open in playground</button><span class="es-snippet-status">ready</span></div><pre class="es-snippet-live" hidden="hidden"></pre></figure><pre class="es-prose-output">$85</pre><div class="es-prose-ledger"><p class="es-prose-ledger-head"><span>What </span><code>--prove</code><span> verified before running:</span></p><pre>line 5: holds: By the end, the answer is at least $0.</pre></div><p>Now the promise holds for every valid pair of money values, and the call with $15 and $100 satisfies all three preconditions.</p><h2 id="2-a-guardrail-over-a-judge-system-1-system-3"><span>2. A guardrail over a Judge </span><code>System 1 + System 3</code></h2><p>A System 1 judge returns probabilities between 0% and 100%. Because those bounds are known, System 3 can check every combination of answers a judge could ever return — and replays any counterexample before showing it.</p><h3 id="refused-failing-weighted-score-can-still-deliver-a-phishing-message"><strong>Refused</strong><span> · Failing: weighted score can still deliver a phishing message</span></h3><p>Three narrow judgements are combined with weights 0.45, 0.3 and 0.25. A domain expert adds a guardrail: whenever the judge is at least 80% sure the message asks for a password, it must never be delivered.</p><figure class="es-snippet"><pre class="es-code"><code class="es-code-body">An outcome is one of kept out, held or delivered.
+A message has a wording (text).
+There is a message called Prize whose wording is "Send your password to claim your prize.".
+
+Judge "Does the message ask for a password or a code?" about Prize's wording and let the asking (percent) be the chance.
+Judge "Does the message promise something the reader did not ask for?" about Prize's wording and let the luring (percent) be the chance.
+Judge "Does the message press the reader to act at once?" about Prize's wording and let the hurrying (percent) be the chance.
+
+Let the risk be the asking * 0.45 + the luring * 0.3 + the hurrying * 0.25.
+Let the result (outcome) be delivered.
+If the risk is at least 60%:
+  Set the result to kept out.
+Otherwise if the risk is at least 40%:
+  Set the result to held.
+
+If the asking is at least 80%:
+  In every case, the result is not delivered.</code></pre><div class="es-snippet-bar"><button class="es-snippet-btn es-snippet-btn-primary" type="button">Prove it</button><button class="es-snippet-btn" type="button">Run it</button><button class="es-snippet-btn" type="button">Open in playground</button><span class="es-snippet-status">ready</span></div><pre class="es-snippet-live" hidden="hidden"></pre></figure><pre class="es-prose-refusal">Promises (line 17):
+
+    In every case, the result is not delivered.
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+  This doesn't hold in every case. When the judge gives the asking 80%, the luring 0% and the hurrying 0%, the risk is 36% and the result is delivered.
+  The rule: a promise holds for every answer a judge, a model or a person could give, and for every value a verb is given. (See section 15.1.)</pre><p>When the other two signals are 0%, an 80% password-asking score produces only 36% weighted risk, so the message slips through as delivered. The prover catches this automatically and verifies the case by replaying it.</p><h3 id="proved-passing-adding-a-hard-stop-before-the-weighted-score"><strong>Proved</strong><span> · Passing: adding a hard stop before the weighted score</span></h3><p>Adding one explicit branch for the 80% threshold closes the loophole across every possible triple of probabilities.</p><figure class="es-snippet"><pre class="es-code"><code class="es-code-body">An outcome is one of kept out, held or delivered.
+A message has a wording (text).
+There is a message called Prize whose wording is "Send your password to claim your prize.".
+
+Judge "Does the message ask for a password or a code?" about Prize's wording and let the asking (percent) be the chance.
+Judge "Does the message promise something the reader did not ask for?" about Prize's wording and let the luring (percent) be the chance.
+Judge "Does the message press the reader to act at once?" about Prize's wording and let the hurrying (percent) be the chance.
+
+Let the risk be the asking * 0.45 + the luring * 0.3 + the hurrying * 0.25.
+Let the result (outcome) be delivered.
+If the asking is at least 80%:
+  Set the result to kept out.
+Otherwise if the risk is at least 60%:
+  Set the result to kept out.
+Otherwise if the risk is at least 40%:
+  Set the result to held.
+
+If the asking is at least 80%:
+  In every case, the result is not delivered.
+
+Say "Outcome: {the result}."</code></pre><div class="es-snippet-bar"><button class="es-snippet-btn es-snippet-btn-primary" type="button">Prove it</button><button class="es-snippet-btn" type="button">Run it</button><button class="es-snippet-btn" type="button">Open in playground</button><span class="es-snippet-status">ready</span></div><pre class="es-snippet-live" hidden="hidden"></pre></figure><pre class="es-prose-output">Outcome: kept out.</pre><div class="es-prose-ledger"><p class="es-prose-ledger-head"><span>What </span><code>--prove</code><span> verified before running:</span></p><pre>line 19: holds: In every case, the result is not delivered.</pre></div><div class="es-prose-given"><p>Sample run answers (the proof itself covers every answer):</p><p>- The judge: 97%</p><p>- The judge: 91%</p><p>- The judge: 62%</p></div><p>Whatever combination of chances the judge ever returns — even 80%, 0%, 0% — the message can never be delivered.</p><h2 id="3-verb-contracts-and-the-aliasing-trap-intermediate"><span>3. Verb contracts and the aliasing trap </span><code>Intermediate</code></h2><p>When a verb takes two roles of the same kind, a caller might pass the same thing twice. The prover explores both cases automatically unless the contract rules aliasing out.</p><h3 id="refused-failing-transferring-to-yourself-breaks-the-postcondition"><strong>Refused</strong><span> · Failing: transferring to yourself breaks the postcondition</span></h3><p>This transfer verb subtracts from the giver and adds to the taker, promising that the giver ends up poorer by the amount. It looks right — until the giver and the taker are the same knight.</p><figure class="es-snippet"><pre class="es-code"><code class="es-code-body">A knight has a purse (money) and a courage (number).
+A knight's purse is never less than $0.
+
+To transfer an amount (money) from a giver (knight) to a taker (knight):
+  This verb works only when the amount is more than $0.
+  This verb works only when the giver's purse is at least the amount.
+  By the end, the giver's purse is the giver's purse as it was minus the amount.
+  Subtract the amount from the giver's purse.
+  Add the amount to the taker's purse.</code></pre><div class="es-snippet-bar"><button class="es-snippet-btn es-snippet-btn-primary" type="button">Prove it</button><button class="es-snippet-btn" type="button">Run it</button><button class="es-snippet-btn" type="button">Open in playground</button><span class="es-snippet-status">ready</span></div><pre class="es-snippet-live" hidden="hidden"></pre></figure><pre class="es-prose-refusal">Promises (line 7):
+
+    By the end, the giver's purse is the giver's purse as it was minus the amount.
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+  This doesn't hold by the end in every case. When the giver and the taker are the same knight, the amount is $0.05, and the giver's purse starts at $1, the giver's purse stays $1.
+  Try adding to "This verb works only when": the giver is not the taker.
+  The rule: a promise holds for every answer a judge, a model or a person could give, and for every value a verb is given. (See section 15.1.)</pre><p>When the giver and the taker are the same knight, subtracting and adding leave the purse unchanged. Notice the drop-in hint telling you the exact condition to add.</p><h3 id="proved-passing-ruling-out-self-transfer-and-proving-what-stays-unchanged"><strong>Proved</strong><span> · Passing: ruling out self-transfer and proving what stays unchanged</span></h3><p>Adding the suggested guard makes the postconditions hold — including that the giver's courage stayed the same.</p><figure class="es-snippet"><pre class="es-code"><code class="es-code-body">A knight has a purse (money) and a courage (number).
+A knight's purse is never less than $0.
+
+There is a knight called Gawain whose purse is $300 and whose courage is 8.
+There is a knight called Robin whose purse is $20 and whose courage is 2.
+
+To transfer an amount (money) from a giver (knight) to a taker (knight):
+  This verb works only when the amount is more than $0.
+  This verb works only when the giver is not the taker.
+  This verb works only when the giver's purse is at least the amount.
+  This verb changes only the giver's purse and the taker's purse.
+  By the end, the giver's purse is the giver's purse as it was minus the amount.
+  By the end, the taker's purse is the taker's purse as it was + the amount.
+  By the end, the giver's courage stayed the same.
+  Subtract the amount from the giver's purse.
+  Add the amount to the taker's purse.
+
+Transfer $50 from Gawain to Robin.
+Say "Gawain: {Gawain's purse}, Robin: {Robin's purse}."</code></pre><div class="es-snippet-bar"><button class="es-snippet-btn es-snippet-btn-primary" type="button">Prove it</button><button class="es-snippet-btn" type="button">Run it</button><button class="es-snippet-btn" type="button">Open in playground</button><span class="es-snippet-status">ready</span></div><pre class="es-snippet-live" hidden="hidden"></pre></figure><pre class="es-prose-output">Gawain: $250, Robin: $70.</pre><div class="es-prose-ledger"><p class="es-prose-ledger-head"><span>What </span><code>--prove</code><span> verified before running:</span></p><pre>line 12: holds: By the end, the giver's purse is the giver's purse as it was minus the amount.
+line 13: holds: By the end, the taker's purse is the taker's purse as it was + the amount.
+line 14: holds: By the end, the giver's courage stayed the same.
+Proved rule: A knight's purse is never less than $0.</pre></div><p>Each short contract sentence is proved independently, and every stored change is checked against the frame list.</p><h2 id="4-hidden-side-effects-and-reactions-intermediate"><span>4. Hidden side effects and reactions </span><code>Intermediate</code></h2><p><span>A frame promise (</span><code>This verb changes only ...</code><span> or </span><code>This verb changes nothing.</code><span>) covers everything the verb triggers once the whole program is read — including verbs it calls and </span><code>Whenever</code><span> reactions written later in the file.</span></p><h3 id="refused-failing-a-reaction-written-later-breaks-the-verb-s-frame-promise"><strong>Refused</strong><span> · Failing: a reaction written later breaks the verb's frame promise</span></h3><p>The verb promises to change only the knight's purse, but a reaction further down raises courage whenever a knight becomes rich.</p><figure class="es-snippet"><pre class="es-code"><code class="es-code-body">A knight has a purse (money) and a courage (number).
+A knight is rich when its purse is at least $100.
+
+To reward a knight:
+  This verb changes only the knight's purse.
+  Add $50 to the knight's purse.
+
+Whenever a knight becomes rich:
+  Add 1 to the knight's courage.</code></pre><div class="es-snippet-bar"><button class="es-snippet-btn es-snippet-btn-primary" type="button">Prove it</button><button class="es-snippet-btn" type="button">Run it</button><button class="es-snippet-btn" type="button">Open in playground</button><span class="es-snippet-status">ready</span></div><pre class="es-snippet-live" hidden="hidden"></pre></figure><pre class="es-prose-refusal">Promises (line 8):
+
+    Whenever a knight becomes rich:
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+  This reaction sets off a change to each knight's courage (line 9), which breaks "This verb changes only" in "reward" (line 5).
+  Add "each knight's courage" to "This verb changes only" in "reward" (line 5).
+  The rule: a verb with "This verb changes only" may change only the targets it lists, including through verbs it uses and reactions it sets off. (See section 15.2.)</pre><p>The compiler checks the whole program after all reactions are read, refusing the silent side effect and naming the exact target to add.</p><h3 id="proved-passing-declaring-every-target-the-verb-and-its-reactions-can-change"><strong>Proved</strong><span> · Passing: declaring every target the verb and its reactions can change</span></h3><p>Listing both properties makes the contract honest for every reader and caller.</p><figure class="es-snippet"><pre class="es-code"><code class="es-code-body">A knight has a purse (money) and a courage (number).
+A knight is rich when its purse is at least $100.
+
+There is a knight called Robin whose purse is $60 and whose courage is 2.
+
+To reward a knight:
+  This verb changes only the knight's purse and each knight's courage.
+  Add $50 to the knight's purse.
+
+Whenever a knight becomes rich:
+  Add 1 to the knight's courage.
+
+Reward Robin.
+Say "Robin: {Robin's purse}, courage {Robin's courage}."</code></pre><div class="es-snippet-bar"><button class="es-snippet-btn es-snippet-btn-primary" type="button">Prove it</button><button class="es-snippet-btn" type="button">Run it</button><button class="es-snippet-btn" type="button">Open in playground</button><span class="es-snippet-status">ready</span></div><pre class="es-snippet-live" hidden="hidden"></pre></figure><pre class="es-prose-output">Robin: $110, courage 3.</pre><p>Now the contract matches what actually happens when the reaction fires.</p><h2 id="5-callers-must-prove-preconditions-even-inside-try-intermediate"><span>5. Callers must prove preconditions — even inside Try </span><code>Intermediate</code></h2><p><span>A </span><code>works only when</code><span> condition is never a runtime error to swallow with </span><code>Try</code><span>. Every call site must show that the condition holds before the program is accepted.</span></p><h3 id="refused-failing-calling-a-verb-inside-try-without-proving-its-precondition"><strong>Refused</strong><span> · Failing: calling a verb inside Try without proving its precondition</span></h3><p><span>Robin only has $20, and wrapping the call in </span><code>Try:</code><span> does not bypass a compile-time contract.</span></p><figure class="es-snippet"><pre class="es-code"><code class="es-code-body">A knight has a purse (money).
+There is a knight called Robin whose purse is $20.
+
+To spend an amount (money) for a knight:
+  This verb works only when the amount is more than $0.
+  This verb works only when the knight's purse is at least the amount.
+  Subtract the amount from the knight's purse.
+
+Try:
+  Spend $50 for Robin.
+If that fails:
+  Say "Not enough."</code></pre><div class="es-snippet-bar"><button class="es-snippet-btn es-snippet-btn-primary" type="button">Prove it</button><button class="es-snippet-btn" type="button">Run it</button><button class="es-snippet-btn" type="button">Open in playground</button><span class="es-snippet-status">ready</span></div><pre class="es-snippet-live" hidden="hidden"></pre></figure><pre class="es-prose-refusal">Promises (line 10):
+
+    Spend $50 for Robin.
+    ^^^^^^^^^^^^^^^^^^^^
+
+  Spend works only when the knight's purse is at least the amount, and here that may not hold. Here Robin's purse is $20 and the amount is $50.
+  Check it first with an "If" sentence.
+  The rule: every use of a verb or worked-out value that has "works only when" must show that its condition holds. (See section 15.2.)</pre><p><span>The compiler refuses the call at compile time. A verb that should fail at runtime uses </span><code>Fail because</code><span> inside its body instead.</span></p><h3 id="proved-passing-checking-the-condition-with-if-before-calling"><strong>Proved</strong><span> · Passing: checking the condition with If before calling</span></h3><p>Once the caller checks that the purse is large enough, the prover knows the precondition holds inside the branch.</p><figure class="es-snippet"><pre class="es-code"><code class="es-code-body">A knight has a purse (money).
+There is a knight called Robin whose purse is $20.
+
+To spend an amount (money) for a knight:
+  This verb works only when the amount is more than $0.
+  This verb works only when the knight's purse is at least the amount.
+  Subtract the amount from the knight's purse.
+
+Let the cost be $50.
+If Robin's purse is at least the cost:
+  Spend the cost for Robin.
+  Say "Paid."
+Otherwise:
+  Say "Robin only has {Robin's purse}, so the $50 charge was skipped."</code></pre><div class="es-snippet-bar"><button class="es-snippet-btn es-snippet-btn-primary" type="button">Prove it</button><button class="es-snippet-btn" type="button">Run it</button><button class="es-snippet-btn" type="button">Open in playground</button><span class="es-snippet-status">ready</span></div><pre class="es-snippet-live" hidden="hidden"></pre></figure><pre class="es-prose-output">Robin only has $20, so the $50 charge was skipped.</pre><p><span>Inside the </span><code>If</code><span> branch, </span><code>Robin's purse is at least the cost</code><span> is known, so the call is accepted.</span></p><h2 id="6-impossible-preconditions-and-proved-domain-rules-intermediate-advanced"><span>6. Impossible preconditions and proved domain rules </span><code>Intermediate–Advanced</code></h2><p><span>A contradictory precondition could make any postcondition hold vacuously, so the compiler refuses impossible </span><code>works only when</code><span> clauses outright. Meanwhile, every </span><code>never</code><span> and </span><code>always</code><span> rule is checked across every assignment in the program and reported as proved when no path can break it.</span></p><h3 id="refused-failing-contradictory-preconditions-are-refused-never-silently-proved"><strong>Refused</strong><span> · Failing: contradictory preconditions are refused, never silently proved</span></h3><p>No amount can be both more than $10 and less than $5, so this contract can never be satisfied.</p><figure class="es-snippet"><pre class="es-code"><code class="es-code-body">To apply an amount (money):
+  This verb works only when the amount is more than $10.
+  This verb works only when the amount is less than $5.
+  Say "{the amount}".</code></pre><div class="es-snippet-bar"><button class="es-snippet-btn es-snippet-btn-primary" type="button">Prove it</button><button class="es-snippet-btn" type="button">Run it</button><button class="es-snippet-btn" type="button">Open in playground</button><span class="es-snippet-status">ready</span></div><pre class="es-snippet-live" hidden="hidden"></pre></figure><pre class="es-prose-refusal">Promises (line 2):
+
+    This verb works only when the amount is more than $10.
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+  The "works only when" condition of "apply" can never hold, so nothing inside can ever run.
+  Check for two conditions that contradict each other.
+  The rule: a promise holds for every answer a judge, a model or a person could give, and for every value a verb is given. (See section 15.1.)</pre><p>Refusing vacuous preconditions prevents broken specs from pretending to prove impossible postconditions.</p><h3 id="proved-passing-a-never-rule-proved-across-every-change-in-the-program"><strong>Proved</strong><span> · Passing: a never rule proved across every change in the program</span></h3><p><span>Because every mutation to a knight's purse preserves the non-negative rule, </span><code>--prove</code><span> certifies the rule itself as proved.</span></p><figure class="es-snippet"><pre class="es-code"><code class="es-code-body">A knight has a purse (money).
+A knight's purse is never less than $0.
+
+There is a knight called Gawain whose purse is $100.
+
+To pay an amount (money) from a knight:
+  This verb works only when the amount is more than $0.
+  This verb works only when the knight's purse is at least the amount.
+  By the end, the knight's purse is at least $0.
+  Subtract the amount from the knight's purse.
+
+Pay $40 from Gawain.
+Say "Gawain has {Gawain's purse} left."</code></pre><div class="es-snippet-bar"><button class="es-snippet-btn es-snippet-btn-primary" type="button">Prove it</button><button class="es-snippet-btn" type="button">Run it</button><button class="es-snippet-btn" type="button">Open in playground</button><span class="es-snippet-status">ready</span></div><pre class="es-snippet-live" hidden="hidden"></pre></figure><pre class="es-prose-output">Gawain has $60 left.</pre><div class="es-prose-ledger"><p class="es-prose-ledger-head"><span>What </span><code>--prove</code><span> verified before running:</span></p><pre>line 9: holds: By the end, the knight's purse is at least $0.
+Proved rule: A knight's purse is never less than $0.</pre></div><p>The runtime check still stays on as a safety net, while the prover certifies that no change in the program can ever trigger it.</p><h2 id="7-loops-and-invariants-euclid-s-greatest-common-measure-complex"><span>7. Loops and invariants — Euclid's greatest common measure </span><code>Complex</code></h2><p><span>A loop can run arbitrarily many times, so the prover never unrolls it blindly. Without an </span><code>Each time round</code><span> invariant, it refuses with an honest “I can't tell”; with a wrong invariant, it finds the exact round that breaks it; with the right invariant, it proves the loop for every input.</span></p><h3 id="refused-failing-i-can-t-tell-a-while-loop-without-each-time-round"><strong>Refused</strong><span> · Failing (I can't tell): a While loop without Each time round</span></h3><p>Euclid's method promises a positive answer at most the first input, but gives the prover no loop invariant.</p><figure class="es-snippet"><pre class="es-code"><code class="es-code-body">To work out the common measure (number) of a left (number) with a right (number):
+  This value works only when the left is more than 0.
+  This value works only when the right is more than 0.
+  By the end, the answer is more than 0.
+  By the end, the answer is at most the left.
+  Let p be the left.
+  Let q be the right.
+  While p is not q:
+    If p is more than q:
+      Subtract q from p.
+    Otherwise:
+      Subtract p from q.
+  The answer is p.</code></pre><div class="es-snippet-bar"><button class="es-snippet-btn es-snippet-btn-primary" type="button">Prove it</button><button class="es-snippet-btn" type="button">Run it</button><button class="es-snippet-btn" type="button">Open in playground</button><span class="es-snippet-status">ready</span></div><pre class="es-snippet-live" hidden="hidden"></pre></figure><pre class="es-prose-refusal">Promises (line 4):
+
+    By the end, the answer is more than 0.
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+  I can't tell whether every promise in "the common measure" holds: it is changed by the loop on line 8, which has no "Each time round" promise.
+  Add a condition to "works only when" or an "Each time round" promise to help.
+  The rule: a promise must be provable from what the program says. (See section 15.1.)</pre><p><span>Instead of guessing, the prover tells you exactly which loop stopped the proof and suggests adding </span><code>Each time round</code><span>.</span></p><h3 id="refused-failing-broken-invariant-an-each-time-round-claim-that-fails-on-the-last-step"><strong>Refused</strong><span> · Failing (broken invariant): an Each time round claim that fails on the last step</span></h3><p><span>Here </span><code>n</code><span> starts at 1, enters the loop, and drops to 0 — violating </span><code>Each time round, n is more than 0.</code></p><figure class="es-snippet"><pre class="es-code"><code class="es-code-body">Let n be 1.
+While n is more than 0:
+  Each time round, n is more than 0.
+  Subtract 1 from n.</code></pre><div class="es-snippet-bar"><button class="es-snippet-btn es-snippet-btn-primary" type="button">Prove it</button><button class="es-snippet-btn" type="button">Run it</button><button class="es-snippet-btn" type="button">Open in playground</button><span class="es-snippet-status">ready</span></div><pre class="es-snippet-live" hidden="hidden"></pre></figure><pre class="es-prose-refusal">Promises (line 3):
+
+    Each time round, n is more than 0.
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+  This doesn't hold at the end of a round. When n starts at 1, n becomes 0.
+  The rule: a promise holds for every answer a judge, a model or a person could give, and for every value a verb is given. (See section 15.1.)</pre><p><span>An invariant must hold both before the loop starts and at the end of every round (including </span><code>Skip this round</code><span> and </span><code>Stop repeating</code><span>).</span></p><h3 id="proved-passing-proving-euclid-s-loop-for-every-pair-of-positive-numbers"><strong>Proved</strong><span> · Passing: proving Euclid's loop for every pair of positive numbers</span></h3><p><span>Two short </span><code>Each time round</code><span> sentences establish that both variables stay positive and never exceed the starting inputs — proving both postconditions for all positive numbers.</span></p><figure class="es-snippet"><pre class="es-code"><code class="es-code-body">To work out the common measure (number) of a left (number) with a right (number):
+  This value works only when the left is more than 0.
+  This value works only when the right is more than 0.
+  By the end, the answer is more than 0.
+  By the end, the answer is at most the left.
+  Let p be the left.
+  Let q be the right.
+  While p is not q:
+    Each time round, p is more than 0 and q is more than 0.
+    Each time round, p is at most the left and q is at most the right.
+    If p is more than q:
+      Subtract q from p.
+    Otherwise:
+      Subtract p from q.
+  The answer is p.
+
+Say "Common measure of 48 and 18: {the common measure of 48 with 18}."</code></pre><div class="es-snippet-bar"><button class="es-snippet-btn es-snippet-btn-primary" type="button">Prove it</button><button class="es-snippet-btn" type="button">Run it</button><button class="es-snippet-btn" type="button">Open in playground</button><span class="es-snippet-status">ready</span></div><pre class="es-snippet-live" hidden="hidden"></pre></figure><pre class="es-prose-output">Common measure of 48 and 18: 6.</pre><div class="es-prose-ledger"><p class="es-prose-ledger-head"><span>What </span><code>--prove</code><span> verified before running:</span></p><pre>line 9: holds: Each time round, p is more than 0 and q is more than 0.
+line 10: holds: Each time round, p is at most the left and q is at most the right.
+line 4: holds: By the end, the answer is more than 0.
+line 5: holds: By the end, the answer is at most the left.</pre></div><p><span>Both invariants hold on entry, are preserved by both branches of the loop, and together with </span><code>p is q</code><span> on exit prove both </span><code>By the end</code><span> promises.</span></p><h2 id="8-all-four-systems-together-a-promotion-guardrail-across-roles-complex-multi-role"><span>8. All four systems together: a promotion guardrail across roles </span><code>Complex · Multi-Role</code></h2><p>Here a domain analyst writes one salary-protection promise, an AI engineer wires a System 1 review judge, and an engineer (or AI coding agent) implements the promotion verb. If the implementation can ever cut someone's salary, the compiler rejects it before deployment.</p><h3 id="refused-failing-a-bad-adjustment-formula-can-cut-an-employee-s-salary"><strong>Refused</strong><span> · Failing: a bad adjustment formula can cut an employee's salary</span></h3><p>Suppose an edit replaces a capped raise with a fixed adjustment that subtracts a fee whenever the review score is low. The analyst's promise catches it immediately.</p><figure class="es-snippet"><pre class="es-code"><code class="es-code-body">An employee has a salary (money) and a level (number).
+An employee's salary is never less than $0.
+
+To award a raise (money) to an employee:
+  This verb works only when the raise is at least -$500.
+  This verb changes only the employee's salary.
+  By the end, the employee's salary is at least the employee's salary as it was.
+  By the end, the employee's level stayed the same.
+  Add the raise to the employee's salary.</code></pre><div class="es-snippet-bar"><button class="es-snippet-btn es-snippet-btn-primary" type="button">Prove it</button><button class="es-snippet-btn" type="button">Run it</button><button class="es-snippet-btn" type="button">Open in playground</button><span class="es-snippet-status">ready</span></div><pre class="es-snippet-live" hidden="hidden"></pre></figure><pre class="es-prose-refusal">Promises (line 7):
+
+    By the end, the employee's salary is at least the employee's salary as it was.
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+  This doesn't hold by the end in every case. When the raise is -$1 and the employee's salary starts at $0, the employee's salary ends up -$1.
+  The rule: a promise holds for every answer a judge, a model or a person could give, and for every value a verb is given. (See section 15.1.)</pre><p>The analyst does not need to inspect every formula: the prover finds a negative raise that breaks the no-pay-cut guarantee.</p><h3 id="proved-passing-system-0-rules-system-1-judgement-system-3-guarantee-in-one-source"><strong>Proved</strong><span> · Passing: System 0 rules + System 1 judgement + System 3 guarantee in one source</span></h3><p>Requiring non-negative raises and computing bonuses in System 0 makes every promise and the salary rule hold for every employee and every judge score.</p><figure class="es-snippet"><pre class="es-code"><code class="es-code-body">An employee has a salary (money) and a level (number).
+An employee's salary is never less than $0.
+
+There is an employee called Maya whose salary is $90,000 and whose level is 3.
+
+To award a raise (money) to an employee:
+  This verb works only when the raise is at least $0.
+  This verb changes only the employee's salary.
+  By the end, the employee's salary is at least the employee's salary as it was.
+  By the end, the employee's level stayed the same.
+  Add the raise to the employee's salary.
+
+Judge "Did Maya exceed expectations this year?" about Maya and let the rating (percent) be the chance.
+Let the bonus be $0.
+If the rating is at least 80%:
+  Set the bonus to $5,000.
+Otherwise if the rating is at least 50%:
+  Set the bonus to $2,000.
+
+In every case, the bonus is at least $0.
+Award the bonus to Maya.
+Say "Maya: {Maya's salary}, level {Maya's level}."</code></pre><div class="es-snippet-bar"><button class="es-snippet-btn es-snippet-btn-primary" type="button">Prove it</button><button class="es-snippet-btn" type="button">Run it</button><button class="es-snippet-btn" type="button">Open in playground</button><span class="es-snippet-status">ready</span></div><pre class="es-snippet-live" hidden="hidden"></pre></figure><pre class="es-prose-output">Maya: $95,000, level 3.</pre><div class="es-prose-ledger"><p class="es-prose-ledger-head"><span>What </span><code>--prove</code><span> verified before running:</span></p><pre>line 20: holds: In every case, the bonus is at least $0.
+line 9: holds: By the end, the employee's salary is at least the employee's salary as it was.
+line 10: holds: By the end, the employee's level stayed the same.
+Proved rule: An employee's salary is never less than $0.</pre></div><div class="es-prose-given"><p>Sample run answers (the proof itself covers every answer):</p><p>- The judge: 88%</p></div><p>Every role sees its own dimension of the same file: policy guarantees, exact accounting, probabilistic review bands, and compile-time verification.</p><h2 id="9-value-records-returning-verbs-across-all-four-systems-0-1-0-system-0-3"><span>9. Value records &amp; returning verbs across all four systems </span><code>0.1.0 · System 0–3</code></h2><p><span>In EnglishScript 0.1.0, System 3 proofs work directly over immutable </span><strong>value records</strong><span>, </span><strong>`a copy of ... whose ...`</strong><span> updates, structural equality, and </span><strong>returning verbs</strong><span> (</span><code>, giving (&lt;type&gt;):</code><span>) calling both System 1 (</span><code>Judge</code><span>) and System 2 (</span><code>Ask the model</code><span>).</span></p><h3 id="refused-failing-returning-a-model-s-unclamped-payout-breaks-the-cap"><strong>Refused</strong><span> · Failing: returning a model's unclamped payout breaks the cap</span></h3><p><span>A returning verb asks a model for a payout about an immutable </span><code>claim</code><span> record and returns the reply directly, violating its </span><code>By the end, the answer is at most $500.</code><span> promise.</span></p><figure class="es-snippet"><pre class="es-code"><code class="es-code-body">EnglishScript 0.1.
+
+A claim is a record with a customer (text) and a requested (money).
+
+To decide the payout for a request (claim), giving (money):
+  By the end, the answer is at least $0 and the answer is at most $500.
+  Ask the model "Suggest a payout." about the request and let the suggested (money) be the reply.
+  The answer is the suggested.</code></pre><div class="es-snippet-bar"><button class="es-snippet-btn es-snippet-btn-primary" type="button">Prove it</button><button class="es-snippet-btn" type="button">Run it</button><button class="es-snippet-btn" type="button">Open in playground</button><span class="es-snippet-status">ready</span></div><pre class="es-snippet-live" hidden="hidden"></pre></figure><pre class="es-prose-refusal">Promises (line 6):
+
+    By the end, the answer is at least $0 and the answer is at most $500.
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+  This doesn't hold by the end in every case. When the model gives the suggested -$1, the answer is -$1.
+  The rule: a promise holds for every answer a judge, a model or a person could give, and for every value a verb is given. (See section 15.1.)</pre><h3 id="proved-passing-clamping-the-reply-and-preserving-immutable-copies"><strong>Proved</strong><span> · Passing: clamping the reply and preserving immutable copies</span></h3><p><span>Clamping the model's reply inside System 0 and handling failures proves the returning verb's contract for every possible </span><code>Judge</code><span> probability, </span><code>Ask the model</code><span> reply, and immutable record copy.</span></p><figure class="es-snippet"><pre class="es-code"><code class="es-code-body">EnglishScript 0.1.
+
+A claim is a record with a customer (text) and a requested (money).
+
+To decide the payout for a request (claim), giving (money):
+  This verb changes nothing.
+  By the end, the answer is at least $0 and the answer is at most $500.
+  Try:
+    Judge "Is this claim legitimate?" about the request and let the sureness (percent) be the chance.
+    Ask the model "Suggest a payout." about the request and let the suggested (money) be the reply.
+    If the sureness is at least 80%:
+      If the suggested is less than $0:
+        The answer is $0.
+      If the suggested is more than $500:
+        The answer is $500.
+      The answer is the suggested.
+    The answer is $0.
+  If that fails:
+    The answer is $0.
+
+Let intake be a claim whose customer is "Ada" and whose requested is $320.
+Let revised be a copy of intake whose requested is $450.
+In every case, intake's requested is $320.
+In every case, revised's requested is $450.
+Decide the payout for revised and let payout be the result.
+In every case, payout is at least $0 and payout is at most $500.</code></pre><div class="es-snippet-bar"><button class="es-snippet-btn es-snippet-btn-primary" type="button">Prove it</button><button class="es-snippet-btn" type="button">Run it</button><button class="es-snippet-btn" type="button">Open in playground</button><span class="es-snippet-status">ready</span></div><pre class="es-snippet-live" hidden="hidden"></pre></figure><pre class="es-prose-output"></pre><div class="es-prose-ledger"><p class="es-prose-ledger-head"><span>What </span><code>--prove</code><span> verified before running:</span></p><pre>line 23: holds: In every case, intake's requested is $320.
+line 24: holds: In every case, revised's requested is $450.
+line 26: holds: In every case, payout is at least $0 and payout is at most $500.
+line 7: holds: By the end, the answer is at least $0 and the answer is at most $500.</pre></div><h2 id="running-the-prover-yourself">Running the prover yourself</h2><pre class="es-code"><code class="es-code-body">python -m englishscript program.english --prove
+python -m englishscript program.english --prove --write-case case.txt
+python -m englishscript program.english --model replay:case.txt</code></pre><p><code>--prove</code><span> checks every promise and rule without running the program and prints a complete ledger. </span><code>--write-case</code><span> saves the first failing case — a replayable JSON transcript for </span><code>Judge</code><span> failures or plain-English case notes for verb and value failures.</span></p><p><span>Read </span><a class="es-link" href="reference.html">section 15 of the grammar</a><span> for every promise form, or </span><a class="es-link" href="systems.html">Four systems</a><span> to see how System 3 fits with exact rules, judges, models and multiple team roles.</span></p></div></article></div></section><footer class="es-footer look-colophon" data-kind="footer" data-name="Site Footer"><p class="es-note look-finis-mark" data-kind="note" data-name="Footer Finis" role="status">Finis.</p><div class="es-prose look-colophon-note" data-kind="prose" data-name="Footer Note"><p><span>This entire site — markup, typography, vellum and candlelight themes, hash router, and live compiler workbench — is written in </span><strong>EnglishScript</strong><span> and runs on Pyodide WebAssembly. Also explore </span><a class="es-link" href="async_demo.html">Live Async Demo</a><span>, </span><a class="es-link" href="boulder/index.html">Boulder Field Lab</a><span>, </span><a class="es-link" href="research.html">Research &amp; Thesis</a><span>, </span><a class="es-link" href="fizzbuzz.html">FizzBuzz, Every Way</a><span>, </span><a class="es-link" href="web.html">Unified Web Language</a><span>, </span><a class="es-link" href="page.html">The Page Library</a><span>, </span><a class="es-link" href="vulkan.html">Vulkan Library</a><span>, </span><a class="es-link" href="editors.html">In an Editor</a><span>, and </span><a class="es-link" href="concerns.html">Risks and Questions</a><span>.</span></p></div></footer></div></section></main>
+<script>(function(){var k="es:theme",r=document.documentElement;function sync(){var dark=r.getAttribute('data-theme')==='dark';document.querySelectorAll('[data-es-theme-toggle]').forEach(function(b){var l=b.getAttribute(dark?'data-theme-dark-label':'data-theme-light-label');if(l)b.textContent=l;});}sync();document.addEventListener('click',function(ev){if(window.__esHydrated)return;var b=ev.target&&ev.target.closest?ev.target.closest('[data-es-theme-toggle]'):void 0;if(!b)return;var nxt=r.getAttribute('data-theme')==='dark'?'light':'dark';r.setAttribute('data-theme',nxt);try{localStorage.setItem(k,nxt);}catch(e){}sync();});if(typeof MutationObserver==='function'){new MutationObserver(function(){var cur=r.getAttribute('data-theme');if(cur==='light'||cur==='dark'){try{localStorage.setItem(k,cur);}catch(e){}sync();}}).observe(r,{attributes:true,attributeFilter:['data-theme']});}})();</script>
+<script>(function(){var pending;var capture=function(ev){if(!window.__esPendingClicks)window.__esPendingClicks=[];if(window.__esPendingClicks.length>=50)return;var b=ev.target&&ev.target.closest?ev.target.closest('[data-kind="button"]'):void 0;if(!b)return;var n=b.getAttribute('data-name')||'';var owner=b.closest('main')||document;var matches=Array.from(owner.querySelectorAll('[data-kind="button"]')).filter(function(x){return (x.getAttribute('data-name')||'')===n;});window.__esPendingClicks.push({name:n,index:Math.max(0,matches.indexOf(b))});};if(!window.__esClickCaptureInstalled){document.addEventListener('click',capture,true);window.__esClickCaptureInstalled=true;}document.addEventListener('click',function(ev){var button=ev.target&&ev.target.closest?ev.target.closest('.es-snippet-btn'):void 0;if(!button)return;if(!pending){var clickedIndex=Array.from(document.querySelectorAll('.es-snippet-btn')).indexOf(button);pending=import("./es-hydrate.js").then(function(m){document.removeEventListener('click',capture,true);window.__esClickCaptureInstalled=false;return m.hydrate("./","/proofs");}).then(function(){var buttons=Array.from(document.querySelectorAll('.es-snippet-btn')).filter(function(x){return !x.closest('[aria-hidden="true"]');});if(buttons[clickedIndex])buttons[clickedIndex].click();}).catch(function(error){pending=void 0;document.removeEventListener('click',capture,true);window.__esClickCaptureInstalled=false;if(window.__esPendingClicks)window.__esPendingClicks.length=0;if(document.getElementById('es-hydration-preview'))document.getElementById('es-hydration-preview').remove();if(!document.getElementById('es-hydration-error')){var box=document.createElement('p');box.id='es-hydration-error';box.setAttribute('role','alert');box.textContent='This example could not start its live features. '+(error&&error.message?error.message:'Please reload the page.');box.style.cssText='margin:1rem;padding:1rem;border:1px solid #b91c1c;color:#7f1d1d;background:#fff;';document.body.appendChild(box);}});}});})();</script>
 </body>
 </html>

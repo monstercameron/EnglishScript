@@ -389,7 +389,7 @@ def _coerce_runtime_value(value, type_name: str, currencies: dict, compiler=None
     raise ValueError(f'Values of type "{base_type}" are not supported as host inputs.')
 
 
-def _format_proof_failure(results: list) -> str:
+def _format_proof_failure(results: list, source_lines: tuple[str, ...] = ()) -> str:
     messages = []
     for res in results:
         if res.status == "holds":
@@ -401,6 +401,23 @@ def _format_proof_failure(results: list) -> str:
             parts = [f"{k} is {v}" for k, v in res.counterexample.items()]
             if parts:
                 msg = f"When {', '.join(parts)}: {msg}"
+        reason_sentences = []
+        if source_lines:
+            for match in re.finditer(r"\bline\s+([0-9]+)\b", msg, re.I):
+                idx = int(match.group(1)) - 1
+                if 0 <= idx < len(source_lines):
+                    candidate_text = source_lines[idx].strip()
+                    if candidate_text and candidate_text not in msg and candidate_text not in reason_sentences:
+                        reason_sentences.append(candidate_text)
+        line_text = getattr(res.line, "text", "").strip() if res.line is not None else ""
+        prefix_parts = []
+        if line_text and line_text not in msg:
+            prefix_parts.append(f'At "{line_text}"')
+        if reason_sentences:
+            joined = '", "'.join(reason_sentences)
+            prefix_parts.append(f'because of "{joined}"')
+        if prefix_parts:
+            msg = f'{" ".join(prefix_parts)}: {msg}'
         if msg not in messages:
             messages.append(msg)
     if not messages:
@@ -777,8 +794,9 @@ def verify_candidate_rewrite(
     unknowns = [r for r in results if r.status == "unknown"]
     other_bad = [r for r in results if r.status not in ("holds", "fails", "unknown")]
 
+    source_lines = tuple(program_source.splitlines())
     if failing or other_bad:
-        return None, _format_proof_failure(failing + other_bad)
+        return None, _format_proof_failure(failing + other_bad, source_lines)
 
     backend = "prover"
     if unknowns:
@@ -788,12 +806,12 @@ def verify_candidate_rewrite(
             if lean_ok:
                 backend = "lean4"
             else:
-                base_msg = _format_proof_failure(unknowns)
+                base_msg = _format_proof_failure(unknowns, source_lines)
                 if lean_note:
                     return None, f"{base_msg} {lean_note}"
                 return None, base_msg
         else:
-            return None, _format_proof_failure(unknowns)
+            return None, _format_proof_failure(unknowns, source_lines)
 
     if not results:
         return None, "No verification checks ran for the candidate rewrite."
@@ -821,6 +839,21 @@ def verify_candidate_rewrite(
 
     candidate_sha256 = _sha256_text(textwrap.dedent(candidate_source).strip())
     proof_summary = _build_proof_summary(results, backend)
+    from .prover import SCall
+    called_helpers = set()
+    queue = [owner]
+    seen_procs = {id(owner)}
+    while queue:
+        cur = queue.pop()
+        for node in _walk_sym_nodes(getattr(cur, "sym_body", ())):
+            if isinstance(node, SCall) and node.proc is not None:
+                callee = node.proc
+                if callee.verb != slot.verb_id:
+                    called_helpers.add(callee.verb)
+                if id(callee) not in seen_procs:
+                    seen_procs.add(id(callee))
+                    queue.append(callee)
+    proof_summary["called_helpers"] = sorted(called_helpers)
     return (
         VerifiedImpl(
             verb_id=slot.verb_id,

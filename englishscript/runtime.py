@@ -347,6 +347,10 @@ class World:
         self.formal_assumptions = []
         self.revisions = {}
         self.pending_swaps = {}
+        self.revision_compiler = None
+        self.revision_previous = {}
+        self.revision_trials = {}
+        self.revision_rollback_reasons = {}
         self.code_epoch = 0
         self.revision_fuel = None
         self.external_spend = {}

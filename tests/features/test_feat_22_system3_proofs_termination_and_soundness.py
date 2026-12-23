@@ -30,9 +30,18 @@ class TestFeat22System3ProofsTerminationAndSoundness(unittest.TestCase):
         self.assertTrue(any("risk" in k for k in matching[0].counterexample))
         assert_refused(self, falsified_src, fragment="doesn't hold", check_linter=False)
 
-        unknown_src = (
+        known_text_src = (
             'Let word be "hello".\n'
             'In every case, word contains "ell".\n'
+        )
+        assert_proves(self, known_text_src)
+        assert_proof_fails(self, known_text_src.replace('"ell"', '"elx"'), status="fails")
+
+        unknown_src = (
+            "To shout a word (text):\n"
+            '  In every case, the word contains "ell".\n'
+            "  Say the word.\n"
+            'Shout "hello".\n'
         )
         assert_proof_fails(self, unknown_src, status="unknown")
 

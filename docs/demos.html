@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#f5eedc">
-<title>Demos &amp; new syntax — EnglishScript</title>
+<title>Demos — EnglishScript</title>
 <link rel="canonical" href="https://monstercameron.github.io/EnglishScript/demos.html">
 <link rel="icon" href="assets/favicon.ico">
 <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
 <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png">
-<meta property="og:title" content="Demos &amp; new syntax — EnglishScript">
-<meta property="og:description" content="Runnable demos of maps, sets, dates, tagged unions, components, keyed lists, and live Pyodide async.">
+<meta property="og:title" content="Demos — EnglishScript">
+<meta property="og:description" content="Maps, sets, dates, tagged unions, cleanup blocks, encapsulated components, keyed lists, and live Pyodide async — runnable right here in English.">
 <meta property="og:url" content="https://monstercameron.github.io/EnglishScript/demos.html">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="EnglishScript">
@@ -20,20 +20,250 @@
 <meta property="og:image:height" content="630">
 <meta property="og:image:type" content="image/png">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Demos &amp; new syntax — EnglishScript">
-<meta name="twitter:description" content="Runnable demos of maps, sets, dates, tagged unions, components, keyed lists, and live Pyodide async.">
+<meta name="twitter:title" content="Demos — EnglishScript">
+<meta name="twitter:description" content="Maps, sets, dates, tagged unions, cleanup blocks, encapsulated components, keyed lists, and live Pyodide async — runnable right here in English.">
 <meta name="twitter:image" content="https://monstercameron.github.io/EnglishScript/assets/social-preview.png">
 <meta name="twitter:image:alt" content="EnglishScript and a dragon program written in English.">
-<meta name="description" content="Runnable demos of maps, sets, dates, tagged unions, components, keyed lists, and live Pyodide async.">
-<meta http-equiv="refresh" content="0;url=./#/demos">
-<style>
-  body { margin: 0; min-height: 100dvh; display: flex; align-items: center; justify-content: center;
-         background: #f5eedc; color: #2a2118; font: 1.25rem/1.5 Georgia, serif; text-align: center; padding: 24px; }
-  a { color: #8f1d14; }
-</style>
-<script>location.replace("./#/demos" + (location.hash || ""));</script>
+<meta name="description" content="Maps, sets, dates, tagged unions, cleanup blocks, encapsulated components, keyed lists, and live Pyodide async — runnable right here in English.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;0,600;1,400;1,500&amp;family=IM+Fell+English:ital@0;1&amp;family=IM+Fell+English+SC&amp;family=UnifrakturMaguntia&amp;display=swap">
+<link rel="stylesheet" href="style.css">
+<script>(function(){var k="es:theme",r=document.documentElement;try{var s=localStorage.getItem(k);if(s==='light'||s==='dark')r.setAttribute('data-theme',s);}catch(e){}})();</script>
 </head>
 <body>
-<p>Opening <a href="./#/demos">Demos &amp; new syntax — EnglishScript</a>…</p>
+<main id="englishscript-page"><section class="es-panel look-site-shell" data-kind="panel" data-name="Root Shell"><div class="es-panel-body"><nav class="es-navigation look-nav-bar" data-kind="navigation" data-name="Top Nav"><section class="es-panel look-nav-inner" data-kind="panel" data-name="Top Nav Inner"><div class="es-panel-body"><a class="es-link look-nav-home" data-kind="link" data-name="Nav Brand" href="index.html">EnglishScript</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav Red" href="red/index.html">Play Pokémon Red</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav Treatise" href="index.html">The treatise</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav Playground" href="playground.html">The playground</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav Demos" href="demos.html" aria-current="page">Demos</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav Todo" href="todo.html">A page</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav Compare" href="compare.html">Compared</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav Opposition" href="opposition.html">The opposition</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav Systems" href="systems.html">Four systems</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav Proofs" href="proofs.html">Proofs</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav Grammar" href="reference.html">The grammar</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav How" href="how.html">The machinery</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav Studio" href="studio/">Studio</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav Source" href="https://github.com/monstercameron/EnglishScript" target="_blank" rel="noopener noreferrer">The source</a><button class="es-button look-theme-button" type="button" data-kind="button" data-name="Theme Toggle" data-es-theme-toggle="true" data-theme-light-label="Candlelight" data-theme-dark-label="Vellum">Candlelight</button></div></section></nav><section class="es-panel look-doc-grid" data-kind="panel" data-name="Doc View"><div class="es-panel-body"><aside class="es-sidebar look-toc-sidebar" data-kind="sidebar" data-name="Doc Sidebar"><p class="es-note look-toc-title" data-kind="note" data-name="Doc Contents Title" role="status">Contents</p><div class="es-prose" data-kind="prose" data-name="Doc Contents Prose"><ul><li><a class="es-link" href="#1-typed-maps-and-sets">1. Typed Maps and Sets</a></li><li><a class="es-link" href="#2-tagged-unions-with-exhaustive-narrowing">2. Tagged Unions with Exhaustive Narrowing</a></li><li><a class="es-link" href="#3-dates-ordering-projection-and-statistics">3. Dates, Ordering, Projection and Statistics</a></li><li><a class="es-link" href="#4-catchless-cleanup-inline-conditionals-and-json">4. Catchless Cleanup, Inline Conditionals and JSON</a></li><li><a class="es-link" href="#5-qualified-chapter-aliases">5. Qualified Chapter Aliases</a></li><li><a class="es-link" href="#6-encapsulated-components-and-declarative-keyed-lists">6. Encapsulated Components and Declarative Keyed Lists</a></li><li><a class="es-link" href="#7-live-pyodide-async-debouncing-and-browser-fetch">7. Live Pyodide Async, Debouncing and Browser Fetch</a></li><li><a class="es-link" href="#7-englishscript-0-1-0-value-records-returning-verbs-self-hosting">7. EnglishScript 0.1.0 — Value Records, Returning Verbs &amp; Self-Hosting</a></li><li><a class="es-link" href="#8-englishscript-1-0-0-refinements-generics-contracts-privacy-multi-currency-seeded-randomness">8. EnglishScript 1.0.0 — Refinements, Generics, Contracts, Privacy, Multi-Currency &amp; Seeded Randomness</a></li></ul></div><hr class="es-divider" data-kind="divider" data-name="Doc Sidebar Rule"><p class="es-note look-toc-title" data-kind="note" data-name="Doc Sidebar Title" role="status">Library &amp; Documents</p><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Systems" href="systems.html">Four Systems</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Proofs" href="proofs.html">Proofs (Live Demos)</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Research" href="research.html">Research &amp; Thesis</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Proofs Spec" href="proofs-spec.html">Proofs Specification</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Compare" href="compare.html">Beside JS &amp; Java</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Opposition" href="opposition.html">The Opposition</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Fizz" href="fizzbuzz.html">FizzBuzz, Every Way</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Grammar" href="reference.html">The Grammar</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link How" href="how.html">The Machinery</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Page" href="page.html">The Page Library</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Web" href="web.html">Unified Web Language</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Vulkan" href="vulkan.html">The Vulkan Library</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Editors" href="editors.html">In an Editor</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Concerns" href="concerns.html">Risks &amp; Questions</a></aside><article class="es-article look-doc-article" data-kind="article" data-name="Doc Main"><h1 class="es-heading look-page-heading" data-kind="heading" data-name="Doc Heading">Demos &amp; New Syntax</h1><p class="es-paragraph look-standfirst" data-kind="paragraph" data-name="Doc Standfirst">Maps, sets, dates, tagged unions, cleanup blocks, encapsulated components, keyed lists, and live Pyodide async — runnable right here in English.</p><div class="es-prose" data-kind="prose" data-name="Doc Prose"><p><span>EnglishScript pairs strict, single-meaning English with the day-to-day ergonomics of Go and JavaScript: typed maps and sets, tagged unions with flow narrowing, calendar dates, sorting and projection, catchless cleanup blocks, JSON serialization, qualified module aliases, encapsulated UI components, declarative keyed lists, and live Pyodide </span><code>async</code><span>/</span><code>await</code><span> with debouncing and browser fetch.</span></p><p><span>Every numbered example below runs live in your browser with the real compiler — press </span><strong>Run</strong><span> or </span><strong>Open in playground</strong><span> on any card, or launch the standalone single-HTML web apps:</span></p><ul><li><strong>[Open Live Async, Fetch &amp; Components App](async_demo.html)</strong><span> — live debounced search with automatic cancellation, browser </span><code>fetch</code><span> via Pyodide, background clock ticks, dates, tagged unions, and keyed components in one standalone HTML file.</span></li><li><strong>[Open EnglishScript Studio](studio.html)</strong><span> — complete expense tracker with palettes, looks, modal dialogs, hash routing, and System 3 proofs.</span></li><li><strong>[Open the Playground](playground.html)</strong><span> — load </span><code>EnglishScript 1.0 showcase</code><span>, </span><code>Maps, sets, tagged unions &amp; JSON</code><span>, </span><code>Release calendar (dates &amp; ordering)</code><span>, </span><code>Reusable components &amp; keyed lists</code><span>, or </span><code>Async, fetch &amp; components in Pyodide</code><span> from the menu and click </span><strong>Run</strong><span>, </span><strong>Prove</strong><span>, or </span><strong>Mount page</strong><span>.</span></li></ul><h2 id="1-typed-maps-and-sets">1. Typed Maps and Sets</h2><p><span>Maps (</span><code>map from K to V</code><span>) and sets (</span><code>set of T</code><span>) replace boilerplate lookup tables. Missing keys always yield an optional value, so </span><code>or else</code><span> makes every lookup safe before the program runs.</span></p><figure class="es-snippet"><pre class="es-code"><code class="es-code-body">Let stock be an empty map from text to number.
+Set the entry for "lantern" in stock to 5.
+Set the entry for "compass" in stock to 2.
+Set the entry for "lantern" in stock to (the entry for "lantern" in stock or else 0) - 2.
+
+Let tags be a set of "fragile", "priority" and "fragile".
+Add "insured" to tags.
+Add "priority" to tags.
+
+Let lanterns be the entry for "lantern" in stock or else 0.
+Let missing be the entry for "rope" in stock or else 0.
+Let tag summary be (tags in order) joined with ", ".
+Let keys summary be (the keys of stock) joined with ", ".
+
+Say "Lanterns: {lanterns}, rope: {missing} (keys: {keys summary})."
+Say "Tags ({the number of items in tags}): {tag summary}."
+For example, lanterns is 3.
+For example, the number of items in tags is 3.</code></pre><div class="es-snippet-bar"><button class="es-snippet-btn es-snippet-btn-primary" type="button">Run it</button><button class="es-snippet-btn" type="button">Open in playground</button><span class="es-snippet-status">ready</span></div><pre class="es-snippet-live" hidden="hidden"></pre></figure><pre class="es-prose-output">Lanterns: 3, rope: 0 (keys: lantern, compass).
+Tags (3): fragile, insured, priority.</pre><h2 id="2-tagged-unions-with-exhaustive-narrowing">2. Tagged Unions with Exhaustive Narrowing</h2><p><span>Like TypeScript discriminated unions or Go sum-type patterns, a multi-line </span><code>is one of:</code><span> declares variants that carry their own typed payloads. Inside each </span><code>For &lt;variant&gt;:</code><span> branch of </span><code>Depending on</code><span>, the compiler narrows the value so payload fields are statically verified.</span></p><figure class="es-snippet"><pre class="es-code"><code class="es-code-body">A loadstate is one of:
+  idle.
+  loading.
+  ready with a count (number) and a summary (text).
+  failed with a reason (text).
+
+To report a current (loadstate):
+  Depending on the current:
+    For idle:
+      Say "Idle."
+    For loading:
+      Say "Loading..."
+    For ready:
+      Say "Ready ({the current's count}): {the current's summary}."
+    For failed:
+      Say "Failed: {the current's reason}."
+
+Let state (loadstate) be idle.
+Report state.
+Set state to ready whose count is 12 and whose summary is "12 issues matched".
+Report state.
+Set state to failed whose reason is "server timed out".
+Report state.</code></pre><div class="es-snippet-bar"><button class="es-snippet-btn es-snippet-btn-primary" type="button">Run it</button><button class="es-snippet-btn" type="button">Open in playground</button><span class="es-snippet-status">ready</span></div><pre class="es-snippet-live" hidden="hidden"></pre></figure><pre class="es-prose-output">Idle.
+Ready (12): 12 issues matched.
+Failed: server timed out.</pre><h2 id="3-dates-ordering-projection-and-statistics">3. Dates, Ordering, Projection and Statistics</h2><p><span>Calendar dates are a first-class type with arithmetic (</span><code>days after</code><span>, </span><code>days before</code><span>, </span><code>the days from ... to ...</code><span>, </span><code>the weekday of</code><span>) and comparisons (</span><code>comes before</code><span>, </span><code>comes after</code><span>). Collections can be sorted by any property (</span><code>in order of</code><span>), projected (</span><code>the label of each ... in ...</code><span>), and summarized (</span><code>the smallest of</code><span>, </span><code>the largest of</code><span>, </span><code>the average of</code><span>).</span></p><figure class="es-snippet"><pre class="es-code"><code class="es-code-body">A milestone has a label (text), a due (date), and a score (number).
+
+Let kickoff be the date "2026-03-01".
+Let beta be 14 days after kickoff.
+Let launch be 28 days after kickoff.
+Let freeze be 3 days before launch.
+
+There is a milestone called PublicLaunch whose label is "Public Launch" and whose due is launch and whose score is 95.
+There is a milestone called CodeFreeze whose label is "Code Freeze" and whose due is freeze and whose score is 80.
+There is a milestone called PrivateBeta whose label is "Private Beta" and whose due is beta and whose score is 70.
+
+Let schedule be a list of PublicLaunch, CodeFreeze, and PrivateBeta.
+Let ordered be schedule in order of due.
+Let labels be the label of each milestone in ordered.
+Let timeline be labels joined with " -&gt; ".
+Let scores be the score of each milestone in ordered.
+
+Say "Kickoff: {kickoff} ({the weekday of kickoff})."
+Say "Timeline: {timeline}."
+Say "Span: {the days from kickoff to launch} days."
+Say "Scores: min {the smallest of scores or else 0}, max {the largest of scores or else 0}, avg {the average of scores or else 0}."
+For example, the days from kickoff to beta is 14.</code></pre><div class="es-snippet-bar"><button class="es-snippet-btn es-snippet-btn-primary" type="button">Run it</button><button class="es-snippet-btn" type="button">Open in playground</button><span class="es-snippet-status">ready</span></div><pre class="es-snippet-live" hidden="hidden"></pre></figure><pre class="es-prose-output">Kickoff: 2026-03-01 (Sunday).
+Timeline: Private Beta -&gt; Code Freeze -&gt; Public Launch.
+Span: 28 days.
+Scores: min 70, max 95, avg 81.6667.</pre><h2 id="4-catchless-cleanup-inline-conditionals-and-json">4. Catchless Cleanup, Inline Conditionals and JSON</h2><p><code>Try: ... Either way:</code><span> guarantees cleanup runs on both success and failure (like Go's </span><code>defer</code><span> or JS </span><code>try ... finally</code><span>) while preserving transactional rollback on outer </span><code>If that fails:</code><span> recovery. Inline conditionals, </span><code>clamped between</code><span>, and typed </span><code>the json of</code><span> / </span><code>from json as</code><span> complete everyday data handling.</span></p><figure class="es-snippet"><pre class="es-code"><code class="es-code-body">Let stock be an empty map from text to number.
+Set the entry for "lantern" in stock to 5.
+
+To reserve a sku (text) with a quantity (number):
+  Let available be the entry for the sku in stock or else 0.
+  Try:
+    If the quantity is more than available:
+      Fail because "only {available} left for {the sku}".
+    Let remaining be (available - the quantity) clamped between 0 and 100.
+    Set the entry for the sku in stock to remaining.
+  Either way:
+    Say "Checked {the sku}."
+
+Reserve "lantern" with 2.
+Try:
+  Reserve "lantern" with 9.
+If that fails:
+  Say "Refused: {the problem}"
+
+Let left be the entry for "lantern" in stock or else 0.
+Let status be "in stock" if left is more than 0, otherwise "sold out".
+Let encoded be the json of stock.
+Let restored be encoded from json as (map from text to number).
+
+Say "Lanterns: {left} ({status})."
+Say "JSON: {encoded}"
+If restored is not nothing:
+  For example, (the entry for "lantern" in restored or else 0) is 3.</code></pre><div class="es-snippet-bar"><button class="es-snippet-btn es-snippet-btn-primary" type="button">Run it</button><button class="es-snippet-btn" type="button">Open in playground</button><span class="es-snippet-status">ready</span></div><pre class="es-snippet-live" hidden="hidden"></pre></figure><pre class="es-prose-output">Checked lantern.
+Checked lantern.
+Refused: only 3 left for lantern
+Lanterns: 3 (in stock).
+JSON: {"lantern": 3}</pre><h2 id="5-qualified-chapter-aliases">5. Qualified Chapter Aliases</h2><p>Large projects can import two chapters that define overlapping names without conflict, using Go-style aliases:</p><pre class="es-code"><code class="es-code-body">Use the billing chapter as billing.
+Use the shipping chapter as shipping.
+
+Let subtotal be billing's quote for 3 items.
+Let postage be shipping's quote for 3 items.
+Say "Total: {subtotal + postage}."</code></pre><p><span>See </span><a class="es-link" href="reference.html">the grammar</a><span> (§16) for full namespace qualification rules for kinds, adjectives, verbs, and worked-out properties.</span></p><h2 id="6-encapsulated-components-and-declarative-keyed-lists">6. Encapsulated Components and Declarative Keyed Lists</h2><p><span>UI components are declared with </span><code>Inside each &lt;kind&gt;:</code><span> so every widget owns its private DOM elements, reactive </span><code>Keep</code><span> rules, and scoped </span><code>Whenever</code><span> event handlers. Pair them with </span><code>Keep a &lt;widget&gt; for each ...:</code><span> for automatic keyed reconciliation — sorting, filtering, adding, and removing items without losing local component state.</span></p><pre class="es-code"><code class="es-code-body">A taskrow is a kind of panel.
+A taskrow has a task (task), a caption (text), and a hits (number).
+A taskrow starts with a hits of 0.
+
+Inside each taskrow:
+  There is a note called Display whose wording is its caption.
+  There is a button called Bump whose label is "Bump (0)".
+  There is a button called Drop whose label is "Remove".
+  Keep Display's wording as "{its caption} (bumps: {its hits})".
+  Keep Bump's label as "Bump ({its hits})".
+  Whenever Bump is pressed:
+    Add 1 to its hits.
+  Whenever Drop is pressed:
+    Remove its task.
+
+Inside TaskItems:
+  Keep a taskrow, dressed as Card Box, for each open task in order of priority:
+    task is the task.
+    caption is its title.</code></pre><p><span>Load </span><strong>Reusable components &amp; keyed lists</strong><span> in </span><a class="es-link" href="playground.html">the playground</a><span> and press </span><strong>Mount page</strong><span>, or try it live in </span><strong>[the Async &amp; Components Demo](async_demo.html)</strong><span>.</span></p><h2 id="7-live-pyodide-async-debouncing-and-browser-fetch">7. Live Pyodide Async, Debouncing and Browser Fetch</h2><p><span>Single-HTML apps run on Pyodide's live browser event loop (</span><code>run_async</code><span>). Handlers support </span><code>after &lt;N&gt; milliseconds of stillness</code><span> debouncing, </span><code>stopping any earlier run</code><span> automatic task cancellation, </span><code>Wait &lt;N&gt; milliseconds.</code><span>, background </span><code>Meanwhile:</code><span> / </span><code>Every &lt;N&gt; milliseconds</code><span> loops, and non-blocking </span><code>Ask the web for ...</code><span> calls backed by </span><code>pyodide.http.pyfetch</code><span>:</span></p><pre class="es-code"><code class="es-code-body">Whenever Query is changed, after 250 milliseconds of stillness, stopping any earlier run:
+  Set current state to loading.
+  Show the current state.
+  Wait 120 milliseconds.
+  Let term be Query's wording.
+  Set current state to ready whose count is runs and whose summary is "matched {term}".
+  Show the current state.
+
+Whenever PingServer is pressed, stopping any earlier run:
+  Try:
+    Ask the web for "status.json" and let the report (status) be the reply.
+    Set FetchOut's wording to "Server: {the report's server} v{the report's version}".
+  If that fails:
+    Set FetchOut's wording to "Fetch error: {the problem}".
+
+Meanwhile:
+  Every 500 milliseconds until ticks is 10000:
+    Add 1 to ticks.
+    Set ClockNote's wording to "Ticks: {ticks}".</code></pre><p><span>Try all three running together in real WebAssembly right now: </span><strong>[Open Live Async, Fetch &amp; Components App](async_demo.html)</strong><span>, or read the full web specification in </span><strong>[Unified Web Language](WEB.md)</strong><span>.</span></p><h2 id="7-englishscript-0-1-0-value-records-returning-verbs-self-hosting">7. EnglishScript 0.1.0 — Value Records, Returning Verbs &amp; Self-Hosting</h2><p><span>EnglishScript </span><strong>0.1.0</strong><span> adds the language primitives needed to write compilers, tools, and verified 4-system applications cleanly in plain English:</span></p><ul><li><strong>Version header &amp; CLI:</strong><span> optional line-1 </span><code>EnglishScript 0.1.</code><span>, </span><code>--version</code><span>, </span><code>--</code><span> CLI arguments, </span><code>Say ... to the error stream.</code><span>, </span><code>End the program with status &lt;n&gt;.</code><span>, and </span><code>Use the system library.</code><span> for native filesystem, base64, and SHA-256 access.</span></li><li><strong>Immutable value records (`is a record with`):</strong><span> structural value equality, </span><code>a copy of ... whose ...</code><span> updates, zero global-world overhead, and full support across JSON, System 1, System 2, and System 3 proofs.</span></li><li><strong>Recursive types &amp; mutual recursion:</strong><span> self-referential kinds, recursive records, mutually recursive tagged unions, and mutually recursive verbs / worked-out values.</span></li><li><strong>Effectful returning verbs (`, giving (&lt;type&gt;):`):</strong><span> explicit result handling (</span><code>and let ... be the result</code><span>, </span><code>and set ... to the result</code><span>, or </span><code>and ignore the result</code><span>) with </span><code>By the end, the answer ...</code><span> contracts checked by System 3.</span></li><li><strong>Lexing, nested containers &amp; rational math:</strong><span> 1-based inclusive </span><code>letters ... to ... of</code><span> / </span><code>items ... to ... of</code><span>, </span><code>split by</code><span>, </span><code>trimmed</code><span>, </span><code>the position of ... in ...</code><span>, </span><code>the character code of</code><span> / </span><code>the character for</code><span>, character predicates (</span><code>is a digit</code><span>, </span><code>is whitespace</code><span>, ...), indexed </span><code>For each ... at pos in ...</code><span>, and </span><code>numerator</code><span> / </span><code>denominator</code><span> / </span><code>greatest common divisor</code><span>.</span></li></ul><figure class="es-snippet"><pre class="es-code"><code class="es-code-body">EnglishScript 0.1.
+
+A token is a record with:
+  a kind (text).
+  a lexeme (text).
+  a position (number).
+
+An expr is one of:
+  lit with a value (number).
+  sum with a left (expr) and a right (expr).
+
+To work out the eval (number) of an e (expr):
+  Depending on the e:
+    For lit:
+      The answer is the e's value.
+    For sum:
+      The answer is (the eval of (the e's left)) + (the eval of (the e's right)).
+
+To tag a source (text), giving (list of tokens):
+  Let parts be (the source trimmed) split by " ".
+  Let out be an empty list of tokens.
+  For each word at pos in parts:
+    Let k be "number" if (letters 1 to 1 of word) is a digit, otherwise "word".
+    Add (a token whose kind is k and whose lexeme is word and whose position is pos) to out.
+  The answer is out.
+
+Tag "  42 plus 8  " and let stream be the result.
+For each tok in stream:
+  Say "{tok's position}: {tok's kind}({tok's lexeme})"
+
+Let tree (expr) be sum whose left is (lit whose value is 42) and whose right is (lit whose value is 8).
+Say "Eval: {the eval of tree}, gcd(24, 36) = {the greatest common divisor of 24 and 36}."</code></pre><div class="es-snippet-bar"><button class="es-snippet-btn es-snippet-btn-primary" type="button">Run it</button><button class="es-snippet-btn" type="button">Open in playground</button><span class="es-snippet-status">ready</span></div><pre class="es-snippet-live" hidden="hidden"></pre></figure><pre class="es-prose-output">1: number(42)
+2: word(plus)
+3: number(8)
+Eval: 50, gcd(24, 36) = 12.</pre><p><span>Try the full 120-line recursive-descent </span><strong>[Mini Expression Compiler](playground.html#mini_compiler)</strong><span> or the </span><strong>[Four Systems 0.1.0 Guardrail](playground.html#four_systems)</strong><span> directly in the playground, or read </span><strong>[Section 17 of the grammar](reference.html#s17)</strong><span>.</span></p><h2 id="8-englishscript-1-0-0-refinements-generics-contracts-privacy-multi-currency-seeded-randomness">8. EnglishScript 1.0.0 — Refinements, Generics, Contracts, Privacy, Multi-Currency &amp; Seeded Randomness</h2><p><span>EnglishScript </span><strong>1.0.0</strong><span> consolidates the natural-English grammar and closes the loop across all four systems with zero new reserved words:</span></p><ul><li><strong>Natural English grammar:</strong><span> multi-line indented sentences, multi-word kinds (</span><code>bank account</code><span>, </span><code>purchase order</code><span>), targeted phrase-boundary disambiguation, plural possessives (</span><code>Orders' cursor</code><span>), and unified exhaustive pattern matching with inline conditional narrowing.</span></li><li><strong>Refinement types, immutability &amp; privacy:</strong><span> constrained value types (</span><code>A discount is a percent between 0% and 100%.</code><span>), </span><code>permanent</code><span> entity properties, explicit </span><code>is the same ... as</code><span> vs. </span><code>has the same values as</code><span>, </span><code>private</code><span> / </span><code>confidential</code><span> static dataflow protection, </span><code>Together as one change:</code><span> atomic blocks, and </span><code>provably never</code><span> / </span><code>provably always</code><span> mandatory compile-time invariants.</span></li><li><strong>Generics, behavioral contracts &amp; transforms:</strong><span> parameterized records and tagged unions (</span><code>result of any value type</code><span>, </span><code>page of any item type</code><span>), behavioral contracts (</span><code>must know how to:</code><span> / </span><code>must promise that:</code><span>), declarative </span><code>where</code><span> filtering, and effect-bounded first-class verbs (</span><code>transformed by</code><span>, </span><code>kept by</code><span>).</span></li><li><strong>Four-system boundaries &amp; infrastructure:</strong><span> explicit verb capability declarations (</span><code>This verb may ask a model.</code><span>, </span><code>This verb uses no network.</code><span>), </span><code>Ask the model ... where ...</code><span> validation, </span><code>On success</code><span> / </span><code>On failure</code><span> contracts, recursive termination (</span><code>Each recursive call uses a smaller ...</code><span>), world and collection quantification (</span><code>every</code><span>, </span><code>no</code><span>, </span><code>at least one</code><span>) + </span><code>No two ... may have the same ...</code><span> uniqueness, </span><code>Try up to &lt;n&gt; times</code><span> retries, isolated multi-currency money (</span><code>USD</code><span>, </span><code>EUR</code><span>, </span><code>GBP</code><span>, </span><code>JPY</code><span>, custom currencies + </span><code>converted to ... at ...</code><span>), and seeded replayable randomness (</span><code>Use the random library.</code><span>).</span></li></ul><figure class="es-snippet"><pre class="es-code"><code class="es-code-body">EnglishScript 1.0.
+Use the random library.
+
+A discount is a percent between 0% and 100%.
+A positive amount is USD that is always positive.
+A euro price is EUR that is never negative.
+
+A bank account has a permanent account code (text),
+  a balance (USD),
+  and a private routing key (text).
+A bank account's balance is provably never less than $0.
+
+A result of any value type is one of:
+  success with a value of that type.
+  failure with a reason (text).
+
+A payment provider must know how to:
+  charge an amount (positive amount) from an account (bank account), giving (result of text).
+
+A payment provider must promise that:
+  For charge:
+    This verb produces no external effects.
+    This verb changes only the account's balance.
+    On failure, the account's balance stayed the same.
+
+Local Ledger is a payment provider:
+  To charge an amount (positive amount) from an account (bank account), giving (result of text):
+    This verb produces no external effects.
+    This verb changes only the account's balance.
+    On failure, the account's balance stayed the same.
+    Together as one change:
+      If the account's balance is less than the amount:
+        The answer is failure whose reason is "Not enough balance.".
+      Subtract the amount from the account's balance.
+      The answer is success whose value is "PAID-{the account's account code}".
+
+Seed randomness with 42.
+Draw a whole number from 1 to 100 and let ticket be the result.
+
+There is a bank account called Ada Vault
+  whose account code is "ACC-01",
+  whose balance is $200,
+  and whose routing key is "SECRET-99".
+
+Let item price (euro price) be €100.
+Let cut (discount) be 10%.
+Let base usd be item price converted to USD at 1.1.
+Let final usd be base usd - (cut of base usd).
+
+Try up to 3 times:
+  If final usd is more than $0:
+    In Local Ledger, charge final usd from Ada Vault and let receipt be the result.
+    Depending on receipt:
+      For success:
+        Say "Confirmed: {receipt's value} for {final usd} (ticket #{ticket}, left {Ada Vault's balance})."
+      For failure:
+        Say "Declined: {receipt's reason}"
+If that fails:
+  Say "Retry failed: {the problem}"</code></pre><div class="es-snippet-bar"><button class="es-snippet-btn es-snippet-btn-primary" type="button">Prove it</button><button class="es-snippet-btn" type="button">Run it</button><button class="es-snippet-btn" type="button">Open in playground</button><span class="es-snippet-status">ready</span></div><pre class="es-snippet-live" hidden="hidden"></pre></figure><pre class="es-prose-output">Confirmed: PAID-ACC-01 for $99 (ticket #14, left $101).</pre><p><span>Load </span><strong>`EnglishScript 1.0 showcase`</strong><span> in </span><a class="es-link" href="playground.html">the playground</a><span> and press </span><strong>Run</strong><span> or </span><strong>Prove</strong><span> to explore the full 1.0.0 checkout program, or see live 1.0.0 verification demos in </span><a class="es-link" href="proofs.html">Proofs</a><span>.</span></p></div></article></div></section><footer class="es-footer look-colophon" data-kind="footer" data-name="Site Footer"><p class="es-note look-finis-mark" data-kind="note" data-name="Footer Finis" role="status">Finis.</p><div class="es-prose look-colophon-note" data-kind="prose" data-name="Footer Note"><p><span>This entire site — markup, typography, vellum and candlelight themes, hash router, and live compiler workbench — is written in </span><strong>EnglishScript</strong><span> and runs on Pyodide WebAssembly. Also explore </span><a class="es-link" href="async_demo.html">Live Async Demo</a><span>, </span><a class="es-link" href="boulder/index.html">Boulder Field Lab</a><span>, </span><a class="es-link" href="research.html">Research &amp; Thesis</a><span>, </span><a class="es-link" href="fizzbuzz.html">FizzBuzz, Every Way</a><span>, </span><a class="es-link" href="web.html">Unified Web Language</a><span>, </span><a class="es-link" href="page.html">The Page Library</a><span>, </span><a class="es-link" href="vulkan.html">Vulkan Library</a><span>, </span><a class="es-link" href="editors.html">In an Editor</a><span>, and </span><a class="es-link" href="concerns.html">Risks and Questions</a><span>.</span></p></div></footer></div></section></main>
+<script>(function(){var k="es:theme",r=document.documentElement;function sync(){var dark=r.getAttribute('data-theme')==='dark';document.querySelectorAll('[data-es-theme-toggle]').forEach(function(b){var l=b.getAttribute(dark?'data-theme-dark-label':'data-theme-light-label');if(l)b.textContent=l;});}sync();document.addEventListener('click',function(ev){if(window.__esHydrated)return;var b=ev.target&&ev.target.closest?ev.target.closest('[data-es-theme-toggle]'):void 0;if(!b)return;var nxt=r.getAttribute('data-theme')==='dark'?'light':'dark';r.setAttribute('data-theme',nxt);try{localStorage.setItem(k,nxt);}catch(e){}sync();});if(typeof MutationObserver==='function'){new MutationObserver(function(){var cur=r.getAttribute('data-theme');if(cur==='light'||cur==='dark'){try{localStorage.setItem(k,cur);}catch(e){}sync();}}).observe(r,{attributes:true,attributeFilter:['data-theme']});}})();</script>
+<script>(function(){var pending;var capture=function(ev){if(!window.__esPendingClicks)window.__esPendingClicks=[];if(window.__esPendingClicks.length>=50)return;var b=ev.target&&ev.target.closest?ev.target.closest('[data-kind="button"]'):void 0;if(!b)return;var n=b.getAttribute('data-name')||'';var owner=b.closest('main')||document;var matches=Array.from(owner.querySelectorAll('[data-kind="button"]')).filter(function(x){return (x.getAttribute('data-name')||'')===n;});window.__esPendingClicks.push({name:n,index:Math.max(0,matches.indexOf(b))});};if(!window.__esClickCaptureInstalled){document.addEventListener('click',capture,true);window.__esClickCaptureInstalled=true;}document.addEventListener('click',function(ev){var button=ev.target&&ev.target.closest?ev.target.closest('.es-snippet-btn'):void 0;if(!button)return;if(!pending){var clickedIndex=Array.from(document.querySelectorAll('.es-snippet-btn')).indexOf(button);pending=import("./es-hydrate.js").then(function(m){document.removeEventListener('click',capture,true);window.__esClickCaptureInstalled=false;return m.hydrate("./","/demos");}).then(function(){var buttons=Array.from(document.querySelectorAll('.es-snippet-btn')).filter(function(x){return !x.closest('[aria-hidden="true"]');});if(buttons[clickedIndex])buttons[clickedIndex].click();}).catch(function(error){pending=void 0;document.removeEventListener('click',capture,true);window.__esClickCaptureInstalled=false;if(window.__esPendingClicks)window.__esPendingClicks.length=0;if(document.getElementById('es-hydration-preview'))document.getElementById('es-hydration-preview').remove();if(!document.getElementById('es-hydration-error')){var box=document.createElement('p');box.id='es-hydration-error';box.setAttribute('role','alert');box.textContent='This example could not start its live features. '+(error&&error.message?error.message:'Please reload the page.');box.style.cssText='margin:1rem;padding:1rem;border:1px solid #b91c1c;color:#7f1d1d;background:#fff;';document.body.appendChild(box);}});}});})();</script>
 </body>
 </html>

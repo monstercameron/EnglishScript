@@ -10,7 +10,7 @@
 <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
 <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png">
 <meta property="og:title" content="FizzBuzz, every way — EnglishScript">
-<meta property="og:description" content="EnglishScript FizzBuzz beside seventy years of English-like languages.">
+<meta property="og:description" content="EnglishScript FizzBuzz set beside thirty-one English-like and AI-oriented languages from FLOW-MATIC (1955) to 2026.">
 <meta property="og:url" content="https://monstercameron.github.io/EnglishScript/fizzbuzz.html">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="EnglishScript">
@@ -21,19 +21,548 @@
 <meta property="og:image:type" content="image/png">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="FizzBuzz, every way — EnglishScript">
-<meta name="twitter:description" content="EnglishScript FizzBuzz beside seventy years of English-like languages.">
+<meta name="twitter:description" content="EnglishScript FizzBuzz set beside thirty-one English-like and AI-oriented languages from FLOW-MATIC (1955) to 2026.">
 <meta name="twitter:image" content="https://monstercameron.github.io/EnglishScript/assets/social-preview.png">
 <meta name="twitter:image:alt" content="EnglishScript and a dragon program written in English.">
-<meta name="description" content="EnglishScript FizzBuzz beside seventy years of English-like languages.">
-<meta http-equiv="refresh" content="0;url=./#/fizzbuzz">
-<style>
-  body { margin: 0; min-height: 100dvh; display: flex; align-items: center; justify-content: center;
-         background: #f5eedc; color: #2a2118; font: 1.25rem/1.5 Georgia, serif; text-align: center; padding: 24px; }
-  a { color: #8f1d14; }
-</style>
-<script>location.replace("./#/fizzbuzz" + (location.hash || ""));</script>
+<meta name="description" content="EnglishScript FizzBuzz set beside thirty-one English-like and AI-oriented languages from FLOW-MATIC (1955) to 2026.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;0,600;1,400;1,500&amp;family=IM+Fell+English:ital@0;1&amp;family=IM+Fell+English+SC&amp;family=UnifrakturMaguntia&amp;display=swap">
+<link rel="stylesheet" href="style.css">
+<script>(function(){var k="es:theme",r=document.documentElement;try{var s=localStorage.getItem(k);if(s==='light'||s==='dark')r.setAttribute('data-theme',s);}catch(e){}})();</script>
 </head>
 <body>
-<p>Opening <a href="./#/fizzbuzz">FizzBuzz, every way — EnglishScript</a>…</p>
+<main id="englishscript-page"><section class="es-panel look-site-shell" data-kind="panel" data-name="Root Shell"><div class="es-panel-body"><nav class="es-navigation look-nav-bar" data-kind="navigation" data-name="Top Nav"><section class="es-panel look-nav-inner" data-kind="panel" data-name="Top Nav Inner"><div class="es-panel-body"><a class="es-link look-nav-home" data-kind="link" data-name="Nav Brand" href="index.html">EnglishScript</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav Red" href="red/index.html">Play Pokémon Red</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav Treatise" href="index.html">The treatise</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav Playground" href="playground.html">The playground</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav Demos" href="demos.html">Demos</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav Todo" href="todo.html">A page</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav Compare" href="compare.html">Compared</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav Opposition" href="opposition.html">The opposition</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav Systems" href="systems.html">Four systems</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav Proofs" href="proofs.html">Proofs</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav Grammar" href="reference.html">The grammar</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav How" href="how.html">The machinery</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav Studio" href="studio/">Studio</a><a class="es-link look-nav-link" data-kind="link" data-name="Nav Source" href="https://github.com/monstercameron/EnglishScript" target="_blank" rel="noopener noreferrer">The source</a><button class="es-button look-theme-button" type="button" data-kind="button" data-name="Theme Toggle" data-es-theme-toggle="true" data-theme-light-label="Candlelight" data-theme-dark-label="Vellum">Candlelight</button></div></section></nav><section class="es-panel look-doc-grid" data-kind="panel" data-name="Doc View"><div class="es-panel-body"><aside class="es-sidebar look-toc-sidebar" data-kind="sidebar" data-name="Doc Sidebar"><p class="es-note look-toc-title" data-kind="note" data-name="Doc Contents Title" role="status">Contents</p><div class="es-prose" data-kind="prose" data-name="Doc Contents Prose"><ul><li><a class="es-link" href="#englishscript">EnglishScript</a></li><li><a class="es-link" href="#flow-matic-1955">FLOW-MATIC</a></li><li><a class="es-link" href="#cobol-1960">COBOL</a></li><li><a class="es-link" href="#sql-1974">SQL</a></li><li><a class="es-link" href="#natural-1979">Natural</a></li><li><a class="es-link" href="#hypertalk-1987">HyperTalk</a></li><li><a class="es-link" href="#lingo-1989">Lingo</a></li><li><a class="es-link" href="#applescript-1993">AppleScript</a></li><li><a class="es-link" href="#inform-7-2006">Inform 7</a></li><li><a class="es-link" href="#osmosian-plain-english-2006">Osmosian Plain English</a></li><li><a class="es-link" href="#attempto-controlled-english-1996">Attempto Controlled English</a></li><li><a class="es-link" href="#peng-2002">PENG</a></li><li><a class="es-link" href="#sbvr-structured-english-2008">SBVR Structured English</a></li><li><a class="es-link" href="#gherkin-2008">Gherkin</a></li><li><a class="es-link" href="#quorum-2011">Quorum</a></li><li><a class="es-link" href="#hedy-2020">Hedy</a></li><li><a class="es-link" href="#jac-2024">Jac</a></li><li><a class="es-link" href="#jac-with-by-llm-2024">Jac with by llm</a></li><li><a class="es-link" href="#dspy-2023">DSPy</a></li><li><a class="es-link" href="#baml-2023">BAML</a></li><li><a class="es-link" href="#typechat-2023">TypeChat</a></li><li><a class="es-link" href="#marsha-2023">Marsha</a></li><li><a class="es-link" href="#sudolang-2023">SudoLang</a></li><li><a class="es-link" href="#lmql-2022">LMQL</a></li><li><a class="es-link" href="#jev-2026">Jev</a></li><li><a class="es-link" href="#instructor-2023">Instructor</a></li><li><a class="es-link" href="#marvin-2023">Marvin</a></li><li><a class="es-link" href="#outlines-2023">Outlines</a></li><li><a class="es-link" href="#guidance-2023">Guidance</a></li><li><a class="es-link" href="#naturaljava-2000">NaturalJava</a></li><li><a class="es-link" href="#metafor-2005">Metafor</a></li><li><a class="es-link" href="#pegasus-2006">Pegasus</a></li></ul></div><hr class="es-divider" data-kind="divider" data-name="Doc Sidebar Rule"><p class="es-note look-toc-title" data-kind="note" data-name="Doc Sidebar Title" role="status">Library &amp; Documents</p><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Systems" href="systems.html">Four Systems</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Proofs" href="proofs.html">Proofs (Live Demos)</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Research" href="research.html">Research &amp; Thesis</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Proofs Spec" href="proofs-spec.html">Proofs Specification</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Compare" href="compare.html">Beside JS &amp; Java</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Opposition" href="opposition.html">The Opposition</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Fizz" href="fizzbuzz.html" aria-current="page">FizzBuzz, Every Way</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Grammar" href="reference.html">The Grammar</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link How" href="how.html">The Machinery</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Page" href="page.html">The Page Library</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Web" href="web.html">Unified Web Language</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Vulkan" href="vulkan.html">The Vulkan Library</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Editors" href="editors.html">In an Editor</a><a class="es-link look-toc-link" data-kind="link" data-name="Doc Link Concerns" href="concerns.html">Risks &amp; Questions</a></aside><article class="es-article look-doc-article" data-kind="article" data-name="Doc Main"><h1 class="es-heading look-page-heading" data-kind="heading" data-name="Doc Heading">FizzBuzz, Every Way</h1><p class="es-paragraph look-standfirst" data-kind="paragraph" data-name="Doc Standfirst">EnglishScript FizzBuzz set beside thirty-one English-like and AI-oriented languages from FLOW-MATIC (1955) to 2026.</p><div class="es-prose" data-kind="prose" data-name="Doc Prose"><p>FizzBuzz counts from 1 to 100, saying “Fizz” for a multiple of three, “Buzz” for a multiple of five, “FizzBuzz” for both, and otherwise the number. It is small enough to show whole, and it needs a loop, a choice and a little arithmetic, which is where English-like languages differ most.</p><p><span>Each sample was written for this page from its language's own documentation, and is marked with how far it was checked: </span><strong>run</strong><span>, when it was run and printed FizzBuzz exactly (3 of them); </span><strong>checked</strong><span>, when every construct was checked against the documentation but nothing here could run it; </span><strong>partly checked</strong><span>; or </span><strong>not a program</strong><span>, for a specification, or for a request that hands the arithmetic to a model. Some of these languages cannot do it at all, and their cards say why. </span><a class="es-link" href="opposition.html">The opposition</a><span> tells each one's story.</span></p><div class="es-table-scroll"><table class="es-table"><thead><tr class="es-row" data-leading="true"><th class="es-cell">Language</th><th class="es-cell">Year</th><th class="es-cell">Lines</th><th class="es-cell">Computes it itself</th><th class="es-cell">How far checked</th></tr></thead><tbody><tr class="es-row"><td class="es-cell">EnglishScript</td><td class="es-cell">2026</td><td class="es-cell">12</td><td class="es-cell">yes</td><td class="es-cell">Run, here, on every build</td></tr><tr class="es-row"><td class="es-cell"><a class="es-link" href="#flow-matic-1955">FLOW-MATIC</a></td><td class="es-cell">1955</td><td class="es-cell">25</td><td class="es-cell">no</td><td class="es-cell">Partly checked</td></tr><tr class="es-row"><td class="es-cell"><a class="es-link" href="#cobol-1960">COBOL</a></td><td class="es-cell">1960</td><td class="es-cell">21</td><td class="es-cell">yes</td><td class="es-cell">Checked</td></tr><tr class="es-row"><td class="es-cell"><a class="es-link" href="#sql-1974">SQL</a></td><td class="es-cell">1974</td><td class="es-cell">13</td><td class="es-cell">yes</td><td class="es-cell">Run</td></tr><tr class="es-row"><td class="es-cell"><a class="es-link" href="#natural-1979">Natural</a></td><td class="es-cell">1979</td><td class="es-cell">21</td><td class="es-cell">yes</td><td class="es-cell">Checked</td></tr><tr class="es-row"><td class="es-cell"><a class="es-link" href="#hypertalk-1987">HyperTalk</a></td><td class="es-cell">1987</td><td class="es-cell">11</td><td class="es-cell">yes</td><td class="es-cell">Checked</td></tr><tr class="es-row"><td class="es-cell"><a class="es-link" href="#lingo-1989">Lingo</a></td><td class="es-cell">1989</td><td class="es-cell">9</td><td class="es-cell">yes</td><td class="es-cell">Partly checked</td></tr><tr class="es-row"><td class="es-cell"><a class="es-link" href="#applescript-1993">AppleScript</a></td><td class="es-cell">1993</td><td class="es-cell">13</td><td class="es-cell">yes</td><td class="es-cell">Checked</td></tr><tr class="es-row"><td class="es-cell"><a class="es-link" href="#inform-7-2006">Inform 7</a></td><td class="es-cell">2006</td><td class="es-cell">13</td><td class="es-cell">yes</td><td class="es-cell">Checked</td></tr><tr class="es-row"><td class="es-cell"><a class="es-link" href="#osmosian-plain-english-2006">Osmosian Plain English</a></td><td class="es-cell">2006</td><td class="es-cell">12</td><td class="es-cell">yes</td><td class="es-cell">Partly checked</td></tr><tr class="es-row"><td class="es-cell"><a class="es-link" href="#attempto-controlled-english-1996">Attempto Controlled English</a></td><td class="es-cell">1996</td><td class="es-cell">6</td><td class="es-cell">no</td><td class="es-cell">Not a program</td></tr><tr class="es-row"><td class="es-cell"><a class="es-link" href="#peng-2002">PENG</a></td><td class="es-cell">2002</td><td class="es-cell">1</td><td class="es-cell">no</td><td class="es-cell">Partly checked</td></tr><tr class="es-row"><td class="es-cell"><a class="es-link" href="#sbvr-structured-english-2008">SBVR Structured English</a></td><td class="es-cell">2008</td><td class="es-cell">5</td><td class="es-cell">no</td><td class="es-cell">Not a program</td></tr><tr class="es-row"><td class="es-cell"><a class="es-link" href="#gherkin-2008">Gherkin</a></td><td class="es-cell">2008</td><td class="es-cell">19</td><td class="es-cell">no</td><td class="es-cell">Not a program</td></tr><tr class="es-row"><td class="es-cell"><a class="es-link" href="#quorum-2011">Quorum</a></td><td class="es-cell">2011</td><td class="es-cell">13</td><td class="es-cell">yes</td><td class="es-cell">Checked</td></tr><tr class="es-row"><td class="es-cell"><a class="es-link" href="#hedy-2020">Hedy</a></td><td class="es-cell">2020</td><td class="es-cell">18</td><td class="es-cell">yes</td><td class="es-cell">Run</td></tr><tr class="es-row"><td class="es-cell"><a class="es-link" href="#jac-2024">Jac</a></td><td class="es-cell">2024</td><td class="es-cell">13</td><td class="es-cell">yes</td><td class="es-cell">Run</td></tr><tr class="es-row"><td class="es-cell"><a class="es-link" href="#jac-with-by-llm-2024">Jac with by llm</a></td><td class="es-cell">2024</td><td class="es-cell">10</td><td class="es-cell">no</td><td class="es-cell">Not a program</td></tr><tr class="es-row"><td class="es-cell"><a class="es-link" href="#dspy-2023">DSPy</a></td><td class="es-cell">2023</td><td class="es-cell">11</td><td class="es-cell">no</td><td class="es-cell">Not a program</td></tr><tr class="es-row"><td class="es-cell"><a class="es-link" href="#baml-2023">BAML</a></td><td class="es-cell">2023</td><td class="es-cell">16</td><td class="es-cell">no</td><td class="es-cell">Not a program</td></tr><tr class="es-row"><td class="es-cell"><a class="es-link" href="#typechat-2023">TypeChat</a></td><td class="es-cell">2023</td><td class="es-cell">21</td><td class="es-cell">no</td><td class="es-cell">Not a program</td></tr><tr class="es-row"><td class="es-cell"><a class="es-link" href="#marsha-2023">Marsha</a></td><td class="es-cell">2023</td><td class="es-cell">1</td><td class="es-cell">no</td><td class="es-cell">Not a program</td></tr><tr class="es-row"><td class="es-cell"><a class="es-link" href="#sudolang-2023">SudoLang</a></td><td class="es-cell">2023</td><td class="es-cell">6</td><td class="es-cell">no</td><td class="es-cell">Not a program</td></tr><tr class="es-row"><td class="es-cell"><a class="es-link" href="#lmql-2022">LMQL</a></td><td class="es-cell">2022</td><td class="es-cell">7</td><td class="es-cell">no</td><td class="es-cell">Not a program</td></tr><tr class="es-row"><td class="es-cell"><a class="es-link" href="#jev-2026">Jev</a></td><td class="es-cell">2026</td><td class="es-cell">19</td><td class="es-cell">no</td><td class="es-cell">Not a program</td></tr><tr class="es-row"><td class="es-cell"><a class="es-link" href="#instructor-2023">Instructor</a></td><td class="es-cell">2023</td><td class="es-cell">16</td><td class="es-cell">no</td><td class="es-cell">Not a program</td></tr><tr class="es-row"><td class="es-cell"><a class="es-link" href="#marvin-2023">Marvin</a></td><td class="es-cell">2023</td><td class="es-cell">8</td><td class="es-cell">no</td><td class="es-cell">Not a program</td></tr><tr class="es-row"><td class="es-cell"><a class="es-link" href="#outlines-2023">Outlines</a></td><td class="es-cell">2023</td><td class="es-cell">16</td><td class="es-cell">no</td><td class="es-cell">Not a program</td></tr><tr class="es-row"><td class="es-cell"><a class="es-link" href="#guidance-2023">Guidance</a></td><td class="es-cell">2023</td><td class="es-cell">12</td><td class="es-cell">no</td><td class="es-cell">Not a program</td></tr><tr class="es-row"><td class="es-cell"><a class="es-link" href="#naturaljava-2000">NaturalJava</a></td><td class="es-cell">2000</td><td class="es-cell">12</td><td class="es-cell">no</td><td class="es-cell">Partly checked</td></tr><tr class="es-row"><td class="es-cell"><a class="es-link" href="#metafor-2005">Metafor</a></td><td class="es-cell">2005</td><td class="es-cell">1</td><td class="es-cell">no</td><td class="es-cell">Partly checked</td></tr><tr class="es-row"><td class="es-cell"><a class="es-link" href="#pegasus-2006">Pegasus</a></td><td class="es-cell">2006</td><td class="es-cell">1</td><td class="es-cell">no</td><td class="es-cell">Partly checked</td></tr></tbody></table></div><h2 id="englishscript">EnglishScript</h2><p>Kept beside the others as you scroll. The output under it is what the compiler said when this page was built, and “Run it” runs it again in your browser.</p><figure class="es-snippet"><pre class="es-code"><code class="es-code-body"># FizzBuzz, from 1 to 100.
+
+Let the count be 1.
+
+Repeat 100 times:
+  If the count is divisible by 15:
+    Say "FizzBuzz"
+  Otherwise if the count is divisible by 3:
+    Say "Fizz"
+  Otherwise if the count is divisible by 5:
+    Say "Buzz"
+  Otherwise:
+    Say the count.
+  Add 1 to the count.
+
+For example, the count is 101.</code></pre><div class="es-snippet-bar"><button class="es-snippet-btn es-snippet-btn-primary" type="button">Run it</button><button class="es-snippet-btn" type="button">Open in playground</button><span class="es-snippet-status">ready</span></div><pre class="es-snippet-live" hidden="hidden"></pre></figure><pre class="es-prose-output">1
+2
+Fizz
+4
+Buzz
+Fizz
+7
+8
+Fizz
+Buzz
+11
+Fizz
+13
+14
+FizzBuzz
+16
+17
+Fizz
+19
+Buzz
+Fizz
+22
+23
+Fizz
+Buzz
+26
+Fizz
+28
+29
+FizzBuzz
+31
+32
+Fizz
+34
+Buzz
+Fizz
+37
+38
+Fizz
+Buzz
+41
+Fizz
+43
+44
+FizzBuzz
+46
+47
+Fizz
+49
+Buzz
+Fizz
+52
+53
+Fizz
+Buzz
+56
+Fizz
+58
+59
+FizzBuzz
+61
+62
+Fizz
+64
+Buzz
+Fizz
+67
+68
+Fizz
+Buzz
+71
+Fizz
+73
+74
+FizzBuzz
+76
+77
+Fizz
+79
+Buzz
+Fizz
+82
+83
+Fizz
+Buzz
+86
+Fizz
+88
+89
+FizzBuzz
+91
+92
+Fizz
+94
+Buzz
+Fizz
+97
+98
+Fizz
+Buzz</pre><h2 id="flow-matic-1955"><span>FLOW-MATIC </span><code>1955</code></h2><p><code>English-like languages</code><span> </span><code>Partly checked</code><span> </span><code>25 lines</code></p><pre class="es-code"><code class="es-code-body">(0) INPUT WORDS FILE-A ; OUTPUT LISTING FILE-B ; HSP B .
+(1) X-1 SET NUMBER (W) , COUNT-3 (W) AND COUNT-5 (W) TO ZERO .
+(2) X-1 ADD ONE TO NUMBER (W) , COUNT-3 (W) AND COUNT-5 (W) .
+(3) TEST COUNT-3 (W) AGAINST 3 ; IF EQUAL GO TO OPERATION 10 ;
+    OTHERWISE GO TO OPERATION 4 .
+(4) TEST COUNT-5 (W) AGAINST 5 ; IF EQUAL GO TO OPERATION 7 ;
+    OTHERWISE GO TO OPERATION 5 .
+(5) MOVE NUMBER (W) TO LINE (B) .
+(6) JUMP TO OPERATION 16 .
+(7) X-1 SET COUNT-5 (W) TO ZERO .
+(8) MOVE BUZZ (A) TO LINE (B) .
+(9) JUMP TO OPERATION 16 .
+(10) X-1 SET COUNT-3 (W) TO ZERO .
+(11) TEST COUNT-5 (W) AGAINST 5 ; IF EQUAL GO TO OPERATION 14 ;
+    OTHERWISE GO TO OPERATION 12 .
+(12) MOVE FIZZ (A) TO LINE (B) .
+(13) JUMP TO OPERATION 16 .
+(14) X-1 SET COUNT-5 (W) TO ZERO .
+(15) MOVE FIZZBUZZ (A) TO LINE (B) .
+(16) WRITE-ITEM B .
+(17) TEST NUMBER (W) AGAINST 100 ; IF EQUAL GO TO OPERATION 18 ;
+    OTHERWISE GO TO OPERATION 2 .
+(18) READ-ITEM A ; IF END OF DATA GO TO OPERATION 19 .
+(19) CLOSE-OUT FILES B .
+(20) STOP . (END)</code></pre><p>The 1958 manual lists no verb for arithmetic: adding or multiplying was done in X-1 sections of hand-written UNIVAC machine code, as the manual's own sample problem does, so the counting here is done that way and only the comparisons, moves and jumps are FLOW-MATIC. The words come from a one-item input file, and numbers would print with leading zeros.</p><p>Does not compute it by itself. Every FLOW-MATIC operation (INPUT, TEST, MOVE, JUMP, WRITE-ITEM, READ-ITEM, CLOSE-OUT, STOP, and the X-1 entry form) checked against the 1958 UNIVAC manual U1518. Not confirmed: the UNIVAC machine code inside the X-1 sections (not written), the data designs, and how a numeric test value is written for a short field. The flow of operations was traced in Python.</p><p><a class="es-link" href="http://www.bitsavers.org/pdf/univac/flow-matic/U1518_FLOW-MATIC_Programming_System_1958.pdf" target="_blank" rel="noopener noreferrer">bitsavers.org</a><span> </span><a class="es-link" href="https://en.wikipedia.org/wiki/FLOW-MATIC" target="_blank" rel="noopener noreferrer">en.wikipedia.org</a></p><h2 id="cobol-1960"><span>COBOL </span><code>1960</code></h2><p><code>English-like languages</code><span> </span><code>Checked</code><span> </span><code>21 lines</code></p><pre class="es-code"><code class="es-code-body">       IDENTIFICATION DIVISION.
+       PROGRAM-ID. FIZZBUZZ.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  N        PIC 999.
+       01  N-SHOWN  PIC ZZ9.
+       PROCEDURE DIVISION.
+           PERFORM VARYING N FROM 1 BY 1 UNTIL N &gt; 100
+               EVALUATE TRUE
+                   WHEN FUNCTION MOD(N, 15) = 0
+                       DISPLAY "FizzBuzz"
+                   WHEN FUNCTION MOD(N, 3) = 0
+                       DISPLAY "Fizz"
+                   WHEN FUNCTION MOD(N, 5) = 0
+                       DISPLAY "Buzz"
+                   WHEN OTHER
+                       MOVE N TO N-SHOWN
+                       DISPLAY FUNCTION TRIM(N-SHOWN)
+               END-EVALUATE
+           END-PERFORM
+           STOP RUN.</code></pre><p>The number is moved into an edited picture, ZZ9, which blanks leading zeros, and TRIM removes the blanks before it is shown. Code starts in column 8, as fixed format requires.</p><p>Computes it by itself. Fixed format, GnuCOBOL-compatible. PERFORM VARYING, EVALUATE TRUE, FUNCTION MOD, FUNCTION TRIM, DISPLAY and the PIC ZZ9 edited item checked against the GnuCOBOL Programmer's Guide. No COBOL compiler was available to run it.</p><p><a class="es-link" href="https://gnucobol.sourceforge.io/HTML/gnucobpg.html" target="_blank" rel="noopener noreferrer">gnucobol.sourceforge.io</a></p><h2 id="sql-1974"><span>SQL </span><code>1974</code></h2><p><code>English-like languages</code><span> </span><code>Run</code><span> </span><code>13 lines</code></p><pre class="es-code"><code class="es-code-body">WITH RECURSIVE numbers(n) AS (
+    SELECT 1
+    UNION ALL
+    SELECT n + 1 FROM numbers WHERE n &lt; 100
+)
+SELECT CASE
+           WHEN n % 15 = 0 THEN 'FizzBuzz'
+           WHEN n % 3 = 0 THEN 'Fizz'
+           WHEN n % 5 = 0 THEN 'Buzz'
+           ELSE CAST(n AS TEXT)
+       END AS result
+FROM numbers
+ORDER BY n;</code></pre><p>Written in SQLite's dialect: a recursive common table expression makes the numbers 1 to 100, and CASE picks the word. The % operator works in SQLite, PostgreSQL and MySQL; standard SQL spells it MOD(n, 15).</p><p>Computes it by itself. Run with sqlite3 3.49.1 (Python's sqlite3); output matched FizzBuzz exactly.</p><pre class="es-code"><code class="es-code-body">1
+2
+Fizz
+4
+Buzz
+…
+98
+Fizz
+Buzz</code></pre><p><a class="es-link" href="https://www.sqlite.org/lang_with.html" target="_blank" rel="noopener noreferrer">sqlite.org</a><span> </span><a class="es-link" href="https://www.sqlite.org/lang_expr.html" target="_blank" rel="noopener noreferrer">sqlite.org</a></p><h2 id="natural-1979"><span>Natural </span><code>1979</code></h2><p><code>English-like languages</code><span> </span><code>Checked</code><span> </span><code>21 lines</code></p><pre class="es-code"><code class="es-code-body">DEFINE DATA LOCAL
+1 #N  (I2)
+1 #Q  (I2)
+1 #R3 (I2)
+1 #R5 (I2)
+END-DEFINE
+*
+FOR #N 1 TO 100
+  DIVIDE 3 INTO #N GIVING #Q REMAINDER #R3
+  DIVIDE 5 INTO #N GIVING #Q REMAINDER #R5
+  DECIDE FOR FIRST CONDITION
+    WHEN #R3 = 0 AND #R5 = 0
+      WRITE NOTITLE 'FizzBuzz'
+    WHEN #R3 = 0
+      WRITE 'Fizz'
+    WHEN #R5 = 0
+      WRITE 'Buzz'
+    WHEN NONE
+      WRITE #N
+  END-DECIDE
+END-FOR
+*
+END</code></pre><p>Natural has a DIVIDE statement that gives a remainder, so each number is divided twice before a DECIDE chooses the word. NOTITLE, written once, stops Natural adding its usual page title to the whole report, and numbers are written right-aligned in their field, as in any Natural report.</p><p>Computes it by itself. Structured mode. DEFINE DATA, FOR, DIVIDE ... GIVING ... REMAINDER, DECIDE FOR FIRST CONDITION and WRITE NOTITLE checked against the Natural 8.2.7 statements reference (read from the Internet Archive's copies; the live pages now return 404). The WRITE page says that if NOTITLE is used it applies to all DISPLAY, PRINT and WRITE statements within the same object that write to the same report, and its FOR and DIVIDE examples put NOTITLE on one WRITE only. Not run.</p><p><a class="es-link" href="https://documentation.softwareag.com/natural/nat827mf/sm/divide.htm" target="_blank" rel="noopener noreferrer">documentation.softwareag.com</a><span> </span><a class="es-link" href="https://documentation.softwareag.com/natural/nat827mf/sm/decidefo.htm" target="_blank" rel="noopener noreferrer">documentation.softwareag.com</a><span> </span><a class="es-link" href="https://documentation.softwareag.com/natural/nat827mf/sm/for.htm" target="_blank" rel="noopener noreferrer">documentation.softwareag.com</a><span> </span><a class="es-link" href="https://documentation.softwareag.com/natural/nat827mf/sm/write.htm" target="_blank" rel="noopener noreferrer">documentation.softwareag.com</a></p><h2 id="hypertalk-1987"><span>HyperTalk </span><code>1987</code></h2><p><code>English-like languages</code><span> </span><code>Checked</code><span> </span><code>11 lines</code></p><pre class="es-code"><code class="es-code-body">on mouseUp
+  put empty into fizzBuzz
+  repeat with n = 1 to 100
+    put empty into thisLine
+    if n mod 3 is 0 then put "Fizz" after thisLine
+    if n mod 5 is 0 then put "Buzz" after thisLine
+    if thisLine is empty then put n into thisLine
+    put thisLine &amp; return after fizzBuzz
+  end repeat
+  put fizzBuzz into card field "Output"
+end mouseUp</code></pre><p>HyperTalk has no console, so the script runs when a button is clicked and puts the lines into a field on the card. Each line is built by putting words after it, which reads close to English.</p><p>Computes it by itself. on mouseUp, repeat with, mod, one-line if ... then, put ... into/after, empty, &amp; return and card field checked against Goodman's HyperTalk Bible (1989) and Apple's HyperTalk Beginner's Guide (1989). No HyperCard to run it.</p><p><a class="es-link" href="https://www.vintageapple.org/macprogramming/pdf/HyperTalk_Bible_1989.pdf" target="_blank" rel="noopener noreferrer">vintageapple.org</a><span> </span><a class="es-link" href="https://www.vintageapple.org/macbooks/pdf/HyperTalk_Beginners_Guide_An_Introduction_to_Scripting_1989.pdf" target="_blank" rel="noopener noreferrer">vintageapple.org</a></p><h2 id="lingo-1989"><span>Lingo </span><code>1989</code></h2><p><code>English-like languages</code><span> </span><code>Partly checked</code><span> </span><code>9 lines</code></p><pre class="es-code"><code class="es-code-body">on fizzBuzz
+  repeat with n = 1 to 100
+    set theLine to EMPTY
+    if n mod 3 = 0 then put "Fizz" after theLine
+    if n mod 5 = 0 then put "Buzz" after theLine
+    if theLine = EMPTY then put n into theLine
+    put theLine
+  end repeat
+end</code></pre><p>This is the older verbose syntax, inherited from HyperTalk, that later Director versions kept beside dot syntax. A bare put writes to Director's Message window, since Lingo has no other console.</p><p>Computes it by itself. Handler form, repeat with, mod, set ... to, EMPTY and put to the Message window confirmed from secondary references. Not confirmed from a primary Director manual: put ... after on a variable (found only in errata notes to the Director 6 Lingo Dictionary) and the exact form the Message window shows. Not run.</p><p><a class="es-link" href="https://www3.cs.stonybrook.edu/~lori/classes/MM/lingo.html" target="_blank" rel="noopener noreferrer">www3.cs.stonybrook.edu</a><span> </span><a class="es-link" href="https://www.c3.hu/docs/lingo/Ldoc_Errors_601.html" target="_blank" rel="noopener noreferrer">c3.hu</a><span> </span><a class="es-link" href="https://en.wikipedia.org/wiki/Lingo_(programming_language" target="_blank" rel="noopener noreferrer">en.wikipedia.org</a><span>)</span></p><h2 id="applescript-1993"><span>AppleScript </span><code>1993</code></h2><p><code>English-like languages</code><span> </span><code>Checked</code><span> </span><code>13 lines</code></p><pre class="es-code"><code class="es-code-body">set theLines to ""
+repeat with n from 1 to 100
+    if n mod 15 is 0 then
+        set theLines to theLines &amp; "FizzBuzz" &amp; linefeed
+    else if n mod 3 is 0 then
+        set theLines to theLines &amp; "Fizz" &amp; linefeed
+    else if n mod 5 is 0 then
+        set theLines to theLines &amp; "Buzz" &amp; linefeed
+    else
+        set theLines to theLines &amp; n &amp; linefeed
+    end if
+end repeat
+theLines</code></pre><p>Joining a number onto text turns the number into text, because the text is on the left. The script's last line is its result, which Script Editor and osascript display.</p><p>Computes it by itself. repeat with ... from ... to, compound if with else if, mod, is, &amp; with text on the left, and the linefeed constant (AppleScript 2.0 and later) checked against the AppleScript Language Guide. No Mac to run it.</p><p><a class="es-link" href="https://developer.apple.com/library/archive/documentation/AppleScript/Conceptual/AppleScriptLangGuide/reference/ASLR_control_statements.html" target="_blank" rel="noopener noreferrer">developer.apple.com</a><span> </span><a class="es-link" href="https://developer.apple.com/library/archive/documentation/AppleScript/Conceptual/AppleScriptLangGuide/reference/ASLR_operators.html" target="_blank" rel="noopener noreferrer">developer.apple.com</a><span> </span><a class="es-link" href="https://developer.apple.com/library/archive/documentation/AppleScript/Conceptual/AppleScriptLangGuide/reference/ASLR_classes.html" target="_blank" rel="noopener noreferrer">developer.apple.com</a></p><h2 id="inform-7-2006"><span>Inform 7 </span><code>2006</code></h2><p><code>English-like languages</code><span> </span><code>Checked</code><span> </span><code>13 lines</code></p><pre class="es-code"><code class="es-code-body">The Lab is a room.
+
+To play FizzBuzz:
+	repeat with N running from 1 to 100:
+		if the remainder after dividing N by 15 is 0:
+			say "FizzBuzz[line break]";
+		otherwise if the remainder after dividing N by 3 is 0:
+			say "Fizz[line break]";
+		otherwise if the remainder after dividing N by 5 is 0:
+			say "Buzz[line break]";
+		otherwise:
+			say "[N][line break]".
+
+When play begins:
+	play FizzBuzz.</code></pre><p>Inform needs a room before it will compile, so the story has one, and the lines are printed when play begins, before the game's banner. Blocks are indented with tabs, which Inform reads as its indentation.</p><p>Computes it by itself. repeat with ... running from ... to, remainder after dividing ... by, if / otherwise if / otherwise, say with [N] and [line break], To phrases and When play begins checked against Writing with Inform and the Basic Inform phrase definitions. Not compiled.</p><p><a class="es-link" href="https://ganelson.github.io/inform/basic_inform/phdf.html" target="_blank" rel="noopener noreferrer">ganelson.github.io</a><span> </span><a class="es-link" href="https://ganelson.github.io/inform-website/book/WI_11_7.html" target="_blank" rel="noopener noreferrer">ganelson.github.io</a><span> </span><a class="es-link" href="https://ganelson.github.io/inform-website/book/WI_11_8.html" target="_blank" rel="noopener noreferrer">ganelson.github.io</a><span> </span><a class="es-link" href="https://ganelson.github.io/inform-website/book/WI_11_11.html" target="_blank" rel="noopener noreferrer">ganelson.github.io</a></p><h2 id="osmosian-plain-english-2006"><span>Osmosian Plain English </span><code>2006</code></h2><p><code>English-like languages</code><span> </span><code>Partly checked</code><span> </span><code>12 lines</code></p><pre class="es-code"><code class="es-code-body">To run:
+  Start up.
+  Loop.
+  If a counter is past 100, break.
+  If the counter is evenly divisible by 15, write "FizzBuzz"; repeat.
+  If the counter is evenly divisible by 3, write "Fizz"; repeat.
+  If the counter is evenly divisible by 5, write "Buzz"; repeat.
+  Convert the counter to a string.
+  Write the string.
+  Repeat.
+  Wait for the escape key.
+  Shut down.</code></pre><p>"If a counter is past 100" both adds one to a new local counter and tests it, so the loop needs no separate counting step. Every conditional fits on one line, as the language requires.</p><p>Computes it by itself. To run:, Start up., Loop. / Repeat. / break, If a counter is past ..., is evenly divisible by, one-line conditionals with semicolons, Convert ... to a string and Write checked against the Osmosian instructions. Not in the instructions: Wait for the escape key, which is taken from the language's published Hello World. Not run (the compiler is Windows-only and was not installed).</p><p><a class="es-link" href="http://www.osmosian.com/instructions.pdf" target="_blank" rel="noopener noreferrer">osmosian.com</a><span> </span><a class="es-link" href="https://rosettacode.org/wiki/Category:Plain_English" target="_blank" rel="noopener noreferrer">rosettacode.org</a></p><h2 id="attempto-controlled-english-1996"><span>Attempto Controlled English </span><code>1996</code></h2><p><code>Controlled English</code><span> </span><code>Not a program</code><span> </span><code>6 lines</code></p><pre class="es-code"><code class="es-code-body">If there is a number N and there is a number K and there is an integer M and N = K * M then N is a multiple of K.
+If a number N is a multiple of 3 and N is a multiple of 5 then the output of N is "FizzBuzz".
+If a number N is a multiple of 3 and N is not a multiple of 5 then the output of N is "Fizz".
+If a number N is a multiple of 5 and N is not a multiple of 3 then the output of N is "Buzz".
+If a number N is not a multiple of 3 and N is not a multiple of 5 then the output of N is N.
+If there is an integer N and N &gt;= 1 and N =&lt; 100 then a program prints the output of N.</code></pre><p>ACE has + - * / but no remainder, so "multiple" is defined with a multiplication. These sentences state the rules as logic; they do not run, and they say nothing about the order in which the lines appear.</p><p>Does not compute it by itself. Variables in apposition, if ... then, is not, of-phrases, strings, integers, arithmetic with * and boolean formulas such as N =&lt; 100 checked against the ACE construction rules. Not parsed with APE, which was not available locally; the content words (multiple, output, program, prints) rely on APE's lexicon.</p><p><a class="es-link" href="https://web.archive.org/web/2024/http://attempto.ifi.uzh.ch/site/docs/ace_constructionrules.html" target="_blank" rel="noopener noreferrer">web.archive.org</a><span> </span><a class="es-link" href="https://en.wikipedia.org/wiki/Attempto_Controlled_English" target="_blank" rel="noopener noreferrer">en.wikipedia.org</a></p><h2 id="peng-2002"><span>PENG </span><code>2002</code></h2><p><code>Controlled English</code><span> </span><code>Partly checked</code><span> </span><code>1 lines</code></p><pre class="es-code"><code class="es-code-body">No sample is given. PENG's published papers show conditionals, universal quantifiers, negation and comparatives over user-defined words, but no arithmetic, no remainder and no output, so a FizzBuzz written in PENG would be invented rather than checked.</code></pre><p>There is too little published about PENG's grammar to write FizzBuzz in it faithfully. Its editor offers only the words that may come next, so the sentences a writer can type depend on a lexicon that is not published.</p><p>Does not compute it by itself. Schwitter's PENG papers (2002, 2003, 2006) and the PENG Light paper (2009) were read. None shows numbers used as values, arithmetic, a remainder or any output.</p><p><a class="es-link" href="https://aclanthology.org/2003.eamt-1.17.pdf" target="_blank" rel="noopener noreferrer">aclanthology.org</a><span> </span><a class="es-link" href="https://aclanthology.org/www.mt-archive.info/CLAW-2006-Schwitter.pdf" target="_blank" rel="noopener noreferrer">aclanthology.org</a><span> </span><a class="es-link" href="https://aclanthology.org/U09-1011.pdf" target="_blank" rel="noopener noreferrer">aclanthology.org</a></p><h2 id="sbvr-structured-english-2008"><span>SBVR Structured English </span><code>2008</code></h2><p><code>Controlled English</code><span> </span><code>Not a program</code><span> </span><code>5 lines</code></p><pre class="es-code"><code class="es-code-body">It is obligatory that each integer that is greater than 0 and that is less than 101 is printed.
+It is obligatory that each integer that is a multiple of 3 and that is a multiple of 5 is printed as 'FizzBuzz'.
+It is obligatory that each integer that is a multiple of 3 and that is not a multiple of 5 is printed as 'Fizz'.
+It is obligatory that each integer that is a multiple of 5 and that is not a multiple of 3 is printed as 'Buzz'.
+It is obligatory that each integer that is not a multiple of 3 and that is not a multiple of 5 is printed as the numeral of the integer.</code></pre><p>These are business rules: each says what must be true, not how to make it so, and nothing here runs. In the specification, terms, verbs, names and keywords are told apart by font and colour, which plain text loses, and rules cannot say what order the lines come in.</p><p>Does not compute it by itself. The rule form (It is obligatory that each ... that ...), the keywords each, that, and, not, and the quoted names checked against the OMG SBVR 1.5 specification. The verbs (is greater than, is a multiple of, is printed as) would have to be defined in the business vocabulary.</p><p><a class="es-link" href="https://www.omg.org/spec/SBVR/1.5/PDF" target="_blank" rel="noopener noreferrer">omg.org</a></p><h2 id="gherkin-2008"><span>Gherkin </span><code>2008</code></h2><p><code>Controlled English</code><span> </span><code>Not a program</code><span> </span><code>19 lines</code></p><pre class="es-code"><code class="es-code-body">Feature: FizzBuzz
+  Each number from 1 to 100 is said as itself,
+  except that multiples of 3 are said as "Fizz",
+  multiples of 5 as "Buzz", and multiples of both as "FizzBuzz".
+
+  Scenario Outline: Saying a number
+    When I say the number &lt;number&gt;
+    Then I hear "&lt;words&gt;"
+
+    Examples:
+      | number | words    |
+      | 1      | 1        |
+      | 2      | 2        |
+      | 3      | Fizz     |
+      | 5      | Buzz     |
+      | 6      | Fizz     |
+      | 10     | Buzz     |
+      | 15     | FizzBuzz |
+      | 98     | 98       |
+      | 99     | Fizz     |
+      | 100    | Buzz     |</code></pre><p>The feature file states examples of the behaviour; to run it, a programmer must write a step definition for each of the two step patterns, in a language such as Java, JavaScript or Ruby, plus the FizzBuzz code they call. It checks the ten numbers in the table, not all hundred.</p><p>Does not compute it by itself. Parsed and compiled into 10 test cases with the official parser, gherkin-official 43.0.0. Not executed: there are no step definitions.</p><p><a class="es-link" href="https://cucumber.io/docs/gherkin/reference/" target="_blank" rel="noopener noreferrer">cucumber.io</a><span> </span><a class="es-link" href="https://github.com/cucumber/gherkin" target="_blank" rel="noopener noreferrer">github.com</a></p><h2 id="quorum-2011"><span>Quorum </span><code>2011</code></h2><p><code>For teaching</code><span> </span><code>Checked</code><span> </span><code>13 lines</code></p><pre class="es-code"><code class="es-code-body">integer n = 1
+repeat while n &lt;= 100
+    if n mod 15 = 0
+        output "FizzBuzz"
+    elseif n mod 3 = 0
+        output "Fizz"
+    elseif n mod 5 = 0
+        output "Buzz"
+    else
+        output n
+    end
+    n = n + 1
+end</code></pre><p>Quorum's keywords were chosen by testing them on novices, which is why it says "repeat", "output" and "elseif", and uses one equals sign for comparison.</p><p>Computes it by itself. integer declaration, repeat while ... end, if / elseif / else / end, mod, = as comparison and output checked against the Quorum language tutorials. Not run.</p><p><a class="es-link" href="https://quorumlanguage.com/tutorials/language/repeat.html" target="_blank" rel="noopener noreferrer">quorumlanguage.com</a><span> </span><a class="es-link" href="https://quorumlanguage.com/tutorials/language/if.html" target="_blank" rel="noopener noreferrer">quorumlanguage.com</a><span> </span><a class="es-link" href="https://quorumlanguage.com/tutorials/language/operators.html" target="_blank" rel="noopener noreferrer">quorumlanguage.com</a></p><h2 id="hedy-2020"><span>Hedy </span><code>2020</code></h2><p><code>For teaching</code><span> </span><code>Run</code><span> </span><code>18 lines</code></p><pre class="es-code"><code class="es-code-body">three = 0
+five = 0
+for i in range(1, 100):
+    three = three + 1
+    five = five + 1
+    if three == 3 and five == 5:
+        print('FizzBuzz')
+        three = 0
+        five = 0
+    elif three == 3:
+        print('Fizz')
+        three = 0
+    else:
+        if five == 5:
+            print('Buzz')
+            five = 0
+        else:
+            print(i)</code></pre><p>Hedy's level 14 grammar has no remainder operator, and its documentation shows none at any level, so the program keeps two counters and resets them. At level 14 an if may have only one elif, so the Buzz case is a nested if.</p><p>Computes it by itself. Level 14. Transpiled with Hedy's own transpiler, hedylang 0.0.11 (the version pinned in Hedy's requirements-prod.txt), and run with Hedy's runtime prefix; output matched FizzBuzz exactly. Hedy pauses 0.1 s per loop pass, which was switched off for the run. The level 14 transpiler turns range(1, 100) into Python's range(1, 100 + step, step), so 100 is included.</p><pre class="es-code"><code class="es-code-body">1
+2
+Fizz
+4
+Buzz
+…
+98
+Fizz
+Buzz</code></pre><p><a class="es-link" href="https://github.com/hedyorg/hedylang" target="_blank" rel="noopener noreferrer">github.com</a><span> </span><a class="es-link" href="https://pypi.org/project/hedylang/" target="_blank" rel="noopener noreferrer">pypi.org</a><span> </span><a class="es-link" href="https://github.com/hedyorg/hedy/blob/main/grammars-Total/level14.en-Total.lark" target="_blank" rel="noopener noreferrer">github.com</a><span> </span><a class="es-link" href="https://github.com/hedyorg/hedy/blob/main/content/cheatsheets/en.yaml" target="_blank" rel="noopener noreferrer">github.com</a><span> </span><a class="es-link" href="https://github.com/hedyorg/hedy/blob/main/content/adventures/en.yaml" target="_blank" rel="noopener noreferrer">github.com</a><span> </span><a class="es-link" href="https://www.hedy.org/for-teachers/manual" target="_blank" rel="noopener noreferrer">hedy.org</a></p><h2 id="jac-2024"><span>Jac </span><code>2024</code></h2><p><code>Languages that ask a model</code><span> </span><code>Run</code><span> </span><code>13 lines</code></p><pre class="es-code"><code class="es-code-body">with entry {
+    for n in range(1, 101) {
+        if n % 15 == 0 {
+            print("FizzBuzz");
+        } elif n % 3 == 0 {
+            print("Fizz");
+        } elif n % 5 == 0 {
+            print("Buzz");
+        } else {
+            print(n);
+        }
+    }
+}</code></pre><p>This sample asks no model: it is plain Jac, a Python superset with braces and semicolons. range(1, 101) stops before 101, as in Python.</p><p>Computes it by itself. Run with jaclang 0.16.7; output matched FizzBuzz exactly.</p><pre class="es-code"><code class="es-code-body">1
+2
+Fizz
+4
+Buzz
+…
+98
+Fizz
+Buzz</code></pre><p><a class="es-link" href="https://docs.jaseci.org/" target="_blank" rel="noopener noreferrer">docs.jaseci.org</a><span> </span><a class="es-link" href="https://pypi.org/project/jaclang/" target="_blank" rel="noopener noreferrer">pypi.org</a></p><h2 id="jac-with-by-llm-2024"><span>Jac with by llm </span><code>2024</code></h2><p><code>Languages that ask a model</code><span> </span><code>Not a program</code><span> </span><code>10 lines</code></p><pre class="es-code"><code class="es-code-body">import from byllm.lib { Model }
+
+glob llm: Model = Model(model_name="gpt-4o");
+
+def fizzbuzz(number: int) -&gt; str by llm();
+sem fizzbuzz = "Say what FizzBuzz says for the number: Fizz for a multiple of 3, Buzz for a multiple of 5, FizzBuzz for a multiple of both, and otherwise the number itself.";
+sem fizzbuzz.number = "A whole number from 1 to 100.";
+
+with entry {
+    for n in range(1, 101) {
+        print(fizzbuzz(n));
+    }
+}</code></pre><p>The function has no body: a model is asked, a hundred times, to do arithmetic it may get wrong, and the str return type means a wrong word is accepted without complaint. Jac's stand-in model can make the program testable, but only with answers written down in advance.</p><p>Does not compute it by itself. Passes jac check with jaclang 0.16.7 (warnings only, because the byllm plugin could not be installed here). Syntax checked against the by llm reference and jaclang's bundled jac-by-llm guide, which says to describe the function with sem, not a docstring. No model was called.</p><p><a class="es-link" href="https://docs.jaseci.org/reference/plugins/byllm/" target="_blank" rel="noopener noreferrer">docs.jaseci.org</a><span> </span><a class="es-link" href="https://arxiv.org/abs/2405.08965" target="_blank" rel="noopener noreferrer">arxiv.org</a></p><h2 id="dspy-2023"><span>DSPy </span><code>2023</code></h2><p><code>Languages that ask a model</code><span> </span><code>Not a program</code><span> </span><code>11 lines</code></p><pre class="es-code"><code class="es-code-body">import dspy
+
+dspy.configure(lm=dspy.LM("openai/gpt-4o-mini"))
+
+
+class FizzBuzz(dspy.Signature):
+    """Say what FizzBuzz says for a number: Fizz for a multiple of 3,
+    Buzz for a multiple of 5, FizzBuzz for a multiple of both,
+    and otherwise the number itself."""
+
+    number: int = dspy.InputField()
+    says: str = dspy.OutputField()
+
+
+fizzbuzz = dspy.Predict(FizzBuzz)
+
+for n in range(1, 101):
+    print(fizzbuzz(number=n).says)</code></pre><p>The signature's docstring and field names become the prompt, and a model fills in says for each number. DSPy could tune the prompt against a metric, but each answer is still the model's guess.</p><p>Does not compute it by itself. Signature, InputField, OutputField, Predict and dspy.LM checked against the DSPy signatures guide, and the program run end to end with dspy 3.5.0 and its DummyLM, which returns canned answers, to confirm the API. No real model was called.</p><p><a class="es-link" href="https://dspy.ai/learn/programming/signatures/" target="_blank" rel="noopener noreferrer">dspy.ai</a><span> </span><a class="es-link" href="https://github.com/stanfordnlp/dspy/blob/main/docs/docs/learn/programming/signatures.md" target="_blank" rel="noopener noreferrer">github.com</a></p><h2 id="baml-2023"><span>BAML </span><code>2023</code></h2><p><code>Languages that ask a model</code><span> </span><code>Not a program</code><span> </span><code>16 lines</code></p><pre class="es-code"><code class="es-code-body">function FizzBuzz(number: int) -&gt; string {
+  client "openai/gpt-4o-mini"
+  prompt #"
+    In FizzBuzz, a multiple of 3 is said as "Fizz", a multiple of 5 as "Buzz",
+    a multiple of both as "FizzBuzz", and any other number as itself.
+
+    What is said for {{ number }}?
+
+    {{ ctx.output_format }}
+  "#
+}
+
+test FifteenIsFizzBuzz {
+  functions [FizzBuzz]
+  args {
+    number 15
+  }
+  @@assert({{ this == "FizzBuzz" }})
+}</code></pre><p>The function is a typed prompt; the host program would call it once per number. The test can assert that 15 gives FizzBuzz, but only by asking the model, so it can pass one day and fail the next.</p><p>Does not compute it by itself. Passes baml-cli check (baml-cli 0.226.3, the BAML v0 language); a misspelt function name in the test was reported, so the check is real. Test syntax checked against the BAML testing guide. The test was not run, since it calls a live model.</p><p><a class="es-link" href="https://docs.boundaryml.com/guide/baml-basics/testing-functions" target="_blank" rel="noopener noreferrer">docs.boundaryml.com</a><span> </span><a class="es-link" href="https://docs.boundaryml.com/guide/introduction/why-baml.md" target="_blank" rel="noopener noreferrer">docs.boundaryml.com</a></p><h2 id="typechat-2023"><span>TypeChat </span><code>2023</code></h2><p><code>Languages that ask a model</code><span> </span><code>Not a program</code><span> </span><code>21 lines</code></p><pre class="es-code"><code class="es-code-body">// fizzBuzzSchema.ts
+// What FizzBuzz says for each number from 1 to 100, in order.
+export interface FizzBuzzResponse {
+    lines: (number | "Fizz" | "Buzz" | "FizzBuzz")[];
+}
+
+// main.ts
+import fs from "fs";
+import path from "path";
+import { createJsonTranslator, createLanguageModel } from "typechat";
+import { createTypeScriptJsonValidator } from "typechat/ts";
+import { FizzBuzzResponse } from "./fizzBuzzSchema";
+
+const model = createLanguageModel(process.env);
+const schema = fs.readFileSync(path.join(__dirname, "fizzBuzzSchema.ts"), "utf8");
+const validator = createTypeScriptJsonValidator&lt;FizzBuzzResponse&gt;(schema, "FizzBuzzResponse");
+const translator = createJsonTranslator(model, validator);
+
+async function main() {
+    const response = await translator.translate("Play FizzBuzz for the numbers 1 to 100.");
+    if (!response.success) {
+        console.log(response.message);
+        return;
+    }
+    console.log(response.data.lines.join("\n"));
+}
+
+main();</code></pre><p>The TypeScript compiler checks that each entry is a number or one of the three words, and sends its errors back to the model to repair. It cannot check that the words are in the right places, or that there are a hundred of them.</p><p>Does not compute it by itself. createLanguageModel, createJsonTranslator, createTypeScriptJsonValidator from typechat/ts, translate and response.success / data / message checked against TypeChat's README and its sentiment example. Not type-checked or run.</p><p><a class="es-link" href="https://github.com/microsoft/TypeChat/blob/main/typescript/README.md" target="_blank" rel="noopener noreferrer">github.com</a><span> </span><a class="es-link" href="https://github.com/microsoft/TypeChat/blob/main/typescript/examples/sentiment/src/main.ts" target="_blank" rel="noopener noreferrer">github.com</a></p><h2 id="marsha-2023"><span>Marsha </span><code>2023</code></h2><p><code>Languages that ask a model</code><span> </span><code>Not a program</code><span> </span><code>1 lines</code></p><pre class="es-code"><code class="es-code-body"># func fizzbuzz(integer): string
+
+This function takes a whole number and returns what is said for it in FizzBuzz: 'Fizz' if the number is a multiple of 3, 'Buzz' if it is a multiple of 5, 'FizzBuzz' if it is a multiple of both, and otherwise the number written in digits.
+
+* fizzbuzz(1) = '1'
+* fizzbuzz(3) = 'Fizz'
+* fizzbuzz(5) = 'Buzz'
+* fizzbuzz(15) = 'FizzBuzz'
+* fizzbuzz(98) = '98'
+* fizzbuzz(0) throws an error</code></pre><p>Marsha asks a model to write Python from the description and turns the examples into tests that the Python must pass. The answer is then computed by that generated Python, which is only as right as the five examples make it.</p><p>Does not compute it by itself. The # func header, integer and string types, the description and the * example lines checked against Marsha's README and its fibonacci and roman_numerals examples. Not compiled, since compiling calls a model.</p><p><a class="es-link" href="https://github.com/alantech/marsha" target="_blank" rel="noopener noreferrer">github.com</a><span> </span><a class="es-link" href="https://github.com/alantech/marsha/blob/main/examples/general-purpose/fibonacci.mrsh" target="_blank" rel="noopener noreferrer">github.com</a></p><h2 id="sudolang-2023"><span>SudoLang </span><code>2023</code></h2><p><code>Languages that ask a model</code><span> </span><code>Not a program</code><span> </span><code>6 lines</code></p><pre class="es-code"><code class="es-code-body"># FizzBuzz
+
+for each n in 1..100 {
+  if (n % 15 == 0) log("FizzBuzz")
+  else if (n % 3 == 0) log("Fizz")
+  else if (n % 5 == 0) log("Buzz")
+  else log(n)
+}</code></pre><p>SudoLang looks like code, but its only interpreter is the model reading it, which must keep count and do the arithmetic in its reply. Nothing checks that it printed a hundred lines or got them right.</p><p>Does not compute it by itself. for each, the 1..100 range, if / else, % and log() checked against the SudoLang specification. There is nothing to run it with but a model.</p><p><a class="es-link" href="https://github.com/paralleldrive/sudolang-llm-support/blob/main/sudolang.sudo.md" target="_blank" rel="noopener noreferrer">github.com</a></p><h2 id="lmql-2022"><span>LMQL </span><code>2022</code></h2><p><code>Languages that ask a model</code><span> </span><code>Not a program</code><span> </span><code>7 lines</code></p><pre class="es-code"><code class="es-code-body">argmax
+    "In FizzBuzz, multiples of 3 are Fizz, multiples of 5 are Buzz, "
+    "multiples of both are FizzBuzz, and other numbers are said as they are.\n"
+    for n in range(1, 101):
+        "{n}: [WORD]\n" where WORD in set(["Fizz", "Buzz", "FizzBuzz", str(n)])
+from
+    "openai/gpt-3.5-turbo-instruct"</code></pre><p>The constraint lets the model write only Fizz, Buzz, FizzBuzz or the number itself on each line, so the shape is guaranteed. Which of the four it picks is still the model's guess.</p><p>Does not compute it by itself. argmax, the from clause, a Python for loop in the prompt and inline where ... in set(...) constraints checked against the LMQL constraints documentation. Not confirmed: a constraint set that uses the loop variable, and the model name, which is not from the LMQL docs. Not run.</p><p><a class="es-link" href="https://lmql.ai/docs/language/constraints.html" target="_blank" rel="noopener noreferrer">lmql.ai</a></p><h2 id="jev-2026"><span>Jev </span><code>2026</code></h2><p><code>Languages that ask a model</code><span> </span><code>Not a program</code><span> </span><code>19 lines</code></p><pre class="es-code"><code class="es-code-body">from typesafe_sdk import Choice, TypeSafeClient
+
+with TypeSafeClient(model="jev-latest") as client:  # reads TYPESAFE_API_KEY
+    for n in range(1, 101):
+        response = client.system_one(
+            state=str(n),
+            questions={
+                "word": Choice(
+                    instructions="Which word does this number get in FizzBuzz",
+                    criteria={
+                        "Fizz": "A multiple of 3 but not of 5",
+                        "Buzz": "A multiple of 5 but not of 3",
+                        "FizzBuzz": "A multiple of both 3 and 5",
+                        "number": "A multiple of neither",
+                    },
+                ),
+            },
+        )
+        word = response.choices["word"].choice
+        print(n if word == "number" else word)</code></pre><p>Jev writes no text and does no arithmetic: it gives a probability to each of four listed answers, so this sends a hundred requests to guess what one line of remainder arithmetic would compute exactly. It is the wrong tool for FizzBuzz, and its documentation says to keep questions simple and do the rest in code.</p><p>Does not compute it by itself. TypeSafeClient, system_one, Choice with instructions and criteria, and response.choices[...].choice checked against TypeSafe's quickstart and Choice pages. No request was sent.</p><p><a class="es-link" href="https://docs.typesafe.ai/introduction/quickstart.md" target="_blank" rel="noopener noreferrer">docs.typesafe.ai</a><span> </span><a class="es-link" href="https://docs.typesafe.ai/primitives/choice.md" target="_blank" rel="noopener noreferrer">docs.typesafe.ai</a></p><h2 id="instructor-2023"><span>Instructor </span><code>2023</code></h2><p><code>Languages that ask a model</code><span> </span><code>Not a program</code><span> </span><code>16 lines</code></p><pre class="es-code"><code class="es-code-body">from typing import Literal
+
+import instructor
+from pydantic import BaseModel, Field
+
+
+class Line(BaseModel):
+    number: int
+    says: Literal["Fizz", "Buzz", "FizzBuzz"] | int
+
+
+class FizzBuzz(BaseModel):
+    lines: list[Line] = Field(min_length=100, max_length=100)
+
+
+client = instructor.from_provider("openai/gpt-4o-mini")
+
+result = client.create(
+    response_model=FizzBuzz,
+    messages=[{"role": "user", "content": "Play FizzBuzz for the numbers 1 to 100."}],
+    max_retries=3,
+)
+
+for line in result.lines:
+    print(line.says)</code></pre><p>Pydantic checks that there are exactly a hundred lines and that each is a number or one of the three words, and Instructor asks again when it fails. A reply with Fizz in the wrong place passes.</p><p>Does not compute it by itself. from_provider and create(response_model=..., messages=..., max_retries=...) checked against the Instructor docs and the signatures in instructor 1.17.0. The Pydantic response model was tested locally: it accepts a correct answer, rejects 99 lines, and accepts a wrong answer. No model was called.</p><p><a class="es-link" href="https://python.useinstructor.com/" target="_blank" rel="noopener noreferrer">python.useinstructor.com</a><span> </span><a class="es-link" href="https://python.useinstructor.com/concepts/retrying/" target="_blank" rel="noopener noreferrer">python.useinstructor.com</a></p><h2 id="marvin-2023"><span>Marvin </span><code>2023</code></h2><p><code>Languages that ask a model</code><span> </span><code>Not a program</code><span> </span><code>8 lines</code></p><pre class="es-code"><code class="es-code-body">import marvin
+
+lines = marvin.run(
+    "Play FizzBuzz for the numbers 1 to 100: Fizz for multiples of 3, "
+    "Buzz for multiples of 5, FizzBuzz for multiples of both, "
+    "and otherwise the number.",
+    result_type=list[str],
+)
+print("\n".join(lines))</code></pre><p>Marvin turns the request and the result type into an agent task, and the model writes the hundred lines. The type makes sure a list of strings comes back, not that the strings are right.</p><p>Does not compute it by itself. marvin.run with result_type checked against Marvin's README. Marvin could not be installed here (a dependency has no build for this machine), so it was not imported. No model was called.</p><p><a class="es-link" href="https://github.com/PrefectHQ/marvin" target="_blank" rel="noopener noreferrer">github.com</a><span> </span><a class="es-link" href="https://askmarvin.ai/" target="_blank" rel="noopener noreferrer">askmarvin.ai</a></p><h2 id="outlines-2023"><span>Outlines </span><code>2023</code></h2><p><code>Languages that ask a model</code><span> </span><code>Not a program</code><span> </span><code>16 lines</code></p><pre class="es-code"><code class="es-code-body">from typing import Literal
+
+import outlines
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
+MODEL_NAME = "microsoft/Phi-4-mini-instruct"
+model = outlines.from_transformers(
+    AutoModelForCausalLM.from_pretrained(MODEL_NAME, device_map="auto"),
+    AutoTokenizer.from_pretrained(MODEL_NAME),
+)
+
+for n in range(1, 101):
+    answer = model(
+        "In FizzBuzz, multiples of 3 are Fizz, multiples of 5 are Buzz, "
+        "multiples of both are FizzBuzz, and other numbers are said as they are. "
+        f"What is said for {n}?",
+        Literal["Fizz", "Buzz", "FizzBuzz", str(n)],
+    )
+    print(answer)</code></pre><p>Generation is constrained to the four allowed answers for each number, so the shape is guaranteed. The arithmetic is not: the model may still say Fizz for 5.</p><p>Does not compute it by itself. from_transformers and model(prompt, output_type) with a Literal type checked against the Outlines README (version 1 API). A Literal built from str(n) at run time is ordinary Python but is not shown in the docs. Not run.</p><p><a class="es-link" href="https://github.com/dottxt-ai/outlines" target="_blank" rel="noopener noreferrer">github.com</a></p><h2 id="guidance-2023"><span>Guidance </span><code>2023</code></h2><p><code>Languages that ask a model</code><span> </span><code>Not a program</code><span> </span><code>12 lines</code></p><pre class="es-code"><code class="es-code-body">from guidance import select
+from guidance.models import Transformers
+
+lm = Transformers("microsoft/Phi-4-mini-instruct")
+lm += (
+    "In FizzBuzz, multiples of 3 are Fizz, multiples of 5 are Buzz, "
+    "multiples of both are FizzBuzz, and other numbers are said as they are.\n"
+)
+for n in range(1, 101):
+    lm += f"{n}: "
+    lm += select(["Fizz", "Buzz", "FizzBuzz", str(n)], name="says")
+    lm += "\n"
+    print(lm["says"])</code></pre><p>select forces each line to be one of four strings, so the shape is guaranteed while the model writes. Which string it selects is the model's arithmetic, and is not guaranteed.</p><p>Does not compute it by itself. models.Transformers, lm += text, select([...], name=...) and lm[name] checked against the Guidance README. Guidance could not be installed here, so it was not imported. Not run.</p><p><a class="es-link" href="https://github.com/guidance-ai/guidance" target="_blank" rel="noopener noreferrer">github.com</a></p><h2 id="naturaljava-2000"><span>NaturalJava </span><code>2000</code></h2><p><code>English-like languages</code><span> </span><code>Partly checked</code><span> </span><code>12 lines</code></p><pre class="es-code"><code class="es-code-body">Create a for loop that iterates from 1 to 100.
+Declare a String called word and initialize it to "".
+Create an if statement controlled by i mod 3 equals 0.
+Assign word plus "Fizz" to word.
+Leave this if statement.
+Create an if statement controlled by i mod 5 equals 0.
+Assign word plus "Buzz" to word.
+Leave this if statement.
+Create an if statement controlled by word's isEmpty.
+Assign word plus i to word.
+Leave this if statement.
+Call System.out's println and pass it word.</code></pre><p>NaturalJava builds a Java program from one typed request at a time, each holding a single action, which is why FizzBuzz becomes a dozen commands. The loop variable is assumed to be i, since the paper does not show the Java a for loop becomes.</p><p>Does not compute it by itself. The paper shows the wording of the for-loop command, declarations, if statements, "Assign x plus y to z", method calls ("Call ... and pass it ...") and "Leave this loop". It shows no remainder, no printing, no else and no Java for a for loop, so those commands are extrapolated and the Java it would produce is not given.</p><p><a class="es-link" href="https://web.media.mit.edu/~lieber/IUI/Price/Price.pdf" target="_blank" rel="noopener noreferrer">web.media.mit.edu</a></p><h2 id="metafor-2005"><span>Metafor </span><code>2005</code></h2><p><code>English-like languages</code><span> </span><code>Partly checked</code><span> </span><code>1 lines</code></p><pre class="es-code"><code class="es-code-body">There is a game with a player who counts from 1 to 100. Each time the player reaches a number, the player says it. If the number can be divided by 3 and by 5, the player says "FizzBuzz" instead; otherwise, if it can be divided by 3, the player says "Fizz"; otherwise, if it can be divided by 5, the player says "Buzz".</code></pre><p>Metafor reads a story and drafts code to be finished by a programmer; its authors say the output may not run. A player who "says" something would become a method call on the player, not a print statement.</p><p>Does not compute it by itself. Read the IUI 2005 and CHI 2005 papers. They show stories becoming Python-like scaffolding (classes, methods, if/else from "if ...; otherwise"), and say that people describe sets rather than loops. They show no counted loop, no arithmetic beyond a comparison and no printing, so what Metafor would produce from this story is not given.</p><p><a class="es-link" href="https://web.media.mit.edu/~lieber/Publications/Metafor-Visualizing-Stories.pdf" target="_blank" rel="noopener noreferrer">web.media.mit.edu</a><span> </span><a class="es-link" href="https://web.media.mit.edu/~lieber/Publications/Programmatic-Semantics.pdf" target="_blank" rel="noopener noreferrer">web.media.mit.edu</a><span> </span><a class="es-link" href="https://www.media.mit.edu/projects/metafor-programming-by-storytelling/overview/" target="_blank" rel="noopener noreferrer">media.mit.edu</a></p><h2 id="pegasus-2006"><span>Pegasus </span><code>2006</code></h2><p><code>English-like languages</code><span> </span><code>Partly checked</code><span> </span><code>1 lines</code></p><pre class="es-code"><code class="es-code-body">The paper could not be read for this page, so no sample is given.</code></pre><p>Pegasus aimed to read free English and generate Java; its site shows one worked example, a matrix printed and tested, but nothing close enough to FizzBuzz to write a faithful sample.</p><p>Does not compute it by itself. The Onward! 2006 paper could not be obtained (ACM returned 403; no open copy was found). The project's own site was read; it gives examples, including "which can be divided by 3", but describes most of them as what Pegasus will be able to do.</p><p><a class="es-link" href="https://dl.acm.org/doi/10.1145/1176617.1176628" target="_blank" rel="noopener noreferrer">dl.acm.org</a><span> </span><a class="es-link" href="https://oopsla.org/2006/submission/onward/pegasus:_first_steps_towards_a_naturalistic_programming_language.html" target="_blank" rel="noopener noreferrer">oopsla.org</a><span> </span><a class="es-link" href="http://www.pegasus-project.org/en/Theory___Technique.html" target="_blank" rel="noopener noreferrer">pegasus-project.org</a></p></div></article></div></section><footer class="es-footer look-colophon" data-kind="footer" data-name="Site Footer"><p class="es-note look-finis-mark" data-kind="note" data-name="Footer Finis" role="status">Finis.</p><div class="es-prose look-colophon-note" data-kind="prose" data-name="Footer Note"><p><span>This entire site — markup, typography, vellum and candlelight themes, hash router, and live compiler workbench — is written in </span><strong>EnglishScript</strong><span> and runs on Pyodide WebAssembly. Also explore </span><a class="es-link" href="async_demo.html">Live Async Demo</a><span>, </span><a class="es-link" href="boulder/index.html">Boulder Field Lab</a><span>, </span><a class="es-link" href="research.html">Research &amp; Thesis</a><span>, </span><a class="es-link" href="fizzbuzz.html">FizzBuzz, Every Way</a><span>, </span><a class="es-link" href="web.html">Unified Web Language</a><span>, </span><a class="es-link" href="page.html">The Page Library</a><span>, </span><a class="es-link" href="vulkan.html">Vulkan Library</a><span>, </span><a class="es-link" href="editors.html">In an Editor</a><span>, and </span><a class="es-link" href="concerns.html">Risks and Questions</a><span>.</span></p></div></footer></div></section></main>
+<script>(function(){var k="es:theme",r=document.documentElement;function sync(){var dark=r.getAttribute('data-theme')==='dark';document.querySelectorAll('[data-es-theme-toggle]').forEach(function(b){var l=b.getAttribute(dark?'data-theme-dark-label':'data-theme-light-label');if(l)b.textContent=l;});}sync();document.addEventListener('click',function(ev){if(window.__esHydrated)return;var b=ev.target&&ev.target.closest?ev.target.closest('[data-es-theme-toggle]'):void 0;if(!b)return;var nxt=r.getAttribute('data-theme')==='dark'?'light':'dark';r.setAttribute('data-theme',nxt);try{localStorage.setItem(k,nxt);}catch(e){}sync();});if(typeof MutationObserver==='function'){new MutationObserver(function(){var cur=r.getAttribute('data-theme');if(cur==='light'||cur==='dark'){try{localStorage.setItem(k,cur);}catch(e){}sync();}}).observe(r,{attributes:true,attributeFilter:['data-theme']});}})();</script>
+<script>(function(){var pending;var capture=function(ev){if(!window.__esPendingClicks)window.__esPendingClicks=[];if(window.__esPendingClicks.length>=50)return;var b=ev.target&&ev.target.closest?ev.target.closest('[data-kind="button"]'):void 0;if(!b)return;var n=b.getAttribute('data-name')||'';var owner=b.closest('main')||document;var matches=Array.from(owner.querySelectorAll('[data-kind="button"]')).filter(function(x){return (x.getAttribute('data-name')||'')===n;});window.__esPendingClicks.push({name:n,index:Math.max(0,matches.indexOf(b))});};if(!window.__esClickCaptureInstalled){document.addEventListener('click',capture,true);window.__esClickCaptureInstalled=true;}document.addEventListener('click',function(ev){var button=ev.target&&ev.target.closest?ev.target.closest('.es-snippet-btn'):void 0;if(!button)return;if(!pending){var clickedIndex=Array.from(document.querySelectorAll('.es-snippet-btn')).indexOf(button);pending=import("./es-hydrate.js").then(function(m){document.removeEventListener('click',capture,true);window.__esClickCaptureInstalled=false;return m.hydrate("./","/fizzbuzz");}).then(function(){var buttons=Array.from(document.querySelectorAll('.es-snippet-btn')).filter(function(x){return !x.closest('[aria-hidden="true"]');});if(buttons[clickedIndex])buttons[clickedIndex].click();}).catch(function(error){pending=void 0;document.removeEventListener('click',capture,true);window.__esClickCaptureInstalled=false;if(window.__esPendingClicks)window.__esPendingClicks.length=0;if(document.getElementById('es-hydration-preview'))document.getElementById('es-hydration-preview').remove();if(!document.getElementById('es-hydration-error')){var box=document.createElement('p');box.id='es-hydration-error';box.setAttribute('role','alert');box.textContent='This example could not start its live features. '+(error&&error.message?error.message:'Please reload the page.');box.style.cssText='margin:1rem;padding:1rem;border:1px solid #b91c1c;color:#7f1d1d;background:#fff;';document.body.appendChild(box);}});}});})();</script>
 </body>
 </html>

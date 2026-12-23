@@ -369,7 +369,7 @@ def _define_continuous(compiler, s):
         if (effects.direct_effects or effects.direct_waits is not None
                 or effects.direct_reads_external is not None or effects.direct_asks_user is not None):
             cs.fail_span(
-                "A continuous rate expression must be pure and cannot wait or perform external actions.",
+                "A rate of change can't wait, ask, or do anything outside the program.",
                 rhs.span,
                 teach="working_out",
             )
@@ -406,7 +406,7 @@ def _define_continuous(compiler, s):
     for fname, _, rhs, _, cs in entries:
         if rhs.sym is None:
             cs.fail_span(
-                "This continuous rate expression uses a construct the ODE solver cannot analyse symbolically.",
+                "I can't follow this rate of change. Use the kind's properties, numbers and arithmetic.",
                 rhs.span,
                 teach="arith",
             )
@@ -475,7 +475,7 @@ def _lower_rate_sym(compiler, sym, kind, state_idents, field_param_map, var_para
     if isinstance(sym, SConst):
         dim = _dimensions_of(sym.type_)
         if dim is None:
-            s.fail_span("A continuous rate expression can only use numeric or measured constants.", span, teach="arith")
+            s.fail_span("A rate of change can use only numbers and measures.", span, teach="arith")
         if not dim:
             return _rational_literal(sym.value)
         ident = _alloc_param(param_counter)
@@ -501,7 +501,7 @@ def _lower_rate_sym(compiler, sym, kind, state_idents, field_param_map, var_para
                     field_param_map[sym.prop] = entry
                 return entry[0]
         s.fail_span(
-            f'A continuous rate expression for {kind.word} can only read properties of that {kind.word}.',
+            f"A rate of change for {article(kind.word)} can read only that {kind.word}'s own properties.",
             span,
             teach="arith",
         )
@@ -509,7 +509,7 @@ def _lower_rate_sym(compiler, sym, kind, state_idents, field_param_map, var_para
     if isinstance(sym, SVar):
         dim = _dimensions_of(compiler.base_prim(sym.type_))
         if dim is None or _dimensions.has_origin(dim):
-            s.fail_span("A continuous rate expression can only use numeric or measured variables.", span, teach="arith")
+            s.fail_span("A rate of change can use only names that hold numbers or measures.", span, teach="arith")
         entry = var_param_map.get(sym.slot)
         if entry is None:
             ident = _alloc_param(param_counter)
@@ -525,7 +525,7 @@ def _lower_rate_sym(compiler, sym, kind, state_idents, field_param_map, var_para
 
     if isinstance(sym, SBin):
         if sym.op not in ("+", "-", "*", "/", "^", "**"):
-            s.fail_span(f'The operator "{sym.op}" is not supported in a continuous rate expression.', span, teach="arith")
+            s.fail_span(f"A rate of change can't use \"{sym.op}\".", span, teach="arith")
         left_str = _lower_rate_sym(
             compiler, sym.left, kind, state_idents, field_param_map, var_param_map, const_param_list, param_counter, s, span
         )
@@ -548,7 +548,7 @@ def _lower_rate_sym(compiler, sym, kind, state_idents, field_param_map, var_para
         fn_name = _REAL_FUNCTIONS.get(sym.name)
         if fn_name is None:
             s.fail_span(
-                f'The function "{sym.name}" is not supported in a continuous rate expression.',
+                f"A rate of change can't use \"{sym.name}\".",
                 span,
                 teach="arith",
             )
@@ -558,8 +558,8 @@ def _lower_rate_sym(compiler, sym, kind, state_idents, field_param_map, var_para
         return f"{fn_name}({inner})"
 
     s.fail_span(
-        "A continuous rate expression can use the kind's fields, constants, variables, arithmetic, and real functions "
-        "(sine, cosine, exponential, natural logarithm, square root).",
+        "A rate of change can use the kind's properties, numbers, arithmetic, sine, cosine, exponential, "
+        "natural logarithm and square root.",
         span,
         teach="arith",
     )
