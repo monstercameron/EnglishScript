@@ -5,6 +5,7 @@ from collections import Counter
 from pathlib import Path
 
 from .._thread_status import render_thread_status
+from ._coaching import render_loops
 
 
 _REMARK = re.compile(r"^(?P<location>.*?):\s*(?:remark|warning|note):\s*(?P<detail>.*)$", re.I)
@@ -133,6 +134,7 @@ def render_performance_report(
     diagnostics: str | None = None,
     compiled: bool = False,
     generated_source: str | None = None,
+    program=None,
 ) -> str:
     instructions = list(_instructions(module))
     opcodes = Counter(instruction.opcode for instruction in instructions)
@@ -140,7 +142,7 @@ def render_performance_report(
     branches = sum(block.terminator.opcode == "branch" for block in blocks)
     phis = sum(instruction.opcode == "phi" for instruction in instructions)
     may_fail = sum("may_fail" in instruction.effects for instruction in instructions)
-    explicit_loops = sum(instruction.opcode in {"loop", "for_each", "iterate"} for instruction in instructions)
+    explicit_loops = sum(instruction.opcode in {"loop", "for_each", "iterate", "parallel_sum"} for instruction in instructions)
     loop_headers = tuple(header for function in module.functions
                          for header in _control_flow_loop_headers(function))
     loops = max(explicit_loops, len(loop_headers))
@@ -153,6 +155,7 @@ def render_performance_report(
         else f"No native build was run; requested backend is {backend.upper()} at optimization level {optimize}.",
         "These findings come from the verified native IR and compiler messages. They are not runtime benchmarks.",
         "",
+        *([*render_loops(program, module), ""] if program is not None else ()),
         "What the program contains",
         f"- {len(module.functions)} function(s) and {len(blocks)} basic block(s) in native IR.",
         f"- {branches} conditional branch(es) and {phis} merged value(s).",

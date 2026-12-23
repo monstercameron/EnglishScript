@@ -115,7 +115,7 @@ def main(argv=None):
             if args.report_perf:
                 print()
                 print(render_performance_report(module, backend=args.backend, optimize=args.optimize,
-                                                compiler=args.compiler, compiled=False))
+                                                compiler=args.compiler, compiled=False, program=program))
             return 0
         build = build_native(
             module,
@@ -135,7 +135,7 @@ def main(argv=None):
             print(render_performance_report(module, backend=build.backend, optimize=args.optimize,
                                             compiler=build.compiler,
                                             diagnostics=getattr(build, "diagnostics", ""), compiled=True,
-                                            generated_source=generated_source))
+                                            generated_source=generated_source, program=program))
         return 0
     except EnglishError as error:
         print("\n" + error.render(args.source), file=sys.stderr)

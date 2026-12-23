@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from fractions import Fraction
 import math
 import re
 
+from . import _tensor_generic as tensor_generic
 from .libraries import tensors
 
 
@@ -32,11 +34,13 @@ _UNARY_OPS = {
     "row_sum": "row_sum",
     "row_mean": "row_mean",
     "row_max": "row_max",
+    "transpose": "transpose",
 }
 _BINARY_FUNCS = {"hadamard", "multiply"}
 _TENSOR_OPS = {"matmul", "add", "subtract", "multiply", "transpose", *_UNARY_OPS.values()}
 _OPERATOR_WORDS = frozenset(_UNARY_OPS) | _BINARY_FUNCS | {
     "of", "and", "by", "multiplied", "elementwise", "product", "layer", "norm", "leaky", "row",
+    "square", "root", "sqrt",
 }
 
 
@@ -61,14 +65,30 @@ class TensorNode:
             return {self.name}
         return set().union(*(item.dependencies() for item in self.inputs)) if self.inputs else set()
 
-    def evaluate(self, env, slots):
+    def evaluate(self, env, slots, dim_values=None):
         if self.operation == "name":
             return env.get(slots[self.name])
         if self.operation == "constant":
             return self.value
-        values = tuple(item.evaluate(env, slots) for item in self.inputs)
+        if self.operation == "dim_symbol":
+            if dim_values is None or self.name not in dim_values:
+                raise ValueError(f'The symbolic dimension "{self.name}" has no runtime value.')
+            return float(dim_values[self.name])
+        values = tuple(item.evaluate(env, slots, dim_values=dim_values) for item in self.inputs)
+        if self.operation == "call":
+            return tensor_generic.evaluate_workout(self.value, values)
         if self.operation in _TENSOR_OPS:
             return getattr(tensors, self.operation)(*values)
+        if self.operation == "scalar_add":
+            return values[0] + values[1]
+        if self.operation == "scalar_sub":
+            return values[0] - values[1]
+        if self.operation == "scalar_mul":
+            return values[0] * values[1]
+        if self.operation == "scalar_div":
+            if values[1] == 0.0:
+                raise ValueError("Cannot divide by zero in a tensor expression.")
+            return values[0] / values[1]
         if self.operation == "sqrt":
             if values[0] <= 0.0:
                 raise ValueError("The square root in a tensor expression must be positive.")
@@ -88,6 +108,7 @@ class TensorSyntax:
     def __init__(self):
         self.values = {}
         self.slots = {}
+        self.dim_bindings = {}
 
     def declare(self, name, kind, dimensions):
         dims = [_dimension(item) for item in dimensions]
@@ -96,8 +117,13 @@ class TensorSyntax:
             raise ValueError(f"A {kind.lower()} needs {expected} dimension{'' if expected == 1 else 's'}.")
         self.values[name.casefold()] = tensors.TensorType(tensors.SymbolicShape(tuple(dims)))
 
-    def bind(self, name, expression):
-        parser = _ExpressionParser(expression, self.values)
+    def bind(self, name, expression, workouts=None):
+        parser = _ExpressionParser(
+            expression,
+            self.values,
+            extra_symbols=set(self.dim_bindings),
+            workouts=workouts,
+        )
         node = parser.parse()
         if not isinstance(node.type, tensors.TensorType):
             raise ValueError("A tensor binding must evaluate to a tensor.")
@@ -135,7 +161,7 @@ def _known_symbolic_dimensions(values):
 class _ExpressionParser:
     _TOKEN = re.compile(r"\s*(?:(\d[\d,]*(?:\.\d+)?)|([A-Za-z_][A-Za-z0-9_]*)|(@|\+|-|\*|/|\(|\)|,|\^|ᵀ|√|×))")
 
-    def __init__(self, source, values):
+    def __init__(self, source, values, extra_symbols=None, workouts=None):
         cleaned = source.strip().rstrip(".")
         cleaned = re.sub(r"\bmultiplied\s+by\b", "@", cleaned, flags=re.IGNORECASE)
         cleaned = re.sub(r"\bleaky\s+relu\b", "leaky_relu", cleaned, flags=re.IGNORECASE)
@@ -143,10 +169,13 @@ class _ExpressionParser:
         cleaned = re.sub(r"\brow\s+sum\b", "row_sum", cleaned, flags=re.IGNORECASE)
         cleaned = re.sub(r"\brow\s+mean\b", "row_mean", cleaned, flags=re.IGNORECASE)
         cleaned = re.sub(r"\brow\s+max\b", "row_max", cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r"\bsquare\s+root\s+of\b", "√", cleaned, flags=re.IGNORECASE)
         cleaned = re.sub(r"\belementwise\s+product\s+of\b", "elementwise_product_of", cleaned, flags=re.IGNORECASE)
         self.source = cleaned
         self.values = values
-        self.symbols = _known_symbolic_dimensions(values)
+        self.symbols = _known_symbolic_dimensions(values) | set(extra_symbols or ())
+        self.symbol_map = {sym.casefold(): sym for sym in self.symbols}
+        self.workouts = workouts or {}
         self.context = _RigidShapeContext()
         self.tokens = self._tokenize(self.source)
         self.index = 0
@@ -174,6 +203,9 @@ class _ExpressionParser:
         while self._peek() in ("+", "-"):
             op = self._take()
             right = self._product()
+            if left.type is None and right.type is None:
+                left = TensorNode("scalar_add" if op == "+" else "scalar_sub", None, (left, right))
+                continue
             operation = "add" if op == "+" else "subtract"
             value_type = tensors.infer(operation, left.type, right.type, context=self.context)
             left = TensorNode(operation, value_type, (left, right))
@@ -190,11 +222,19 @@ class _ExpressionParser:
                 value_type = tensors.infer("matmul", left.type, right.type, context=self.context)
                 left = TensorNode("matmul", value_type, (left, right))
             elif op == "*":
+                if left.type is None and right.type is None:
+                    left = TensorNode("scalar_mul", None, (left, right))
+                    continue
                 if isinstance(left.type, tensors.TensorType) == isinstance(right.type, tensors.TensorType):
                     raise ValueError("Multiply one tensor by one real number.")
                 value_type = left.type if isinstance(left.type, tensors.TensorType) else right.type
                 left = TensorNode("scale", value_type, (left, right))
             else:
+                if left.type is None and right.type is None:
+                    if right.operation == "constant" and right.value == 0.0:
+                        raise ValueError("Cannot divide by zero in a tensor expression.")
+                    left = TensorNode("scalar_div", None, (left, right))
+                    continue
                 if not isinstance(left.type, tensors.TensorType) or isinstance(right.type, tensors.TensorType):
                     raise ValueError("Divide a tensor by one real number.")
                 if right.operation == "constant" and right.value == 0.0:
@@ -211,6 +251,33 @@ class _ExpressionParser:
         return value
 
     def _primary(self):
+        call_match = tensor_generic._match_workout_prefix(self.tokens, self.index, self.workouts)
+        if call_match is not None:
+            workout, next_index = call_match
+            self.index = next_index
+            arg_nodes = []
+            arg_types = []
+            arg_labels = []
+            for pos in range(len(workout.params)):
+                start_idx = self.index
+                arg_node = self._sum()
+                arg_label = " ".join(self.tokens[start_idx:self.index])
+                arg_nodes.append(arg_node)
+                arg_types.append(arg_node.type)
+                arg_labels.append(arg_label)
+                if pos < len(workout.params) - 1:
+                    if self._peek() == ",":
+                        self._take()
+                        if self._peek() is not None and self._peek().casefold() == "and":
+                            self._take()
+                    elif self._peek() is not None and self._peek().casefold() == "and":
+                        self._take()
+                    else:
+                        raise ValueError(
+                            f'"{workout.name}" expects {len(workout.params)} tensors separated by "," or "and".'
+                        )
+            result_type = tensor_generic.match_call(workout, arg_types, arg_labels)
+            return self._maybe_transpose(TensorNode("call", result_type, tuple(arg_nodes), name=workout.name, value=workout))
         token = self._take()
         lowered = token.casefold()
         if token == "-":
@@ -244,8 +311,16 @@ class _ExpressionParser:
             else:
                 raise ValueError(f'Write "{token}(tensor)" or "{token} of tensor".')
             return self._maybe_transpose(TensorNode(canonical, tensors.infer(canonical, value.type, context=self.context), (value,)))
-        if token == "√":
-            value = self._primary()
+        if token == "√" or lowered == "sqrt":
+            if lowered == "sqrt" and self._peek() == "(":
+                self._take()
+                value = self._sum()
+                self._expect(")")
+            elif lowered == "sqrt" and self._peek() is not None and self._peek().casefold() == "of":
+                self._take()
+                value = self._primary()
+            else:
+                value = self._primary()
             if isinstance(value.type, tensors.TensorType):
                 raise ValueError("The square root in a tensor expression must be a real number.")
             if value.operation == "constant" and value.value <= 0.0:
@@ -259,8 +334,9 @@ class _ExpressionParser:
             return TensorNode("constant", None, value=float(token.replace(",", "")))
         tensor_type = self.values.get(lowered)
         if tensor_type is None:
-            if token in self.symbols:
-                return TensorNode("dim_symbol", None, name=token)
+            canonical_sym = token if token in self.symbols else self.symbol_map.get(lowered)
+            if canonical_sym is not None:
+                return TensorNode("dim_symbol", None, name=canonical_sym)
             raise ValueError(f'Tensor "{token}" has not been declared.')
         value = TensorNode("name", tensor_type, name=lowered)
         return self._maybe_transpose(value)
@@ -281,10 +357,33 @@ class _ExpressionParser:
             raise ValueError(f'Expected "{expected}" in tensor expression, but found "{actual}".')
 
 
+def state_for_scope(compiler):
+    states = getattr(compiler, "tensor_syntax_states", None)
+    if states is None:
+        states = compiler.tensor_syntax_states = {}
+    scope_key = compiler.scope
+    state = states.get(scope_key)
+    if state is None:
+        state = TensorSyntax()
+        parent = compiler.scope.parent
+        while parent is not None:
+            inherited = states.get(parent)
+            if inherited is not None:
+                state.values.update(inherited.values)
+                state.slots.update(inherited.slots)
+                state.dim_bindings.update(inherited.dim_bindings)
+                break
+            parent = parent.parent
+        states[scope_key] = state
+    return state
+
+
 def statement_ahead(compiler, sentence):
     if ("tensors" not in compiler.libraries
             or ("library", "tensors") not in getattr(compiler.unit, "used", {})):
         return False
+    if tensor_generic.workout_ahead(compiler, sentence):
+        return True
     text = sentence.line.text.strip()
     if _DECLARATION.fullmatch(text):
         return True
@@ -296,6 +395,21 @@ def statement_ahead(compiler, sentence):
     expression = _EXPRESSION.fullmatch(text)
     if expression is None:
         return False
+    workouts = getattr(compiler, "tensor_workouts", None)
+    if workouts:
+        boundary = len(sentence.toks) - 1
+        rhs_words = []
+        started = False
+        for token in sentence.toks[1:boundary]:
+            if not started:
+                if token.is_word("be"):
+                    started = True
+                continue
+            if token.kind == "WORD":
+                rhs_words.append(token.low)
+        for idx in range(len(rhs_words)):
+            if tensor_generic._match_workout_prefix(rhs_words, idx, workouts) is not None:
+                return True
     boundary = len(sentence.toks) - 1
     started = False
     for token in sentence.toks[1:boundary]:
@@ -311,12 +425,38 @@ def statement_ahead(compiler, sentence):
     return False
 
 
-def _runtime_shape(tensor_type):
+def _runtime_shape(tensor_type, dim_bindings=None):
     dimensions = tensor_type.shape.dimensions
-    if any(dimension.symbolic for dimension in dimensions):
-        symbolic = next(dimension.value for dimension in dimensions if dimension.symbolic)
-        raise ValueError(f'The symbolic dimension "{symbolic}" has no runtime value; give it a concrete size.')
+    known = dim_bindings or {}
+    for dimension in dimensions:
+        if dimension.symbolic and dimension.value not in known:
+            raise ValueError(f'The symbolic dimension "{dimension.value}" has no runtime value; give it a concrete size.')
     return tuple(dimension.value for dimension in dimensions)
+
+
+def _resolve_positive_int(raw, label):
+    from .lexer import EnglishError
+
+    if isinstance(raw, bool):
+        raise EnglishError(f'Tensor dimension "{label}" must be a positive whole number.', stage="run", recoverable=True)
+    if isinstance(raw, int):
+        value = raw
+    elif isinstance(raw, Fraction):
+        if raw.denominator != 1:
+            raise EnglishError(f'Tensor dimension "{label}" must be a positive whole number, not {raw}.', stage="run", recoverable=True)
+        value = raw.numerator
+    else:
+        raise EnglishError(f'Tensor dimension "{label}" must be a positive whole number.', stage="run", recoverable=True)
+    if value < 1:
+        raise EnglishError(f'Tensor dimension "{label}" must be at least 1, not {value}.', stage="run", recoverable=True)
+    return value
+
+
+def _resolve_dim_values(env, dim_bindings):
+    resolved = {}
+    for sym, (slot, label) in dim_bindings.items():
+        resolved[sym] = _resolve_positive_int(env.get(slot), label)
+    return resolved
 
 
 def _literal_data(shape, values_text):
@@ -337,7 +477,7 @@ def _read_name_token(sentence, name):
     return sentence.peek()
 
 
-def _register_binding(compiler, sentence, name, tensor_type, node=None, fill=0.0, initial_data=None, sources=()):
+def _register_binding(compiler, sentence, name, tensor_type, node=None, fill=0.0, initial_data=None, sources=(), dim_bindings=None):
     from .compiler import Binding
     from .prover import SNoop
 
@@ -361,69 +501,95 @@ def _register_binding(compiler, sentence, name, tensor_type, node=None, fill=0.0
     compiler.declare("variable", name, sentence.line, span, lambda: binding.reads > 0, type_="tensor")
     compiler.made(name, "a tensor", sentence.line)
     compiler.note(f'"{name}" is a tensor with shape {tensor_type.shape}')
-    shape = _runtime_shape(tensor_type)
+    captured_dims = dict(dim_bindings or {})
+    shape_spec = _runtime_shape(tensor_type, captured_dims)
 
     def step(env):
+        dim_values = _resolve_dim_values(env, captured_dims) if captured_dims else None
         if node is None:
+            resolved_shape = tuple(
+                dim_values[dim] if isinstance(dim, str) else dim
+                for dim in shape_spec
+            )
+            concrete_type = tensors.TensorType(tensors.SymbolicShape(resolved_shape))
             if initial_data is not None:
                 data = initial_data
-            elif len(shape) == 1:
-                data = [fill] * shape[0]
+            elif len(resolved_shape) == 1:
+                data = [fill] * resolved_shape[0]
             else:
-                data = [[fill] * shape[1] for _ in range(shape[0])]
-            value = tensors.Tensor(data, tensor_type)
+                data = [[fill] * resolved_shape[1] for _ in range(resolved_shape[0])]
+            value = tensors.Tensor(data, concrete_type)
         else:
-            value = node.evaluate(env, state.slots)
+            value = node.evaluate(env, state.slots, dim_values=dim_values)
         env.vars[slot] = value
 
     step.sym = SNoop()
     return step
 
 
+def _resolve_declared_dim(compiler, state, raw):
+    cleaned = raw.replace(",", "")
+    if cleaned.isdecimal():
+        return cleaned
+    binding = compiler.scope.find(cleaned.casefold())
+    if binding is None:
+        return raw
+    if compiler.base_prim(binding.type) != "number":
+        raise ValueError(f'"{raw}" is {compiler.describe(binding.type)}, not a whole number; a tensor dimension must be a whole number.')
+    gen = getattr(compiler, "tensor_dim_generations", {}).get(binding.slot, 0)
+    sym = cleaned if gen == 0 else f"{cleaned}_v{gen}"
+    compiler.read_binding(binding)
+    state.dim_bindings[sym] = (binding.slot, raw)
+    return sym
+
+
+def _resolve_asserted_dim(compiler, raw):
+    cleaned = raw.rstrip(".").replace(",", "")
+    if cleaned.isdecimal():
+        return cleaned
+    binding = compiler.scope.find(cleaned.casefold())
+    if binding is not None and compiler.base_prim(binding.type) == "number":
+        gen = getattr(compiler, "tensor_dim_generations", {}).get(binding.slot, 0)
+        return cleaned if gen == 0 else f"{cleaned}_v{gen}"
+    return cleaned
+
+
 def compile_statement(compiler, sentence):
     if not statement_ahead(compiler, sentence):
         return None
+    if tensor_generic.workout_ahead(compiler, sentence):
+        return tensor_generic.define_workout(compiler, sentence)
     sentence.i = len(sentence.toks) - 1
     compiler.end(sentence)
-    states = getattr(compiler, "tensor_syntax_states", None)
-    if states is None:
-        states = compiler.tensor_syntax_states = {}
-    scope_key = compiler.scope
-    state = states.get(scope_key)
-    if state is None:
-        state = TensorSyntax()
-        parent = compiler.scope.parent
-        while parent is not None:
-            inherited = states.get(parent)
-            if inherited is not None:
-                state.values.update(inherited.values)
-                state.slots.update(inherited.slots)
-                break
-            parent = parent.parent
-        states[scope_key] = state
+    state = state_for_scope(compiler)
     text = sentence.line.text.strip()
     try:
         declaration = _DECLARATION.fullmatch(text)
         if declaration:
             name, kind, first, second, fill, values_text = declaration.groups()
-            dimensions = (first, second) if kind.casefold() == "matrix" else (first,)
             if kind.casefold() == "matrix" and second is None:
                 raise ValueError("A matrix needs two dimensions, written 'rows by columns'.")
             if kind.casefold() == "vector" and second is not None:
                 raise ValueError("A vector has one dimension.")
-            state.declare(name, kind, dimensions)
+            raw_dims = (first, second) if kind.casefold() == "matrix" else (first,)
+            resolved_dims = tuple(_resolve_declared_dim(compiler, state, item) for item in raw_dims)
+            state.declare(name, kind, resolved_dims)
             tensor_type = state.values[name.casefold()]
-            shape = _runtime_shape(tensor_type)
+            shape = _runtime_shape(tensor_type, state.dim_bindings)
+            if values_text and any(isinstance(dim, str) for dim in shape):
+                raise ValueError('"with values" requires concrete matrix or vector dimensions.')
             initial_data = _literal_data(shape, values_text) if values_text else None
             node = None
             return _register_binding(
                 compiler, sentence, name, tensor_type, node,
                 float(fill) if fill else 0.0, initial_data=initial_data,
+                dim_bindings=state.dim_bindings,
             )
         assertion = _SHAPE_ASSERTION.fullmatch(text)
         if assertion:
             target = assertion.group("name") or assertion.group("plain_name")
-            dims = re.split(r"\s*(?:×|\bby\b)\s*", assertion.group("dims").rstrip("."), flags=re.IGNORECASE)
+            raw_dims = re.split(r"\s*(?:×|\bby\b)\s*", assertion.group("dims").rstrip("."), flags=re.IGNORECASE)
+            dims = [_resolve_asserted_dim(compiler, item) for item in raw_dims]
             verdict = state.assert_shape(target, dims)
             from .prover import SConst, SNoop, SPromise
             step = lambda env: None
@@ -445,6 +611,9 @@ def compile_statement(compiler, sentence):
             return step
         expression = _EXPRESSION.fullmatch(text)
         name = expression.group("name")
+        workouts = getattr(compiler, "tensor_workouts", {})
+        workout_words = {word for workout in workouts.values() for word in workout.words}
+        dim_names = {label.casefold() for _, label in state.dim_bindings.values()} | {sym.casefold() for sym in state.dim_bindings}
         started = False
         prev_word = None
         for token in sentence.toks[1:-1]:
@@ -455,15 +624,19 @@ def compile_statement(compiler, sentence):
             if token.kind != "WORD":
                 prev_word = None
                 continue
-            if token.low in _OPERATOR_WORDS or (prev_word == "row" and token.low in {"sum", "mean", "max"}):
+            if (token.low in _OPERATOR_WORDS
+                    or token.low in workout_words
+                    or token.low in {"from", "the"}
+                    or token.low in dim_names
+                    or (prev_word == "row" and token.low in {"sum", "mean", "max"})):
                 prev_word = token.low
                 continue
             prev_word = token.low
             binding = compiler.scope.find(token.low)
             if binding is not None and binding.type != "tensor":
                 raise ValueError(f'"{token.text}" is {compiler.describe(binding.type)}, not a tensor.')
-        node = state.bind(name, expression.group("expr"))
-        _runtime_shape(node.type)
+        node = state.bind(name, expression.group("expr"), workouts=workouts)
+        _runtime_shape(node.type, state.dim_bindings)
         sources = []
         for dependency in node.dependencies():
             source = compiler.scope.find(dependency)
@@ -472,7 +645,10 @@ def compile_statement(compiler, sentence):
             compiler.read_binding(source)
             compiler.affects(None, ("var", source), source)
             sources.append(source)
-        return _register_binding(compiler, sentence, name, node.type, node, sources=sources)
+        return _register_binding(
+            compiler, sentence, name, node.type, node,
+            sources=sources, dim_bindings=state.dim_bindings,
+        )
     except (ValueError, TypeError) as error:
         sentence.fail(str(error), teach="sentence_form")
 

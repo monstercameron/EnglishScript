@@ -2477,6 +2477,7 @@ class Compiler:
         self.reaction_effects = []  # (kind, Effects) of each reaction
         self.conflict_checks = []  # the checks of rule 2, made once every reaction is known
         self.parallel_safety_checks = []
+        self.perf_loops = []
         self.recorders = []  # the Effects being noted, innermost last
         self.adding = False  # is the assignment being compiled an Add or a Subtract of a number?
         self.own_things = set()  # the slots of the things of "For each ... at the same time" loops
@@ -4461,6 +4462,11 @@ class Compiler:
 
     def forget(self, what):
         self.present = frozenset(k for k in self.present if not self.mentions(k, what))
+        if isinstance(what, tuple) and what[:1] == ("var",):
+            gens = getattr(self, "tensor_dim_generations", None)
+            if gens is None:
+                gens = self.tensor_dim_generations = {}
+            gens[what[1]] = gens.get(what[1], 0) + 1
 
     def forget_after_verb(self):
         self.present = frozenset(
@@ -6061,6 +6067,9 @@ class Compiler:
             report_expr = read_erasure_report_expr(self, s)
             if report_expr is not None:
                 return self.stamp(s, report_expr, tok.col)
+        from . import _tensor_generic
+        if _tensor_generic.call_expr_ahead(self, s):
+            return self.stamp(s, _tensor_generic.compile_call_expr(self, s), tok.col)
         project_match = self.match_words(s, self.project_values) if self.project_values and tok.is_word("the") else None
         if project_match:
             key, size = project_match
@@ -12799,6 +12808,14 @@ class Compiler:
                 lines[start_i],
             )
         return i, step
+
+    def note_loop(self, line, kind, effects, body, *, source_kind=None, item_type=None, together=False, limit=None):
+        """Keep what the performance report needs to know about a loop."""
+        verb = self.verb if self.verb is not None and self.verb.verb not in ("whenever", "whenever_async", "meanwhile") else None
+        self.perf_loops.append({
+            "line": line, "kind": kind, "effects": effects, "body": tuple(body), "proc": verb,
+            "source_kind": source_kind, "item_type": item_type, "together": together, "concurrency_limit": limit,
+        })
 
     def loop_body(self, lines, noun=None, binding=None, head=None, together=False, extra_binding=None):
         """Compile the block of a loop. Returns (loop id, steps), or (loop id, steps,
@@ -25595,8 +25612,11 @@ class Compiler:
         for each thing (section 12.4)."""
         if getattr(s, "together", False) and getattr(self.verb, "generator_type", None) is not None:
             s.fail('A pull generator cannot run "at the same time".', s.toks[0], teach="loop_form")
+        src_kind = "group" if group else "set" if source is not None and is_set(source.type) else "list"
         if not getattr(s, "together", False):
-            loop, body = self.loop_body(s.line.children, noun=name, binding=binding, extra_binding=pos_binding)
+            effects = Effects(self.scope)
+            with self.recording(effects):
+                loop, body = self.loop_body(s.line.children, noun=name, binding=binding, extra_binding=pos_binding)
             if getattr(self.verb, "generator_type", None) is not None:
                 items = getattr(source, "one_at_a_time", None) or items
             inv_sym, inv_line, inv_clauses = getattr(self, "last_loop_inv", (None, None, ()))
@@ -25605,6 +25625,7 @@ class Compiler:
             step.sym = SLoop("each", None, inv_sym, inv_line, tuple(getattr(st, "sym", None) for st in body),
                              s.line, loop, inv_clauses=inv_clauses, decreases_exprs=dec_exprs,
                              item_slot=binding.slot, source=getattr(source, "sym", None))
+            self.note_loop(s.line, "for_each", effects, body, source_kind=src_kind, item_type=binding.type)
             return step
         self.strand_form(s, "For each ... at the same time")
         effects = Effects(Scope(self.scope))
@@ -25618,9 +25639,12 @@ class Compiler:
         self.conflict_checks.append((s.line, [effects, effects], "together", None))
         safety = parallel_safety.assess_native_loop(source, binding.type, effects, body, self.kinds)
         self.parallel_safety_checks.append((s.line, safety))
+        limit = getattr(s, "concurrency_limit", None)
         step = self.together_step(name, items, loop, body, group, pos_name=pos_binding.name if pos_binding else None,
-                                  concurrency_limit=getattr(s, "concurrency_limit", None))
+                                  concurrency_limit=limit)
         step.native_parallel_safety = safety
+        self.note_loop(s.line, "for_each", effects, body, source_kind=src_kind, item_type=binding.type,
+                       together=True, limit=limit)
         return step
 
     def each_step(self, name, items, loop, body, group=True, pos_name=None):
@@ -25703,8 +25727,10 @@ class Compiler:
         count_imagined = getattr(count, "imagined", False)
         if count_imagined:
             self.pc_imagined_stack.append(s.line.number)
+        repeat_effects = Effects(self.scope)
         try:
-            loop, body = self.loop_body(s.line.children)
+            with self.recording(repeat_effects):
+                loop, body = self.loop_body(s.line.children)
         finally:
             if count_imagined:
                 self.pc_imagined_stack.pop()
@@ -25751,6 +25777,7 @@ class Compiler:
             step.waits = waiting
         step.sym = SLoop("repeat", None, inv_sym, inv_line, tuple(getattr(st, "sym", None) for st in body), s.line,
                          loop, count_expr=count.sym, inv_clauses=inv_clauses, decreases_exprs=dec_exprs)
+        self.note_loop(s.line, "repeat", repeat_effects, body)
         return step
 
     def while_loop(self, s):
@@ -25765,7 +25792,9 @@ class Compiler:
             self.end(s)
             return found
         outer, self.asking = self.asking, False
-        loop, body, found = self.loop_body(s.line.children, head=head)
+        while_effects = Effects(self.scope)
+        with self.recording(while_effects):
+            loop, body, found = self.loop_body(s.line.children, head=head)
         inv_sym, inv_line, inv_clauses = getattr(self, "last_loop_inv", (None, None, ()))
         dec_exprs = getattr(self, "last_loop_decreases", ())
         cond, asks = found.fn, self.asking
@@ -25810,6 +25839,7 @@ class Compiler:
             step.waits = waiting
         step.sym = SLoop("while", found.sym, inv_sym, inv_line, tuple(getattr(st, "sym", None) for st in body),
                          s.line, loop, inv_clauses=inv_clauses, decreases_exprs=dec_exprs)
+        self.note_loop(s.line, "while", while_effects, body)
         return step
 
     def call(self, s, verbs, readings=None):

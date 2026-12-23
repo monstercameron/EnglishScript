@@ -21,6 +21,8 @@ This branch contains development after the recorded 1.13.0 release. `python -m e
 - Corrected a false proof: after `Interpret ... and set <name> to the result`, the prover still believed the old value.
 - `It is understood from a message (text), ...` gives a record its reading rules (#118). A `must` rule can be any exact condition, a broken rule sends the model back to try again, and the prover knows the rules. Records read from JSON or a model can hold patterns. Certificates list `Understand`, `Extract`, `Interpret`, `Summarize`, `Rewrite` and `Translate` as empirical.
 - A file can say `A successful <verb> requires:` and `<Verb> must never:`. Exact lines become promises that are proved, and the rest are listed as review notes for a person. `Implement this to satisfy its purpose.` stands in for steps that are not written yet, and `--synthesize` can retry a model with the reasons a body was rejected and `--write` the one that passes (#73).
+- `--report-perf` explains each loop in plain English: how it runs, which reactions and checks it repeats, and a change to try when that change can't alter the result (#128).
+- `To work out attention from Q (matrix of n × d_k), ...` takes matrices of any size, with every shape checked before running.
 - `Continuously for each car:` declares how properties change, `Simulate every car for 6 seconds with a step of 0.01 seconds.` runs it, and `Whenever a car's position becomes more than 20 metres:` reacts to a limit, also outside a simulation. Properties can be `approximate`.
 - Fixed: a property such as `(length, if any)` stopped the compiler with a Python error.
 - Fixed: when a `Try` waited after adding to a thing's property, another change made to that property in the meantime was lost.

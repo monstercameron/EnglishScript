@@ -4167,6 +4167,25 @@ While n is more than 0:
 - If every change keeps the rule, `--prove` and `--explain` report the rule as proved.
 - If a change can break it, `--prove` and `--lint` report a suggestion with a counterexample and, when a guard over a verb's inputs prevents it, the exact condition to add to `This verb works only when`.
 
+### 15.4 See how loops run
+
+```text
+python -m englishscript my_program.english --report-perf
+```
+
+This lists every loop without running the program. For each one it says how it goes through its items, which `Whenever` and `Keep` sentences it sets off, and which checks it makes every time. A line that starts with `Try this:` names a change:
+
+```text
+Line 7: For each order:
+  It goes through the items one at a time, in order.
+  "Whenever an order's price changes" (line 3) runs again after each item it applies to.
+  Try this: Change "Whenever an order's price changes" (line 3) to "Whenever everything has settled:", so it runs once after the loop.
+```
+
+It suggests this only when running the reaction once gives the same result. A reaction that counts, says something, or needs to know which item changed has to stay as it is, and the report says why. The report has no timings.
+
+`python -m englishscript native my_program.english -o my_program --report-perf` adds which loops became machine code and what the C compiler said about them.
+
 ## 16. Application-scale types, components, and browser async
 
 ### 16.1 Maps, sets, and dates
@@ -6828,6 +6847,23 @@ In every case, shape(Y) is 2 by 2.
 The shape obligation holds for this example. Tensor calculations use approximate values, so the shape proof leaves numerical accuracy open.
 
 A Python host can request `tensors.relu(vector, backend="xdsl")` from `englishscript.libraries.tensors`. This optional backend accepts a vector of up to 4,096 elements. It builds and verifies a concrete xDSL module, runs it in the xDSL interpreter and preserves the vector's declared shape. The default backend does not load xDSL. Other tensor operations and higher ranks are outside this backend's scope.
+
+A calculation can take matrices of any size. Name the sizes in the heading, and the body is checked once for all of them:
+
+```englishscript-standalone
+EnglishScript 1.25.
+Use the tensors library.
+To work out attention from Q (matrix of n × d_k), K (matrix of m × d_k), and V (matrix of m × d_v), giving (matrix of n × d_v):
+  Let A be softmax((Q @ Kᵀ) / √d_k).
+  The answer is A @ V.
+Let X be a matrix of size 2 by 3 filled with 1.
+Let Y be a matrix of size 4 by 3 filled with 2.
+Let Z be a matrix of size 4 by 5 filled with 7.
+Let R be attention from X, Y, and Z.
+In every case, shape(R) = 2 × 5.
+```
+
+`a matrix of n by d_k` means the same as `matrix of n × d_k`. Two different names are two different sizes, so a body that only works when `n` and `m` are equal is refused. A size name counts as a whole number of at least 1 in the body. The answer's stated size is checked against the body, and each use must give one size to each name: passing a matrix with 4 columns where another says 5 is refused before running, naming both. The body holds `Let`, shape promises, other such calculations and `The answer is`. Sizes cover vectors and matrices, not deeper stacks. The prover knows shapes, not the range of the numbers.
 
 To give a matrix its numbers, write `Let X be a matrix of size 2 by 2 with values 1, 2, 3, 4.` The library also has `sigmoid`, `tanh`, `gelu`, `silu`, `leaky relu of`, `layer norm of`, `row sum of`, `row mean of`, `row max of` and `elementwise product of A and B`. `In every case, the shape of X is 2 by 2.` is the same promise as `shape(X) is 2 by 2`.
 

@@ -112,6 +112,8 @@ def main(argv=None):
     parser.add_argument("--pin", action="store_true",
                         help="print the content pin for a chapter file, ready for 'Use the ... chapter (pinned \"...\").'")
     parser.add_argument("--prove", action="store_true", help="check every promise and never/always rule; don't run it")
+    parser.add_argument("--report-perf", action="store_true",
+                        help="say how each loop runs, what slows it and what to change; don't run the program")
     parser.add_argument("--prover", choices=("simplex", "lean", "auto"), default="simplex",
                         help="with --prove or --certificate: choose built-in simplex, Lean 4, or auto escalation")
     parser.add_argument("--emit-lean", metavar="FILE",
@@ -721,6 +723,14 @@ def main(argv=None):
         return prove_file(args.file, source, folder, args.write_case,
                           strict_guarantees=args.strict_guarantees, allow_assumptions=args.allow_assumptions,
                           prover=args.prover, proved=proved)
+    if args.report_perf:
+        from .native._coaching import render_loop_report
+        try:
+            print(render_loop_report(compile_source(source, folder, args.file)))
+        except EnglishError as error:
+            print("\n" + error.render(args.file), file=sys.stderr)
+            return 1
+        return 0
     if args.build_static:
         from .web_targets import build_static_site, write_build_artifact
         try:
