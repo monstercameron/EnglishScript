@@ -14,6 +14,7 @@ To pour an amount (number) from a pot:
   Subtract the amount from the pot's level.
 Let ticks be 0.
 '''
+PROMPT = POTS.replace("  Wait 1 second.\n", "")
 TOGETHER = '''At the same time:
   Pour 2 from Blue.
   Pour 9 from Red.
@@ -55,11 +56,29 @@ class StrandProofs(unittest.TestCase):
         self.assertEqual(self.said(source), ["2"])
         self.assertIn("Pour works only when", self.refusal(source.replace("Pour 3 from the pot", "Pour 4 from the pot")))
 
-    def test_work_that_goes_on_alongside_is_not_followed(self):
-        message = self.refusal(POTS + "Meanwhile:\n  Set Red's level to 1.\n" + TOGETHER)
-        self.assertIn("I can't tell", message)
-        message = self.refusal(POTS + "A bell has a tone (number).\nThere is a bell called Ding whose tone is 1.\nWhenever a bell's tone changes, after 1 second of stillness:\n  Set Red's level to 1.\n" + TOGETHER)
-        self.assertIn("I can't tell", message)
+    def test_other_work_may_change_anything_during_a_wait(self):
+        for other in ("Meanwhile:\n  Set Red's level to 1.\n",
+                      "A bell has a tone (number).\nThere is a bell called Ding whose tone is 1.\n"
+                      "Whenever a bell's tone changes, after 1 second of stillness:\n  Set Red's level to 1.\n"):
+            self.assertIn("Pour works only when", self.refusal(PROMPT + other + "Wait 1 second.\nPour 9 from Red.\n"))
+            self.assertEqual(self.said(PROMPT + other + "Wait 1 second.\nIf Red's level is at least 1:\n"
+                                       "  Pour 1 from Red.\nSay Red's level.\n"), ["0"] if "Mean" in other else ["8"])
+
+    def test_the_work_that_goes_on_alongside_is_checked_too(self):
+        for block in ("Meanwhile:", "Whichever finishes first:"):
+            source = PROMPT + f"To spill:\n  {block}\n    Pour 1 from Red.\nSpill.\n"
+            self.assertIn("Pour works only when", self.refusal(source))
+            self.assertEqual(self.said(source.replace("Pour 1 from Red.", "If Red's level is more than 5:\n      Pour 1 from Red.")), [])
+
+    def test_the_first_to_finish(self):
+        source = POTS + '''Whichever finishes first:
+  Set Blue's level to 3.
+  Set Blue's level to 1.
+In every case, Blue's level is at least 1 and Blue's level is at most 3.
+Say Blue's level.
+'''
+        self.assertEqual(self.said(source), ["3"])
+        self.assertIn("doesn't hold", self.refusal(source.replace("at most 3", "at most 2")))
 
     def test_a_wait_can_fail(self):
         source = "To rest for a pause (time):\n  This verb never fails.\n  Wait the pause.\nRest for 1 second.\n"

@@ -1353,6 +1353,20 @@ class SPause:
 
 
 @dataclass(frozen=True)
+class SDetached:
+    """Work that "Meanwhile" starts: it goes on at the waits of what comes after it."""
+    steps: tuple
+    line: object
+
+
+@dataclass(frozen=True)
+class SRace:
+    """The first strand to finish well wins, and what the others changed is dropped."""
+    steps: tuple
+    line: object
+
+
+@dataclass(frozen=True)
 class SMayFail:
     """A step that changes nothing and can fail."""
     reason: str
@@ -1490,6 +1504,9 @@ class SEachValue:
     type_: str
     item_type: str
     line: object = None
+
+
+SEQUENCES = (SSeq, SRace, SDetached)
 
 
 def _sym_nodes(node):
@@ -1783,6 +1800,11 @@ class ProofResult:
     proof_condition: object = None
 
 
+def first_of(steps, line, reason):
+    """What "Whichever finishes first" does, or None if a strand leaves the verb or a loop."""
+    return None if None in steps or _leaves(steps) else SSeq((SRace(steps, line), SPause(reason, line)))
+
+
 def strands_in_turn(steps, line, reason):
     """What the strands of "At the same time" do, or None if one of them leaves the verb or a loop."""
     return None if None in steps or _leaves(steps) else SSeq((*steps, SPause(reason, line)))
@@ -1790,6 +1812,8 @@ def strands_in_turn(steps, line, reason):
 
 def _leaves(steps, inside=()):
     for step in map(_followable, steps):
+        if isinstance(step, SDetached):
+            continue
         if isinstance(step, SReturn) or isinstance(step, SLoopCtrl) and step.loop_id not in inside:
             return True
         loops = (*inside, step.loop_id) if isinstance(step, SLoop) else inside
@@ -1813,7 +1837,10 @@ def _parts(step):
 def every_as_loop(length, cond, body, loop_id, line, reason, promises):
     """What "Every <length> until <cond>" does: wait, then while the condition doesn't hold, do the block and wait."""
     pause = SPause(reason, line, (length,), length)
-    return SSeq((pause, SLoop("while", SNot(cond), body=(*body, pause), line=line, loop_id=loop_id, **promises)))
+    loop = SLoop("while", SNot(cond), body=(*body, pause), line=line, loop_id=loop_id, **promises)
+    if promises["inv_line"] is not None or _leaves(body):
+        return SSeq((pause, loop))
+    return SSeq((pause, loop, SPause(reason, line, until=cond)))
 
 
 def _followable(step):
@@ -2025,6 +2052,7 @@ class Verifier:
         self.path_budget = MAX_PATHS
         self.placing_items = False
         self.active_proc = None
+        self.waiting_steps = {}
         self.exits_are_checked = True
         self.in_top_level = False
         self.promise_assumptions = frozenset()
@@ -6539,7 +6567,7 @@ class Verifier:
                         hint="Earlier conditions rule out every path to this sentence.",
                         is_top_level=self.in_top_level,
                     ))
-            elif isinstance(st, SSeq):
+            elif isinstance(st, SEQUENCES):
                 self._record_unreachable_promises(st.steps)
             elif isinstance(st, SIf):
                 for _, b in st.branches:
@@ -6688,8 +6716,60 @@ class Verifier:
 
     def _exec_one(self, step, states, return_bucket, loop_stack, fail_bucket=None):
         self._drop_changed_item_facts(states, step)
-        after = self._exec_step(step, states, return_bucket, loop_stack, fail_bucket)
+        if self.compiler.works_alongside and self._may_wait(_followable(step)):
+            after = self._exec_beside_others(step, states, return_bucket, loop_stack, fail_bucket)
+        else:
+            after = self._exec_step(step, states, return_bucket, loop_stack, fail_bucket)
         self._drop_changed_item_facts(after, step)
+        return after
+
+    def _may_wait(self, step):
+        """Does this step itself, apart from the sentences in its blocks, give others time to change something?"""
+        found = self.waiting_steps.get(id(step))
+        if found is None:
+            found = self.waiting_steps[id(step)] = (step, self._gives_way(step))
+        return found[1]
+
+    def _gives_way(self, step):
+        if isinstance(step, (SPause, SAsk, SJudge, SIndirectCall)):
+            return True
+        if isinstance(step, STry):
+            return step.retry_wait_sym is not None
+        if isinstance(step, SCall):
+            effects = getattr(step.proc, "actual_effects", {})
+            if (getattr(step.proc, "actual_waits", None) or getattr(step.proc, "actual_asks_user", None)
+                    or {"model", "judge", "web"} & set(effects)):
+                return True
+            return any(self._asks(arg) for arg in step.args)
+        return any(self._asks(getattr(step, name, None))
+                   for name in ("expr", "exprs", "target", "cond", "count_expr", "fields", "source")) or (
+            isinstance(step, SIf) and any(self._asks(cond) for cond, _ in step.branches))
+
+    def _asks(self, expr):
+        if isinstance(expr, (tuple, list)):
+            return any(map(self._asks, expr))
+        if isinstance(expr, SWorkout):
+            return bool(expr.workout.asks) or self._asks(expr.args)
+        return is_dataclass(expr) and type(expr).__module__ == __name__ and any(
+            self._asks(getattr(expr, spec.name)) for spec in dataclass_fields(expr) if spec.name != "line")
+
+    def _exec_beside_others(self, step, states, return_bucket, loop_stack, fail_bucket):
+        """A step during which other work may change anything that isn't local."""
+        if isinstance(_followable(step), (SIf, STry, SLoop, SReturn)):
+            raise _CantTell("other work goes on while this waits", getattr(_followable(step), "line", None))
+        failed = []
+        after = self._exec_step(step, states, return_bucket, loop_stack, None if fail_bucket is None else failed)
+        if fail_bucket is not None:
+            fail_bucket.extend(map(self._others_worked, failed))
+        if isinstance(_followable(step), SPause):
+            return after
+        return list(map(self._others_worked, after))
+
+    def _others_worked(self, state):
+        slots = {binding.slot for binding in self.compiler.globals.names.values() if not binding.fixed}
+        after = self._havoc(state, slots, {"*"}, {"*"}, beliefs_mod=True)
+        after.absent_unique = []
+        after.open_world = True
         return after
 
     def _exec_step(self, step, states, return_bucket, loop_stack, fail_bucket=None):
@@ -8050,6 +8130,10 @@ class Verifier:
             return self._dedup_states(out)
         if isinstance(step, SPause):
             return self._exec_pause(step, states)
+        if isinstance(step, SDetached):
+            return self._exec_detached(step, states)
+        if isinstance(step, SRace):
+            return self._exec_race(step, states, fail_bucket)
         if isinstance(step, SMayFail):
             if self.fail_record is not None and states:
                 self._record_failure("fails", states[0], step.line, step.reason)
@@ -8072,17 +8156,21 @@ class Verifier:
                 self._check_nested_workouts(expr, state)
                 self._check_expr_failures(expr, state)
         if self.compiler.works_alongside:
-            if self.fail_record is not None and states:
-                self._record_failure("unknown", states[0], step.line, f"I can't tell whether {step.reason} can fail")
-            raise _CantTell(step.reason, step.line)
+            states = list(map(self._others_worked, states))
         if step.until is not None:
             if self.fail_record is not None and states:
                 self._record_failure("unknown", states[0], step.line, "a wait for something may never end")
-            return [after for state in states for after in self._split_cond(step.until, True, state)]
+            return [after for state in states for after in self._waited_for(step.until, state)]
         if step.length is not None and self.fail_record is not None:
             for state in states:
                 self._check_length(step, state)
         return states
+
+    def _waited_for(self, cond, state):
+        try:
+            return self._split_cond(cond, True, state)
+        except _CantTell:
+            return [state]
 
     def _check_length(self, step, state):
         try:
@@ -8100,8 +8188,26 @@ class Verifier:
         """A strand that fails leaves the others as far as they had come."""
         failed = []
         after = self._exec_steps(step.loop.steps, states, return_bucket, loop_stack, failed)
-        changed = self._modified_in(step.loop.steps)
-        fail_bucket.extend(self._havoc(state, *changed[:3], beliefs_mod=changed[4]) for state in failed)
+        variables, fields, adjectives, anything, beliefs = self._modified_in(step.loop.steps)
+        fail_bucket.extend(self._others_worked(state) if anything else
+                           self._havoc(state, variables, fields, adjectives, beliefs_mod=beliefs) for state in failed)
+        return after
+
+    def _exec_detached(self, step, states):
+        """Its sentences are checked from whatever state the rest of the program has made by then."""
+        checked, self.exits_are_checked = self.exits_are_checked, False
+        try:
+            self._exec_steps(step.steps, list(map(self._others_worked, states)), [], (), [])
+        finally:
+            self.exits_are_checked = checked
+        return states
+
+    def _exec_race(self, step, states, fail_bucket):
+        after, failed = [], []
+        for strand in step.steps:
+            after.extend(self._exec_steps((strand,), [state.copy() for state in states], None, (), failed))
+        if failed and fail_bucket is not None:
+            fail_bucket.extend(state.copy() for state in states)
         return after
 
     def _eval_judge_text(self, expr, fallback_text, state):
@@ -8132,7 +8238,7 @@ class Verifier:
             nonlocal has_opaque, touches_global, beliefs_mod
             for st in seq:
                 st = _followable(st)
-                if st is None or isinstance(st, SOpaque) or isinstance(st, SPause) and self.compiler.works_alongside:
+                if st is None or isinstance(st, SOpaque) or self.compiler.works_alongside and self._may_wait(st):
                     has_opaque = True
                     touches_global = True
                     beliefs_mod = True
@@ -8161,7 +8267,7 @@ class Verifier:
                         fields_mod.add(st.prop)
                         if st.thing_kind is not None:
                             kinds_mod.add(st.thing_kind)
-                elif isinstance(st, SSeq):
+                elif isinstance(st, SEQUENCES):
                     walk(st.steps)
                 elif isinstance(st, SAtomic):
                     walk(st.body)
@@ -8483,7 +8589,7 @@ class Verifier:
                 elif isinstance(st, SLoopCtrl):
                     if st.loop_id in outer_set:
                         outer_ctrls.append((st.kind, st.loop_id))
-                elif isinstance(st, SSeq):
+                elif isinstance(st, SEQUENCES):
                     walk(st.steps)
                 elif isinstance(st, SAtomic):
                     walk(st.body)
@@ -8626,7 +8732,7 @@ class Verifier:
                     created_kinds.add(st.kind)
                 elif isinstance(st, SCall):
                     has_call = True
-                elif isinstance(st, SSeq):
+                elif isinstance(st, SEQUENCES):
                     walk(st.steps)
                 elif isinstance(st, SAtomic):
                     walk(st.body)
@@ -8706,8 +8812,9 @@ class Verifier:
         finally:
             self.results, self.fail_record, self.rule_broken = results, failures, broken
         missing = f'the loop on line {step.line.number} has no "Each time round" promise'
-        unsettled = {result.rule_text for result in found if result.status == "fails"} - self._provable_rules() - {None}
+        unsettled = {result.rule_text for result in found if result.status == "fails"} - {None}
         self.rule_checked.update(dict.fromkeys(unsettled, False))
+        unsettled -= self._provable_rules()
         found = [result for result in found if result.rule_text not in unsettled]
         results.extend(result if result.status != "fails" else replace(
             result, status="unknown", counterexample=None, teach="promise_unknown",
@@ -8986,11 +9093,13 @@ class Verifier:
                 return True
             if isinstance(st, (SNoop, SMutate, SOpaque)) and any(self._expr_has_pre_workout(e) for e in st.exprs):
                 return True
+            if isinstance(st, SOpaque) and self._contains_obligation(st.exprs):
+                return True
             if isinstance(st, SCreate) and any(self._expr_has_pre_workout(e) for _, e in st.fields):
                 return True
             if isinstance(st, SRemove) and self._expr_has_pre_workout(st.target):
                 return True
-            if isinstance(st, SSeq) and self._contains_obligation(st.steps):
+            if isinstance(st, SEQUENCES) and self._contains_obligation(st.steps):
                 return True
             if isinstance(st, SAtomic) and self._contains_obligation(st.body):
                 return True
@@ -9592,7 +9701,7 @@ class Verifier:
                 st = _followable(st)
                 if st is None:
                     continue
-                if isinstance(st, SSeq):
+                if isinstance(st, SEQUENCES):
                     walk_steps(st.steps)
                 elif isinstance(st, SAtomic):
                     walk_steps(st.body)

@@ -98,7 +98,7 @@ from . import _fallbacks as fallbacks_syntax
 from .libraries import _web_syntax as web_syntax
 from .imports import import_parts
 from .prover import (
-    detail_of, detailed, every_as_loop, strands_in_turn, SPause,
+    detail_of, detailed, every_as_loop, first_of, strands_in_turn, SDetached, SPause,
     SAbs, SAdj, SAnswer, SAsk, SAssign, SAtomic, SAugAssign, SBetween, SBin, SBool, SCall, SCmp, SCollFirst, SCollLen, SCollUpdate,
     SCond, SConsider, SConst, SCreate, SFail, SField, SFind, SIf, SIn, SInColl, SIsKind, SIsNone, SIsWhole, SJudge, SListLit, SLoop,
     SLoopCtrl, SMapGet, SMapLit, SMinMax, SMustSucceed, SMutate, SNeg, SNoop, SNot, SOldField, SOldVar, SOpaque,
@@ -23655,7 +23655,8 @@ class Compiler:
                 cannot_wait(env)
             world.strands.begin(strand(frame))
         body_syms = tuple(getattr(st, "sym", None) for st in body)
-        step.sym = detailed(SOpaque('"Meanwhile"', s.line, body_syms), time_form="meanwhile", body=body_syms)
+        step.sym = detailed(SOpaque('"Meanwhile"', s.line, body_syms, None if None in body_syms
+                                    else SDetached(body_syms, s.line)), time_form="meanwhile", body=body_syms)
         return step
 
     def together(self, s):
@@ -23690,8 +23691,13 @@ class Compiler:
     @property
     def works_alongside(self):
         """Can anything but the sentences being followed change the world while they wait?"""
-        return (self.has_detached_work or self.has_keeps_or_settled
-                or bool(set(self.libraries) - counterfactual_syntax.SAFE_COUNTERFACTUAL_LIBRARIES))
+        return self.has_detached_work or self.has_keeps_or_settled or self.keeps_going or "service" in self.libraries
+
+    @property
+    def keeps_going(self):
+        """Does something keep the program going after its last sentence?"""
+        return (any(callable(getattr(module, "live", None)) for module, _ in self.libraries.values())
+                or bool(self.structured and self.structured.expiring_fields))
 
     def together_step(self, name, items, loop, body, group, pos_name=None, concurrency_limit=None,
                       free_thread_safety=None):
@@ -23858,7 +23864,8 @@ class Compiler:
         step = lambda env: cannot_wait(env)  # noqa: E731
         step.waits = waiting
         step_syms = tuple(getattr(st, "sym", None) for st in steps)
-        step.sym = detailed(SOpaque('"Whichever finishes first"', s.line, step_syms), time_form="whichever", steps=step_syms)
+        step.sym = detailed(SOpaque('"Whichever finishes first"', s.line, step_syms,
+                                    first_of(step_syms, s.line, '"Whichever finishes first"')), time_form="whichever", steps=step_syms)
         return step
 
     def remember_why_it_leaves(self, loop):
@@ -29205,9 +29212,7 @@ class Program:
 
     def strands(self, world, simulated):
         """Make ready to run strands (section 12)."""
-        keeps_going = any(callable(getattr(module, "live", None)) for module, _ in self.compiler.libraries.values()) or bool(
-            self.compiler.structured and self.compiler.structured.expiring_fields
-        )
+        keeps_going = self.compiler.keeps_going
         world.strands = Strands(world, simulated, keeps_going)
         world.strands.shared = self.compiler.strands_started or keeps_going
 

@@ -4225,7 +4225,9 @@ While n is more than 0:
 - Any rule the prover cannot settle (including a `No two ... may have the same ...` uniqueness rule it cannot verify) is listed as `CAN'T TELL for every change`.
 - `For each ... at the same time` is checked as an ordinary loop is, and `At the same time:` as the same sentences one after another, because strands can't clash (section 12.7).
 - `Wait` changes nothing, and `Every ... until` is checked as a loop, so it can start with `Each time round`. After `Wait until`, the prover relies on the condition.
-- That holds only when nothing else can change the world during a wait. In a program with `Meanwhile:`, `Keep`, `Whenever everything has settled:`, a reaction that waits, a supervisor or a page, what comes after a wait can't be told. `Whichever finishes first:` is never followed.
+- After `Whichever finishes first:`, any of its sentences may have won.
+- Other work may go on during a wait. In a program with `Meanwhile:`, `Keep`, `Whenever everything has settled:`, a reaction that waits, a supervisor or a page, the prover takes it that anything may have changed after a wait, an answer from a person or a model, or a verb that waits. Only the variables of the verb itself are kept. Test again what you rely on, for example with `If`.
+- The block of `Meanwhile:` is checked in the same way, from whatever state the rest of the program may have made by then.
 
 ### 15.4 See how loops run
 
