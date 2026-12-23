@@ -530,8 +530,8 @@ def transition(world, obligation, status, *, notify=True):
         raise _error(f'An obligation cannot move from {previous} to {status}.')
     before = world.noting() if notify else None
     obligation.fields['status'] = status
-    obligation.marks.discard(previous)
-    obligation.marks.add(status)
+    world.mark(obligation, previous, False)
+    world.mark(obligation, status, True)
     if world.indexes:
         world.changed_field(obligation, 'status', previous)
     world.changed = True

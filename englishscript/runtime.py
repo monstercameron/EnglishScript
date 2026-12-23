@@ -41,6 +41,7 @@ def no_digit_limit():
 
 
 REACTION_LIMIT = 200
+ANSWERS = ("\0relations", None)  # where World.indexes keeps the relations already worked out
 RECURSION_LIMIT = 20_000
 BUILTIN_CURRENCIES = {
     "USD": ("$", 2),
@@ -306,6 +307,7 @@ class World:
         self.settling = False  # is a settled block being carried out?
         self.rules = {}
         self.keeps_history = False  # is any of the rules about what a thing was before?
+        self.searches = []  # the questions about relations being worked out, outermost first
         self.past = {}  # (id of the rule, serial of the thing) -> what the rule remembers
         self.unique_rules = []
         self.unique_index = {}
@@ -640,6 +642,7 @@ class World:
         """Give `thing` a stored adjective, or take it away, unless its history rules it out."""
         before = set(thing.marks)
         (thing.marks.add if on else thing.marks.discard)(mark)
+        self.indexes.pop(ANSWERS, None)
         if self.keeps_history and thing.marks != before:
             for rule in self.rules_for(thing.kind):
                 if hasattr(rule, "remember") and not rule.fn(self, thing):
@@ -655,6 +658,7 @@ class World:
         return None
 
     def changed_field(self, thing, name, old):
+        self.indexes.pop(ANSWERS, None)
         for kind in self.ancestors(thing.kind):
             index = self.indexes.get((kind, name))
             if index is None:
@@ -669,12 +673,14 @@ class World:
             bucket.insert(at, thing)
 
     def added(self, thing):
+        self.indexes.pop(ANSWERS, None)
         kinds = set(self.ancestors(thing.kind))
         for (kind, name), index in self.indexes.items():
             if kind in kinds:
                 index.setdefault(self._key(thing.fields[name]), []).append(thing)
 
     def dropped(self, thing):
+        self.indexes.pop(ANSWERS, None)
         kinds = set(self.ancestors(thing.kind))
         for (kind, name), index in self.indexes.items():
             if kind in kinds:

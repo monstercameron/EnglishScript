@@ -67,6 +67,7 @@ from . import _semantic_filter as semantic_filter
 from . import _semantic_join as semantic_join
 from . import _semantic_types as semantic_type_syntax
 from . import _history_rules as history_rules
+from . import _relations as relations_syntax
 from . import _temporal as temporal_syntax
 from . import _find_syntax as find_syntax
 from . import _grounded as grounded_syntax
@@ -2412,6 +2413,10 @@ class Compiler:
         self.concepts = View(lambda key, concept: self.can_see(concept.unit, key), index)
         self.fact_tables = View(lambda key, t: self.can_see(t.unit, key), index)
         self.inference_programs = {}
+        self.relations = {}  # the words of a relation -> its [Relation]
+        self.relation_lines = {}  # id of the line that describes a relation -> the Relation
+        self.relation_uses = []
+        self.definition_lines = ()
         self.patterns = View(lambda key, entry: self.can_see(entry[0].unit, entry[0].name), index,
                              lambda key, entry: (entry[0].unit, entry[0].name))  # -> (Pattern, plural)
         self.match_kinds = {}  # the kinds of what patterns match -> their Pattern
@@ -6036,6 +6041,8 @@ class Compiler:
                 self.propagate_privacy(expr, found)
                 if found.sym is not None:
                     expr.sym = SWhether(found.sym)
+            elif tok.low == "a" and relations_syntax.letter_ahead(self, s):
+                expr = self.variable(s, ("a", 1))
             elif s.at_words("a", "list", "of") or s.at_words("an", "empty", "list", "of"):
                 s.fail("A list can be written out only as the whole value of \"Let\", \"Set\", a \"whose\" part or "
                        "\"The answer is\", so that its commas and \"and\" can't be taken for anything else.", tok,
@@ -9488,6 +9495,10 @@ class Compiler:
         from . import _knowledge
         if _knowledge.status_condition_ahead(s, left):
             return _knowledge.status_condition(self, s, left)
+        if self.relations:
+            related = relations_syntax.condition(self, s, left)
+            if related is not None:
+                return related
         tok = s.peek()
         if self.in_by_the_end and (s.at_words("stays", "the", "same") or s.at_words("remains", "the", "same")
                                    or s.at_words("did", "not", "change")):
@@ -12106,6 +12117,7 @@ class Compiler:
         self.reactive = self.expects_reactions(lines, main.folder, set())
         from . import _inference as inference_syntax
         lines = inference_syntax.compile_declarations(self, lines)
+        self.definition_lines = lines
         self.e5_pc_call_sites = []
         self.e5_pc_mutations = []
         self.e5_failure_deps = []
@@ -13500,7 +13512,10 @@ class Compiler:
             nxt = s.peek(2)
             name_toks, plural_toks, after_pl = self._scan_a_def_head(s.toks)
             anxt = s.peek(after_pl)
-            if history_rules.rule_ahead(s):
+            if relations_syntax.definition_ahead(self, s):
+                definition = lambda stream: relations_syntax.define(self, stream)
+                web_block_def = line.terminator == ":"
+            elif history_rules.rule_ahead(s):
                 definition = lambda stream: history_rules.define(self, stream)
             elif judged_adjectives_syntax.definition_ahead(self, s):
                 definition = lambda stream: judged_adjectives_syntax.define(self, stream)

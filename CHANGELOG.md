@@ -10,6 +10,7 @@ This branch contains development after the recorded 1.13.0 release. `python -m e
 - Values worked out before running (#86) can be lists and sets and can use loops. `Let the <name> (<type>) always be worked out before running:` opens a block for a longer calculation.
 - Ordering by several properties (#120) no longer depends on the order of the source list: things that tie follow their creation order. `<list> is in order of <keys>` is a new condition, and the prover follows length, members and order.
 - Rules can look at a thing's past (#47): `A patient's chart version may never decrease.`, `Once an order is shipped, it may never become cancelled.` and `An order may never become shipped before it is paid.`
+- Relations between things (#52): `A junior (clinician) reports to a senior (clinician) when: ...` can use itself, so `If Maya reports to Lin:` follows the whole chain.
 - `Store owes Alice a delivery for the order within 5 days.` records an obligation, and `Discharge the delivery obligation for the order.` settles it without a variable (#38).
 - Measured values work in lists and with `total`, `average`, `larger of`, `clamped between` and similar forms. `square` and `cubic` units, square roots of measures and money rates such as `$20 per hour` are built in (#24).
 - A property that holds knowledge can be `considered current for <time>`, and `Whenever a <kind>'s <property> is no longer current:` watches it on every thing (#57).

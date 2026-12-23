@@ -638,6 +638,54 @@ For each senior dragon:
   Say it.
 ```
 
+#### Relations between things
+
+```text
+A | An <kind> (<letter>) <words> a | an <kind> (<letter>) when <condition>.
+A | An <name> (<kind>) <words> a | an <name> (<type>) when:
+  <condition>.
+  or there is a <name> (<kind>) where <condition> and <condition>.
+```
+
+A relation says how one thing stands to another. It may use itself, so it can follow a chain of any length.
+
+```englishscript-standalone
+EnglishScript 1.36.
+A clinician has a supervisor (clinician, if any).
+A clinician also has some certifications (set of text).
+
+A junior (clinician) reports to a senior (clinician) when:
+  the junior's supervisor is the senior.
+  or there is a manager (clinician) where the junior's supervisor is the manager and the manager reports to the senior.
+
+A clinician (c) can cover a specialty (text) when:
+  the specialty is in c's certifications.
+  or there is a clinician (s) where c reports to s and the specialty is in s's certifications.
+
+There is a clinician called Lin.
+There is a clinician called Rin whose supervisor is Lin.
+There is a clinician called Maya whose supervisor is Rin.
+Add "ICU" to Lin's certifications.
+
+If Maya reports to Lin:
+  Say "Lin is in Maya's reporting chain."
+If Lin does not report to Maya:
+  Say "The chain runs one way."
+Let ICU staff be all clinicians where each c can cover "ICU".
+Say the number of items in ICU staff.
+#> Lin is in Maya's reporting chain.
+#> The chain runs one way.
+#> 3
+```
+
+- The left side is a thing. The right side is a thing or a plain value. Each has a short name, such as `(c)`, or a name with its type, such as `a junior (clinician)`.
+- Write every way the relation can hold in one description. Lines after the first begin with `or`.
+- The opposite of `reports to` is `does not report to`. The opposite of `can cover` is `cannot cover`.
+- A circle in the facts is harmless: every pair is settled once. If a relation depends on its own opposite, directly or through another relation, it is refused when the program is compiled.
+- A relation reads facts and cannot depend on a judge or a model. If it reads a private property, its answer is private too.
+- Answers are kept until something in the world changes. A question that needs more than 100,000 pairs stops with a problem that a `Try` can catch.
+- A relation cannot be watched with `Whenever`, and the prover treats its answer as unknown.
+
 ### 4.4 Worked-out properties
 
 ```text
