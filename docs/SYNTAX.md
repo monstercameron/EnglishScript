@@ -2930,6 +2930,14 @@ This chapter shares nothing.
 - A name is one or more words of letters only. In the file's name the words are written in lower case and joined by underscores: `Use the roman numerals chapter.` reads `roman_numerals.english`. A path, a dot or a slash can't be written.
 - Files are read as UTF-8. A chapter that is not there is refused at the `Use` sentence, and the message gives the file that was looked for and the chapters that are there.
 
+**Pinning a chapter.**
+
+- `Use the dosing chapter (pinned "sha256:...").` accepts the chapter only while its sentences are the ones that were reviewed. A pin is `sha256:` and 64 hexadecimal digits.
+- `python -m englishscript dosing.english --pin` prints the pin.
+- Comments, blank lines and the depth of indentation don't affect a pin. Any other change does, and so does a different version of EnglishScript.
+- A chapter that no longer matches is refused where it is used. The message gives the pin for the chapter as it is now, so that it can be replaced after a review.
+- A pin covers the one file. Pin the chapters that it uses in the same way, inside that chapter.
+
 **What using a chapter does.**
 
 - `Use` is allowed only at the top level. A file may use a chapter only once. A grouped sentence uses each named chapter in order, as though it had a separate `Use` sentence for each; the same duplicate and visibility rules apply. Names may be separated by commas, a final `and`, or an Oxford comma before `and`. Without a book, every chapter is found beside the file that says it; with `of the <book> book`, every chapter is found in that book.
@@ -6004,7 +6012,24 @@ For each letter in produce letters:
   Stop repeating.
 ```
 
-The output is only `A`: the generator is lazy, so stopping the loop does not evaluate the second yield. It closes when exhausted, stopped, or failed. `Give the next value` belongs directly in the generator body or directly inside one `For each` loop; nested yield blocks are refused. The generator's calls and effects remain part of the procedure. In particular, a file write inside a generator still breaks a promise that the consuming procedure has no external effects. System 3 treats yielded values as unknown rather than assuming the generator's runtime output.
+The output is only `A`: the generator is lazy, so stopping the loop does not evaluate the second value. A generator closes when it is exhausted, stopped, or fails, and `Stop.` ends it early.
+
+`Give the next value` can stand directly in the verb or at any depth inside `If`, `For each`, `While` and `Repeat`. Other blocks, such as `Try`, can't pause halfway and are refused.
+
+```englishscript-dev
+EnglishScript 1.41.
+To read overdue rows from a path (text), giving each (text):
+  For each line in the lines of the file path:
+    If the line ends with ",overdue":
+      Give the next value the line.
+
+For each row in read overdue rows from "invoices.csv":
+  Say the row.
+```
+
+Inside a generator, `For each <name> in the lines of the file <path>:` reads the file a line at a time, so a file too big for memory can be worked through. The file must stay as it is until the loop is over; a change to it is an error that `Try` can catch. Elsewhere, `the lines of the file` reads the whole file first.
+
+A generator can't change anything outside itself, write files, or wait for an answer from a person or a model. A stream stops with an error after 10,000,000 values. A value that is private, or that is given only because of something private, makes the whole stream private. System 3 treats the values as unknown rather than assuming what the generator gives.
 
 #### Keep a person's account separate from the program's state
 

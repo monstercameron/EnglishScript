@@ -92,6 +92,8 @@ def main(argv=None):
     parser.add_argument("--explain", action="store_true", help="show how each sentence was read; don't run it")
     parser.add_argument("--check", action="store_true", help="compile only; don't run it")
     parser.add_argument("--outline", action="store_true", help="show files, sections, imports and action relationships as JSON without running")
+    parser.add_argument("--pin", action="store_true",
+                        help="print the content pin for a chapter file, ready for 'Use the ... chapter (pinned \"...\").'")
     parser.add_argument("--prove", action="store_true", help="check every promise and never/always rule; don't run it")
     parser.add_argument("--prover", choices=("simplex", "lean", "auto"), default="simplex",
                         help="with --prove or --certificate: choose built-in simplex, Lean 4, or auto escalation")
@@ -721,6 +723,10 @@ def main(argv=None):
                 print("\n" + error.render(args.file), file=sys.stderr)
                 return 1
             print(rendered)
+            return 0
+        if args.pin:
+            from ._chapter_pin import canonical_chapter_pin
+            print(canonical_chapter_pin(source))
             return 0
         program = compile_source(source, folder, args.file)
         if args.decision:

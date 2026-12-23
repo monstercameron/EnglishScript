@@ -1902,6 +1902,22 @@ def read_file(path):
                            stage="run", recoverable=True, teach="file") from None
 
 
+def read_lines(path):
+    """The lines that split_lines(read_file(path)) gives, read from the file as they are needed."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            before = os.fstat(handle.fileno())
+            for line in handle:
+                now = os.fstat(handle.fileno())
+                if (now.st_size, now.st_mtime_ns) != (before.st_size, before.st_mtime_ns):
+                    raise EnglishError(f"The file {path} changed while it was being read.", stage="run",
+                                       recoverable=True, teach="file")
+                yield line.removesuffix("\n")
+    except (OSError, ValueError) as error:
+        raise EnglishError(f"I couldn't read the file {path}: {_reason(error)}.",
+                           stage="run", recoverable=True, teach="file") from None
+
+
 def write_file(path, text, append):
     try:
         with open(path, "a" if append else "w", encoding="utf-8", newline="") as handle:

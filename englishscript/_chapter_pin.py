@@ -37,8 +37,10 @@ def verify_chapter_pin(source, pin, display_name="chapter", compiler_version=Non
     canonical = parse_pin(pin)
     if canonical is None:
         return False, 'A chapter pin is "sha256:" followed by exactly 64 hexadecimal digits.'
-    if not matches_chapter_pin(source, canonical, compiler_version):
-        return False, f'The {display_name} chapter does not match its pinned content hash ({canonical}).'
+    current = canonical_chapter_pin(source, compiler_version)
+    if current != canonical:
+        return False, (f'The {display_name} chapter does not match its pinned content hash ({canonical}). '
+                       f'Review what changed. The pin for the chapter as it is now is "{current}".')
     return True, None
 
 

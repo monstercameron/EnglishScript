@@ -1,9 +1,12 @@
+import io
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 
 from englishscript import EnglishError, __version__, compile_file
 from englishscript import _chapter_pin
+from englishscript.__main__ import main
 from englishscript.describe import compute_ast_sha256
 
 
@@ -64,6 +67,27 @@ class ChapterPinTests(unittest.TestCase):
             (root / "rules.english").write_text(reformatted.replace("approved", "declined"), encoding="utf-8")
             with self.assertRaisesRegex(EnglishError, "does not match its pinned content hash"):
                 compile_file(root / "app.english")
+
+    def test_the_command_line_prints_a_pin_that_works_and_a_mismatch_names_the_new_one(self):
+        chapter = 'This chapter shares only respond.\n\nTo respond:\n  Say "approved".\n'
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "rules.english").write_text(chapter, encoding="utf-8")
+            printed = io.StringIO()
+            with redirect_stdout(printed):
+                self.assertEqual(main([str(root / "rules.english"), "--pin"]), 0)
+            pin = printed.getvalue().strip()
+            (root / "app.english").write_text(
+                f'Use the rules chapter (pinned "{pin}").\nRespond.\n', encoding="utf-8")
+            output = []
+            compile_file(root / "app.english").run(out=output.append)
+            self.assertEqual(output, ["approved"])
+
+            changed = chapter.replace("approved", "declined")
+            (root / "rules.english").write_text(changed, encoding="utf-8")
+            with self.assertRaises(EnglishError) as caught:
+                compile_file(root / "app.english")
+            self.assertIn(_chapter_pin.canonical_chapter_pin(changed), str(caught.exception))
 
     def test_pinned_structured_chapter_is_discovered_and_checked(self):
         chapter = 'Use structured English.\nChapter Rules.\nThis chapter shares only respond.\nTo respond:\n  Say "approved".\n'

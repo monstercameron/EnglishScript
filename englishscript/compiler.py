@@ -103,7 +103,7 @@ from .runtime import (
     RecordValue, Strands, TaggedValue, Thing, VerbValue, World, _EndProgram, _NeedAnswer, _Signal, alive, chance_of, clamp_value,
     date_add_days, date_diff_days, date_weekday, expected, fmt, found_in, from_json_text, is_capital, is_small,
     join_bounded,
-    no_digit_limit, parse_date, pattern_match, pattern_matches, pattern_replaced, power, read_file, read_image,
+    no_digit_limit, parse_date, pattern_match, pattern_matches, pattern_replaced, power, read_file, read_image, read_lines,
     read_match, read_model_reply, read_number, read_reply, remainder, rounded, said, same_values, shortened, split_lines,
     square_root, thing_state, to_json_text, today_date, tomorrow_date, unique_items, using_currencies, value_state, verdict_of, write_file, yesterday_date,
 )
@@ -2232,7 +2232,8 @@ class Expr:
                  "protected", "protected_from", "role_deps", "global_deps", "source_deps", "call_deps",
                  "verb_targets", "verb_opaque", "verb_binding",
                  "integrity", "integrity_from", "field_deps", "user_confirmed", "nonempty", "selected",
-                 "reason_expr", "provenance_origins", "imagined", "method_origin", "method_origin_slot", "counts")
+                 "reason_expr", "provenance_origins", "imagined", "method_origin", "method_origin_slot", "counts",
+                 "one_at_a_time")
 
     def __init__(self, type_, fn, literal=False):
         self.type = type_
@@ -2261,6 +2262,7 @@ class Expr:
         self.verb_targets = ()
         self.verb_opaque = False
         self.verb_binding = None
+        self.one_at_a_time = None
         self.integrity = "verified"
         self.integrity_from = None
         self.field_deps = frozenset()
@@ -7733,7 +7735,9 @@ class Compiler:
                 pf = self.file_name(s).fn
                 if word == "text":
                     return Expr("text", lambda env: read_file(project_read(env, pf(env))))
-                return Expr(LIST + "text", lambda env: split_lines(read_file(project_read(env, pf(env)))))
+                lines = Expr(LIST + "text", lambda env: split_lines(read_file(project_read(env, pf(env)))))
+                lines.one_at_a_time = lambda env: read_lines(project_read(env, pf(env)))
+                return lines
         return None
 
     def letters_phrase(self, s):
@@ -12306,10 +12310,6 @@ class Compiler:
                         error.line = line
                     raise
             step.waits = waiting
-        if getattr(fn, "generator_yield", False):
-            step.generator_yield = True
-        if hasattr(fn, "generator_loop"):
-            step.generator_loop = fn.generator_loop
         return step
 
     @staticmethod
@@ -18974,7 +18974,7 @@ class Compiler:
             finally:
                 self.in_verified_provider = saved_ivp
         if getattr(proc, "generator_type", None) is not None:
-            generator_syntax.finish_check(s, proc)
+            generator_syntax.finish_check(self, s, proc)
         elif proc.return_type is not None and not self.answers(proc.body):
             raise EnglishError(
                 "Not every path through this verb reaches an answer.",
@@ -22606,6 +22606,8 @@ class Compiler:
         fn = value.fn
         reason_fn = reason_expr.fn if reason_expr is not None else None
         is_suppose_ret = self.counterfactual_return is not None
+        for loop in self.loops:
+            self.remember_why_it_leaves(loop)
 
         def step(env):
             if is_suppose_ret:
@@ -23187,26 +23189,27 @@ class Compiler:
         step.sym = SOpaque('"Whichever finishes first"', s.line)
         return step
 
+    def remember_why_it_leaves(self, loop):
+        """What decided that this loop is left here also decides whether the sentences after it are reached."""
+        private, source, line = policy_syntax.current_pc_protected(self)
+        if private:
+            loop["pc_exit"] = (source, line)
+        level, source, line = policy_syntax.current_pc_integrity(self)
+        if level == "opinion":
+            loop["pc_exit_integrity"] = (level, source, line)
+        for key, deps in (("pc_exit_deps", policy_syntax.current_pc_deps(self)),
+                          ("pc_exit_integrity_deps", policy_syntax.current_pc_integrity_deps(self))):
+            if any(deps):
+                earlier = loop.get(key) or (frozenset(),) * len(deps)
+                loop[key] = tuple(old | new for old, new in zip(earlier, deps))
+
     def stop(self, s):
         s.next()
         if s.eat_word("repeating"):
             self.end(s)
             found = self.one_loop(s, "Stop repeating")
             found["stops"].append(self.present)
-            pc_act, pc_src, pc_ln = policy_syntax.current_pc_protected(self)
-            if pc_act:
-                found["pc_exit"] = (pc_src, pc_ln)
-            pg, pr, pc = policy_syntax.current_pc_deps(self)
-            if pg or pr or pc:
-                old_d = found.get("pc_exit_deps", (frozenset(), frozenset(), frozenset()))
-                found["pc_exit_deps"] = (old_d[0] | pg, old_d[1] | pr, old_d[2] | pc)
-            pc_ilvl, pc_isrc, pc_iln = policy_syntax.current_pc_integrity(self)
-            if pc_ilvl == "opinion":
-                found["pc_exit_integrity"] = (pc_ilvl, pc_isrc, pc_iln)
-            ig, ir, ic, ifd = policy_syntax.current_pc_integrity_deps(self)
-            if ig or ir or ic or ifd:
-                old_id = found.get("pc_exit_integrity_deps", (frozenset(), frozenset(), frozenset(), frozenset()))
-                found["pc_exit_integrity_deps"] = (old_id[0] | ig, old_id[1] | ir, old_id[2] | ic, old_id[3] | ifd)
+            self.remember_why_it_leaves(found)
             loop = found["id"]
 
             def step(env):
@@ -23235,6 +23238,9 @@ class Compiler:
         if self.verb is not None and self.verb.return_type is not None:
             s.fail('"Stop." leaves a returning verb without an answer.', s.toks[0],
                    hint='Return a value with "The answer is ..." instead.', teach="answer_paths")
+
+        for loop in self.loops:
+            self.remember_why_it_leaves(loop)
 
         def step(env):
             raise _StopVerb()
@@ -23272,20 +23278,7 @@ class Compiler:
             s.fail(f'"For each {found["noun"]} at the same time" has strands, not one round after another, so it '
                    "can't be stopped at one of them.", tok, teach="leaving_form")
         found["stops"].append(self.present)
-        pc_act, pc_src, pc_ln = policy_syntax.current_pc_protected(self)
-        if pc_act:
-            found["pc_exit"] = (pc_src, pc_ln)
-        pg, pr, pc = policy_syntax.current_pc_deps(self)
-        if pg or pr or pc:
-            old_d = found.get("pc_exit_deps", (frozenset(), frozenset(), frozenset()))
-            found["pc_exit_deps"] = (old_d[0] | pg, old_d[1] | pr, old_d[2] | pc)
-        pc_ilvl, pc_isrc, pc_iln = policy_syntax.current_pc_integrity(self)
-        if pc_ilvl == "opinion":
-            found["pc_exit_integrity"] = (pc_ilvl, pc_isrc, pc_iln)
-        ig, ir, ic, ifd = policy_syntax.current_pc_integrity_deps(self)
-        if ig or ir or ic or ifd:
-            old_id = found.get("pc_exit_integrity_deps", (frozenset(), frozenset(), frozenset(), frozenset()))
-            found["pc_exit_integrity_deps"] = (old_id[0] | ig, old_id[1] | ir, old_id[2] | ic, old_id[3] | ifd)
+        self.remember_why_it_leaves(found)
         loop = found["id"]
 
         def step(env):
@@ -23311,20 +23304,7 @@ class Compiler:
         else:
             found = self.loop_named(s, tok)
         found["skips"].append(self.present)
-        pc_act, pc_src, pc_ln = policy_syntax.current_pc_protected(self)
-        if pc_act:
-            found["pc_exit"] = (pc_src, pc_ln)
-        pg, pr, pc = policy_syntax.current_pc_deps(self)
-        if pg or pr or pc:
-            old_d = found.get("pc_exit_deps", (frozenset(), frozenset(), frozenset()))
-            found["pc_exit_deps"] = (old_d[0] | pg, old_d[1] | pr, old_d[2] | pc)
-        pc_ilvl, pc_isrc, pc_iln = policy_syntax.current_pc_integrity(self)
-        if pc_ilvl == "opinion":
-            found["pc_exit_integrity"] = (pc_ilvl, pc_isrc, pc_iln)
-        ig, ir, ic, ifd = policy_syntax.current_pc_integrity_deps(self)
-        if ig or ir or ic or ifd:
-            old_id = found.get("pc_exit_integrity_deps", (frozenset(), frozenset(), frozenset(), frozenset()))
-            found["pc_exit_integrity_deps"] = (old_id[0] | ig, old_id[1] | ir, old_id[2] | ic, old_id[3] | ifd)
+        self.remember_why_it_leaves(found)
         loop = found["id"]
 
         def step(env):
@@ -25295,19 +25275,9 @@ class Compiler:
         if getattr(s, "together", False) and getattr(self.verb, "generator_type", None) is not None:
             s.fail('A pull generator cannot run "at the same time".', s.toks[0], teach="loop_form")
         if not getattr(s, "together", False):
-            generator_proc = self.verb if getattr(self.verb, "generator_type", None) is not None else None
-            saved_generator_line = getattr(self, "_generator_loop_line", None)
-            before_yields = getattr(generator_proc, "generator_yields", 0) if generator_proc else 0
-            if generator_proc is not None and saved_generator_line is None:
-                self._generator_loop_line = s.line
-            try:
-                loop, body = self.loop_body(s.line.children, noun=name, binding=binding, extra_binding=pos_binding)
-            finally:
-                self._generator_loop_line = saved_generator_line
-            if generator_proc is not None and getattr(generator_proc, "generator_yields", 0) > before_yields and (
-                len(body) != 1 or not getattr(body[0], "generator_yield", False)
-            ):
-                s.fail('A generator loop gives exactly one value directly in each round.', s.toks[0], teach="loop_form")
+            loop, body = self.loop_body(s.line.children, noun=name, binding=binding, extra_binding=pos_binding)
+            if getattr(self.verb, "generator_type", None) is not None:
+                items = getattr(source, "one_at_a_time", None) or items
             inv_sym, inv_line, inv_clauses = getattr(self, "last_loop_inv", (None, None, ()))
             dec_exprs = getattr(self, "last_loop_decreases", ())
             step = self.each_step(name, items, loop, body, group, pos_name=pos_binding.name if pos_binding else None)
@@ -25363,10 +25333,6 @@ class Compiler:
                 close = getattr(source, "close", None)
                 if callable(close):
                     close()
-
-        generator_proc = self.verb if getattr(self.verb, "generator_type", None) is not None else None
-        if generator_proc is not None and len(body) == 1 and getattr(body[0], "generator_yield", False):
-            step.generator_loop = {"name": name, "items": items, "group": group, "pos_name": pos_name, "give": body[0]}
 
         if may_wait(body):
             async def waiting(env):

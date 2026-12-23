@@ -205,6 +205,7 @@ python -m englishscript examples/invoices.english
 | Option | What it does |
 |---|---|
 | `--version` | Prints the parser version in this checkout. The syntax-header ceiling can move during development. |
+| `--pin` | Prints the content pin of a chapter file, for `Use the <name> chapter (pinned "sha256:...").` |
 | `--outline` | Lists the program's chapters, sections, imports, actions and relationships as JSON without running it. |
 | `--` | Passes the remaining command-line arguments to `the command line arguments` in `Use the system library.`. |
 | `--explain` | Shows how each sentence was read, and runs nothing. |

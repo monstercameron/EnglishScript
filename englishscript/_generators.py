@@ -1,138 +1,57 @@
 from __future__ import annotations
 
-from fractions import Fraction
-
+from ._policy_syntax import current_pc_deps, current_pc_protected
 from .lexer import EnglishError
-from .runtime import Env
+from .runtime import Env, Pause
 
-MAX_GENERATOR_VALUES = 100_000
-MAX_GENERATOR_STEPS = 10_000
-
-
-class _YieldValue(BaseException):
-    def __init__(self, value):
-        self.value = value
+MAX_GENERATOR_VALUES = 10_000_000
+GIVING_BLOCKS = ("if", "otherwise", "for", "while", "repeat")
 
 
 class PullStream:
     def __init__(self, proc, frame, world):
-        self.proc = proc
+        from .compiler import carry_out
+
         self.frame = frame
         self.world = world
-        self.index = 0
+        self.work = carry_out(proc.body, frame)
         self.values = 0
-        self.steps = 0
-        self.loop = None
         self.closed = False
 
     def __iter__(self):
         return self
 
     def __next__(self):
+        from .compiler import _StopVerb
+
         if self.closed:
             raise StopIteration
-        if self.loop is not None:
-            try:
-                value = self._pull_loop()
-            except StopIteration:
-                self.loop = None
-            except BaseException:
-                self.close()
-                raise
-            else:
-                return self._gave(value)
-        while self.index < len(self.proc.body):
-            step = self.proc.body[self.index]
-            self.index += 1
-            if hasattr(step, "generator_loop"):
-                self.loop = {"step": step, "items": None, "iterator": None, "index": 0}
-                try:
-                    value = self._pull_loop()
-                except StopIteration:
-                    self.loop = None
-                    continue
-                except BaseException:
-                    self.close()
-                    raise
-                return self._gave(value)
-            self.steps += 1
-            if self.steps > MAX_GENERATOR_STEPS:
-                self.close()
-                raise EnglishError("This generator used too many steps before giving a value.", stage="run",
-                                   recoverable=True, teach="loop_form")
-            try:
-                step(self.frame)
-            except _YieldValue as yielded:
-                return self._gave(yielded.value)
-            except BaseException as error:
-                from .compiler import _StopVerb
-                if isinstance(error, _StopVerb):
-                    self.close()
-                    raise StopIteration
-                self.close()
-                raise
-        self.close()
-        raise StopIteration
-
-    def _pull_loop(self):
-        state = self.loop
-        step = state["step"]
-        if state["iterator"] is None:
-            values = step.generator_loop["items"](self.frame)
-            state["items"] = values
-            state["iterator"] = iter(values)
-        while True:
-            self.steps += 1
-            if self.steps > MAX_GENERATOR_STEPS:
-                self.close()
-                raise EnglishError("This generator used too many steps before giving a value.", stage="run",
-                                   recoverable=True, teach="loop_form")
-            try:
-                item = next(state["iterator"])
-            except StopIteration:
-                close = getattr(state["items"], "close", None)
-                if callable(close):
-                    close()
-                raise
-            if step.generator_loop["group"] and getattr(item, "removed", False):
-                continue
-            state["index"] += 1
-            if state["index"] > MAX_GENERATOR_VALUES:
-                self.close()
-                raise EnglishError("This generator gave too many values.", stage="run", recoverable=True,
-                                   teach="loop_form")
-            inner = Env(self.frame)
-            inner.vars[step.generator_loop["name"]] = item
-            if step.generator_loop.get("pos_name") is not None:
-                inner.vars[step.generator_loop["pos_name"]] = Fraction(state["index"])
-            try:
-                step.generator_loop["give"](inner)
-            except _YieldValue as yielded:
-                return yielded.value
-            except BaseException:
-                self.close()
-                raise
-
-    def _gave(self, value):
+        awaiting = self.world.awaiting
+        try:
+            _, value = self.work.send(None)
+        except (StopIteration, _StopVerb):
+            self.close()
+            raise StopIteration from None
+        except BaseException:
+            self.close()
+            raise
+        finally:
+            if self.world is not None:
+                self.world.awaiting = awaiting
         self.values += 1
         if self.values > MAX_GENERATOR_VALUES:
             self.close()
-            raise EnglishError("This generator gave too many values.", stage="run", recoverable=True,
-                               teach="loop_form")
+            raise EnglishError(f"This generator gave more than {MAX_GENERATOR_VALUES:,} values, so I stopped it.",
+                               stage="run", recoverable=True, teach="loop_form")
         return value
 
     def close(self):
         if self.closed:
             return
         self.closed = True
-        if self.loop is not None:
-            source = self.loop.get("items")
-            close = getattr(source, "close", None)
-            if callable(close):
-                close()
-        self.loop = None
+        self.work.close()
+        self.work = None
         self.frame = None
-        self.proc = None
         self.world = None
 
 
@@ -152,6 +71,25 @@ def give_ahead(sentence):
     return sentence.at_words("give", "the", "next", "value")
 
 
+def _block_that_cannot_give(lines, wanted):
+    """The nearest block around a sentence that a generator can't pause in, or None."""
+    for line in lines:
+        if line is wanted:
+            return None
+        if any(inner is wanted for inner in _lines_under(line)):
+            together = line.text.rstrip(":").endswith("at the same time")
+            if line.tokens[0].low not in GIVING_BLOCKS or together:
+                return line
+            return _block_that_cannot_give(line.children, wanted)
+    return None
+
+
+def _lines_under(line):
+    for child in line.children:
+        yield child
+        yield from _lines_under(child)
+
+
 def give(compiler, sentence):
     proc = compiler.verb
     tok = sentence.peek()
@@ -169,24 +107,29 @@ def give(compiler, sentence):
         sentence.fail_span(f'This generator gives {compiler.describe(wanted)}, but {value.text} is '
                            f'{compiler.describe(value.type)}.', value.span, teach="fit")
     value = compiler.settled(sentence, value, wanted)
-    generator_loop = getattr(compiler, "_generator_loop_line", None)
-    if sentence.line.indent != proc.line.indent + 2 and not (
-        generator_loop is not None and sentence.line.indent == generator_loop.indent + 2
-    ):
-        sentence.fail('A generator gives a value directly in its body or directly inside one "For each".',
-                      tok, teach="loop_form")
+    outer = _block_that_cannot_give(proc.line.children, sentence.line)
+    if outer is not None:
+        sentence.fail(f'A generator can\'t give a value inside "{outer.text.strip()}".', tok,
+                      hint='Give it directly in the verb, or inside "If", "For each", "While" or "Repeat".',
+                      teach="loop_form")
     compiler.end(sentence)
     proc.generator_yields = getattr(proc, "generator_yields", 0) + 1
-    proc.generator_protected = getattr(proc, "generator_protected", False) or value.protected
-    proc.generator_protected_from = getattr(proc, "generator_protected_from", None) or value.protected_from
-    proc.generator_global_deps = frozenset(getattr(proc, "generator_global_deps", ())) | value.global_deps
-    proc.generator_call_deps = frozenset(getattr(proc, "generator_call_deps", ())) | value.call_deps
+    chosen, choice, _ = current_pc_protected(compiler)
+    choice_globals, _, choice_calls = current_pc_deps(compiler)
+    proc.generator_protected = getattr(proc, "generator_protected", False) or value.protected or chosen
+    proc.generator_protected_from = getattr(proc, "generator_protected_from", None) or value.protected_from or choice
+    proc.generator_global_deps = (frozenset(getattr(proc, "generator_global_deps", ())) | value.global_deps
+                                  | choice_globals)
+    proc.generator_call_deps = frozenset(getattr(proc, "generator_call_deps", ())) | value.call_deps | choice_calls
     from .prover import SOpaque
 
     def step(env):
-        raise _YieldValue(value.fn(env))
+        raise EnglishError("A generator gives its values to a For each.", sentence.line, stage="run", teach="loop_form")
 
-    step.generator_yield = True
+    async def waiting(env):
+        await Pause(("give", value.fn(env)))
+
+    step.waits = waiting
     step.sym = SOpaque("a pull generator yield", sentence.line)
     return step
 
@@ -293,9 +236,12 @@ def call_refusal(sentence, proc):
                       sentence.peek(), teach="loop_form")
 
 
-def finish_check(sentence, proc):
+def finish_check(compiler, sentence, proc):
     if getattr(proc, "generator_type", None) is None:
         return
+    if compiler._last_block_pc_exit is not None:
+        proc.generator_protected = True
+        proc.generator_protected_from = proc.generator_protected_from or compiler._last_block_pc_exit[0]
     if not getattr(proc, "generator_yields", 0):
         sentence.fail(f'"{proc.verb.capitalize()}" must give at least one value.',
                       sentence.peek(), teach="loop_form")

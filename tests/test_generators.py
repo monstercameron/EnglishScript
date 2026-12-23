@@ -1,5 +1,7 @@
 import asyncio
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from englishscript import EnglishError, compile_source, prove_source
@@ -43,7 +45,7 @@ For each position in produce positions:
 '''
         self.assertEqual(self.run_source(source), ["1", "2", "3"])
 
-    def test_generator_has_a_deterministic_step_budget(self):
+    def test_generator_gives_a_limited_number_of_values(self):
         source = '''Let letters be a list of "A" and "B".
 To produce letters, giving each (text):
   For each letter in letters:
@@ -52,7 +54,7 @@ For each letter in produce letters:
   Say the letter.
 '''
         output = []
-        with patch.object(_generators, "MAX_GENERATOR_STEPS", 1):
+        with patch.object(_generators, "MAX_GENERATOR_VALUES", 1):
             with self.assertRaises(EnglishError) as caught:
                 compile_source(source).run(out=output.append)
         self.assertEqual(output, ["A"])
@@ -306,14 +308,120 @@ For each item in produce numbers at the same time:
             compile_source(source)
         self.assertEqual(caught.exception.key, "loop_form")
 
-    def test_nested_give_is_refused(self):
+    def test_a_value_can_be_given_inside_choices_and_nested_loops(self):
+        source = '''To count to a limit (number), giving each (number):
+  Let the step be 0.
+  While the step is less than the limit:
+    Add 1 to the step.
+    If the step is divisible by 3:
+      Skip this round.
+    Otherwise if the step is 5:
+      Repeat 2 times:
+        Give the next value the step.
+    Otherwise:
+      Give the next value the step * 10.
+  Give the next value 0.
+For each item in count to 7:
+  Say the item.
+'''
+        self.assertEqual(self.run_source(source), ["10", "20", "40", "5", "5", "70", "0"])
+
+    def test_stop_ends_the_stream(self):
         source = '''To produce numbers, giving each (number):
-  If 1 is 1:
+  Let the steps be a list of 1, 2, 3 and 4.
+  For each step in the steps:
+    If the step is 3:
+      Stop.
+    Give the next value the step.
+For each item in produce numbers:
+  Say the item.
+'''
+        self.assertEqual(self.run_source(source), ["1", "2"])
+
+    def test_give_is_refused_where_the_work_cannot_pause(self):
+        source = '''To produce numbers, giving each (number):
+  Try:
     Give the next value 1.
+  If that fails:
+    Say "failed".
 '''
         with self.assertRaises(EnglishError) as caught:
             compile_source(source)
         self.assertEqual(caught.exception.key, "loop_form")
+        self.assertIn('inside "Try:"', caught.exception.message)
+
+    def test_a_choice_made_on_private_data_makes_the_stream_private(self):
+        source = '''A note has a private body (text).
+There is a note called Secret whose body is "hidden".
+To expose notes, giving each (text):
+  For each note in notes:
+    If the note's body is "hidden":
+      Give the next value "yes".
+For each line in expose notes:
+  Ask the model "Summarize this." about the line and let summary (text) be the reply.
+'''
+        with self.assertRaises(EnglishError) as caught:
+            compile_source(source)
+        self.assertEqual(caught.exception.key, "privacy")
+
+    def test_stopping_early_on_private_data_makes_the_stream_private(self):
+        for early in ("""  If Secret's body is "hidden":
+    Stop.
+  Give the next value "no".
+""", """  Give the next value "no".
+  For each note in notes:
+    If the note's body is "hidden":
+      Stop.
+"""):
+            source = f'''A note has a private body (text).
+There is a note called Secret whose body is "hidden".
+To expose notes, giving each (text):
+{early}For each line in expose notes:
+  Ask the model "Hello." about the line and let summary (text) be the reply.
+'''
+            with self.subTest(early=early), self.assertRaises(EnglishError) as caught:
+                compile_source(source)
+            self.assertEqual(caught.exception.key, "privacy")
+
+    def read_rows(self, content, consumer):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "big.csv"
+            path.write_bytes(content)
+            source = f'''To read rows from a path (text), giving each (text):
+  For each line at place in the lines of the file path:
+    If the place is more than 1:
+      Give the next value the line.
+Let the source be "{path}".
+Let the count be 0.
+{consumer}'''
+            return self.run_source(source)
+
+    def test_a_long_file_is_read_a_line_at_a_time(self):
+        rows = b"name\r\n" + b"".join(b"row %d\n" % n for n in range(150_000)) + b"\nlast"
+        consumer = '''For each row in read rows from the source:
+  Add 1 to the count.
+  If the count is 2:
+    Say the row.
+    Stop repeating.
+Set the count to 0.
+For each row in read rows from the source:
+  Add 1 to the count.
+  If the count is more than 150,000:
+    Say "[{the row}]".
+'''
+        with patch("englishscript.compiler.read_file", side_effect=AssertionError("read whole file")):
+            self.assertEqual(self.read_rows(rows, consumer), ["row 1", "[]", "[last]"])
+
+    def test_a_file_that_changes_while_it_is_read_is_refused(self):
+        consumer = '''Try:
+  For each row in read rows from the source:
+    Say the row.
+    Write "more" to the file the source.
+If that fails:
+  Say the problem.
+'''
+        output = self.read_rows(b"name\na\nb\n", consumer)
+        self.assertEqual(output[-1].endswith("changed while it was being read."), True, output)
 
     def test_existing_list_iteration_is_unchanged(self):
         source = '''Let letters be a list of "A", "B", and "C".

@@ -11,6 +11,8 @@ This branch contains development after the recorded 1.13.0 release. `python -m e
 - Ordering by several properties (#120) no longer depends on the order of the source list: things that tie follow their creation order. `<list> is in order of <keys>` is a new condition, and the prover follows length, members and order.
 - Rules can look at a thing's past (#47): `A patient's chart version may never decrease.`, `Once an order is shipped, it may never become cancelled.` and `An order may never become shipped before it is paid.`
 - Relations between things (#52): `A junior (clinician) reports to a senior (clinician) when: ...` can use itself, so `If Maya reports to Lin:` follows the whole chain.
+- A generator can `Give the next value` inside `If`, `For each`, `While` and `Repeat` at any depth, and reads `the lines of the file` a line at a time (#89).
+- `--pin` prints the content pin of a chapter, and the message about a changed chapter gives the new pin (#79).
 - `Find agreement for price from $700 through $1,200 in steps of $10:` accepts money and values worked out by the program, and can stand inside a verb (#67).
 - `A premium plan behaves like a standard plan, except that:` describes a kind by its differences, and every rule is checked again for the new kind (#78).
 - `Store owes Alice a delivery for the order within 5 days.` records an obligation, and `Discharge the delivery obligation for the order.` settles it without a variable (#38).
@@ -19,6 +21,7 @@ This branch contains development after the recorded 1.13.0 release. `python -m e
 - Consecutive `according to a judge` comparisons of the same items (#117), and both orders of a preference, go to a batch judge as one request.
 - `Whenever` and `Now` explain that a judged adjective needs an explicit `Judge whether` sentence (#48).
 - A variable remembers that its list has at least one item (#53), so `the first of` and similar selections need no stand-in until a sentence may empty the list.
+- Closed a privacy gap: `Stop.` and `The answer is` inside a loop, reached because of private data, now count as revealing it to the sentences after the loop.
 - Corrected three false proofs about filtered collections. The prover now checks whether a condition can fail, keeps the values that a condition used, and drops a fact once a property it read may have changed. A loop over a filtered collection knows that each item met the condition.
 - Added branch implementations for System 1 `Recognize` with calibrated abstention (#13), grounded System 2 `Extract` (#14), role projected views (#15), semantic collection filtering (#111), hybrid site building (#16), and verified calculations (#112). The six focused suites pass 82 tests in this checkout.
 - Rechecked the earlier findings on model tools, generated cases, integrity and explanations. The four focused suites pass 71 tests. See [the follow-up review](docs/RESEARCH.md#49-follow-up-on-the-release-reviews) for the remaining limits.
