@@ -6,6 +6,7 @@ from pathlib import Path
 
 from .._thread_status import render_thread_status
 from ._coaching import render_loops
+from .ir import analyze_i64_values
 
 
 _REMARK = re.compile(r"^(?P<location>.*?):\s*(?:remark|warning|note):\s*(?P<detail>.*)$", re.I)
@@ -125,6 +126,81 @@ def _plain_remark(detail):
     return f"The compiler reported: {detail}"
 
 
+_OP_LABELS = {
+    "add": "addition",
+    "sub": "subtraction",
+    "mul": "multiplication",
+    "div": "division",
+    "neg": "negation",
+    "abs": "absolute value",
+    "copy": "range check",
+    "const": "range check",
+}
+
+
+def _format_sources(sources) -> str:
+    parts = []
+    seen = set()
+    for item in sources:
+        key = (item["line"], item["sentence"])
+        if key in seen:
+            continue
+        seen.add(key)
+        parts.append(f'line {item["line"]} ("{item["sentence"]}")')
+    return ", ".join(parts)
+
+
+def _render_removed_checks(module) -> list[str]:
+    entries = []
+    for function in module.functions:
+        i64_values, verified, nonzero_divs = analyze_i64_values(function)
+        for block in function.blocks:
+            for ins in block.instructions:
+                if ins.result is None:
+                    continue
+                vid = ins.result.id
+                if ins.opcode in {"add", "sub", "mul", "neg", "abs"} and vid in i64_values and vid in verified:
+                    fact, iv = verified[vid]
+                    if "overflow_check" in fact["eliminated"]:
+                        label = _OP_LABELS.get(ins.opcode, ins.opcode)
+                        lo = iv.lo.numerator if iv.lo is not None else "?"
+                        hi = iv.hi.numerator if iv.hi is not None else "?"
+                        reason = _format_sources(fact["sources"])
+                        entries.append(
+                            f"- Line {ins.span.line} ({label}): Removed the 64-bit overflow fallback "
+                            f"because the values stay within 64-bit whole numbers ([{lo}, {hi}]), allowed by {reason}."
+                        )
+                if ins.opcode == "div" and vid in nonzero_divs:
+                    fact = nonzero_divs[vid]
+                    reason = _format_sources(fact["sources"])
+                    unboxed = (
+                        len(ins.operands) == 2
+                        and getattr(ins.operands[0], "id", None) in i64_values
+                        and getattr(ins.operands[1], "id", None) in i64_values
+                    )
+                    if unboxed:
+                        entries.append(
+                            f"- Line {ins.span.line} (division): Removed the zero-divisor check "
+                            f"because the divisor is proved non-zero, allowed by {reason}."
+                        )
+                    else:
+                        entries.append(
+                            f"- Line {ins.span.line} (division): Proved the divisor non-zero "
+                            f"(keeps exact rational division for fractional values), allowed by {reason}."
+                        )
+                if vid in verified:
+                    fact, _iv = verified[vid]
+                    if "refinement_check" in fact["eliminated"]:
+                        reason = _format_sources(fact["sources"])
+                        entries.append(
+                            f"- Line {ins.span.line} (bounded value): Removed the runtime range check "
+                            f"because the value already satisfies the declared bounds, allowed by {reason}."
+                        )
+    if not entries:
+        return []
+    return ["", "Checks removed using proofs", *entries]
+
+
 def render_performance_report(
     module,
     *,
@@ -172,6 +248,10 @@ def render_performance_report(
     else:
         lines.append("- No loop operation is represented in native IR.")
 
+    removed_checks = _render_removed_checks(module)
+    if removed_checks:
+        lines.extend(removed_checks)
+
     lines.extend(["", "Compiler feedback"])
     if not compiled:
         lines.append("- No compiler ran, so optimization remarks are unavailable.")
@@ -197,6 +277,8 @@ def render_performance_report(
         "- This native IR has no collection, row-layout, or reaction model, so it cannot assess array-of-structures versus structure-of-arrays layout, aliasing between list items, or reaction-driven serialization.",
         "- Compiler vectorization remarks describe generated native code only; without collection and effect evidence they cannot justify a data-layout, aliasing, or reaction-serialization recommendation.",
         "- Vector width, parallel scheduling, thread count, GPU offload, and hot/cold column placement are unknown unless the compiler reports them explicitly.",
-        "- The IR's failure effects do not prove that bounds checks or overflow checks were removed. No speedup or cost estimate is inferred.",
+        "- Any check not listed under 'Checks removed using proofs' is not proved removed. No speedup or cost estimate is inferred."
+        if removed_checks
+        else "- The IR's failure effects do not prove that bounds checks or overflow checks were removed. No speedup or cost estimate is inferred.",
     ])
     return "\n".join(lines)

@@ -4517,7 +4517,14 @@ class Compiler:
                 return K.props[name].type, (lambda world, rec: worked_out(world, rec))
             return None
         if name in K.fields and self.kind_visible(kind):  # a kind's properties come with it
-            return K.fields[name], (lambda world, thing: alive(thing).fields[name])
+            in_rule = self.rule_for is not None
+            def get_field(world, thing, k=kind, f=name, r=in_rule):
+                t = alive(thing)
+                if world.live_upgrades is not None:
+                    from ._live_upgrades import read_field
+                    return read_field(world, t, k, f, for_rule=r)
+                return t.fields[f]
+            return K.fields[name], get_field
         if name in K.props:
             worked_out = K.props[name].fn
             return K.props[name].type, (lambda world, thing: worked_out(world, alive(thing)))
@@ -7056,6 +7063,11 @@ class Compiler:
                         f'"The {w.name}" keeps using itself; I stopped after {CALL_LIMIT} levels.', stage="run",
                         hint="Look for the case where it can give its answer without using itself.", teach="depth",
                     )
+                if world.live_upgrades is not None:
+                    from ._live_upgrades import dispatch_chapter_workout
+                    ch_val, ch_hit = dispatch_chapter_workout(world, w, frame)
+                    if ch_hit:
+                        raise _Answer(ch_val)
                 for step in w.body:
                     world.consume_revision_step()
                     step(frame)
@@ -7087,6 +7099,11 @@ class Compiler:
                         f'"The {w.name}" keeps using itself; I stopped after {CALL_LIMIT} levels.', stage="run",
                         hint="Look for the case where it can give its answer without using itself.", teach="depth",
                     )
+                if world.live_upgrades is not None:
+                    from ._live_upgrades import dispatch_chapter_workout
+                    ch_val, ch_hit = dispatch_chapter_workout(world, w, frame)
+                    if ch_hit:
+                        raise _Answer(ch_val)
                 for step in w.body:
                     world.consume_revision_step()
                     step(frame)
@@ -18782,7 +18799,11 @@ class Compiler:
                 subject.span = (s.peek().col, s.peek().col)
                 subject.key = ("var", kind)
                 subject.sym = SVar(kind, K.word, kind)
-                left = self.member(s, subject, match)
+                outer_rule, self.rule_for = self.rule_for, kind
+                try:
+                    left = self.member(s, subject, match)
+                finally:
+                    self.rule_for = outer_rule
                 belongs = s.line.math_symbols and s.at_words("belongs", "to")
                 if belongs:
                     s.next()
@@ -18841,10 +18862,16 @@ class Compiler:
             world = env.world
             for thing in world.things.get(kind, ()):
                 if not thing.removed and not rule.fn(world, thing):
+                    is_priv = match[0] in K.private_fields
+                    hint_text = (
+                        "A private property cannot be shown in this error message."
+                        if is_priv
+                        else f"({thing.name}'s {match[0]} is {fmt(thing.fields[match[0]], K.fields[match[0]])}.)\n"
+                             "Change it before this sentence, or state the rule before the thing is made."
+                    )
                     raise EnglishError(
                         f'{thing.name} already breaks this rule, so it can\'t be stated here.', stage="run",
-                        hint=f"({thing.name}'s {match[0]} is {fmt(thing.fields[match[0]], K.fields[match[0]])}.)\n"
-                             "Change it before this sentence, or state the rule before the thing is made.",
+                        hint=hint_text,
                         teach="rule_broken")
             world.rules.setdefault(kind, []).append(rule)
         step.sym = SNoop()
@@ -19614,9 +19641,21 @@ class Compiler:
         keep_eff = Effects(scope)
         saved_rx = self.current_reaction_effects
         self.current_reaction_effects = keep_eff
+        keeper_name = None
         try:
             with self.fresh():
                 value = self.whole_value(s, want)
+                if s.eat_punct(","):
+                    s.expect_word("called", teach="keep_form")
+                    kwords = []
+                    while not s.at_end() and not s.peek().is_punct("("):
+                        kwords.append(s.next())
+                    if not kwords or any(t.kind != "WORD" for t in kwords):
+                        s.fail('Give the rewritable Keep sentence a plain name after "called".', teach="keep_form")
+                    s.expect_punct("(")
+                    s.expect_word("rewritable", teach="keep_form")
+                    s.expect_punct(")")
+                    keeper_name = " ".join(t.low for t in kwords)
                 self.end(s)
             if not self.fits(value.type, want):
                 if base(value.type) == base(want):
@@ -19682,6 +19721,9 @@ class Compiler:
         self.keep_and_settled_changes.append(("field", K.name, fname, None))
         if part_slot is None:
             self.keepers_sym.append((K.name, fname, thing_slot, value.sym, want, value.text, line))
+        if keeper_name is not None:
+            from . import _live_upgrades
+            return _live_upgrades.compile_rewritable_keeper(self, s, K, fname, thing_slot, each, want, value.text, keeper_name)
         vf, kind, rules_of = value.fn, K.name, K.name
         ftype = want
 
@@ -20369,8 +20411,16 @@ class Compiler:
             triggers.append(self.parse_trigger(s, usage))
         stillness_fn = None
         stopping = False
+        reaction_name = None
         while s.eat_punct(","):
-            if s.eat_word("after"):
+            if s.eat_word("called"):
+                rwords = []
+                while not s.at_end() and not s.peek().is_punct(","):
+                    rwords.append(s.next())
+                if not rwords or any(t.kind != "WORD" for t in rwords):
+                    s.fail('Give the rewritable reaction a plain name after "called".', teach="reaction_form")
+                reaction_name = " ".join(t.low for t in rwords)
+            elif s.eat_word("after"):
                 if stillness_fn is not None:
                     s.fail('Write "after ... of stillness" once on a reaction.', s.toks[s.i - 1], teach="reaction_form")
                 stillness_fn = self.time_value(s, "after ... of stillness")
@@ -20399,6 +20449,9 @@ class Compiler:
         if route_block is not None:
             for name, type_name, slot in route_block.parameters:
                 scope.names[name] = Binding(name, type_name, fixed=True, slot=slot)
+        if reaction_name is not None:
+            from . import _live_upgrades
+            return _live_upgrades.compile_rewritable_reaction(self, s, start, triggers, shared, scope, reaction_name)
         effects = Effects(scope)
         effects.line = s.line
         effects.debounced = stillness_fn is not None or stopping
@@ -21947,6 +22000,9 @@ class Compiler:
                 if isinstance(value, Thing):
                     alive(value)
             fields.update(absent)
+            if world.live_upgrades is not None:
+                from ._live_upgrades import apply_shape_to_new_thing
+                apply_shape_to_new_thing(world, kind, fields)
             if self.expiring_fields(kind):
                 from ._retention import assert_expiration_create_allowed
                 assert_expiration_create_allowed(world, kind, fields)
@@ -22237,6 +22293,9 @@ class Compiler:
             thing = alive(owner_fn(env))
             if isinstance(value, Thing):
                 alive(value)
+            if env.world.live_upgrades is not None:
+                from ._live_upgrades import check_field_writable
+                check_field_writable(env.world, thing, K.name, fname)
             if forgettable:
                 from ._retention import assert_writable
                 assert_writable(env.world, thing, fname, value)
@@ -22253,9 +22312,18 @@ class Compiler:
                 if not rule.fn(env.world, thing):
                     thing.fields[fname] = old
                     env.world.check_and_update_unique(thing, fname, value, old)
+                    is_priv = fname in K.private_fields or (
+                        env.world.live_upgrades is not None
+                        and fname in getattr(env.world.live_upgrades.shapes.get(K.name), "private_fields", ())
+                    )
+                    rule_hint = (
+                        "A private property cannot be shown in this error message."
+                        if is_priv
+                        else f"({thing.name}'s {fname} is {fmt(old, ftype)} and would become {fmt(value, ftype)}.)"
+                    )
                     raise EnglishError(
                         f'That would break a rule: "{rule.text}"', stage="run", recoverable=True,
-                        hint=f"({thing.name}'s {fname} is {fmt(old, ftype)} and would become {fmt(value, ftype)}.)",
+                        hint=rule_hint,
                         teach="rule_broken",
                     )
             if not env.world.pairing:
@@ -26444,9 +26512,16 @@ class Compiler:
                     answer_val = dispatch_compiled_proc(world, proc, frame)
                     answered = True
                 else:
-                    for inner in proc.body:
-                        world.consume_revision_step()
-                        inner(frame)
+                    ch_hit = False
+                    if world.live_upgrades is not None:
+                        from ._live_upgrades import dispatch_chapter_proc
+                        answer_val, ch_hit = dispatch_chapter_proc(world, proc, frame)
+                        if ch_hit:
+                            answered = has_return
+                    if not ch_hit:
+                        for inner in proc.body:
+                            world.consume_revision_step()
+                            inner(frame)
                 undo_syntax.finish_verb(world, undo_token)
             except _Answer as ans:
                 if not has_return:
@@ -26509,7 +26584,14 @@ class Compiler:
                         answer_val = dispatch_compiled_proc(world, proc, frame)
                         answered = True
                     else:
-                        await carry_out(proc.body, frame)
+                        ch_hit = False
+                        if world.live_upgrades is not None:
+                            from ._live_upgrades import dispatch_chapter_proc
+                            answer_val, ch_hit = dispatch_chapter_proc(world, proc, frame)
+                            if ch_hit:
+                                answered = has_return
+                        if not ch_hit:
+                            await carry_out(proc.body, frame)
                     undo_syntax.finish_verb(world, undo_token)
                 except _Answer as ans:
                     if not has_return:

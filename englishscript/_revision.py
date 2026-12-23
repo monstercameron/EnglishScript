@@ -705,6 +705,12 @@ def _prelude_for_world_slot(world, slot_id: str, candidate_source: str, fallback
                     compiler, shapes[0], candidate_source, active_bodies=active_bodies
                 )
                 return prelude
+    if not fallback_prelude:
+        slot = world.revisions.get(slot_id)
+        if slot is not None:
+            rec = slot.revisions.get(slot.active_rev) or slot.revisions.get(1)
+            if isinstance(rec, dict) and rec.get("type_prelude"):
+                return rec["type_prelude"]
     return fallback_prelude
 
 
@@ -935,6 +941,7 @@ def _reverify_dependents_for_helper_change(world, changed_slot_id: str, new_rev:
 
 def validate_compiled_program(compiler) -> None:
     from .lexer import EnglishError
+    from . import _live_upgrades
 
     rewritable_shapes = []
     seen = set()
@@ -976,6 +983,8 @@ def validate_compiled_program(compiler) -> None:
                 recoverable=False,
                 teach="promise_broken",
             ) from None
+
+    _live_upgrades.validate_compiled_program(compiler)
 
 
 def initialize_revisions(world, contract: SealedContract, initial: VerifiedImpl, *, type_prelude: str = "") -> tuple[VerbSlot | None, str | None]:
@@ -1057,6 +1066,10 @@ def _certify_candidate_for_world(world, slot_id: str, candidate_source: str, typ
 
 
 def offer_revision(world, slot_id: str, candidate_source: str, *, type_prelude: str = "") -> RevisionResult:
+    if getattr(world, "reacting", 0):
+        return RevisionResult(None, "A revision cannot be installed while a reaction is running.")
+    if slot_id in world.pending_swaps:
+        return RevisionResult(None, f'A revision for "{slot_id}" is already waiting for the end of this turn.')
     slot = world.revisions.get(slot_id)
     if slot is None:
         return RevisionResult(None, f'No revision slot is registered for "{slot_id}".')
@@ -1081,6 +1094,8 @@ def start_trial_rollout(
     seed: int = 0,
     type_prelude: str = "",
 ) -> RevisionResult:
+    if getattr(world, "reacting", 0):
+        return RevisionResult(None, "A trial revision cannot be started while a reaction is running.")
     if isinstance(share_percent, bool) or not isinstance(share_percent, int) or not 1 <= share_percent <= 99:
         return RevisionResult(None, "A trial share must be a whole percentage from 1% to 99%.")
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
@@ -1092,7 +1107,11 @@ def start_trial_rollout(
     return RevisionResult(trial_rev, None)
 
 
-def restore_revision(world, slot_id: str, revision: int) -> str | None:
+def restore_revision(world, slot_id: str, revision: int, *, _internal_rollback: bool = False) -> str | None:
+    if not _internal_rollback and getattr(world, "reacting", 0):
+        return "A revision cannot be restored while a reaction is running."
+    if slot_id in world.pending_swaps:
+        return f'A revision for "{slot_id}" is already waiting for the end of this turn.'
     slot = world.revisions.get(slot_id)
     if slot is None:
         return f'No revision slot is registered for "{slot_id}".'
@@ -1153,7 +1172,7 @@ def _roll_back(world, slot, revision: int) -> bool:
         return False
     waiting, world.pending_swaps = world.pending_swaps, {}
     try:
-        if restore_revision(world, slot.verb_id, earlier) is not None:
+        if restore_revision(world, slot.verb_id, earlier, _internal_rollback=True) is not None:
             return False
         world._commit_pending_swaps()
     finally:
@@ -1390,3 +1409,6 @@ def prepare_compiled_program(world, compiler) -> None:
                 recoverable=False,
                 teach="promise_broken",
             ) from None
+
+    from . import _live_upgrades
+    _live_upgrades.prepare_compiled_program(world, compiler)

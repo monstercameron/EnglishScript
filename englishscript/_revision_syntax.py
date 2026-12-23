@@ -57,8 +57,38 @@ def _match_let_query(toks, start):
     return None
 
 
+def _replace_chapter_ahead(compiler, s):
+    if not s.at_words('replace', 'the'):
+        return False
+    if compiler.verbs_ahead(s):
+        s.fail('This chapter replacement could also be a user verb. Rename one so it reads one way.',
+               teach='ambiguous_name')
+    return any(tok.is_word('chapter') for tok in s.toks[s.i + 2:-1])
+
+
+def _resolve_chapter(compiler, s, words):
+    if not words or any(tok.kind != 'WORD' for tok in words):
+        s.fail('Name one imported chapter.', teach='chapter')
+    name = ' '.join(tok.low for tok in words)
+    found = None
+    for unit in getattr(compiler, 'chapters', {}).values():
+        uname = getattr(unit, 'name', '') or ''
+        stem = uname.rsplit('/', 1)[-1].rsplit('\\', 1)[-1]
+        if stem.lower().endswith('.english'):
+            stem = stem[:-len('.english')]
+        cand = ' '.join(stem.replace('_', ' ').replace('-', ' ').casefold().split())
+        if cand == name or uname.casefold() == name:
+            found = (name, unit)
+            break
+    if found is None:
+        s.fail(f'No imported chapter is named "{name}".', words[0], teach='chapter')
+    return found
+
+
 def ahead(compiler, s):
     if _checked_rule_ahead(compiler, s):
+        return True
+    if _replace_chapter_ahead(compiler, s):
         return True
     revision_names = getattr(compiler, '_authored_revisions', {})
     install_name, _ = _install_target_name(s.toks, s.i + 1, revision_names)
@@ -100,10 +130,23 @@ def _top(compiler, s):
         s.fail('Revision and checked-rule actions belong at the top level of the entry program.', teach='top_level')
 
 
-def _target(compiler, s, words, *, for_rule=False):
+def _target(compiler, s, words, *, for_rule=False, allow_live=False):
     if not words or any(token.kind != 'WORD' for token in words):
-        s.fail('Name one directly visible rewritable verb.', teach='unknown_verb')
+        s.fail('Name one directly visible rewritable target.', teach='unknown_verb')
+    if allow_live and len(words) >= 3 and words[0].is_word('the') and words[-1].is_word('chapter'):
+        key, _unit = _resolve_chapter(compiler, s, words[1:-1])
+        return ('chapter', key)
     name = ' '.join(token.low for token in words)
+    if allow_live:
+        if name in getattr(compiler, '_live_reactions', {}):
+            return ('reaction', name)
+        if name in getattr(compiler, '_live_keepers', {}):
+            return ('keeper', name)
+        if name in compiler.kinds and not compiler.kinds[name].is_record:
+            return ('kind', name)
+        for kname, K in compiler.kinds.items():
+            if not K.is_record and K.word.casefold() == name:
+                return ('kind', kname)
     proc = compiler.procs.get(name)
     if proc is None or proc.unit is not compiler.main:
         s.fail(f'No directly visible entry-program verb is named "{name}".', words[0], teach='unknown_verb')
@@ -111,7 +154,7 @@ def _target(compiler, s, words, *, for_rule=False):
     takes_rules = for_rule and getattr(shapes[0], 'may_use_checked_rules', False)
     if len(shapes) != 1 or not (takes_rules or getattr(shapes[0], 'may_be_rewritten', False)):
         s.fail(f'"{name}" must have one rewritable verb shape.', words[0], teach='promise_broken')
-    return name
+    return ('verb', name) if allow_live else name
 
 
 def _words_until(s, marker):
@@ -179,6 +222,33 @@ def statement(compiler, s):
         return _checked_rule_action(compiler, s, 'install')
     if s.at_words('withdraw', 'the', 'checked', 'rule'):
         return _checked_rule_action(compiler, s, 'withdraw')
+    if _replace_chapter_ahead(compiler, s):
+        _top(compiler, s)
+        compiler.needs_block(s, False)
+        s.expect_word('replace', teach='sentence_form')
+        s.expect_word('the', teach='sentence_form')
+        words = _words_until(s, 'chapter')
+        chapter_key, unit = _resolve_chapter(compiler, s, words)
+        s.expect_word('chapter', teach='chapter')
+        s.expect_word('with', teach='sentence_form')
+        ftok = s.next()
+        if ftok.kind != 'STRING' or not ftok.value.strip():
+            s.fail('Give the replacement chapter file in quotes, such as "pricing_v2.english".', ftok, teach='quotes')
+        compiler.end(s)
+        rep = getattr(compiler, '_replaceable_chapters', None)
+        if rep is None:
+            rep = compiler._replaceable_chapters = {}
+        rep[chapter_key] = unit
+        compiler.has_revisions = True
+        compiler.has_promises = True
+        line = s.line
+        file_name = ftok.value
+
+        def do_replace(world):
+            from ._live_upgrades import stage_chapter_replace
+            return stage_chapter_replace(world, chapter_key, file_name, line)
+
+        return _mutating_step(compiler, s, f'chapter:{chapter_key}', None, do_replace)
     if s.at_word('let') and _match_let_query(s.toks, s.i) is not None:
         from .prover import SAssign, SRevisionRead, SSeq, SUnknown
         compiler.needs_block(s, False)
@@ -197,23 +267,44 @@ def statement(compiler, s):
         s.expect_word('the', teach='sentence_form')
         for word in query_words:
             s.expect_word(word, teach='sentence_form')
-        target = _target(compiler, s, _words_until(s, ''))
+        target_kind, target = _target(compiler, s, _words_until(s, ''), allow_live=True)
         compiler.end(s)
         slot = compiler.bind_reply(s, name, names, val_type, label)
+        from ._live_upgrades import slot_id_for_target
+        slot_id = slot_id_for_target(compiler, target) if target_kind in ('verb', 'reaction', 'keeper') else target
 
         def step(env):
             from fractions import Fraction
             from ._revision import get_last_rollback_reason, get_trial_stats
-            entry = env.world.revisions.get(target)
+            if target_kind == 'kind':
+                live = getattr(env.world, 'live_upgrades', None)
+                sh = live.shapes.get(target) if live is not None else None
+                if query_key == 'active_revision':
+                    env.vars[slot] = Fraction(sh.active_rev if sh is not None else 1)
+                    return
+                if query_key == 'rollback_reason':
+                    env.vars[slot] = live.rollback_reasons.get(target, '') if live is not None else ''
+                    return
+                env.vars[slot] = Fraction(0)
+                return
+            if target_kind == 'chapter':
+                live = getattr(env.world, 'live_upgrades', None)
+                ch = live.chapters.get(target) if live is not None else None
+                if query_key == 'active_revision':
+                    env.vars[slot] = Fraction(ch.active_rev if ch is not None else 1)
+                    return
+                env.vars[slot] = '' if query_key == 'rollback_reason' else Fraction(0)
+                return
+            entry = env.world.revisions.get(slot_id)
             if entry is None:
                 raise EnglishError(f'No revision slot is registered for "{target}".', s.line,
                                    stage='run', recoverable=True, teach='unknown')
             if query_key == 'active_revision':
                 env.vars[slot] = Fraction(entry.active_rev)
             elif query_key == 'rollback_reason':
-                env.vars[slot] = get_last_rollback_reason(env.world, target)
+                env.vars[slot] = get_last_rollback_reason(env.world, slot_id)
             else:
-                calls, matches, diffs = get_trial_stats(env.world, target)
+                calls, matches, diffs = get_trial_stats(env.world, slot_id)
                 idx = {'trial_calls': 0, 'trial_matches': 1, 'trial_differences': 2}[query_key]
                 env.vars[slot] = Fraction((calls, matches, diffs)[idx])
 
@@ -236,16 +327,23 @@ def statement(compiler, s):
         if compiler.procs.get(name) is not None:
             s.fail(f'The revision name "{name}" is already a verb.', names[0], teach='taken')
         s.expect_word('for', teach='sentence_form')
-        target = _target(compiler, s, _words_until(s, ''))
+        target_kind, target = _target(compiler, s, _words_until(s, ''), allow_live=True)
+        if target_kind == 'chapter':
+            s.fail('Use "Replace the <name> chapter with \"<file>\"." to replace a chapter.', s.line, teach='chapter')
         compiler.end(s)
-        source = _body(s.line.children)
-        if not source:
-            s.fail('Write the candidate verb body under this revision.', teach='sentence_form')
         registry = getattr(compiler, '_authored_revisions', None)
         if registry is None:
             registry = compiler._authored_revisions = {}
         if name in registry:
             s.fail(f'The revision "{name}" is already declared.', names[0], teach='taken')
+        if target_kind == 'kind':
+            from ._live_upgrades import declare_shape_revision
+            declare_shape_revision(compiler, s, name, target, s.line.children)
+            registry[name] = Candidate(name, target, '', s.line)
+            return None
+        source = _body(s.line.children)
+        if not source:
+            s.fail('Write the candidate body under this revision.', teach='sentence_form')
         registry[name] = Candidate(name, target, source, s.line)
         return None
     if s.eat_word('install'):
@@ -260,6 +358,23 @@ def statement(compiler, s):
         for _ in name.split():
             s.next()
         candidate = registry[name]
+        shape_specs = getattr(compiler, '_live_shape_specs', {})
+        if name in shape_specs:
+            if is_trial:
+                s.fail('A stored shape revision applies to every existing thing at once and cannot run as a partial trial.',
+                       s.line, teach='promise_broken')
+            compiler.end(s)
+            shape_spec = shape_specs[name]
+
+            def install_shape(world):
+                from ._live_upgrades import stage_shape_install
+                return stage_shape_install(world, shape_spec)
+
+            return _mutating_step(compiler, s, candidate.target, None, install_shape)
+
+        from ._live_upgrades import normalize_candidate_source, slot_id_for_target
+        slot_id = slot_id_for_target(compiler, candidate.target)
+        cand_source = normalize_candidate_source(compiler, candidate.target, candidate.source)
         if is_trial:
             s.expect_word('for', teach='sentence_form')
             pct_token = s.next()
@@ -286,10 +401,10 @@ def statement(compiler, s):
 
             def start_trial(world):
                 from ._revision import start_trial_rollout
-                slot = world.revisions.get(candidate.target)
+                slot = world.revisions.get(slot_id)
                 prelude = next(iter(slot.revisions.values()))['type_prelude'] if slot is not None else ''
                 result = start_trial_rollout(
-                    world, candidate.target, candidate.source, share_percent, seed=seed, type_prelude=prelude
+                    world, slot_id, cand_source, share_percent, seed=seed, type_prelude=prelude
                 )
                 return result.error
 
@@ -299,20 +414,20 @@ def statement(compiler, s):
 
         def install(world):
             from ._revision import offer_revision, restore_revision, revision_record_is_intact, revision_slots_are_intact
-            slot = world.revisions.get(candidate.target)
+            slot = world.revisions.get(slot_id)
             if slot is not None:
                 if not revision_slots_are_intact(world):
                     return 'The sealed revision slots are damaged.'
-                source = textwrap.dedent(candidate.source).strip()
+                source = textwrap.dedent(cand_source).strip()
                 for revision, record in sorted(slot.revisions.items()):
                     implementation = record.get('implementation') if isinstance(record, dict) else None
                     if implementation is None or textwrap.dedent(implementation.source).strip() != source:
                         continue
                     if not revision_record_is_intact(slot, revision, record):
                         return f'Revision {revision} is not certified for "{candidate.target}".'
-                    return restore_revision(world, candidate.target, revision)
+                    return restore_revision(world, slot_id, revision)
             prelude = next(iter(slot.revisions.values()))['type_prelude'] if slot is not None else ''
-            result = offer_revision(world, candidate.target, candidate.source, type_prelude=prelude)
+            result = offer_revision(world, slot_id, cand_source, type_prelude=prelude)
             return result.error
 
         return _mutating_step(compiler, s, candidate.target, None, install)
@@ -321,7 +436,7 @@ def statement(compiler, s):
         words = []
         while not s.at_end() and not (s.at_words('to', 'revision') or s.at_words('to', 'the', 'original')):
             words.append(s.next())
-        target = _target(compiler, s, words)
+        target_kind, target = _target(compiler, s, words, allow_live=True)
         s.expect_word('to', teach='sentence_form')
         if s.eat_word('the'):
             s.expect_word('original', teach='sentence_form')
@@ -334,25 +449,50 @@ def statement(compiler, s):
             revision = int(number.value)
         compiler.end(s)
 
+        if target_kind == 'kind':
+            def restore_shape(world):
+                from ._live_upgrades import stage_shape_restore
+                return stage_shape_restore(world, target, revision)
+
+            return _mutating_step(compiler, s, target, revision, restore_shape)
+
+        if target_kind == 'chapter':
+            def restore_chapter(world):
+                from ._live_upgrades import stage_chapter_restore
+                return stage_chapter_restore(world, target, revision)
+
+            return _mutating_step(compiler, s, f'chapter:{target}', revision, restore_chapter)
+
+        from ._live_upgrades import slot_id_for_target
+        slot_id = slot_id_for_target(compiler, target)
+
         def restore(world):
             from ._revision import restore_revision
-            return restore_revision(world, target, revision)
+            return restore_revision(world, slot_id, revision)
 
         return _mutating_step(compiler, s, target, revision, restore)
     s.fail('I could not read this sentence about a revision.', teach='sentence_form')
 
 
 def finalize(compiler):
+    from ._live_upgrades import validate_compiled_program as validate_live, verify_candidate_for_live_target
     from ._revision import _valid_implementation, _verify_revision_candidate
     from ._revision_prelude import helper_prelude_for
     from .pgre import VerbSlot
 
+    validate_live(compiler)
+
+    shape_specs = getattr(compiler, '_live_shape_specs', {})
     for candidate in getattr(compiler, '_authored_revisions', {}).values():
         if (compiler.globals.find(candidate.name) is not None or compiler.names.get(candidate.name) is not None
                 or compiler.workouts.get(candidate.name) is not None or compiler.procs.get(candidate.name) is not None
                 or compiler.nouns.get(candidate.name) is not None):
             raise EnglishError(f'The revision name "{candidate.name}" already means something else.',
                                candidate.line, stage='compile', teach='taken')
+        if candidate.name in shape_specs:
+            continue
+        if verify_candidate_for_live_target(compiler, candidate):
+            continue
         proc = compiler.procs.get(candidate.target)
         shapes = getattr(proc, 'shapes', ()) or (proc,)
         contract = getattr(shapes[0], 'revision_contract', None) if len(shapes) == 1 else None

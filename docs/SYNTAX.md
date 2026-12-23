@@ -4225,6 +4225,15 @@ It suggests this only when running the reaction once gives the same result. A re
 
 `python -m englishscript native my_program.english -o my_program --report-perf` adds which loops became machine code and what the C compiler said about them.
 
+The native report also has a part named `Checks removed using proofs`. Machine code normally checks every division for zero and every sum for numbers too large for 64 bits. Where a promise, an `If`, a constrained type or a `Repeat` count proves that neither can happen, the check is left out, and the report names the line and the sentence that allowed it:
+
+```text
+Checks removed using proofs
+- Line 6 (division): Removed the zero-divisor check because the divisor is proved non-zero, allowed by line 4 ("Each time round, total is at least 0 and d is at least 1."), line 3 ("Repeat 10 times:").
+```
+
+A promise that is not proved removes nothing.
+
 ### 15.5 Connect two programs
 
 ```text
@@ -6260,6 +6269,79 @@ if result.error is None:
 restore_revision(world, "calculate discount", 1)
 world.settle()
 ```
+
+#### Upgrading reactions, properties and chapters while the program runs
+
+A reaction can be rewritten too. Give it a name with `called`, and say what every version of it has to respect. A `Keep` sentence becomes rewritable with `, called <name> (rewritable)`.
+
+```englishscript-standalone
+An account has a balance (money), a fee (money) and a bonus (money).
+An account's fee is never less than $0.
+There is an account called Main whose balance is $100, whose fee is $0, and whose bonus is $0.
+
+Whenever an account's balance changes, called balance fee:
+  This reaction may be rewritten.
+  This reaction changes only the account's fee.
+  This reaction produces no external effects.
+  This reaction never fails.
+  Set the account's fee to $5.
+
+Keep each account's bonus as 5% of its balance, called bonus rule (rewritable).
+
+A revision called higher fee for balance fee:
+  Set the account's fee to $12.
+
+A revision called bigger bonus for bonus rule:
+  Keep each account's bonus as 10% of its balance.
+
+Set Main's balance to $80.
+Say "{Main's fee} and {Main's bonus}".
+#> $5 and $4
+Install higher fee.
+Install bigger bonus.
+Set Main's balance to $60.
+Say "{Main's fee} and {Main's bonus}".
+#> $12 and $6
+```
+
+A version that could break a rule, change something else or set off a circle of reactions is refused before the program starts. Reactions that are already under way finish with the version they started with. `Restore`, trials and `the last rollback reason of` work as they do for verbs.
+
+A kind's properties can change as well, and the things that already exist change with it:
+
+```englishscript-standalone
+An account has a balance (money) and a memo (text, if any).
+An account's balance is never less than $0.
+There is an account called Main whose balance is $150.
+There is an account called Small whose balance is $40.
+
+A revision called tier field for account:
+  Add a tier (text) starting as "vip" when its balance is at least $100, otherwise "standard".
+
+A revision called amount field for account:
+  Rename balance to amount.
+
+Install tier field.
+Say "{Main's tier} and {Small's tier}".
+#> vip and standard
+Install amount field.
+Say "{Main's amount} and {Small's amount}".
+#> $150 and $40
+```
+
+| Line | What happens to existing things |
+|---|---|
+| `Add a <property> (<type>) starting as <value>.` | Each one gets the value. `when <condition>, otherwise <value>` may follow. |
+| `Add a <property> (<type>), if any.` | Each one has nothing there. |
+| `Rename <property> to <property>.` | Values, rules and privacy move to the new name. |
+| `Remove <property>, discarding its values.` | The values are lost, and the sentence says so. |
+| `Remove <property>, archiving its values into <list>.` | The values are added to the list first. |
+| `Make <property> required, starting as <value> when nothing.` | Only the empty ones get the value. |
+
+A property can't be removed without saying what happens to its values, or while a rule uses it. The upgrade reaches every thing or none: if one of them would break a rule, nothing changes. Going back is refused when it would drop values. A property whose history has a rule, such as `may never decrease`, can't be renamed.
+
+`Replace the pricing chapter with "pricing_v2.english".` replaces a whole chapter: its verbs, worked-out values, reactions, `Keep` sentences, rules and added properties change together, or not at all. The new file has to be in the program's folder, share everything the old one shared in the same form, and keep the program's protected rules. `Restore the pricing chapter to the original.` goes back. Chapters used inside the replaced chapter are not replaced with it.
+
+These upgrades live in memory for the current run. A stored state file is not converted.
 
 
 The CLI can persist the verified revision history and active selection across program runs:

@@ -351,6 +351,7 @@ class World:
         self.revision_previous = {}
         self.revision_trials = {}
         self.revision_rollback_reasons = {}
+        self.live_upgrades = None
         self.code_epoch = 0
         self.revision_fuel = None
         self.external_spend = {}
@@ -1009,30 +1010,32 @@ class World:
                     if reaction.becomes in (None, now) and reaction.watches() == key:
                         due.append((thing.serial, order, thing, reaction))
         due.sort(key=lambda entry: (entry[0], entry[1]))
-        for _, _, thing, reaction in due:
-            if thing.removed:  # removed by an earlier reaction
-                continue
-            self.reacting += 1
-            self.chain.append((reaction.text, thing.name))
-            if self.trace is not None and reaction.line is not None:
-                self.reacting -= 1
-                word = reaction.word or reaction.adjective
-                happened = (f"{thing.name} changed" if reaction.becomes is None else
-                            f"{thing.name} became {'' if reaction.becomes else 'not '}{word}")
-                self.traced(reaction.line, happened,
-                            (thing.serial, reaction.word or reaction.adjective, reaction.becomes))
+        from ._live_upgrades import turn_pin_scope
+        with turn_pin_scope(self):
+            for _, _, thing, reaction in due:
+                if thing.removed:
+                    continue
                 self.reacting += 1
-            try:
-                if self.reacting > REACTION_LIMIT:
-                    raise EnglishError(
-                        f"Reactions keep setting off reactions; I stopped after {REACTION_LIMIT} levels, "
-                        + self.circle(), stage="run", teach="depth",
-                        hint="Look for a reaction that undoes what set it off, or that sets itself off again.",
-                    )
-                reaction.run(self, thing)
-            finally:
-                self.reacting -= 1
-                self.chain.pop()
+                self.chain.append((reaction.text, thing.name))
+                if self.trace is not None and reaction.line is not None:
+                    self.reacting -= 1
+                    word = reaction.word or reaction.adjective
+                    happened = (f"{thing.name} changed" if reaction.becomes is None else
+                                f"{thing.name} became {'' if reaction.becomes else 'not '}{word}")
+                    self.traced(reaction.line, happened,
+                                (thing.serial, reaction.word or reaction.adjective, reaction.becomes))
+                    self.reacting += 1
+                try:
+                    if self.reacting > REACTION_LIMIT:
+                        raise EnglishError(
+                            f"Reactions keep setting off reactions; I stopped after {REACTION_LIMIT} levels, "
+                            + self.circle(), stage="run", teach="depth",
+                            hint="Look for a reaction that undoes what set it off, or that sets itself off again.",
+                        )
+                    reaction.run(self, thing)
+                finally:
+                    self.reacting -= 1
+                    self.chain.pop()
 
     def circle(self):
         """'in this circle: "Whenever ..." (Robin), then "Whenever ..." (Robin)', when the
@@ -1059,6 +1062,9 @@ class World:
         if self.settling:
             return
         self._commit_pending_swaps()
+        if self.live_upgrades is not None:
+            from ._live_upgrades import commit_pending
+            commit_pending(self)
         if not self.changed:
             return
         self.changed = False

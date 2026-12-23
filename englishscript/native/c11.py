@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from fractions import Fraction
 
-from .ir import verify_module
+from .ir import analyze_i64_values, verify_module
 
 
 class C11EmissionError(ValueError):
@@ -34,7 +34,9 @@ def _is_boolean(type_name: str) -> bool:
     return type_name in {"yes/no", "yes or no", "truth"}
 
 
-def _c_type(type_name: str) -> str:
+def _c_type(type_name: str, is_i64: bool = False) -> str:
+    if is_i64:
+        return "int64_t"
     if _is_money(type_name):
         return "es_money_t *"
     if _is_number(type_name):
@@ -165,12 +167,24 @@ def _i64_ratio(value: Fraction, invert: bool = False):
     return value.numerator, value.denominator
 
 
+def _materialize_i64_operand(operand, names: dict[str, str], i64_values: set[str], tmp_name: str, lines: list[str], temps: list[str]) -> str:
+    name = _operand(operand, names)
+    if operand.id not in i64_values:
+        return name
+    lines.append(f"  es_rat_t *{tmp_name} = NULL;")
+    temps.append(tmp_name)
+    cleanup = " ".join(f"es_rat_destroy({t});" for t in temps)
+    lines.append(f"  if (!es_rat_create({name}, INT64_C(1), &{tmp_name})) {{ {cleanup} goto es_fail; }}")
+    return tmp_name
+
+
 def _emit_function(function) -> list[str]:
     if function.name != "main" or function.params:
         raise C11EmissionError("C11 backend currently supports only a parameterless main entrypoint")
     if function.return_type != "nothing":
         raise C11EmissionError("C11 backend currently supports only an entrypoint that returns nothing")
     constant_rationals = _constant_rationals(function)
+    i64_values, _verified_facts, nonzero_divs = analyze_i64_values(function)
     values = {}
     for block in function.blocks:
         for instruction in block.instructions + (block.terminator,):
@@ -190,11 +204,13 @@ def _emit_function(function) -> list[str]:
             phi_names[instruction.result.id] = f"es_phi_{block_index}_{phi_index}"
     lines = ["static int es_main(void) {"]
     for value in values.values():
-        lines.append(f"  {_c_type(value.type)} {names[value.id]} = {_initial(value.type)};")
+        is_i64 = value.id in i64_values
+        lines.append(f"  {_c_type(value.type, is_i64)} {names[value.id]} = {_initial(value.type, is_i64)};")
     for block in function.blocks:
         for instruction in block.instructions:
             if instruction.opcode == "phi":
-                lines.append(f"  {_c_type(instruction.result.type)} {phi_names[instruction.result.id]} = {_initial(instruction.result.type)};")
+                is_i64 = instruction.result.id in i64_values
+                lines.append(f"  {_c_type(instruction.result.type, is_i64)} {phi_names[instruction.result.id]} = {_initial(instruction.result.type, is_i64)};")
     lines.extend(["  int es_status = 0;", "  int es_predecessor = -1;", f"  goto es_block_{0};"])
     block_indices = {block.id: index for index, block in enumerate(function.blocks)}
     for index, block in enumerate(function.blocks):
@@ -206,7 +222,7 @@ def _emit_function(function) -> list[str]:
             for instruction in phis:
                 if not instruction.incoming:
                     raise C11EmissionError("C11 backend cannot emit a phi without incoming values")
-                target = _op_result(instruction, names)
+                target_is_i64 = instruction.result.id in i64_values
                 temporary = phi_names[instruction.result.id]
                 lines.append("  {")
                 for incoming_index, (predecessor, value) in enumerate(instruction.incoming):
@@ -214,7 +230,11 @@ def _emit_function(function) -> list[str]:
                         raise C11EmissionError(f"Unknown phi predecessor {predecessor!r}")
                     prefix = "if" if incoming_index == 0 else "else if"
                     incoming_name = _operand(value, names)
-                    if _is_number(instruction.result.type) or _is_money(instruction.result.type):
+                    if target_is_i64:
+                        statement = f"{temporary} = {incoming_name};"
+                    elif _is_number(instruction.result.type) and value.id in i64_values:
+                        statement = f"if (!es_rat_create({incoming_name}, INT64_C(1), &{temporary})) goto es_fail;"
+                    elif _is_number(instruction.result.type) or _is_money(instruction.result.type):
                         statement = f"if (!{_retain_function(instruction.result.type)}({incoming_name}, &{temporary})) goto es_fail;"
                     else:
                         statement = f"{temporary} = {incoming_name};"
@@ -224,10 +244,11 @@ def _emit_function(function) -> list[str]:
             for instruction in phis:
                 target = _op_result(instruction, names)
                 temporary = phi_names[instruction.result.id]
-                if _is_number(instruction.result.type) or _is_money(instruction.result.type):
+                target_is_i64 = instruction.result.id in i64_values
+                if not target_is_i64 and (_is_number(instruction.result.type) or _is_money(instruction.result.type)):
                     lines.extend(_release_lines(target, type_name=instruction.result.type))
                 lines.append(f"  {target} = {temporary};")
-                if _is_number(instruction.result.type) or _is_money(instruction.result.type):
+                if not target_is_i64 and (_is_number(instruction.result.type) or _is_money(instruction.result.type)):
                     lines.append(f"  {temporary} = NULL;")
         for instruction in block.instructions:
             if instruction.opcode == "phi":
@@ -259,9 +280,13 @@ def _emit_function(function) -> list[str]:
                 if instruction.result is None or len(instruction.operands) != 1:
                     raise C11EmissionError(f"Malformed {opcode} instruction")
                 target = _op_result(instruction, names)
+                target_is_i64 = instruction.result.id in i64_values
                 operand = instruction.operands[0]
                 if opcode == "const":
-                    if _is_money(instruction.result.type):
+                    if target_is_i64:
+                        raw = operand.value if isinstance(operand.value, Fraction) else Fraction(operand.value)
+                        lines.append(f"  {target} = {_i64_constant(raw.numerator)};")
+                    elif _is_money(instruction.result.type):
                         literal_kind, *literal_parts = _money_literal(operand)
                         lines.extend(_release_lines(target, "    ", instruction.result.type))
                         if literal_kind == "cents":
@@ -272,7 +297,7 @@ def _emit_function(function) -> list[str]:
                     elif _is_number(instruction.result.type):
                         numerator, denominator = _literal(operand).split(", ")
                         lines.extend(_release_lines(target, "    ", instruction.result.type))
-                        lines.append(f"  if (!es_rat_create(INT64_C({numerator}), INT64_C({denominator}), &{target})) goto es_fail;")
+                        lines.append(f"  if (!es_rat_create({_i64_constant(int(numerator))}, {_i64_constant(int(denominator))}, &{target})) goto es_fail;")
                     elif _is_boolean(instruction.result.type):
                         lines.append(f"  {target} = {_literal(operand)};")
                     elif instruction.result.type == "text":
@@ -280,7 +305,12 @@ def _emit_function(function) -> list[str]:
                     else:
                         raise C11EmissionError(f"Unsupported constant type {instruction.result.type!r}")
                 else:
-                    if _is_number(instruction.result.type) or _is_money(instruction.result.type):
+                    if target_is_i64:
+                        lines.append(f"  {target} = {_operand(operand, names)};")
+                    elif _is_number(instruction.result.type) and operand.id in i64_values:
+                        lines.extend(_release_lines(target, "    ", instruction.result.type))
+                        lines.append(f"  if (!es_rat_create({_operand(operand, names)}, INT64_C(1), &{target})) goto es_fail;")
+                    elif _is_number(instruction.result.type) or _is_money(instruction.result.type):
                         lines.extend(_release_lines(target, "    ", instruction.result.type))
                         lines.append(f"  if (!{_retain_function(instruction.result.type)}({_operand(operand, names)}, &{target})) goto es_fail;")
                     else:
@@ -288,10 +318,14 @@ def _emit_function(function) -> list[str]:
             elif opcode in {"add", "sub", "mul", "div"}:
                 if instruction.result is None or len(instruction.operands) != 2:
                     raise C11EmissionError(f"Malformed {opcode} instruction")
-                left, right = (_operand(item, names) for item in instruction.operands)
+                left_op, right_op = instruction.operands
                 target = _op_result(instruction, names)
+                target_is_i64 = instruction.result.id in i64_values
                 operand_types = tuple(operand.type for operand in instruction.operands)
                 if _is_money(instruction.result.type):
+                    temps = []
+                    left = _operand(left_op, names)
+                    right = _operand(right_op, names)
                     if opcode in {"add", "sub"} and operand_types == ("money", "money"):
                         function_name = "add" if opcode == "add" else "subtract"
                         call = f"es_money_{function_name}({left}, {right}, &{target})"
@@ -299,70 +333,134 @@ def _emit_function(function) -> list[str]:
                         ("money", "number"), ("money", "percent"),
                         ("number", "money"), ("percent", "money"),
                     }:
-                        money_value, factor = (left, right) if operand_types[0] == "money" else (right, left)
-                        factor_value = instruction.operands[1] if operand_types[0] == "money" else instruction.operands[0]
-                        ratio = _i64_ratio(constant_rationals[factor_value.id]) if factor_value.id in constant_rationals else None
+                        money_value = left if operand_types[0] == "money" else right
+                        factor_op = right_op if operand_types[0] == "money" else left_op
+                        ratio = _i64_ratio(constant_rationals[factor_op.id]) if factor_op.id in constant_rationals else None
                         if ratio is not None:
                             numerator, denominator = ratio
                             call = f"es_money_scale({money_value}, INT64_C({numerator}), INT64_C({denominator}), &{target})"
                         else:
+                            factor = _materialize_i64_operand(factor_op, names, i64_values, "es_tmp_factor", lines, temps)
                             call = f"es_money_scale_rational({money_value}, {factor}, &{target})"
                     elif opcode == "div" and operand_types[0] == "money" and operand_types[1] in {"number", "percent"}:
-                        factor_value = instruction.operands[1]
-                        ratio = _i64_ratio(constant_rationals[factor_value.id], invert=True) if factor_value.id in constant_rationals else None
+                        factor_op = right_op
+                        ratio = _i64_ratio(constant_rationals[factor_op.id], invert=True) if factor_op.id in constant_rationals else None
                         if ratio is not None:
                             numerator, denominator = ratio
                             call = f"es_money_scale({left}, INT64_C({numerator}), INT64_C({denominator}), &{target})"
                         else:
-                            call = f"es_money_divide_rational({left}, {right}, &{target})"
+                            factor = _materialize_i64_operand(factor_op, names, i64_values, "es_tmp_factor", lines, temps)
+                            call = f"es_money_divide_rational({left}, {factor}, &{target})"
                     else:
                         raise C11EmissionError(f"C11 backend does not support money {opcode} with types {operand_types!r}")
                     lines.extend(_release_lines(target, "    ", instruction.result.type))
-                    lines.append(f"  if (!{call}) goto es_fail;")
+                    cleanup = " ".join(f"es_rat_destroy({t});" for t in temps)
+                    if temps:
+                        lines.append(f"  if (!{call}) {{ {cleanup} goto es_fail; }}")
+                        for t in temps:
+                            lines.append(f"  es_rat_destroy({t});")
+                    else:
+                        lines.append(f"  if (!{call}) goto es_fail;")
                 elif _is_number(instruction.result.type):
                     if any(_is_money(type_name) for type_name in operand_types):
                         raise C11EmissionError(f"C11 backend does not support {opcode} between money and {instruction.result.type!r}")
-                    function_name = {"add": "add", "sub": "subtract", "mul": "multiply", "div": "divide"}[opcode]
-                    lines.extend(_release_lines(target, "    ", instruction.result.type))
-                    lines.append(f"  if (!es_rat_{function_name}({left}, {right}, &{target})) goto es_fail;")
+                    if opcode in {"add", "sub", "mul"} and target_is_i64:
+                        c_op = {"add": "+", "sub": "-", "mul": "*"}[opcode]
+                        lines.append(f"  {target} = {_operand(left_op, names)} {c_op} {_operand(right_op, names)};")
+                    elif opcode == "div" and instruction.result.id in nonzero_divs and left_op.id in i64_values and right_op.id in i64_values:
+                        lines.extend(_release_lines(target, "    ", instruction.result.type))
+                        lines.append(f"  if (!es_rat_create({_operand(left_op, names)}, {_operand(right_op, names)}, &{target})) goto es_fail;")
+                    else:
+                        temps = []
+                        left = _materialize_i64_operand(left_op, names, i64_values, "es_tmp_l", lines, temps)
+                        right = _materialize_i64_operand(right_op, names, i64_values, "es_tmp_r", lines, temps)
+                        function_name = {"add": "add", "sub": "subtract", "mul": "multiply", "div": "divide"}[opcode]
+                        lines.extend(_release_lines(target, "    ", instruction.result.type))
+                        if temps:
+                            cleanup = " ".join(f"es_rat_destroy({t});" for t in temps)
+                            lines.append(f"  if (!es_rat_{function_name}({left}, {right}, &{target})) {{ {cleanup} goto es_fail; }}")
+                            for t in temps:
+                                lines.append(f"  es_rat_destroy({t});")
+                        else:
+                            lines.append(f"  if (!es_rat_{function_name}({left}, {right}, &{target})) goto es_fail;")
                 else:
                     raise C11EmissionError(f"C11 backend does not support arithmetic result type {instruction.result.type!r}")
             elif opcode in {"eq", "ne", "lt", "le", "gt", "ge"}:
                 if instruction.result is None or len(instruction.operands) != 2:
                     raise C11EmissionError(f"Malformed {opcode} instruction")
-                left, right = (_operand(item, names) for item in instruction.operands)
-                if _is_money(instruction.operands[0].type):
-                    if not _is_money(instruction.operands[1].type):
+                left_op, right_op = instruction.operands
+                if _is_money(left_op.type):
+                    if not _is_money(right_op.type):
                         raise C11EmissionError("C11 backend only compares money values with money values")
                     lines.append("  int64_t es_ordering;")
-                    lines.append(f"  if (!es_money_compare({left}, {right}, &es_ordering)) goto es_fail;")
+                    lines.append(f"  if (!es_money_compare({_operand(left_op, names)}, {_operand(right_op, names)}, &es_ordering)) goto es_fail;")
                     expression = {"eq": "es_ordering == 0", "ne": "es_ordering != 0", "lt": "es_ordering < 0", "le": "es_ordering <= 0", "gt": "es_ordering > 0", "ge": "es_ordering >= 0"}[opcode]
-                elif _is_number(instruction.operands[0].type):
-                    lines.append("  int64_t es_ordering;")
-                    lines.append(f"  if (!es_rat_compare({left}, {right}, &es_ordering)) goto es_fail;")
-                    expression = {"eq": "es_ordering == 0", "ne": "es_ordering != 0", "lt": "es_ordering < 0", "le": "es_ordering <= 0", "gt": "es_ordering > 0", "ge": "es_ordering >= 0"}[opcode]
-                elif _is_boolean(instruction.operands[0].type):
+                    lines.append(f"  {_op_result(instruction, names)} = ({expression});")
+                elif _is_number(left_op.type):
+                    if left_op.id in i64_values and right_op.id in i64_values:
+                        c_cmp = {"eq": "==", "ne": "!=", "lt": "<", "le": "<=", "gt": ">", "ge": ">="}[opcode]
+                        lines.append(f"  {_op_result(instruction, names)} = ({_operand(left_op, names)} {c_cmp} {_operand(right_op, names)});")
+                    else:
+                        temps = []
+                        left = _materialize_i64_operand(left_op, names, i64_values, "es_tmp_l", lines, temps)
+                        right = _materialize_i64_operand(right_op, names, i64_values, "es_tmp_r", lines, temps)
+                        lines.append("  int64_t es_ordering;")
+                        if temps:
+                            cleanup = " ".join(f"es_rat_destroy({t});" for t in temps)
+                            lines.append(f"  if (!es_rat_compare({left}, {right}, &es_ordering)) {{ {cleanup} goto es_fail; }}")
+                            for t in temps:
+                                lines.append(f"  es_rat_destroy({t});")
+                        else:
+                            lines.append(f"  if (!es_rat_compare({left}, {right}, &es_ordering)) goto es_fail;")
+                        expression = {"eq": "es_ordering == 0", "ne": "es_ordering != 0", "lt": "es_ordering < 0", "le": "es_ordering <= 0", "gt": "es_ordering > 0", "ge": "es_ordering >= 0"}[opcode]
+                        lines.append(f"  {_op_result(instruction, names)} = ({expression});")
+                elif _is_boolean(left_op.type):
                     if opcode not in {"eq", "ne"}:
-                        raise C11EmissionError(f"C11 backend cannot order values of type {instruction.operands[0].type!r}")
-                    expression = f"{left} {'==' if opcode == 'eq' else '!='} {right}"
+                        raise C11EmissionError(f"C11 backend cannot order values of type {left_op.type!r}")
+                    expression = f"{_operand(left_op, names)} {'==' if opcode == 'eq' else '!='} {_operand(right_op, names)}"
+                    lines.append(f"  {_op_result(instruction, names)} = ({expression});")
                 else:
-                    raise C11EmissionError(f"C11 backend cannot compare {instruction.operands[0].type!r}")
-                lines.append(f"  {_op_result(instruction, names)} = ({expression});")
-            elif opcode in {"and", "or", "not", "neg"}:
+                    raise C11EmissionError(f"C11 backend cannot compare {left_op.type!r}")
+            elif opcode in {"and", "or", "not", "neg", "abs"}:
                 if instruction.result is None:
                     raise C11EmissionError(f"Malformed {opcode} instruction")
-                args = [_operand(item, names) for item in instruction.operands]
+                target = _op_result(instruction, names)
+                target_is_i64 = instruction.result.id in i64_values
                 if opcode in {"and", "or", "not"} and _is_boolean(instruction.result.type):
+                    args = [_operand(item, names) for item in instruction.operands]
                     expression = "!" + args[0] if opcode == "not" else f"{args[0]} {'&&' if opcode == 'and' else '||'} {args[1]}"
-                    lines.append(f"  {_op_result(instruction, names)} = ({expression});")
+                    lines.append(f"  {target} = ({expression});")
+                elif opcode == "neg" and target_is_i64:
+                    lines.append(f"  {target} = -{_operand(instruction.operands[0], names)};")
+                elif opcode == "abs" and target_is_i64:
+                    arg = _operand(instruction.operands[0], names)
+                    lines.append(f"  {target} = ({arg} < INT64_C(0) ? -{arg} : {arg});")
                 elif opcode == "neg" and _is_number(instruction.result.type):
+                    temps = []
+                    arg = _materialize_i64_operand(instruction.operands[0], names, i64_values, "es_tmp_arg", lines, temps)
                     lines.append("  es_rat_t *es_zero = NULL;")
-                    lines.extend(_release_lines(_op_result(instruction, names), "    "))
-                    lines.append(f"  if (!es_rat_create(INT64_C(0), INT64_C(1), &es_zero) || !es_rat_subtract(es_zero, {args[0]}, &{_op_result(instruction, names)})) {{ es_rat_destroy(es_zero); goto es_fail; }}")
+                    lines.extend(_release_lines(target, "    "))
+                    cleanup = " ".join(f"es_rat_destroy({t});" for t in temps)
+                    lines.append(f"  if (!es_rat_create(INT64_C(0), INT64_C(1), &es_zero) || !es_rat_subtract(es_zero, {arg}, &{target})) {{ es_rat_destroy(es_zero); {cleanup} goto es_fail; }}")
                     lines.append("  es_rat_destroy(es_zero);")
+                    for t in temps:
+                        lines.append(f"  es_rat_destroy({t});")
+                elif opcode == "abs" and _is_number(instruction.result.type):
+                    temps = []
+                    arg = _materialize_i64_operand(instruction.operands[0], names, i64_values, "es_tmp_arg", lines, temps)
+                    lines.append("  es_rat_t *es_zero = NULL;")
+                    lines.append("  int64_t es_ordering = 0;")
+                    lines.extend(_release_lines(target, "    "))
+                    cleanup = " ".join(f"es_rat_destroy({t});" for t in temps)
+                    lines.append(f"  if (!es_rat_create(INT64_C(0), INT64_C(1), &es_zero) || !es_rat_compare({arg}, es_zero, &es_ordering)) {{ es_rat_destroy(es_zero); {cleanup} goto es_fail; }}")
+                    lines.append(f"  if (es_ordering < 0) {{ if (!es_rat_subtract(es_zero, {arg}, &{target})) {{ es_rat_destroy(es_zero); {cleanup} goto es_fail; }} }}")
+                    lines.append(f"  else {{ if (!es_rat_retain({arg}, &{target})) {{ es_rat_destroy(es_zero); {cleanup} goto es_fail; }} }}")
+                    lines.append("  es_rat_destroy(es_zero);")
+                    for t in temps:
+                        lines.append(f"  es_rat_destroy({t});")
                 elif opcode == "neg" and _is_money(instruction.result.type):
-                    lines.extend(_release_lines(_op_result(instruction, names), "    ", instruction.result.type))
-                    lines.append(f"  if (!es_money_scale({args[0]}, INT64_C(-1), INT64_C(1), &{_op_result(instruction, names)})) goto es_fail;")
+                    lines.extend(_release_lines(target, "    ", instruction.result.type))
+                    lines.append(f"  if (!es_money_scale({_operand(instruction.operands[0], names)}, INT64_C(-1), INT64_C(1), &{target})) goto es_fail;")
                 else:
                     raise C11EmissionError(f"C11 backend does not support {opcode!r} for {instruction.result.type!r}")
             elif opcode == "output":
@@ -382,16 +480,22 @@ def _emit_function(function) -> list[str]:
                         "  free(es_buffer);",
                     ])
                 elif _is_number(operand.type):
+                    temps = []
+                    rat_val = _materialize_i64_operand(operand, names, i64_values, "es_tmp_out", lines, temps)
+                    cleanup = " ".join(f"es_rat_destroy({t});" for t in temps)
+                    fail_stmt = f"{{ {cleanup} goto es_fail; }}" if temps else "goto es_fail;"
                     lines.extend([
                         "  int64_t es_required = 0;",
-                        f"  es_rat_format({value}, NULL, 0, &es_required);",
-                        "  if (es_required <= 0) goto es_fail;",
+                        f"  es_rat_format({rat_val}, NULL, 0, &es_required);",
+                        f"  if (es_required <= 0) {fail_stmt}",
                         "  char *es_buffer = (char *)malloc((size_t)es_required);",
-                        "  if (es_buffer == NULL) goto es_fail;",
-                        f"  if (!es_rat_format({value}, es_buffer, es_required, &es_required)) {{ free(es_buffer); goto es_fail; }}",
-                        "  if (puts(es_buffer) == EOF) { free(es_buffer); goto es_fail; }",
+                        f"  if (es_buffer == NULL) {fail_stmt}",
+                        f"  if (!es_rat_format({rat_val}, es_buffer, es_required, &es_required)) {{ free(es_buffer); {cleanup} goto es_fail; }}",
+                        f"  if (puts(es_buffer) == EOF) {{ free(es_buffer); {cleanup} goto es_fail; }}",
                         "  free(es_buffer);",
                     ])
+                    for t in temps:
+                        lines.append(f"  es_rat_destroy({t});")
                 elif _is_boolean(operand.type):
                     lines.append(f"  if (puts({value} ? \"yes\" : \"no\") == EOF) goto es_fail;")
                 elif operand.type == "text":
@@ -422,12 +526,18 @@ def _emit_function(function) -> list[str]:
         else:
             raise C11EmissionError(f"Unsupported terminator {term.opcode!r}")
     lines.extend(["es_fail:", "  es_status = 1;", "es_done:"])
-    owned_slots = [(names[value.id], value.type) for value in values.values() if _is_number(value.type) or _is_money(value.type)]
+    owned_slots = [
+        (names[value.id], value.type)
+        for value in values.values()
+        if value.id not in i64_values and (_is_number(value.type) or _is_money(value.type))
+    ]
     owned_slots.extend(
         (phi_names[instruction.result.id], instruction.result.type)
         for block in function.blocks
         for instruction in block.instructions
-        if instruction.opcode == "phi" and (_is_number(instruction.result.type) or _is_money(instruction.result.type))
+        if instruction.opcode == "phi"
+        and instruction.result.id not in i64_values
+        and (_is_number(instruction.result.type) or _is_money(instruction.result.type))
     )
     for name, type_name in owned_slots:
         lines.extend(_release_lines(name, type_name=type_name))
@@ -435,7 +545,9 @@ def _emit_function(function) -> list[str]:
     return lines
 
 
-def _initial(type_name: str) -> str:
+def _initial(type_name: str, is_i64: bool = False) -> str:
+    if is_i64:
+        return "INT64_C(0)"
     if _is_number(type_name) or _is_money(type_name):
         return "NULL"
     if _is_boolean(type_name):

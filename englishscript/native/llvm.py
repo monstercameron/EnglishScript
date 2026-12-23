@@ -6,7 +6,7 @@ import re
 from dataclasses import replace
 from fractions import Fraction
 
-from .ir import Function, Instruction, Literal, Module, Value, verify_module
+from .ir import Function, Instruction, Literal, Module, Value, _I64_MAX, _I64_MIN, analyze_i64_values, verify_module
 
 
 class LLVMEmissionError(ValueError):
@@ -23,7 +23,9 @@ def _identifier(value: str) -> str:
     return value
 
 
-def _llvm_type(type_name: str) -> str:
+def _llvm_type(type_name: str, is_i64: bool = False) -> str:
+    if is_i64:
+        return "i64"
     if type_name in {"number", "percent", "money"}:
         return "ptr"
     if type_name == "yes or no":
@@ -47,8 +49,9 @@ class _MetadataContext:
         self.node_kinds: list[str] = []
         self.has_assume = False
 
-    def proof(self, fact: dict) -> str:
-        self.has_assume = True
+    def proof(self, fact: dict, *, uses_assume: bool = True) -> str:
+        if uses_assume:
+            self.has_assume = True
         payload = json.dumps(fact, ensure_ascii=True, separators=(",", ":"), sort_keys=True)
         node = '!{!"' + _string_literal(payload)[2:-1] + '"}'
         return f"!es.proof !{self._intern('proof:' + payload, node, 'proof')}"
@@ -74,6 +77,7 @@ class _FunctionEmitter:
         self.function = function
         self.metadata = metadata
         self.lines: list[str] = []
+        self.i64_values, self.verified_intervals, self.nonzero_divs = analyze_i64_values(function)
         definitions = [*function.params, *(instruction.result for block in function.blocks for instruction in block.instructions if instruction.result is not None)]
         self.ssa_names = {value.id: f"%es.v.{index}" for index, value in enumerate(definitions)}
         self.values = dict(self.ssa_names)
@@ -96,6 +100,9 @@ class _FunctionEmitter:
         self.temporary_value_destroy: dict[str, str] = {}
         self.initialized_pointer_slots: set[str] = set()
         self.pending_phi_results: list[tuple[Instruction, str]] = []
+        self.phi_box_requests: dict[str, list[Value]] = {}
+        self.phi_boxed_values: dict[tuple[str, str], str] = {}
+        self.phi_boxed_patches: dict[str, tuple[str, str]] = {}
         self.temp = 0
         self.labels: set[str] = set(self.block_ids.values())
         self.producers = {
@@ -104,8 +111,24 @@ class _FunctionEmitter:
             for instruction in block.instructions
             if instruction.result is not None
         }
+        self.const_ints: dict[str, int] = {}
+        for ins in self.producers.values():
+            if ins.opcode == "const" and ins.result.type == "number" and len(ins.operands) == 1 and isinstance(ins.operands[0], Literal):
+                raw = ins.operands[0].value
+                if not isinstance(raw, bool) and isinstance(raw, (int, Fraction)):
+                    frac = Fraction(raw)
+                    if frac.denominator == 1 and _I64_MIN <= frac.numerator <= _I64_MAX:
+                        self.const_ints[ins.result.id] = frac.numerator
+        for block in function.blocks:
+            for ins in block.instructions:
+                if ins.opcode == "phi" and ins.result is not None and ins.result.id not in self.i64_values and ins.result.type in {"number", "percent"}:
+                    for pred, inc in ins.incoming:
+                        if inc.id in self.i64_values:
+                            bucket = self.phi_box_requests.setdefault(pred, [])
+                            if all(existing.id != inc.id for existing in bucket):
+                                bucket.append(inc)
         for value in definitions:
-            if value.type in {"number", "percent"}:
+            if value.type in {"number", "percent"} and value.id not in self.i64_values:
                 self.owner_slots[value.id] = self._alloca("ptr", "rat.owner")
                 self.retain_slots[value.id] = self._alloca("ptr", "rat.retain")
                 self.owner_apis[value.id] = ("es_rat_retain", "es_rat_destroy")
@@ -114,7 +137,7 @@ class _FunctionEmitter:
                 self.retain_slots[value.id] = self._alloca("ptr", "money.retain")
                 self.owner_apis[value.id] = ("es_money_retain", "es_money_destroy")
                 self.needs_money = True
-        self.needs_rat = any(value.type in {"number", "percent"} for value in definitions)
+        self.needs_rat = any(value.type in {"number", "percent"} and value.id not in self.i64_values for value in definitions) or bool(self.phi_box_requests)
 
     def _temporary(self, prefix: str = "tmp") -> str:
         self.temp += 1
@@ -136,6 +159,83 @@ class _FunctionEmitter:
         name = self._temporary(prefix)
         self.allocas.append(f"  {name} = alloca {type_name}")
         return name
+
+    def _interval_bounds(self, value_id: str) -> tuple[int, int] | None:
+        if value_id in self.verified_intervals:
+            _, iv = self.verified_intervals[value_id]
+            if iv.whole and iv.lo is not None and iv.hi is not None and iv.lo_inclusive and iv.hi_inclusive:
+                return iv.lo.numerator, iv.hi.numerator
+        if value_id in self.const_ints:
+            v = self.const_ints[value_id]
+            return v, v
+        return None
+
+    def _i64_arith_flags(self, opcode: str, left_id: str, right_id: str, res_id: str) -> str:
+        l_bounds = self._interval_bounds(left_id)
+        r_bounds = self._interval_bounds(right_id)
+        res_bounds = self._interval_bounds(res_id)
+        if l_bounds is None or r_bounds is None or res_bounds is None:
+            return "nsw"
+        l_lo, _l_hi = l_bounds
+        r_lo, r_hi = r_bounds
+        res_lo, _res_hi = res_bounds
+        if opcode in {"add", "mul"} and l_lo >= 0 and r_lo >= 0 and res_lo >= 0:
+            return "nsw nuw"
+        if opcode == "sub" and l_lo >= 0 and r_lo >= 0 and l_lo >= r_hi and res_lo >= 0:
+            return "nsw nuw"
+        return "nsw"
+
+    def _emit_i64_range_assume(self, llvm_val: str, fact: dict, bounds: tuple[int, int]) -> None:
+        lo, hi = bounds
+        checks = []
+        if lo > _I64_MIN:
+            ge = self._temporary("range.ge")
+            self._emit(f"{ge} = icmp sge i64 {llvm_val}, {lo}")
+            checks.append(ge)
+        if hi < _I64_MAX:
+            le = self._temporary("range.le")
+            self._emit(f"{le} = icmp sle i64 {llvm_val}, {hi}")
+            checks.append(le)
+        if not checks:
+            return
+        if len(checks) == 2:
+            cond = self._temporary("range.in")
+            self._emit(f"{cond} = and i1 {checks[0]}, {checks[1]}")
+        else:
+            cond = checks[0]
+        md = self.metadata.proof(fact, uses_assume=True)
+        self._emit(f"call void @llvm.assume(i1 noundef {cond}), {md}")
+
+    def _box_i64_to_rat(self, i64_val: str, denominator: str = "1") -> str:
+        self.needs_rat = True
+        slot = self._alloca("ptr", "rat.box.slot")
+        self.temporary_value_slots.append(slot)
+        self.temporary_value_destroy[slot] = "es_rat_destroy"
+        old_ptr = self._temporary("rat.box.old")
+        success = self._temporary("rat.box.ok")
+        ok_label = self._label("rat.box.ok")
+        fail_label = self._label("rat.box.fail")
+        self._emit(f"{old_ptr} = load ptr, ptr {slot}")
+        self._emit(f"call void @es_rat_destroy(ptr {old_ptr})")
+        self._emit(f"store ptr null, ptr {slot}")
+        self._emit(f"{success} = call i1 @es_rat_create(i64 {i64_val}, i64 {denominator}, ptr {slot})")
+        self._emit(f"br i1 {success}, label %{ok_label}, label %{fail_label}")
+        self.lines.append(f"{fail_label}:")
+        self._emit("call void @llvm.trap()")
+        self._emit("unreachable")
+        self.lines.append(f"{ok_label}:")
+        self.current_label = ok_label
+        result = self._temporary("rat.boxed")
+        self._emit(f"{result} = load ptr, ptr {slot}")
+        self.temporary_value_slots_by_pointer[result] = (slot, "es_rat_destroy")
+        return result
+
+    def _as_rat_ptr(self, operand: Value | Literal) -> tuple[str, str, bool]:
+        val, val_type = self._value(operand)
+        if isinstance(operand, Value) and operand.id in self.i64_values:
+            boxed = self._box_i64_to_rat(val)
+            return boxed, val_type, True
+        return val, val_type, False
 
     def _value(self, value: Value | Literal) -> tuple[str, str]:
         if isinstance(value, Value):
@@ -191,7 +291,8 @@ class _FunctionEmitter:
         if instruction.result is None:
             raise LLVMEmissionError(f"{instruction.opcode!r} instruction has no result")
         name = self.ssa_names[instruction.result.id]
-        if instruction.result.type in {"number", "percent", "money"}:
+        is_i64 = instruction.result.id in self.i64_values
+        if not is_i64 and instruction.result.type in {"number", "percent", "money"}:
             owner_slot = self.owner_slots[instruction.result.id]
             retain_slot = self.retain_slots[instruction.result.id]
             retain_symbol, destroy_symbol = self.owner_apis[instruction.result.id]
@@ -211,7 +312,7 @@ class _FunctionEmitter:
                 self._emit(f"call void @{temporary_destroy}(ptr {llvm_value})")
                 self._emit(f"store ptr null, ptr {temporary_slot}")
         if llvm_value != name:
-            type_name = _llvm_type(instruction.result.type)
+            type_name = _llvm_type(instruction.result.type, is_i64=is_i64)
             self._emit(f"{name} = select i1 true, {type_name} {llvm_value}, {type_name} {llvm_value}")
         self.values[instruction.result.id] = name
 
@@ -220,7 +321,7 @@ class _FunctionEmitter:
             self._emit(f"store ptr null, ptr {slot}")
             self.initialized_pointer_slots.add(slot)
         for value in self.function.params:
-            if value.type in {"number", "percent", "money"}:
+            if value.type in {"number", "percent", "money"} and value.id not in self.i64_values:
                 status = self._temporary("param.retain.ok")
                 retain_symbol, _ = self.owner_apis[value.id]
                 self._emit(f"{status} = call i1 @{retain_symbol}(ptr {self.values[value.id]}, ptr {self.owner_slots[value.id]})")
@@ -243,6 +344,11 @@ class _FunctionEmitter:
     def _finish_phis(self) -> None:
         for instruction, value in self.pending_phi_results:
             self._define(instruction, value)
+            if instruction.result is not None and instruction.result.id in self.i64_values and instruction.result.id in self.verified_intervals:
+                fact, _iv = self.verified_intervals[instruction.result.id]
+                bounds = self._interval_bounds(instruction.result.id)
+                if bounds is not None:
+                    self._emit_i64_range_assume(value, fact, bounds)
         self.pending_phi_results.clear()
 
     def _string_pointer(self, value: str) -> str:
@@ -406,7 +512,7 @@ class _FunctionEmitter:
                 result.append(verified)
         return result
 
-    def _value_call(self, symbol: str, operands: tuple[str, ...], type_name: str) -> str:
+    def _value_call(self, symbol: str, operands: tuple[str, ...], type_name: str, proof_meta: str | None = None) -> str:
         if type_name == "money":
             self.needs_money = True
             destroy_symbol = "es_money_destroy"
@@ -419,7 +525,8 @@ class _FunctionEmitter:
         success = self._temporary("rat.ok")
         ok_label = self._label("rat.call.ok")
         fail_label = self._label("rat.call.fail")
-        self._emit(f"{success} = call i1 @{symbol}(ptr {operands[0]}, ptr {operands[1]}, ptr {slot})")
+        suffix = f", {proof_meta}" if proof_meta else ""
+        self._emit(f"{success} = call i1 @{symbol}(ptr {operands[0]}, ptr {operands[1]}, ptr {slot}){suffix}")
         self._emit(f"br i1 {success}, label %{ok_label}, label %{fail_label}")
         self.lines.append(f"{fail_label}:")
         self._emit("call void @llvm.trap()")
@@ -463,7 +570,6 @@ class _FunctionEmitter:
             self.needs_rat = True
         required_slot = self._alloca("i64", f"{prefix}.size.slot")
         required = self._temporary(f"{prefix}.size")
-        buffer = self._temporary(f"{prefix}.buffer")
         success = self._temporary(f"{prefix}.ok")
         self._emit(f"store i64 0, ptr {required_slot}")
         self._emit(f"call i1 @{formatter}(ptr {value}, ptr null, i64 0, ptr {required_slot})")
@@ -512,7 +618,14 @@ class _FunctionEmitter:
         if opcode == "output":
             if result is not None or len(instruction.operands) != 1:
                 raise LLVMEmissionError("malformed 'output' instruction")
-            value, value_type = self._value(instruction.operands[0])
+            operand = instruction.operands[0]
+            if isinstance(operand, Value) and operand.id in self.i64_values:
+                boxed, _val_type, _is_tmp = self._as_rat_ptr(operand)
+                self._format_output(boxed, "es_rat_format", "number.format")
+                self._release_temporary_rational(boxed)
+                self.needs_output = True
+                return
+            value, value_type = self._value(operand)
             if value_type == "number":
                 self._format_output(value, "es_rat_format", "number.format")
             elif value_type == "money":
@@ -536,22 +649,46 @@ class _FunctionEmitter:
         if opcode in ("const", "copy"):
             if len(instruction.operands) != 1 or result is None:
                 raise LLVMEmissionError(f"malformed {opcode!r} instruction")
+            target_is_i64 = result.id in self.i64_values
+            if opcode == "const" and target_is_i64:
+                literal = instruction.operands[0]
+                raw = literal.value if isinstance(literal.value, Fraction) else Fraction(literal.value)
+                name = self.ssa_names[result.id]
+                self._emit(f"{name} = add i64 0, {raw.numerator}")
+                self.values[result.id] = name
+                return
+            if opcode == "copy" and target_is_i64:
+                value, _ = self._value(instruction.operands[0])
+                self._define(instruction, value)
+                return
+            if opcode == "copy" and isinstance(instruction.operands[0], Value) and instruction.operands[0].id in self.i64_values:
+                boxed, _val_type, _ = self._as_rat_ptr(instruction.operands[0])
+                self._define(instruction, boxed)
+                return
             value, _ = self._value(instruction.operands[0])
             self._define(instruction, value)
             return
         if opcode == "phi":
             if result is None:
                 raise LLVMEmissionError("malformed 'phi' instruction")
+            target_is_i64 = result.id in self.i64_values
             incoming: list[str] = []
             for predecessor, value in instruction.incoming:
-                llvm_value, _ = self._value(value)
+                if not target_is_i64 and value.id in self.i64_values:
+                    boxed_name = self.phi_boxed_values.get((predecessor, value.id))
+                    if boxed_name is None:
+                        boxed_name = f"%es.gen.phi.box.{len(self.phi_boxed_patches)}"
+                        self.phi_boxed_patches[boxed_name] = (predecessor, value.id)
+                    llvm_value = boxed_name
+                else:
+                    llvm_value, _ = self._value(value)
                 predecessor_label = self.block_end_ids.get(predecessor)
                 if predecessor_label is None:
                     predecessor_label = f"es.gen.phi.pred.{len(self.phi_patches)}"
                     self.phi_patches[predecessor_label] = predecessor
                 incoming.append(f"[ {llvm_value}, %{predecessor_label} ]")
             name = self.ssa_names[result.id]
-            self._emit(f"{name} = phi {_llvm_type(result.type)} " + ", ".join(incoming))
+            self._emit(f"{name} = phi {_llvm_type(result.type, is_i64=target_is_i64)} " + ", ".join(incoming))
             self.values[result.id] = name
             self.pending_phi_results.append((instruction, name))
             return
@@ -573,8 +710,18 @@ class _FunctionEmitter:
         if opcode in ("eq", "ne", "lt", "le", "gt", "ge"):
             if result is None or len(instruction.operands) != 2:
                 raise LLVMEmissionError(f"malformed {opcode!r} instruction")
-            left, left_type = self._value(instruction.operands[0])
-            right, right_type = self._value(instruction.operands[1])
+            left_op, right_op = instruction.operands
+            if (isinstance(left_op, Value) and isinstance(right_op, Value)
+                    and left_op.id in self.i64_values and right_op.id in self.i64_values):
+                left_val, _ = self._value(left_op)
+                right_val, _ = self._value(right_op)
+                predicate = {"eq": "eq", "ne": "ne", "lt": "slt", "le": "sle", "gt": "sgt", "ge": "sge"}[opcode]
+                name = self.ssa_names[result.id]
+                self._emit(f"{name} = icmp {predicate} i64 {left_val}, {right_val}")
+                self._define(instruction, name)
+                return
+            left, left_type, left_tmp = self._as_rat_ptr(left_op)
+            right, right_type, right_tmp = self._as_rat_ptr(right_op)
             if left_type != right_type:
                 raise LLVMEmissionError("comparison operands have different types")
             if left_type in {"number", "percent", "money"}:
@@ -585,13 +732,42 @@ class _FunctionEmitter:
                 value = name
             else:
                 raise LLVMEmissionError(f"LLVM backend does not support {opcode!r} for {left_type!r}")
+            if left_tmp:
+                self._release_temporary_rational(left)
+            if right_tmp:
+                self._release_temporary_rational(right)
             self._define(instruction, value)
             return
         if opcode in ("add", "sub", "mul", "div"):
             if result is None or len(instruction.operands) != 2:
                 raise LLVMEmissionError(f"malformed {opcode!r} instruction")
-            left, left_type = self._value(instruction.operands[0])
-            right, right_type = self._value(instruction.operands[1])
+            left_op, right_op = instruction.operands
+            if opcode in ("add", "sub", "mul") and result.id in self.i64_values:
+                left_val, _ = self._value(left_op)
+                right_val, _ = self._value(right_op)
+                flags = self._i64_arith_flags(opcode, left_op.id, right_op.id, result.id)
+                name = self.ssa_names[result.id]
+                suffix = ""
+                if result.id in self.verified_intervals:
+                    fact, _iv = self.verified_intervals[result.id]
+                    suffix = f", {self.metadata.proof(fact, uses_assume=False)}"
+                self._emit(f"{name} = {opcode} {flags} i64 {left_val}, {right_val}{suffix}")
+                self.values[result.id] = name
+                return
+            if (opcode == "div" and result.type == "number" and result.id in self.nonzero_divs
+                    and isinstance(left_op, Value) and isinstance(right_op, Value)
+                    and left_op.id in self.i64_values and right_op.id in self.i64_values):
+                left_val, _ = self._value(left_op)
+                right_val, _ = self._value(right_op)
+                nz = self._temporary("div.nonzero")
+                md = self.metadata.proof(self.nonzero_divs[result.id], uses_assume=True)
+                self._emit(f"{nz} = icmp ne i64 {right_val}, 0")
+                self._emit(f"call void @llvm.assume(i1 noundef {nz}), {md}")
+                boxed = self._box_i64_to_rat(left_val, right_val)
+                self._define(instruction, boxed)
+                return
+            left, left_type, left_tmp = self._as_rat_ptr(left_op)
+            right, right_type, right_tmp = self._as_rat_ptr(right_op)
             if result.type == "money":
                 if opcode in {"add", "sub"} and left_type == right_type == "money":
                     symbol = "es_money_add" if opcode == "add" else "es_money_subtract"
@@ -604,15 +780,46 @@ class _FunctionEmitter:
                     raise LLVMEmissionError(f"LLVM backend does not support money {opcode!r} for {left_type!r} and {right_type!r}")
             elif result.type in {"number", "percent"} and left_type == right_type == result.type:
                 symbol = {"add": "es_rat_add", "sub": "es_rat_subtract", "mul": "es_rat_multiply", "div": "es_rat_divide"}[opcode]
-                value = self._value_call(symbol, (left, right), result.type)
+                proof_meta = None
+                if opcode == "div" and result.id in self.nonzero_divs:
+                    if isinstance(right_op, Value) and right_op.id in self.i64_values:
+                        raw_r, _ = self._value(right_op)
+                        nz = self._temporary("div.nonzero")
+                        md = self.metadata.proof(self.nonzero_divs[result.id], uses_assume=True)
+                        self._emit(f"{nz} = icmp ne i64 {raw_r}, 0")
+                        self._emit(f"call void @llvm.assume(i1 noundef {nz}), {md}")
+                    proof_meta = self.metadata.proof(self.nonzero_divs[result.id], uses_assume=False)
+                value = self._value_call(symbol, (left, right), result.type, proof_meta=proof_meta)
             else:
                 raise LLVMEmissionError(f"LLVM backend does not support {opcode!r} for {left_type!r} and {right_type!r}")
+            if left_tmp:
+                self._release_temporary_rational(left)
+            if right_tmp:
+                self._release_temporary_rational(right)
             self._define(instruction, value)
             return
         if opcode in ("neg", "abs"):
             if result is None or len(instruction.operands) != 1:
                 raise LLVMEmissionError(f"malformed {opcode!r} instruction")
-            operand, operand_type = self._value(instruction.operands[0])
+            operand_obj = instruction.operands[0]
+            if result.id in self.i64_values:
+                operand_val, _ = self._value(operand_obj)
+                name = self.ssa_names[result.id]
+                suffix = ""
+                if result.id in self.verified_intervals:
+                    fact, _iv = self.verified_intervals[result.id]
+                    suffix = f", {self.metadata.proof(fact, uses_assume=False)}"
+                if opcode == "neg":
+                    self._emit(f"{name} = sub nsw i64 0, {operand_val}{suffix}")
+                else:
+                    negated = self._temporary("abs.neg")
+                    is_neg = self._temporary("abs.isneg")
+                    self._emit(f"{negated} = sub nsw i64 0, {operand_val}{suffix}")
+                    self._emit(f"{is_neg} = icmp slt i64 {operand_val}, 0")
+                    self._emit(f"{name} = select i1 {is_neg}, i64 {negated}, i64 {operand_val}")
+                self.values[result.id] = name
+                return
+            operand, operand_type, operand_tmp = self._as_rat_ptr(operand_obj)
             if operand_type == "money" and opcode == "neg":
                 slot = self._alloca("ptr", "money.neg.slot")
                 self.temporary_value_slots.append(slot)
@@ -646,6 +853,8 @@ class _FunctionEmitter:
                 self._define(instruction, name)
                 self._release_temporary_rational(negated)
                 self._release_temporary_rational(zero)
+            if operand_tmp:
+                self._release_temporary_rational(operand)
             return
         raise LLVMEmissionError(f"LLVM backend does not support opcode {opcode!r}")
 
@@ -697,7 +906,7 @@ class _FunctionEmitter:
 
     def emit(self) -> tuple[str, bool, bool, bool, dict[str, bytes]]:
         function = self.function
-        parameters = ", ".join(f"{_llvm_type(value.type)} {self.values[value.id]}" for value in function.params)
+        parameters = ", ".join(f"{_llvm_type(value.type, is_i64=value.id in self.i64_values)} {self.values[value.id]}" for value in function.params)
         symbol = _identifier(function.id)
         self.lines.append(f"define {_llvm_type(function.return_type)} @es_{symbol}({parameters}) {{")
         for block in function.blocks:
@@ -709,11 +918,19 @@ class _FunctionEmitter:
                 self._instruction(instruction)
             if self.pending_phi_results:
                 self._finish_phis()
+            for to_box in self.phi_box_requests.get(block.id, ()):
+                val_name, _ = self._value(to_box)
+                boxed = self._box_i64_to_rat(val_name)
+                self.phi_boxed_values[(block.id, to_box.id)] = boxed
             self.block_end_ids[block.id] = self.current_label
             self._terminator(block.terminator)
         for index, line in enumerate(self.lines):
-            for placeholder, predecessor in self.phi_patches.items():
+            for placeholder in sorted(self.phi_patches, key=len, reverse=True):
+                predecessor = self.phi_patches[placeholder]
                 line = line.replace(f"%{placeholder}", f"%{self.block_end_ids[predecessor]}")
+            for placeholder in sorted(self.phi_boxed_patches, key=len, reverse=True):
+                key = self.phi_boxed_patches[placeholder]
+                line = line.replace(placeholder, self.phi_boxed_values[key])
             self.lines[index] = line
         self.lines[2:2] = self.allocas
         entry = next((index for index, line in enumerate(self.lines) if line.startswith("es.bb.") and line.endswith(":")), None)
