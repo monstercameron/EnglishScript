@@ -237,5 +237,69 @@ Say the quantity.
         self.assertEqual(output, ["3"])
 
 
+class RunTimeAgreementTests(unittest.TestCase):
+    WORLD = """EnglishScript 1.41.
+A buyer has a budget (money).
+There is a buyer called Alice whose budget is $1,000.
+Let the floor be $800.
+"""
+    DEAL = """Find agreement for price from $700 through $1,200 in steps of $10 and delivery day from 1 through 14:
+  Alice wants the price to be at most Alice's budget.
+  Bob wants the price to be at least the floor.
+  Alice prefers the smallest delivery day.
+  Bob prefers the largest delivery day.
+  Give priority to Alice, then Bob.
+  Call the result agreed price for price.
+  Call the result agreed day for delivery day.
+  Call the conflicts objections.
+"""
+    REPORT = """If the agreed price is nothing:
+  For each objection in the objections:
+    Say the objection.
+Otherwise:
+  Say the agreed price.
+If the agreed day is not nothing:
+  Say the agreed day.
+"""
+
+    def said(self, source):
+        output = []
+        compile_source(source).run(output.append)
+        return output
+
+    def refused(self, source, message):
+        with self.assertRaisesRegex(EnglishError, message):
+            self.said(source)
+
+    def test_amounts_come_from_the_world_and_can_be_money(self):
+        self.assertEqual(self.said(self.WORLD + self.DEAL + self.REPORT), ["$800", "1"])
+
+    def test_a_conflict_names_each_requirement(self):
+        source = self.WORLD + "Set Alice's budget to $700.\n" + self.DEAL + self.REPORT
+        self.assertEqual(self.said(source), [
+            "Line 7 — Alice wants the price to be at most Alice's budget.",
+            "Line 8 — Bob wants the price to be at least the floor.",
+        ])
+
+    def test_an_agreement_inside_a_verb_is_worked_out_each_time(self):
+        body = "".join(f"  {line}\n" for line in (self.DEAL + self.REPORT).splitlines())
+        source = self.WORLD + "To settle:\n" + body + "Settle.\nSet the floor to $900.\nSettle.\n"
+        self.assertEqual(self.said(source), ["$800", "1", "$900", "1"])
+
+    def test_mistakes_are_explained(self):
+        for old, new, message in (
+            ("at most Alice's budget", "at most 5", "needs money"),
+            ("Bob wants the price", "Bob wants the prize", "must name one of the decisions"),
+            ("in steps of $10", "in steps of $1", "1 to 256 values"),
+            ("wants the price to be at least", "wants the price plus the delivery day to be at least", "different sorts"),
+        ):
+            with self.subTest(new=new):
+                self.refused(self.WORLD + self.DEAL.replace(old, new) + self.REPORT, message)
+
+    def test_a_private_amount_keeps_the_result_private(self):
+        source = self.WORLD.replace("a budget (money)", "a private budget (money)") + self.DEAL
+        self.refused(source + 'Fail because "{agreed price}".\n', "private")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -212,7 +212,7 @@ def define(c, s):
     from .compiler import Binding, Env, Scope, Sentence
 
     relation = _declare(c, s.line, True)
-    for line in c.definition_lines:
+    for line in c.analogy_unit_lines[c.unit]:
         if line.number > s.line.number and _header(c, line) is not None:
             _declare(c, line, False)
     s.i = _header(c, s.line)[3] + 1

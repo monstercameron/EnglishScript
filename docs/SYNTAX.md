@@ -6430,6 +6430,36 @@ For example, the travel approval needed of Fare is no.
 
 To change a default, write `Replace the default rule with:` and indent one `Normally` rule beneath it. Each policy can follow one earlier policy, up to two levels deep. The original policy keeps its original answers.
 
+#### Describe a kind by its differences
+
+`behaves like` gives a new kind everything that describes another one, and `except that:` lists what differs.
+
+```englishscript-standalone
+EnglishScript 1.41.
+A standard plan has a storage limit (number) and a monthly price (USD).
+A standard plan starts with a storage limit of 10 and a monthly price of $0.
+A standard plan is roomy when its storage limit is at least 500.
+A standard plan's storage limit is provably never less than 1.
+The yearly price of a standard plan is 12 * its monthly price.
+
+A premium plan behaves like a standard plan, except that:
+  it starts with a storage limit of 1,000 and a monthly price of $20.
+  its yearly price is 10 * its monthly price.
+  it also has a manager (text, if any).
+
+There is a premium plan called Gold.
+Say Gold's yearly price.
+Say whether Gold is roomy.
+#> $200
+#> yes
+```
+
+- Properties, starting values, adjectives, worked-out properties and rules carry over. Verbs, relations and `Whenever` sentences do not.
+- An exception starts with `it` or `its`. It can give starting values, add a property, or replace an adjective, a worked-out property or the rules about a property.
+- Each rule is checked again for the new kind. If an exception breaks a `provably` rule, the program is refused.
+- The two kinds are separate. A premium plan cannot be used where a standard plan is asked for.
+- Both descriptions belong in the same file, and the new kind comes after everything that describes the old one.
+
 #### Agree on a value
 
 Everyone's requirements must hold. Preferences help choose among the remaining values. The two `Call` lines name the variables the rest of the program can read.
@@ -6451,6 +6481,30 @@ For example, the number of items in objections is 0.
 The compiler searches the declared integers. It scores each preference from zero to one and averages each person's scores. By default it maximizes the lowest average, then the sum of the averages, then chooses the smaller value. Days 7 and 8 tie here, so day 7 wins. To change priorities, write `Give priority to Alice, then Bob.` or `Satisfy the most preferences.`
 
 The result has type `number, if any`. If the requirements conflict, the result is `nothing`. The objections list gives one conflict that becomes feasible when any one listed requirement is removed. An agreement can cover one or two integers with up to 256 possible values each, eight participants and 32 requirements and preferences combined. A requirement can constrain either value or their sum. For two results, name each target explicitly, as in `Call the result chosen quantity for quantity.` The promise above checks the chosen day. It makes no general claim about fairness.
+
+The ends of a range and the amounts people want can also be values the program works out, including money, percentages, times and measures. Such an agreement is settled when the sentence is reached, and it can stand inside a verb. `in steps of` says which values are offered. Without it, the step is one.
+
+```englishscript-standalone
+EnglishScript 1.41.
+A buyer has a budget (money).
+There is a buyer called Alice whose budget is $1,000.
+Let the floor be $800.
+Find agreement for price from $700 through $1,200 in steps of $10 and delivery day from 1 through 14:
+  Alice wants the price to be at most Alice's budget.
+  Bob wants the price to be at least the floor.
+  Alice prefers the smallest delivery day.
+  Bob prefers the largest price.
+  Call the result agreed price for price.
+  Call the result agreed day for delivery day.
+  Call the conflicts objections.
+If the agreed price is not nothing:
+  Say the agreed price.
+Say the number of items in the objections.
+#> $1,000
+#> 0
+```
+
+The prover treats the result of such an agreement as unknown.
 
 #### Compare possible accounts of the same world
 

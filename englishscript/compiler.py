@@ -2416,7 +2416,6 @@ class Compiler:
         self.relations = {}  # the words of a relation -> its [Relation]
         self.relation_lines = {}  # id of the line that describes a relation -> the Relation
         self.relation_uses = []
-        self.definition_lines = ()
         self.patterns = View(lambda key, entry: self.can_see(entry[0].unit, entry[0].name), index,
                              lambda key, entry: (entry[0].unit, entry[0].name))  # -> (Pattern, plural)
         self.match_kinds = {}  # the kinds of what patterns match -> their Pattern
@@ -2580,7 +2579,7 @@ class Compiler:
         """Remember a name the program made, so the linter can say if it is never used.
         Only names of the main file: the other files are not its business."""
         self.defines({"value": "worked-out value"}.get(what, what), name, line, at[0], at[1], of, **more)
-        if not line.library and getattr(line, "unit", None) in (None, self.main):
+        if not line.library and not line.carried and getattr(line, "unit", None) in (None, self.main):
             self.declared.append((what, name, line, at[0], at[1], used))
 
     def defines(self, what, name, line, col, width, of=None, type_=None, roles=None, by_kind=False,
@@ -11433,7 +11432,7 @@ class Compiler:
 
     def linting(self, line):
         """Is the linter collecting problems for this sentence of the program?"""
-        return self.lint is not None and self.library is None and not line.library
+        return self.lint is not None and self.library is None and not line.library and not line.carried
 
     @property
     def measure_registry(self):
@@ -12024,6 +12023,8 @@ class Compiler:
         return False
 
     def _compile_unit_lines(self, lines):
+        from . import _kind_analogy
+        lines = _kind_analogy.expand(lines)
         self.analogy_unit_lines = getattr(self, "analogy_unit_lines", {})
         self.analogy_unit_lines[self.unit] = tuple(lines)
         start = None
@@ -12117,7 +12118,6 @@ class Compiler:
         self.reactive = self.expects_reactions(lines, main.folder, set())
         from . import _inference as inference_syntax
         lines = inference_syntax.compile_declarations(self, lines)
-        self.definition_lines = lines
         self.e5_pc_call_sites = []
         self.e5_pc_mutations = []
         self.e5_failure_deps = []
@@ -13322,6 +13322,10 @@ class Compiler:
         if top and _supervision_syntax.ahead(s):
             self.needs_block(s, True)
             return _supervision_syntax.statement(self, s)
+
+        from . import _agreement
+        if _agreement.ahead(s):
+            return _agreement.statement(self, s)
 
         from . import _obligations
         if _obligations.ahead(self, s):

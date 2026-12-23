@@ -595,6 +595,7 @@ class Line:
     unit: object = None  # the file it is from (compiler.Unit): the program, a chapter or a library
     # Only when the linter reads a program with problems in its layout:
     broken: bool = False  # its words couldn't be read, so it is not compiled
+    carried: bool = False  # carried over by "behaves like" from the description of another kind
     unfinished: bool = False  # it had no period or colon
     stray: bool = False  # sentences are indented under it, but it doesn't open a block
     raw: str = None  # the line as written, comment included, for corrections

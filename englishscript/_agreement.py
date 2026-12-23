@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 import re
 
@@ -59,6 +59,8 @@ class Agreement:
     second_decision: str | None = None
     second_lower: int | None = None
     second_upper: int | None = None
+    step: object = 1
+    second_step: object = 1
 
 
 @dataclass(frozen=True)
@@ -117,6 +119,31 @@ def _parse_agreement(header):
             _fail("An agreement must name two different decisions.", header)
         if second_lower > second_upper or second_upper - second_lower + 1 > _MAX_RANGE:
             _fail(f"Each agreement range must contain 1 to {_MAX_RANGE} integer values.", header)
+    return _parse_block(header, _literal_line, decision, lower, upper, second_decision, second_lower, second_upper)
+
+
+def _literal_line(child):
+    """A want or a preference whose amounts are whole numbers written out."""
+    text = child.text.strip()
+    want = _WANT.fullmatch(text)
+    if want:
+        name, variable, second, operator, bound = want.groups()
+        return Want(name.casefold(), name, operator.casefold(), int(bound), text, child.number,
+                    tuple(item.casefold() for item in (variable, second) if item))
+    direction = _PREFER_DIRECTION.fullmatch(text)
+    if direction:
+        name, choice, variable = direction.groups()
+        return Preference(name.casefold(), name, choice.casefold(), None, None, text, child.number, variable.casefold())
+    rule = _PREFER_RULE.fullmatch(text)
+    if rule:
+        name, variable, operator, bound = rule.groups()
+        return Preference(name.casefold(), name, None, operator.casefold(), int(bound), text, child.number,
+                          variable.casefold())
+    return None
+
+
+def _parse_block(header, read, decision, lower, upper, second_decision=None, second_lower=None, second_upper=None,
+                 step=1, second_step=1):
     wants, preferences, participants = [], [], {}
     fairness, priority, fairness_line = "balance", (), None
     outputs = {}
@@ -126,9 +153,6 @@ def _parse_agreement(header):
         _fail("Agreement wants and preferences cannot contain nested blocks.", nested)
     for child in children:
         text = child.text.strip()
-        want = _WANT.fullmatch(text)
-        direction = _PREFER_DIRECTION.fullmatch(text)
-        rule = _PREFER_RULE.fullmatch(text)
         rank = _parse_priority(text, child)
         result_call = _RESULT_CALL.fullmatch(text)
         conflicts_call = _CONFLICTS_CALL.fullmatch(text)
@@ -159,36 +183,17 @@ def _parse_agreement(header):
                 fairness = "priority"
                 priority = rank
             continue
-        if want:
-            name, variable, variable_two, operator, bound = want.groups()
-            variables = (variable.casefold(),) + ((variable_two.casefold(),) if variable_two else ())
-            if any(item not in (decision, second_decision) for item in variables) or (variable_two and not second_decision):
-                if second_decision:
-                    _fail("A want must name one of the decisions in this agreement.", child)
-                _fail(f'A want must name the decision "{decision}".', child)
-            key = name.casefold()
-            participants.setdefault(key, name)
-            wants.append(Want(key, participants[key], operator.casefold(), int(bound), text, child.number, variables))
-        elif direction:
-            name, choice, variable = direction.groups()
-            if variable.casefold() not in (decision, second_decision):
-                if second_decision:
-                    _fail("A preference must name one of the decisions in this agreement.", child)
-                _fail(f'A preference must name the decision "{decision}".', child)
-            key = name.casefold()
-            participants.setdefault(key, name)
-            preferences.append(Preference(key, participants[key], choice.casefold(), None, None, text, child.number, variable.casefold()))
-        elif rule:
-            name, variable, operator, bound = rule.groups()
-            if variable.casefold() not in (decision, second_decision):
-                if second_decision:
-                    _fail("A preference must name one of the decisions in this agreement.", child)
-                _fail(f'A preference must name the decision "{decision}".', child)
-            key = name.casefold()
-            participants.setdefault(key, name)
-            preferences.append(Preference(key, participants[key], None, operator.casefold(), int(bound), text, child.number, variable.casefold()))
-        else:
+        found = read(child)
+        if found is None:
             _fail('Write a want, a preference, or one fairness rule in this agreement block.', child)
+        wanted = isinstance(found, Want)
+        if any(item not in (decision, second_decision) for item in (found.variables if wanted else (found.decision,))):
+            what = "want" if wanted else "preference"
+            if second_decision:
+                _fail(f"A {what} must name one of the decisions in this agreement.", child)
+            _fail(f'A {what} must name the decision "{decision}".', child)
+        participants.setdefault(found.participant, found.display_name)
+        (wants if wanted else preferences).append(replace(found, display_name=participants[found.participant]))
     if not wants:
         _fail("An agreement needs at least one hard want.", header)
     if len(participants) > _MAX_PARTICIPANTS or len(wants) + len(preferences) > _MAX_REQUIREMENTS:
@@ -207,7 +212,7 @@ def _parse_agreement(header):
     return Agreement(decision, lower, upper, tuple(wants), tuple(preferences), tuple(participants.items()),
                      fairness, priority, header.number,
                      tuple((kind, *outputs[kind]) for kind in outputs),
-                     second_decision, second_lower, second_upper)
+                     second_decision, second_lower, second_upper, step, second_step)
 
 
 def _text_list(values):
@@ -234,6 +239,17 @@ def _erase_line(physical, line):
     physical[line.number - 1] = "".join("\n" if char == "\n" else "\r" if char == "\r" else " " for char in raw)
 
 
+def _worked_out(header):
+    """Does the agreement use an amount that is not a whole number written out, so that it is settled at run time?"""
+    amounts = re.findall(r" from (.+?) through (.+?)(?= and [^$]*? from |:$)", header.text.strip(), re.I)
+    amounts = [amount for pair in amounts for amount in pair]
+    for child in header.children:
+        bound = re.search(r" to be (?:at least|at most|exactly) (.+)\.$", child.text.strip(), re.I)
+        if bound:
+            amounts.append(bound.group(1))
+    return any(re.fullmatch(r"-?[0-9]+", amount) is None for amount in amounts)
+
+
 def extract_agreements(source):
     if not re.search(r"^Find agreement for ", source, re.I | re.M):
         return source, ()
@@ -241,7 +257,7 @@ def extract_agreements(source):
     physical = source.splitlines(keepends=True)
     headers = []
     for line in parsed:
-        if line.indent == 0 and re.match(r"^Find agreement for ", line.text.strip(), re.I):
+        if line.indent == 0 and re.match(r"^Find agreement for ", line.text.strip(), re.I) and not _worked_out(line):
             headers.append(line)
     if not headers:
         return source, ()
@@ -285,12 +301,16 @@ def _satisfies(want, values):
     return total == want.bound
 
 
+def _choices(lower, upper, step):
+    return tuple(lower + step * count for count in range(int((upper - lower) // step) + 1))
+
+
 def _values(spec, wants):
-    first = range(spec.lower, spec.upper + 1)
+    first = _choices(spec.lower, spec.upper, spec.step)
     if spec.second_decision is None:
         candidates = ({spec.decision: value} for value in first)
     else:
-        second = range(spec.second_lower, spec.second_upper + 1)
+        second = _choices(spec.second_lower, spec.second_upper, spec.second_step)
         candidates = ({spec.decision: left, spec.second_decision: right} for left in first for right in second)
     return [values for values in candidates if all(_satisfies(want, values) for want in wants)]
 
@@ -372,3 +392,171 @@ def solve_agreement(spec):
     return AgreementResult(spec.decision, True, values[spec.decision], floor,
                            tuple((name, score) for _, name, score in scores), (),
                            values.get(spec.second_decision) if spec.second_decision else None)
+
+
+def ahead(s):
+    return s.at_words("find", "agreement", "for")
+
+
+def statement(c, s):
+    """An agreement whose amounts are worked out while the program runs."""
+    from .compiler import Sentence
+
+    for _ in range(3):
+        s.next()
+    decisions = [_read_decision(c, s)]
+    if s.eat_word("and"):
+        decisions.append(_read_decision(c, s))
+    c.needs_block(s, True)
+    c.end(s)
+    kinds = {name: low.type for name, low, _, _ in decisions}
+    amounts = [amount for _, *parts in decisions for amount in parts if amount is not None]
+
+    def read(child):
+        line = Sentence(child)
+        found = _read_line(c, line, kinds)
+        if found is not None:
+            c.end(line)
+            if found.bound is not None:
+                amounts.append(found.bound)
+        return found
+
+    first, second = decisions[0], decisions[1] if len(decisions) == 2 else (None, None, None, None)
+    spec = _parse_block(s.line, read, first[0], first[1], first[2], *second[:3], first[3], second[3])
+    private = next((amount for amount in amounts if amount.protected), None)
+    slots = {kind: _call(c, s, kind, name, line, kinds, spec, private) for kind, name, line in spec.outputs}
+
+    def step(env):
+        result = solve_agreement(_worked(spec, env))
+        for kind, slot in slots.items():
+            if kind == "conflicts":
+                env.vars[slot] = tuple(f"Line {item.line} — {item.requirement}" for item in result.conflicts)
+            else:
+                env.vars[slot] = result.second_value if kind == f"value:{spec.second_decision}" else result.value
+
+    from .prover import SAssign, SSeq, SUnknown
+
+    step.sym = SSeq(tuple(
+        SAssign("var", slot, None, SUnknown(_output_type(kind, kinds, spec), "an agreement"), s.line, name=name,
+                val_type=_output_type(kind, kinds, spec), expr_text="an agreement")
+        for (kind, name, _), slot in zip(spec.outputs, slots.values())))
+    return step
+
+
+def _output_type(kind, kinds, spec):
+    return "list of text" if kind == "conflicts" else kinds[kind.partition(":")[2] or spec.decision] + "?"
+
+
+def _call(c, s, kind, name, line, kinds, spec, private):
+    from .compiler import Sentence
+
+    child = next(child for child in s.line.children if child.number == line)
+    called = Sentence(child)
+    words = name.lower().split()
+    called.i = next(i for i in range(len(called.toks)) if called.toks[i].low == words[0] and i > 2)
+    toks = [called.next() for _ in words]
+    c.check_new_name(called, toks, "a name")
+    c.name_is_new(called, " ".join(words), toks[0], local=c.scope is not c.globals)
+    slot = c.bind_reply(called, " ".join(words), toks, _output_type(kind, kinds, spec), "an agreement")
+    if private is not None and kind != "conflicts":
+        binding = c.scope.names[slot]
+        binding.protected, binding.protected_from = True, private.protected_from
+    return slot
+
+
+def _read_decision(c, s):
+    words = []
+    while s.peek().kind == "WORD" and not s.at_word("from"):
+        words.append(s.next().low)
+    usage = 'For example: "Find agreement for price from $700 through $1,200 in steps of $10:".'
+    if not words:
+        s.fail('After "Find agreement for" comes the name of what is being decided.', hint=usage, teach="sentence_form")
+    s.expect_word("from", hint=usage, teach="sentence_form")
+    low = _amount(c, s)
+    s.expect_word("through", hint=usage, teach="sentence_form")
+    high = _amount(c, s, low.type)
+    size = None
+    if s.at_words("in", "steps", "of"):
+        for _ in range(3):
+            s.next()
+        size = _amount(c, s, low.type)
+    return " ".join(words), low, high, size
+
+
+def _amount(c, s, wanted=None):
+    amount = c.expr(s)
+    c.need(s, amount)
+    kind = c.base_prim(amount.type)
+    if not (kind in ("number", "money", "percent", "time") or kind in c.currencies or c.is_measure_type(kind)):
+        s.fail_span(f"An agreement is about an amount, and {amount.text} is {c.describe(amount.type)}.", amount.span,
+                    teach="types")
+    if wanted is not None and kind != wanted:
+        s.fail_span(f"This needs {c.describe(wanted)}, and {amount.text} is {c.describe(amount.type)}.", amount.span,
+                    teach="fit")
+    amount.type = kind
+    return amount
+
+
+def _read_line(c, s, kinds):
+    words = []
+    while s.peek().kind == "WORD" and not s.at_word("wants", "prefers"):
+        words.append(s.next().text)
+    if not words or not s.at_word("wants", "prefers"):
+        return None
+    name, wants, text = " ".join(words), s.next().low == "wants", s.line.text.strip()
+    s.expect_word("the", teach="sentence_form")
+    direction = None if wants else s.eat_word("smallest", "largest")
+    named = [_named(s, kinds)]
+    if wants and s.at_words("plus", "the"):
+        s.next()
+        s.next()
+        named.append(_named(s, kinds))
+        if kinds[named[0]] != kinds[named[1]]:
+            s.fail(f"The {named[0]} and the {named[1]} are different sorts of amount, so they can't be added.",
+                   teach="fit")
+    if direction is not None:
+        return Preference(name.casefold(), name, direction.low, None, None, text, s.line.number, named[0])
+    s.expect_word("to", teach="sentence_form")
+    s.expect_word("be", teach="sentence_form")
+    if s.eat_word("exactly"):
+        operator = "exactly"
+    elif s.at_words("at", "least") or s.at_words("at", "most"):
+        operator = f"{s.next().low} {s.next().low}"
+    else:
+        s.fail('After "to be" comes "at least", "at most" or "exactly".', teach="sentence_form")
+    bound = _amount(c, s, kinds[named[0]])
+    if wants:
+        return Want(name.casefold(), name, operator, bound, text, s.line.number, tuple(named))
+    return Preference(name.casefold(), name, None, operator, bound, text, s.line.number, named[0])
+
+
+def _named(s, kinds):
+    for name in sorted(kinds, key=len, reverse=True):
+        if s.at_words(*name.split()):
+            for _ in name.split():
+                s.next()
+            return name
+    s.fail("This must name one of the decisions in this agreement: " + " or ".join(f'"{name}"' for name in kinds) + ".",
+           teach="sentence_form")
+
+
+def _worked(spec, env):
+    def value(amount):
+        return amount.fn(env) if hasattr(amount, "fn") else 1 if amount is None else amount
+
+    worked = replace(
+        spec, lower=value(spec.lower), upper=value(spec.upper), step=value(spec.step),
+        second_lower=value(spec.second_lower), second_upper=value(spec.second_upper),
+        second_step=value(spec.second_step),
+        wants=tuple(replace(want, bound=value(want.bound)) for want in spec.wants),
+        preferences=tuple(preference if preference.bound is None else replace(preference, bound=value(preference.bound))
+                          for preference in spec.preferences))
+    ranges = [(spec.decision, worked.lower, worked.upper, worked.step)]
+    if spec.second_decision:
+        ranges.append((spec.second_decision, worked.second_lower, worked.second_upper, worked.second_step))
+    for name, lower, upper, size in ranges:
+        if size <= 0 or lower > upper or (upper - lower) // size + 1 > _MAX_RANGE:
+            raise EnglishError(f"The range for {name} must contain 1 to {_MAX_RANGE} values.", stage="run",
+                               recoverable=True, hint='A larger step makes fewer values: "in steps of $10".',
+                               teach="count")
+    return worked
