@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from fractions import Fraction
 
-from .ir import analyze_i64_values, verify_module
+from .ir import analyze_i64_values, is_thing_type, thing_kind_name, verify_module
 
 
 class C11EmissionError(ValueError):
@@ -34,9 +34,16 @@ def _is_boolean(type_name: str) -> bool:
     return type_name in {"yes/no", "yes or no", "truth"}
 
 
-def _c_type(type_name: str, is_i64: bool = False) -> str:
+def _kind_struct_name(kind_name: str) -> str:
+    return f"es_kind_{_identifier(kind_name)}_t"
+
+
+def _c_type(type_name: str, is_i64: bool = False, readonly: bool = False) -> str:
     if is_i64:
         return "int64_t"
+    if is_thing_type(type_name):
+        sname = _kind_struct_name(thing_kind_name(type_name))
+        return f"const {sname} *" if readonly else f"{sname} *"
     if _is_money(type_name):
         return "es_money_t *"
     if _is_number(type_name):
@@ -190,24 +197,53 @@ def _function_ret_is_i64(function, i64_values: set[str]) -> bool:
 
 
 def _c11_module_signatures(module) -> dict[str, dict]:
+    kind_layouts = {k.name: k for k in getattr(module, "kinds", ())}
     callee_i64_returns: set[str] = set()
+    callee_i64_params: dict[str, set[int]] = {}
+    blocked_params: dict[str, set[str]] = {}
     analyses: dict[str, tuple[set[str], dict, dict]] = {}
     changed = True
     while changed:
         changed = False
         for function in module.functions:
-            analysis = analyze_i64_values(function, callee_i64_returns=callee_i64_returns)
+            analysis = analyze_i64_values(
+                function,
+                callee_i64_returns=callee_i64_returns,
+                kind_layouts=kind_layouts,
+                callee_i64_params=callee_i64_params,
+                blocked_i64_params=blocked_params.get(function.id, ()),
+            )
             analyses[function.id] = analysis
+            p_idxs = {idx for idx, p in enumerate(function.params) if p.id in analysis[0]}
+            if callee_i64_params.get(function.id) != p_idxs:
+                callee_i64_params[function.id] = p_idxs
+                changed = True
             if _function_ret_is_i64(function, analysis[0]) and function.id not in callee_i64_returns:
                 callee_i64_returns.add(function.id)
                 changed = True
+        for function in module.functions:
+            caller_i64 = analyses[function.id][0]
+            for blk in function.blocks:
+                for ins in blk.instructions:
+                    if ins.opcode == "call" and ins.operands and getattr(ins.operands[0], "type", None) == "function":
+                        cid = ins.operands[0].value
+                        callee_fn = next((f for f in module.functions if f.id == cid), None)
+                        if callee_fn is None:
+                            continue
+                        for idx, (arg_op, param) in enumerate(zip(ins.operands[1:], callee_fn.params)):
+                            if idx in callee_i64_params.get(cid, ()) and arg_op.id not in caller_i64:
+                                bucket = blocked_params.setdefault(cid, set())
+                                if param.id not in bucket:
+                                    bucket.add(param.id)
+                                    changed = True
     sigs: dict[str, dict] = {}
     for function in module.functions:
         i64_values, verified, nonzero_divs = analyses[function.id]
         ret_is_i64 = _function_ret_is_i64(function, i64_values)
         is_entry = function.id == "main" and not function.params and function.return_type == "nothing"
         symbol = "es_main" if is_entry else f"es_fn_{_identifier(function.id)}"
-        params = tuple((p.id, p.type, p.id in i64_values) for p in function.params)
+        pattr_map = {pid: set(attrs) for pid, attrs in getattr(function, "param_attrs", ())}
+        params = tuple((p.id, p.type, p.id in i64_values, "readonly" in pattr_map.get(p.id, ())) for p in function.params)
         sigs[function.id] = {
             "symbol": symbol,
             "is_entry": is_entry,
@@ -224,20 +260,21 @@ def _c11_module_signatures(module) -> dict[str, dict]:
 def _c11_prototype(function, sig: dict) -> str:
     if sig["is_entry"]:
         return "static int es_main(void)"
-    parts = [f"{_c_type(ptype, p_i64)} es_arg_{idx}" for idx, (_pid, ptype, p_i64) in enumerate(sig["params"])]
+    parts = [f"{_c_type(ptype, p_i64, p_ro)} es_arg_{idx}" for idx, (_pid, ptype, p_i64, p_ro) in enumerate(sig["params"])]
     if function.return_type != "nothing":
         parts.append(f"{_c_type(function.return_type, sig['ret_is_i64'])} *es_out")
     param_str = ", ".join(parts) if parts else "void"
     return f"static bool {sig['symbol']}({param_str})"
 
 
-def _emit_function(function, signatures: dict[str, dict]) -> list[str]:
+def _emit_function(function, signatures: dict[str, dict], kind_layouts: dict) -> list[str]:
     sig = signatures[function.id]
     is_entry = sig["is_entry"]
     constant_rationals = _constant_rationals(function)
     i64_values = sig["i64_values"]
     nonzero_divs = sig["nonzero_divs"]
     ret_is_i64 = sig["ret_is_i64"]
+    param_ro = {pid: p_ro for pid, _ptype, _p_i64, p_ro in sig["params"]}
     values = {param.id: param for param in function.params}
     for block in function.blocks:
         for instruction in block.instructions + (block.terminator,):
@@ -255,17 +292,19 @@ def _emit_function(function, signatures: dict[str, dict]) -> list[str]:
             if instruction.result is None:
                 raise C11EmissionError("A phi instruction has no result")
             phi_names[instruction.result.id] = f"es_phi_{block_index}_{phi_index}"
+    allocated_things: list[tuple[str, str]] = []
     lines = [f"{_c11_prototype(function, sig)} {{"]
     for value in values.values():
         is_i64 = value.id in i64_values
-        lines.append(f"  {_c_type(value.type, is_i64)} {names[value.id]} = {_initial(value.type, is_i64)};")
+        is_ro = param_ro.get(value.id, False)
+        lines.append(f"  {_c_type(value.type, is_i64, is_ro)} {names[value.id]} = {_initial(value.type, is_i64)};")
     for block in function.blocks:
         for instruction in block.instructions:
             if instruction.opcode == "phi":
                 is_i64 = instruction.result.id in i64_values
                 lines.append(f"  {_c_type(instruction.result.type, is_i64)} {phi_names[instruction.result.id]} = {_initial(instruction.result.type, is_i64)};")
     lines.extend(["  int es_status = 0;", "  int es_predecessor = -1;"])
-    for idx, (pid, ptype, p_i64) in enumerate(sig["params"]):
+    for idx, (pid, ptype, p_i64, _p_ro) in enumerate(sig["params"]):
         if not p_i64 and (_is_number(ptype) or _is_money(ptype)):
             lines.append(f"  if (!{_retain_function(ptype)}(es_arg_{idx}, &{names[pid]})) goto es_fail;")
         else:
@@ -437,11 +476,17 @@ def _emit_function(function, signatures: dict[str, dict]) -> list[str]:
                         lines.extend(_release_lines(target, "    ", instruction.result.type))
                         if temps:
                             cleanup = " ".join(f"es_rat_destroy({t});" for t in temps)
-                            lines.append(f"  if (!es_rat_{function_name}({left}, {right}, &{target})) {{ {cleanup} goto es_fail; }}")
+                            if opcode == "div":
+                                lines.append(f"  if (!es_rat_divide({left}, {right}, &{target})) {{ {cleanup} fputs(\"I can't divide by zero.\\n\", stderr); fflush(stderr); goto es_fail; }}")
+                            else:
+                                lines.append(f"  if (!es_rat_{function_name}({left}, {right}, &{target})) {{ {cleanup} goto es_fail; }}")
                             for t in temps:
                                 lines.append(f"  es_rat_destroy({t});")
                         else:
-                            lines.append(f"  if (!es_rat_{function_name}({left}, {right}, &{target})) goto es_fail;")
+                            if opcode == "div":
+                                lines.append(f"  if (!es_rat_divide({left}, {right}, &{target})) {{ fputs(\"I can't divide by zero.\\n\", stderr); fflush(stderr); goto es_fail; }}")
+                            else:
+                                lines.append(f"  if (!es_rat_{function_name}({left}, {right}, &{target})) goto es_fail;")
                 else:
                     raise C11EmissionError(f"C11 backend does not support arithmetic result type {instruction.result.type!r}")
             elif opcode in {"eq", "ne", "lt", "le", "gt", "ge"}:
@@ -522,6 +567,82 @@ def _emit_function(function, signatures: dict[str, dict]) -> list[str]:
                     lines.append(f"  if (!es_money_scale({_operand(instruction.operands[0], names)}, INT64_C(-1), INT64_C(1), &{target})) goto es_fail;")
                 else:
                     raise C11EmissionError(f"C11 backend does not support {opcode!r} for {instruction.result.type!r}")
+            elif opcode == "fail":
+                if len(instruction.operands) == 1:
+                    lines.append(f"  fputs({_c_string(instruction.operands[0].value)}, stderr);")
+                    lines.append("  fputc('\\n', stderr);")
+                    lines.append("  fflush(stderr);")
+                    lines.append("  goto es_fail;")
+                elif len(instruction.operands) == 2:
+                    val_op, suffix_lit = instruction.operands
+                    if val_op.id in i64_values:
+                        lines.append(f"  fprintf(stderr, \"%lld%s\\n\", (long long){_operand(val_op, names)}, {_c_string(suffix_lit.value)});")
+                        lines.append("  fflush(stderr);")
+                        lines.append("  goto es_fail;")
+                    else:
+                        val_name = _operand(val_op, names)
+                        lines.extend([
+                            "  int64_t es_req_f = 0;",
+                            f"  es_rat_format({val_name}, NULL, 0, &es_req_f);",
+                            "  if (es_req_f > 0) {",
+                            "    char *es_fbuf = (char *)malloc((size_t)es_req_f);",
+                            "    if (es_fbuf != NULL && es_rat_format(" + val_name + ", es_fbuf, es_req_f, &es_req_f)) {",
+                            f"      fprintf(stderr, \"%s%s\\n\", es_fbuf, {_c_string(suffix_lit.value)});",
+                            "    }",
+                            "    free(es_fbuf);",
+                            "  }",
+                            "  fflush(stderr);",
+                            "  goto es_fail;",
+                        ])
+                else:
+                    raise C11EmissionError("Malformed fail instruction")
+            elif opcode == "alloc_thing":
+                kname = instruction.operands[0].value
+                sname = _kind_struct_name(kname)
+                target = _op_result(instruction, names)
+                lines.append(f"  {target} = ({sname} *)calloc(1, sizeof({sname}));")
+                lines.append(f"  if ({target} == NULL) goto es_fail;")
+                allocated_things.append((target, kname))
+            elif opcode == "get_field":
+                thing_op, field_lit, _perm_lit = instruction.operands
+                kname = thing_kind_name(thing_op.type)
+                layout = kind_layouts[kname]
+                _idx, ftype, _is_perm, f_is_i64 = layout.field_map()[field_lit.value]
+                target = _op_result(instruction, names)
+                target_is_i64 = instruction.result.id in i64_values
+                field_expr = f"{_operand(thing_op, names)}->f_{_identifier(field_lit.value)}"
+                if f_is_i64 and target_is_i64:
+                    lines.append(f"  {target} = {field_expr};")
+                elif f_is_i64 and _is_number(ftype):
+                    lines.extend(_release_lines(target, "    ", ftype))
+                    lines.append(f"  if (!es_rat_create({field_expr}, INT64_C(1), &{target})) goto es_fail;")
+                elif _is_number(ftype) or _is_money(ftype):
+                    lines.extend(_release_lines(target, "    ", ftype))
+                    lines.append(f"  if (!{_retain_function(ftype)}({field_expr}, &{target})) goto es_fail;")
+                else:
+                    lines.append(f"  {target} = {field_expr};")
+            elif opcode == "set_field":
+                thing_op, field_lit, val_op = instruction.operands
+                kname = thing_kind_name(thing_op.type)
+                layout = kind_layouts[kname]
+                _idx, ftype, _is_perm, f_is_i64 = layout.field_map()[field_lit.value]
+                field_expr = f"{_operand(thing_op, names)}->f_{_identifier(field_lit.value)}"
+                if f_is_i64:
+                    if val_op.id not in i64_values:
+                        raise C11EmissionError(f"C11 set_field {kname}.{field_lit.value} requires i64 value")
+                    lines.append(f"  {field_expr} = {_operand(val_op, names)};")
+                elif _is_number(ftype) and val_op.id in i64_values:
+                    lines.append(f"  es_rat_t *es_nf = NULL;")
+                    lines.append(f"  if (!es_rat_create({_operand(val_op, names)}, INT64_C(1), &es_nf)) goto es_fail;")
+                    lines.append(f"  if ({field_expr} != NULL) es_rat_destroy({field_expr});")
+                    lines.append(f"  {field_expr} = es_nf;")
+                elif _is_number(ftype) or _is_money(ftype):
+                    lines.append(f"  {_c_type(ftype)} es_nf = NULL;")
+                    lines.append(f"  if (!{_retain_function(ftype)}({_operand(val_op, names)}, &es_nf)) goto es_fail;")
+                    lines.append(f"  if ({field_expr} != NULL) {_destroy_function(ftype)}({field_expr});")
+                    lines.append(f"  {field_expr} = es_nf;")
+                else:
+                    lines.append(f"  {field_expr} = {_operand(val_op, names)};")
             elif opcode == "call":
                 if not instruction.operands or getattr(instruction.operands[0], "type", None) != "function":
                     raise C11EmissionError("Malformed call instruction")
@@ -532,7 +653,7 @@ def _emit_function(function, signatures: dict[str, dict]) -> list[str]:
                 raw_args = instruction.operands[1:]
                 temps = []
                 c_args = []
-                for arg_idx, (arg_op, (_pid, ptype, p_i64)) in enumerate(zip(raw_args, callee_sig["params"])):
+                for arg_idx, (arg_op, (_pid, ptype, p_i64, _p_ro)) in enumerate(zip(raw_args, callee_sig["params"])):
                     if p_i64:
                         if arg_op.id not in i64_values:
                             raise C11EmissionError(f"C11 call to {callee_id!r} requires unboxed i64 argument")
@@ -663,6 +784,14 @@ def _emit_function(function, signatures: dict[str, dict]) -> list[str]:
     )
     for name, type_name in owned_slots:
         lines.extend(_release_lines(name, type_name=type_name))
+    for thing_var, kname in allocated_things:
+        layout = kind_layouts[kname]
+        lines.append(f"  if ({thing_var} != NULL) {{")
+        for fname, ftype, _is_perm, f_is_i64 in layout.fields:
+            if not f_is_i64 and (_is_number(ftype) or _is_money(ftype)):
+                lines.append(f"    if ({thing_var}->f_{_identifier(fname)} != NULL) {_destroy_function(ftype)}({thing_var}->f_{_identifier(fname)});")
+        lines.append(f"    free({thing_var});")
+        lines.append("  }")
     if is_entry:
         lines.extend(["  if (fflush(stdout) == EOF) es_status = 1;", "  return es_status;", "}"])
     else:
@@ -673,6 +802,8 @@ def _emit_function(function, signatures: dict[str, dict]) -> list[str]:
 def _initial(type_name: str, is_i64: bool = False) -> str:
     if is_i64:
         return "INT64_C(0)"
+    if is_thing_type(type_name):
+        return "NULL"
     if _is_number(type_name) or _is_money(type_name):
         return "NULL"
     if _is_boolean(type_name):
@@ -734,10 +865,17 @@ def emit_c11(module) -> str:
             "  return 0;",
             "}",
         ])
+    kind_layouts = {k.name: k for k in getattr(module, "kinds", ())}
+    for layout in getattr(module, "kinds", ()):
+        field_decls = " ".join(
+            f"{_c_type(ftype, f_is_i64)} f_{_identifier(fname)};"
+            for fname, ftype, _is_perm, f_is_i64 in layout.fields
+        )
+        lines.append(f"typedef struct {{ {field_decls} }} {_kind_struct_name(layout.name)};")
     for function in module.functions:
         lines.append(_c11_prototype(function, signatures[function.id]) + ";")
     for function in module.functions:
-        lines.extend(_emit_function(function, signatures))
+        lines.extend(_emit_function(function, signatures, kind_layouts))
     if any(signatures[fn.id]["is_entry"] for fn in module.functions):
         lines.extend(["int main(void) {", "  return es_main();", "}"])
     return "\n".join(lines) + "\n"

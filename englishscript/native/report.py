@@ -152,10 +152,27 @@ def _format_sources(sources) -> str:
 
 def _render_removed_checks(module) -> list[str]:
     entries = []
+    kind_layouts = {k.name: k for k in getattr(module, "kinds", ())}
     for function in module.functions:
-        i64_values, verified, nonzero_divs = analyze_i64_values(function)
+        i64_values, verified, nonzero_divs = analyze_i64_values(function, kind_layouts=kind_layouts)
+        for pid, fact in getattr(function, "param_intervals", ()):
+            sources = _format_sources(fact.get("sources", ()))
+            if sources:
+                entries.append(
+                    f'- In "{function.name}", parameter {pid} carries a proved range fact from {sources}.'
+                )
+        for pid, pattrs in getattr(function, "param_attrs", ()):
+            if "readonly" in pattrs:
+                entries.append(
+                    f'- In "{function.name}", parameter {pid} is marked read-only (only reads properties without changing them).'
+                )
         for block in function.blocks:
             for ins in block.instructions:
+                if ins.opcode == "get_field" and len(ins.operands) == 3 and getattr(ins.operands[2], "value", False):
+                    fname = ins.operands[1].value
+                    entries.append(
+                        f'- Line {ins.span.line}: marked permanent property "{fname}" as loop-invariant (!invariant.load).'
+                    )
                 if ins.result is None:
                     continue
                 vid = ins.result.id

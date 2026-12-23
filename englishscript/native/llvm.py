@@ -6,7 +6,7 @@ import re
 from dataclasses import replace
 from fractions import Fraction
 
-from .ir import Function, Instruction, Literal, Module, Value, _I64_MAX, _I64_MIN, analyze_i64_values, verify_module
+from .ir import Function, Instruction, Literal, Module, Value, _I64_MAX, _I64_MIN, analyze_i64_values, is_thing_type, thing_kind_name, verify_module
 
 
 class LLVMEmissionError(ValueError):
@@ -23,9 +23,15 @@ def _identifier(value: str) -> str:
     return value
 
 
+def _kind_llvm_type(kind_name: str) -> str:
+    return f"%es.kind.{_identifier(kind_name)}"
+
+
 def _llvm_type(type_name: str, is_i64: bool = False) -> str:
     if is_i64:
         return "i64"
+    if is_thing_type(type_name):
+        return "ptr"
     if type_name in {"number", "percent", "money"}:
         return "ptr"
     if type_name == "yes or no":
@@ -59,6 +65,9 @@ class _MetadataContext:
     def range(self, key: str, body: str) -> str:
         return f"!range !{self._intern('range:' + key, '!{' + body + '}', 'range')}"
 
+    def invariant_load(self) -> str:
+        return f"!invariant.load !{self._intern('invariant.load', '!{}', 'invariant')}"
+
     def _intern(self, key: str, node: str, kind: str) -> int:
         if key not in self.by_payload:
             self.by_payload[key] = len(self.nodes)
@@ -84,17 +93,45 @@ def _function_ret_is_i64(function: Function, i64_values: set[str]) -> bool:
 
 
 def _compute_module_signatures(module: Module, *, trap_on_error: bool = True) -> dict[str, dict]:
+    kind_layouts = {k.name: k for k in getattr(module, "kinds", ())}
     callee_i64_returns: set[str] = set()
+    callee_i64_params: dict[str, set[int]] = {}
+    blocked_params: dict[str, set[str]] = {}
     analyses: dict[str, tuple[set[str], dict, dict]] = {}
     changed = True
     while changed:
         changed = False
         for function in module.functions:
-            analysis = analyze_i64_values(function, callee_i64_returns=callee_i64_returns)
+            analysis = analyze_i64_values(
+                function,
+                callee_i64_returns=callee_i64_returns,
+                kind_layouts=kind_layouts,
+                callee_i64_params=callee_i64_params,
+                blocked_i64_params=blocked_params.get(function.id, ()),
+            )
             analyses[function.id] = analysis
+            p_idxs = {idx for idx, p in enumerate(function.params) if p.id in analysis[0]}
+            if callee_i64_params.get(function.id) != p_idxs:
+                callee_i64_params[function.id] = p_idxs
+                changed = True
             if _function_ret_is_i64(function, analysis[0]) and function.id not in callee_i64_returns:
                 callee_i64_returns.add(function.id)
                 changed = True
+        for function in module.functions:
+            caller_i64 = analyses[function.id][0]
+            for blk in function.blocks:
+                for ins in blk.instructions:
+                    if ins.opcode == "call" and ins.operands and isinstance(ins.operands[0], Literal):
+                        cid = ins.operands[0].value
+                        callee_fn = next((f for f in module.functions if f.id == cid), None)
+                        if callee_fn is None:
+                            continue
+                        for idx, (arg_op, param) in enumerate(zip(ins.operands[1:], callee_fn.params)):
+                            if idx in callee_i64_params.get(cid, ()) and isinstance(arg_op, Value) and arg_op.id not in caller_i64:
+                                bucket = blocked_params.setdefault(cid, set())
+                                if param.id not in bucket:
+                                    bucket.add(param.id)
+                                    changed = True
 
     can_fail_map: dict[str, bool] = {}
     for function in module.functions:
@@ -159,13 +196,14 @@ def describe_llvm_signatures(module: Module, *, trap_on_error: bool = True) -> d
 
 
 class _FunctionEmitter:
-    def __init__(self, function: Function, metadata: _MetadataContext, signatures: dict[str, dict], *, trap_on_error: bool = True, emitted_attrs: dict[str, tuple[str, ...]] | None = None):
+    def __init__(self, function: Function, metadata: _MetadataContext, signatures: dict[str, dict], *, trap_on_error: bool = True, emitted_attrs: dict[str, tuple[str, ...]] | None = None, kind_layouts: dict | None = None):
         self.function = function
         self.metadata = metadata
         self.signatures = signatures
         self.sig = signatures[function.id]
         self.trap_on_error = trap_on_error
         self.emitted_attrs = emitted_attrs if emitted_attrs is not None else {}
+        self.kind_layouts = dict(kind_layouts or {})
         self.lines: list[str] = []
         self.i64_values = self.sig["i64_values"]
         self.verified_intervals = self.sig["verified"]
@@ -174,6 +212,10 @@ class _FunctionEmitter:
         self.has_err_out = self.sig["has_err_out"]
         self.has_fail_block = False
         self.called_functions: set[str] = set()
+        self.allocated_things: list[tuple[str, str]] = []
+        self.needs_fail_msg = False
+        self.needs_fail_val_i64 = False
+        self.needs_fail_val_rat = False
         definitions = [*function.params, *(instruction.result for block in function.blocks for instruction in block.instructions if instruction.result is not None)]
         self.ssa_names = {value.id: f"%es.v.{index}" for index, value in enumerate(definitions)}
         self.values = dict(self.ssa_names)
@@ -438,6 +480,20 @@ class _FunctionEmitter:
                 _, destroy_symbol = self.owner_apis[value_id]
                 self._emit(f"call void @{destroy_symbol}(ptr {value})")
                 self._emit(f"store ptr null, ptr {slot}")
+        for thing_ptr, kname in self.allocated_things:
+            layout = self.kind_layouts.get(kname)
+            if layout is None:
+                continue
+            kty = _kind_llvm_type(kname)
+            for fidx, (_fname, ftype, _is_perm, f_is_i64) in enumerate(layout.fields):
+                if not f_is_i64 and ftype in {"number", "percent", "money"}:
+                    gep = self._temporary("thing.clean.gep")
+                    val = self._temporary("thing.clean.val")
+                    destroy_sym = "es_money_destroy" if ftype == "money" else "es_rat_destroy"
+                    self._emit(f"{gep} = getelementptr inbounds {kty}, ptr {thing_ptr}, i32 0, i32 {fidx}")
+                    self._emit(f"{val} = load ptr, ptr {gep}")
+                    self._emit(f"call void @{destroy_sym}(ptr {val})")
+                    self._emit(f"store ptr null, ptr {gep}")
 
     def _finish_phis(self) -> None:
         for instruction, value in self.pending_phi_results:
@@ -616,7 +672,19 @@ class _FunctionEmitter:
         success = self._temporary("rat.ok")
         suffix = f", {proof_meta}" if proof_meta else ""
         self._emit(f"{success} = call i1 @{symbol}(ptr {operands[0]}, ptr {operands[1]}, ptr {slot}){suffix}")
-        self._branch_on_ok(success, "rat.call.ok", "rat.call.fail")
+        if symbol == "es_rat_divide" and self.trap_on_error:
+            ok_label = self._label("div.ok")
+            fail_label = self._label("div.fail")
+            self._emit(f"br i1 {success}, label %{ok_label}, label %{fail_label}")
+            self.lines.append(f"{fail_label}:")
+            self.needs_fail_msg = True
+            msg_ptr = self._string_pointer("I can't divide by zero.")
+            self._emit(f"call void @es_fail_message(ptr {msg_ptr})")
+            self._emit("unreachable")
+            self.lines.append(f"{ok_label}:")
+            self.current_label = ok_label
+        else:
+            self._branch_on_ok(success, "rat.call.ok", "rat.call.fail")
         result = self._temporary("rat")
         self._emit(f"{result} = load ptr, ptr {slot}")
         self.temporary_value_slots_by_pointer[result] = (slot, destroy_symbol)
@@ -692,6 +760,123 @@ class _FunctionEmitter:
             self._finish_phis()
         opcode = instruction.opcode
         result = instruction.result
+        if opcode == "fail":
+            if self.trap_on_error:
+                if len(instruction.operands) == 1:
+                    self.needs_fail_msg = True
+                    msg_ptr = self._string_pointer(instruction.operands[0].value)
+                    self._emit(f"call void @es_fail_message(ptr {msg_ptr})")
+                elif len(instruction.operands) == 2:
+                    val_op, suffix_lit = instruction.operands
+                    suffix_ptr = self._string_pointer(suffix_lit.value)
+                    if isinstance(val_op, Value) and val_op.id in self.i64_values:
+                        self.needs_fail_val_i64 = True
+                        v_str, _ = self._value(val_op)
+                        self._emit(f"call void @es_fail_value_i64(i64 {v_str}, ptr {suffix_ptr})")
+                    else:
+                        self.needs_fail_val_rat = True
+                        self.needs_rat = True
+                        v_str, _ = self._value(val_op)
+                        self._emit(f"call void @es_fail_value_rat(ptr {v_str}, ptr {suffix_ptr})")
+                else:
+                    raise LLVMEmissionError("malformed 'fail' instruction")
+            else:
+                self.has_fail_block = True
+                dead_label = self._label("fail.dead")
+                self._emit(f"br i1 false, label %{dead_label}, label %es.fail")
+                self.lines.append(f"{dead_label}:")
+                self.current_label = dead_label
+            return
+        if opcode == "alloc_thing":
+            kname = instruction.operands[0].value
+            layout = self.kind_layouts[kname]
+            kty = _kind_llvm_type(kname)
+            slot = self._alloca(kty, f"thing.{_identifier(kname)}")
+            for fidx, (_fname, ftype, _is_perm, f_is_i64) in enumerate(layout.fields):
+                gep = self._temporary("thing.init.gep")
+                self._emit(f"{gep} = getelementptr inbounds {kty}, ptr {slot}, i32 0, i32 {fidx}")
+                if f_is_i64:
+                    self._emit(f"store i64 0, ptr {gep}")
+                elif ftype == "yes or no":
+                    self._emit(f"store i1 false, ptr {gep}")
+                else:
+                    self._emit(f"store ptr null, ptr {gep}")
+            self.allocated_things.append((slot, kname))
+            self._define(instruction, slot)
+            return
+        if opcode == "get_field":
+            thing_op, field_lit, perm_lit = instruction.operands
+            kname = thing_kind_name(thing_op.type)
+            layout = self.kind_layouts[kname]
+            fidx, ftype, _is_perm, f_is_i64 = layout.field_map()[field_lit.value]
+            kty = _kind_llvm_type(kname)
+            thing_ptr, _ = self._value(thing_op)
+            gep = self._temporary("field.gep")
+            self._emit(f"{gep} = getelementptr inbounds {kty}, ptr {thing_ptr}, i32 0, i32 {fidx}")
+            metas = []
+            if perm_lit.value:
+                metas.append(self.metadata.invariant_load())
+            if f_is_i64 and result.id in self.verified_intervals:
+                fact, _iv = self.verified_intervals[result.id]
+                bounds = self._interval_bounds(result.id)
+                if bounds is not None and bounds[0] < bounds[1] + 1 and bounds[1] < _I64_MAX:
+                    metas.append(self.metadata.range(f"field:{kname}:{field_lit.value}:{bounds[0]}:{bounds[1]}", f"i64 {bounds[0]}, i64 {bounds[1] + 1}"))
+                metas.append(self.metadata.proof(fact, uses_assume=False))
+            elif result.id in self.verified_intervals:
+                fact, _iv = self.verified_intervals[result.id]
+                metas.append(self.metadata.proof(fact, uses_assume=False))
+            meta_suffix = (", " + ", ".join(metas)) if metas else ""
+            if f_is_i64:
+                loaded = self._temporary("field.val")
+                self._emit(f"{loaded} = load i64, ptr {gep}{meta_suffix}")
+                if result.id in self.i64_values:
+                    self._define(instruction, loaded)
+                else:
+                    boxed = self._box_i64_to_rat(loaded)
+                    self._define(instruction, boxed)
+            elif ftype == "yes or no":
+                loaded = self._temporary("field.val")
+                self._emit(f"{loaded} = load i1, ptr {gep}{meta_suffix}")
+                self._define(instruction, loaded)
+            else:
+                loaded = self._temporary("field.val")
+                self._emit(f"{loaded} = load ptr, ptr {gep}{meta_suffix}")
+                self._define(instruction, loaded)
+            return
+        if opcode == "set_field":
+            thing_op, field_lit, val_op = instruction.operands
+            kname = thing_kind_name(thing_op.type)
+            layout = self.kind_layouts[kname]
+            fidx, ftype, _is_perm, f_is_i64 = layout.field_map()[field_lit.value]
+            kty = _kind_llvm_type(kname)
+            thing_ptr, _ = self._value(thing_op)
+            gep = self._temporary("field.gep")
+            self._emit(f"{gep} = getelementptr inbounds {kty}, ptr {thing_ptr}, i32 0, i32 {fidx}")
+            if f_is_i64:
+                v_str, _ = self._value(val_op)
+                self._emit(f"store i64 {v_str}, ptr {gep}")
+            elif ftype == "yes or no":
+                v_str, _ = self._value(val_op)
+                self._emit(f"store i1 {v_str}, ptr {gep}")
+            else:
+                self.needs_rat = True
+                val_ptr, _vt, val_tmp = self._as_rat_ptr(val_op)
+                old_ptr = self._temporary("field.old")
+                retain_slot = self._alloca("ptr", "field.retain")
+                self._emit(f"store ptr null, ptr {retain_slot}")
+                self._emit(f"{old_ptr} = load ptr, ptr {gep}")
+                retain_sym = "es_money_retain" if ftype == "money" else "es_rat_retain"
+                destroy_sym = "es_money_destroy" if ftype == "money" else "es_rat_destroy"
+                ok = self._temporary("field.ret.ok")
+                self._emit(f"{ok} = call i1 @{retain_sym}(ptr {val_ptr}, ptr {retain_slot})")
+                self._check_rat(ok, "field.retain")
+                new_ptr = self._temporary("field.new")
+                self._emit(f"{new_ptr} = load ptr, ptr {retain_slot}")
+                self._emit(f"call void @{destroy_sym}(ptr {old_ptr})")
+                self._emit(f"store ptr {new_ptr}, ptr {gep}")
+                if val_tmp:
+                    self._release_temporary_rational(val_ptr)
+            return
         if opcode == "call":
             if not instruction.operands or not isinstance(instruction.operands[0], Literal) or instruction.operands[0].type != "function":
                 raise LLVMEmissionError("malformed 'call' instruction")
@@ -1082,13 +1267,27 @@ class _FunctionEmitter:
         if not requested:
             return ()
         body_lines = self.lines[1:]
-        has_trap_or_exit = any("@llvm.trap(" in ln or "@exit(" in ln for ln in body_lines)
+        has_trap_or_exit = any(
+            sym in ln for ln in body_lines
+            for sym in ("@llvm.trap(", "@exit(", "@es_fail_message(", "@es_fail_value_i64(", "@es_fail_value_rat(")
+        )
         runtime_mem_calls = (
             "@es_rat_create(", "@es_rat_retain(", "@es_rat_add(", "@es_rat_subtract(",
             "@es_rat_multiply(", "@es_rat_divide(", "@es_rat_destroy(", "@es_rat_format(",
             "@es_rat_compare(", "@es_money_", "@malloc(", "@free(", "@puts(", "@fflush(", "@exit(",
+            "@es_fail_message(", "@es_fail_value_i64(", "@es_fail_value_rat(",
         )
         has_runtime_mem = any(sym in ln for ln in body_lines for sym in runtime_mem_calls)
+        has_field_store = any(
+            ins.opcode == "set_field"
+            for blk in self.function.blocks
+            for ins in blk.instructions
+        )
+        has_field_load = any(
+            ins.opcode == "get_field"
+            for blk in self.function.blocks
+            for ins in blk.instructions
+        )
         callee_attrs = [self.emitted_attrs.get(cid, ()) for cid in self.called_functions]
         attrs: list[str] = []
         if "nounwind" in requested and all("nounwind" in ca for ca in callee_attrs):
@@ -1096,17 +1295,23 @@ class _FunctionEmitter:
         if ("willreturn" in requested and not has_trap_or_exit and not self.has_fail_block
                 and all("willreturn" in ca for ca in callee_attrs)):
             attrs.append("willreturn")
-        if ("memory(none)" in requested and not has_runtime_mem and not self.has_err_out
+        if ("memory(none)" in requested and not has_runtime_mem and not has_field_load and not has_field_store and not self.has_err_out
                 and all("memory(none)" in ca for ca in callee_attrs)):
             attrs.append("memory(none)")
-        elif ("memory(read)" in requested and not has_runtime_mem and not self.has_err_out
+        elif ("memory(read)" in requested and not has_runtime_mem and not has_field_store and not self.has_err_out
                 and all("memory(none)" in ca or "memory(read)" in ca for ca in callee_attrs)):
             attrs.append("memory(read)")
         return tuple(attrs)
 
-    def emit(self) -> tuple[str, bool, bool, bool, bool, dict[str, bytes], tuple[str, ...]]:
+    def emit(self) -> tuple[str, bool, bool, bool, bool, dict[str, bytes], tuple[str, ...], tuple[bool, bool, bool]]:
         function = self.function
-        param_parts = [f"{_llvm_type(value.type, is_i64=value.id in self.i64_values)} {self.values[value.id]}" for value in function.params]
+        pattr_map = {pid: attrs for pid, attrs in getattr(function, "param_attrs", ())}
+        param_parts = []
+        for value in function.params:
+            ty = _llvm_type(value.type, is_i64=value.id in self.i64_values)
+            pattrs = pattr_map.get(value.id, ())
+            attr_seg = (" " + " ".join(pattrs)) if pattrs else ""
+            param_parts.append(f"{ty}{attr_seg} {self.values[value.id]}")
         if self.has_err_out:
             param_parts.append("ptr %es.err")
         parameters = ", ".join(param_parts)
@@ -1168,7 +1373,16 @@ class _FunctionEmitter:
             attr_text = " ".join(verified_attrs)
             self.lines[0] = f"define {ret_llvm} @es_{symbol}({parameters}) {attr_text} {{"
         self.lines.append("}")
-        return "\n".join(self.lines), self.needs_rat, self.needs_money, self.needs_output, self.needs_trap, self.strings, verified_attrs
+        return (
+            "\n".join(self.lines),
+            self.needs_rat,
+            self.needs_money,
+            self.needs_output,
+            self.needs_trap,
+            self.strings,
+            verified_attrs,
+            (self.needs_fail_msg, self.needs_fail_val_i64, self.needs_fail_val_rat),
+        )
 
 
 def emit_llvm(module: Module, *, trap_on_error: bool = True) -> str:
@@ -1191,6 +1405,7 @@ def emit_llvm(module: Module, *, trap_on_error: bool = True) -> str:
     )
     verify_module(verification_module)
     signatures = _compute_module_signatures(module, trap_on_error=trap_on_error)
+    kind_layouts = {k.name: k for k in getattr(module, "kinds", ())}
     metadata = _MetadataContext()
     declarations: set[str] = set()
     strings: dict[str, bytes] = {}
@@ -1199,9 +1414,12 @@ def emit_llvm(module: Module, *, trap_on_error: bool = True) -> str:
     needs_output = False
     needs_money = False
     needs_trap = False
+    needs_fail_msg = False
+    needs_fail_val_i64 = False
+    needs_fail_val_rat = False
     for function in module.functions:
-        emitted, needs_rat, function_needs_money, function_needs_output, fn_needs_trap, function_strings, fn_attrs = _FunctionEmitter(
-            function, metadata, signatures, trap_on_error=trap_on_error, emitted_attrs=emitted_attrs
+        emitted, needs_rat, function_needs_money, function_needs_output, fn_needs_trap, function_strings, fn_attrs, fail_flags = _FunctionEmitter(
+            function, metadata, signatures, trap_on_error=trap_on_error, emitted_attrs=emitted_attrs, kind_layouts=kind_layouts
         ).emit()
         emitted_attrs[function.id] = fn_attrs
         functions.append(emitted)
@@ -1209,6 +1427,9 @@ def emit_llvm(module: Module, *, trap_on_error: bool = True) -> str:
         needs_money = needs_money or function_needs_money
         needs_output = needs_output or function_needs_output
         needs_trap = needs_trap or fn_needs_trap
+        needs_fail_msg = needs_fail_msg or fail_flags[0]
+        needs_fail_val_i64 = needs_fail_val_i64 or fail_flags[1]
+        needs_fail_val_rat = needs_fail_val_rat or fail_flags[2]
         if needs_rat:
             declarations.update({
                 "declare i1 @es_rat_create(i64, i64, ptr)",
@@ -1251,6 +1472,12 @@ def emit_llvm(module: Module, *, trap_on_error: bool = True) -> str:
             declarations.add("declare void @llvm.trap() cold noreturn nounwind")
     if needs_trap:
         declarations.add("declare void @llvm.trap() cold noreturn nounwind")
+    if needs_fail_msg:
+        declarations.add("declare void @es_fail_message(ptr) cold noreturn")
+    if needs_fail_val_i64:
+        declarations.add("declare void @es_fail_value_i64(i64, ptr) cold noreturn")
+    if needs_fail_val_rat:
+        declarations.add("declare void @es_fail_value_rat(ptr, ptr) cold noreturn")
     if needs_output:
         declarations.update({
             "declare i32 @puts(ptr)",
@@ -1264,6 +1491,9 @@ def emit_llvm(module: Module, *, trap_on_error: bool = True) -> str:
         remap = lambda match: "!" + str(metadata_indices[int(match.group(1))])
         functions = [re.sub(r"!(\d+)", remap, function) for function in functions]
     output = [f'source_filename = "{_string_literal(module.name)[2:-1]}"']
+    for layout in getattr(module, "kinds", ()):
+        ftypes = ", ".join(_llvm_type(ftype, is_i64=f_is_i64) for _fn, ftype, _fp, f_is_i64 in layout.fields)
+        output.append(f"{_kind_llvm_type(layout.name)} = type {{ {ftypes} }}")
     for name, data in sorted(strings.items()):
         output.append(f"{name} = private unnamed_addr constant [{len(data)} x i8] {_string_literal(data)}, align 1")
     if declarations:

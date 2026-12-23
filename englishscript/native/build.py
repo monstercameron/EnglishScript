@@ -175,8 +175,45 @@ def build_native(
         if backend == "llvm":
             if not any(fn.name == "main" and fn.return_type == "nothing" and not fn.params for fn in module.functions):
                 raise NativeBuildError("Native LLVM build currently requires one parameterless main entrypoint that returns nothing.")
+            value_types_preview = _module_types(module)
+            has_rat_runtime = bool(value_types_preview & {"number", "percent", "money"})
+            harness_lines = [
+                "#include <stdbool.h>",
+                "#include <stdint.h>",
+                "#include <stdio.h>",
+                "#include <stdlib.h>",
+                "extern void es_main(void);",
+                "void es_fail_message(const char *msg) {",
+                "  if (msg != NULL) { fputs(msg, stderr); fputc('\\n', stderr); fflush(stderr); }",
+                "  exit(1);",
+                "}",
+                "void es_fail_value_i64(int64_t val, const char *suffix) {",
+                "  fprintf(stderr, \"%lld%s\\n\", (long long)val, suffix != NULL ? suffix : \"\");",
+                "  fflush(stderr);",
+                "  exit(1);",
+                "}",
+            ]
+            if has_rat_runtime:
+                harness_lines.extend([
+                    "typedef struct es_rat es_rat_t;",
+                    "extern bool es_rat_format(const es_rat_t *value, char *buffer, int64_t capacity, int64_t *required);",
+                    "void es_fail_value_rat(const es_rat_t *val, const char *suffix) {",
+                    "  int64_t req = 0;",
+                    "  if (val != NULL) es_rat_format(val, NULL, 0, &req);",
+                    "  if (req > 0) {",
+                    "    char *buf = (char *)malloc((size_t)req);",
+                    "    if (buf != NULL && es_rat_format(val, buf, req, &req)) {",
+                    "      fprintf(stderr, \"%s%s\\n\", buf, suffix != NULL ? suffix : \"\");",
+                    "    }",
+                    "    free(buf);",
+                    "  }",
+                    "  fflush(stderr);",
+                    "  exit(1);",
+                    "}",
+                ])
+            harness_lines.append("int main(void) { es_main(); return 0; }")
             harness = Path(temp) / "entrypoint.c"
-            harness.write_text("extern void es_main(void);\nint main(void) { es_main(); return 0; }\n", encoding="utf-8", newline="\n")
+            harness.write_text("\n".join(harness_lines) + "\n", encoding="utf-8", newline="\n")
             command.append(str(harness))
         if _is_msvc_target(target) and not zig:
             command.append("-Wl,/subsystem:console")

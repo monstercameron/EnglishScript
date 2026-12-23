@@ -74,7 +74,7 @@ _RAT_SYMBOLS = {
     "es_rat_format",
     "es_rat_destroy",
 }
-_HOST_SYMBOLS = _RAT_SYMBOLS | {"puts", "fflush", "exit", "malloc", "free"}
+_HOST_SYMBOLS = _RAT_SYMBOLS | {"puts", "fflush", "exit", "malloc", "free", "es_fail_message", "es_fail_value_i64", "es_fail_value_rat"}
 _INTRINSICS = {"llvm.trap", "llvm.assume"}
 _OPS = {
     "const", "copy", "phi", "add", "sub", "mul", "div", "mod", "neg", "abs",
@@ -1363,6 +1363,9 @@ class _Runtime:
         symbols["puts"] = self._callback(ctypes.CFUNCTYPE(ctypes.c_int, ptr), self._puts)
         symbols["fflush"] = self._callback(ctypes.CFUNCTYPE(ctypes.c_int, ptr), lambda _: 0)
         symbols["exit"] = self._callback(ctypes.CFUNCTYPE(void, ctypes.c_int), self._exit)
+        symbols["es_fail_message"] = self._callback(ctypes.CFUNCTYPE(void, ptr), lambda _msg: self._exit(1))
+        symbols["es_fail_value_i64"] = self._callback(ctypes.CFUNCTYPE(void, i64, ptr), lambda _v, _s: self._exit(1))
+        symbols["es_fail_value_rat"] = self._callback(ctypes.CFUNCTYPE(void, ptr, ptr), lambda _v, _s: self._exit(1))
         symbols["malloc"] = self._callback(ctypes.CFUNCTYPE(ptr, ctypes.c_uint64), self._malloc)
         symbols["free"] = self._callback(ctypes.CFUNCTYPE(void, ptr), self._free)
         return symbols

@@ -23,11 +23,48 @@ _VALID_ORIGINS = {
     "bounded_type",
     "verb_requires",
     "loop_invariant",
+    "loop_measure",
+    "loop_condition",
     "branch_condition",
     "repeat_count",
     "promise",
+    "permanent_property",
+    "property_rule",
 }
-_VALID_ELIMINATIONS = {"overflow_check", "zero_divisor_check", "refinement_check"}
+_VALID_ELIMINATIONS = {
+    "overflow_check",
+    "zero_divisor_check",
+    "refinement_check",
+    "precondition_check",
+    "rule_check",
+}
+_VALID_PARAM_ATTRIBUTES = {"readonly", "nonnull"}
+
+
+def is_thing_type(type_name: str | None) -> bool:
+    return isinstance(type_name, str) and type_name.startswith("thing:") and len(type_name) > 6
+
+
+def thing_kind_name(type_name: str) -> str:
+    return type_name[6:]
+
+
+@dataclass(frozen=True)
+class KindLayout:
+    name: str
+    fields: tuple[tuple[str, str, bool, bool], ...]
+
+    def field_map(self) -> dict[str, tuple[int, str, bool, bool]]:
+        return {fname: (idx, ftype, is_perm, is_i64) for idx, (fname, ftype, is_perm, is_i64) in enumerate(self.fields)}
+
+    def to_dict(self):
+        return {
+            "name": self.name,
+            "fields": [
+                {"name": fname, "type": ftype, "permanent": is_perm, "i64": is_i64}
+                for fname, ftype, is_perm, is_i64 in self.fields
+            ],
+        }
 
 
 @dataclass(frozen=True)
@@ -110,22 +147,32 @@ class Function:
     span: Span | None = None
     attributes: tuple[str, ...] = ()
     param_intervals: tuple[tuple[str, dict], ...] = ()
+    param_attrs: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
     def to_dict(self):
-        return {"id": self.id, "name": self.name, "params": [v.to_dict() for v in self.params],
-                "return_type": self.return_type, "blocks": [b.to_dict() for b in self.blocks],
-                "effects": list(self.effects), "span": self.span.to_dict() if self.span else None,
-                "attributes": list(self.attributes),
-                "param_intervals": [[pid, dict(fact)] for pid, fact in self.param_intervals]}
+        data = {
+            "id": self.id, "name": self.name, "params": [v.to_dict() for v in self.params],
+            "return_type": self.return_type, "blocks": [b.to_dict() for b in self.blocks],
+            "effects": list(self.effects), "span": self.span.to_dict() if self.span else None,
+            "attributes": list(self.attributes),
+            "param_intervals": [[pid, dict(fact)] for pid, fact in self.param_intervals],
+        }
+        if self.param_attrs:
+            data["param_attrs"] = [[pid, list(attrs)] for pid, attrs in self.param_attrs]
+        return data
 
 
 @dataclass(frozen=True)
 class Module:
     name: str
     functions: tuple[Function, ...]
+    kinds: tuple[KindLayout, ...] = ()
 
     def to_dict(self):
-        return {"name": self.name, "functions": [fn.to_dict() for fn in self.functions]}
+        data = {"name": self.name, "functions": [fn.to_dict() for fn in self.functions]}
+        if self.kinds:
+            data["kinds"] = [k.to_dict() for k in self.kinds]
+        return data
 
 
 @dataclass(frozen=True)
@@ -636,9 +683,19 @@ def verified_interval_fact(instruction: Instruction, producers: Mapping[str, Ins
     return None
 
 
-def analyze_i64_values(function: Function, *, callee_i64_returns: set[str] | frozenset[str] = frozenset()) -> tuple[set[str], dict[str, tuple[dict, _Interval]], dict[str, dict]]:
+def analyze_i64_values(
+    function: Function,
+    *,
+    callee_i64_returns: set[str] | frozenset[str] = frozenset(),
+    kind_layouts: Mapping[str, KindLayout] | None = None,
+    callee_i64_params: Mapping[str, set[int] | frozenset[int]] | None = None,
+    blocked_i64_params: set[str] | frozenset[str] = frozenset(),
+) -> tuple[set[str], dict[str, tuple[dict, _Interval]], dict[str, dict]]:
     param_map = {param.id: param for param in function.params}
     param_ids = frozenset(param_map)
+    layout_map = dict(kind_layouts or {})
+    callee_params_map = dict(callee_i64_params or {})
+    blocked_params = frozenset(blocked_i64_params)
     producers = {
         ins.result.id: ins
         for block in function.blocks
@@ -666,6 +723,18 @@ def analyze_i64_values(function: Function, *, callee_i64_returns: set[str] | fro
                 if frac.denominator == 1 and _I64_MIN <= frac.numerator <= _I64_MAX:
                     const_ints[ins.result.id] = _interval_from_const(frac)
 
+    def _get_field_is_i64(ins: Instruction) -> bool:
+        if ins.opcode != "get_field" or len(ins.operands) < 2:
+            return False
+        thing_op, field_lit = ins.operands[0], ins.operands[1]
+        if not isinstance(thing_op, Value) or not is_thing_type(thing_op.type) or not isinstance(field_lit, Literal):
+            return False
+        layout = layout_map.get(thing_kind_name(thing_op.type))
+        if layout is None:
+            return False
+        finfo = layout.field_map().get(field_lit.value)
+        return bool(finfo is not None and finfo[3])
+
     def interval_for(value_id: str) -> _Interval | None:
         if value_id in verified:
             return verified[value_id][1]
@@ -674,15 +743,20 @@ def analyze_i64_values(function: Function, *, callee_i64_returns: set[str] | fro
     i64_values: set[str] = set()
     for vid, (fact, iv) in verified.items():
         if vid in param_ids:
-            if _interval_fits_i64(iv):
+            if vid not in blocked_params and _interval_fits_i64(iv):
                 i64_values.add(vid)
             continue
         ins = producers[vid]
         if ins.opcode in {"const", "copy", "phi", "add", "sub", "mul", "neg", "abs"} and _interval_fits_i64(iv):
             i64_values.add(vid)
+        elif ins.opcode == "get_field" and _get_field_is_i64(ins) and _interval_fits_i64(iv):
+            i64_values.add(vid)
         elif (ins.opcode == "call" and ins.operands and isinstance(ins.operands[0], Literal)
                 and ins.operands[0].type == "function" and ins.operands[0].value in callee_i64_returns
                 and _interval_fits_i64(iv)):
+            i64_values.add(vid)
+    for vid, ins in producers.items():
+        if ins.opcode == "get_field" and ins.result.type == _NUM and _get_field_is_i64(ins):
             i64_values.add(vid)
     i64_values.update(const_ints)
 
@@ -694,6 +768,11 @@ def analyze_i64_values(function: Function, *, callee_i64_returns: set[str] | fro
                 continue
             ins = producers[vid]
             if ins.opcode == "const":
+                continue
+            if ins.opcode == "get_field":
+                if not _get_field_is_i64(ins):
+                    i64_values.remove(vid)
+                    changed = True
                 continue
             if ins.opcode == "call":
                 callee_id = ins.operands[0].value if ins.operands and isinstance(ins.operands[0], Literal) else None
@@ -773,6 +852,20 @@ def analyze_i64_values(function: Function, *, callee_i64_returns: set[str] | fro
                     used_const_i64.add(r_id)
                 elif r_id in non_const_i64 and l_id in const_ints:
                     used_const_i64.add(l_id)
+            elif ins.opcode == "call" and ins.operands and isinstance(ins.operands[0], Literal):
+                wanted_idxs = callee_params_map.get(ins.operands[0].value, ())
+                for arg_idx, arg_op in enumerate(ins.operands[1:]):
+                    if arg_idx in wanted_idxs and isinstance(arg_op, Value) and arg_op.id in const_ints:
+                        used_const_i64.add(arg_op.id)
+            elif ins.opcode == "set_field" and len(ins.operands) == 3:
+                thing_op, field_lit, val_op = ins.operands
+                if (isinstance(thing_op, Value) and is_thing_type(thing_op.type)
+                        and isinstance(field_lit, Literal) and isinstance(val_op, Value)
+                        and val_op.id in const_ints):
+                    layout = layout_map.get(thing_kind_name(thing_op.type))
+                    finfo = layout.field_map().get(field_lit.value) if layout is not None else None
+                    if finfo is not None and finfo[3]:
+                        used_const_i64.add(val_op.id)
             elif ins.opcode == "div" and ins.result is not None and ins.result.id in nonzero_divs:
                 l_id, r_id = ins.operands[0].id, ins.operands[1].id
                 if (l_id in non_const_i64 or l_id in const_ints) and (r_id in non_const_i64 or r_id in const_ints):
@@ -819,28 +912,306 @@ def _function_id_for(prefix: str, name: str, used: set[str]) -> str:
     return candidate
 
 
-def _prove_preconditions_for_program(program, compiler) -> bool:
-    if (compiler is None or getattr(compiler, "allow_assumptions", False)
+def _collect_call_sites(program, compiler) -> tuple[dict[int, list[tuple[object, object]]], dict[int, set[object]]]:
+    from ..prover import SAbs, SAssign, SBin, SBool, SCall, SCmp, SCreate, SField, SIf, SLoop, SNeg, SNot, SRefinementCheck, SReturn, SSeq, SWorkout
+    from ..compiler import SOutput
+
+    call_sites: dict[int, list[tuple[object, object]]] = {}
+    owner_lines: dict[int, set[object]] = {}
+    visited: set[int] = set()
+
+    def walk(node, owner_id: int | None):
+        if node is None or id(node) in visited:
+            return
+        visited.add(id(node))
+        nline = getattr(node, "line", None)
+        if owner_id is not None and nline is not None:
+            owner_lines.setdefault(owner_id, set()).add(id(nline))
+        if isinstance(node, SCall):
+            callee = getattr(node, "proc", None)
+            if callee is not None:
+                call_sites.setdefault(id(callee), []).append((owner_id, id(nline) if nline is not None else None))
+            for a in getattr(node, "args", ()):
+                walk(a, owner_id)
+        elif isinstance(node, SWorkout):
+            callee = getattr(node, "workout", None)
+            if callee is not None:
+                call_sites.setdefault(id(callee), []).append((owner_id, id(nline) if nline is not None else None))
+            for a in getattr(node, "args", ()):
+                walk(a, owner_id)
+        elif isinstance(node, SSeq):
+            for st in node.steps:
+                walk(st, owner_id)
+        elif isinstance(node, SAssign):
+            walk(node.expr, owner_id)
+            if node.target_kind == "field":
+                walk(node.target, owner_id)
+        elif isinstance(node, SCreate):
+            for _, fexpr in getattr(node, "fields", ()):
+                walk(fexpr, owner_id)
+        elif isinstance(node, SField):
+            walk(node.target, owner_id)
+        elif isinstance(node, SReturn):
+            walk(node.expr, owner_id)
+        elif isinstance(node, SRefinementCheck):
+            walk(node.val_sym, owner_id)
+        elif isinstance(node, SOutput):
+            for e in getattr(node, "exprs", ()):
+                walk(e, owner_id)
+        elif isinstance(node, SIf):
+            for cond, body in node.branches:
+                walk(cond, owner_id)
+                for st in body:
+                    walk(st, owner_id)
+            for st in node.else_steps:
+                walk(st, owner_id)
+        elif isinstance(node, SLoop):
+            walk(node.count_expr, owner_id)
+            walk(node.cond, owner_id)
+            for st in node.body:
+                walk(st, owner_id)
+        elif isinstance(node, SBin):
+            walk(node.left, owner_id)
+            walk(node.right, owner_id)
+        elif isinstance(node, SCmp):
+            walk(node.left, owner_id)
+            walk(node.right, owner_id)
+        elif isinstance(node, SBool):
+            for part in node.parts:
+                walk(part, owner_id)
+        elif isinstance(node, (SNeg, SAbs, SNot)):
+            walk(node.inner, owner_id)
+
+    for step in getattr(program, "steps", ()):
+        walk(getattr(step, "sym", None), None)
+    if compiler is not None:
+        for _, obj in _collect_callable_graph(compiler):
+            for st in getattr(obj, "sym_body", None) or ():
+                walk(st, id(obj))
+    return call_sites, owner_lines
+
+
+def _verified_preconditions_by_callable(program, compiler, *, use_proof_facts: bool = True) -> dict[int, bool]:
+    if (not use_proof_facts or compiler is None
+            or getattr(compiler, "allow_assumptions", False)
             or getattr(compiler, "assumptions", None)
             or getattr(compiler, "unfinished", None)):
-        return False
-    procs_obj = getattr(compiler, "procs", None)
-    workouts_obj = getattr(compiler, "workouts", None)
-    proc_items = procs_obj.values() if hasattr(procs_obj, "values") else (procs_obj or ())
-    workout_items = workouts_obj.values() if hasattr(workouts_obj, "values") else (workouts_obj or ())
-    has_pre = any(getattr(proc, "pre_clauses", ()) for proc in proc_items) or any(
-        getattr(workout, "pre_clauses", ()) for workout in workout_items
-    )
-    if not has_pre:
-        return False
+        return {}
+    callables = _collect_callable_graph(compiler)
+    with_pre = [obj for _, obj in callables if getattr(obj, "pre_clauses", ())]
+    if not with_pre:
+        return {}
+    call_sites, owner_lines = _collect_call_sites(program, compiler)
     from ..prover import Verifier
     verifier = Verifier(compiler, check_rules=False)
     top_syms = tuple(getattr(step, "sym", None) for step in program.steps)
-    pre_results = verifier.verify_program(top_syms)
-    return all(res.status == "holds" and not res.assumptions for res in pre_results)
+    pre_results = list(verifier.verify_program(top_syms))
+    compiler_results = list(getattr(compiler, "proof_results", ()) or ())
+    all_results = pre_results + compiler_results
+    bad_lines = {
+        id(res.line) for res in all_results
+        if (res.status != "holds" or res.assumptions) and res.line is not None
+    }
+    has_global_bad = any(
+        (res.status != "holds" or res.assumptions) and res.line is None
+        for res in all_results
+    )
+    if has_global_bad:
+        return {id(obj): False for obj in with_pre}
+    verified_map: dict[int, bool] = {}
+    for obj in with_pre:
+        sites = call_sites.get(id(obj), [])
+        if not sites:
+            verified_map[id(obj)] = False
+            continue
+        ok = True
+        for owner_id, cline_id in sites:
+            if cline_id is None or cline_id in bad_lines:
+                ok = False
+                break
+            if owner_id is not None and (owner_lines.get(owner_id, set()) & bad_lines):
+                ok = False
+                break
+        verified_map[id(obj)] = ok
+    return verified_map
 
 
-def _compute_function_attributes(compiler, callable_obj, effects: set[str], *, is_workout: bool = False, contract=None) -> tuple[str, ...]:
+def _prove_preconditions_for_program(program, compiler) -> bool:
+    verified = _verified_preconditions_by_callable(program, compiler, use_proof_facts=True)
+    return bool(verified) and all(verified.values())
+
+
+def _extract_field_rule_interval(rule, kind_name: str, field_name: str, is_permanent: bool) -> _Interval | None:
+    from ..prover import SBool, SCmp, SConst, SField, SNot, SVar
+
+    sym = getattr(rule, "sym", None)
+    if sym is None:
+        return None
+    line = getattr(rule, "line", None)
+    lnum = getattr(line, "number", 1) if line is not None else 1
+    ltext = getattr(rule, "text", "").strip() or (getattr(line, "text", "").strip() if line is not None else "")
+    origin = "permanent_property" if is_permanent else "property_rule"
+    prov = ((origin, lnum, ltext),)
+
+    def extract(node, negated: bool) -> _Interval | None:
+        if isinstance(node, SNot):
+            return extract(node.inner, not negated)
+        if isinstance(node, SBool):
+            if (node.op == "and" and not negated) or (node.op == "or" and negated):
+                merged: _Interval | None = None
+                for part in node.parts:
+                    sub = extract(part, negated)
+                    if sub is not None:
+                        merged = _interval_intersect(merged, sub)
+                return merged
+            return None
+        if not isinstance(node, SCmp):
+            return None
+        op = node.op
+        if negated:
+            op = {"==": "!=", "!=": "==", "<": ">=", "<=": ">", ">": "<=", ">=": "<"}.get(op)
+            if op is None:
+                return None
+        left, right = node.left, node.right
+        if (isinstance(left, SField) and isinstance(left.target, SVar)
+                and left.prop == field_name and isinstance(right, SConst)
+                and not isinstance(right.value, bool) and isinstance(right.value, (int, Fraction))):
+            bound = Fraction(right.value)
+        elif (isinstance(right, SField) and isinstance(right.target, SVar)
+                and right.prop == field_name and isinstance(left, SConst)
+                and not isinstance(left.value, bool) and isinstance(left.value, (int, Fraction))):
+            op = {"==": "==", "!=": "!=", "<": ">", "<=": ">=", ">": "<", ">=": "<="}[op]
+            bound = Fraction(left.value)
+        else:
+            return None
+        if op == "==":
+            return _tighten_interval(_Interval(bound, True, bound, True, bound.denominator == 1, bound != 0, prov))
+        if op == "!=":
+            if bound == 0:
+                return _Interval(None, True, None, True, False, True, prov)
+            return None
+        if op == ">=":
+            return _tighten_interval(_Interval(bound, True, None, True, False, bound > 0, prov))
+        if op == ">":
+            return _tighten_interval(_Interval(bound, False, None, True, False, bound >= 0, prov))
+        if op == "<=":
+            return _tighten_interval(_Interval(None, True, bound, True, False, bound < 0, prov))
+        if op == "<":
+            return _tighten_interval(_Interval(None, True, bound, False, False, bound <= 0, prov))
+        return None
+
+    return extract(sym, False)
+
+
+def _collect_kind_layouts_and_rules(
+    program,
+    compiler,
+    *,
+    use_proof_facts: bool = True,
+    trust_program_rules: bool = True,
+) -> tuple[dict[str, KindLayout], dict[str, dict[str, _Interval]], dict[str, list], set[int]]:
+    if compiler is None:
+        return {}, {}, {}, set()
+    from ..prover import SCall, SCreate, SNoop
+    kinds_dict = getattr(compiler, "kinds", None) or {}
+    rule_line_ids: set[int] = set()
+    rule_order_by_kind: dict[str, list] = {}
+    rule_lines_by_kind: dict[str, set[int]] = {}
+    for kname, K in kinds_dict.items():
+        if kname.startswith("\0"):
+            continue
+        rules = list(getattr(K, "rules", ()) or ())
+        rule_order_by_kind[kname] = rules
+        for r in rules:
+            rline = getattr(r, "line", None)
+            if rline is not None:
+                rule_line_ids.add(id(rline))
+                rule_lines_by_kind.setdefault(kname, set()).add(id(rline))
+
+    first_use_idx: dict[str, int] = {}
+    rule_step_idx: dict[int, int] = {}
+    for idx, step in enumerate(getattr(program, "steps", ())):
+        sline = getattr(step, "line", None)
+        sym = getattr(step, "sym", None)
+        if sline is not None and id(sline) in rule_line_ids and isinstance(sym, SNoop):
+            rule_step_idx[id(sline)] = idx
+        if isinstance(sym, SCreate) and sym.kind not in first_use_idx:
+            first_use_idx[sym.kind] = idx
+        elif isinstance(sym, SCall):
+            for p in getattr(getattr(sym, "proc", None), "params", ()):
+                if p.type in kinds_dict and p.type not in first_use_idx:
+                    first_use_idx[p.type] = idx
+
+    temp_lowerer = _Lowerer("<kinds>", compiler=compiler, use_proof_facts=use_proof_facts)
+    layouts: dict[str, KindLayout] = {}
+    field_rule_intervals: dict[str, dict[str, _Interval]] = {}
+    kind_active_rules: dict[str, list] = {}
+    for kname, K in kinds_dict.items():
+        if kname.startswith("\0") or getattr(K, "parent", None) is not None or getattr(K, "is_record", False):
+            continue
+        if getattr(K, "history_rules", ()) or getattr(K, "props", None):
+            continue
+        perm = set(getattr(K, "permanent_fields", ()) or ())
+        if not perm:
+            continue
+        fields_spec = []
+        supported_kind = True
+        for fname, ftype in getattr(K, "fields", {}).items():
+            resolved, ref_iv = temp_lowerer._resolve_numeric_refinement(ftype)
+            if resolved not in {_NUM, _BOOL, _PERCENT}:
+                supported_kind = False
+                break
+            field_is_i64 = bool(
+                use_proof_facts and trust_program_rules
+                and resolved == _NUM and ref_iv is not None and _interval_fits_i64(ref_iv)
+            )
+            fields_spec.append((fname, resolved, fname in perm, field_is_i64))
+        if not supported_kind or not fields_spec:
+            continue
+        layouts[kname] = KindLayout(kname, tuple(fields_spec))
+        rules = rule_order_by_kind.get(kname, [])
+        kind_active_rules[kname] = rules
+        if not use_proof_facts or not trust_program_rules:
+            continue
+        first_idx = first_use_idx.get(kname, 10**9)
+        fmap: dict[str, _Interval] = {}
+        for fname, ftype in getattr(K, "fields", {}).items():
+            resolved, ref_iv = temp_lowerer._resolve_numeric_refinement(ftype)
+            if resolved != _NUM:
+                continue
+            merged = ref_iv
+            for r in rules:
+                rline = getattr(r, "line", None)
+                ridx = rule_step_idx.get(id(rline), -1) if rline is not None else -1
+                if ridx > first_idx:
+                    continue
+                riv = _extract_field_rule_interval(r, kname, fname, fname in perm)
+                if riv is not None:
+                    merged = _interval_intersect(merged, riv)
+            if merged is not None and merged.provenance:
+                fmap[fname] = merged
+        if fmap:
+            field_rule_intervals[kname] = fmap
+    active_rule_line_ids = {
+        lid for kname in layouts for lid in rule_lines_by_kind.get(kname, ())
+    }
+    return layouts, field_rule_intervals, kind_active_rules, active_rule_line_ids
+
+
+def _compute_function_attributes(
+    compiler,
+    callable_obj,
+    effects: set[str],
+    *,
+    is_workout: bool = False,
+    contract=None,
+    has_unproved_while: bool = False,
+    reads_things: bool = False,
+    writes_things: bool = False,
+    use_proof_facts: bool = True,
+) -> tuple[str, ...]:
+    if not use_proof_facts:
+        return ()
     if (compiler is not None and (getattr(compiler, "allow_assumptions", False)
             or getattr(compiler, "assumptions", None)
             or getattr(compiler, "unfinished", None))):
@@ -851,18 +1222,23 @@ def _compute_function_attributes(compiler, callable_obj, effects: set[str], *, i
         or getattr(callable_obj, "never_fails_line", None) is not None
     )
     if never_fails_proved and "may_fail" not in effects and "io" not in effects:
-        attrs.extend(["nounwind", "willreturn"])
+        attrs.append("nounwind")
+        if not has_unproved_while:
+            attrs.append("willreturn")
     has_external = bool(getattr(callable_obj, "actual_effects", None))
     no_io = "io" not in effects and not has_external
     changes_nothing = bool(
-        (contract is not None and not getattr(contract, "changes_only", ()) and not getattr(contract, "allowed_effects", frozenset()))
-        or (getattr(callable_obj, "changes_line", None) is not None and not getattr(callable_obj, "changes_only", None))
-        or (is_workout and not getattr(callable_obj, "written_fields_set", None) and not getattr(callable_obj, "written_globals_set", None))
+        not writes_things and (
+            (contract is not None and not getattr(contract, "changes_only", ()) and not getattr(contract, "allowed_effects", frozenset()))
+            or (getattr(callable_obj, "changes_line", None) is not None and not getattr(callable_obj, "changes_only", None))
+            or (is_workout and not getattr(callable_obj, "written_fields_set", None) and not getattr(callable_obj, "written_globals_set", None))
+        )
     )
     param_names = {getattr(p, "name", None) for p in getattr(callable_obj, "params", ())}
     non_param_reads = set(getattr(callable_obj, "read_sources", None) or ()) - param_names
     reads_nothing = (
-        not non_param_reads
+        not reads_things
+        and not non_param_reads
         and not getattr(callable_obj, "result_field_deps", None)
         and not getattr(callable_obj, "result_global_deps", None)
     )
@@ -887,16 +1263,28 @@ def _lower_single_callable(
     callee_return_intervals: dict[str, _Interval],
     is_workout: bool = False,
     contract=None,
+    use_proof_facts: bool = True,
+    kind_layouts: Mapping[str, KindLayout] | None = None,
+    kind_rule_intervals: Mapping[str, Mapping[str, _Interval]] | None = None,
+    kind_active_rules: Mapping[str, list] | None = None,
+    preconditions_by_callable: Mapping[int, bool] | None = None,
+    emit_runtime_pre_check: bool = False,
 ) -> tuple[Function, _Interval | None]:
     params_meta = getattr(callable_obj, "params", ())
     line = getattr(callable_obj, "line", None)
     span = _span(line, source)
+    layouts = dict(kind_layouts or {})
     emitter = _Lowerer(
         source, (), (), 0, fold_constants,
         compiler=compiler,
         preconditions_verified=preconditions_verified,
         callee_map=callee_map,
         callee_return_intervals=callee_return_intervals,
+        use_proof_facts=use_proof_facts,
+        kind_layouts=layouts,
+        kind_rule_intervals=kind_rule_intervals,
+        kind_active_rules=kind_active_rules,
+        preconditions_by_callable=preconditions_by_callable,
     )
     raw_ret = getattr(callable_obj, "type", None) if is_workout else getattr(callable_obj, "return_type", None)
     if raw_ret is None:
@@ -908,35 +1296,65 @@ def _lower_single_callable(
     emitter.return_type = resolved_ret
     ir_params: list[Value] = []
     param_slots: set[str] = set()
+    thing_params: dict[str, str] = {}
     for index, param in enumerate(params_meta):
-        resolved_type, ref_iv = emitter._resolve_numeric_refinement(param.type)
-        if resolved_type not in _SUPPORTED:
-            raise UnsupportedSemanticsError(f"Unsupported parameter type {param.type!r} in {fn_name!r}.")
+        if param.type in layouts:
+            resolved_type = f"thing:{param.type}"
+            ref_iv = None
+            thing_params[param.name] = f"p{index}"
+        else:
+            resolved_type, ref_iv = emitter._resolve_numeric_refinement(param.type)
+            if resolved_type not in _SUPPORTED:
+                raise UnsupportedSemanticsError(f"Unsupported parameter type {param.type!r} in {fn_name!r}.")
         pval = Value(f"p{index}", resolved_type)
         ir_params.append(pval)
         emitter.param_ids.add(pval.id)
         emitter.values[param.name] = pval
         param_slots.add(param.name)
         if resolved_type == _NUM:
-            if ref_iv is not None:
+            if use_proof_facts and ref_iv is not None:
                 emitter.intervals[pval.id] = ref_iv
                 emitter.slot_intervals[param.name] = ref_iv
+            elif not use_proof_facts and ref_iv is not None and ref_iv.whole:
+                w_iv = _Interval(None, True, None, True, True, False, ())
+                emitter.intervals[pval.id] = w_iv
+                emitter.slot_intervals[param.name] = w_iv
             if param.type in emitter.refinements:
                 emitter.slot_refinements[param.name] = param.type
-    if preconditions_verified and getattr(callable_obj, "pre_clauses", ()):
-        for clause_sym, clause_line in getattr(callable_obj, "pre_clauses", ()):
+    pre_clauses = getattr(callable_obj, "pre_clauses", ())
+    if use_proof_facts and preconditions_verified and pre_clauses:
+        for clause_sym, clause_line in pre_clauses:
             lnum = getattr(clause_line, "number", 1) if clause_line is not None else 1
             ltext = getattr(clause_line, "text", "").strip() if clause_line is not None else ""
             extracted = _extract_cond_intervals(clause_sym, "verb_requires", lnum, ltext)
             for slot, iv in extracted.items():
                 if slot in param_slots:
                     emitter._constrain_slot(slot, iv)
+    elif emit_runtime_pre_check and pre_clauses:
+        owner_label = f"the {fn_name}" if is_workout else fn_name
+        for clause_sym, clause_line in pre_clauses:
+            cspan = _span(clause_line, source) if clause_line is not None else span
+            raw_text = getattr(clause_line, "text", "").strip().rstrip(".") if clause_line is not None else ""
+            cleaned = raw_text
+            for prefix in ("This verb works only when ", "This value works only when ", "this verb works only when ", "this value works only when "):
+                if cleaned.startswith(prefix):
+                    cleaned = cleaned[len(prefix):]
+                    break
+            cond_val = emitter.expression(clause_sym, cspan)
+            ok_id = emitter.new_block_id()
+            fail_id = emitter.new_block_id()
+            emitter.finish(Instruction("branch", None, (cond_val, Literal("block", ok_id), Literal("block", fail_id)), cspan))
+            emitter.start(fail_id)
+            emitter.emit_fail_message(f'"{owner_label}" works only when {cleaned}.', cspan)
+            emitter.jump_to(ok_id, cspan)
+            emitter.start(ok_id)
     param_intervals: list[tuple[str, dict]] = []
-    for param, pval in zip(params_meta, ir_params):
-        if pval.type == _NUM:
-            piv = emitter.slot_intervals.get(param.name) or emitter.intervals.get(pval.id)
-            if piv is not None and piv.provenance and (_interval_fits_i64(piv) or piv.nonzero):
-                param_intervals.append((pval.id, _build_interval_fact(pval.id, piv, (), {})))
+    if use_proof_facts:
+        for param, pval in zip(params_meta, ir_params):
+            if pval.type == _NUM:
+                piv = emitter.slot_intervals.get(param.name) or emitter.intervals.get(pval.id)
+                if piv is not None and piv.provenance and (_interval_fits_i64(piv) or piv.nonzero):
+                    param_intervals.append((pval.id, _build_interval_fact(pval.id, piv, (), {})))
 
     sym_body = getattr(callable_obj, "sym_body", None)
     if sym_body:
@@ -949,7 +1367,42 @@ def _lower_single_callable(
     else:
         raise UnsupportedSemanticsError(f"{'Workout' if is_workout else 'Verb'} {fn_name!r} has no symbolic body.")
 
-    attrs = _compute_function_attributes(compiler, callable_obj, emitter.effects, is_workout=is_workout, contract=contract)
+    written_thing_params = {
+        ins.operands[0].id
+        for blk in emitter.blocks
+        for ins in blk.instructions
+        if ins.opcode == "set_field" and ins.operands and isinstance(ins.operands[0], Value)
+    }
+    reads_things = any(
+        ins.opcode == "get_field"
+        for blk in emitter.blocks
+        for ins in blk.instructions
+    )
+    writes_things = any(
+        ins.opcode == "set_field"
+        for blk in emitter.blocks
+        for ins in blk.instructions
+    )
+    param_attrs_list: list[tuple[str, tuple[str, ...]]] = []
+    if use_proof_facts:
+        for pval in ir_params:
+            if is_thing_type(pval.type):
+                pattrs = ["nonnull"]
+                if pval.id not in written_thing_params:
+                    pattrs.insert(0, "readonly")
+                param_attrs_list.append((pval.id, tuple(pattrs)))
+
+    attrs = _compute_function_attributes(
+        compiler,
+        callable_obj,
+        emitter.effects,
+        is_workout=is_workout,
+        contract=contract,
+        has_unproved_while=emitter.has_unproved_while,
+        reads_things=reads_things,
+        writes_things=writes_things,
+        use_proof_facts=use_proof_facts,
+    )
     fn = Function(
         fn_id,
         fn_name,
@@ -960,6 +1413,7 @@ def _lower_single_callable(
         span,
         attributes=attrs,
         param_intervals=tuple(param_intervals),
+        param_attrs=tuple(param_attrs_list),
     )
     ret_iv = _interval_join(emitter.return_intervals) if resolved_ret == _NUM and emitter.return_intervals else None
     return fn, ret_iv
@@ -1021,6 +1475,7 @@ def _callable_deps(is_workout: bool, obj) -> set[int]:
                 walk(st)
         elif isinstance(node, SLoop):
             walk(node.count_expr)
+            walk(node.cond)
             for st in node.body:
                 walk(st)
         elif isinstance(node, SBin):
@@ -1067,7 +1522,15 @@ def _topo_sort_callables(items):
     return result
 
 
-def lower_program(program, *, source_name=None, parallel_workers=0, fold_constants=False, emit_functions=False):
+def lower_program(
+    program,
+    *,
+    source_name=None,
+    parallel_workers=0,
+    fold_constants=False,
+    emit_functions=False,
+    use_proof_facts=True,
+):
     if isinstance(parallel_workers, bool) or not isinstance(parallel_workers, int) or parallel_workers < 0 or parallel_workers > 64:
         raise ValueError("parallel_workers must be a whole number from 0 through 64.")
     source = source_name
@@ -1082,21 +1545,37 @@ def lower_program(program, *, source_name=None, parallel_workers=0, fold_constan
         for index, step in enumerate(program.steps)
         if isinstance(getattr(step, "sym", None), SPromise)
     }
-    if promise_steps:
+    if promise_steps and use_proof_facts:
         from .._proof_facts import export_verified_facts
         facts = export_verified_facts(program)
     else:
         facts = ()
     compiler = getattr(program, "compiler", None)
-    preconditions_verified = _prove_preconditions_for_program(program, compiler)
+    pre_by_callable = _verified_preconditions_by_callable(program, compiler, use_proof_facts=use_proof_facts)
+    preconditions_verified = bool(pre_by_callable) and all(pre_by_callable.values())
+    kind_layouts, kind_rule_intervals, kind_active_rules, rule_line_ids = _collect_kind_layouts_and_rules(
+        program, compiler, use_proof_facts=use_proof_facts, trust_program_rules=True
+    )
     callee_map: dict[int, Function] = {}
     callee_return_intervals: dict[str, _Interval] = {}
     extra_functions: list[Function] = []
-    if emit_functions and compiler is not None:
+    if compiler is not None:
+        callables = _topo_sort_callables(_collect_callable_graph(compiler))
         used_ids: set[str] = set()
-        for is_w, obj in _topo_sort_callables(_collect_callable_graph(compiler)):
+        for is_w, obj in callables:
+            needs_separate = bool(emit_functions)
+            if not needs_separate:
+                if not is_w and getattr(obj, "return_type", None) is not None:
+                    needs_separate = True
+                elif is_w and len(getattr(obj, "sym_body", ()) or ()) > 1:
+                    needs_separate = True
+                elif any(p.type in kind_layouts for p in getattr(obj, "params", ())):
+                    needs_separate = True
+            if not needs_separate:
+                continue
             name = obj.name if is_w else obj.verb
             fn_id = _function_id_for("workout" if is_w else "verb", name, used_ids)
+            fn_pre_ok = bool(pre_by_callable.get(id(obj), False))
             try:
                 fn, ret_iv = _lower_single_callable(
                     obj,
@@ -1104,11 +1583,17 @@ def lower_program(program, *, source_name=None, parallel_workers=0, fold_constan
                     fn_name=name,
                     source=source,
                     compiler=compiler,
-                    preconditions_verified=preconditions_verified,
+                    preconditions_verified=fn_pre_ok,
                     fold_constants=fold_constants,
                     callee_map=callee_map,
                     callee_return_intervals=callee_return_intervals,
                     is_workout=is_w,
+                    use_proof_facts=use_proof_facts,
+                    kind_layouts=kind_layouts,
+                    kind_rule_intervals=kind_rule_intervals,
+                    kind_active_rules=kind_active_rules,
+                    preconditions_by_callable=pre_by_callable,
+                    emit_runtime_pre_check=False,
                 )
             except UnsupportedSemanticsError:
                 continue
@@ -1120,18 +1605,43 @@ def lower_program(program, *, source_name=None, parallel_workers=0, fold_constan
         source, promise_steps, facts, parallel_workers, fold_constants,
         compiler=compiler, preconditions_verified=preconditions_verified,
         callee_map=callee_map, callee_return_intervals=callee_return_intervals,
+        use_proof_facts=use_proof_facts,
+        kind_layouts=kind_layouts,
+        kind_rule_intervals=kind_rule_intervals,
+        kind_active_rules=kind_active_rules,
+        rule_line_ids=rule_line_ids,
+        preconditions_by_callable=pre_by_callable,
     )
     emitter.lower_steps(program.steps)
     span = emitter.spans[0] if emitter.spans else Span(source, 1, 0, 0)
     if not emitter.block_terminated:
         emitter.finish(Instruction("return", None, (), span))
     main_fn = Function("main", "main", (), "nothing", tuple(emitter.blocks), tuple(sorted(emitter.effects)), span)
-    module = Module(module_name, (*extra_functions, main_fn))
+    all_fns = (*extra_functions, main_fn)
+    used_kinds = {
+        thing_kind_name(v.type)
+        for fn in all_fns
+        for v in (
+            *fn.params,
+            *(ins.result for blk in fn.blocks for ins in blk.instructions if ins.result is not None),
+        )
+        if is_thing_type(v.type)
+    }
+    module_kinds = tuple(kind_layouts[k] for k in sorted(used_kinds) if k in kind_layouts)
+    module = Module(module_name, all_fns, kinds=module_kinds)
     verify_module(module)
     return module
 
 
-def lower_callable_target(program, target_name: str, *, source_name: str | None = None, fold_constants: bool = False) -> tuple[Module, str]:
+def lower_callable_target(
+    program,
+    target_name: str,
+    *,
+    source_name: str | None = None,
+    fold_constants: bool = False,
+    use_proof_facts: bool = True,
+    caller_checked_preconditions: bool = False,
+) -> tuple[Module, str]:
     compiler = getattr(program, "compiler", None)
     if compiler is None:
         raise UnsupportedSemanticsError("Compiled program has no compiler metadata.")
@@ -1151,10 +1661,10 @@ def lower_callable_target(program, target_name: str, *, source_name: str | None 
         target_obj = workout
     else:
         raise UnsupportedSemanticsError(f"No verb or worked-out value named {target_name!r} was found.")
-    preconditions_verified = _prove_preconditions_for_program(program, compiler) or bool(getattr(compiler, "proof_results", ()))
-    if (getattr(compiler, "allow_assumptions", False) or getattr(compiler, "assumptions", None)
-            or getattr(compiler, "unfinished", None)):
-        preconditions_verified = False
+    pre_by_callable = _verified_preconditions_by_callable(program, compiler, use_proof_facts=use_proof_facts)
+    kind_layouts, kind_rule_intervals, kind_active_rules, _ = _collect_kind_layouts_and_rules(
+        program, compiler, use_proof_facts=use_proof_facts, trust_program_rules=caller_checked_preconditions
+    )
     callee_map: dict[int, Function] = {}
     callee_return_intervals: dict[str, _Interval] = {}
     functions: list[Function] = []
@@ -1164,6 +1674,10 @@ def lower_callable_target(program, target_name: str, *, source_name: str | None 
         name = obj.name if is_w else obj.verb
         is_target = id(obj) == id(target_obj)
         fn_id = _function_id_for("workout" if is_w else "verb", name, used_ids)
+        if is_target:
+            fn_pre_ok = bool(use_proof_facts and caller_checked_preconditions)
+        else:
+            fn_pre_ok = bool(pre_by_callable.get(id(obj), False))
         try:
             fn, ret_iv = _lower_single_callable(
                 obj,
@@ -1171,11 +1685,17 @@ def lower_callable_target(program, target_name: str, *, source_name: str | None 
                 fn_name=name,
                 source=source,
                 compiler=compiler,
-                preconditions_verified=preconditions_verified,
+                preconditions_verified=fn_pre_ok,
                 fold_constants=fold_constants,
                 callee_map=callee_map,
                 callee_return_intervals=callee_return_intervals,
                 is_workout=is_w,
+                use_proof_facts=use_proof_facts,
+                kind_layouts=kind_layouts,
+                kind_rule_intervals=kind_rule_intervals,
+                kind_active_rules=kind_active_rules,
+                preconditions_by_callable=pre_by_callable,
+                emit_runtime_pre_check=(is_target and not fn_pre_ok),
             )
         except UnsupportedSemanticsError:
             if is_target:
@@ -1190,7 +1710,17 @@ def lower_callable_target(program, target_name: str, *, source_name: str | None 
     if entry_id is None:
         raise UnsupportedSemanticsError(f"Callable {target_name!r} could not be lowered to native ES-IR.")
     module_name = PurePath(source).stem if source not in ("<callable>", "") else "callable"
-    module = Module(module_name, tuple(functions))
+    used_kinds = {
+        thing_kind_name(v.type)
+        for fn in functions
+        for v in (
+            *fn.params,
+            *(ins.result for blk in fn.blocks for ins in blk.instructions if ins.result is not None),
+        )
+        if is_thing_type(v.type)
+    }
+    module_kinds = tuple(kind_layouts[k] for k in sorted(used_kinds) if k in kind_layouts)
+    module = Module(module_name, tuple(functions), kinds=module_kinds)
     verify_module(module)
     return module, entry_id
 
@@ -1629,10 +2159,28 @@ def lower_callable_revision(contract, implementation, type_prelude: str = "", *,
 
 
 class _Lowerer:
-    def __init__(self, source, promise_steps=(), proof_facts=(), parallel_workers=0, fold_constants=False, compiler=None, preconditions_verified=False, callee_map=None, callee_return_intervals=None):
+    def __init__(
+        self,
+        source,
+        promise_steps=(),
+        proof_facts=(),
+        parallel_workers=0,
+        fold_constants=False,
+        compiler=None,
+        preconditions_verified=False,
+        callee_map=None,
+        callee_return_intervals=None,
+        use_proof_facts=True,
+        kind_layouts=None,
+        kind_rule_intervals=None,
+        kind_active_rules=None,
+        rule_line_ids=None,
+        preconditions_by_callable=None,
+    ):
         self.fold_constants = fold_constants
         self.source = source
         self.compiler = compiler
+        self.use_proof_facts = bool(use_proof_facts)
         self.refinements = getattr(compiler, "refinements", {}) or {}
         self.compiler_proof_results = tuple(getattr(compiler, "proof_results", ()) or ())
         self.allow_assumptions = bool(
@@ -1640,7 +2188,19 @@ class _Lowerer:
             or getattr(compiler, "assumptions", None)
             or getattr(compiler, "unfinished", None)
         )
-        self.preconditions_verified = bool(preconditions_verified) and not self.allow_assumptions
+        self.preconditions_verified = bool(preconditions_verified) and not self.allow_assumptions and self.use_proof_facts
+        self.preconditions_by_callable: dict[int, bool] = dict(preconditions_by_callable or {})
+        self.kind_layouts: dict[str, KindLayout] = dict(kind_layouts or {})
+        self.kind_rule_intervals: dict[str, dict[str, _Interval]] = {
+            k: dict(v) for k, v in (kind_rule_intervals or {}).items()
+        }
+        self.kind_active_rules: dict[str, list] = {
+            k: list(v) for k, v in (kind_active_rules or {}).items()
+        }
+        self.rule_line_ids: set[int] = set(rule_line_ids or ())
+        self.activated_rule_lines: set[int] = set()
+        self.named_things: dict[str, Value] = {}
+        self.has_unproved_while: bool = False
         self.callee_map: dict[int, Function] = dict(callee_map or {})
         self.callee_return_intervals: dict[str, _Interval] = dict(callee_return_intervals or {})
         self.param_ids: set[str] = set()
@@ -1668,6 +2228,16 @@ class _Lowerer:
         self.parallel_workers = parallel_workers
         self.active_procs = set()
         self.eliminated_refinement_note: tuple[str, int, str] | None = None
+
+    def emit_fail_message(self, message: str, span: Span) -> None:
+        self.instructions.append(Instruction("fail", None, (Literal(_TEXT, message),), span, ("may_fail",)))
+        self.spans.append(span)
+        self.effects.add("may_fail")
+
+    def emit_fail_value(self, value: Value, suffix: str, span: Span) -> None:
+        self.instructions.append(Instruction("fail", None, (value, Literal(_TEXT, suffix)), span, ("may_fail",)))
+        self.spans.append(span)
+        self.effects.add("may_fail")
 
     def _all_producers(self) -> dict[str, Instruction]:
         producers = {
@@ -1711,7 +2281,7 @@ class _Lowerer:
         return None, None
 
     def _is_verified_line(self, line, condition=None) -> bool:
-        if line is None or self.allow_assumptions:
+        if not self.use_proof_facts or line is None or self.allow_assumptions:
             return False
         matches = [
             result for result in self.compiler_proof_results
@@ -1744,7 +2314,7 @@ class _Lowerer:
         return fps
 
     def value(self, type_, span, opcode, operands=(), effects=(), proof_facts=(), interval=None):
-        if type_ not in _SUPPORTED:
+        if type_ not in _SUPPORTED and not is_thing_type(type_):
             raise UnsupportedSemanticsError(f"Unsupported ES-IR value type {type_!r} at {span.source}:{span.line}.")
         value = Value(f"v{self.next_value}", type_)
         self.next_value += 1
@@ -1765,7 +2335,7 @@ class _Lowerer:
         return value
 
     def _attach_interval_fact(self, value: Value, interval: _Interval, eliminated: tuple[str, ...] = ()):
-        if not interval.provenance:
+        if not self.use_proof_facts or not interval.provenance:
             return
         for index in range(len(self.instructions) - 1, -1, -1):
             ins = self.instructions[index]
@@ -1784,7 +2354,7 @@ class _Lowerer:
                 return
 
     def _constrain_slot(self, slot: str, extra: _Interval):
-        if slot not in self.values:
+        if not self.use_proof_facts or slot not in self.values:
             return
         val = self.values[slot]
         if val.type != _NUM:
@@ -1796,9 +2366,37 @@ class _Lowerer:
             self.intervals[val.id] = merged
 
     def expression(self, sym, span):
-        from ..prover import SAbs, SBin, SBool, SCmp, SConst, SNeg, SNot, SVar, SWorkout
+        from ..prover import SAbs, SBin, SBool, SCmp, SConst, SField, SNeg, SNot, SVar, SWorkout
 
+        if isinstance(sym, SField):
+            target_val = self.expression(sym.target, span)
+            if not is_thing_type(target_val.type):
+                raise UnsupportedSemanticsError(f"Unsupported property read on {target_val.type!r} at {span.source}:{span.line}.")
+            kname = thing_kind_name(target_val.type)
+            layout = self.kind_layouts.get(kname)
+            if layout is None:
+                raise UnsupportedSemanticsError(f"Unknown kind {kname!r} at {span.source}:{span.line}.")
+            finfo = layout.field_map().get(sym.prop)
+            if finfo is None:
+                raise UnsupportedSemanticsError(f"Unknown property {sym.prop!r} on kind {kname!r} at {span.source}:{span.line}.")
+            _fidx, ftype, is_perm, _is_i64 = finfo
+            rule_iv = self.kind_rule_intervals.get(kname, {}).get(sym.prop) if self.use_proof_facts else None
+            val = self.value(
+                ftype,
+                span,
+                "get_field",
+                (target_val, Literal("field", sym.prop), Literal("permanent", bool(is_perm and self.use_proof_facts))),
+                interval=rule_iv,
+            )
+            if rule_iv is not None and rule_iv.provenance and (_interval_fits_i64(rule_iv) or rule_iv.nonzero):
+                self._attach_interval_fact(val, rule_iv)
+            return val
         if isinstance(sym, SConst):
+            if sym.type_ in self.kind_layouts and isinstance(sym.value, str):
+                thing_key = sym.value.strip().lower()
+                if thing_key not in self.named_things:
+                    raise UnsupportedSemanticsError(f"Thing {sym.value!r} is referenced before creation at {span.source}:{span.line}.")
+                return self.named_things[thing_key]
             resolved_type, ref_iv = self._resolve_numeric_refinement(sym.type_)
             type_ = _literal_type(resolved_type)
             if type_ is None:
@@ -1809,7 +2407,7 @@ class _Lowerer:
                 raise UnsupportedSemanticsError(f"Unsupported yes-or-no constant at {span.source}:{span.line}.")
             if type_ == _TEXT and not isinstance(sym.value, str):
                 raise UnsupportedSemanticsError(f"Unsupported text constant at {span.source}:{span.line}.")
-            iv = _interval_intersect(_interval_from_const(sym.value), ref_iv) if type_ == _NUM else None
+            iv = _interval_intersect(_interval_from_const(sym.value), ref_iv if self.use_proof_facts else None) if type_ == _NUM else None
             val = self.value(type_, span, "const", (Literal(type_, sym.value),), interval=iv)
             if iv is not None and iv.provenance:
                 self._attach_interval_fact(val, iv)
@@ -1882,11 +2480,11 @@ class _Lowerer:
             res_iv = _interval_binary(op, l_iv, r_iv) if resolved_type == _NUM else None
             eliminated = []
             effects = ("may_fail",) if op in {"div", "mod"} else ()
-            if resolved_type == _NUM and op in {"add", "sub", "mul"}:
+            if self.use_proof_facts and resolved_type == _NUM and op in {"add", "sub", "mul"}:
                 if (res_iv is not None and res_iv.provenance
                         and _interval_fits_i64(l_iv) and _interval_fits_i64(r_iv) and _interval_fits_i64(res_iv)):
                     eliminated.append("overflow_check")
-            elif resolved_type == _NUM and op == "div":
+            elif self.use_proof_facts and resolved_type == _NUM and op == "div":
                 if r_iv is not None and r_iv.nonzero and r_iv.provenance:
                     effects = ()
                     eliminated.append("zero_divisor_check")
@@ -1945,8 +2543,13 @@ class _Lowerer:
             return self.lower_workout(sym, span)
         raise UnsupportedSemanticsError(f"Unsupported compiled expression {type(sym).__name__} at {span.source}:{span.line}.")
 
-    def _apply_preconditions(self, pre_clauses, param_slots, call_line, pre_line):
-        if self.allow_assumptions or not self.preconditions_verified or not pre_clauses:
+    def _apply_preconditions(self, pre_clauses, param_slots, call_line, pre_line, callee_id=None):
+        if not self.use_proof_facts or self.allow_assumptions or not pre_clauses:
+            return
+        if callee_id is not None and callee_id in self.preconditions_by_callable:
+            if not self.preconditions_by_callable[callee_id]:
+                return
+        elif not self.preconditions_verified:
             return
         if any(
             getattr(r, "line", None) in {call_line, pre_line}
@@ -2016,6 +2619,7 @@ class _Lowerer:
                 param_slots,
                 getattr(sym, "line", None),
                 getattr(workout, "pre_line", None),
+                callee_id=id(workout),
             )
             for slot in param_slots:
                 val = self.values[slot]
@@ -2109,6 +2713,7 @@ class _Lowerer:
                 param_slots,
                 getattr(sym, "line", None),
                 getattr(proc, "pre_line", None),
+                callee_id=id(proc),
             )
             for slot in param_slots:
                 val = self.values[slot]
@@ -2142,22 +2747,21 @@ class _Lowerer:
                     self.slot_refinements.pop(slot, None)
         self.pending_facts.clear()
 
-    def lower_refinement_check(self, sym, span):
-        ref = self.refinements.get(sym.ref_name)
+    def _emit_refinement_value_check(self, val: Value, ref_name: str, span: Span) -> _Interval | None:
+        ref = self.refinements.get(ref_name)
         if ref is None or getattr(ref, "pattern_ref", None) is not None or getattr(ref, "semantic_rules", None):
-            raise UnsupportedSemanticsError(f"Unsupported compiled statement SRefinementCheck at {span.source}:{span.line}.")
-        resolved_type, ref_iv = self._resolve_numeric_refinement(sym.ref_name)
+            raise UnsupportedSemanticsError(f"Unsupported refinement {ref_name!r} at {span.source}:{span.line}.")
+        resolved_type, ref_iv = self._resolve_numeric_refinement(ref_name)
         if resolved_type != _NUM or ref_iv is None:
-            raise UnsupportedSemanticsError(f"Unsupported compiled statement SRefinementCheck at {span.source}:{span.line}.")
-        val = self.expression(sym.val_sym, span)
+            raise UnsupportedSemanticsError(f"Unsupported refinement {ref_name!r} at {span.source}:{span.line}.")
         val_iv = self._interval_of(val)
         bounds = (ref_iv.lo, ref_iv.lo_inclusive, ref_iv.hi, ref_iv.hi_inclusive)
-        if _interval_satisfies_bounds(val_iv, bounds, ref_iv.whole):
+        if self.use_proof_facts and _interval_satisfies_bounds(val_iv, bounds, ref_iv.whole):
             if val_iv is not None and val_iv.provenance:
                 self.eliminated_refinement_note = val_iv.provenance[0]
-            return
+            return _interval_intersect(val_iv, ref_iv)
         if ref_iv.whole and not (val_iv is not None and val_iv.whole):
-            raise UnsupportedSemanticsError(f"Runtime whole-number refinement check for {sym.ref_name!r} is not supported in native ES-IR at {span.source}:{span.line}.")
+            raise UnsupportedSemanticsError(f"Runtime whole-number refinement check for {ref_name!r} is not supported in native ES-IR at {span.source}:{span.line}.")
         checks = []
         if ref_iv.lo is not None:
             lo_val = self.value(_NUM, span, "const", (Literal(_NUM, ref_iv.lo),))
@@ -2171,20 +2775,230 @@ class _Lowerer:
                 cond = self.value(_BOOL, span, "and", (cond, extra))
             ok_id = self.new_block_id()
             fail_id = self.new_block_id()
+            desc = self.compiler.describe(ref_name) if self.compiler is not None and hasattr(self.compiler, "describe") else f"a {ref_name}"
+            suffix = f" does not fit {desc}: {ref.rule_text}."
             self.finish(Instruction("branch", None, (cond, Literal("block", ok_id), Literal("block", fail_id)), span))
             self.start(fail_id)
-            one = self.value(_NUM, span, "const", (Literal(_NUM, Fraction(1)),))
-            zero = self.value(_NUM, span, "const", (Literal(_NUM, Fraction(0)),))
-            self.value(_NUM, span, "div", (one, zero), ("may_fail",))
+            self.emit_fail_value(val, suffix, span)
             self.jump_to(ok_id, span)
             self.start(ok_id)
-        merged = _interval_intersect(val_iv, ref_iv)
-        if merged is not None:
-            self.intervals[val.id] = merged
+        if self.use_proof_facts:
+            merged = _interval_intersect(val_iv, ref_iv)
+            if merged is not None:
+                self.intervals[val.id] = merged
+            return merged
+        return None
+
+    def lower_refinement_check(self, sym, span):
+        val = self.expression(sym.val_sym, span)
+        self._emit_refinement_value_check(val, sym.ref_name, span)
+
+    def _rule_holds_statically(self, rule, kind_name: str, field_intervals: Mapping[str, _Interval | None]) -> bool:
+        if not self.use_proof_facts:
+            return False
+        from ..prover import SBool, SCmp, SConst, SField, SNot, SVar
+
+        def check(node, negated: bool) -> bool:
+            if isinstance(node, SNot):
+                return check(node.inner, not negated)
+            if isinstance(node, SBool):
+                if (node.op == "and" and not negated) or (node.op == "or" and negated):
+                    return all(check(p, negated) for p in node.parts)
+                if (node.op == "or" and not negated) or (node.op == "and" and negated):
+                    return any(check(p, negated) for p in node.parts)
+                return False
+            if not isinstance(node, SCmp):
+                return False
+            op = node.op
+            if negated:
+                op = {"==": "!=", "!=": "==", "<": ">=", "<=": ">", ">": "<=", ">=": "<"}.get(op)
+                if op is None:
+                    return False
+            left, right = node.left, node.right
+            if (isinstance(left, SField) and isinstance(left.target, SVar)
+                    and isinstance(right, SConst) and not isinstance(right.value, bool)
+                    and isinstance(right.value, (int, Fraction))):
+                iv = field_intervals.get(left.prop)
+                bound = Fraction(right.value)
+            elif (isinstance(right, SField) and isinstance(right.target, SVar)
+                    and isinstance(left, SConst) and not isinstance(left.value, bool)
+                    and isinstance(left.value, (int, Fraction))):
+                op = {"==": "==", "!=": "!=", "<": ">", "<=": ">=", ">": "<", ">=": "<="}[op]
+                iv = field_intervals.get(right.prop)
+                bound = Fraction(left.value)
+            else:
+                return False
+            if iv is None:
+                return False
+            if op == "!=":
+                if bound == 0 and iv.nonzero:
+                    return True
+                if iv.lo is not None and (iv.lo > bound or (iv.lo == bound and not iv.lo_inclusive)):
+                    return True
+                if iv.hi is not None and (iv.hi < bound or (iv.hi == bound and not iv.hi_inclusive)):
+                    return True
+                return False
+            if op == "==":
+                return iv.lo == bound and iv.hi == bound and iv.lo_inclusive and iv.hi_inclusive
+            if op == ">=":
+                return iv.lo is not None and iv.lo >= bound
+            if op == ">":
+                return iv.lo is not None and (iv.lo > bound or (iv.lo == bound and not iv.lo_inclusive))
+            if op == "<=":
+                return iv.hi is not None and iv.hi <= bound
+            if op == "<":
+                return iv.hi is not None and (iv.hi < bound or (iv.hi == bound and not iv.hi_inclusive))
+            return False
+
+        return check(getattr(rule, "sym", None), False)
+
+    def _emit_rule_cond(self, node, field_vals: Mapping[str, Value], span: Span) -> Value:
+        from ..prover import SAbs, SBin, SBool, SCmp, SConst, SField, SNeg, SNot, SVar
+
+        if isinstance(node, SField) and isinstance(node.target, SVar):
+            if node.prop not in field_vals:
+                raise UnsupportedSemanticsError(f"Rule references unknown property {node.prop!r} at {span.source}:{span.line}.")
+            return field_vals[node.prop]
+        if isinstance(node, SConst):
+            return self.expression(node, span)
+        if isinstance(node, SNot):
+            return self.value(_BOOL, span, "not", (self._emit_rule_cond(node.inner, field_vals, span),))
+        if isinstance(node, SBool):
+            acc = self._emit_rule_cond(node.parts[0], field_vals, span)
+            for part in node.parts[1:]:
+                acc = self.value(_BOOL, span, node.op, (acc, self._emit_rule_cond(part, field_vals, span)))
+            return acc
+        if isinstance(node, SCmp):
+            op = {"==": "eq", "!=": "ne", "<": "lt", "<=": "le", ">": "gt", ">=": "ge"}.get(node.op)
+            if op is None:
+                raise UnsupportedSemanticsError(f"Unsupported rule comparison {node.op!r} at {span.source}:{span.line}.")
+            left = self._emit_rule_cond(node.left, field_vals, span)
+            right = self._emit_rule_cond(node.right, field_vals, span)
+            return self.value(_BOOL, span, op, (left, right))
+        if isinstance(node, SBin):
+            op = {"+": "add", "-": "sub", "*": "mul", "/": "div"}.get(node.op)
+            if op is None:
+                raise UnsupportedSemanticsError(f"Unsupported rule arithmetic {node.op!r} at {span.source}:{span.line}.")
+            left = self._emit_rule_cond(node.left, field_vals, span)
+            right = self._emit_rule_cond(node.right, field_vals, span)
+            effects = ("may_fail",) if op == "div" else ()
+            return self.value(_NUM, span, op, (left, right), effects)
+        if isinstance(node, SNeg):
+            return self.value(_NUM, span, "neg", (self._emit_rule_cond(node.inner, field_vals, span),))
+        if isinstance(node, SAbs):
+            return self.value(_NUM, span, "abs", (self._emit_rule_cond(node.inner, field_vals, span),))
+        raise UnsupportedSemanticsError(f"Unsupported rule expression {type(node).__name__} at {span.source}:{span.line}.")
+
+    def lower_create(self, sym, span):
+        kname = sym.kind
+        layout = self.kind_layouts.get(kname)
+        if layout is None:
+            raise UnsupportedSemanticsError(f"Unsupported kind {kname!r} at {span.source}:{span.line}.")
+        if getattr(sym, "adjs", ()):
+            raise UnsupportedSemanticsError(f"Adjectives on kind {kname!r} are not supported in native ES-IR at {span.source}:{span.line}.")
+        K = self.compiler.kinds.get(kname) if self.compiler is not None else None
+        raw_field_types = getattr(K, "fields", {}) if K is not None else {}
+        given = {fname: fexpr for fname, fexpr in getattr(sym, "fields", ())}
+        field_vals: dict[str, Value] = {}
+        field_ivs: dict[str, _Interval | None] = {}
+        for fname, ftype, _is_perm, _is_i64 in layout.fields:
+            if fname in given:
+                val = self.expression(given[fname], span)
+            elif ftype == _NUM:
+                val = self.value(_NUM, span, "const", (Literal(_NUM, Fraction(0)),), interval=_interval_from_const(Fraction(0)))
+            elif ftype == _BOOL:
+                val = self.value(_BOOL, span, "const", (Literal(_BOOL, False),))
+            else:
+                raise UnsupportedSemanticsError(f"Missing initial value for {kname}.{fname} at {span.source}:{span.line}.")
+            raw_ft = raw_field_types.get(fname)
+            if raw_ft in self.refinements:
+                self._emit_refinement_value_check(val, raw_ft, span)
+            field_vals[fname] = val
+            field_ivs[fname] = self._interval_of(val)
+        rules = self.kind_active_rules.get(kname, [])
+        display = getattr(sym, "display", None) or sym.thing_key
+        for rule in rules:
+            rline = getattr(rule, "line", None)
+            if rline is not None and id(rline) in self.rule_line_ids and id(rline) not in self.activated_rule_lines:
+                continue
+            if self._rule_holds_statically(rule, kname, field_ivs):
+                continue
+            cond_val = self._emit_rule_cond(rule.sym, field_vals, span)
+            ok_id = self.new_block_id()
+            fail_id = self.new_block_id()
+            self.finish(Instruction("branch", None, (cond_val, Literal("block", ok_id), Literal("block", fail_id)), span))
+            self.start(fail_id)
+            self.emit_fail_message(f'{display} would break a rule: "{rule.text}"', span)
+            self.jump_to(ok_id, span)
+            self.start(ok_id)
+        thing_val = self.value(f"thing:{kname}", span, "alloc_thing", (Literal("kind", kname),))
+        for fname, _ftype, _is_perm, _is_i64 in layout.fields:
+            self.instructions.append(Instruction("set_field", None, (thing_val, Literal("field", fname), field_vals[fname]), span))
+            self.spans.append(span)
+        if getattr(sym, "thing_key", None):
+            self.named_things[sym.thing_key.strip().lower()] = thing_val
+        if getattr(sym, "slot", None):
+            self.values[sym.slot] = thing_val
+
+    def lower_field_assign(self, sym, span):
+        target_val = self.expression(sym.target, span)
+        if not is_thing_type(target_val.type):
+            raise UnsupportedSemanticsError(f"Unsupported field assignment on {target_val.type!r} at {span.source}:{span.line}.")
+        kname = thing_kind_name(target_val.type)
+        layout = self.kind_layouts.get(kname)
+        if layout is None:
+            raise UnsupportedSemanticsError(f"Unknown kind {kname!r} at {span.source}:{span.line}.")
+        finfo = layout.field_map().get(sym.prop)
+        if finfo is None:
+            raise UnsupportedSemanticsError(f"Unknown property {sym.prop!r} on kind {kname!r} at {span.source}:{span.line}.")
+        _idx, ftype, is_perm, _is_i64 = finfo
+        if is_perm:
+            raise UnsupportedSemanticsError(f"Permanent property {kname}.{sym.prop} cannot be mutated at {span.source}:{span.line}.")
+        new_val = self.expression(sym.expr, span)
+        if new_val.type != ftype:
+            raise UnsupportedSemanticsError(f"Property assignment type mismatch for {kname}.{sym.prop} at {span.source}:{span.line}.")
+        K = self.compiler.kinds.get(kname) if self.compiler is not None else None
+        raw_ft = getattr(K, "fields", {}).get(sym.prop) if K is not None else None
+        if raw_ft in self.refinements:
+            self._emit_refinement_value_check(new_val, raw_ft, span)
+        rules = self.kind_active_rules.get(kname, [])
+        relevant = [
+            r for r in rules
+            if (getattr(r, "prop", None) == sym.prop or sym.prop in (getattr(r, "props", ()) or ()))
+            and not (getattr(r, "line", None) is not None and id(r.line) in self.rule_line_ids and id(r.line) not in self.activated_rule_lines and self.rule_line_ids)
+        ]
+        if relevant:
+            field_vals: dict[str, Value] = {}
+            field_ivs: dict[str, _Interval | None] = {}
+            for fn, ft, fp, _ in layout.fields:
+                if fn == sym.prop:
+                    field_vals[fn] = new_val
+                    field_ivs[fn] = self._interval_of(new_val)
+                else:
+                    riv = self.kind_rule_intervals.get(kname, {}).get(fn) if self.use_proof_facts else None
+                    field_vals[fn] = self.value(
+                        ft, span, "get_field",
+                        (target_val, Literal("field", fn), Literal("permanent", bool(fp and self.use_proof_facts))),
+                        interval=riv,
+                    )
+                    field_ivs[fn] = riv
+            for rule in relevant:
+                if self._rule_holds_statically(rule, kname, field_ivs):
+                    continue
+                cond_val = self._emit_rule_cond(rule.sym, field_vals, span)
+                ok_id = self.new_block_id()
+                fail_id = self.new_block_id()
+                self.finish(Instruction("branch", None, (cond_val, Literal("block", ok_id), Literal("block", fail_id)), span))
+                self.start(fail_id)
+                self.emit_fail_message(f'That would break a rule: "{rule.text}"', span)
+                self.jump_to(ok_id, span)
+                self.start(ok_id)
+        self.instructions.append(Instruction("set_field", None, (target_val, Literal("field", sym.prop), new_val), span))
+        self.spans.append(span)
 
     def lower_sym(self, sym, span):
         from ..compiler import SOutput
-        from ..prover import SAssign, SCall, SIf, SLoop, SNoop, SPromise, SRefinementCheck, SReturn, SSeedRandom, SSeq
+        from ..prover import SAssign, SCall, SCreate, SIf, SLoop, SNoop, SPromise, SRefinementCheck, SReturn, SSeedRandom, SSeq
 
         if self.block_terminated:
             return
@@ -2195,6 +3009,9 @@ class _Lowerer:
                 if self.block_terminated:
                     break
                 self.lower_sym(child, own_span)
+            return
+        if isinstance(sym, SCreate):
+            self.lower_create(sym, own_span)
             return
         if isinstance(sym, SReturn):
             if self.return_type == "nothing":
@@ -2219,6 +3036,9 @@ class _Lowerer:
             self.lower_call(sym, own_span)
             return
         if isinstance(sym, SAssign):
+            if sym.target_kind == "field":
+                self.lower_field_assign(sym, own_span)
+                return
             if sym.target_kind != "var":
                 raise UnsupportedSemanticsError(f"Unsupported assignment target {sym.target_kind!r} at {span.source}:{span.line}.")
             if sym.expr is None:
@@ -2229,7 +3049,7 @@ class _Lowerer:
                 raise UnsupportedSemanticsError(f"Assignment type mismatch at {span.source}:{span.line}: expected {sym.val_type}, got {result.type}.")
             elim_note = self.eliminated_refinement_note
             self.eliminated_refinement_note = None
-            if result.type == _NUM:
+            if result.type == _NUM and self.use_proof_facts:
                 merged_iv = self._interval_of(result)
                 if ref_iv is not None:
                     merged_iv = _interval_intersect(merged_iv, ref_iv)
@@ -2259,17 +3079,24 @@ class _Lowerer:
                     self.slot_refinements[sym.target] = sym.val_type
             else:
                 self.slot_intervals.pop(sym.target, None)
+                if result.type == _NUM and sym.val_type and sym.val_type in self.refinements:
+                    self.slot_refinements[sym.target] = sym.val_type
             self.values[sym.target] = result
             return
         if isinstance(sym, SIf):
             self.lower_if(sym, own_span)
             return
         if isinstance(sym, SLoop):
+            if sym.kind == "while" and sym.cond is not None:
+                self.lower_while(sym, own_span)
+                return
             if sym.kind != "repeat" or sym.count_expr is None:
-                raise UnsupportedSemanticsError(f"Only deterministic counted Repeat loops are supported at {own_span.source}:{own_span.line}.")
+                raise UnsupportedSemanticsError(f"Only Repeat and While loops are supported at {own_span.source}:{own_span.line}.")
             self.lower_repeat(sym, own_span)
             return
         if isinstance(sym, SPromise):
+            if not self.use_proof_facts:
+                return
             fact = self.proof_facts.get(self.current_step_index)
             if (fact is not None and self.promise_steps.get(self.current_step_index) is sym
                     and fact.promise is sym and fact.condition is sym.cond
@@ -2312,6 +3139,16 @@ class _Lowerer:
             self.effects.add("io")
             return
         if isinstance(sym, SNoop):
+            step_line = getattr(sym, "line", None)
+            if step_line is not None and id(step_line) in self.rule_line_ids:
+                self.activated_rule_lines.add(id(step_line))
+                return
+            if self.current_step_index >= 0 and self.compiler is not None:
+                raw_step = getattr(self, "_current_raw_step", None)
+                raw_line = getattr(raw_step, "line", None)
+                if raw_line is not None and id(raw_line) in self.rule_line_ids:
+                    self.activated_rule_lines.add(id(raw_line))
+                    return
             raise UnsupportedSemanticsError(f"An unclassified compiler no-op may have runtime effects; refusing native lowering at {own_span.source}:{own_span.line}.")
         raise UnsupportedSemanticsError(f"Unsupported compiled statement {type(sym).__name__} at {span.source}:{span.line}.")
 
@@ -2479,6 +3316,8 @@ class _Lowerer:
             self.lower_sym(child, child_span)
 
     def _verified_loop_invariants(self, sym) -> dict[str, _Interval]:
+        if not self.use_proof_facts:
+            return {}
         inv_line = getattr(sym, "inv_line", None)
         if inv_line is None or not self._is_verified_line(inv_line):
             return {}
@@ -2487,6 +3326,8 @@ class _Lowerer:
         if clauses:
             for clause_sym, clause_line in clauses:
                 ln = clause_line or inv_line
+                if clause_line is not None and not self._is_verified_line(clause_line):
+                    continue
                 extracted = _extract_cond_intervals(
                     clause_sym, "loop_invariant", getattr(ln, "number", 1), getattr(ln, "text", "").strip()
                 )
@@ -2503,8 +3344,59 @@ class _Lowerer:
             )
         return merged
 
+    def _field_interval(self, node) -> _Interval | None:
+        from ..prover import SField, SVar
+
+        if not self.use_proof_facts or not isinstance(node, SField) or not isinstance(node.target, SVar):
+            return None
+        target_val = self.values.get(node.target.slot)
+        if target_val is None or not is_thing_type(target_val.type):
+            return None
+        kname = thing_kind_name(target_val.type)
+        return self.kind_rule_intervals.get(kname, {}).get(node.prop)
+
+    def _eval_sym_interval(self, node, slot_ivs: Mapping[str, _Interval]) -> _Interval | None:
+        from ..prover import SAbs, SBin, SConst, SField, SNeg, SVar
+
+        if isinstance(node, SConst) and node.type_ == _NUM and not isinstance(node.value, bool) and isinstance(node.value, (int, Fraction)):
+            return _interval_from_const(node.value)
+        if isinstance(node, SVar):
+            if node.slot in slot_ivs:
+                return slot_ivs[node.slot]
+            if node.slot in self.values:
+                return self.intervals.get(self.values[node.slot].id)
+            return None
+        if isinstance(node, SField):
+            return self._field_interval(node)
+        if isinstance(node, SBin) and node.op in {"+", "-", "*"}:
+            op = {"+": "add", "-": "sub", "*": "mul"}[node.op]
+            return _interval_binary(op, self._eval_sym_interval(node.left, slot_ivs), self._eval_sym_interval(node.right, slot_ivs))
+        if isinstance(node, SNeg):
+            return _interval_unary("neg", self._eval_sym_interval(node.inner, slot_ivs))
+        if isinstance(node, SAbs):
+            return _interval_unary("abs", self._eval_sym_interval(node.inner, slot_ivs))
+        return None
+
+    def _verified_loop_measure(self, sym, base_slot_iv: Mapping[str, _Interval]) -> tuple[object, object, int | None] | None:
+        if not self.use_proof_facts or self.allow_assumptions:
+            return None
+        dec_list = getattr(sym, "decreases_exprs", ())
+        if not dec_list:
+            return None
+        for d_expr, d_line in dec_list:
+            if d_expr is None or d_line is None:
+                continue
+            if not self._is_verified_line(d_line):
+                continue
+            init_iv = self._eval_sym_interval(d_expr, base_slot_iv)
+            max_iters: int | None = None
+            if init_iv is not None and init_iv.hi is not None and init_iv.hi >= 0:
+                max_iters = math.floor(init_iv.hi) + 1
+            return d_expr, d_line, max_iters
+        return None
+
     def _slot_loop_preserves_whole(self, slot: str, body, whole_slots: set[str]) -> bool:
-        from ..prover import SAbs, SAssign, SBin, SConst, SIf, SLoop, SNeg, SSeq, SVar
+        from ..prover import SAbs, SAssign, SBin, SConst, SField, SIf, SLoop, SNeg, SSeq, SVar
 
         def expr_is_whole(expr) -> bool:
             if isinstance(expr, SConst) and expr.type_ == _NUM:
@@ -2514,6 +3406,20 @@ class _Lowerer:
                     return True
                 _, ref_iv = self._resolve_numeric_refinement(expr.type_)
                 return bool(ref_iv and ref_iv.whole)
+            if isinstance(expr, SField) and isinstance(expr.target, SVar):
+                target_val = self.values.get(expr.target.slot)
+                if target_val is not None and is_thing_type(target_val.type):
+                    kname = thing_kind_name(target_val.type)
+                    K = self.compiler.kinds.get(kname) if self.compiler is not None else None
+                    raw_ft = getattr(K, "fields", {}).get(expr.prop) if K is not None else None
+                    if raw_ft is not None:
+                        _, ref_iv = self._resolve_numeric_refinement(raw_ft)
+                        if ref_iv is not None and ref_iv.whole:
+                            return True
+                    riv = self.kind_rule_intervals.get(kname, {}).get(expr.prop)
+                    if riv is not None and riv.whole:
+                        return True
+                return False
             if isinstance(expr, SBin) and expr.op in {"+", "-", "*"}:
                 return expr_is_whole(expr.left) and expr_is_whole(expr.right)
             if isinstance(expr, (SNeg, SAbs)):
@@ -2541,32 +3447,87 @@ class _Lowerer:
 
         return slot in whole_slots and walk(body)
 
-    def _repeat_accumulator_interval(self, slot: str, sym, count: int, init_iv: _Interval | None, base_slot_iv: dict[str, _Interval], carried: set[str], loop_text: str, span: Span) -> _Interval | None:
-        from ..prover import SAssign, SBin, SConst, SIf, SLoop, SSeq, SVar
+    def _repeat_accumulator_interval(
+        self,
+        slot: str,
+        sym,
+        count: int,
+        init_iv: _Interval | None,
+        base_slot_iv: dict[str, _Interval],
+        carried: set[str],
+        loop_text: str,
+        span: Span,
+        *,
+        origin: str = "repeat_count",
+        origin_line: int | None = None,
+        carried_bounds: Mapping[str, _Interval] | None = None,
+    ) -> _Interval | None:
+        from ..prover import SAbs, SAssign, SBin, SConst, SField, SIf, SLoop, SNeg, SSeq, SVar
 
         if init_iv is None or init_iv.lo is None or init_iv.hi is None:
             return None
         deltas: list[_Interval] = []
+        extra_bounds = dict(carried_bounds or {})
+
+        def eval_delta(node) -> _Interval | None:
+            if isinstance(node, SConst) and node.type_ == _NUM and not isinstance(node.value, bool) and isinstance(node.value, (int, Fraction)):
+                return _interval_from_const(node.value)
+            if isinstance(node, SVar):
+                if node.slot == slot:
+                    return None
+                if node.slot not in carried:
+                    return base_slot_iv.get(node.slot) or (self.intervals.get(self.values[node.slot].id) if node.slot in self.values else None)
+                if node.slot in extra_bounds:
+                    return extra_bounds[node.slot]
+                return None
+            if isinstance(node, SField):
+                if isinstance(node.target, SVar) and node.target.slot not in carried:
+                    return self._field_interval(node)
+                return None
+            if isinstance(node, SBin) and node.op in {"+", "-", "*"}:
+                op = {"+": "add", "-": "sub", "*": "mul"}[node.op]
+                return _interval_binary(op, eval_delta(node.left), eval_delta(node.right))
+            if isinstance(node, SNeg):
+                return _interval_unary("neg", eval_delta(node.inner))
+            if isinstance(node, SAbs):
+                return _interval_unary("abs", eval_delta(node.inner))
+            return None
+
+        def peel_slot(node) -> list[tuple[int, object]] | None:
+            if isinstance(node, SVar) and node.slot == slot:
+                return []
+            if isinstance(node, SBin) and node.op == "+":
+                left_terms = peel_slot(node.left)
+                if left_terms is not None:
+                    return left_terms + [(1, node.right)]
+                right_terms = peel_slot(node.right)
+                if right_terms is not None:
+                    return right_terms + [(1, node.left)]
+                return None
+            if isinstance(node, SBin) and node.op == "-":
+                left_terms = peel_slot(node.left)
+                if left_terms is not None:
+                    return left_terms + [(-1, node.right)]
+                return None
+            return None
 
         def collect(steps) -> bool:
             for st in steps:
                 if isinstance(st, SAssign) and st.target_kind == "var" and st.target == slot:
-                    if not isinstance(st.expr, SBin) or st.expr.op not in {"+", "-"}:
+                    terms = peel_slot(st.expr)
+                    if not terms:
                         return False
-                    if not isinstance(st.expr.left, SVar) or st.expr.left.slot != slot:
-                        return False
-                    rhs = st.expr.right
-                    if isinstance(rhs, SConst) and rhs.type_ == _NUM and not isinstance(rhs.value, bool) and isinstance(rhs.value, (int, Fraction)):
-                        d_iv = _interval_from_const(rhs.value)
-                    elif isinstance(rhs, SVar) and rhs.slot not in carried:
-                        d_iv = base_slot_iv.get(rhs.slot) or self.intervals.get(self.values[rhs.slot].id) if rhs.slot in self.values else None
-                    else:
-                        return False
-                    if d_iv is None or d_iv.lo is None or d_iv.hi is None:
-                        return False
-                    if st.expr.op == "-":
-                        d_iv = _interval_unary("neg", d_iv)
-                    deltas.append(d_iv)
+                    total_d: _Interval | None = None
+                    for sign, term in terms:
+                        t_iv = eval_delta(term)
+                        if t_iv is None or t_iv.lo is None or t_iv.hi is None:
+                            return False
+                        if sign < 0:
+                            t_iv = _interval_unary("neg", t_iv)
+                        total_d = t_iv if total_d is None else _interval_binary("add", total_d, t_iv)
+                        if total_d is None or total_d.lo is None or total_d.hi is None:
+                            return False
+                    deltas.append(total_d)
                 elif isinstance(st, SSeq):
                     if not collect(st.steps):
                         return False
@@ -2578,7 +3539,8 @@ class _Lowerer:
         if not collect(sym.body) or len(deltas) != 1:
             return None
         step_iv = deltas[0]
-        prov = _dedup_provenance(init_iv.provenance + step_iv.provenance + (("repeat_count", span.line, loop_text),))
+        lnum = origin_line if origin_line is not None else span.line
+        prov = _dedup_provenance(init_iv.provenance + step_iv.provenance + ((origin, lnum, loop_text),))
         total_lo = init_iv.lo + count * min(Fraction(0), step_iv.lo)
         total_hi = init_iv.hi + count * max(Fraction(0), step_iv.hi)
         return _tighten_interval(_Interval(
@@ -2588,6 +3550,165 @@ class _Lowerer:
             False,
             prov,
         ))
+
+    def lower_while(self, sym, span):
+        from ..prover import SNot, SVar
+
+        loop_line = getattr(sym, "line", None)
+        loop_text = getattr(loop_line, "text", "").strip() if loop_line is not None else "While loop"
+        carried_slots = _assigned_slots(sym.body)
+        base_values = dict(self.values)
+        base_slot_iv = dict(self.slot_intervals)
+        carried_set = {slot for slot in carried_slots if slot in base_values}
+        carried_slots = sorted(carried_set, key=str)
+        inv_map = self._verified_loop_invariants(sym)
+        measure_info = self._verified_loop_measure(sym, base_slot_iv)
+        if measure_info is None:
+            self.has_unproved_while = True
+
+        whole_slots = {
+            slot for slot, val in base_values.items()
+            if val.type == _NUM and (
+                (base_slot_iv.get(slot) or self.intervals.get(val.id)) is not None
+                and (base_slot_iv.get(slot) or self.intervals.get(val.id)).whole
+            )
+        }
+        preserved_whole = {
+            slot for slot in carried_slots
+            if self._slot_loop_preserves_whole(slot, sym.body, whole_slots)
+        }
+
+        preheader = self.block_id
+        header = self.new_block_id()
+        body = self.new_block_id()
+        exit_block = self.new_block_id()
+        self.jump_to(header, span)
+
+        self.start(header)
+        loop_values = {}
+        loop_slot_iv: dict[str, _Interval] = {}
+        if self.use_proof_facts:
+            for slot, iv in base_slot_iv.items():
+                if slot not in carried_set:
+                    loop_slot_iv[slot] = iv
+            for slot, iv in inv_map.items():
+                if slot not in carried_set and slot in base_values and base_values[slot].type == _NUM:
+                    cur = loop_slot_iv.get(slot) or self.intervals.get(base_values[slot].id)
+                    merged = _interval_intersect(cur, iv)
+                    if merged is not None:
+                        loop_slot_iv[slot] = merged
+                        self.intervals[base_values[slot].id] = merged
+
+        carried_bounds: dict[str, _Interval] = {}
+        if self.use_proof_facts:
+            for slot in carried_slots:
+                if base_values[slot].type != _NUM:
+                    continue
+                civ: _Interval | None = None
+                if slot in inv_map:
+                    civ = inv_map[slot]
+                if slot in self.slot_refinements:
+                    _, ref_iv = self._resolve_numeric_refinement(self.slot_refinements[slot])
+                    civ = _interval_intersect(civ, ref_iv)
+                if measure_info is not None:
+                    d_expr, d_line, max_iters = measure_info
+                    d_lnum = getattr(d_line, "number", span.line)
+                    d_text = getattr(d_line, "text", "").strip() or loop_text
+                    if isinstance(d_expr, SVar) and d_expr.slot == slot:
+                        init_iv = base_slot_iv.get(slot) or self.intervals.get(base_values[slot].id)
+                        if init_iv is not None and init_iv.hi is not None:
+                            m_prov = _dedup_provenance(init_iv.provenance + (("loop_measure", d_lnum, d_text),))
+                            m_iv = _tighten_interval(_Interval(
+                                Fraction(0), True, init_iv.hi, init_iv.hi_inclusive,
+                                slot in preserved_whole, False, m_prov,
+                            ))
+                            civ = _interval_intersect(civ, m_iv)
+                if civ is not None and slot in preserved_whole and not civ.whole:
+                    civ = _tighten_interval(replace(civ, whole=True))
+                if civ is not None:
+                    carried_bounds[slot] = civ
+
+        phi_nodes = []
+        for slot in carried_slots:
+            value = Value(f"v{self.next_value}", base_values[slot].type)
+            self.next_value += 1
+            loop_values[slot] = value
+            carried_iv: _Interval | None = None
+            if value.type == _NUM and self.use_proof_facts:
+                carried_iv = carried_bounds.get(slot)
+                if measure_info is not None:
+                    _d_expr, d_line, max_iters = measure_info
+                    if max_iters is not None:
+                        d_lnum = getattr(d_line, "number", span.line)
+                        d_text = getattr(d_line, "text", "").strip() or loop_text
+                        acc_iv = self._repeat_accumulator_interval(
+                            slot, sym, max_iters,
+                            base_slot_iv.get(slot) or self.intervals.get(base_values[slot].id),
+                            base_slot_iv, carried_set, d_text, span,
+                            origin="loop_measure",
+                            origin_line=d_lnum,
+                            carried_bounds=carried_bounds,
+                        )
+                        if acc_iv is not None:
+                            carried_iv = _interval_intersect(carried_iv, acc_iv)
+                if carried_iv is not None and slot in preserved_whole and not carried_iv.whole:
+                    carried_iv = _tighten_interval(replace(carried_iv, whole=True))
+                if carried_iv is not None:
+                    self.intervals[value.id] = carried_iv
+                    loop_slot_iv[slot] = carried_iv
+            elif value.type == _NUM and not self.use_proof_facts and slot in preserved_whole:
+                w_iv = _Interval(None, True, None, True, True, False, ())
+                self.intervals[value.id] = w_iv
+                loop_slot_iv[slot] = w_iv
+            phi_facts = ()
+            if carried_iv is not None and carried_iv.provenance and (_interval_fits_i64(carried_iv) or carried_iv.nonzero):
+                phi_facts = (_build_interval_fact(value.id, carried_iv, (), {}),)
+            phi_nodes.append(Instruction("phi", value, (), span, proof_facts=phi_facts))
+
+        self.values = {**base_values, **loop_values}
+        self.slot_intervals = dict(loop_slot_iv)
+        self.instructions.extend(phi_nodes)
+        condition = self.expression(sym.cond, span)
+        if condition.type != _BOOL:
+            raise UnsupportedSemanticsError(f"While condition must be a yes-or-no value at {span.source}:{span.line}.")
+        self.finish(Instruction("branch", None, (condition, Literal("block", body), Literal("block", exit_block)), span))
+        header_index = len(self.blocks) - 1
+
+        self.start(body)
+        self.values = {**base_values, **loop_values}
+        self.slot_intervals = dict(loop_slot_iv)
+        if self.use_proof_facts:
+            cond_facts = _extract_cond_intervals(sym.cond, "loop_condition", span.line, loop_text, negated=False)
+            for slot, iv in cond_facts.items():
+                self._constrain_slot(slot, iv)
+        self.control_depth += 1
+        self.lower_children(sym.body, span)
+        self.control_depth -= 1
+        if self.block_terminated:
+            raise UnsupportedSemanticsError(f"Early return inside a While loop is not supported in native ES-IR at {span.source}:{span.line}.")
+        body_values = dict(self.values)
+        latch = self.block_id
+        self.jump_to(header, span)
+        if len(self.blocks) == 0 or self.blocks[header_index].id != header:
+            raise IRValidationError("Internal loop block ordering failure.")
+        phis = []
+        for slot, phi in zip(carried_slots, phi_nodes):
+            next_value = body_values.get(slot)
+            if next_value is None:
+                raise UnsupportedSemanticsError(f"Loop body does not preserve carried value {slot!r} at {span.source}:{span.line}.")
+            initial_value = base_values[slot]
+            phis.append(replace(phi, incoming=((preheader, initial_value), (latch, next_value))))
+        header_block = self.blocks[header_index]
+        self.blocks[header_index] = replace(header_block, instructions=tuple(phis) + header_block.instructions[len(phi_nodes):])
+        self.spans.extend(span for _ in phis)
+        self.start(exit_block)
+        self.values = {**base_values, **loop_values}
+        self.slot_intervals = dict(loop_slot_iv)
+        if self.use_proof_facts:
+            exit_facts = _extract_cond_intervals(SNot(sym.cond), "loop_condition", span.line, loop_text, negated=False)
+            for slot, iv in exit_facts.items():
+                self._constrain_slot(slot, iv)
+        self.pending_facts.clear()
 
     def lower_repeat(self, sym, span):
         from ..prover import SConst, SVar
@@ -2636,20 +3757,22 @@ class _Lowerer:
             if self._slot_loop_preserves_whole(slot, sym.body, whole_slots)
         }
 
-        repeat_prov = (("repeat_count", span.line, loop_text),)
+        repeat_prov = (("repeat_count", span.line, loop_text),) if self.use_proof_facts else ()
         zero_iv = _interval_from_const(Fraction(0), repeat_prov)
         one_iv = _interval_from_const(Fraction(1), repeat_prov)
         if dynamic_count_val is None:
             count_val_iv = _interval_from_const(count_bound, repeat_prov)
             count_value = self.value(_NUM, span, "const", (Literal(_NUM, count_bound),), interval=count_val_iv)
-            if _interval_fits_i64(count_val_iv):
+            if self.use_proof_facts and _interval_fits_i64(count_val_iv):
                 self._attach_interval_fact(count_value, count_val_iv)
         else:
             count_value = dynamic_count_val
         zero = self.value(_NUM, span, "const", (Literal(_NUM, Fraction(0)),), interval=zero_iv)
-        self._attach_interval_fact(zero, zero_iv)
+        if self.use_proof_facts:
+            self._attach_interval_fact(zero, zero_iv)
         one = self.value(_NUM, span, "const", (Literal(_NUM, Fraction(1)),), interval=one_iv)
-        self._attach_interval_fact(one, one_iv)
+        if self.use_proof_facts:
+            self._attach_interval_fact(one, one_iv)
 
         preheader = self.block_id
         header = self.new_block_id()
@@ -2660,31 +3783,33 @@ class _Lowerer:
         self.start(header)
         counter = Value(f"v{self.next_value}", _NUM)
         self.next_value += 1
-        counter_header_iv = _tighten_interval(_Interval(Fraction(0), True, count_bound, True, True, False, repeat_prov))
-        counter_body_iv = _tighten_interval(_Interval(Fraction(0), True, max(Fraction(0), count_bound - 1), True, True, False, repeat_prov))
-        counter_facts = (_build_interval_fact(counter.id, counter_header_iv, (), {}),) if _interval_fits_i64(counter_header_iv) else ()
+        counter_header_iv = _tighten_interval(_Interval(Fraction(0), True, count_bound, True, True, False, repeat_prov)) if self.use_proof_facts else None
+        counter_body_iv = _tighten_interval(_Interval(Fraction(0), True, max(Fraction(0), count_bound - 1), True, True, False, repeat_prov)) if self.use_proof_facts else None
+        counter_facts = (_build_interval_fact(counter.id, counter_header_iv, (), {}),) if (counter_header_iv is not None and _interval_fits_i64(counter_header_iv)) else ()
         phi_nodes = [Instruction("phi", counter, (), span, proof_facts=counter_facts)]
-        self.intervals[counter.id] = counter_header_iv
+        if counter_header_iv is not None:
+            self.intervals[counter.id] = counter_header_iv
 
         loop_values = {}
         loop_slot_iv: dict[str, _Interval] = {}
-        for slot, iv in base_slot_iv.items():
-            if slot not in carried_set:
-                loop_slot_iv[slot] = iv
-        for slot, iv in inv_map.items():
-            if slot not in carried_set and slot in base_values and base_values[slot].type == _NUM:
-                cur = loop_slot_iv.get(slot) or self.intervals.get(base_values[slot].id)
-                merged = _interval_intersect(cur, iv)
-                if merged is not None:
-                    loop_slot_iv[slot] = merged
-                    self.intervals[base_values[slot].id] = merged
+        if self.use_proof_facts:
+            for slot, iv in base_slot_iv.items():
+                if slot not in carried_set:
+                    loop_slot_iv[slot] = iv
+            for slot, iv in inv_map.items():
+                if slot not in carried_set and slot in base_values and base_values[slot].type == _NUM:
+                    cur = loop_slot_iv.get(slot) or self.intervals.get(base_values[slot].id)
+                    merged = _interval_intersect(cur, iv)
+                    if merged is not None:
+                        loop_slot_iv[slot] = merged
+                        self.intervals[base_values[slot].id] = merged
 
         for slot in carried_slots:
             value = Value(f"v{self.next_value}", base_values[slot].type)
             self.next_value += 1
             loop_values[slot] = value
             carried_iv: _Interval | None = None
-            if value.type == _NUM:
+            if value.type == _NUM and self.use_proof_facts:
                 if slot in inv_map:
                     carried_iv = inv_map[slot]
                 if slot in self.slot_refinements:
@@ -2702,6 +3827,10 @@ class _Lowerer:
                 if carried_iv is not None:
                     self.intervals[value.id] = carried_iv
                     loop_slot_iv[slot] = carried_iv
+            elif value.type == _NUM and not self.use_proof_facts and slot in preserved_whole:
+                w_iv = _Interval(None, True, None, True, True, False, ())
+                self.intervals[value.id] = w_iv
+                loop_slot_iv[slot] = w_iv
             phi_facts = ()
             if carried_iv is not None and carried_iv.provenance and (_interval_fits_i64(carried_iv) or carried_iv.nonzero):
                 phi_facts = (_build_interval_fact(value.id, carried_iv, (), {}),)
@@ -2718,7 +3847,7 @@ class _Lowerer:
         self.start(body)
         self.values = {**base_values, **loop_values}
         self.slot_intervals = dict(loop_slot_iv)
-        if count_bound > 0:
+        if counter_body_iv is not None and count_bound > 0:
             self.intervals[counter.id] = counter_body_iv
         self.control_depth += 1
         self.lower_children(sym.body, span)
@@ -2727,10 +3856,10 @@ class _Lowerer:
             raise UnsupportedSemanticsError(f"Early return inside a Repeat loop is not supported in native ES-IR at {span.source}:{span.line}.")
         body_values = dict(self.values)
         latch = self.block_id
-        next_counter_iv = _interval_binary("add", self.intervals.get(counter.id), one_iv)
-        next_elim = ("overflow_check",) if (_interval_fits_i64(self.intervals.get(counter.id)) and _interval_fits_i64(next_counter_iv)) else ()
+        next_counter_iv = _interval_binary("add", self.intervals.get(counter.id), one_iv) if self.use_proof_facts else None
+        next_elim = ("overflow_check",) if (self.use_proof_facts and _interval_fits_i64(self.intervals.get(counter.id)) and _interval_fits_i64(next_counter_iv)) else ()
         next_counter = self.value(_NUM, span, "add", (counter, one), interval=next_counter_iv)
-        if next_counter_iv is not None and next_counter_iv.provenance and next_elim:
+        if self.use_proof_facts and next_counter_iv is not None and next_counter_iv.provenance and next_elim:
             self._attach_interval_fact(next_counter, next_counter_iv, next_elim)
         self.jump_to(header, span)
         if len(self.blocks) == 0 or self.blocks[header_index].id != header:
@@ -2803,6 +3932,7 @@ class _Lowerer:
             if sym is None:
                 raise UnsupportedSemanticsError(f"Compiled step has no symbolic form at {span.source}:{span.line}.")
             self.current_step_index = index
+            self._current_raw_step = step
             self.top_level_direct_if = isinstance(sym, SIf)
             self.lower_sym(sym, span)
 
@@ -2815,14 +3945,25 @@ def verify_module(module):
         raise IRValidationError("Function IDs must be unique.")
     if not module.functions:
         raise IRValidationError("An ES-IR module needs at least one function.")
+    kind_map: dict[str, KindLayout] = {}
+    for layout in getattr(module, "kinds", ()):
+        if not isinstance(layout, KindLayout) or not layout.name or layout.name in kind_map:
+            raise IRValidationError("Invalid or duplicate KindLayout in Module.")
+        seen_fields = set()
+        for fname, ftype, is_perm, is_i64 in layout.fields:
+            if not fname or fname in seen_fields or ftype not in _SUPPORTED or not isinstance(is_perm, bool) or not isinstance(is_i64, bool):
+                raise IRValidationError(f"Invalid field {fname!r} in KindLayout {layout.name!r}.")
+            seen_fields.add(fname)
+        kind_map[layout.name] = layout
     function_map = {fn.id: fn for fn in module.functions}
     for fn in module.functions:
-        _verify_function(fn, function_map)
+        _verify_function(fn, function_map, kind_map)
 
 
-def _verify_function(fn, function_map=None):
+def _verify_function(fn, function_map=None, kind_map=None):
     if not fn.id or not fn.name or not fn.blocks:
         raise IRValidationError("A function needs an ID, name, and at least one block.")
+    kinds = dict(kind_map or {})
     if fn.return_type not in _SUPPORTED | {"nothing"}:
         raise IRValidationError(f"Function {fn.name!r} has unsupported return type {fn.return_type!r}.")
     if any(effect not in _EFFECTS for effect in fn.effects):
@@ -2864,11 +4005,14 @@ def _verify_function(fn, function_map=None):
                 raise IRValidationError(f"Return type mismatch in function {fn.name!r}.")
     params = {}
     for param in fn.params:
-        if param.type not in _SUPPORTED:
+        if param.type not in _SUPPORTED and not (is_thing_type(param.type) and thing_kind_name(param.type) in kinds):
             raise IRValidationError(f"Parameter {param.id!r} has unsupported type {param.type!r}.")
         if param.id in params:
             raise IRValidationError(f"Duplicate parameter value {param.id!r}.")
         params[param.id] = param.type
+    for pid, pattrs in getattr(fn, "param_attrs", ()):
+        if pid not in params or any(a not in _VALID_PARAM_ATTRIBUTES for a in pattrs):
+            raise IRValidationError(f"Invalid parameter attribute on {pid!r} in function {fn.name!r}.")
     definitions = {param.id: (param, None, -1) for param in fn.params}
     instruction_defs = {}
     for block in fn.blocks:
@@ -2884,7 +4028,7 @@ def _verify_function(fn, function_map=None):
                 raise IRValidationError(f"Instruction {ins.opcode!r} has an unknown effect.")
             if not set(ins.effects).issubset(set(fn.effects)):
                 raise IRValidationError(f"Function {fn.name!r} omits an instruction effect.")
-            _verify_instruction(ins, fn.name, function_map)
+            _verify_instruction(ins, fn.name, function_map, kinds)
     for block in fn.blocks:
         for index, ins in enumerate(block.instructions):
             if ins.opcode == "phi":
@@ -2961,9 +4105,52 @@ def _simple_proof_predicate(predicate):
     return valid_term(predicate["left"]) and valid_term(predicate["right"])
 
 
-def _verify_instruction(ins, function_name, function_map=None):
+def _verify_instruction(ins, function_name, function_map=None, kind_map=None):
     result = ins.result
     args = ins.operands
+    kinds = dict(kind_map or {})
+    if ins.opcode == "fail":
+        if result is not None or ins.effects != ("may_fail",):
+            raise IRValidationError("fail produces no result and must carry the may_fail effect.")
+        if len(args) == 1 and isinstance(args[0], Literal) and args[0].type == _TEXT and isinstance(args[0].value, str):
+            return
+        if (len(args) == 2 and isinstance(args[0], Value) and args[0].type in {_NUM, _PERCENT}
+                and isinstance(args[1], Literal) and args[1].type == _TEXT and isinstance(args[1].value, str)):
+            return
+        raise IRValidationError("fail requires a text literal message or a numeric value with a text suffix.")
+    if ins.opcode == "alloc_thing":
+        if (result is None or not is_thing_type(result.type) or len(args) != 1
+                or not isinstance(args[0], Literal) or args[0].type != "kind"
+                or args[0].value != thing_kind_name(result.type) or ins.effects):
+            raise IRValidationError("alloc_thing needs a matching kind literal and thing result.")
+        if args[0].value not in kinds:
+            raise IRValidationError(f"alloc_thing references unknown kind {args[0].value!r}.")
+        return
+    if ins.opcode == "get_field":
+        if (result is None or len(args) != 3 or not isinstance(args[0], Value) or not is_thing_type(args[0].type)
+                or not isinstance(args[1], Literal) or args[1].type != "field" or not isinstance(args[1].value, str)
+                or not isinstance(args[2], Literal) or args[2].type != "permanent" or not isinstance(args[2].value, bool)
+                or ins.effects):
+            raise IRValidationError("get_field requires a thing value, field literal, and permanent flag.")
+        layout = kinds.get(thing_kind_name(args[0].type))
+        if layout is None or args[1].value not in layout.field_map():
+            raise IRValidationError(f"get_field references unknown field {args[1].value!r}.")
+        _idx, ftype, is_perm, _is_i64 = layout.field_map()[args[1].value]
+        if result.type != ftype or (args[2].value and not is_perm):
+            raise IRValidationError(f"get_field type or permanence mismatch for {args[1].value!r}.")
+        return
+    if ins.opcode == "set_field":
+        if (result is not None or len(args) != 3 or not isinstance(args[0], Value) or not is_thing_type(args[0].type)
+                or not isinstance(args[1], Literal) or args[1].type != "field" or not isinstance(args[1].value, str)
+                or not isinstance(args[2], Value) or ins.effects):
+            raise IRValidationError("set_field requires a thing value, field literal, and value.")
+        layout = kinds.get(thing_kind_name(args[0].type))
+        if layout is None or args[1].value not in layout.field_map():
+            raise IRValidationError(f"set_field references unknown field {args[1].value!r}.")
+        _idx, ftype, _is_perm, _is_i64 = layout.field_map()[args[1].value]
+        if args[2].type != ftype:
+            raise IRValidationError(f"set_field value type mismatch for {args[1].value!r}.")
+        return
     if ins.opcode == "call":
         if not args or not isinstance(args[0], Literal) or args[0].type != "function" or not isinstance(args[0].value, str):
             raise IRValidationError("call requires a function literal as its first operand.")
