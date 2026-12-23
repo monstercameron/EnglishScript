@@ -234,6 +234,8 @@ The label requirement covers fields, editors and menus. The picture requirement 
 
 The contrast check evaluates declared text and background colors in the active palette, for light and dark modes and the declared base, hovered, focused and chosen states. It applies WCAG AA or AAA thresholds and skips colors it cannot resolve. It is a focused check of declared looks, not a complete accessibility audit. `--strict-a11y` makes accessibility warnings reported by lint stop the program command:
 
+A look that sets only a text color, or only a background, can be readable in one place and unreadable in another. `--lint` compares it with the page's own colors and gives a warning. When the page runs, each visible element is checked with the colors it inherits from its panels, and a failure is reported as an accessibility warning that names the element. Pictures behind text, filters and outside style sheets are not checked.
+
 ```text
 python -m englishscript app.english --strict-a11y
 ```
@@ -258,6 +260,10 @@ Whenever Submit becomes pressed:
 `Quantity is valid` is worked out from its latest wording. `Quantity's value` reads it again and returns a value of type `(quantity, if any)`. If the text cannot be read or fails the refinement, the result is `nothing`; a button handler must still handle that case, for example with `or else fail`. The property is read-only. Set `wording` to change what the person typed.
 
 The typed accessor needs `expecting` on a statically named field or editor declaration. An anonymous field or one reached only through an alias does not give the compiler enough information to type `.value`; use `wording` there. A page subtype that already declares its own `value` property cannot also use `expecting`, because the two meanings would conflict. Only readable value types are accepted. Browser input types are hints, not validation: the EnglishScript runtime reparses the text and applies the refinement before a handler receives a value. This checkout has no remote form server. Recheck values at a server boundary before storing or using them there.
+
+`expecting an email` needs no declaration. The page library provides the `email` type, sets the browser's email input and keypad, and accepts an address such as `ada@example.com`. The type can also be used elsewhere, for example `A person has a contact (email, if any).`, or narrowed with `A short email is an email whose length is at most 20.`
+
+`Submit is provably disabled when Quantity's value is nothing.` asks the prover to show that the button cannot be pressed without a value. Inside the handler, `amount` is known to be from 1 to 99. When the program itself writes a field's `wording`, the prover reports "can't tell" for claims about its `value`.
 
 The browser may present a numeric keypad or number input for a numeric type, but this declaration does not set HTML `min` or `max` bounds. Client-side browser checks can be bypassed; the runtime refinement is the value check in this program, and a remote service must repeat its own authoritative validation.
 

@@ -20551,6 +20551,8 @@ class Compiler:
             self.unit = here
         self.use_clashes(s, unit, tok)
         here.uses.add(unit)
+        if name == "page":
+            _form_validation.ensure_email_type(self)
         if name == "web":
             self.check_web_unit(s, tok)
 

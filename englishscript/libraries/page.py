@@ -1138,47 +1138,31 @@ def _runtime_contrast(world, state):
             finding for finding in _accessibility.check_contrast(state.get("looks"), selected, level)
             if finding.mode == mode and not finding.empirical
         )
-    active_tokens = palette.get("dark" if "dark" in modes else "light") or {}
-    token_values = {web_style.token_var(name): value for name, value in active_tokens.items()}
+    failing_looks = {finding.subject for finding in findings}
+    tree = []
     for binding in state.get("bound", {}).values():
         thing = binding.thing
-        if "hidden" in thing.marks or _omitted_in_tree(world, thing):
-            continue
-        props = {}
-        look_names = ([thing.fields.get("look")] if thing.fields.get("look") else []) + list(thing.fields.get("\0layers") or ())
-        for name in look_names:
-            definition = (state.get("looks") or {}).get(name)
-            if definition:
-                props.update({str(key).lower(): value for key, value in definition.get("base", ())})
-                if "dark" in modes:
-                    props.update({str(key).lower(): value for key, value in definition.get("dark", ())})
-        props.update({str(key).lower(): value for key, value in thing.fields.get("\0style", ())})
-        if "color" not in props or not ("background-color" in props or "background" in props):
-            continue
-        bg_spec = props.get("background-color", props.get("background"))
-        def color_value(spec):
-            resolved = _accessibility._color(spec, active_tokens, "#ffffff")
-            if resolved is not None:
-                return resolved
-            match = re.fullmatch(r"var\((--es-token-[a-z0-9-]+)\)", str(spec).strip(), re.I)
-            return token_values.get(match.group(1)) if match else None
-        fg, bg = color_value(props["color"]), color_value(bg_spec)
-        if fg is None or bg is None:
-            continue
-        ratio = _accessibility.contrast_ratio(fg, bg)
-        if ratio is None:
-            continue
-        size = str(props.get("font-size", "")).lower().removesuffix("px")
-        weight = str(props.get("font-weight", "")).lower()
-        try:
-            large = float(size) >= 24 or (weight in {"bold", "bolder", "700", "800", "900"} and float(size) >= 18.67)
-        except ValueError:
-            large = False
-        threshold = (3.0 if large else 4.5) if level == "AA" else (4.5 if large else 7.0)
-        if ratio + 1e-12 < threshold:
-            name = getattr(thing, "display", None) or f"{binding.kind} {thing.serial}"
-            message = f'In {binding.kind} "{name}" ({"dark" if "dark" in modes else "light"} mode), inline text and background have contrast {ratio:.2f}:1, below WCAG {level} (needs {threshold:.1f}:1).'
-            findings.append(_accessibility.Finding(message, subject=str(name), mode="dark" if "dark" in modes else "light", ratio=ratio, threshold=threshold))
+        holder = thing.fields.get(INSIDE.get(binding.kind, "panel"))
+        style = tuple(thing.fields.get("\0style") or ())
+        name = getattr(thing, "name", None) or f"{binding.kind} {thing.serial}"
+        tree.append({
+            "id": thing.serial,
+            "parent": holder.serial if holder is not None and not holder.removed else None,
+            "kind": binding.kind,
+            "ancestors": tuple(world.ancestors(thing.kind)),
+            "name": name,
+            "look": thing.fields.get("look"),
+            "layers": tuple(thing.fields.get("\0layers") or ()),
+            "style": style,
+            "inline": bool(style),
+            "hidden": ("hidden" in thing.marks or _omitted_in_tree(world, thing)
+                       or not style and thing.fields.get("look") in failing_looks),
+        })
+    findings.extend(_accessibility.check_inherited_contrast(
+        tree, state.get("looks"), palette, level,
+        kind_looks=dict(world.globals.vars.get("\0page:kind_looks") or ()),
+        modes=modes if palette.get("dark") or theme != "system" else ("light",),
+    ))
     current = tuple(finding.message for finding in findings)
     reported = state.setdefault("runtime_contrast_reported", set())
     for message in current:

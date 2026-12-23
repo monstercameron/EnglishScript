@@ -3215,7 +3215,7 @@ class Verifier:
             return out
         if isinstance(expr, SMustSucceed):
             out = []
-            for st, v in self._eval_expr_branches(expr.inner, state, answer_val):
+            for st, v in self._or_else_left(expr.inner, state, answer_val):
                 if v == ("lit", None):
                     self._record_failure(
                         "fails", st, expr.line,
@@ -3223,7 +3223,7 @@ class Verifier:
                         kind="failure",
                     )
                     continue
-                if v[0] in ("rat", "thing", "coll") or (v[0] == "lit" and v[1] is not None):
+                if v[0] in ("rat", "date", "thing", "coll") or (v[0] == "lit" and v[1] is not None):
                     out.append((st, v))
                     continue
                 if v[0] == "tagged":
@@ -3546,7 +3546,7 @@ class Verifier:
                 if not (isinstance(target, tuple) and target[0] == "thing"):
                     raise _CantTell(f'the owner of "{expr.prop}" could not be followed')
                 tid = target[1]
-                key = (tid, expr.prop)
+                key = self._field_key(st, tid, expr.prop)
                 kind_key = st.thing_kinds.get(tid)
                 K_rec = self.compiler.kinds.get(kind_key) if kind_key is not None else None
                 if key in st.fields:
@@ -3597,6 +3597,8 @@ class Verifier:
                     raise _CantTell(f'"{expr.prop} as it was" could not be followed')
                 tid = target[1]
                 key = (tid, expr.prop)
+                if self._read_from_wording(st, tid, expr.prop):
+                    raise _CantTell(f'"{self._thing_label(st, tid)}\'s {expr.prop} as it was" could not be tracked')
                 if key in st.old_fields:
                     val = st.old_fields[key]
                     if isinstance(val, tuple) and val[0] == "unknown":
@@ -3809,10 +3811,10 @@ class Verifier:
             return out
         if isinstance(expr, SOrElse):
             out = []
-            for st, lv in self._eval_expr_branches(expr.left, state, answer_val):
+            for st, lv in self._or_else_left(expr.left, state, answer_val):
                 if lv == ("lit", None):
                     out.extend(self._eval_expr_branches(expr.right, st, answer_val))
-                elif lv[0] in ("rat", "thing", "coll") or (lv[0] == "lit" and lv[1] is not None):
+                elif lv[0] in ("rat", "date", "thing", "coll") or (lv[0] == "lit" and lv[1] is not None):
                     out.append((st, lv))
                 elif lv[0] == "tagged":
                     is_none = st.copy()
@@ -4589,7 +4591,7 @@ class Verifier:
                 for st, owner_val in self._eval_expr_branches(tgt.target, state, answer_val):
                     if owner_val[0] == "thing":
                         tid = owner_val[1]
-                        key = (tid, tgt.prop)
+                        key = self._field_key(st, tid, tgt.prop)
                         if key not in st.fields or (isinstance(st.fields.get(key), tuple) and st.fields[key][0] == "unknown"):
                             nst = st.copy()
                             if truth:
@@ -8308,6 +8310,41 @@ class Verifier:
 
         walk(steps)
         return has_promise, has_return, has_pre_call, has_rule_mut, outer_ctrls
+
+    def _read_from_wording(self, state, tid, prop):
+        """Whether this is the typed value of a form field, which is read from its wording each time."""
+        from ._form_validation import is_form_kind
+        kind = state.thing_kinds.get(tid)
+        kinds = self.compiler.kinds
+        return (prop == "value" and kind in kinds and prop not in kinds[kind].fields and prop not in kinds[kind].props
+                and is_form_kind(self.compiler, kind))
+
+    def _field_key(self, state, tid, prop):
+        """Where a property's value is kept, so a form field's value is forgotten when its wording changes."""
+        if not self._read_from_wording(state, tid, prop):
+            return (tid, prop)
+        if (tid, "wording") in state.written_fields:
+            raise _CantTell(f"the program wrote {self._thing_label(state, tid)}'s wording, and I can't tell how it reads as a value")
+        wording = state.fields.get((tid, "wording"))
+        if wording is None:
+            wording = self._make_unknown_for_type(state, "text", f"{self._thing_label(state, tid)}'s wording", source="field")
+            state.fields[(tid, "wording")] = wording
+            state.old_fields.setdefault((tid, "wording"), wording)
+        if wording[0] == "unknown":
+            raise _CantTell(wording[1])
+        return (tid, f"{prop} of {wording!r}")
+
+    def _or_else_left(self, left, state, answer_val):
+        """The values of what stands before "or else", with nothing as a case of its own when its type needs that."""
+        try:
+            return self._eval_expr_branches(left, state.copy(), answer_val)
+        except _CantTell:
+            if not isinstance(left, (SField, SVar)):
+                raise
+        missing = [(st, ("lit", None)) for st in self._split_cond(SIsNone(left), True, state.copy(), answer_val)]
+        present = [pair for st in self._split_cond(SIsNone(left), False, state.copy(), answer_val)
+                   for pair in self._eval_expr_branches(left, st, answer_val)]
+        return missing + present
 
     def _expr_has_pre_workout(self, expr):
         if expr is None:
