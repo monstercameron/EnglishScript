@@ -170,7 +170,7 @@ class PathState:
                  written_env=None, written_fields=None, known_judges=None,
                  thing_kinds=None, thing_labels=None, exact_things=None,
                  not_kinds=None, recent_vars=None, role_names=None, next_thing=0,
-                 var_types=None, colls=None, str_lens=None, whole_vids=None,
+                 var_types=None, colls=None, str_lens=None, word_counts=None, whole_vids=None,
                  not_whole_terms=None, deferred=None, approx_used=False,
                  structural_parents=None, absent_unique=None, open_world=False,
                  recognition_thresholds=None, grounded_evidence=None, nonnull_vids=None, patch_facts=None,
@@ -199,6 +199,7 @@ class PathState:
         self.var_types = dict(var_types) if var_types is not None else {}
         self.colls = dict(colls) if colls is not None else {}
         self.str_lens = dict(str_lens) if str_lens is not None else {}
+        self.word_counts = dict(word_counts) if word_counts is not None else {}
         self.whole_vids = set(whole_vids) if whole_vids is not None else set()
         self.not_whole_terms = list(not_whole_terms) if not_whole_terms is not None else []
         self.deferred = list(deferred) if deferred is not None else []
@@ -229,7 +230,7 @@ class PathState:
             self.written_env, self.written_fields, self.known_judges,
             self.thing_kinds, self.thing_labels, self.exact_things,
             self.not_kinds, self.recent_vars, self.role_names, self.next_thing,
-            self.var_types, self.colls, self.str_lens, self.whole_vids,
+            self.var_types, self.colls, self.str_lens, self.word_counts, self.whole_vids,
             self.not_whole_terms, self.deferred, self.approx_used,
             self.structural_parents, self.absent_unique, self.open_world,
             self.recognition_thresholds,
@@ -265,6 +266,7 @@ class PathState:
         self.var_types = other.var_types
         self.colls = other.colls
         self.str_lens = other.str_lens
+        self.word_counts = other.word_counts
         self.whole_vids = other.whole_vids
         self.not_whole_terms = other.not_whole_terms
         self.deferred = other.deferred
@@ -617,6 +619,7 @@ class PathState:
             tuple(sorted((k, frozenset(v)) for k, v in self.not_kinds.items())),
             tuple(sorted((k, _coll_key(v)) for k, v in self.colls.items())),
             tuple(sorted((k, _term_key(v)) for k, v in self.str_lens.items())),
+            tuple(sorted((k, _term_key(v)) for k, v in self.word_counts.items())),
             frozenset(self.whole_vids),
             frozenset((_term_key(t), op, _term_key(r)) for t, op, r in self.lin),
             frozenset((_val_key(a), _val_key(b)) for a, b in self.eqs),
@@ -1162,6 +1165,11 @@ class SStrLen:
 
 
 @dataclass(frozen=True)
+class SWordCount(SStrLen):
+    """The number of words of a text."""
+
+
+@dataclass(frozen=True)
 class SStrTrim:
     expr: object
 
@@ -1479,7 +1487,7 @@ def rename_sym_roles(node, role_map):
     if isinstance(node, SCollFirst):
         return SCollFirst(rename_sym_roles(node.target, role_map), node.item_type, node.line)
     if isinstance(node, SStrLen):
-        return SStrLen(rename_sym_roles(node.expr, role_map))
+        return type(node)(rename_sym_roles(node.expr, role_map))
     if isinstance(node, SIn):
         return SIn(rename_sym_roles(node.val, role_map), tuple(rename_sym_roles(o, role_map) for o in node.options))
     if isinstance(node, SInColl):
@@ -1897,6 +1905,23 @@ class Verifier:
     def _is_guaranteed_whole(self, state, val):
         t = self._to_lin(val)
         return t is not None and self._is_whole_term(state, t)
+
+    def _word_count_term(self, state, val):
+        if isinstance(val, tuple) and val[0] == "lit" and isinstance(val[1], str):
+            return LinTerm.num(len(val[1].split()))
+        if not (isinstance(val, tuple) and val[0] == "sym"):
+            raise _CantTell("counting the words of a value that isn't text")
+        vid = val[1]
+        if vid not in state.word_counts:
+            label = state.metas[vid].label if vid < len(state.metas) else "text"
+            count = state.fresh_var("rat", "number", f"the number of words of {label}", source="str_len", whole=True)
+            state.word_counts[vid] = LinTerm.var(count)
+            state.add_lin(state.word_counts[vid], ">=", Fraction(0))
+            for pair in state.eqs:
+                other = pair[1] if pair[0] == val else pair[0] if pair[1] == val else None
+                if other is not None and other[0] == "lit" and isinstance(other[1], str):
+                    state.add_lin(state.word_counts[vid], "==", Fraction(len(other[1].split())))
+        return state.word_counts[vid]
 
     def _str_len_term(self, state, val):
         if isinstance(val, tuple):
@@ -3205,8 +3230,8 @@ class Verifier:
             out = []
             for st, val in self._eval_expr_branches(expr.expr, state, answer_val):
                 nst = st.copy()
-                lterm = self._str_len_term(nst, val)
-                out.append((nst, ("rat", lterm)))
+                term = self._word_count_term if isinstance(expr, SWordCount) else self._str_len_term
+                out.append((nst, ("rat", term(nst, val))))
             return out
         if isinstance(expr, SStrTrim):
             out = []
@@ -5783,7 +5808,7 @@ class Verifier:
         for cid, cinfo in state.colls.items():
             g = {("cid", cid)} | {("vid", v) for v in cinfo.len_term.coeffs}
             link(g)
-        for vid, lterm in state.str_lens.items():
+        for vid, lterm in [*state.str_lens.items(), *state.word_counts.items()]:
             g = {("vid", vid)} | {("vid", v) for v in lterm.coeffs}
             link(g)
 

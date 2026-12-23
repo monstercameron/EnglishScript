@@ -91,7 +91,7 @@ from .prover import (
     SCond, SConsider, SConst, SCreate, SFail, SField, SFind, SIf, SIn, SInColl, SIsKind, SIsNone, SIsWhole, SJudge, SListLit, SLoop,
     SLoopCtrl, SMapGet, SMapLit, SMinMax, SMustSucceed, SMutate, SNeg, SNoop, SNot, SOldField, SOldVar, SOpaque,
     SOrElse, SPromise, SQuant, SRecord, SRecordCopy, SRefinementCheck, SRemove, SReturn, SRound, SSeq, SSetAdj, SSetLit,
-    SStrConcat, SStrFirstLast, SStrLen, SStrSlice, SStrTrim, SSuppose, STagged, STry, SUnknown, SVar, SWhether, SWorkout, Verifier,
+    SStrConcat, SStrFirstLast, SStrLen, SStrSlice, SStrTrim, SSuppose, STagged, STry, SUnknown, SVar, SWhether, SWordCount, SWorkout, Verifier,
     SFilter, SIndirectCall, rename_sym_roles, SConvert, SSeedRandom, SDrawInt, SDrawChance, SPick, SShuffle,
     SIntervalRange, SIntervalCondition,
 )
@@ -2233,7 +2233,7 @@ class Expr:
                  "verb_targets", "verb_opaque", "verb_binding",
                  "integrity", "integrity_from", "field_deps", "user_confirmed", "nonempty", "selected",
                  "reason_expr", "provenance_origins", "imagined", "method_origin", "method_origin_slot", "counts",
-                 "one_at_a_time")
+                 "one_at_a_time", "length_sym")
 
     def __init__(self, type_, fn, literal=False):
         self.type = type_
@@ -2263,6 +2263,7 @@ class Expr:
         self.verb_opaque = False
         self.verb_binding = None
         self.one_at_a_time = None
+        self.length_sym = None
         self.integrity = "verified"
         self.integrity_from = None
         self.field_deps = frozenset()
@@ -6217,15 +6218,14 @@ class Compiler:
                    hint='For example: "|score|" or "|scores|".', teach="brackets")
         s.next()
         primitive = self.base_prim(inner.type)
-        if primitive in ("number", "money", "percent") or primitive in self.currencies:
+        if primitive in ("number", "real", "money", "percent") or primitive in self.currencies:
             result = Expr(primitive, lambda env, fn=inner.fn: abs(fn(env)))
-            if inner.sym is not None:
+            if inner.sym is not None and primitive != "real":
                 result.sym = SAbs(inner.sym, primitive)
         elif is_list(inner.type) or is_set(inner.type) or is_map(inner.type):
             result = Expr("number", lambda env, fn=inner.fn: len(fn(env)))
             result.counts = inner.key
-            if inner.sym is not None:
-                result.sym = SCollLen(inner.sym)
+            result.sym = SCollLen(inner.sym) if inner.sym is not None else inner.length_sym
         else:
             s.fail_span(f'Bars give the absolute value of a number or the number of items in a collection, but '
                         f'{inner.text} is {self.describe(inner.type)}.', (inner.span[0], inner.span[1]),
@@ -6471,8 +6471,7 @@ class Compiler:
             out = Expr("number", lambda env: Fraction(len(lf(env))))
             out.counts = items.key
             self.propagate_privacy(out, items)
-            if items.sym is not None:
-                out.sym = SCollLen(items.sym)
+            out.sym = SCollLen(items.sym) if items.sym is not None else items.length_sym
             return out
         if s.at_words("number", "of"):
             s.next()
@@ -7818,6 +7817,8 @@ class Compiler:
             if word.low == "words":
                 out = Expr(LIST + "text", lambda env: tuple(vf(env).split()))
                 self.propagate_privacy(out, value)
+                if value.sym is not None:
+                    out.length_sym = SWordCount(value.sym)
                 return out
             if word.low == "letters":
                 out = Expr(LIST + "text", lambda env: tuple(vf(env)))
@@ -12140,6 +12141,7 @@ class Compiler:
         self._propagate_call_effects()
         self.compute_transitive_effects()
         generator_syntax.check_producers(self, linting=self.lint is not None)
+        assessment_syntax.check_cycles_between_reactions(self)
         counterfactual_syntax.check_imagined_effect_calls(self, linting=self.lint is not None)
         linting = self.lint is not None
         self.check_capability_promises(linting=linting)
@@ -19985,9 +19987,13 @@ class Compiler:
             fname, fcount = pm
             for _ in range(fcount):
                 s.next()
+            if s.at_word("changes"):
+                return K, thing_key, self.change_watcher(K, fname, s.line), None, s.next(), is_part
             ftype = base(K.fields[fname])
             if ftype not in self.choice_sets:
-                s.fail(f'"{fname}" is not a choice or lifecycle property of {article(K.word)}.', s.peek(), teach="reaction_form")
+                s.fail(f'"{fname}" is not a choice or lifecycle property of {article(K.word)}, so it has no states to become.',
+                       s.peek(), hint=f'To react to any change, write "Whenever {article(K.word)}\'s {fname} changes:".',
+                       teach="reaction_form")
             s.expect_word("becomes", hint=usage, teach="reaction_form")
             negated = bool(s.eat_word("not"))
             cs = self.choice_sets[ftype]
@@ -20042,6 +20048,18 @@ class Compiler:
         adj.used = True
         self.note(f'"{atok.text}" → {adj.source}')
         return K, thing_key, adj, negated, atok, is_part
+
+    @staticmethod
+    def change_watcher(K, fname, line):
+        """What "Whenever a <kind>'s <property> changes" watches: the property's value itself."""
+        def value(world, thing):
+            return thing.fields.get(fname)
+        value.watches_value = True
+        private = fname in K.private_fields
+        return Adj(f"{fname}:changes", value, f"{K.word}'s {fname} changes", stored=False, local=True, unit=K.unit,
+                   line=line, mark=f"\0change:{fname}", owner_kind=K.name, protected=private,
+                   protected_from=f"{K.word}'s private {fname}" if private else None,
+                   field_deps=frozenset({(K.name, fname)}))
 
     def shared_trigger_kind(self, triggers):
         kinds = [K.name for K, _, _, _, _, _ in triggers]
@@ -20124,6 +20142,7 @@ class Compiler:
                 body = self.block(s.line.children, scope)
         finally:
             self.current_reaction_effects = saved_rx
+        effects.watched = assessment_syntax.watched_properties(triggers)
         assessment_syntax.check_reassessment_cycles(effects, triggers)
         if not in_comp:
             self.reactions_sym.append((shared, tuple(getattr(st, "sym", None) for st in body), s.line))
@@ -20203,7 +20222,7 @@ class Compiler:
                 for K, part_slot, adj, negated, atok, _ in triggers:
                     part = env.get(part_slot)
                     env.world.reactions.append(Reaction(
-                        K.name, adj.mark, adj.fn, not negated, part, inst_run, text,
+                        K.name, adj.mark, adj.fn, None if negated is None else not negated, part, inst_run, text,
                         adj.stored or adj.local, line, atok.low, owner_id=id(inst),
                     ))
             step.sym = SNoop()
@@ -20243,7 +20262,7 @@ class Compiler:
                     finally:
                         world.handler_stacks = saved_h
                 env.world.reactions.append(Reaction(
-                    K.name, adj.mark, adj.fn, not negated, thing_key, wrapped_run, text,
+                    K.name, adj.mark, adj.fn, None if negated is None else not negated, thing_key, wrapped_run, text,
                     adj.stored or adj.local, line, atok.low, handler_snapshot=snap,
                 ))
             env.world.changed = True

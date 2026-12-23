@@ -182,6 +182,8 @@ def reconsider(compiler, sentence):
             ("assessment time", assessed_at), ("judge provider", provider), ("superseded mark", False),
         ))
         env.vars[slot] = value
+        before = world.noting(subject_value) if world.reactions else None
+        world.changed = True
         assign(env)
         committed = world.globals.vars.get("\0assessments", {})
         epochs = dict(committed.get("epochs", {}))
@@ -196,6 +198,12 @@ def reconsider(compiler, sentence):
             "history": history,
         }
         env.vars.pop(pending_slot, None)
+        if before is not None:
+            awaiting, world.awaiting = world.awaiting, False
+            try:
+                world.react(before)
+            finally:
+                world.awaiting = awaiting
 
     step.line = sentence.line
     from .prover import SOpaque
@@ -285,3 +293,51 @@ def _provider_name(world):
     if listener is None:
         return "unknown"
     return getattr(listener, "name", None) or getattr(listener, "__name__", None) or type(listener).__name__
+
+
+def watched_properties(triggers):
+    """What a reaction watches: {(kind, property)}, or (kind, "is <adjective>") for a stored adjective."""
+    watched = set()
+    for kind, _, adjective, _, _, _ in triggers:
+        watched |= set(adjective.field_deps)
+        if adjective.stored:
+            watched.add((kind.name, f"is {adjective.name}"))
+    return watched
+
+
+def check_cycles_between_reactions(compiler):
+    """Refuse a judgement that sets off reactions which change its own evidence and ask for it again."""
+    reactions = list({id(effects): effects for _, effects in compiler.reaction_effects}.values())
+    asking = [effects for effects in reactions if getattr(effects, "assessment_dependencies", None)]
+    if not asking:
+        return
+
+    def meets(first, second):
+        return first[1] == second[1] and (compiler.is_subkind(first[0], second[0])
+                                          or compiler.is_subkind(second[0], first[0]))
+
+    def reached_from(start):
+        reached, pending = {start}, [start]
+        while pending:
+            changed = pending.pop()
+            for effects in reactions:
+                if any(meets(changed, watched) for watched in getattr(effects, "watched", ())):
+                    new = _changed_properties(effects) - reached
+                    reached |= new
+                    pending.extend(new)
+        return reached
+
+    for effects in asking:
+        for target, evidence, line in effects.assessment_dependencies:
+            reached = reached_from(target)
+            if any(meets(one, other) for one in reached for other in evidence) and any(
+                    meets(one, other) for one in reached for other in effects.watched):
+                raise EnglishError(
+                    f"This judgement would ask for itself again: a reaction to its {target[1]} changes the evidence "
+                    "it is about.", line, stage="compile", problem="reassessment cycle", teach="judge_form",
+                    hint="Let the later reaction change something that this judgement does not read.")
+
+
+def _changed_properties(effects):
+    return {(key[1], key[2] if key[0] == "field" else f"is {key[2]}")
+            for key, _, _ in effects.changes if key[0] in ("field", "mark")}

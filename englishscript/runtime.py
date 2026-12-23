@@ -968,8 +968,13 @@ class World:
                 one = self.named.get(reaction.thing)
                 items = () if one is None or one.removed else (one,)
             test = reaction.test
-            watched[key] = (test, [(thing, bool(test(self, thing))) for thing in items])
+            watched[key] = (test, [(thing, self.noted(test, thing)) for thing in items])
         return watched
+
+    def noted(self, test, thing):
+        """What a reaction compares before and after a sentence: the watched value, or whether the adjective fits."""
+        found = test(self, thing)
+        return found if getattr(test, "watches_value", False) else bool(found)
 
     def react(self, before):
         """Carry out the reactions to what changed since `before` (from noting).
@@ -983,11 +988,11 @@ class World:
             for thing, was in fits:
                 if thing.removed:
                     continue
-                now = bool(test(self, thing))
+                now = self.noted(test, thing)
                 if now == was:
                     continue
                 for order, reaction in enumerate(self.reactions):
-                    if reaction.becomes == now and reaction.watches() == key:
+                    if reaction.becomes in (None, now) and reaction.watches() == key:
                         due.append((thing.serial, order, thing, reaction))
         due.sort(key=lambda entry: (entry[0], entry[1]))
         for _, _, thing, reaction in due:
@@ -997,8 +1002,10 @@ class World:
             self.chain.append((reaction.text, thing.name))
             if self.trace is not None and reaction.line is not None:
                 self.reacting -= 1
-                self.traced(reaction.line, f"{thing.name} became {'' if reaction.becomes else 'not '}"
-                                           f"{reaction.word or reaction.adjective}",
+                word = reaction.word or reaction.adjective
+                happened = (f"{thing.name} changed" if reaction.becomes is None else
+                            f"{thing.name} became {'' if reaction.becomes else 'not '}{word}")
+                self.traced(reaction.line, happened,
                             (thing.serial, reaction.word or reaction.adjective, reaction.becomes))
                 self.reacting += 1
             try:

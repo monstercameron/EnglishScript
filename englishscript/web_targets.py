@@ -1440,6 +1440,9 @@ def _emit_sym_val(node, env_map: dict[str, str], self_var: str = "self", *, comp
                 v = _emit_sym_val(part, env_map, self_var, compiler=compiler, line=line)
                 chunks.append(f"w.fmt({v}, {json.dumps(str(ptype or ''))})")
         return "(" + " + ".join(chunks) + ")" if chunks else '""'
+    if isinstance(node, prover.SWordCount):
+        words = f"(w.fmt({_emit_sym_val(node.expr, env_map, self_var, compiler=compiler, line=line)}, 'text').match(/\\S+/gu) || [])"
+        return f"new Rat(BigInt({words}.length), 1n)"
     if isinstance(node, prover.SStrLen):
         return f"new Rat(BigInt((w.fmt({_emit_sym_val(node.expr, env_map, self_var, compiler=compiler, line=line)}, 'text')).length), 1n)"
     if isinstance(node, prover.SStrTrim):

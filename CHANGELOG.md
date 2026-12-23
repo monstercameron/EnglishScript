@@ -13,6 +13,8 @@ This branch contains development after the recorded 1.13.0 release. `python -m e
 - Relations between things (#52): `A junior (clinician) reports to a senior (clinician) when: ...` can use itself, so `If Maya reports to Lin:` follows the whole chain.
 - A generator can `Give the next value` inside `If`, `For each`, `While` and `Repeat` at any depth, and reads `the lines of the file` a line at a time (#89).
 - Equations (#55) accept brackets, several values, nested calls, `e⁻ˣ`, `√`, `^` and signatures with intervals. Raised powers and `√` work in ordinary sentences, and an approximate number can be made negative.
+- `Whenever a <kind>'s <property> changes:` watches any stored property. A stored assessment now sets off reactions, and a loop of reactions that would ask a judge about the same evidence again is refused (#66).
+- The prover counts the words of a text, and knows the word limit of `Summarize ... in at most 20 words` (#49).
 - `--pin` prints the content pin of a chapter, and the message about a changed chapter gives the new pin (#79).
 - `Find agreement for price from $700 through $1,200 in steps of $10:` accepts money and values worked out by the program, and can stand inside a verb (#67).
 - `A premium plan behaves like a standard plan, except that:` describes a kind by its differences, and every rule is checked again for the new kind (#78).

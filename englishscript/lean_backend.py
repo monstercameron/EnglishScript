@@ -61,6 +61,7 @@ from .prover import (
     SSetAdj,
     SStrConcat,
     SStrLen,
+    SWordCount,
     SSuppose,
     STagged,
     STry,
@@ -1440,6 +1441,8 @@ class _LeanEmitter:
         if isinstance(node, SCollLen):
             tcode, _ = self._lower_expr(node.target, env, old_env, answer_info)
             return f"(Int.ofNat ({tcode}).length)", "int"
+        if isinstance(node, SWordCount):
+            raise _UnsupportedLean("counting the words of a text")
         if isinstance(node, SStrLen):
             ecode, _ = self._lower_expr(node.expr, env, old_env, answer_info)
             return f"(Int.ofNat ({ecode}).length)", "int"

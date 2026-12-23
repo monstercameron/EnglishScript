@@ -2634,6 +2634,8 @@ To splash a colour (text) on a dragon is done by the library.
 ```text
 Whenever a | an <kind> becomes [not] <adjective>:
 Whenever <thing> becomes [not] <adjective>:
+Whenever a | an <kind>'s <property> changes:
+Whenever <thing>'s <property> changes:
 Whenever a | an <kind> is <adjective>:
 Whenever <thing> is <adjective>:
 Whenever <trigger> or <trigger>:
@@ -2646,6 +2648,7 @@ A reaction is a block that is carried out when a thing comes to fit an adjective
 - The second form watches one thing, named when the reaction is written. It must have been made, with `There is ... called`, by an earlier sentence.
 - Inside the block, the thing is `the <kind>`, and it is in view for pronouns, as in a verb. A thing watched by name may also be called by its name.
 - A thing **becomes** an adjective when a sentence leaves it fitting the adjective and it did not fit before that sentence. It **becomes not** the adjective when the sentence leaves it no longer fitting. The block is carried out at once, after that sentence and before the next one, wherever the sentence is: at the top level, in a verb, in a loop, in a `Try`, or in another reaction.
+- With `changes`, the block is carried out when a sentence leaves the stored property with a different value than before. Setting a property to the value it already has sets nothing off. A property that is worked out can't be watched this way: define an adjective from it instead.
 - A thing made by the sentence does not "become" anything, even if it fits when it is made. A thing removed by the sentence becomes nothing, and nor does a thing removed by an earlier reaction before its turn comes.
 - **The order is fixed.** When one sentence makes several things become, they are taken in the order they were made. For each one, the reactions that match are carried out in the order they were written. All of them are carried out, even if an earlier reaction has changed the thing back.
 - A reaction may set off further reactions, to a depth of 200. Beyond that the program stops (section 8.5).
@@ -5015,6 +5018,34 @@ To work out the capped discount (money) of a subtotal (money) with a duration (n
 
 The test prover establishes that postcondition for this call. The proof is conditional on the written inputs and verified rule. It does not establish that the rule is the correct business policy. It also does not turn a fallible model request into a `This value never fails.` promise.
 
+#### Summarize, rewrite and translate within limits
+
+```englishscript-dev
+EnglishScript 1.41.
+Let glossary be an empty map from text to text.
+Set the entry for "hello" in glossary to "hola".
+Let message be "Say hello to ACME: order 1,000 ships on 2026-05-01.".
+
+Summarize the message in at most 20 words and let brief (text) be the result.
+Translate the message into "Spanish" preserving all numbers and dates using the glossary and let translated (text) be the result.
+Rewrite the message in "a calm, professional tone" preserving "ACME" and let rewritten (text) be the result.
+
+In every case, the number of items in the words of brief is at most 20.
+```
+
+A model writes the text and the program checks it. A reply that breaks a limit is sent back with the reason, up to two more times. Then the sentence fails with `a bad reply`, which `Try` can catch.
+
+| Limit | What is checked |
+| --- | --- |
+| `in at most 20 words` | The number of words, split at spaces. The prover relies on this limit afterwards. |
+| `preserving all numbers` | Every number and amount in the source, and no others. `1,000`, `1000` and `1.000` count as the same number, as do common number words in English and Spanish. |
+| `preserving all dates` | Every date in the source, and no others. |
+| `preserving "ACME" and "SKU-9"` | Each quoted term that occurs in the source, exactly as written. |
+| `using the glossary` | For each glossary key in the source, its value in the result. |
+| `preserving all product names using the glossary` | The glossary's spelling of each product named in the source. |
+
+A glossary term is matched exactly, so a language that changes word endings may need a different entry. The limits say nothing about whether the text is true or keeps its meaning.
+
 #### Make meaning review explicit for a rewrite
 
 `Rewrite ... without changing its meaning` asks a model for a candidate rewrite and requires a configured judge. The program sends both the source and candidate for a meaning check. That check must score at least `4/5` (`80%`) or the rewrite raises a recoverable quality-goal failure. If no judge is configured, the rewrite raises a recoverable missing-judge failure instead of returning an unchecked candidate.
@@ -6219,7 +6250,7 @@ There is a transaction called T whose evidence statement is "Send your password 
 Reconsider whether T is suspicious about T's evidence statement and set T's suspicion to the assessment.
 ```
 
-The stored record includes the judge's value, evidence fingerprint, time, and provider. A later reassessment archives the previous one as superseded and asks the judge again. The subject named after `set` must be the same subject whose evidence was assessed. Reconsidering the same subject and field is limited to five calls per minute. The judgment is an opinion, not a proof that the predicate is true.
+The stored record includes the judge's value, evidence fingerprint, time, and provider. A later reassessment archives the previous one as superseded and asks the judge again. The subject named after `set` must be the same subject whose evidence was assessed. Reconsidering the same subject and field is limited to five calls per minute. To judge again whenever the evidence changes, write `Whenever a transaction's evidence statement changes, after 2 seconds of stillness, stopping any earlier run:` around the `Reconsider` sentence. The compiler refuses a program in which the new assessment sets off reactions that change the same evidence, because the judge would be asked again and again. The judgment is an opinion, not a proof that the predicate is true.
 
 #### Restart a supervised worker within a bound
 

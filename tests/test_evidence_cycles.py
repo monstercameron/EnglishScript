@@ -91,6 +91,52 @@ Whenever a transaction becomes ready:
 
         compile_source(source)
 
+    TWO_REACTIONS = REASSESSMENT + '''A transaction can be flagged.
+There is a transaction called T whose evidence statement is "Check the evidence.".
+Whenever a transaction's evidence statement changes:
+  Reconsider whether the transaction is suspicious about the transaction's evidence statement and set the transaction's suspicion to the assessment.
+'''
+
+    def test_rejects_a_later_reaction_that_changes_the_evidence(self):
+        source = self.TWO_REACTIONS + '''Whenever a transaction's suspicion changes:
+  Set the transaction's evidence statement to "Changed again.".
+'''
+        with self.assertRaises(EnglishError) as caught:
+            compile_source(source)
+        self.assertIn("would ask for itself again", caught.exception.message)
+
+    def test_rejects_a_loop_that_passes_through_another_kind(self):
+        source = self.TWO_REACTIONS + '''A note has a body (text).
+There is a note called N whose body is "x".
+To record a transaction:
+  Set N's body to "assessed".
+Whenever a transaction's suspicion changes:
+  Record the transaction.
+Whenever a note's body changes:
+  Set T's evidence statement to "Changed again.".
+'''
+        with self.assertRaises(EnglishError) as caught:
+            compile_source(source)
+        self.assertIn("would ask for itself again", caught.exception.message)
+
+    def test_allows_a_later_reaction_that_leaves_the_evidence_alone(self):
+        source = self.TWO_REACTIONS + '''Whenever a transaction's suspicion changes:
+  Now the transaction is flagged.
+Set T's evidence statement to "Send your password.".
+Wait 1 second.
+If T is flagged:
+  Say "flagged".
+'''
+        output, asked = [], []
+
+        def judge(_question, state, _choices, _meanings):
+            asked.append(state)
+            return 0.9
+
+        compile_source(source).run(out=output.append, judge=judge)
+        self.assertEqual(output, ["flagged"])
+        self.assertEqual(asked, ["Send your password."])
+
 
 if __name__ == "__main__":
     unittest.main()

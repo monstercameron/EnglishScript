@@ -550,7 +550,9 @@ def language_task(c, s):
                                    s.line, stage="run", recoverable=True, problem="quality goal", teach="unmet_quality")
         env.vars[slot] = result
 
-    from .prover import SAsk
+    from .prover import SAsk, SCmp, SConst, SVar, SWordCount
 
-    step.sym = SAsk(slot, name, "model", "text", s.line)
+    limit = None if max_words is None else SCmp("<=", SWordCount(SVar(slot, name, "text")),
+                                                SConst(Fraction(max_words), "number"))
+    step.sym = SAsk(slot, name, "model", "text", s.line, where_sym=limit)
     return step

@@ -1,7 +1,7 @@
 import asyncio
 import unittest
 
-from englishscript import EnglishError, compile_source
+from englishscript import EnglishError, compile_source, prove_source
 from englishscript._language_tasks import violations, word_count
 from tests.features._helpers import run_output
 
@@ -70,6 +70,35 @@ Say brief.
         model = Model()
         self.assertEqual(run_output(source, model=model), ["Ship 1,000 crates."])
         self.assertEqual(model.calls, 2)
+
+    def test_the_prover_knows_the_word_limit(self):
+        source = '''EnglishScript 1.13.
+Let message be "Ship 1,000 crates today with every label on.".
+Summarize the message in at most 5 words and let brief (text) be the result.
+In every case, the number of items in the words of brief is at most 5.
+In every case, the number of items in the words of brief is at most 4.
+'''
+        self.assertEqual([result.status for result in prove_source(source)[0]], ["holds", "fails"])
+
+    def test_the_word_limit_is_forgotten_when_the_text_changes(self):
+        source = '''EnglishScript 1.13.
+Let message be "Ship 1,000 crates today with every label on.".
+Summarize the message in at most 5 words and let brief (text) be the result.
+Set brief to "{the message} {brief}".
+In every case, the number of items in the words of brief is at most 5.
+'''
+        self.assertNotEqual(prove_source(source)[0][0].status, "holds")
+
+    def test_the_words_of_known_text_are_counted_in_a_proof(self):
+        source = '''EnglishScript 1.13.
+Let motto be "  one two  three ".
+In every case, the number of items in the words of motto is 3.
+Let the limit (number) always be worked out before running:
+  The answer is the number of items in the words of "a b".
+Say the limit.
+'''
+        self.assertEqual(prove_source(source)[0][0].status, "holds")
+        self.assertEqual(run_output(source), ["2"])
 
     def test_translation_applies_glossary_and_explicit_terms(self):
         source = '''EnglishScript 1.13.
