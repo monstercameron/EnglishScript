@@ -123,6 +123,16 @@ For each buyer in chosen:
         self.assertEqual(never_fails("the total of 1 / x for each x in samples where x is more than 0"), ["holds"])
         self.assertEqual(never_fails("the total of x * x for each x in samples"), ["holds"])
 
+    def test_an_item_can_have_a_name_of_several_words(self):
+        output = []
+        compile_source("""To work out the factor (number) of an amount (number) against a hard wall (number):
+  The answer is the amount * the hard wall.
+Let walls be a list of 1, 2 and 4.
+Say the product of the factor of 2 against the soft wall for each soft wall in walls.
+Say the total of the soft wall for each soft wall in walls where the soft wall is more than 1.
+""").run(out=output.append)
+        self.assertEqual(output, ["64", "6"])
+
 
 if __name__ == "__main__":
     unittest.main()

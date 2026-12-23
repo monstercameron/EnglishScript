@@ -70,6 +70,8 @@ Examine.
     def test_nurse_and_parcel(self):
         world = self.run_scene('''Use the story chapter.
 Meet "Nurse".
+Set Journey's stage to choose starter.
+Set Journey's stage to rival battle.
 Set Journey's stage to parcel.
 Meet "Clerk".
 ''')

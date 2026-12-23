@@ -1,131 +1,130 @@
-This chapter shares only types and effectiveness.
+This chapter shares only element, types and effectiveness.
 
-The species types are first type and second type, in that order:
-  "Bulbasaur" has "grass" and "poison".
-  "Ivysaur" has "grass" and "poison".
-  "Charmander" has "fire" and "".
-  "Charmeleon" has "fire" and "".
-  "Squirtle" has "water" and "".
-  "Wartortle" has "water" and "".
-  "Caterpie" has "bug" and "".
-  "Metapod" has "bug" and "".
-  "Butterfree" has "bug" and "flying".
-  "Weedle" has "bug" and "poison".
-  "Kakuna" has "bug" and "poison".
-  "Beedrill" has "bug" and "poison".
-  "Pidgey" has "normal" and "flying".
-  "Pidgeotto" has "normal" and "flying".
-  "Pidgeot" has "normal" and "flying".
-  "Spearow" has "normal" and "flying".
-  "Fearow" has "normal" and "flying".
-  "Rattata" has "normal" and "".
-  "Raticate" has "normal" and "".
-  "Nidoran F" has "poison" and "".
-  "Nidorina" has "poison" and "".
-  "Nidoran M" has "poison" and "".
-  "Nidorino" has "poison" and "".
-  "Pikachu" has "electric" and "".
-  "Geodude" has "rock" and "ground".
-  "Onix" has "rock" and "ground".
-  "Diglett" has "ground" and "".
-  "Sandshrew" has "ground" and "".
+An element is one of normal, fire, water, electric, grass, ice, fighting, poison, ground, flying, psychic, bug, rock, ghost, dragon or typeless.
 
-The type matchups give a multiplier (number) for an attacking type (text) against a defending type (text):
-  "normal" against "rock" gives 0.5.
-  "normal" against "ghost" gives 0.
-  "fire" against "fire" gives 0.5.
-  "fire" against "water" gives 0.5.
-  "fire" against "grass" gives 2.
-  "fire" against "ice" gives 2.
-  "fire" against "bug" gives 2.
-  "fire" against "rock" gives 0.5.
-  "fire" against "dragon" gives 0.5.
-  "water" against "fire" gives 2.
-  "water" against "water" gives 0.5.
-  "water" against "grass" gives 0.5.
-  "water" against "ground" gives 2.
-  "water" against "rock" gives 2.
-  "water" against "dragon" gives 0.5.
-  "electric" against "water" gives 2.
-  "electric" against "electric" gives 0.5.
-  "electric" against "grass" gives 0.5.
-  "electric" against "ground" gives 0.
-  "electric" against "flying" gives 2.
-  "electric" against "dragon" gives 0.5.
-  "grass" against "fire" gives 0.5.
-  "grass" against "water" gives 2.
-  "grass" against "grass" gives 0.5.
-  "grass" against "poison" gives 0.5.
-  "grass" against "ground" gives 2.
-  "grass" against "flying" gives 0.5.
-  "grass" against "bug" gives 0.5.
-  "grass" against "rock" gives 2.
-  "grass" against "dragon" gives 0.5.
-  "ice" against "water" gives 0.5.
-  "ice" against "grass" gives 2.
-  "ice" against "ice" gives 0.5.
-  "ice" against "ground" gives 2.
-  "ice" against "flying" gives 2.
-  "ice" against "dragon" gives 2.
-  "fighting" against "normal" gives 2.
-  "fighting" against "ice" gives 2.
-  "fighting" against "poison" gives 0.5.
-  "fighting" against "flying" gives 0.5.
-  "fighting" against "psychic" gives 0.5.
-  "fighting" against "bug" gives 0.5.
-  "fighting" against "rock" gives 2.
-  "fighting" against "ghost" gives 0.
-  "poison" against "grass" gives 2.
-  "poison" against "poison" gives 0.5.
-  "poison" against "ground" gives 0.5.
-  "poison" against "bug" gives 2.
-  "poison" against "rock" gives 0.5.
-  "poison" against "ghost" gives 0.5.
-  "ground" against "fire" gives 2.
-  "ground" against "electric" gives 2.
-  "ground" against "grass" gives 0.5.
-  "ground" against "poison" gives 2.
-  "ground" against "flying" gives 0.
-  "ground" against "bug" gives 0.5.
-  "ground" against "rock" gives 2.
-  "flying" against "electric" gives 0.5.
-  "flying" against "grass" gives 2.
-  "flying" against "fighting" gives 2.
-  "flying" against "bug" gives 2.
-  "flying" against "rock" gives 0.5.
-  "psychic" against "fighting" gives 2.
-  "psychic" against "poison" gives 2.
-  "psychic" against "psychic" gives 0.5.
-  "bug" against "fire" gives 0.5.
-  "bug" against "grass" gives 2.
-  "bug" against "fighting" gives 0.5.
-  "bug" against "poison" gives 2.
-  "bug" against "flying" gives 0.5.
-  "bug" against "psychic" gives 2.
-  "bug" against "ghost" gives 0.5.
-  "rock" against "fire" gives 2.
-  "rock" against "ice" gives 2.
-  "rock" against "fighting" gives 0.5.
-  "rock" against "ground" gives 0.5.
-  "rock" against "flying" gives 2.
-  "rock" against "bug" gives 2.
-  "ghost" against "normal" gives 0.
-  "ghost" against "psychic" gives 0.
-  "ghost" against "ghost" gives 2.
-  "dragon" against "dragon" gives 2.
+The species types give a first type (element) and a second type (element) for a species (text):
+  "Bulbasaur" gives grass and poison.
+  "Ivysaur" gives grass and poison.
+  "Charmander" gives fire and typeless.
+  "Charmeleon" gives fire and typeless.
+  "Squirtle" gives water and typeless.
+  "Wartortle" gives water and typeless.
+  "Caterpie" gives bug and typeless.
+  "Metapod" gives bug and typeless.
+  "Butterfree" gives bug and flying.
+  "Weedle" gives bug and poison.
+  "Kakuna" gives bug and poison.
+  "Beedrill" gives bug and poison.
+  "Pidgey" gives normal and flying.
+  "Pidgeotto" gives normal and flying.
+  "Pidgeot" gives normal and flying.
+  "Spearow" gives normal and flying.
+  "Fearow" gives normal and flying.
+  "Rattata" gives normal and typeless.
+  "Raticate" gives normal and typeless.
+  "Nidoran F" gives poison and typeless.
+  "Nidorina" gives poison and typeless.
+  "Nidoran M" gives poison and typeless.
+  "Nidorino" gives poison and typeless.
+  "Pikachu" gives electric and typeless.
+  "Geodude" gives rock and ground.
+  "Onix" gives rock and ground.
+  "Diglett" gives ground and typeless.
+  "Sandshrew" gives ground and typeless.
 
-To work out the types (list of text) of a species (text):
+The type matchups give a multiplier (number) for an attacking type (element) against a defending type (element):
+  normal against rock gives 0.5.
+  normal against ghost gives 0.
+  fire against fire gives 0.5.
+  fire against water gives 0.5.
+  fire against grass gives 2.
+  fire against ice gives 2.
+  fire against bug gives 2.
+  fire against rock gives 0.5.
+  fire against dragon gives 0.5.
+  water against fire gives 2.
+  water against water gives 0.5.
+  water against grass gives 0.5.
+  water against ground gives 2.
+  water against rock gives 2.
+  water against dragon gives 0.5.
+  electric against water gives 2.
+  electric against electric gives 0.5.
+  electric against grass gives 0.5.
+  electric against ground gives 0.
+  electric against flying gives 2.
+  electric against dragon gives 0.5.
+  grass against fire gives 0.5.
+  grass against water gives 2.
+  grass against grass gives 0.5.
+  grass against poison gives 0.5.
+  grass against ground gives 2.
+  grass against flying gives 0.5.
+  grass against bug gives 0.5.
+  grass against rock gives 2.
+  grass against dragon gives 0.5.
+  ice against water gives 0.5.
+  ice against grass gives 2.
+  ice against ice gives 0.5.
+  ice against ground gives 2.
+  ice against flying gives 2.
+  ice against dragon gives 2.
+  fighting against normal gives 2.
+  fighting against ice gives 2.
+  fighting against poison gives 0.5.
+  fighting against flying gives 0.5.
+  fighting against psychic gives 0.5.
+  fighting against bug gives 0.5.
+  fighting against rock gives 2.
+  fighting against ghost gives 0.
+  poison against grass gives 2.
+  poison against poison gives 0.5.
+  poison against ground gives 0.5.
+  poison against bug gives 2.
+  poison against rock gives 0.5.
+  poison against ghost gives 0.5.
+  ground against fire gives 2.
+  ground against electric gives 2.
+  ground against grass gives 0.5.
+  ground against poison gives 2.
+  ground against flying gives 0.
+  ground against bug gives 0.5.
+  ground against rock gives 2.
+  flying against electric gives 0.5.
+  flying against grass gives 2.
+  flying against fighting gives 2.
+  flying against bug gives 2.
+  flying against rock gives 0.5.
+  psychic against fighting gives 2.
+  psychic against poison gives 2.
+  psychic against psychic gives 0.5.
+  bug against fire gives 0.5.
+  bug against grass gives 2.
+  bug against fighting gives 0.5.
+  bug against poison gives 2.
+  bug against flying gives 0.5.
+  bug against psychic gives 2.
+  bug against ghost gives 0.5.
+  rock against fire gives 2.
+  rock against ice gives 2.
+  rock against fighting gives 0.5.
+  rock against ground gives 0.5.
+  rock against flying gives 2.
+  rock against bug gives 2.
+  ghost against normal gives 0.
+  ghost against psychic gives 0.
+  ghost against ghost gives 2.
+  dragon against dragon gives 2.
+
+To work out the types (list of elements) of a species (text):
   Let the entry be the species types for the species or else fail because "No types for {the species}.".
-  If the entry's second type is "":
+  If the entry's second type is typeless:
     The answer is a list of the entry's first type.
   The answer is a list of the entry's first type and the entry's second type.
 
-To work out the type factor (number) of an attacking type (text) against a defending type (text):
+To work out the type factor (number) of an attacking type (element) against a defending type (element):
   Let the matchup be the type matchups for the attacking type against the defending type.
   The answer is the matchup's multiplier or else 1.
 
-To work out the effectiveness (number) of an attacking type (text) against a species (text):
-  Let the result be 1.
-  For each defending type in the types of the species:
-    Set the result to the result * (the type factor of the attacking type against the defending type).
-  The answer is the result.
+To work out the effectiveness (number) of an attacking type (element) against a species (text):
+  The answer is the product of the type factor of the attacking type against the defending type for each defending type in the types of the species.

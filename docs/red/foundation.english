@@ -2,26 +2,29 @@ Use the page library.
 
 A mode is one of opening, title, main menu, intro, naming, custom naming, rival naming, custom rival naming, walk, dialogue, starter, battle, battle party, battle bag, field menu, party, bag, trainer card, town map or shop.
 A milestone is one of find oak, choose starter, rival battle, parcel, pokedex or boulder badge.
+A milestone begins as find oak.
+A milestone may move from find oak to choose starter.
+A milestone may move from choose starter to rival battle.
+A milestone may move from rival battle to parcel.
+A milestone may move from parcel to pokedex.
+A milestone may move from pokedex to boulder badge.
+A progress flag is a whole number between 0 and 1.
 An adventure has a mode (mode), a place (text), a trainer (text), a rival (text) and a facing (text).
 An adventure also has a wallet (number), a column (number), a row (number) and a message (text).
-An adventure also has a stage (milestone, if any), an objective (text), a starter (text) and a rival starter (text).
-An adventure also has a parcel (number), a dex (number), a badge (number), a tm34 (number) and a town map (number).
-An adventure also has a blue house entered (number), a daisy walking (number) and a route rival beaten (number).
+An adventure also has a stage (milestone), an objective (text), a starter (text) and a rival starter (text).
+An adventure also has a parcel (progress flag), a dex (progress flag), a badge (progress flag), a tm34 (progress flag) and a town map (progress flag).
+An adventure also has a blue house entered (progress flag), a daisy walking (progress flag) and a route rival beaten (progress flag).
 An adventure also has a selection (number), an animation (number) and an opponent (text).
 An adventure starts with a mode of opening, a trainer of "RED", a rival of "BLUE", a facing of "down" and a wallet of 3000.
 An adventure starts with a place of "", a message of "", an objective of "", a starter of "", a rival starter of "" and an opponent of "".
 An adventure starts with a column of 0, a row of 0, a selection of 0 and an animation of 0.
 An adventure starts with a parcel of 0, a dex of 0, a badge of 0, a tm34 of 0 and a town map of 0.
 An adventure starts with a blue house entered of 0, a daisy walking of 0 and a route rival beaten of 0.
-Let the progress values always be a list of 0 and 1.
-An adventure's parcel is always in the progress values.
-An adventure's dex is always in the progress values.
-An adventure's badge is always in the progress values.
-An adventure's tm34 is always in the progress values.
-An adventure's town map is always in the progress values.
-An adventure's blue house entered is always in the progress values.
-An adventure's daisy walking is always in the progress values.
-An adventure's route rival beaten is always in the progress values.
+An adventure's wallet is never less than 0.
+An adventure's badge may never decrease.
+An adventure's dex may never decrease.
+An adventure's tm34 may never decrease.
+An adventure's town map may never decrease.
 A controller has an action (text) and a rendering (number).
 A controller is ready when its action is not "".
 

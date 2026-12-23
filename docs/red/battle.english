@@ -1,4 +1,4 @@
-This chapter shares only status, outcome, result, challenger, duel, Combat, fighter, roster, Team, count, reporting, decided, seeded, biding, enlist, heal, calm, recalculate, teach, challenge, confront, encounter, fight, respond, roll, announce, report, proceed, experience needed and capacity.
+This chapter shares only effect, status, outcome, result, challenger, duel, Combat, fighter, roster, Team, count, reporting, decided, seeded, biding, enlist, heal, calm, recalculate, teach, challenge, confront, encounter, fight, respond, roll, announce, report, proceed, experience needed, capacity, battle moves, move class, category, hit chance, base damage, varied damage, wound, harm, sap, bring, immune and protected.
 
 Use the foundation, sound, cries, learnsets, encounters and matchups chapters.
 
@@ -7,15 +7,20 @@ An outcome is one of win, loss, fainted, caught or escaped.
 A result is one of caught, escaped, full, trainer, replacement or loss.
 A challenger is one of wild, rival, route rival, gym trainer, forest one, forest two, forest three or brock.
 
+A stat stage is a whole number between -6 and 6.
+A stage change is a whole number between -2 and 2.
+
 A fighter has a first form (text), a species (text), a level (number) and an experience (number).
 A fighter also has a health (number), a maximum health (number), an attack (number), a defense (number), a special (number) and a speed (number).
 A fighter also has some moves (list of text), some pp (list of numbers) and a status (status).
-A fighter also has an attack stage (number), a defense stage (number), a speed stage (number) and an accuracy stage (number).
+A fighter also has an attack stage (stat stage), a defense stage (stat stage), a speed stage (stat stage) and an accuracy stage (stat stage).
 A fighter also has some bide turns (number) and a stored damage (number).
 A fighter starts with a first form of "", a species of "", a level of 0 and an experience of 0.
 A fighter starts with a health of 0, a maximum health of 1, an attack of 1, a defense of 1, a special of 1 and a speed of 1.
 A fighter starts with a status of healthy, an attack stage of 0, a defense stage of 0, a speed stage of 0 and an accuracy stage of 0.
 A fighter starts with some bide turns of 0 and a stored damage of 0.
+A fighter's health is never less than 0.
+A fighter's maximum health is never less than 1.
 A fighter can be seeded.
 A fighter is biding when its bide turns is more than 0.
 There is a fighter called Empty Ally.
@@ -116,34 +121,36 @@ The evolutions are species, in that order:
   "Kakuna" from 10 has "Beedrill".
   "Spearow" from 20 has "Fearow".
 
-The battle moves are pp, power, type, accuracy, effect and chance, in that order:
-  "Tackle" has 35, 35, "normal", 242, "" and 0.
-  "Scratch" has 35, 40, "normal", 255, "" and 0.
-  "Gust" has 35, 40, "normal", 255, "" and 0.
-  "Peck" has 35, 35, "flying", 255, "" and 0.
-  "Horn Attack" has 25, 65, "normal", 255, "" and 0.
-  "Hyper Fang" has 15, 80, "normal", 230, "" and 0.
-  "Fury Attack" has 20, 15, "normal", 216, "" and 0.
-  "Quick Attack" has 30, 40, "normal", 255, "strike first" and 0.
-  "Struggle" has 10, 50, "normal", 255, "recoil" and 0.
-  "Poison Sting" has 35, 15, "poison", 255, "poison" and 52.
-  "Ember" has 25, 40, "fire", 255, "burn" and 26.
-  "Thundershock" has 30, 40, "electric", 255, "paralyze" and 26.
-  "Vine Whip" has 10, 35, "grass", 255, "" and 0.
-  "Water Gun" has 25, 40, "water", 255, "" and 0.
-  "Bubble" has 30, 20, "water", 255, "" and 0.
-  "Confusion" has 25, 50, "psychic", 255, "" and 0.
-  "Growl" has 40, 0, "normal", 255, "lower attack" and 0.
-  "Tail Whip" has 30, 0, "normal", 255, "lower defense" and 0.
-  "Leer" has 30, 0, "normal", 255, "lower defense" and 0.
-  "Screech" has 40, 0, "normal", 216, "sharply lower defense" and 0.
-  "String Shot" has 40, 0, "bug", 242, "lower speed" and 0.
-  "Sand Attack" has 15, 0, "normal", 255, "lower accuracy" and 0.
-  "Harden" has 30, 0, "normal", 255, "raise defense" and 0.
-  "Defense Curl" has 40, 0, "normal", 255, "raise defense" and 0.
-  "Leech Seed" has 10, 0, "grass", 230, "seed" and 0.
-  "Thunder Wave" has 20, 0, "electric", 255, "paralyze" and 0.
-  "Bide" has 10, 0, "normal", 255, "bide" and 0.
+An effect is one of ordinary, poison, burn, paralyze, leeching, bide, recoil, strike first, lower attack, lower defense, sharply lower defense, lower speed, lower accuracy or raise defense.
+
+The battle moves are pp, power, type (element), accuracy, effect (effect) and chance, in that order:
+  "Tackle" has 35, 35, normal, 242, ordinary and 0.
+  "Scratch" has 35, 40, normal, 255, ordinary and 0.
+  "Gust" has 35, 40, normal, 255, ordinary and 0.
+  "Peck" has 35, 35, flying, 255, ordinary and 0.
+  "Horn Attack" has 25, 65, normal, 255, ordinary and 0.
+  "Hyper Fang" has 15, 80, normal, 230, ordinary and 0.
+  "Fury Attack" has 20, 15, normal, 216, ordinary and 0.
+  "Quick Attack" has 30, 40, normal, 255, strike first and 0.
+  "Struggle" has 10, 50, normal, 255, recoil and 0.
+  "Poison Sting" has 35, 15, poison, 255, poison and 52.
+  "Ember" has 25, 40, fire, 255, burn and 26.
+  "Thundershock" has 30, 40, electric, 255, paralyze and 26.
+  "Vine Whip" has 10, 35, grass, 255, ordinary and 0.
+  "Water Gun" has 25, 40, water, 255, ordinary and 0.
+  "Bubble" has 30, 20, water, 255, ordinary and 0.
+  "Confusion" has 25, 50, psychic, 255, ordinary and 0.
+  "Growl" has 40, 0, normal, 255, lower attack and 0.
+  "Tail Whip" has 30, 0, normal, 255, lower defense and 0.
+  "Leer" has 30, 0, normal, 255, lower defense and 0.
+  "Screech" has 40, 0, normal, 216, sharply lower defense and 0.
+  "String Shot" has 40, 0, bug, 242, lower speed and 0.
+  "Sand Attack" has 15, 0, normal, 255, lower accuracy and 0.
+  "Harden" has 30, 0, normal, 255, raise defense and 0.
+  "Defense Curl" has 40, 0, normal, 255, raise defense and 0.
+  "Leech Seed" has 10, 0, grass, 230, leeching and 0.
+  "Thunder Wave" has 20, 0, electric, 255, paralyze and 0.
+  "Bide" has 10, 0, normal, 255, bide and 0.
 
 The trainer teams give a species (text), a level (number), a trainer (text) and a taught move (text) for a challenger (challenger) at a position (number):
   rival at 1 gives "rival starter", 5, "RIVAL" and "".
@@ -163,11 +170,11 @@ The trainer teams give a species (text), a level (number), a trainer (text) and 
 The trainer supplies give some full heals (number) for a challenger (challenger):
   brock gives 5.
 
-The effect immunities are immune type, in that order:
-  "poison" has "poison".
-  "burn" has "fire".
-  "paralyze" has "ground".
-  "seed" has "grass".
+The effect immunities give an immune type (element) for an effect (effect):
+  poison gives poison.
+  burn gives fire.
+  paralyze gives ground.
+  leeching gives grass.
 
 To work out the stat (number) from a base (number) at a level (number):
   Let the result be (((the base + 8) * 2 * the level / 100) rounded down) + 5.
@@ -187,29 +194,35 @@ To work out the capacity (number) of a move (text):
   Let the entry be the battle moves for the move or else fail because "No PP capacity for {the move}.".
   The answer is the entry's pp.
 
-A category is one of physical, special or status.
+A move class is one of physical, special or status.
 
-To work out the category (category) of a move (text):
+To work out the category (move class) of a move (text):
   Let the entry be the battle moves for the move or else fail because "No battle data for {the move}.".
   If the entry's power is 0:
     The answer is status.
-  If the entry's type is one of "fire", "water", "grass", "electric", "psychic", "ice" or "dragon":
+  If the entry's type is one of fire, water, grass, electric, psychic, ice or dragon:
     The answer is special.
   The answer is physical.
 
-To work out the adjusted (number) of a value (number) at a stage (number):
-  Let the result be (the value * (2 + the stage) / 2) rounded down.
-  If the stage is less than 0:
-    Set the result to (the value * 2 / (2 - the stage)) rounded down.
-  The answer is the larger of 1 and the result.
+To work out the points (number) from an amount (number):
+  This value never fails.
+  By the end, the answer is at least 1.
+  The answer is the larger of 1 and (the amount rounded down).
 
-To work out the clamped stage (number) from a stage (number) by a change (number):
+To work out the adjusted (number) of a value (number) at a stage (stat stage):
+  This value never fails.
+  If the stage is less than 0:
+    The answer is the points from (the value * 2 / (2 - the stage)).
+  The answer is the points from (the value * (2 + the stage) / 2).
+
+To work out the clamped stage (stat stage) from a stage (stat stage) by a change (stage change):
+  This value never fails.
   The answer is the larger of -6 and (the smaller of 6 and (the stage + the change)).
 
 To work out the effective attack (number) of a fighter:
   Let the result be the adjusted of the fighter's attack at the fighter's attack stage.
   If the fighter's status is burned:
-    Set the result to the larger of 1 and ((the result / 2) rounded down).
+    Set the result to the points from (the result / 2).
   The answer is the result.
 
 To work out the effective defense (number) of a fighter:
@@ -218,7 +231,7 @@ To work out the effective defense (number) of a fighter:
 To work out the effective speed (number) of a fighter:
   Let the result be the adjusted of the fighter's speed at the fighter's speed stage.
   If the fighter's status is paralyzed:
-    Set the result to the larger of 1 and ((the result / 4) rounded down).
+    Set the result to the points from (the result / 4).
   The answer is the result.
 
 To work out the hit chance (number) of a move (text) for an attacker (fighter):
@@ -255,10 +268,9 @@ To work out the base damage (number) of a move (text) from an attacker (fighter)
 
 To work out the varied damage (number) from a hit (number) with a seed (number):
   Let the variation be 217 + the remainder of the seed divided by 39.
-  Let the result be (the hit * the variation / 255) rounded down.
-  The answer is the larger of 1 and the result.
+  The answer is the points from (the hit * the variation / 255).
 
-A fighter is immune to an effect (text) when the immune type of (the effect immunities for the effect) or else "" is in the types of its species.
+A fighter is immune to an effect (effect) when the immune type of (the effect immunities for the effect) or else typeless is in the types of its species.
 
 To work out the move picked (text) by a fighter with a roll (number):
   Let the count be the number of items in the fighter's moves.
@@ -268,7 +280,7 @@ To work out the move picked (text) by a fighter with a roll (number):
 
 To work out the move priority (number) of a move (text):
   Let the entry be the battle moves for the move.
-  If the entry is not nothing and the entry's effect is "strike first":
+  If the entry is not nothing and the entry's effect is strike first:
     The answer is 1.
   The answer is 0.
 
@@ -326,6 +338,8 @@ To teach a fighter:
   Set the fighter's pp to the refilled pp.
 
 To heal a fighter:
+  This verb changes only the fighter's health, the fighter's status and the fighter's pp.
+  By the end, the fighter's health is the fighter's maximum health.
   Set the fighter's health to the fighter's maximum health.
   Set the fighter's status to healthy.
   Let the full pp be an empty list of numbers.
@@ -408,58 +422,60 @@ To encounter a place (text):
   Confront the meeting's species at the meeting's level.
 
 To wound a fighter by an amount (number):
+  This verb changes only the fighter's health and the fighter's stored damage.
+  By the end, the fighter's health is at least 0.
   Set the fighter's health to the larger of 0 and (the fighter's health - the amount).
   If the fighter is biding:
     Add the amount to the fighter's stored damage.
 
-To afflict a fighter with an effect (text):
+To afflict a fighter with an effect (effect):
   Depending on the effect:
-    For "poison":
+    For poison:
       Set the fighter's status to poisoned.
       Announce "{the fighter's species} was poisoned!".
-    For "burn":
+    For burn:
       Set the fighter's status to burned.
       Announce "{the fighter's species} was burned!".
-    For "paralyze":
+    For paralyze:
       Set the fighter's status to paralyzed.
       Announce "{the fighter's species} is paralyzed!".
 
-To bring about an effect (text) from an attacker (fighter) on a defender (fighter):
+To bring about an effect (effect) from an attacker (fighter) on a defender (fighter):
   Depending on the effect:
-    For "poison", "burn" or "paralyze":
+    For poison, burn or paralyze:
       Afflict the defender with the effect.
-    For "seed":
+    For leeching:
       Now the defender is seeded.
       Announce "{the defender's species} was seeded!".
-    For "lower attack":
+    For lower attack:
       Set the defender's attack stage to the clamped stage from the defender's attack stage by -1.
       Announce "{the defender's species}'s Attack fell!".
-    For "lower defense":
+    For lower defense:
       Set the defender's defense stage to the clamped stage from the defender's defense stage by -1.
       Announce "{the defender's species}'s Defense fell!".
-    For "sharply lower defense":
+    For sharply lower defense:
       Set the defender's defense stage to the clamped stage from the defender's defense stage by -2.
       Announce "{the defender's species}'s Defense greatly fell!".
-    For "lower speed":
+    For lower speed:
       Set the defender's speed stage to the clamped stage from the defender's speed stage by -1.
       Announce "{the defender's species}'s Speed fell!".
-    For "lower accuracy":
+    For lower accuracy:
       Set the defender's accuracy stage to the clamped stage from the defender's accuracy stage by -1.
       Announce "{the defender's species}'s accuracy fell!".
-    For "raise defense":
+    For raise defense:
       Set the attacker's defense stage to the clamped stage from the attacker's defense stage by 1.
       Announce "{the attacker's species}'s Defense rose!".
-    For "bide":
+    For bide:
       Set the attacker's bide turns to 2 + the remainder of Combat's seed divided by 2.
       Set the attacker's stored damage to 0.
       Announce "{the attacker's species} began to Bide!".
 
-A fighter is protected from an effect (text) when it is immune to the effect or (the effect is one of "poison", "burn" or "paralyze" and its status is not healthy) or (the effect is "seed" and it is seeded).
+A fighter is protected from an effect (effect) when it is immune to the effect or (the effect is one of poison, burn or paralyze and its status is not healthy) or (the effect is leeching and it is seeded).
 
 To complete a move (text) from an attacker (fighter) on a defender (fighter) with a hit (number):
   Let the entry be the battle moves for the move or else fail because "No battle data for {the move}.".
-  If the entry's effect is "recoil":
-    Wound the attacker by the larger of 1 and ((the hit / 2) rounded down).
+  If the entry's effect is recoil:
+    Wound the attacker by the points from (the hit / 2).
     Announce "{the attacker's species} is hit with recoil!".
   If the entry's chance is 0 or the defender's health is less than 1:
     Stop.
@@ -516,7 +532,8 @@ To bide for an attacker (fighter) against a defender (fighter):
   Set the attacker's stored damage to 0.
 
 To work out the ailment harm (number) of a fighter:
-  The answer is the larger of 1 and ((the fighter's maximum health / 16) rounded down).
+  By the end, the answer is at least 1.
+  The answer is the points from (the fighter's maximum health / 16).
 
 To harm a fighter:
   If the fighter's status is poisoned:
@@ -527,6 +544,7 @@ To harm a fighter:
     Announce "{the fighter's species} was hurt by its burn!".
 
 To sap a fighter for a seeder (fighter):
+  By the end, the seeder's health is at most the seeder's maximum health.
   Let the drain be the ailment harm of the fighter.
   Wound the fighter by the drain.
   Set the seeder's health to the smaller of the seeder's maximum health and (the seeder's health + the drain).
@@ -564,7 +582,7 @@ To grow a fighter:
   Set the fighter's species to the evolution's species or else the fighter's species.
   Recalculate the fighter.
   Teach the fighter.
-  Add the fighter's maximum health - the former maximum to the fighter's health.
+  Add the larger of 0 and (the fighter's maximum health - the former maximum) to the fighter's health.
   Announce "{the former species} grew to level {the fighter's level}!".
   If the fighter's species is not the former species:
     Announce "{the former species} evolved into {the fighter's species}!".

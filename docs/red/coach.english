@@ -1,0 +1,78 @@
+Use structured English.
+This chapter shares only typical damage, forecast and scheme.
+
+Use the battle and pack chapters.
+
+To work out the reliability (number) of a move (text) for an attacker (fighter):
+  The answer is the smaller of 1 and ((the hit chance of the move for the attacker) / 256).
+
+To work out the typical damage (number) of a move (text) from an attacker (fighter) against a defender (fighter):
+  If the category of the move is status:
+    The answer is 0.
+  Let the hit be the base damage of the move from the attacker against the defender with no.
+  The answer is the hit * 236 / 255 * (the reliability of the move for the attacker).
+
+To work out the typical blow (number) from an attacker (fighter) against a defender (fighter):
+  Let the blows be the list of the typical damage of the move from the attacker against the defender for each move in the attacker's moves.
+  The answer is the average of the blows or else 0.
+
+To work out the standing (number) of a fighter:
+  The answer is 100 * the fighter's health / the fighter's maximum health.
+
+To rehearse a slot (number):
+  Let the move be item the slot of Combat's ally's moves or else fail because "No move is learned there.".
+  If (item the slot of Combat's ally's pp or else 0) is less than 1:
+    Fail because "That move has no PP left.".
+  Let the entry be the battle moves for the move or else fail because "No battle data for {the move}.".
+  If the category of the move is not status:
+    Wound Combat's foe by the typical damage of the move from Combat's ally against Combat's foe.
+  Otherwise if Combat's foe is protected from the entry's effect:
+    Fail because "That would have no effect.".
+  Otherwise:
+    Bring about the entry's effect from Combat's ally on Combat's foe.
+
+To drink:
+  If Stock's potions is less than 1:
+    Fail because "There are no potions left.".
+  Subtract 1 from Stock's potions.
+  Set Combat's ally's health to the smaller of Combat's ally's maximum health and (Combat's ally's health + 20).
+
+To suffer:
+  If Combat's foe's health is at least 1:
+    Wound Combat's ally by the typical blow from Combat's foe against Combat's ally.
+    Harm Combat's foe.
+    If Combat's foe is seeded:
+      Sap Combat's foe for Combat's ally.
+  Harm Combat's ally.
+
+A forecast is a record with a plan (text) and an outlook (number).
+
+To work out the instruction (text) for a play (text):
+  If the play is "a potion":
+    The answer is "use a potion".
+  Let the slot be the play as a number or else 1.
+  Let the move be item the slot of Combat's ally's moves or else "Struggle".
+  The answer is "start with {the move}".
+
+To scheme, giving (forecast, if any):
+  Look 3 steps ahead, giving the first action (text, if any) and the outcome (number, if any):
+    Each step:
+      Suffer.
+    Stay safe when Combat's ally's health is at least 1.
+    Stop when Combat's foe's health is less than 1.
+    Option "1":
+      Rehearse 1.
+    Option "2":
+      Rehearse 2.
+    Option "3":
+      Rehearse 3.
+    Option "4":
+      Rehearse 4.
+    Option "a potion":
+      Drink.
+    Reward by -1.
+    Score by (the standing of Combat's ally) - (the standing of Combat's foe).
+    Search at most 160 states.
+  If the first action is nothing or the outcome is nothing:
+    The answer is nothing.
+  The answer is a forecast whose plan is the instruction for the first action and whose outlook is the outcome.

@@ -46,6 +46,17 @@ class KeepCyclesTests(unittest.TestCase):
             compile_source(source).run()
         self.assertEqual(error.exception.stage, "run")
 
+    def test_a_kept_value_follows_a_change_made_once_everything_settled(self):
+        output = []
+        compile_source(self.BOX + """There is a box called Shadow whose width is 1 and whose height is 1.
+Keep Shadow's width as B's width * 2.
+Whenever everything has settled:
+  Set B's width to B's height.
+Set B's height to 5.
+Say Shadow's width.
+""").run(out=output.append)
+        self.assertEqual(output, ["10"])
+
 
 if __name__ == "__main__":
     unittest.main()

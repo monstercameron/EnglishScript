@@ -81,7 +81,7 @@ Fight.
         types = table("species types", "matchups")
         lessons = table("lessons")
         self.assertEqual(set(stats), set(traits))
-        self.assertEqual(set(stats), set(types))
+        self.assertEqual(set(stats), {name for name, in types})
         for key, (move, _) in lessons.items():
             with self.subTest(lesson=key):
                 self.assertIn(move, moves)

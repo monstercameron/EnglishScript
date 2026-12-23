@@ -26,6 +26,7 @@ not, and always end the program.
 from __future__ import annotations
 
 import asyncio
+import functools
 import difflib
 import importlib
 import inspect
@@ -334,6 +335,7 @@ def is_opt(type_):
     return type_.endswith("?")
 
 
+@functools.lru_cache(maxsize=4096)
 def base(type_):
     return type_[:-1] if type_.endswith("?") else type_
 
@@ -2329,7 +2331,12 @@ class Sentence:
         return self.peek().is_word(*words)
 
     def at_words(self, *seq):
-        return all(self.peek(k).is_word(w) for k, w in enumerate(seq))
+        last = len(self.toks) - 1
+        for k, w in enumerate(seq, self.i):
+            token = self.toks[k if k < last else last]
+            if token.kind != "WORD" or token.low != w:
+                return False
+        return True
 
     def eat_word(self, *words):
         return self.next() if self.at_word(*words) else None
@@ -20529,6 +20536,13 @@ class Compiler:
                    protected_from=f"{K.word}'s private {fname}" if private else None,
                    field_deps=frozenset({(K.name, fname)}))
 
+    @staticmethod
+    def watched_fields(triggers):
+        """The only properties that can set a reaction off, or None when anything about the things might."""
+        if not all((adj.mark or "").startswith("\0change:") for _, _, adj, _, _, _ in triggers):
+            return None
+        return frozenset().union(*(adj.field_deps for _, _, adj, _, _, _ in triggers))
+
     def shared_trigger_kind(self, triggers):
         kinds = [K.name for K, _, _, _, _, _ in triggers]
         common = list(self.ancestors(kinds[0]))
@@ -20598,6 +20612,7 @@ class Compiler:
         effects = Effects(scope)
         effects.line = s.line
         effects.debounced = stillness_fn is not None or stopping
+        effects.watched_fields = self.watched_fields(triggers)
         for K, _, adj, _, _, _ in triggers:
             if K.is_record:
                 s.fail(f'"{K.word}" is a record, and records never change, so "Whenever" can\'t watch them.', start, teach="reaction_form")
@@ -28591,14 +28606,23 @@ class Compiler:
     def _propagate_call_effects(self):
         if not self.call_edges:
             return
+        known, local_names = {}, {}
+        for caller, callee, _, _ in self.call_edges:
+            if id(caller) not in known:
+                known[id(caller)] = {(k, h) for k, h, _ in caller.effects.changes}
+            if id(callee) not in local_names:
+                boundary = callee.effects.boundary
+                local_names[id(callee)] = set(boundary.names.values()) if boundary is not None else set()
+        seen = [0] * len(self.call_edges)
         changed = True
         while changed:
             changed = False
-            for caller, callee, arg_tags, call_line in self.call_edges:
-                callee_locals = (set(callee.effects.boundary.names.values())
-                                 if callee.effects.boundary is not None else set())
-                existing = {(k, h) for k, h, _ in caller.effects.changes}
-                for key, how, _ in list(callee.effects.changes):
+            for at, (caller, callee, arg_tags, call_line) in enumerate(self.call_edges):
+                if seen[at] == len(callee.effects.changes):
+                    continue
+                callee_locals, existing = local_names[id(callee)], known[id(caller)]
+                unseen, seen[at] = callee.effects.changes[seen[at]:], len(callee.effects.changes)
+                for key, how, _ in unseen:
                     if key[0] == "var" and (key[1] in callee_locals or key[1].slot not in self.globals.names):
                         continue
                     if key[0] in ("field", "mark"):
@@ -28621,7 +28645,7 @@ class Compiler:
         for proc, allowed, line in self.change_promises:
             scope_locals = set(proc.effects.boundary.names.values()) if proc.effects.boundary is not None else set()
             direct = list(proc.effects.changes)
-            kinds = {key[1] for key, _, _ in direct if key[0] in ("field", "mark")}
+            kinds = {(key[1], key[2]) for key, _, _ in direct if key[0] in ("field", "mark")}
             touches_global = any(
                 (key[0] == "var" and key[1] not in scope_locals and key[1].slot in self.globals.names)
                 or key[0] in ("things", "file", "library", "contract")
@@ -28635,9 +28659,11 @@ class Compiler:
                 for reacting, extra in self.reaction_effects:
                     if id(extra) in fired:
                         continue
+                    watched = getattr(extra, "watched_fields", None)
                     triggers = (touches_global and id(extra) in nonlocal_ids) or any(
-                        reacting == k or self.is_subkind(k, reacting) or self.is_subkind(reacting, k)
-                        for k in kinds
+                        (reacting == k or self.is_subkind(k, reacting) or self.is_subkind(reacting, k))
+                        and (watched is None or prop == "*" or any(prop == field for _, field in watched))
+                        for k, prop in kinds
                     )
                     if not triggers:
                         continue
@@ -28647,7 +28673,7 @@ class Compiler:
                     for key, how, cline in extra.changes:
                         from_reactions.append((key, how, cline, rline))
                         if key[0] in ("field", "mark"):
-                            kinds.add(key[1])
+                            kinds.add((key[1], key[2]))
                         elif key[0] in ("var", "things", "file", "library"):
                             touches_global = True
             proc_failed = False
@@ -28837,7 +28863,8 @@ class Compiler:
                     kind = "error" if (res.status != "unknown" or is_prov_rule) else "warning"
                     lnum = line.number if line is not None else 1
                     cfile = chapter_of(line).file if line is not None and chapter_of(line) is not None else None
-                    self.lint.record(kind, lnum, col, width, res.message, res.hint, cfile, teach)
+                    self.lint.record(kind, lnum, col, width, res.message, res.hint, cfile, teach,
+                                     text=line.text if line is not None else None)
             else:
                 raise EnglishError(res.message, line, col, width, hint=res.hint, teach=teach)
         if getattr(self, "has_revisions", False):

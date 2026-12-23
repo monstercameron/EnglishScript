@@ -7,6 +7,14 @@ from fractions import Fraction
 FORMS = ("set", "list", "total", "product")
 
 
+def _name_end(s, start):
+    """Where "in" follows the words of the item's name."""
+    index = start
+    while s.toks[index].kind == "WORD" and not s.toks[index].is_word("in") and index - start < 5:
+        index += 1
+    return index if index > start and s.toks[index].is_word("in") else None
+
+
 def _header(s, start):
     depth, found = 0, []
     for index in range(start, len(s.toks) - 3):
@@ -17,7 +25,7 @@ def _header(s, start):
             depth -= 1
         if depth < 0:
             break
-        if depth == 0 and token.is_word("for") and s.toks[index + 1].is_word("each") and s.toks[index + 3].is_word("in"):
+        if depth == 0 and token.is_word("for") and s.toks[index + 1].is_word("each") and _name_end(s, index + 2):
             found.append(index)
     return found
 
@@ -42,16 +50,17 @@ def _source(compiler, s):
     return source
 
 
-def _item_scope(compiler, s, token, source):
+def _item_scope(compiler, s, tokens, source):
     from .compiler import Scope, is_set, item_type, set_item_type
 
-    compiler.check_new_name(s, [token], "an item name")
-    if compiler.scope.find(token.low) is not None or token.low in compiler.names or token.low in compiler.choice_words:
-        s.fail(f'"{token.low}" is already in view here; choose another word after "for each".', token, teach="taken")
+    compiler.check_new_name(s, tokens, "an item name")
+    name = " ".join(token.low for token in tokens)
+    if compiler.scope.find(name) is not None or name in compiler.names or name in compiler.choice_words:
+        s.fail(f'"{name}" is already in view here; choose another word after "for each".', tokens[0], teach="taken")
     type_ = set_item_type(source.type) if is_set(source.type) else item_type(source.type)
     scope = Scope(compiler.scope)
-    binding = compiler.item_binding(token.low, source, type_, f"\0each_{compiler.uid()}", focus=False)
-    scope.names[token.low] = binding
+    binding = compiler.item_binding(name, source, type_, f"\0each_{compiler.uid()}", focus=False)
+    scope.names[name] = binding
     return scope, binding
 
 
@@ -117,9 +126,8 @@ def primary(compiler, s):
     headers = _header(s, start)
     if len(headers) > 1:
         s.fail('Put the inner "for each" and everything it belongs to in brackets.', s.toks[headers[1]], teach="list")
-    s.i = headers[0] + 2
-    name = s.next()
-    s.next()
+    s.i = _name_end(s, headers[0] + 2) + 1
+    name = s.toks[headers[0] + 2:s.i - 1]
     source = _source(compiler, s)
     scope, binding = _item_scope(compiler, s, name, source)
     saved = compiler.scope, compiler.present, compiler.asking

@@ -29,3 +29,13 @@
 #save-warning[hidden]{display:none}
 [data-slot="Curtain"],[data-slot="Narration"],#save-choice [data-slot]{display:contents}
 [data-slot="Display"]>p,[data-slot="Tune"]>p,dd[data-slot]>p{margin:0}
+.field-notes{border-top:1px solid #c8cec1;padding-top:14px;margin-top:22px;font-size:.85rem}
+.field-notes h3{font-size:.9rem;margin:0 0 6px}
+.field-notes p{margin:0 0 8px;line-height:1.4;color:#4b5750}
+#records .es-panel-body{display:flex;flex-wrap:wrap;gap:6px}
+#records .es-badge{padding:2px 8px;border:1px solid #a7b3a4;border-radius:10px;background:#f6f7ef;color:#354437;font-size:.75rem}
+#guide{margin-top:12px}
+#guide .es-note{padding:8px 10px;border-left:3px solid #68776a;background:#dfe2d3;color:#273d37;font-weight:600}
+#guide table{width:100%;border-collapse:collapse;font-size:.75rem;font-variant-numeric:tabular-nums}
+#guide td{padding:4px 6px 4px 0;border-bottom:1px solid #c8cec1;text-align:left}
+#guide td{font-weight:400}#guide tr[data-leading="true"] td{color:#586459;font-weight:700}

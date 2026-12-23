@@ -26,8 +26,8 @@ class RedStoryOutcomes(unittest.TestCase):
             world = compile_file(root / "test.english").run(out=lambda text="": None)
             return world.named["journey"].fields, world.named["story"].fields
 
-    def finish_battle(self, challenger, outcome):
-        return self.run_story(f'''Set Journey's place to "Pewter Gym".
+    def finish_battle(self, challenger, outcome, before=""):
+        return self.run_story(before + f'''Set Journey's place to "Pewter Gym".
 Set Journey's wallet to 1000.
 Set Story's challenger to {challenger}.
 Set Combat's outcome to {outcome}.
@@ -75,7 +75,8 @@ Resolve.
         self.assertEqual((story["route rival beaten"], journey["route rival beaten"]), (1, 1))
 
     def test_losing_the_first_rival_battle_does_not_black_out(self):
-        journey, _ = self.finish_battle("rival", "loss")
+        journey, _ = self.finish_battle(
+            "rival", "loss", "Set Journey's stage to choose starter.\nSet Journey's stage to rival battle.\n")
         self.assertEqual(journey["message"], "RIVAL: Yeah! Am I great or what?")
         self.assertEqual((journey["place"], journey["wallet"], journey["stage"]), ("Pewter Gym", 1000, "parcel"))
 

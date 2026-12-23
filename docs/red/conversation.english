@@ -4,6 +4,14 @@ Use the page library.
 Use the foundation, maps, people and lettering chapters.
 
 A stage is one of closed, composing, waiting or answering.
+A stage begins as closed.
+A stage may move from closed to composing.
+A stage may move from composing to waiting.
+A stage may move from waiting to answering.
+A stage may move from answering to composing.
+A stage may move from composing to closed.
+A stage may move from waiting to closed.
+A stage may move from answering to closed.
 A request is one of opening, asking, replying, paging or closing.
 
 A discussion has a command (request, if any), a phase (stage), an actor (text) and a question (text).
@@ -25,7 +33,7 @@ To heed a discussion:
       If the nearby person is not "":
         Set the discussion's actor to the nearby person.
         Set the discussion's phase to composing.
-    For closing and anything:
+    For closing and anything, when the discussion is open:
       Set the discussion's phase to closed.
       Set the discussion's actor to "".
       Set the discussion's question to "".

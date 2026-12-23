@@ -64,11 +64,12 @@ class RedReader(unittest.IsolatedAsyncioTestCase):
         options = [binding.thing for binding in page._state(self.reader)["bound"].values() if binding.thing.kind == "option"]
         self.assertEqual([option.fields["wording"] for option in options],
                          ["Main · main.english", "Town Map · town_map.english", "Panel · panel.english",
+                          "Field Notes · field_notes.english", "Coach · coach.english",
                           "Reader · reader.english", "Companion Model · companion_model.english"])
         tabs = [binding.thing for binding in page._state(self.reader)["bound"].values() if binding.thing.kind == "button"
                 and binding.thing.fields.get("panel") is self.reader.named["featured"]]
         self.assertEqual([(tab.name, tab.fields["label"]) for tab in tabs],
-                         [("main.english", "Main"), ("companion_model.english", "Dialogue AI")])
+                         [("main.english", "Main"), ("coach.english", "Coach"), ("companion_model.english", "Dialogue AI")])
         self.assertEqual(self.field("Current"), "Main · main.english")
         self.assertIn("chosen", self.things("button")["main.english"].thing.marks)
 

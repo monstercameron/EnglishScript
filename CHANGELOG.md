@@ -6,6 +6,15 @@ All notable changes to EnglishScript are documented in this file.
 
 These changes came after the recorded 1.13.0 release. They are in `main` and have no release number yet. `python -m englishscript --version` prints 1.41.0, the newest syntax header that the compiler accepts.
 
+- The [Pokémon Red demo](https://monstercameron.github.io/EnglishScript/red/) has Field notes beside the game: a Pokédex that fills in as you play, your moves ranked by usual damage, and a coach that looks three turns ahead with the game's own battle rules. Types, move effects and stat stages are closed types, the story can only go forward one milestone at a time, and a badge can't be taken back. The recorded playthroughs give the same results as before.
+- The item of `the total of ... for each <item> in ...` can have a name of several words.
+- `Keep` sentences are worked out again after `Whenever everything has settled:` if that block changed something. A page could show an old value until the next event.
+- `Look 3 steps ahead` compares states by what has changed since the start. In the Pokémon demo a plan takes about 10 ms instead of up to 800 ms.
+- Large programs with promises compile faster. The Pokémon demo with its new promises took 24 seconds before this change and takes under 5 now.
+- Fixed: a promise in one verb made the compiler refuse another verb, one with no promise, that left a loop early with `Stop.`
+- Fixed: `This verb changes only` counted reactions to properties that the verb can't change.
+- Fixed: showing a refusal by a `Policy` crashed when nothing caught it.
+- Fixed: `--lint` showed a line of the main file for a suggestion about another chapter.
 - Fixed: `--questions`, `--challenge`, `--emit-lean` and `--eval` refused programs that begin with `Use structured English.` or are written in Spanish.
 - Fixed: `Once a journey is <state>, it may never become <state>.` was refused for the states of a lifecycle when a state has more than one word.
 - Fixed: a program's own `To compose mail:` could not be used, because `Compose` was always read as writing a kind of text. The hotel in `apps/grand-english` failed for this reason.

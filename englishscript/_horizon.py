@@ -384,42 +384,64 @@ def _freeze_state_value(value, depth=0):
     return None
 
 
-def _world_state_key(world, env):
+_MISSING = object()
+
+
+def _starting_values(world, env):
+    """The values a search starts from, so that a state can be named by what differs."""
+    things = {thing.serial: (dict(thing.fields), set(thing.marks), bool(thing.removed))
+              for items in world.things.values() for thing in items}
+    frames = []
+    while env is not None:
+        frames.append(dict(env.vars))
+        env = env.parent
+    return things, frames
+
+
+def _differences(values, before):
+    """The frozen values that are not what they were, or None when one can't be compared."""
+    rows = []
+    for name, value in values.items():
+        old = before.get(name, _MISSING)
+        if value is old:
+            continue
+        frozen = _freeze_state_value(value)
+        if frozen is None:
+            return None
+        if old is _MISSING or frozen != _freeze_state_value(old):
+            rows.append((name, frozen))
+    rows.extend((name, "gone") for name in before if name not in values)
+    return tuple(sorted(rows, key=lambda row: str(row[0])))
+
+
+def _world_state_key(world, env, start):
     from ._snapshots import WorldSnapshot
-    thing_rows = []
-    seen = set()
+    things, frames = start
+    thing_rows, seen = [], set()
     for items in world.things.values():
         for thing in items:
             if thing.serial in seen:
                 continue
             seen.add(thing.serial)
-            fields = []
-            for fname, fval in sorted(thing.fields.items()):
-                frozen = _freeze_state_value(fval)
-                if frozen is None:
-                    return None
-                fields.append((fname, frozen))
-            thing_rows.append((
-                thing.serial, thing.kind, thing.name, tuple(fields),
-                tuple(sorted(thing.marks)), bool(thing.removed),
-            ))
-    thing_rows.sort(key=lambda row: row[0])
-    var_frames = []
-    cur = env
-    while cur is not None:
-        frame_rows = []
-        for slot, val in sorted(cur.vars.items()):
-            if isinstance(slot, str) and slot.startswith("\0"):
-                continue
-            if isinstance(val, WorldSnapshot):
-                continue
-            frozen = _freeze_state_value(val)
-            if frozen is None:
+            fields, marks, removed = things.get(thing.serial, ({}, None, False))
+            changed = _differences(thing.fields, fields)
+            if changed is None:
                 return None
-            frame_rows.append((slot, frozen))
-        var_frames.append(tuple(frame_rows))
-        cur = cur.parent
-    return (tuple(thing_rows), tuple(var_frames))
+            if changed or thing.marks != marks or bool(thing.removed) != removed:
+                thing_rows.append((thing.serial, thing.kind, thing.name, changed,
+                                   tuple(sorted(thing.marks)), bool(thing.removed)))
+    thing_rows.sort(key=lambda row: row[0])
+    gone = tuple(sorted(serial for serial in things if serial not in seen))
+    var_frames = []
+    for frame in frames:
+        values = {slot: value for slot, value in env.vars.items()
+                  if not (isinstance(slot, str) and slot.startswith("\0")) and not isinstance(value, WorldSnapshot)}
+        changed = _differences(values, {slot: value for slot, value in frame.items() if slot in values})
+        if changed is None:
+            return None
+        var_frames.append(changed)
+        env = env.parent
+    return (tuple(thing_rows), gone, tuple(var_frames))
 
 
 def _remembered(world):
@@ -723,13 +745,14 @@ def _plan_stateful(c, s, header):
         expanded = 0
         memo = {}
         remembered = _remembered(world)
+        start = _starting_values(world, env)
 
         class _Limit(Exception):
             pass
 
         def solve(remaining, uses):
             nonlocal expanded
-            state_key = _world_state_key(world, env) if _remembered(world) == remembered else None
+            state_key = _world_state_key(world, env, start) if _remembered(world) == remembered else None
             memo_key = (state_key, remaining, uses) if state_key is not None else None
             if memo_key is not None and memo_key in memo:
                 return memo[memo_key]

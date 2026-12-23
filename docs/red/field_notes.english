@@ -1,0 +1,76 @@
+This chapter shares only review the notes.
+
+Use the page library.
+Use the battle, party, matchups, pack, pokedex and coach chapters.
+
+A drill is a record with a move (text), an element (element), a grade (text), a strength (number) and an uses (number).
+
+Let the entries be an empty list of text.
+Let the ranking be an empty list of drills.
+Let the last look be "".
+
+There is a quiet note called Sightings whose wording is "".
+There is a panel called Records.
+Inside Records:
+  Keep a badge for each entry in the entries:
+    wording is the entry.
+
+There is a panel called Guide.
+Inside Guide:
+  There is a quiet note called Tip whose wording is "".
+  There is a table called Drills Table.
+There is a row called Drills Heading whose table is Drills Table and whose words is a list of "Move", "Type", "Against it", "Usual hit" and "PP".
+Now Drills Heading is leading.
+Inside Drills Table:
+  Keep a row for each drill in the ranking:
+    words is a list of the drill's move, "{the drill's element}", the drill's grade, "{the drill's strength}" and "{the drill's uses}".
+
+To work out the entry line (text) of a creature (text):
+  If the creature is in Dex's caught:
+    The answer is "● {the creature}".
+  The answer is "○ {the creature}".
+
+To work out the matchup (text) of a move (text) against a species (text):
+  If the category of the move is status:
+    The answer is "—".
+  Let the entry be the battle moves for the move or else fail because "No battle data for {the move}.".
+  The answer is "×{the effectiveness of the entry's type against the species}".
+
+To work out the review (drill) of a move (text) with an amount left (number):
+  Let the entry be the battle moves for the move or else fail because "No battle data for {the move}.".
+  Let the usual hit be (the typical damage of the move from Combat's ally against Combat's foe) rounded to the nearest 1.
+  The answer is a drill whose move is the move, whose element is the entry's type, whose grade is the matchup of the move against Combat's foe's species, whose strength is the usual hit and whose uses is the amount left.
+
+To rank the moves:
+  Let the found be an empty list of drills.
+  For each move at slot in Combat's ally's moves:
+    Add (the review of the move with (item the slot of Combat's ally's pp or else 0)) to the found.
+  Set the ranking to the found in order of strength descending.
+
+To work out the advice (text) for a hint (forecast, if any):
+  If the hint is nothing:
+    The answer is "On average luck, {Combat's ally's species} won't last three more turns. Switch or heal.".
+  If the hint's outlook is less than 0:
+    The answer is "Best try: {the hint's plan}. On average luck, {Combat's foe's species} is still ahead after three turns.".
+  The answer is "Best plan: {the hint's plan}. On average luck, that puts {Combat's ally's species} ahead.".
+
+To coach:
+  Scheme and let the hint be the result.
+  Set Tip's wording to the advice for the hint.
+  Rank the moves.
+
+To record the sightings:
+  Set the entries to the list of the entry line of the creature for each creature in Dex's seen.
+  Set Sightings's wording to "Seen {the number of items in Dex's seen} · Caught {the number of items in Dex's caught}".
+
+To review the notes:
+  Record the sightings.
+  If Combat's active is 0:
+    Now Guide is hidden.
+    Set the last look to "".
+    Stop.
+  Now Guide is not hidden.
+  Let the look be "{Combat's turn} {Combat's foe's species} {Combat's foe's health} {Combat's ally's species} {Combat's ally's health} {Stock's potions}".
+  If Combat is not reporting and the look is not the last look:
+    Set the last look to the look.
+    Coach.

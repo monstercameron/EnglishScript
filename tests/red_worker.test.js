@@ -63,7 +63,7 @@ function worker({ chapters = { 'main.english': 'Say "hi".', 'field.english': 'A 
 test('every chapter, manifest, bridge and compiler download is revalidated and has a deadline', async () => {
   const game = worker();
   await game.start();
-  assert.deepEqual(game.requests.map(request => request.url.split('/').pop()).sort(), ['bridge.py', 'chapters.json', 'companion_model.english', 'englishscript.zip', 'field.english', 'main.english', 'panel.english', 'reader.english']);
+  assert.deepEqual(game.requests.map(request => request.url.split('/').pop()).sort(), ['bridge.py', 'chapters.json', 'coach.english', 'companion_model.english', 'englishscript.zip', 'field.english', 'field_notes.english', 'main.english', 'panel.english', 'reader.english']);
   for (const request of game.requests) {
     assert.equal(request.options.cache, 'no-cache', request.url);
     assert.ok(request.options.signal, request.url);

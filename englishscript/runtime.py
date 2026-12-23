@@ -1095,15 +1095,8 @@ class World:
         self.changed = False
         self.settling = True
         try:
-            if self.keepers:
-                try:
-                    self.keep()
-                except EnglishError as error:
-                    if error.line is None:
-                        error.line = line
-                    elif line is not None and error.line is not line and len(error.trace) < 5:
-                        error.trace.append(line)
-                    raise
+            self._keep_up(line)
+            self.changed = False
             for heading, run in list(self.settlers):
                 if self.trace is not None:
                     self.traced(heading, "everything settled" + (f" after line {line.number}" if line else ""))
@@ -1114,15 +1107,30 @@ class World:
                         if where is not None and error.line is not where and len(error.trace) < 5:
                             error.trace.append(where)
                     raise
+            if self.changed:
+                self._keep_up(line)
         finally:
             self.settling = False
             self.changed = False
+
+    def _keep_up(self, line):
+        """Put the kept values right, naming the sentence that formed the turn if that goes wrong."""
+        if not self.keepers:
+            return
+        try:
+            self.keep()
+        except EnglishError as error:
+            if error.line is None:
+                error.line = line
+            elif line is not None and error.line is not line and len(error.trace) < 5:
+                error.trace.append(line)
+            raise
 
     KEEP_ROUNDS = 10
 
     def keep(self):
         """Make every kept property and adjective ("Keep ...") match what it is kept as,
-        at the end of a turn and before the settled blocks: again while that changes
+        at the end of a turn, before the settled blocks and after any change they make: again while that changes
         something, up to KEEP_ROUNDS rounds. Their changes set off reactions as usual."""
         for _ in range(self.KEEP_ROUNDS):
             changed = []

@@ -313,14 +313,16 @@ class Collector:
         else:
             phys_num, _, phys_col, phys_w = where.physical_at(col, error.width)
         self.record(kind, phys_num, phys_col, phys_w, error.message, error.hint, chapter_file(where),
-                    error.key, error.category, fix)
+                    error.key, error.category, fix, where.text)
 
-    def record(self, kind, number, col, width, message, hint, file=None, teach=None, category=None, fix=None):
+    def record(self, kind, number, col, width, message, hint, file=None, teach=None, category=None, fix=None, text=None):
         if kind == "warning" and self.language:
             from ._languages import should_suppress_warning
             if should_suppress_warning(teach, self.language):
                 return
         sentence = self.raw[number - 1] if 0 < number <= len(self.raw) else ""
+        if file is not None and text is not None:
+            sentence = text
         found, rule, see = RULES[teach or ("unused" if kind == "warning" else "sentence_form")]
         problem = Problem(number, col, max(1, width or 1), kind, message, hint, sentence, file,
                           category or found, rule, see, fix)
@@ -342,7 +344,7 @@ class Collector:
             else:
                 phys_num, _, phys_col, phys_w = line.physical_at(col, width)
                 fix = {"line": phys_num, "text": fix} if fix is not None and not line.segments else None
-            self.record("warning", phys_num, phys_col, phys_w, message, hint, chapter_file(line), teach, None, fix)
+            self.record("warning", phys_num, phys_col, phys_w, message, hint, chapter_file(line), teach, None, fix, line.text)
 
     def capital(self, line):
         """Sentences start with a capital letter, and "a" or "an" goes with the sound

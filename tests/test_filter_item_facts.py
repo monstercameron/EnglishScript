@@ -1,6 +1,6 @@
 import unittest
 
-from englishscript import prove_source
+from englishscript import EnglishError, compile_source, prove_source
 
 
 SHOP = '''A customer has a balance (money).
@@ -99,6 +99,26 @@ In every case, every p in middle is between 2 and 6.
 
 ''' + check_verb("Let kept be samples where each x is more than the share for x.")
         self.assertIn("fails", statuses(source))
+
+    def test_a_promise_elsewhere_does_not_forbid_leaving_a_loop_early(self):
+        source = """A box has a size (number) and some parts (list of numbers).
+There is a box called Crate whose size is 3.
+To shrink a box:
+  By the end, the box's size is at least 0.
+  Set the box's size to 0.
+To seek a part (number):
+  For each candidate in Crate's parts:
+    If the candidate is the part:
+      Say "found".
+      Stop.
+  Say "missing".
+Seek 3.
+"""
+        output = []
+        compile_source(source).run(out=output.append)
+        self.assertEqual(output, ["missing"])
+        with self.assertRaisesRegex(EnglishError, "inside or after this loop"):
+            compile_source(source.replace("To seek a part (number):", "To seek a part (number):\n  By the end, Crate's size is 3."))
 
 
 if __name__ == "__main__":

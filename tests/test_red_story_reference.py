@@ -23,7 +23,9 @@ class RedStoryReference(unittest.TestCase):
             return compile_file(root / "test.english").run(out=lambda text="": None)
 
     def test_mart_entry_gives_parcel_after_scripted_movement(self):
-        world = self.run_story('''Set Journey's stage to parcel.
+        world = self.run_story('''Set Journey's stage to choose starter.
+Set Journey's stage to rival battle.
+Set Journey's stage to parcel.
 Set Journey's place to "Viridian City".
 Set Journey's column to 29.
 Set Journey's row to 20.
@@ -39,7 +41,9 @@ Finish the dialogue.
         self.assertIn("PARCEL", journey["message"])
 
     def test_clerk_sells_only_after_oak_receives_parcel(self):
-        carrying = self.run_story('''Set Journey's stage to parcel.
+        carrying = self.run_story('''Set Journey's stage to choose starter.
+Set Journey's stage to rival battle.
+Set Journey's stage to parcel.
 Set Journey's parcel to 1.
 Meet "Clerk".
 ''')

@@ -86,6 +86,19 @@ Explain verdict.
         self.assertEqual(len(calls), 1)
         self.assertIn("The ordinary exception on line 4 applied", output[0])
 
+    def test_a_refusal_shows_its_reason_and_its_line(self):
+        program = compile_source("""A pack has a potion count (number).
+There is a pack called Stock whose potion count is 0.
+Policy for whether potion allowed from a pack:
+  Refuse when the pack's potion count is less than 1 because "NO POTIONS".
+  Normally, the answer is yes.
+Let ruling be the potion allowed from Stock.
+""")
+        with self.assertRaises(EnglishError) as caught:
+            program.run(out=lambda text: None)
+        self.assertIn("NO POTIONS", caught.exception.render())
+        self.assertIn("line 4", caught.exception.render())
+
 
 if __name__ == "__main__":
     unittest.main()

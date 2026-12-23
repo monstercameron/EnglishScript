@@ -294,14 +294,15 @@ To shop a pack with a key (text):
     Let the offer be the shop prices for the good.
     Let the price be the offer's price or else 0.
     If Journey's wallet is at least the price:
-      Subtract the price from Journey's wallet.
-      Depending on the good:
-        For "POTION":
-          Add 1 to the pack's potions.
-        For "POKE BALL":
-          Add 1 to the pack's balls.
-        For "ANTIDOTE":
-          Add 1 to the pack's antidotes.
+      Together as one change:
+        Subtract the price from Journey's wallet.
+        Depending on the good:
+          For "POTION":
+            Add 1 to the pack's potions.
+          For "POKE BALL":
+            Add 1 to the pack's balls.
+          For "ANTIDOTE":
+            Add 1 to the pack's antidotes.
       Sound "item".
       Set the pack's notice to "ITEM BOUGHT".
     Otherwise:

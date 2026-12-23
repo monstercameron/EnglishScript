@@ -1,4 +1,5 @@
 const PYODIDE = 'https://cdn.jsdelivr.net/pyodide/v0.26.4/full/';
+const PANEL = ['panel.english', 'field_notes.english', 'coach.english'];
 let python, act, replay, answer, play, readerEvent, talkOpen, talkAsk, talkReply, talkPage, talkClose, content, saved = [], started = false, accepting = false, choosing = false;
 function report(error) { self.postMessage({ type: 'error', message: String(error && error.message || error) }); }
 self.redPage = patches => self.postMessage({ type: 'page', patches });
@@ -29,11 +30,10 @@ async function start({ history = [], content: savedContent, offersChoice = false
   python = await self.workerStart.python(PYODIDE);
   const paths = await self.workerStart.download("chapters.json", "chapter manifest", "json");
   if (!Array.isArray(paths) || !paths.includes('main.english') || paths.some(path => typeof path !== 'string' || !/^[a-zA-Z0-9_./-]+\.english$/.test(path) || path.includes('..'))) throw new Error('The chapter manifest chapters.json is invalid. Check the site files, then reload.');
-  const [archive, bridge, panel, ...files] = await Promise.all([
+  const [archive, bridge, panel, files] = await Promise.all([
     self.workerStart.download("../play/englishscript.zip", "compiler archive", "arrayBuffer"),
     self.workerStart.download("bridge.py", "bridge", "text"),
-    self.workerStart.download("panel.english", "chapter", "text"),
-    ...paths.map(path => self.workerStart.download(path, "chapter", "text"))
+    ...[PANEL, paths].map(names => Promise.all(names.map(path => self.workerStart.download(path, "chapter", "text"))))
   ]);
   const readerFiles = Promise.all(["reader.english", "companion_model.english"].map(path => self.workerStart.download(path, "chapter", "text")));
   readerFiles.catch(() => {});
@@ -41,7 +41,7 @@ async function start({ history = [], content: savedContent, offersChoice = false
   python.FS.mkdirTree('/site');
   python.FS.mkdirTree('/work');
   self.workerStart.unpack(python, archive);
-  python.FS.writeFile('/work/panel.english', panel);
+  PANEL.forEach((path, i) => python.FS.writeFile('/work/' + path, panel[i]));
   for (let i = 0; i < paths.length; i++) {
     const target = '/work/' + paths[i];
     const slash = target.lastIndexOf('/');

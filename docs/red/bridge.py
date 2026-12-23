@@ -1,3 +1,5 @@
+import contextlib
+import gc
 import json
 import os
 import sys
@@ -39,6 +41,15 @@ CONTRACT = {
                                         "intro melody", "intro harmony", "intro bass", "intro percussion", "effect", "cry")},
               **{name: "number" for name in ("tempo", "effect priority")}},
 }
+
+
+@contextlib.contextmanager
+def uninterrupted():
+    gc.disable()
+    try:
+        yield
+    finally:
+        gc.enable()
 
 
 class ContractError(ValueError):
@@ -129,7 +140,8 @@ async def open_reader(folder="/work", memory="{}"):
         page.use_remote_page(reader, reader_outbox.append, json.loads(memory))
 
     os.chdir(folder)
-    program = compile_file(os.path.join(folder, "reader.english"))
+    with uninterrupted():
+        program = compile_file(os.path.join(folder, "reader.english"))
     await program.run_async(out=print, on_world=attach)
     page.sync(reader)
     deliver_reader()
@@ -161,7 +173,8 @@ def enter(stage, version="same", saving=False):
 
 async def start(stage="connecting", version="same"):
     try:
-        program = compile_file("/work/panel.english")
+        with uninterrupted():
+            program = compile_file("/work/panel.english")
         await program.run_async(out=print, model=model, on_world=remember)
         validate_contract(world)
         enter(stage, version)

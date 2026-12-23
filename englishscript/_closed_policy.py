@@ -62,7 +62,7 @@ def _line_number(line):
 
 
 def _fail(message, line=None, *, stage="compile", recoverable=False):
-    raise EnglishError(message, _line_number(line), stage=stage, recoverable=recoverable,
+    raise EnglishError(message, line if hasattr(line, "text") else None, stage=stage, recoverable=recoverable,
                        teach="forbidden_policy" if stage == "run" else "policy",
                        problem="forbidden policy action" if stage == "run" else None)
 

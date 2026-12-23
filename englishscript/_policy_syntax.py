@@ -1798,10 +1798,13 @@ def stmt_establish(c, s):
     return checked_step
 
 
-def _collect_reachable_procs(c, root_proc):
-    seen = set()
-    stack = [root_proc]
-    out = []
+def _calls_by_caller(c):
+    stamp = (len(getattr(c, "call_edges", ())), len(getattr(c, "integrity_call_sites", ())),
+             len(getattr(c, "perform_call_sites", ())), len(getattr(c, "contract_call_sites", ())),
+             sum(len(provider.verbs) + 1 for provider in c.providers.values()))
+    kept = getattr(c, "_calls_by_caller", None)
+    if kept is not None and kept[0] == stamp:
+        return kept[1]
     call_adj = {}
     for caller, callee, _, _ in getattr(c, "call_edges", ()):
         call_adj.setdefault(id(caller), []).append(callee)
@@ -1817,6 +1820,15 @@ def _collect_reachable_procs(c, root_proc):
             for (_, pk), pval in c.providers.items():
                 if pk == ckey and vname in pval.verbs:
                     call_adj.setdefault(id(caller), []).append(pval.verbs[vname])
+    c._calls_by_caller = (stamp, call_adj)
+    return call_adj
+
+
+def _collect_reachable_procs(c, root_proc):
+    seen = set()
+    stack = [root_proc]
+    out = []
+    call_adj = _calls_by_caller(c)
     while stack:
         cur = stack.pop()
         if cur is None or id(cur) in seen:

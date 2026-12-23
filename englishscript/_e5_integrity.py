@@ -186,13 +186,20 @@ def try_call_opinion(c, call_sites):
 
 
 def _propagate_pc_role_effects(c, callables):
+    unsafe = {}
+
+    def reaches_unsafe(target):
+        if id(target) not in unsafe:
+            unsafe[id(target)] = _unsafe_reachable(c, target)
+        return unsafe[id(target)]
+
     changed = True
     while changed:
         changed = False
         for owner, targets, deps, _, _, _, _, _ in getattr(c, "e5_pc_call_sites", ()):
             if owner is None or not deps[1]:
                 continue
-            if any(_unsafe_reachable(c, target) for target in targets):
+            if any(reaches_unsafe(target) for target in targets):
                 roles = getattr(owner, "opinion_roles", set())
                 before = len(roles)
                 roles.update(deps[1])

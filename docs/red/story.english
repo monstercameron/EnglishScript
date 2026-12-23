@@ -93,7 +93,8 @@ To finish the dialogue:
       Set Journey's column to 5.
       Set Journey's row to 4.
       Set Journey's facing to "north".
-      Set Journey's stage to choose starter.
+      If Journey's stage is find oak:
+        Set Journey's stage to choose starter.
       Set Journey's objective to "Choose a Pokemon from Oak's table.".
       Speak "OAK: There are 3 POKEMON here! Choose one!".
     For starter chosen:
@@ -113,7 +114,8 @@ To finish the dialogue:
       Set Story's scene to nothing.
       Set Journey's parcel to 0.
       Set Journey's dex to 1.
-      Set Journey's stage to pokedex.
+      If Journey's stage is parcel:
+        Set Journey's stage to pokedex.
       Set Journey's objective to "Travel through Viridian Forest to Pewter Gym.".
       Speak "OAK: This is my invention, POKEDEX! It automatically records data on POKEMON you've seen or caught!".
     For brock explanation:
@@ -139,7 +141,8 @@ To take the starter:
   Set Journey's starter to the pair's chosen starter.
   Set Journey's rival starter to the pair's chosen rival starter.
   Enlist Journey's starter.
-  Set Journey's stage to rival battle.
+  If Journey's stage is choose starter:
+    Set Journey's stage to rival battle.
   Set Story's scene to starter chosen.
   Speak "OAK: This POKEMON is really energetic! {Journey's trainer} received {Journey's starter}!".
 
@@ -157,9 +160,11 @@ To beat a challenger (challenger):
     For forest three:
       Set Story's forest three beaten to 1.
     For brock, when Journey's badge is 0:
-      Set Journey's badge to 1.
-      Add the brock prize to Journey's wallet.
-      Set Journey's stage to boulder badge.
+      Together as one change:
+        Set Journey's badge to 1.
+        Add the brock prize to Journey's wallet.
+        If Journey's stage is pokedex:
+          Set Journey's stage to boulder badge.
       Set Journey's objective to "Receive the BOULDERBADGE and TM34 from BROCK.".
       Set Story's scene to brock cash.
       Speak "{Journey's trainer} got {the brock prize} for winning!".
@@ -203,7 +208,7 @@ To resolve:
     Stop.
   Let the opponent be Story's challenger or else fail because "The story has no challenger for this battle.".
   Set Story's challenger to nothing.
-  If the opponent is rival:
+  If the opponent is rival and Journey's stage is rival battle:
     Set Journey's stage to parcel.
     Set Journey's objective to "Visit the Viridian City MART.".
   Depending on the ending:
@@ -363,7 +368,6 @@ To begin the journey:
   Set Journey's column to 3.
   Set Journey's row to 6.
   Set Journey's facing to "north".
-  Set Journey's stage to find oak.
   Set Journey's objective to "Find PROFESSOR OAK in PALLET TOWN.".
   Resume walking.
 

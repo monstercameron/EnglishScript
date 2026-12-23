@@ -68,6 +68,18 @@ In every case, Robin's motto is "Onward".
             compile_source(KNIGHTS + 'Whenever a knight\'s purse becomes $5:\n  Say "x".\n')
         self.assertIn("purse changes", caught.exception.hint)
 
+    def test_only_a_change_of_the_watched_property_counts_against_a_promise(self):
+        verb = """Let the count be 0.
+Whenever a knight's motto changes:
+  Add 1 to the count.
+To pay a knight:
+  This verb changes only the knight's purse.
+  Add $1 to the knight's purse.
+"""
+        self.assertEqual(self.said(verb + "Pay Robin.\nSay the count.\n"), ["0"])
+        with self.assertRaisesRegex(EnglishError, 'breaks "This verb changes only" in "pay"'):
+            compile_source(KNIGHTS + verb.replace("a knight's motto changes", "a knight's purse changes"))
+
 
 if __name__ == "__main__":
     unittest.main()

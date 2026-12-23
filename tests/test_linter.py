@@ -1023,5 +1023,24 @@ class TheSyntaxDocument(unittest.TestCase):
                 self.assertEqual([p for p in lint(world + body, ROOT / "examples") if p.kind == "error"], [])
 
 
+class ChapterSuggestions(unittest.TestCase):
+    def test_a_suggestion_in_another_chapter_shows_that_chapters_sentence(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "boxes.english").write_text("""A box has a size (number).
+A box's size is never less than 0.
+To shrink a box by an amount (number):
+  By the end, the box's size is the box's size as it was - the amount.
+  Subtract the amount from the box's size.
+""", encoding="utf-8")
+            problems = lint("""Use the boxes chapter.
+Say 1.
+Say 2.
+Say 3.
+Say 4.
+""", folder)
+        suggestion = next(problem for problem in problems if problem.file)
+        self.assertEqual((suggestion.line, suggestion.sentence.strip()), (5, "Subtract the amount from the box's size."))
+
+
 if __name__ == "__main__":
     unittest.main()

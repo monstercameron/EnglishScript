@@ -591,16 +591,17 @@ class PathState:
         if wholes is None:
             wholes = self.whole_vids
         polished = dict(model)
-        all_lin = list(self.lin) + list(extra_lin)
+        limits = {}
+        for term, op, rhs in (*self.lin, *extra_lin):
+            diff = term - (rhs if isinstance(rhs, LinTerm) else LinTerm.num(rhs))
+            for vid in diff.coeffs:
+                limits.setdefault(vid, []).append((diff, op))
         rat_metas = [m for m in self.metas if m.kind == "rat"]
         for meta in rat_metas:
             vid = meta.vid
             lo = hi = None
             lo_strict = hi_strict = False
-            for term, op, rhs in all_lin:
-                diff = term - (rhs if isinstance(rhs, LinTerm) else LinTerm.num(rhs))
-                if vid not in diff.coeffs:
-                    continue
+            for diff, op in limits.get(vid, ()):
                 coeff = diff.coeffs[vid]
                 rest = diff.const + sum(c * polished[k] for k, c in diff.coeffs.items() if k != vid)
                 bound = -rest / coeff
@@ -1978,6 +1979,7 @@ class Verifier:
         self.path_budget = MAX_PATHS
         self.placing_items = False
         self.active_proc = None
+        self.exits_are_checked = True
         self.in_top_level = False
         self.promise_assumptions = frozenset()
         self.has_settled_or_keeps = bool(getattr(compiler, "has_keeps_or_settled", False))
@@ -6374,8 +6376,17 @@ class Verifier:
         if kind_key is not None:
             affected.add(kind_key)
         fired = set()
+        marked = set()
         settled_done = False
         nonlocal_ids = {id(e) for e in getattr(self.compiler, "nonlocal_reactions", ())}
+
+        def forget(key, reason):
+            """Forget what a change may have touched, once for each kind of change."""
+            what = (key[:1] if key[0] == "library" else key[:3], reason)
+            if what not in marked:
+                marked.add(what)
+                self._mark_unknown_effect(state, key, reason)
+
         changed = True
         while changed:
             changed = False
@@ -6391,7 +6402,7 @@ class Verifier:
                 fired.add(id(extra))
                 changed = True
                 for key, _, _ in extra.changes:
-                    self._mark_unknown_effect(state, key, "a reaction may change it")
+                    forget(key, "a reaction may change it")
                     if key[0] in ("field", "mark"):
                         affected.add(key[1])
                     elif key[0] in ("var", "things", "file", "library"):
@@ -6399,7 +6410,7 @@ class Verifier:
             if self.in_top_level and self.has_settled_or_keeps and not settled_done:
                 settled_done = True
                 for key in getattr(self.compiler, "keep_and_settled_changes", ()):
-                    self._mark_unknown_effect(state, key, "a kept value or settled block may change it")
+                    forget(key, "a kept value or settled block may change it")
                     if key[0] in ("field", "mark"):
                         if key[1] not in affected:
                             affected.add(key[1])
@@ -8623,7 +8634,7 @@ class Verifier:
                 )
             group_count_values = [self._group_size_conservation_value(step, state) for state in states]
             if ((has_promise and not group_claims_checked) or has_pre_call or outer_ctrls
-                    or (has_return and return_bucket is not None)):
+                    or (has_return and return_bucket is not None and self.exits_are_checked)):
                 self.results.append(ProofResult(
                     "unknown", step.line,
                     'I can\'t tell what holds inside or after this loop without an "Each time round" promise.',
@@ -9657,6 +9668,7 @@ class Verifier:
         if not has_obligation:
             return
         self.active_proc = proc
+        self.exits_are_checked = proc.post_line is not None
         self.in_top_level = False
         self.fail_record = [] if nf_line is not None else None
         self.active_dec = None
@@ -9756,6 +9768,7 @@ class Verifier:
                         self.results.append(res)
         finally:
             self.active_proc = None
+            self.exits_are_checked = True
             self.fail_record = None
             self.active_dec = None
             self.caught_all_depth = 0
@@ -9771,6 +9784,7 @@ class Verifier:
         if not has_obligation:
             return
         self.active_proc = workout
+        self.exits_are_checked = workout.post_line is not None
         self.in_top_level = False
         self.fail_record = [] if nf_line is not None else None
         self.active_dec = None
@@ -9856,6 +9870,7 @@ class Verifier:
                     self.results.append(failed_res if failed_res is not None else ProofResult("holds", c_line, "holds"))
         finally:
             self.active_proc = None
+            self.exits_are_checked = True
             self.fail_record = None
             self.active_dec = None
             self.caught_all_depth = 0

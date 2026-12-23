@@ -57,16 +57,16 @@ def say_all(sentences):
 class MatchupParity(unittest.TestCase):
     def test_every_species_has_its_gen_one_types(self):
         compiler = compile_file(RED / "matchups.english").compiler
-        species = set(compiler.fact_tables["species types"].rows)
+        species = {name for name, in compiler.fact_tables["species types"].rows}
         stats = set(compile_file(RED / "battle.english").compiler.fact_tables["base stats"].rows)
         self.assertEqual(species, set(SPECIES_TYPES))
         self.assertEqual(stats, set(SPECIES_TYPES))
-        output = say_all(f'Say the types of "{name}" joined with "/".\n' for name in SPECIES_TYPES)
+        output = say_all(f'Say (the list of "{{the type}}" for each type in the types of "{name}") joined with "/".\n' for name in SPECIES_TYPES)
         self.assertEqual(output, ["/".join(types) for types in SPECIES_TYPES.values()])
 
     def test_every_attacking_type_against_every_species(self):
         pairs = [(attacking, species) for attacking in GEN_ONE for species in SPECIES_TYPES]
-        output = say_all(f'Say the effectiveness of "{attacking}" against "{species}".\n'
+        output = say_all(f'Say the effectiveness of {attacking} against "{species}".\n'
                          for attacking, species in pairs)
         for (attacking, species), value in zip(pairs, output):
             with self.subTest(attacking=attacking, species=species):
@@ -76,7 +76,7 @@ class MatchupParity(unittest.TestCase):
         cases = {("electric", "Squirtle"): 2, ("poison", "Caterpie"): 2, ("poison", "Diglett"): 0.5,
                  ("electric", "Bulbasaur"): 0.5, ("grass", "Nidoran F"): 0.5, ("electric", "Geodude"): 0,
                  ("flying", "Metapod"): 2, ("water", "Onix"): 4}
-        output = say_all(f'Say the effectiveness of "{a}" against "{s}".\n' for a, s in cases)
+        output = say_all(f'Say the effectiveness of {a} against "{s}".\n' for a, s in cases)
         self.assertEqual([Fraction(value) for value in output],
                          [Fraction(value).limit_denominator() for value in cases.values()])
 

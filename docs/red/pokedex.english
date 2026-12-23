@@ -1,0 +1,19 @@
+This chapter shares only pokedex and Dex.
+
+Use the battle chapter.
+
+A pokedex has some seen (set of text) and some caught (set of text).
+There is a pokedex called Dex.
+
+Whenever Combat's foe changes:
+  Add Combat's foe's species to Dex's seen.
+
+Whenever a fighter's species changes:
+  If the fighter is in Team's members:
+    Add the fighter's species to Dex's seen.
+    Add the fighter's species to Dex's caught.
+
+Whenever Team's members changes:
+  For each member in Team's members:
+    Add the member's species to Dex's seen.
+    Add the member's species to Dex's caught.

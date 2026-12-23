@@ -13,6 +13,8 @@ MODES = (
 )
 FLAGS = ("parcel", "dex", "badge", "tm34", "town map", "blue house entered",
          "daisy walking", "route rival beaten")
+KEPT = ("dex", "badge", "tm34", "town map")
+STAGES = ("find oak", "choose starter", "rival battle", "parcel", "pokedex", "boulder badge")
 
 
 def compile_with_foundation(source):
@@ -46,19 +48,27 @@ class JourneyStateDomains(unittest.TestCase):
     def test_binary_values_remain_writable(self):
         lines = []
         for flag in FLAGS:
-            for value in (1, 0):
+            for value in (0, 1) if flag in KEPT else (1, 0):
                 lines.extend((f"Set Journey's {flag} to {value}.", f"Say Journey's {flag}."))
-        self.assertEqual(run("\n".join(lines))[:2 * len(FLAGS)], ["1", "0"] * len(FLAGS))
+        shown = [value for flag in FLAGS for value in (("0", "1") if flag in KEPT else ("1", "0"))]
+        self.assertEqual(run("\n".join(lines))[:len(shown)], shown)
 
-    def test_binary_domain_cannot_be_extended(self):
-        with self.assertRaisesRegex(EnglishError, 'made with "always"'):
-            run("Add 2 to the progress values.")
+    def test_a_badge_is_never_taken_back(self):
+        for flag in KEPT:
+            with self.subTest(flag=flag):
+                with self.assertRaisesRegex(EnglishError, "never decrease"):
+                    run(f"Set Journey's {flag} to 1.\nSet Journey's {flag} to 0.")
+
+    def test_the_story_goes_one_step_at_a_time(self):
+        self.assertEqual(run("\n".join(f"Set Journey's stage to {stage}." for stage in STAGES[1:]) + "\nSay Journey's stage.")[0], STAGES[-1])
+        with self.assertRaisesRegex(EnglishError, "may move to pokedex only from parcel"):
+            run("Set Journey's stage to pokedex.")
 
     def test_every_binary_fact_rejects_out_of_range_and_fractional_values(self):
         for flag in FLAGS:
             for value in ("-1", "2", "1 / 2"):
                 with self.subTest(flag=flag, value=value):
-                    with self.assertRaisesRegex(EnglishError, "break a rule"):
+                    with self.assertRaisesRegex(EnglishError, "does not fit a progress flag"):
                         run(f"Set Journey's {flag} to {value}.")
 
 

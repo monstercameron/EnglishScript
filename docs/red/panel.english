@@ -1,5 +1,5 @@
 Use the page library.
-Use the main, foundation and sound chapters.
+Use the main, foundation, sound and field notes chapters.
 
 A stage is one of connecting, restoring, choosing, playing or watching.
 A version is one of same, older or changed.
@@ -87,6 +87,7 @@ To update the page:
   Set Curtain's wording to the curtain line.
   Set Connection's wording to the connection line.
   Set Question's wording to the save question.
+  Review the notes.
 
 A controller is drawing when its rendering is 1.
 
