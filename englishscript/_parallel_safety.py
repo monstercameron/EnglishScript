@@ -11,7 +11,7 @@ class NativeParallelSafety:
 
 _SUPPORTED_SYMBOLS = frozenset((
     "SAssign", "SAugAssign", "SBin", "SBool", "SConst", "SCmp", "SIf", "SIsNone", "SIsWhole",
-    "SListLit", "SMinMax", "SNeg", "SNot", "SSeq", "SSetLit", "SVar",
+    "SListLit", "SMethodOrigin", "SMinMax", "SNeg", "SNot", "SSeq", "SSetLit", "SVar",
 ))
 
 

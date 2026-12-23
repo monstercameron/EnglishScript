@@ -107,6 +107,19 @@ Describe "sunday".
         self.assertEqual(output, ["from a model: monday", "from a model: [monday]", "from a model: on monday",
                                   "not from a model: sunday"])
 
+    def test_a_confirmation_stays_with_the_variable_that_was_shown(self):
+        source = '''To check a word (text):
+  If the word was confirmed:
+    Say "confirmed".
+  If the word was not inferred:
+    Say "not a guess".
+Ask the model "Which day?" and let chosen (text) be the reply.
+Confirm chosen with the user.
+If chosen was confirmed:
+  Check chosen.
+'''
+        self.assertEqual(run(source, answers=["yes"])[0], ["not a guess"])
+
     def test_a_worked_out_value_that_asks_a_model_is_inferred(self):
         source = '''To work out the gist (text) of a letter (text), ask the model "Say it.".
 Let summary be the gist of "abc".

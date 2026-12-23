@@ -22654,7 +22654,7 @@ class Compiler:
                 raise counterfactual_syntax._SupposeAnswer(fn(env))
             result = fn(env)
             raise _Answer(result, reason_fn(env) if reason_fn is not None else None,
-                          fallbacks_syntax.origin_of(env, value, result))
+                          fallbacks_syntax.handed_over(fallbacks_syntax.origin_of(env, value, result)))
         step.answers = step.leaves = True
         ret_sym = SReturn(value.sym, s.line)
         step.sym = SSeq((ref_check, ret_sym)) if ref_check is not None else ret_sym

@@ -5579,7 +5579,7 @@ If the date was inferred:
 
 The value is named after its type. Add `and let the day be the result` to choose another name. Both blocks are optional.
 
-Ask how a value was obtained with `was parsed` (or `was read directly`), `was inferred`, `was confirmed`, `was derived`, and their `was not` forms. A reply to `Ask the model` was inferred. The origin follows a value into a verb, out of its answer, into text and through a worked-out value. Anything made from an inferred value was inferred. A reply typed by a person has no origin of its own. A property of a thing, and an item of a list, do not keep one.
+Ask how a value was obtained with `was parsed` (or `was read directly`), `was inferred`, `was confirmed`, `was derived`, and their `was not` forms. A reply to `Ask the model` was inferred. The origin follows a value into a verb, out of its answer, into text and through a worked-out value. Anything made from an inferred value was inferred. A confirmation belongs to the variable the person was shown: a verb given that value sees that it was not inferred, but not that it was confirmed. A reply typed by a person has no origin of its own. A property of a thing, and an item of a list, do not keep one.
 
 `--prove` follows origins, so a verb can refuse a guess:
 

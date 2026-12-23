@@ -108,13 +108,19 @@ def _traced(expr):
     return expr.method_origin_slot is not None or expr.method_origin is not None or bool(expr.origin_parts)
 
 
+def handed_over(origin):
+    """The origin a value keeps on its way into or out of a verb. A person confirmed the variable they were
+    shown, not whatever another verb goes on to call by that value."""
+    return "rule_derived" if origin == "user_confirmed" else origin
+
+
 def traced_args(args):
     return tuple((name, value) for name, value in args.items() if _traced(value))
 
 
 def pass_origins(env, frame, args):
     for name, value in args:
-        origin = origin_of(env, value, frame.vars[name])
+        origin = handed_over(origin_of(env, value, frame.vars[name]))
         if origin is not None:
             store_origin(frame, name, origin)
 

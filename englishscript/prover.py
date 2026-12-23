@@ -6108,7 +6108,8 @@ class Verifier:
             for param, aval in zip(params, arg_vals):
                 sub.env[param.name] = aval
             for param, known in zip(params, origins):
-                self._set_origins(sub, param.name, known)
+                self._set_origins(sub, param.name,
+                                  {"rule_derived" if origin == "user_confirmed" else origin for origin in known})
             cap_name = name[0].upper() + name[1:] if name else name
             if self.active_proc is None:
                 hint = 'Check it first with an "If" sentence.'
