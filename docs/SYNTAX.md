@@ -6797,10 +6797,15 @@ There is a patient called Alice whose history is "asthma".
 There is a patient called Bob whose history is nothing.
 Set Bob's history to Alice's history.
 Forget Alice's history.
-Say the erasure report for Alice's history.
-#> Erasure report for patient's history (retention epoch 2):
-#> Erased in program storage (2 total): field: 2.
-#> Not checked (outside program reach): files already written, replies already sent, external services, and backups.
+Let report be the erasure report for Alice's history.
+```
+
+The report reads:
+
+```text
+Erasure report for patient's history (retention epoch 2):
+Erased in program storage (2 total): field: 2.
+Not checked (outside program reach): files already written, replies already sent, external services, and backups.
 ```
 
 `the last erasure report` gives the newest one. The report counts what was erased without repeating it, and names what the program can't check. A copy given a new value of its own is kept. A copy expires no later than the value it came from. `Forget Alice's history, preserving only anonymous aggregate counts.` does the same thing and says in words that the counts in the report stay.
