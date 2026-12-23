@@ -135,7 +135,7 @@ def declaration(c, s):
         existing = c.location_specs.get(kind.name)
         if existing is not None:
             if existing["place"] != place:
-                s.fail(f'"{c.word_of(kind.name)}" already lives on {existing["place"]}.', tokens[0])
+                s.fail(f'"{c.word_of(kind.name)}" already lives on the {existing["place"]}.', tokens[0])
             if existing["explicit_lives"]:
                 s.fail(f'"{c.word_of(kind.name)}" already has a "lives on" declaration.', tokens[0])
             existing["explicit_lives"] = True
@@ -243,9 +243,9 @@ def _check_lock_in_place(c, locks, place: str, line, what: str | None = None):
                 )
             else:
                 detail = (
-                    f'"{what}" because it uses "{label}", which lives on {lock_place}'
+                    f'"{what}" because it uses "{label}", which lives on the {lock_place}'
                     if what
-                    else f'"{label}", which lives on {lock_place}'
+                    else f'"{label}", which lives on the {lock_place}'
                 )
             raise EnglishError(f"On the {place}, you cannot use {detail}.", line, teach="privacy")
 
@@ -443,7 +443,7 @@ def note_release(c, s, binding):
         if never_leave and current != lock_place:
             label = c.word_of(kind_name) if kind_name in c.kinds else kind_name
             s.fail(
-                f'You can only release a decision derived from "{label}" inside "On {lock_place}:".',
+                f'You can only release a decision derived from "{label}" inside "On the {lock_place}:".',
                 s.toks[0],
                 teach="privacy",
             )
@@ -1419,7 +1419,7 @@ def finalize(c):
         callee_entry = c.location_verb_entry_place.get(tid)
         if callee_entry is not None and callee_entry != current_place and not in_try_outage:
             raise EnglishError(
-                f'On {current_place}, calling "{callee_proc.verb}" crosses to {callee_entry} and can fail because of a network outage. '
+                f'On the {current_place}, calling "{callee_proc.verb}" crosses to the {callee_entry} and can fail because of a network outage. '
                 f'Put it inside a "Try:" block with an "If that fails because of a network outage:" handler.',
                 line,
                 teach="try",

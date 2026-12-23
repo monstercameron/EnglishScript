@@ -1016,6 +1016,14 @@ def _scenario_items(candidates):
     return found
 
 
+def _example_identity(line):
+    from ._languages import remap_line_from_source_map
+    unit = getattr(line, "unit", None)
+    file_name = getattr(unit, "file", None) if getattr(unit, "kind", None) == "chapter" else None
+    shown_line = remap_line_from_source_map(line)
+    return file_name, shown_line.number, shown_line.text.strip()
+
+
 def _run_scenario_observations(program, candidates):
     if not candidates:
         return ()
@@ -1029,9 +1037,7 @@ def _run_scenario_observations(program, candidates):
             for line in lines:
                 if not getattr(line, "review_example_visible", False):
                     continue
-                unit = getattr(line, "unit", None)
-                file_name = getattr(unit, "file", None) if getattr(unit, "kind", None) == "chapter" else None
-                identities.add((file_name, getattr(line, "number", None), getattr(line, "text", "").strip()))
+                identities.add(_example_identity(line))
             outcomes = []
             for item in results:
                 identity = (getattr(item, "file", None), getattr(item, "line", None),
@@ -1105,15 +1111,10 @@ def _examples(program, proc, source_status):
     for (_, _), line in sorted(_lines_for(proc).items()):
         if not getattr(line, "review_example_visible", False):
             continue
-        unit = getattr(line, "unit", None)
-        file_name = getattr(unit, "file", None) if getattr(unit, "kind", None) == "chapter" else None
-        identity = (file_name, getattr(line, "number", None), getattr(line, "text", "").strip())
+        identity = _example_identity(line)
         same_identity = []
         for candidate in getattr(program.compiler, "review_example_lines", ()):
-            owner = getattr(candidate, "unit", None)
-            candidate_file = getattr(owner, "file", None) if getattr(owner, "kind", None) == "chapter" else None
-            candidate_identity = (candidate_file, getattr(candidate, "number", None), getattr(candidate, "text", "").strip())
-            if candidate_identity == identity:
+            if _example_identity(candidate) == identity:
                 same_identity.append(candidate)
         matches = []
         if len(same_identity) != 1 or same_identity[0] is not line:

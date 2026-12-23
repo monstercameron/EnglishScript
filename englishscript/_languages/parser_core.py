@@ -430,7 +430,7 @@ class BaseParser:
         expr = sub.expression(allow_list_literal=False)
         if sub.token.kind != "end":
             sub.fail(
-                "unexpected extra words inside a text fill-in",
+                "a fill-in holds one value, so take out the extra words",
                 "palabras inesperadas dentro de una sustitución de texto",
             )
         self.spans.update(sub.spans)

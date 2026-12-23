@@ -21,7 +21,7 @@ class NativeIdentityTests(unittest.TestCase):
         cls.library_path = Path(cls.temp.name) / "libesrt.dll"
         subprocess.run(
             [str(CLANG), "-std=c11", "-Wall", "-Wextra", "-Werror", "-pedantic", "-shared",
-             str(ROOT / "runtime" / "libesrt.c"), "-o", str(cls.library_path)],
+             str(ROOT / "runtime" / "libesrt.c"), str(ROOT / "runtime" / "es_rat.c"), "-o", str(cls.library_path)],
             check=True,
             capture_output=True,
             text=True,
