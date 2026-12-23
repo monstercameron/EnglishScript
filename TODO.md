@@ -189,7 +189,7 @@ This review tracks the 118 issues open when the review began. The integration br
 | [#129](https://github.com/monstercameron/EnglishScript/issues/129) Immediate native execution | Partial | The optional JIT can execute selected pure numeric revisions in isolation while old calls retain their pinned implementation. Unsupported procedures still use the interpreter. | `englishscript/native/jit.py` |
 | [#130](https://github.com/monstercameron/EnglishScript/issues/130) Free-threaded Python | Partial | A list that repeats the same object runs in order. Threads are not used: measured on CPython 3.14 without the GIL, eight threads ran shared closures and exact fractions slower than one. | `tests/test_parallel_identity.py` |
 | [#131](https://github.com/monstercameron/EnglishScript/issues/131) GPU execution | Partial | WebGPU supports approximate rank-one and rank-two arithmetic, rectification and matrix transpose. General tensor and differential-equation dispatch remain open. | `englishscript/native/compute.py` |
-| [#132](https://github.com/monstercameron/EnglishScript/issues/132) MLIR | Partial | xDSL can execute selected shaped operations, rectification gradients and softmax. General model training and differential-equation lowering remain open. | `englishscript/native/tensor_mlir.py` |
+| [#132](https://github.com/monstercameron/EnglishScript/issues/132) MLIR | Completed | Tensor operations, network training with reverse-mode slopes, and long Runge–Kutta simulations are written as MLIR loops, checked by xDSL, compiled with LLVM and run in the process. Kernels run on the processor; graphics cards belong to #131. | `englishscript/native/mlir_kernels.py`, `tensor_mlir.py`, `tensor_training.py`, `ode_kernels.py` |
 
 ### Auditability and reader research
 

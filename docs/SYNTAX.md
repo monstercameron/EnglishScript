@@ -7027,7 +7027,19 @@ In every case, shape(Y) is 2 by 2.
 
 The shape obligation holds for this example. Tensor calculations use approximate values, so the shape proof leaves numerical accuracy open.
 
-A Python host can request `tensors.relu(vector, backend="xdsl")` from `englishscript.libraries.tensors`. This optional backend accepts a vector of up to 4,096 elements. It builds and verifies a concrete xDSL module, runs it in the xDSL interpreter and preserves the vector's declared shape. The default backend does not load xDSL. Other tensor operations and higher ranks are outside this backend's scope.
+A Python host can pass `backend="xdsl"` to `matmul`, `add`, `multiply`, `transpose`, `relu`, `relu_gradient` and `softmax` in `englishscript.libraries.tensors`. With the `mlir` and `llvm` extras installed, the calculation is written as MLIR loops, checked by xDSL, compiled to machine code and run in the same process. A compiled calculation is kept for later calls with the same shapes. With only the `mlir` extra it runs in xDSL's interpreter, up to 65,536 steps. The default backend loads neither.
+
+A Python host can also train a layered network in one compiled kernel, with the slopes worked out by reverse-mode differentiation:
+
+```python
+from englishscript.native.tensor_training import Layer, train
+
+layers = [Layer([[0.4, -0.3], [0.2, 0.9]], [0.0, 0.0], "tanh"), Layer([[0.5], [-0.8]], [0.0], "sigmoid")]
+result = train(layers, [[0, 0], [0, 1], [1, 0], [1, 1]], [[0], [1], [1], [0]], rate=1.0, rounds=5000)
+result.layers, result.losses
+```
+
+The activations are `relu`, `sigmoid`, `tanh` and `exp`; the losses are `squared error` and `cross entropy`. `batch=` splits the examples into equal parts. For another shape of model, build it from `Graph` in the same module and ask for its `gradients`. These kernels run on the processor, not on a graphics card.
 
 A calculation can take matrices of any size. Name the sizes in the heading, and the body is checked once for all of them:
 
@@ -7101,7 +7113,7 @@ For example, the position is 7 metres.
 
 The calculation uses exact fractions. An interval can last from zero to 24 hours. A boundary counts as reached even if the position just touches it and turns back. Each calculation returns a value. The program decides when to assign the new position and velocity or advance the clock. These calculations describe the idealized motion only.
 
-For a user-written differential equation, `the simulated value of "<rate>" for "<state>" from <initial value> over <duration> at <step>` numerically integrates the rate, which must have dimensions of state per time. It returns approximate `real` values using fourth-order Runge–Kutta; the step must be positive, with at most 100,000 steps over at most 24 hours.
+For a user-written differential equation, `the simulated value of "<rate>" for "<state>" from <initial value> over <duration> at <step>` numerically integrates the rate, which must have dimensions of state per time. It returns approximate `real` values using fourth-order Runge–Kutta; the step must be positive, with at most 100,000 steps over at most 24 hours. From 50,000 steps on, and if the `mlir` and `llvm` extras are installed, the steps run as one compiled loop that gives exactly the same numbers.
 
 ```englishscript-dev
 EnglishScript 1.24.

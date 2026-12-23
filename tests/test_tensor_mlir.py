@@ -5,8 +5,9 @@ from unittest.mock import patch
 
 from englishscript.libraries import tensors
 from englishscript.native.tensor_mlir import (
-    MAX_UNROLLED_RELU_ELEMENTS,
+    MAX_INTERPRETED_OPERATIONS,
     TensorMLIRError,
+    execute_relu,
     lower_relu,
 )
 
@@ -19,8 +20,7 @@ class TensorMLIRTests(unittest.TestCase):
         self.assertEqual(lowered.type, tensors.TensorType((3,)))
         self.assertIn("func.func @relu", lowered.ir)
         self.assertIn("arith.maximumf", lowered.ir)
-        self.assertIn("tensor.extract", lowered.ir)
-        self.assertIn("tensor.insert", lowered.ir)
+        self.assertIn("linalg.generic", lowered.ir)
 
     @unittest.skipUnless(importlib.util.find_spec("xdsl"), "xdsl is an optional dependency")
     def test_xdsl_interpreter_matches_existing_relu_kernel(self):
@@ -48,20 +48,24 @@ class TensorMLIRTests(unittest.TestCase):
     def test_rank_two_relu_lowers_and_executes(self):
         lowered = lower_relu([[1, -2], [-3, 4]])
         self.assertEqual(lowered.type, tensors.TensorType((2, 2)))
-        self.assertIn("tensor<2x2xf64>", lowered.ir)
+        self.assertIn("memref<2x2xf64>", lowered.ir)
         self.assertEqual(tensors.relu([[1, -2], [-3, 4]], backend="xdsl").to_list(), [[1.0, 0.0], [0.0, 4.0]])
 
     def test_vector_dot_product_is_rejected_before_loading_xdsl(self):
-        with patch("englishscript.native.tensor_mlir._xdsl", side_effect=AssertionError("xdsl must not load")):
+        with patch("englishscript.native.tensor_mlir.run_kernel", side_effect=AssertionError("must not run")):
             with self.assertRaisesRegex(tensors.ShapeError, "rank-zero"):
                 from englishscript.native.tensor_mlir import execute_matmul
                 execute_matmul([1, 2], [3, 4])
 
-    def test_static_unrolling_is_bounded(self):
-        data = [1.0] * (MAX_UNROLLED_RELU_ELEMENTS + 1)
-        with patch("englishscript.native.tensor_mlir._xdsl", side_effect=AssertionError("xdsl must not load")):
+    @unittest.skipUnless(importlib.util.find_spec("xdsl"), "xdsl is an optional dependency")
+    def test_a_large_vector_needs_no_more_code_than_a_small_one(self):
+        self.assertLess(len(lower_relu([1.0] * 100_000).ir), len(lower_relu([1.0]).ir) + 40)
+
+    def test_running_without_a_compiler_is_bounded(self):
+        with patch("englishscript.native.mlir_kernels.compiler_available", return_value=False), \
+                patch("englishscript.native.mlir_kernels._interpret", side_effect=AssertionError("must not run")):
             with self.assertRaisesRegex(TensorMLIRError, "limited"):
-                lower_relu(data)
+                execute_relu([1.0] * (MAX_INTERPRETED_OPERATIONS + 1))
 
 
 if __name__ == "__main__":

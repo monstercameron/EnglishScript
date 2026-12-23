@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from englishscript.libraries import tensors
-from englishscript.native.tensor_mlir import MAX_UNROLLED_RELU_ELEMENTS, TensorMLIRError, lower_softmax
+from englishscript.native.tensor_mlir import MAX_INTERPRETED_OPERATIONS, TensorMLIRError, execute_softmax, lower_softmax
 
 
 class TensorMlirSoftmaxTests(unittest.TestCase):
@@ -36,10 +36,11 @@ class TensorMlirSoftmaxTests(unittest.TestCase):
         for row in actual.to_list():
             self.assertAlmostEqual(sum(row), 1.0)
 
-    def test_oversized_softmax_is_rejected_before_loading_xdsl(self):
-        with patch("englishscript.native.tensor_mlir._xdsl", side_effect=AssertionError("xdsl must not load")):
+    def test_oversized_softmax_is_refused_without_a_compiler(self):
+        with patch("englishscript.native.mlir_kernels.compiler_available", return_value=False), \
+                patch("englishscript.native.mlir_kernels._interpret", side_effect=AssertionError("must not run")):
             with self.assertRaisesRegex(TensorMLIRError, "limited"):
-                lower_softmax([1] * (MAX_UNROLLED_RELU_ELEMENTS + 1))
+                execute_softmax([1] * (MAX_INTERPRETED_OPERATIONS + 1))
 
 
 if __name__ == "__main__":

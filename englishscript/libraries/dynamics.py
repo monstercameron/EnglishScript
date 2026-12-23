@@ -12,6 +12,7 @@ from . import calculus
 NAME = "dynamics"
 MAX_DURATION_SECONDS = Fraction(86400)
 MAX_ODE_STEPS = 100000
+COMPILED_ODE_STEPS = 50000
 MAX_CROSSING_REFINEMENTS = 64
 MAX_CROSSING_SUBDIVISIONS = 256
 MAX_CROSSING_DEPTH = 28
@@ -136,7 +137,9 @@ def value_simulated_boundary_crossing(world, boundary, starting_position, veloci
 
 def solve_ode(equations, initial, state_dimensions, duration, step, *, time_dimension=TIME,
               time_variable="t", crossings=(), method="RK4", parameters=None,
-              parameter_dimensions=None):
+              parameter_dimensions=None, backend="auto"):
+    if backend not in {"auto", "python", "xdsl"}:
+        raise ValueError("backend must be 'auto', 'python' or 'xdsl'")
     if method != "RK4":
         raise ValueError('The dynamics library currently supports only "RK4".')
     if not isinstance(equations, dict) or not equations:
@@ -201,15 +204,19 @@ def solve_ode(equations, initial, state_dimensions, duration, step, *, time_dime
     time = 0.0
     end = float(span)
     nominal = float(step_size)
-    for _ in range(count):
+    compiled = _compiled_history(backend, parsed, state, param_floats, time_variable, count, nominal, end)
+    for step_number in range(count):
         h = min(nominal, end - time)
         if h <= 0 or time + h == time:
             raise EnglishError("The ODE step is too small to advance finite time.", stage="run")
         try:
-            moved = {}
-            for group in groups:
-                moved.update(_rk4_step(group.rate, {name: state[name] for name in group.names}, time, h, group.names))
-            next_state = {name: moved[name] for name in names}
+            if compiled is not None:
+                next_state = dict(zip(names, compiled[step_number][1:]))
+            else:
+                moved = {}
+                for group in groups:
+                    moved.update(_rk4_step(group.rate, {name: state[name] for name in group.names}, time, h, group.names))
+                next_state = {name: moved[name] for name in names}
         except EnglishError:
             raise
         except (ArithmeticError, OverflowError, TypeError, ValueError) as error:
@@ -441,6 +448,18 @@ def _interval_rates(parsed, box, t_lo, t_hi, param_floats, time_variable):
             return None
         rates[name] = rate_iv
     return rates
+
+
+def _compiled_history(backend, parsed, state, parameters, time_variable, count, nominal, end):
+    """The same steps worked out by a compiled kernel, or None to work them out here."""
+    if backend == "python" or (backend == "auto" and count < COMPILED_ODE_STEPS):
+        return None
+    from ..native import mlir_kernels
+    if backend == "auto" and not mlir_kernels.compiler_available():
+        return None
+    from ..native.ode_kernels import rk4_history
+    equations = {name: node.expression for name, node in parsed.items()}
+    return rk4_history(equations, state, parameters, time_variable, count, nominal, end)
 
 
 def _second_derivatives(parsed, names, time_variable):

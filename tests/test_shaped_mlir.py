@@ -17,13 +17,12 @@ from englishscript.native.compute import BackendUnavailable, DeviceCapabilities,
 
 @unittest.skipUnless(importlib.util.find_spec("xdsl"), "xdsl is an optional dependency")
 class ShapedMLIRTests(unittest.TestCase):
-    def test_rank_two_relu_lowers_verified_tensor_extract_and_insert(self):
+    def test_rank_two_relu_lowers_to_verified_loops(self):
         lowered = lower_relu(tensors.Tensor([[-2, 0], [3, -4]]))
         self.assertEqual(lowered.size, 4)
         self.assertEqual(lowered.type, tensors.TensorType((2, 2)))
-        self.assertIn("tensor<2x2xf64>", lowered.ir)
-        self.assertIn("tensor.extract", lowered.ir)
-        self.assertIn("tensor.insert", lowered.ir)
+        self.assertIn("memref<2x2xf64>", lowered.ir)
+        self.assertIn("linalg.generic", lowered.ir)
         self.assertEqual(execute_relu([[-2, 0], [3, -4]]).to_list(), [[0.0, 0.0], [3.0, 0.0]])
 
     def test_elementwise_add_supports_trailing_axis_broadcast(self):
@@ -71,7 +70,7 @@ class ShapedMLIRTests(unittest.TestCase):
         self.assertEqual(result.to_list(), [[0.0, 0.0], [6.0, 7.0]])
 
     def test_malformed_shapes_reject_before_loading_xdsl(self):
-        with patch("englishscript.native.tensor_mlir._xdsl", side_effect=AssertionError("must reject from shape checking")):
+        with patch("englishscript.native.tensor_mlir.run_kernel", side_effect=AssertionError("must reject from shape checking")):
             with self.assertRaises(tensors.ShapeError):
                 execute_add([[1, 2]], [1, 2, 3])
             with self.assertRaises(tensors.ShapeError):
@@ -79,16 +78,11 @@ class ShapedMLIRTests(unittest.TestCase):
             with self.assertRaisesRegex(TensorMLIRError, "shapes must match"):
                 execute_relu_gradient([[1, 2]], [1, 2, 3])
 
-    def test_lowered_module_size_limit_applies_to_matrix_shape(self):
-        value = [[1.0] * 4097]
-        with patch("englishscript.native.tensor_mlir._xdsl", side_effect=AssertionError("must reject before xdsl")):
-            with self.assertRaisesRegex(TensorMLIRError, "limited"):
-                lower_relu(value)
-
-    def test_matmul_instruction_limit_rejects_large_static_kernel(self):
+    def test_matmul_limit_rejects_a_large_product_without_a_compiler(self):
         left = [[1.0] * 64 for _ in range(64)]
         right = [[1.0] * 64 for _ in range(64)]
-        with patch("englishscript.native.tensor_mlir._xdsl", side_effect=AssertionError("must reject before xdsl")):
+        with patch("englishscript.native.mlir_kernels.compiler_available", return_value=False), \
+                patch("englishscript.native.mlir_kernels._interpret", side_effect=AssertionError("must not run")):
             with self.assertRaisesRegex(TensorMLIRError, "scalar operations"):
                 execute_matmul(left, right)
 
