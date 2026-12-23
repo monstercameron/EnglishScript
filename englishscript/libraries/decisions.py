@@ -19,6 +19,7 @@ LIBRARY_EFFECTS = {
 }
 
 SOURCE = """
+An approval outcome is one of approved, rejected or timed out.
 To request approval for a subject (text) from an actor (text) with a prompt (text) within a period (time) as a request key (text) is done by the library.
 To resolve the decision for a request id (text) is done by the library.
 To work out the current approval request id (text) is done by the library.

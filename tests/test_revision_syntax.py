@@ -50,6 +50,27 @@ class RevisionSyntaxTests(unittest.TestCase):
         self.assertEqual(output, ['2', '1', '2', '$5'])
         self.assertEqual(sorted(world.revisions['compute fee'].revisions), [1, 2])
 
+    def test_a_verb_can_be_revised_when_its_input_has_no_linking_word(self):
+        output = []
+        compile_source("""To halve an amount (money), giving (money):
+  This verb may be rewritten.
+  This verb works only when the amount is at least $0.
+  This verb changes nothing.
+  This verb produces no external effects.
+  This verb never fails.
+  By the end, the answer is at most the amount.
+  By the end, the answer is at least $0.
+  The answer is the amount / 2.
+A revision called quarter for halve:
+  The answer is the amount / 4.
+Halve $8 and let first be the result.
+Say first.
+Install quarter.
+Halve $8 and let second be the result.
+Say second.
+""").run(out=output.append)
+        self.assertEqual(output, ["$4", "$2"])
+
     def test_original_kind_declaration_keeps_its_meaning(self):
         source = ('A revision has a label (text).\n'
                   'There is a revision called Draft whose label is "ordinary".\nSay Draft\'s label.\n')

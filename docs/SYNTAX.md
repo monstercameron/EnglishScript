@@ -5565,6 +5565,27 @@ Requests survive a `Try` rollback. Both requesting and taking a decision access 
 
 A host can pass `session=store.resumable_session(workflow_id)` to `run` or `run_async`. Write `Wait for the decision on the request id.` after requesting approval. A later process replays saved inputs and continues when the answer is available. Replay rejects operations such as reading a file, asking a model or starting a timer before the program runs. The host records output after delivery. A crash between delivery and recording can repeat that output.
 
+End the sentence with `and let <name> be the decision` to have the answer at hand. It is `approved`, `rejected` or `timed out`, and the linter names a case that was forgotten.
+
+```englishscript-dev
+Use the decisions library.
+A purchase has a cost (money).
+There is a purchase called Laptop whose cost is $900.
+To approve a purchase (purchase) by a manager (text):
+  Request approval for "{the purchase's name} for {the purchase's cost}" from the manager with "Approve this purchase?" within 3 days as "review of {the purchase's name}".
+  Wait for the decision on the current approval request id and let the outcome be the decision.
+  Depending on the outcome:
+    For approved:
+      Say "Buying {the purchase's name}.".
+    For rejected:
+      Say "Purchase declined.".
+    For timed out:
+      Say "Referred to the regional manager.".
+Approve Laptop by "manager".
+```
+
+The program ends while it waits, and nothing has to stay running for three days. Only the person the host has signed in as the manager can answer. A waiting run belongs to the program it started with, so running a changed program for it is refused. `tests/test_decision_outcome.py` shows this from the request to the answer.
+
 #### Match typed web paths with `At` routes
 
 The page library can match a path to a route. A route parameter declares its type in the path. Here, the order route accepts a whole-number identifier. Other paths use the explicit fallback. Route patterns with overlapping path shapes are rejected so one request cannot select two routes.

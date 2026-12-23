@@ -196,8 +196,11 @@ class DecisionResumeSession:
                 return
             if name == "SMutate" and getattr(value, "kind", None) == "file":
                 raise DecisionError("this workflow writes a file that cannot be replayed safely")
-            if name == "SAsk" and getattr(value, "source", None) != "ask":
+            if name == "SAsk" and getattr(value, "source", None) not in ("ask", "decision"):
                 raise DecisionError("this workflow uses a listener that cannot be replayed safely")
+            if getattr(value, "sym_body", None) and not getattr(value, "asks_kind", None):
+                inspect_symbol(value.sym_body)
+                return
             effects = getattr(value, "actual_effects", None) or getattr(value, "direct_effects", None)
             if effects:
                 raise DecisionError("this workflow has an effect that cannot be replayed safely")
