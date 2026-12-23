@@ -21760,7 +21760,7 @@ class Compiler:
             message = self.page_privacy.disclose(key, K, field_name, value, key, line=s.line)
             if message:
                 s.fail_span(message, value.span, teach="privacy")
-            if not in_confidential:
+            if not in_confidential and isinstance(value, Expr):
                 self.check_disclosure_sink(s, value, f"{key}'s {field_name}", span=value.span)
                 self.check_store_privacy(s, value, field_name in K.private_fields, K.fields[field_name],
                                          f"{article(K.word)}'s {field_name}", span=value.span)

@@ -221,7 +221,7 @@ A page that uses `Judge` or `Ask the model` needs somebody to answer. There are 
 | `--build-app page.html --ai-proxy https://api.example/ai` | A server of your own. The page sends it each question. |
 | `--serve 8000 --model <listener>` | This computer. The page is shown at `http://127.0.0.1:8000`, and the listener named after `--model` answers. Its key stays in the program that serves the page. |
 
-A page never holds a key, so `--build-app` refuses any `--model` other than `replay:`. `--serve` answers only this computer. [The support desk](../apps/support/README.md) is a page with recorded answers.
+A page never holds a key, so `--build-app` refuses any `--model` other than `replay:`. `--serve` answers only this computer. [The support desk](https://github.com/monstercameron/EnglishScript/tree/main/apps/support) is a page with recorded answers.
 
 To pair with a local Pyodide WASM folder instead of CDN:
 

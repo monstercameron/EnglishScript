@@ -37,7 +37,7 @@ class UnpromisedLoops(unittest.TestCase):
     def test_nothing_changed_by_the_loop_is_relied_on_after_it(self):
         message = self.refusal(SHARE + "Let crowd be 2.\nRepeat 3 times:\n  Share 12 with 2.\n"
                                "  Subtract 1 from crowd.\nShare 12 with crowd.\n")
-        self.assertIn("changed by the loop on line 5", message)
+        self.assertIn("the crowd is at least 1, and here that may not hold", message)
 
     def test_repeating_something_part_of_a_time_can_fail(self):
         for size in ("number", "cheer count"):

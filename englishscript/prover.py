@@ -1851,6 +1851,13 @@ def _leaves(steps, inside=(), stop_counts=True):
     return False
 
 
+def _meaning(words, word):
+    """What a kind's word means, also where this file can't say it. A word with several hidden meanings has none."""
+    found = words.get(word)
+    hidden = words.anywhere(word) if found is None and hasattr(words, "anywhere") else ()
+    return hidden[0] if len(hidden) == 1 else found
+
+
 def _parts(step):
     """The blocks of sentences inside a step."""
     if isinstance(step, SIf):
@@ -2625,7 +2632,7 @@ class Verifier:
                     return False
             elif isinstance(node, SAdj):
                 K = self.compiler.kinds.get(node.kind)
-                adj = K.adjectives.get(node.adj) if K is not None else None
+                adj = _meaning(K.adjectives, node.adj) if K is not None else None
                 if adj is None or node.adj in adjs or "*" in adjs:
                     return False
                 if not adj.stored and (getattr(adj, "sym", None) is None or not self._is_untouched(
@@ -3808,7 +3815,7 @@ class Verifier:
                     continue
                 if kind_key is not None and kind_key in self.compiler.kinds:
                     K = self.compiler.kinds[kind_key]
-                    wprop = K.props.get(expr.prop)
+                    wprop = _meaning(K.props, expr.prop)
                     if wprop is not None:
                         if getattr(wprop, "sym", None) is None:
                             raise _CantTell(f'I can\'t follow the worked-out property "{expr.prop}" yet')
@@ -4972,7 +4979,7 @@ class Verifier:
                     if sat:
                         out.append(nst)
                     continue
-                adj_obj = K.adjectives.get(cond.adj) if K is not None else None
+                adj_obj = _meaning(K.adjectives, cond.adj) if K is not None else None
                 if adj_obj is not None and not adj_obj.stored:
                     if getattr(adj_obj, "sym", None) is None:
                         raise _CantTell(f'I can\'t follow the adjective "{cond.adj}" yet')
