@@ -122,6 +122,111 @@ class GuaranteeCertificate:
     declassifications: list[dict]
     panels: list[dict]
     concepts: list[dict] = field(default_factory=list)
+    guided_finds: list[dict] = field(default_factory=list)
+
+
+def _parse_guided_call_cap(line):
+    toks = [tok for tok in line.tokens if tok.kind != "END"]
+    if (len(toks) < 11
+            or not (toks[0].is_word("guided") and toks[1].is_word("by")
+                    and toks[2].is_word("a") and toks[3].is_word("judge")
+                    and toks[4].is_word("estimating"))):
+        return None
+    for idx in range(5, len(toks) - 5):
+        if (toks[idx].is_word("using") and toks[idx + 1].is_word("at")
+                and toks[idx + 2].is_word("most") and toks[idx + 3].kind == "NUMBER"
+                and toks[idx + 4].is_word("judge") and toks[idx + 5].is_word("calls")):
+            return int(Fraction(toks[idx + 3].value))
+    return None
+
+
+def _is_find_header_line(line):
+    toks = [tok for tok in line.tokens if tok.kind != "END"]
+    return line.terminator == ":" and len(toks) >= 3 and toks[0].is_word("find") and toks[-1].is_word("where")
+
+
+def _is_find_followup_line(line):
+    toks = [tok for tok in line.tokens if tok.kind != "END"]
+    if not toks:
+        return False
+    if toks[0].is_word("maximize", "minimize") and line.terminator == ".":
+        return True
+    if toks[0].is_word("prefer") and len(toks) == 1 and line.terminator == ":":
+        return True
+    return False
+
+
+def _collect_guided_finds_in_lines(lines, default_file, out, seen):
+    seq = list(lines or ())
+    idx = 0
+    while idx < len(seq):
+        line = seq[idx]
+        if _is_find_header_line(line):
+            j = idx + 1
+            while j < len(seq) and _is_find_followup_line(seq[j]):
+                j += 1
+            if j < len(seq):
+                cap_count = _parse_guided_call_cap(seq[j])
+                if cap_count is not None:
+                    f_name = _line_file(line, default_file)
+                    f_num = _line_number(line)
+                    g_num = _line_number(seq[j])
+                    key = (f_name, f_num, g_num)
+                    if key not in seen:
+                        seen.add(key)
+                        out.append({
+                            "file": f_name,
+                            "line": f_num,
+                            "guidance_line": g_num,
+                            "claim": _line_text(line),
+                            "max_judge_calls": cap_count,
+                            "solution_validity": "exact",
+                            "solution_check": (
+                                "Every returned solution is checked exactly against every variable domain, "
+                                "hard constraint, and predicate."
+                            ),
+                            "guidance_category": "empirical",
+                            "guidance_scope": "search order only",
+                            "guidance_note": (
+                                "The judge only affected the order of the search; running out of judge calls "
+                                "falls back to the ordinary deterministic search without an error."
+                            ),
+                        })
+        if line.children:
+            _collect_guided_finds_in_lines(line.children, default_file, out, seen)
+        idx += 1
+
+
+def _guided_find_records(compiler, parsed_lines, display_file):
+    records = []
+    seen = set()
+    _collect_guided_finds_in_lines(parsed_lines, display_file, records, seen)
+    seen_units = {id(compiler.main)}
+    for ch_key, unit in getattr(compiler, "chapters", {}).items():
+        if id(unit) in seen_units or getattr(unit, "kind", None) == "library":
+            continue
+        seen_units.add(id(unit))
+        ch_text = getattr(unit, "source", None)
+        if ch_text is None:
+            try:
+                ch_text = compiler.chapter_text(Path(ch_key))
+            except OSError:
+                continue
+        _collect_guided_finds_in_lines(read_source(ch_text, unit=unit), display_file, records, seen)
+    return records
+
+
+def _render_guided_find_markdown_lines(guided_finds):
+    out = []
+    for item in guided_finds:
+        noun = "call" if item["max_judge_calls"] == 1 else "calls"
+        out.append(
+            f'- **{item["claim"]}** (line {item["line"]}; guidance line {item["guidance_line"]}, '
+            f'at most {item["max_judge_calls"]} judge {noun})'
+        )
+        out.append(f'  - Solution check: {item["solution_check"]}')
+        out.append(f'  - Search guidance: Empirical only — {item["guidance_note"]}')
+    return out
 
 
 def _format_failure_categories(failure_categories):
@@ -1015,6 +1120,33 @@ def build_certificate(
                         "detail": str(entry),
                     })
 
+    cert_guided_finds = _guided_find_records(compiler, parsed_lines, display_file)
+    for item in cert_guided_finds:
+        unconditional.append({
+            "kind": "guided_find",
+            "status": "holds",
+            "file": item["file"],
+            "line": item["line"],
+            "claim": (
+                f'Guided Find ({item["claim"]}): solutions are checked exactly against every '
+                f'variable domain, hard constraint, and predicate.'
+            ),
+            "detail": (
+                "Exact primal verification checks every returned solution; the judge only affected "
+                "the order of the search."
+            ),
+        })
+        noun = "call" if item["max_judge_calls"] == 1 else "calls"
+        empirical.append({
+            "category": "guided_find_ordering",
+            "file": item["file"],
+            "line": item["guidance_line"],
+            "find_line": item["line"],
+            "max_judge_calls": item["max_judge_calls"],
+            "claim": f'Guided Find ({item["claim"]}): judge search order (at most {item["max_judge_calls"]} judge {noun})',
+            "detail": item["guidance_note"],
+        })
+
     return GuaranteeCertificate(
         file=display_file,
         ast_sha256=digest,
@@ -1024,6 +1156,7 @@ def build_certificate(
         declassifications=declassifications,
         panels=panels,
         concepts=cert_concepts,
+        guided_finds=cert_guided_finds,
     )
 
 
@@ -1038,6 +1171,7 @@ def render_certificate(cert: GuaranteeCertificate, *, fmt: str = "markdown") -> 
             "declassifications": cert.declassifications,
             "panels": cert.panels,
             "concepts": cert.concepts,
+            "guided_finds": cert.guided_finds,
         }
         return json.dumps(payload, indent=2, ensure_ascii=False)
     if fmt != "markdown":
@@ -1110,6 +1244,12 @@ def render_certificate(cert: GuaranteeCertificate, *, fmt: str = "markdown") -> 
         out.append("_None._")
     else:
         out.extend(_render_concept_markdown_lines(cert.concepts))
+
+    out.extend(["", "## Guided Searches", ""])
+    if not cert.guided_finds:
+        out.append("_None._")
+    else:
+        out.extend(_render_guided_find_markdown_lines(cert.guided_finds))
 
     out.extend(["", "## Empirical Properties", ""])
     if not cert.empirical:
@@ -2298,6 +2438,7 @@ def _describe_model(source, folder=None, name=None, actor=None, eval_summary=Non
         "spending_scopes": all_spending_scopes,
         "workouts": workouts_info,
         "concepts": concepts_info,
+        "guided_finds": cert.guided_finds,
         "guarantees": {
             "unconditional": len(cert.unconditional),
             "conditional": len(cert.conditional),
@@ -2432,6 +2573,10 @@ def _render_describe_markdown(info):
     if info.get("concepts"):
         out.extend(["", "## Taught Concepts", ""])
         out.extend(_render_concept_markdown_lines(info["concepts"]))
+
+    if info.get("guided_finds"):
+        out.extend(["", "## Guided Searches", ""])
+        out.extend(_render_guided_find_markdown_lines(info["guided_finds"]))
 
     return "\n".join(out).rstrip() + "\n"
 

@@ -5406,7 +5406,9 @@ To resize a box to a size (number):
   Set the box's size to the size.
 ```
 
-Run `python -m englishscript guard.english --challenge --runs 10 --max-depth 3 --seed 1 --json`. In the feature test, the generated counterexample is `Resize box #1 to -1.` and the violated promise is reported. A verified exploit makes the command exit with status 1. A finite run that finds no attack is not a proof of immunity. The challenge sandbox also suppresses file writes during generation and execution.
+Run `python -m englishscript guard.english --challenge --runs 10 --max-depth 3 --seed 1 --json`. In the feature test, the generated counterexample is `Resize box #1 to -1.` and the violated promise is reported. A verified exploit makes the command exit with status 1. A finite run that finds no attack is not a proof of immunity. The challenge sandbox also suppresses file writes during generation and execution. Rules and promises that are proved are listed as proved immune, apart from those that only survived the runs. Calls that break `works only when` are not attacks. With `--actor`, only verbs that actor may use are tried. A verb that never waits runs without interruption, so two workers switch between calls, never inside one.
+
+Add `--write-case attack.jsonl` to keep an attack, and run it again later with `--challenge --replay-case attack.jsonl`. The command exits with status 1 while the attack still works and 0 once every rule holds.
 
 #### Find the best plan under stated limits
 
@@ -5953,6 +5955,8 @@ If none exists:
   Fail because "No solution.".
 Say "{x}, {y}.".
 ```
+
+`--certificate` and `--describe` list each guided search: its solutions are checked exactly, and the judge's part is marked empirical because it changes only the order of the search.
 
 The exact optimum is `6, 0` whether the judge's advice is valid, malformed, or unavailable. Guidance is skipped if no judge is configured. Protected state cannot be sent as guidance. Tests in `tests/test_search_order.py` exercise reordered search, malformed advice, privacy refusals, and the async fallback; they do not establish that guidance improves speed.
 

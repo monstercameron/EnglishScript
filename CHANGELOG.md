@@ -21,6 +21,8 @@ This branch contains development after the recorded 1.13.0 release. `python -m e
 - Corrected a false proof: after `Interpret ... and set <name> to the result`, the prover still believed the old value.
 - `It is understood from a message (text), ...` gives a record its reading rules (#118). A `must` rule can be any exact condition, a broken rule sends the model back to try again, and the prover knows the rules. Records read from JSON or a model can hold patterns. Certificates list `Understand`, `Extract`, `Interpret`, `Summarize`, `Rewrite` and `Translate` as empirical.
 - A file can say `A successful <verb> requires:` and `<Verb> must never:`. Exact lines become promises that are proved, and the rest are listed as review notes for a person. `Implement this to satisfy its purpose.` stands in for steps that are not written yet, and `--synthesize` can retry a model with the reasons a body was rejected and `--write` the one that passes (#73).
+- `--challenge` separates proved promises from ones that only survived, respects preconditions and `--actor`, and replays a saved attack with `--replay-case` (#27).
+- The guarantee report lists guided searches: exact solutions, with the judge affecting only the order (#114).
 - Conditions can speak about positions in a list (#43): `marks[2]`, `∀ i ∈ [1, |marks|), marks[i] ≤ marks[i + 1]` and `is a permutation of`. The prover shows that a sorted answer is sorted, and follows conditions about every position or every pair through loops and additions.
 - Fields can expect an `email` without a declaration. The prover no longer keeps a field's old value after the program changes its wording (#41).
 - The prover follows `or else` and `or else fail because` on optional numbers, dates and things.

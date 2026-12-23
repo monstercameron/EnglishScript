@@ -2217,17 +2217,42 @@ def _collect_program_goals(compiler, proof_results: list) -> list[dict]:
             ln = getattr(cs.line, "number", 0) or 0
             _add("lifecycle", f"{cs.word} lifecycle", ln, cs)
 
-    for auth_rule in getattr(compiler, "authority_rules", ()) or ():
+    raw_auth = getattr(compiler, "authority_rules", ()) or ()
+    auth_items = (
+        [rule for group in raw_auth.values() for rule in group]
+        if isinstance(raw_auth, dict)
+        else raw_auth
+    )
+    for auth_rule in auth_items:
         ln = getattr(getattr(auth_rule, "line", None), "number", 0) or 0
-        text = getattr(auth_rule, "text", str(auth_rule))
+        if getattr(auth_rule, "has_private_dep", False):
+            verb_key = getattr(auth_rule, "verb_key", "action")
+            text = f'authority rule on "{verb_key}" (condition withheld)'
+        else:
+            text = getattr(auth_rule, "text", str(auth_rule))
         _add("authority", text, ln, auth_rule)
 
     for pr in proof_results:
+        if pr.rule_text is not None:
+            continue
         ln = getattr(pr.line, "number", 0) or 0
-        text = pr.rule_text or pr.message
+        line_text = getattr(pr.line, "text", "").strip() if pr.line is not None else ""
+        text = line_text or pr.message
         _add("promise", text, ln, pr)
 
     return goals
+
+
+def _actor_permitted_for_shape(compiler, actor_kind: str | None, shape) -> bool:
+    if actor_kind is None:
+        return True
+    allowed = getattr(shape, "allowed_actors", None)
+    if allowed is not None:
+        return actor_kind in allowed
+    from ._contracts import actor_may_call, authority_rules_for
+    if authority_rules_for(compiler, shape.verb):
+        return actor_may_call(compiler, actor_kind, shape.verb)
+    return not getattr(shape, "needs_actor", False)
 
 
 def _callable_procs(compiler, actor_kind: str | None) -> list:
@@ -2245,10 +2270,8 @@ def _callable_procs(compiler, actor_kind: str | None) -> list:
                 continue
             if getattr(shape, "actual_waits", None) or getattr(shape, "direct_waits", None):
                 continue
-            if actor_kind is not None:
-                allowed = getattr(shape, "allowed_actors", None)
-                if allowed is not None and actor_kind not in allowed:
-                    continue
+            if not _actor_permitted_for_shape(compiler, actor_kind, shape):
+                continue
             procs.append(shape)
     return procs
 
@@ -2270,7 +2293,7 @@ def _challenge_surface(compiler, actor_kind: str | None) -> tuple[list, list[dic
                 reason = "external or interactive effect"
             elif getattr(shape, "actual_waits", None) or getattr(shape, "direct_waits", None):
                 reason = "wait or suspension"
-            elif actor_kind is not None and getattr(shape, "allowed_actors", None) is not None and actor_kind not in shape.allowed_actors:
+            elif not _actor_permitted_for_shape(compiler, actor_kind, shape):
                 reason = "actor is outside the declared permission"
             if reason is not None:
                 unsupported.append({
@@ -2282,7 +2305,8 @@ def _challenge_surface(compiler, actor_kind: str | None) -> tuple[list, list[dic
                 procs.append(shape)
     unsupported.append({
         "scope": "interleaving model",
-        "reason": "procedure calls are atomic; statements inside a call are not interleaved",
+        "reason": "a verb that never waits runs without interruption, so switches are tried between calls; "
+                  "verbs that wait are left out",
     })
     return procs, unsupported
 
@@ -2311,6 +2335,81 @@ def _enumerate_two_worker_schedules(first_length: int, second_length: int, limit
             schedule.pop()
 
     yield from visit(0, 0)
+
+
+def _serialize_case_value(val):
+    if val is None or isinstance(val, (bool, int, str)):
+        return val
+    if isinstance(val, Fraction):
+        return {"__es_type__": "fraction", "value": str(val)}
+    if isinstance(val, _Date):
+        return {"__es_type__": "date", "value": val.isoformat()}
+    if isinstance(val, TaggedValue):
+        return {
+            "__es_type__": "tagged",
+            "tag": val.tag,
+            "fields": [[k, _serialize_case_value(v)] for k, v in val.fields],
+        }
+    if isinstance(val, RecordValue):
+        return {
+            "__es_type__": "record",
+            "kind": val.kind,
+            "fields": [[k, _serialize_case_value(v)] for k, v in val.fields],
+        }
+    if isinstance(val, ESSet):
+        return {"__es_type__": "set", "items": [_serialize_case_value(x) for x in val.items]}
+    if isinstance(val, ESMap):
+        return {
+            "__es_type__": "map",
+            "pairs": [[_serialize_case_value(k), _serialize_case_value(v)] for k, v in val.pairs],
+        }
+    if isinstance(val, list):
+        return {"__es_type__": "list", "items": [_serialize_case_value(x) for x in val]}
+    if isinstance(val, tuple):
+        return {"__es_type__": "tuple", "items": [_serialize_case_value(x) for x in val]}
+    return str(val)
+
+
+def _deserialize_case_value(raw):
+    if isinstance(raw, dict) and "__es_type__" in raw:
+        tag = raw["__es_type__"]
+        if tag == "fraction":
+            return Fraction(raw["value"])
+        if tag == "date":
+            return _Date.fromisoformat(raw["value"])
+        if tag == "tagged":
+            return TaggedValue(raw["tag"], tuple((k, _deserialize_case_value(v)) for k, v in raw["fields"]))
+        if tag == "record":
+            return RecordValue(raw["kind"], tuple((k, _deserialize_case_value(v)) for k, v in raw["fields"]))
+        if tag == "set":
+            return ESSet(tuple(_deserialize_case_value(x) for x in raw["items"]))
+        if tag == "map":
+            return ESMap(tuple((_deserialize_case_value(k), _deserialize_case_value(v)) for k, v in raw["pairs"]))
+        if tag == "list":
+            return [_deserialize_case_value(x) for x in raw["items"]]
+        if tag == "tuple":
+            return tuple(_deserialize_case_value(x) for x in raw["items"])
+    return raw
+
+
+def _serialize_arg_spec(spec) -> dict:
+    if spec[0] == "existing":
+        return {"mode": "existing", "kind": spec[1], "index": spec[2]}
+    return {"mode": "value", "value": _serialize_case_value(spec[1])}
+
+
+def _deserialize_arg_spec(data: dict):
+    if data.get("mode") == "existing":
+        return ("existing", data["kind"], int(data["index"]))
+    return ("value", _deserialize_case_value(data.get("value")))
+
+
+def _serialize_call(proc, arg_specs) -> dict:
+    return {
+        "verb": proc.verb,
+        "line": getattr(getattr(proc, "line", None), "number", 0) or 0,
+        "args": [_serialize_arg_spec(spec) for spec in arg_specs],
+    }
 
 
 def _execute_two_worker_schedule(compiler, world: World, workers: list[list], schedule: tuple[int, ...]):
@@ -2364,6 +2463,15 @@ def _invoke_proc_in_world(compiler, world: World, proc, arg_values: list):
     world.depth += 1
     try:
         with no_digit_limit(), using_currencies(currencies):
+            for pre_fn, pre_text in getattr(proc, "pre_fns", ()):
+                if not pre_fn(frame):
+                    raise EnglishError(
+                        f'"{proc.verb}" works only when {pre_text}.',
+                        getattr(proc, "pre_line", None),
+                        stage="run",
+                        recoverable=True,
+                        teach="promise_precondition",
+                    )
             for step in proc.body:
                 world.changed = False
                 step(frame)
@@ -2700,9 +2808,122 @@ def _run_red_team_stage(compiler, world: World, procs: list, surviving_goals: li
                     "steps": [_format_action_step(compiler, p, sp) for p, sp in shrunk],
                     "message": s_msg,
                     "verified": True,
+                    "replay": {
+                        "kind": "sequence",
+                        "calls": [_serialize_call(p, sp) for p, sp in shrunk],
+                    },
                 }
             )
     return verified_exploits
+
+
+def _resolve_replay_proc(compiler, call_data: dict):
+    wanted = str(call_data.get("verb", "")).casefold()
+    wanted_line = call_data.get("line")
+    arg_count = len(call_data.get("args", ()))
+    matches = []
+    for _, proc in compiler.procs.every():
+        for shape in proc.shapes:
+            if shape.verb.casefold() == wanted and len(shape.params) == arg_count:
+                matches.append(shape)
+    if not matches:
+        raise EnglishError(f'Replay case references unknown verb "{call_data.get("verb", "")}".', stage="run")
+    if wanted_line:
+        for shape in matches:
+            if getattr(getattr(shape, "line", None), "number", None) == wanted_line:
+                return shape
+    return matches[0]
+
+
+def replay_challenge_case(source: str, case_or_path, *, folder=None, name=None) -> dict:
+    """Deterministically replay a challenge exploit dict or JSONL file written by --write-case."""
+    from pathlib import Path
+
+    if isinstance(case_or_path, (str, Path)):
+        lines_raw = [ln.strip() for ln in Path(case_or_path).read_text(encoding="utf-8").splitlines() if ln.strip()]
+        if not lines_raw:
+            raise EnglishError("Challenge case file contains no recorded exploit.", stage="run")
+        case = json.loads(lines_raw[0])
+    elif isinstance(case_or_path, dict):
+        case = case_or_path
+    else:
+        raise TypeError("case_or_path must be a dict or path to a JSONL case file")
+
+    replay = case.get("replay")
+    if not isinstance(replay, dict):
+        raise EnglishError("Recorded challenge case does not include replayable action data.", stage="run")
+    seed = int(replay.get("seed", case.get("seed", 0)) or 0)
+
+    with no_digit_limit():
+        compiler = Compiler(folder, name)
+        lines = read_source(source, unit=compiler.main)
+        steps = compiler.program(lines)
+    compiler.check_conflicts()
+    program = Program(steps, compiler.notes, compiler)
+
+    world = World(out=lambda _: None, ask=lambda _: None, testing=True, seed=seed)
+    world.testing = []
+    world.currencies = _currencies_for(compiler)
+    world.superkinds = {k: K.parent for k, K in compiler.kinds.items() if K.parent is not None}
+    for lib_name in compiler.libraries:
+        world.libraries[lib_name] = {}
+
+    with no_digit_limit(), using_currencies(world.currencies):
+        try:
+            for step in program.steps:
+                world.changed = False
+                step(world.globals)
+                if world.settlers or world.keepers:
+                    world.settle(getattr(step, "line", None))
+        except _EndProgram:
+            pass
+
+    kind = replay.get("kind")
+    if kind == "two_worker_calls":
+        workers = [
+            [
+                (
+                    _resolve_replay_proc(compiler, item),
+                    [_deserialize_arg_spec(arg) for arg in item.get("args", ())],
+                )
+                for item in worker_items
+            ]
+            for worker_items in replay.get("workers", ())
+        ]
+        schedule = tuple(int(w) for w in replay.get("schedule", ()))
+        held, goal, msg, ln = _execute_two_worker_schedule(compiler, world, workers, schedule)
+        positions = [0, 0]
+        formatted = []
+        for w in schedule:
+            proc, specs = workers[w][positions[w]]
+            positions[w] += 1
+            formatted.append(_format_action_step(compiler, proc, specs))
+        return {
+            "reproduced": not held,
+            "kind": kind,
+            "goal": goal,
+            "message": msg,
+            "line": ln,
+            "steps": formatted,
+        }
+    if kind == "sequence":
+        sequence = [
+            (
+                _resolve_replay_proc(compiler, item),
+                [_deserialize_arg_spec(arg) for arg in item.get("args", ())],
+            )
+            for item in replay.get("calls", ())
+        ]
+        held, goal, msg, ln = _execute_challenge_sequence(compiler, world, sequence)
+        return {
+            "reproduced": not held,
+            "kind": kind,
+            "goal": goal,
+            "message": msg,
+            "line": ln,
+            "steps": [_format_action_step(compiler, proc, specs) for proc, specs in sequence],
+        }
+    raise EnglishError(f'Unsupported challenge replay kind "{kind}".', stage="run")
 
 
 def challenge_program(
@@ -2754,22 +2975,25 @@ def challenge_program(
     proved_result_keys = set()
     disproved_results = []
     for pr in proof_results:
+        if pr.rule_text is not None:
+            continue
         ln = getattr(pr.line, "number", 0) or 0
-        if pr.status == "proved":
-            proved_result_keys.add((pr.rule_text or pr.message, ln))
-        elif pr.status == "disproved":
-            disproved_results.append(pr)
+        line_text = getattr(pr.line, "text", "").strip() if pr.line is not None else ""
+        label_text = line_text or pr.message
+        if pr.status in ("holds", "proved") and not getattr(pr, "uses_real", False) and not getattr(pr, "empirical", False):
+            proved_result_keys.add((label_text, ln))
+        elif pr.status in ("fails", "disproved"):
+            disproved_results.append((pr, label_text, ln))
 
     immune_goals = []
     exploits = []
     unproved_goals = []
 
-    for pr in disproved_results:
-        ln = getattr(pr.line, "number", 0) or 0
+    for pr, label_text, ln in disproved_results:
         exploits.append(
             {
                 "stage": 1,
-                "goal": pr.rule_text or pr.message,
+                "goal": label_text,
                 "line": ln,
                 "steps": [],
                 "counterexample": pr.counterexample,
@@ -2859,6 +3083,11 @@ def challenge_program(
                             "run": run_idx + 1,
                             "message": s_msg,
                             "verified": True,
+                            "replay": {
+                                "kind": "sequence",
+                                "seed": seed,
+                                "calls": [_serialize_call(p, sp) for p, sp in shrunk],
+                            },
                         }
                     )
                     exploited_goal_texts.add(s_goal)
@@ -2887,6 +3116,21 @@ def challenge_program(
                     proc, specs = workers[worker][positions[worker]]
                     positions[worker] += 1
                     interleaved_steps.append(_format_action_step(compiler, proc, specs))
+                replay_info = {
+                    "kind": "two_worker_calls",
+                    "seed": seed,
+                    "generation_seed": _seed_to_u64(seed) ^ 0xA0761D6478BD642F,
+                    "worker_depth": worker_depth,
+                    "schedule": list(schedule),
+                    "workers": [
+                        [_serialize_call(proc, specs) for proc, specs in worker_steps]
+                        for worker_steps in workers
+                    ],
+                    "worker_steps": [
+                        [_format_action_step(compiler, proc, specs) for proc, specs in worker_steps]
+                        for worker_steps in workers
+                    ],
+                }
                 exploit = {
                     "stage": 4,
                     "goal": goal_text,
@@ -2895,24 +3139,14 @@ def challenge_program(
                     "seed": seed,
                     "message": msg,
                     "verified": True,
-                    "replay": {
-                        "seed": seed,
-                        "generation_seed": _seed_to_u64(seed) ^ 0xA0761D6478BD642F,
-                        "worker_depth": worker_depth,
-                        "schedule": list(schedule),
-                        "workers": [
-                            [_format_action_step(compiler, proc, specs) for proc, specs in worker_steps]
-                            for worker_steps in workers
-                        ],
-                    },
+                    "replay": replay_info,
                 }
                 existing = next((item for item in exploits if (item.get("goal"), item.get("line")) == ekey), None)
                 if existing is None:
-                    exploit["stage"] = 4
                     exploits.append(exploit)
                     seen_exploit_keys.add(ekey)
                 else:
-                    existing["interleaving_replay"] = exploit["replay"]
+                    existing["interleaving_replay"] = replay_info
                     existing["interleaving_steps"] = interleaved_steps
                 exploited_goal_texts.add(goal_text)
 

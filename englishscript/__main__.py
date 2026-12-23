@@ -170,6 +170,8 @@ def main(argv=None):
                         help="with --challenge: maximum calls per generated sequence (default: 12)")
     parser.add_argument("--red-team", action="store_true",
                         help="with --challenge: request additional candidate attacks from --model")
+    parser.add_argument("--replay-case", metavar="FILE",
+                        help="with --challenge: run a case written by --write-case again")
     parser.add_argument("--style", choices=("mixed", "english-only", "ascii-only"), default=None,
                         help="with --lint: enforce notation style")
     parser.add_argument("--strict-a11y", action="store_true",
@@ -351,6 +353,8 @@ def main(argv=None):
         parser.error("--red-team goes with --challenge")
     if args.red_team and not args.model:
         parser.error("--red-team needs --model <spec> to request candidate attacks.")
+    if args.replay_case and not args.challenge:
+        parser.error("--replay-case goes with --challenge.")
     if args.challenge and (args.runs < 0 or args.max_depth < 1):
         parser.error("--runs must be nonnegative and --max-depth must be positive with --challenge")
     if args.runs != 500 and not args.challenge:
@@ -489,7 +493,16 @@ def main(argv=None):
                 print("Privacy screening is not proof of anonymity or absence of personal information.")
                 return 0
             if args.challenge:
-                from .eval_challenge import challenge_program
+                from .eval_challenge import challenge_program, replay_challenge_case
+                if args.replay_case:
+                    replayed = replay_challenge_case(source, args.replay_case, folder=folder, name=args.file)
+                    if args.json:
+                        print(json.dumps(replayed, ensure_ascii=False, indent=2, default=str))
+                    elif replayed["reproduced"]:
+                        print(f"Reproduced: {replayed['message']}")
+                    else:
+                        print("Did not reproduce: every rule held.")
+                    return 1 if replayed["reproduced"] else 0
                 red_team_model = None
                 if args.red_team:
                     from . import models
