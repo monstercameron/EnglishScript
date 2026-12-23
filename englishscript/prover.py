@@ -681,6 +681,16 @@ class _CantTell(Exception):
         self.line = line
 
 
+def detailed(node, **parts):
+    """Keep on a node what a proof doesn't need but a compiler backend does."""
+    object.__setattr__(node, "detail", {**detail_of(node), **parts})
+    return node
+
+
+def detail_of(node):
+    return getattr(node, "detail", {})
+
+
 @dataclass(frozen=True)
 class SConst:
     value: object

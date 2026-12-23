@@ -12,7 +12,7 @@ from pathlib import Path
 
 from ..prover import (SAbs, SAdj, SAssign, SBetween, SBin, SBool, SCall, SCmp, SCond, SConst, SCreate,
                       SFail, SField, SIf, SLoop, SMinMax, SNeg, SNoop, SNot, SPromise, SReturn, SSeq,
-                      SSetAdj, SStrConcat, SVar, SWhether, SWorkout)
+                      SSetAdj, SStrConcat, SVar, SWhether, SWorkout, detail_of)
 from ..compiler import SOutput
 from .ir import UnsupportedSemanticsError
 from .lean import LeanNativeError
@@ -95,6 +95,13 @@ def returns(steps):
         if isinstance(step, SIf) and (returns(step.else_steps) or any(returns(body) for _, body in step.branches)):
             return True
     return False
+
+
+def everyone(step):
+    detail = detail_of(step)
+    group = detail.get("group")
+    return (step.source is None and step.cond is None and detail.get("position") is None and group is not None
+            and not group["adjectives"] and not group["filters"] and group["link"] is None)
 
 
 def assigned(steps):
@@ -697,9 +704,8 @@ class LeanProgram:
                                    quoted("Repeat takes a whole number that is not negative."))
             self.put(f"let {times} : Nat ← whole_times {count} (fun _ => {message})")
             self.put(f"let {result} : {kind} ← repeat_rounds {times} ({rounds} => do")
-        elif step.kind == "each" and step.source is None and step.cond is None and step.item_slot is not None:
-            thing = self.compiler.scope.names.get(step.item_slot)
-            thing = getattr(thing, "type", None) or step.item_slot
+        elif step.kind == "each" and everyone(step) and step.item_slot is not None:
+            thing = detail_of(step)["group"]["kind"]
             if thing not in self.kinds:
                 refuse("this way of going through things", line)
             item = inside.names[step.item_slot] = self.fresh(step.item_slot)

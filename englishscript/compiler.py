@@ -95,6 +95,7 @@ from . import _fallbacks as fallbacks_syntax
 from .libraries import _web_syntax as web_syntax
 from .imports import import_parts
 from .prover import (
+    detail_of, detailed,
     SAbs, SAdj, SAnswer, SAsk, SAssign, SAtomic, SAugAssign, SBetween, SBin, SBool, SCall, SCmp, SCollFirst, SCollLen, SCollUpdate,
     SCond, SConsider, SConst, SCreate, SFail, SField, SFind, SIf, SIn, SInColl, SIsKind, SIsNone, SIsWhole, SJudge, SListLit, SLoop,
     SLoopCtrl, SMapGet, SMapLit, SMinMax, SMustSucceed, SMutate, SNeg, SNoop, SNot, SOldField, SOldVar, SOpaque,
@@ -2090,6 +2091,7 @@ class Coll:
     integrity: str = "verified"
     integrity_from: object = None
     field_deps: frozenset = frozenset()
+    group: object = None
 
 
 class Binding:
@@ -4783,7 +4785,8 @@ class Compiler:
         out = Expr(base(value.type), fn)
         self.propagate_privacy(out, value)
         if value.sym is not None:
-            out.sym = SMustSucceed(value.sym, base(value.type), s.line)
+            out.sym = detailed(SMustSucceed(value.sym, base(value.type), s.line), said=raise_it.said,
+                               problem=getattr(raise_it, "problem", None))
         return self.stamp(s, out, value.span[0])
 
     @staticmethod
@@ -5961,6 +5964,8 @@ class Compiler:
             self.record_oracle_dep(right)
         if left.sym is not None and right.sym is not None:
             out.sym = SBin(op, left.sym, right.sym, result)
+            if op == "/":
+                detailed(out.sym, hint=check)
         elif left.sym is not None or right.sym is not None:
             out.sym = self._opaque_sym(result, "this arithmetic can't be followed yet", left.sym, right.sym)
         return self.stamp(s, out, span[0], span[1])
@@ -7973,7 +7978,7 @@ class Compiler:
         self.propagate_privacy(out, count, text)
         self.record_oracle_dep(count)
         if count.sym is not None and text.sym is not None:
-            out.sym = SStrFirstLast("first" if first else "last", count.sym, text.sym, s.line)
+            out.sym = detailed(SStrFirstLast("first" if first else "last", count.sym, text.sym, s.line), shown=cap(shown))
         return out
 
     def text_count(self, s):
@@ -9152,6 +9157,8 @@ class Compiler:
             call_deps=coll_cdeps, source_deps=coll_sdeps,
             integrity=coll_int, integrity_from=coll_ifrom,
             field_deps=coll_fdeps,
+            group={"kind": kind, "adjectives": tuple(t.low for t in adjectives), "filters": tuple(filter_syms),
+                   "link": None if link is None else (link, owner.sym)},
         )
 
     COMPARING = {"is", "are", "not", "more", "less", "greater", "than", "at", "least", "most", "divisible", "by",
@@ -9475,6 +9482,7 @@ class Compiler:
                     kind_name=coll.kind, adjs=adjs, var_slot=var_slot,
                     body_cond=body_sym, eq_prop=eq_prop, eq_expr=eq_expr, line=s.line,
                 )
+                detailed(out.sym, group=coll.group)
             return out
 
         if s.at_word("the"):
@@ -21586,7 +21594,7 @@ class Compiler:
         kind = K.name
         self.affects("set", ("things", kind))
         self.record_atomic_mutation(kind=kind, is_global=True)
-        display = ""
+        display, name = "", None
         if s.eat_word("called"):
             name = self.expr(s)
             self.need(s, name)
@@ -21612,7 +21620,8 @@ class Compiler:
             ))
             for f in K.fields
         )
-        self.last_new_thing_sym = SCreate(K.name, None, field_syms, adj_names, s.line, display=display)
+        self.last_new_thing_sym = detailed(SCreate(K.name, None, field_syms, adj_names, s.line, display=display),
+                                           named=name and (name.sym,))
         return kind, self.maker(K, marks, values, name_of, values.form_spec)
 
     def thing_head(self, s):
@@ -22180,6 +22189,7 @@ class Compiler:
                 display=base_sym.display if base_sym is not None else "",
                 var_name=name,
             )
+            detailed(step.sym, **detail_of(base_sym))
         else:
             if fixed and self.scope is self.globals and value.sym is not None and self._is_pure_const_sym(value.sym):
                 self.fixed_syms[slot] = value.sym
@@ -22382,7 +22392,8 @@ class Compiler:
         self.propagate_privacy(out, items, number, value)
         self.record_oracle_dep(items, number)
         if items.sym is not None:
-            out.sym = SCollUpdate("list_set_at", items.sym, number.sym, value.sym, items.declared, s.line)
+            out.sym = detailed(SCollUpdate("list_set_at", items.sym, number.sym, value.sym, items.declared, s.line),
+                               shown=shown)
         out.bound = ref_check
         return items, out
 
@@ -23757,7 +23768,7 @@ class Compiler:
                 signal.explicit = True
                 raise signal
         step.leaves = True
-        step.sym = SFail("end", s.line)
+        step.sym = detailed(SFail("end", s.line), status=status_expr and (status_expr.sym,))
         return step
 
     def no_change_here(self, s, what):
@@ -23807,7 +23818,8 @@ class Compiler:
         # A path that fails never falls off the end, so in "To work out" it
         # needs no answer of its own.
         step.answers = step.leaves = True
-        step.sym = SFail(None, s.line, getattr(raise_it, "message", None))
+        step.sym = detailed(SFail(None, s.line, getattr(raise_it, "message", None)), said=raise_it.said,
+                            problem=getattr(raise_it, "problem", None))
         return step
 
     def failure(self, s):
@@ -23816,18 +23828,21 @@ class Compiler:
             reason = self.reason(s)
             rf = reason.fn
             raised = lambda env: EnglishError(rf(env), stage="run", recoverable=True, teach="fail")  # noqa: E731
-            raised.message = reason.sym
+            raised.message, raised.said = reason.sym, reason.sym
             return raised
         key, said, _ = self.problem_named(s, raised=True)
         name, slot = said.split(" ", 1)[1], key[1]
         if s.eat_punct(","):
             s.expect_word("saying", hint=f'For example: "Fail because of {said}, saying "what went wrong"."',
                           teach="problem_kind_form")
-            rf = self.reason(s).fn
+            reason = self.reason(s)
+            rf, told = reason.fn, reason.sym
         else:
             text = cap(said) + "."
-            rf = lambda env: text  # noqa: E731
-        return lambda env: EnglishError(rf(env), stage="run", recoverable=True, teach="fail", problem=name, own=slot)
+            rf, told = (lambda env: text), SConst(text, "text")
+        raised = lambda env: EnglishError(rf(env), stage="run", recoverable=True, teach="fail", problem=name, own=slot)  # noqa: E731
+        raised.said, raised.problem = told, (name, slot)
+        return raised
 
     def reason(self, s):
         reason = self.expr(s)
@@ -23981,7 +23996,8 @@ class Compiler:
                 self.propagate_privacy(out_ex, target, idx_expr)
                 self.record_oracle_dep(target, idx_expr)
                 if target.sym is not None:
-                    out_ex.sym = SCollUpdate("list_remove_at", target.sym, idx_expr.sym, None, target.declared, s.line)
+                    out_ex.sym = detailed(
+                        SCollUpdate("list_remove_at", target.sym, idx_expr.sym, None, target.declared, s.line), shown=shown)
                 return self.finish_assignment(s, target, out_ex, idx_expr)
             s.i = mark[0]
             del self.notes[mark[1]:]
@@ -24011,7 +24027,8 @@ class Compiler:
             self.propagate_privacy(out_ex, target)
             self.record_oracle_dep(target)
             if target.sym is not None:
-                out_ex.sym = SCollUpdate("list_remove_end", target.sym, SConst(which, "text"), None, target.declared, s.line)
+                out_ex.sym = detailed(SCollUpdate("list_remove_end", target.sym, SConst(which, "text"), None,
+                                                  target.declared, s.line), shown=cap(shown))
             return self.finish_assignment(s, target, out_ex, target)
         thing = self.expr(s)
         if s.at_word("from"):  # "Remove <value> from <list>."
@@ -24049,7 +24066,7 @@ class Compiler:
                 self.remove_thing(env.world, alive(tf(env)), kinds)
                 if env.world.formal_assumptions:
                     env.world.check_formal_assumptions(rem_line)
-        step.sym = SRemove(thing.sym, s.line)
+        step.sym = detailed(SRemove(thing.sym, s.line), everything_inside=everything_inside)
         return self.changing(step)
 
     def remove_item(self, s, value):
@@ -25568,7 +25585,7 @@ class Compiler:
         if coll_has_ideps:
             self.pc_integrity_deps_stack.append((coll.global_deps, coll.role_deps, coll.call_deps, coll.field_deps))
         try:
-            return self.each_loop(s, name, coll.fn, loop_b)
+            return self.each_loop(s, name, coll.fn, loop_b, chosen=coll.group)
         finally:
             if coll.protected:
                 policy_syntax.pop_pc_protected(self)
@@ -25686,7 +25703,7 @@ class Compiler:
             self.pc_integrity_deps_stack.append((src_obj.global_deps, src_obj.role_deps, src_obj.call_deps, src_obj.field_deps))
         try:
             return self.each_loop(s, name, get, binding, group=items is None, pos_binding=pos_binding,
-                                  source=src_obj)
+                                  source=src_obj, chosen=None if items is not None else coll.group)
         finally:
             if src_imagined:
                 self.pc_imagined_stack.pop()
@@ -25701,7 +25718,7 @@ class Compiler:
             if items_has_ideps:
                 self.pc_integrity_deps_stack.pop()
 
-    def each_loop(self, s, name, items, binding, group=True, pos_binding=None, source=None):
+    def each_loop(self, s, name, items, binding, group=True, pos_binding=None, source=None, chosen=None):
         """The block of a For each, one round after another, or with "at the same time" one strand
         for each thing (section 12.4)."""
         if getattr(s, "together", False) and getattr(self.verb, "generator_type", None) is not None:
@@ -25719,6 +25736,7 @@ class Compiler:
             step.sym = SLoop("each", None, inv_sym, inv_line, tuple(getattr(st, "sym", None) for st in body),
                              s.line, loop, inv_clauses=inv_clauses, decreases_exprs=dec_exprs,
                              item_slot=binding.slot, source=getattr(source, "sym", None))
+            detailed(step.sym, group=chosen, position=pos_binding.slot if pos_binding else None)
             self.note_loop(s.line, "for_each", effects, body, source_kind=src_kind, item_type=binding.type)
             return step
         self.strand_form(s, "For each ... at the same time")

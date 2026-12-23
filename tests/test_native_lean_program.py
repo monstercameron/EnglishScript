@@ -187,6 +187,14 @@ class Refusals(unittest.TestCase):
         self.assertIn("which uses itself", self.refused(
             "To count from a start (number):\n  If the start is more than 0:\n    Count from the start - 1.\nCount from 3.\n"))
 
+    def test_a_loop_over_only_some_things_is_refused(self):
+        world = ("A knight has an age (number) and a liege (knight, if any).\nA knight can be sworn.\n"
+                 "There is a knight called Arthur whose age is 5.\nThere is a sworn knight called Bors whose age is 7.\n")
+        for heading in ("For each knight whose age is 5", "For each other in knights whose age is 5",
+                        "For each other at place in knights", "For each sworn knight", "For each knight of Arthur"):
+            with self.subTest(heading):
+                self.assertIn("this loop on line 5", self.refused(world + heading + ':\n    Say "here".\n'))
+
     def test_an_exact_fraction_is_written_exactly(self):
         source, _ = emit_lean_program(compile_source("Let x be 1 / 3.\nSay x.\n"))
         self.assertIn("(1 : Rat) / (3 : Rat)", source)

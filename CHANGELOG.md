@@ -24,6 +24,8 @@ This branch contains development after the recorded 1.13.0 release. `python -m e
 - Tensor calculations, network training and long simulations of differential equations can be compiled through MLIR and run in the process (#132). Simulations of 50,000 steps or more do this by themselves when the `mlir` and `llvm` extras are installed, with exactly the same numbers.
 - Network training and many simulations at once can run on a graphics card (#131), with `device="graphics card"` or `device="automatic"`. The WebGPU tensor backend measures the device by itself and also covers `softmax`, `sigmoid`, `tanh` and their gradients.
 - Rewritable verbs with loops, and their revisions, run as machine code in the same process when the `llvm` extra is installed (#129). A 1,000-round loop ran about 30 times faster.
+- `lean/Semantics.lean` has a symbolic checker, with a proof in Lean that a verb it accepts keeps its promises for every allowed input.
+- Fixed: `native --backend lean` went through every thing of a kind when a "For each" chose only some of them, such as "For each knight whose age is 5". It now says that it doesn't support such a loop.
 - `python -m englishscript native program.english --backend lean -o program` builds a program through Lean and leaves out every rule check that Lean proves unnecessary (#91).
 - Reactions, `Keep` sentences, a kind's properties and whole chapters can be upgraded while a program runs (#94). A private value no longer appears in the message about a broken rule.
 - Native code leaves out the zero and overflow checks that a proof makes unnecessary, and `--report-perf` names the sentence that allowed each one (#125).
