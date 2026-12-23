@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import date as _calendar_date
+from pathlib import Path
 import re
 
 from .._source_map import SourceSpan
@@ -11,48 +12,41 @@ from .base import (
     ParseResult,
     RESERVED,
     Token,
+    detect_language,
     key_of,
     lex_source,
     read_name,
-    shown_name,
     span_for_tokens,
     validate_glossary,
 )
 from .ir import (
     AnswerRef,
     Arithmetic,
-    AssertCondition,
-    AssertEqual,
     BoolLiteral,
     Comparison,
     Condition,
-    ControlStmt,
+    CountKind,
     DateLiteral,
     Decimal,
     EmptyList,
-    ExampleStmt,
+    EmptyMap,
+    EmptySet,
     Expression,
-    FailStmt,
     FieldRead,
-    ForEach,
-    ForEachInList,
-    IfStmt,
-    InstanceDecl,
+    HasAdjective,
     Integer,
-    KindDecl,
-    KindRule,
-    Let,
-    ListAdd,
     ListFirst,
     ListItem,
     ListJoin,
     ListLast,
     ListLength,
     ListLiteral,
-    ListRemove,
-    ListSetItem,
     ListTotal,
     Logical,
+    MapGet,
+    MapKeys,
+    MapLength,
+    MapValues,
     Membership,
     Money,
     Name,
@@ -60,27 +54,21 @@ from .ir import (
     PriorValue,
     ProblemText,
     Program,
-    Property,
-    RecordDecl,
     RecordValue,
-    RepeatStmt,
-    ReturnAnswer,
     Say,
-    SetField,
-    SetVar,
+    SetLiteral,
     Statement,
     Template,
     Text,
-    TryStmt,
-    VerbCall,
-    VerbDecl,
     VerbPromise,
     VerbRole,
-    WhileStmt,
     WorkOut,
-    WorkOutDecl,
     list_element_type,
     list_type,
+    map_key_value_types,
+    map_type,
+    set_element_type,
+    set_type,
 )
 
 
@@ -88,6 +76,7 @@ _DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 _PRINTABLE_SCALARS = frozenset({"number", "money", "text", "date", "yes or no"})
 _JOINABLE_ELEMENTS = frozenset({"number", "money", "text"})
 _ORDERABLE_TYPES = frozenset({"number", "money", "date"})
+_MAP_KEY_SCALARS = frozenset({"number", "money", "text", "date", "yes or no"})
 
 
 def is_constant_expr(expr: Expression) -> bool:
@@ -116,11 +105,17 @@ class BaseParser:
         base_line: int = 1,
         base_column: int = 0,
         base_offset: int = 0,
+        folder: Path | str | None = None,
+        read=None,
+        loading_chapters: frozenset[str] = frozenset(),
     ):
         self.source = source
         self.fill_ins = fill_ins
         self.max_statements = max_statements
         self.max_operations = max_operations
+        self.folder = Path(folder) if folder is not None else None
+        self.read = read
+        self.loading_chapters = loading_chapters
         self.tokens, self.had_header = lex_source(
             source,
             self.language,
@@ -136,11 +131,13 @@ class BaseParser:
         self.variable_types: dict[str, str] = {}
         self.kinds: dict[str, tuple[str, dict[str, tuple[str, str]]]] = {}
         self.records: dict[str, tuple[str, dict[str, tuple[str, str]]]] = {}
+        self.adjectives: dict[str, dict[str, tuple[str, bool]]] = {}
         self.kind_plurals: set[str] = set()
         self.all_fields: set[str] = set()
         self.instances: dict[str, tuple[str, str]] = {}
         self.verbs: dict[str, tuple[str, tuple[VerbRole, ...]]] = {}
         self.worked_out: dict[str, tuple[str, str, str, tuple[VerbRole, ...]]] = {}
+        self.chapter_shares: tuple[str, ...] | None = None
         self.loop_kinds: list[str] = []
         self.loop_depth: int = 0
         self.in_verb: bool = False
@@ -172,7 +169,16 @@ class BaseParser:
         self.spans[id(node)] = span_for_tokens(start_tok, end_tok or self.prev_token())
         return node
 
-    def fail(self, english: str, spanish: str, *, token: Token | None = None, hint_en: str = "", hint_es: str = ""):
+    def fail(
+        self,
+        english: str,
+        spanish: str,
+        *,
+        token: Token | None = None,
+        hint_en: str = "",
+        hint_es: str = "",
+        teach_key: str = "sentence_form",
+    ):
         tok = self.token if token is None else token
         msg = spanish if self.language == "es" else english
         hint = hint_es if self.language == "es" else hint_en
@@ -184,11 +190,12 @@ class BaseParser:
             column=tok.column,
             width=tok.width,
             hint=hint,
+            teach_key=teach_key,
         )
 
-    def take(self, kind: str, english: str, spanish: str) -> Token:
+    def take(self, kind: str, english: str, spanish: str, *, teach_key: str = "sentence_form") -> Token:
         if self.token.kind != kind:
-            self.fail(english, spanish)
+            self.fail(english, spanish, teach_key=teach_key)
         token = self.token
         self.i += 1
         return token
@@ -197,21 +204,28 @@ class BaseParser:
         tok = self.peek(offset) if offset else self.token
         return tok.kind != "end" and tok.value.casefold() in words
 
-    def take_word_text(self, expected: str, english: str, spanish: str) -> Token:
+    def take_word_text(
+        self, expected: str, english: str, spanish: str, *, teach_key: str = "sentence_form"
+    ) -> Token:
         if self.token.kind == "end" or self.token.value.casefold() != expected:
-            self.fail(english, spanish)
+            self.fail(english, spanish, teach_key=teach_key)
         tok = self.token
         self.i += 1
         return tok
 
     def name(self) -> str:
         if self.token.kind != "word":
-            self.fail("reserved words cannot be variable names", "las palabras reservadas no pueden ser nombres de variable")
+            self.fail(
+                "reserved words cannot be variable names",
+                "las palabras reservadas no pueden ser nombres de variable",
+                teach_key="reserved",
+            )
         token = self.token
         if not token.value.isalpha() or token.value.casefold() in RESERVED or token.value.startswith("__"):
             self.fail(
                 "variable names must contain only core-supported letters and cannot be reserved",
                 "los nombres solo pueden contener letras admitidas y no reservadas",
+                teach_key="names",
             )
         self.i += 1
         return read_name(token.value, self.language, self.glossary)
@@ -242,7 +256,7 @@ class BaseParser:
             or key in self.instances
             or key in self.worked_out
         ):
-            self.fail(f"'{name}' is already defined", f"'{name}' ya está definido")
+            self.fail(f"'{name}' is already defined", f"'{name}' ya está definido", teach_key="taken")
 
     def _register_type_plural(self, name: str):
         pl = key_of(pluralize(name))
@@ -258,8 +272,35 @@ class BaseParser:
                 self.fail(
                     f"plural form '{pl}' of '{name}' conflicts with an existing name",
                     f"el plural '{pl}' de '{name}' entra en conflicto con un nombre existente",
+                    teach_key="kind_names",
                 )
             self.kind_plurals.add(pl)
+
+    def _register_adjective(self, kind_name: str, adj_name: str, *, stored: bool):
+        kkey = key_of(kind_name)
+        akey = key_of(adj_name)
+        bucket = self.adjectives.setdefault(kkey, {})
+        if akey in bucket:
+            self.fail(
+                f"adjective '{adj_name}' is already defined for '{kind_name}'",
+                f"el adjetivo '{adj_name}' ya está definido para '{kind_name}'",
+                teach_key="taken",
+            )
+        bucket[akey] = (adj_name, stored)
+
+    def _lookup_adjective(self, kind_name: str, raw_adj: str) -> tuple[str, bool] | None:
+        bucket = self.adjectives.get(key_of(kind_name), {})
+        direct = bucket.get(key_of(raw_adj))
+        if direct is not None:
+            return direct
+        if self.language == "es":
+            from .base import es_adj_forms, shown_name
+            low = raw_adj.casefold()
+            for canon_adj, is_stored in bucket.values():
+                shown = shown_name(canon_adj, "es", self.glossary)
+                if low in es_adj_forms(shown) or low in es_adj_forms(canon_adj):
+                    return canon_adj, is_stored
+        return None
 
     def _fields_for_type(self, type_name: str) -> dict[str, tuple[str, str]] | None:
         key = key_of(type_name)
@@ -289,22 +330,40 @@ class BaseParser:
     def _resolve_field(self, owner: str, prop: str) -> tuple[str, str, str, bool, bool]:
         info = self._owner_info(owner)
         if info is None:
-            self.fail(f"instance '{owner}' is not defined", f"la instancia '{owner}' no está definida")
+            self.fail(
+                f"instance '{owner}' is not defined",
+                f"la instancia '{owner}' no está definida",
+                teach_key="unknown",
+            )
         canon_owner, owner_type, mutable, is_loop = info
         fields = self._fields_for_type(owner_type) or {}
         prop_key = key_of(prop)
         if prop_key not in fields:
-            self.fail(f"instance '{owner}' has no field '{prop}'", f"la instancia '{owner}' no tiene el campo '{prop}'")
+            self.fail(
+                f"instance '{owner}' has no field '{prop}'",
+                f"la instancia '{owner}' no tiene el campo '{prop}'",
+                teach_key="unknown_property",
+            )
         canon_prop, field_type = fields[prop_key]
         return canon_owner, canon_prop, field_type, mutable, is_loop
 
     def _make_date(self, raw: str, token: Token) -> DateLiteral:
         if not _DATE_RE.match(raw):
-            self.fail("expected a date in YYYY-MM-DD format", "se esperaba una fecha con formato AAAA-MM-DD", token=token)
+            self.fail(
+                "expected a date in YYYY-MM-DD format",
+                "se esperaba una fecha con formato AAAA-MM-DD",
+                token=token,
+                teach_key="types",
+            )
         try:
             _calendar_date.fromisoformat(raw)
         except ValueError:
-            self.fail(f"'{raw}' is not a valid calendar date", f"'{raw}' no es una fecha válida del calendario", token=token)
+            self.fail(
+                f"'{raw}' is not a valid calendar date",
+                f"'{raw}' no es una fecha válida del calendario",
+                token=token,
+                teach_key="types",
+            )
         return DateLiteral(raw)
 
     def _ensure_line_start(self, start_token: Token):
@@ -313,10 +372,14 @@ class BaseParser:
                 "a sentence that opens a block starts on its own line",
                 "las instrucciones con bloque deben comenzar en su propia línea",
                 token=start_token,
+                teach_key="one_line",
             )
 
     def _can_be_printed(self, type_name: str) -> bool:
         return type_name in _PRINTABLE_SCALARS or key_of(type_name) in self.kinds
+
+    def _is_valid_map_key_type(self, type_name: str) -> bool:
+        return type_name in _MAP_KEY_SCALARS or key_of(type_name) in self.kinds
 
     def _parse_text_literal(self, tok: Token) -> Expression:
         if not self.fill_ins:
@@ -339,8 +402,9 @@ class BaseParser:
                 if end == -1:
                     self.fail(
                         "unclosed '{' in quoted text; close it with '}' or write '{{' for a literal brace",
-                        "llave '{' sin cerrar en el texto; ciérrela con '}' o escriba '{{' para una llave literal",
+                        "falta cerrar la llave '}' en el texto entre comillas; ciérrela con '}' o escriba '{{' para una llave literal",
                         token=tok,
+                        teach_key="fill_in",
                     )
                 inner = val[idx + 1:end]
                 if "{" in inner:
@@ -348,12 +412,14 @@ class BaseParser:
                         "nested '{' is not allowed inside a fill-in",
                         "no se permiten llaves '{' anidadas dentro de una sustitución",
                         token=tok,
+                        teach_key="fill_in",
                     )
                 if not inner.strip():
                     self.fail(
-                        "empty '{}' fill-in in quoted text",
-                        "sustitución '{}' vacía en el texto",
+                        "empty '{}' fill-in in quoted text; put a value inside the braces",
+                        "la sustitución '{}' está vacía; escriba un valor dentro de las llaves",
                         token=tok,
+                        teach_key="fill_in",
                     )
                 if buf:
                     parts.append("".join(buf))
@@ -370,11 +436,13 @@ class BaseParser:
                             "a list cannot be filled into text directly; use 'joined with'",
                             "una lista no se puede insertar directamente en texto; use 'unido con'",
                             token=tok,
+                            teach_key="list",
                         )
                     self.fail(
                         "this value cannot be filled into text directly",
                         "este valor no se puede insertar directamente en texto",
                         token=tok,
+                        teach_key="fill_in",
                     )
                 parts.append(expr)
                 has_expr = True
@@ -387,8 +455,9 @@ class BaseParser:
                     continue
                 self.fail(
                     "unmatched '}' in quoted text; write '}}' for a literal brace",
-                    "llave '}' sin abrir en el texto; escriba '}}' para una llave literal",
+                    "falta abrir la llave '{' antes de '}'; escriba '}}' para una llave literal",
                     token=tok,
+                    teach_key="fill_in",
                 )
             buf.append(ch)
             idx += 1
@@ -410,12 +479,16 @@ class BaseParser:
             base_line=line,
             base_column=column,
             base_offset=offset,
+            folder=self.folder,
+            read=self.read,
+            loading_chapters=self.loading_chapters,
         )
         sub.names = dict(self.names)
         sub.top_names = set(self.top_names)
         sub.variable_types = dict(self.variable_types)
         sub.kinds = dict(self.kinds)
         sub.records = dict(self.records)
+        sub.adjectives = {k: dict(v) for k, v in self.adjectives.items()}
         sub.kind_plurals = set(self.kind_plurals)
         sub.all_fields = set(self.all_fields)
         sub.instances = dict(self.instances)
@@ -430,14 +503,15 @@ class BaseParser:
         expr = sub.expression(allow_list_literal=False)
         if sub.token.kind != "end":
             sub.fail(
-                "a fill-in holds one value, so take out the extra words",
-                "palabras inesperadas dentro de una sustitución de texto",
+                f"a fill-in holds one value or calculation, and '{sub.token.value}' is left over",
+                f"no se esperaba '{sub.token.value}' dentro de la sustitución '{{...}}'; escriba un solo valor o cálculo entre paréntesis",
+                teach_key="fill_in",
             )
         self.spans.update(sub.spans)
         return expr
 
     def type_of(self, expression: Expression) -> str:
-        if isinstance(expression, (Integer, Decimal, ListLength)):
+        if isinstance(expression, (Integer, Decimal, ListLength, MapLength, CountKind)):
             return "number"
         if isinstance(expression, BoolLiteral):
             return "yes or no"
@@ -464,10 +538,22 @@ class BaseParser:
             return list_type(expression.element_type)
         if isinstance(expression, ListLiteral):
             return list_type(self.type_of(expression.items[0]))
+        if isinstance(expression, EmptySet):
+            return set_type(expression.element_type)
+        if isinstance(expression, SetLiteral):
+            return set_type(self.type_of(expression.items[0]))
+        if isinstance(expression, EmptyMap):
+            return map_type(expression.key_type, expression.value_type)
         if isinstance(expression, ListTotal):
             return list_element_type(self.type_of(expression.target)) or "unknown"
-        if isinstance(expression, (ListFirst, ListLast, ListItem)):
+        if isinstance(expression, (ListFirst, ListLast, ListItem, MapGet)):
             return self.type_of(expression.fallback)
+        if isinstance(expression, MapKeys):
+            kv = map_key_value_types(self.type_of(expression.target))
+            return list_type(kv[0]) if kv else "unknown"
+        if isinstance(expression, MapValues):
+            kv = map_key_value_types(self.type_of(expression.target))
+            return list_type(kv[1]) if kv else "unknown"
         if isinstance(expression, FieldRead):
             info = self._owner_info(expression.instance)
             if info is None:
@@ -489,6 +575,8 @@ class BaseParser:
     def operator(self) -> str | None:
         if self.token.kind == "*" and self.token.value.casefold() == "times" and self.peek().kind == ":":
             return None
+        if self.language == "es" and self.is_word_text("dividido") and self.peek().value.casefold() == "por":
+            return "/"
         if self.token.kind in {"+", "-", "*", "/"}:
             return self.token.kind
         if self.token.kind == "minus_word":
@@ -498,7 +586,7 @@ class BaseParser:
         return None
 
     def consume_operator(self, operator: str):
-        if operator == "/" and self.token.kind == "divided":
+        if operator == "/" and (self.token.kind == "divided" or (self.language == "es" and self.is_word_text("dividido"))):
             self.i += 2
         else:
             self.i += 1
@@ -522,7 +610,7 @@ class BaseParser:
                 leading_es_el=leading_es_el,
             )
             left = self._parse_postfix(left, start_tok)
-            if isinstance(left, (ListLiteral, EmptyList)):
+            if isinstance(left, (ListLiteral, EmptyList, SetLiteral, EmptySet, EmptyMap)):
                 return left
             precedence = {"+": 10, "-": 10, "*": 20, "/": 20}
             while not primary_only:
@@ -537,7 +625,11 @@ class BaseParser:
                 if operator in ("+", "-") and lt == "money" and rt == "money":
                     pass
                 elif lt != "number" or rt != "number":
-                    self.fail("arithmetic requires numbers", "la aritmética requiere números")
+                    self.fail(
+                        "arithmetic requires numbers",
+                        "la aritmética requiere números",
+                        teach_key="arith",
+                    )
                 self._count_operation()
                 left = self.mark(Arithmetic(operator, left, right), start_tok)
             return left
@@ -550,11 +642,13 @@ class BaseParser:
                 self.fail(
                     "'as it was' can be used only inside a verb's 'By the end,' promise",
                     "'como era antes' solo puede usarse dentro de una promesa 'Al final,' de un verbo",
+                    teach_key="promise_form",
                 )
             if not (isinstance(left, FieldRead) or (isinstance(left, Name) and key_of(left.value) in self.top_names)):
                 self.fail(
                     "'as it was' applies only to a stored property or top-level variable",
                     "'como era antes' solo se aplica a una propiedad guardada o una variable superior",
+                    teach_key="promise_form",
                 )
             self._consume_prior_value()
             left = self.mark(PriorValue(left), start_tok)
@@ -564,6 +658,7 @@ class BaseParser:
                 self.fail(
                     "'joined with' requires a list of text, numbers, or money",
                     "'unido con' requiere una lista de texto, números o dinero",
+                    teach_key="list",
                 )
             self._consume_join()
             sep = self.expression(primary_only=True, allow_unparenthesized_record=False)
@@ -571,6 +666,7 @@ class BaseParser:
                 self.fail(
                     "the separator after 'joined with' must be text",
                     "el separador después de 'unido con' debe ser texto",
+                    teach_key="text_only",
                 )
             left = self.mark(ListJoin(left, sep), start_tok)
         return left
@@ -585,6 +681,7 @@ class BaseParser:
                 self.fail(
                     "do not mix 'and' with 'or' in one condition",
                     "no mezcle 'y' con 'o' en la misma condición",
+                    teach_key="and_or",
                 )
             op = current
             self.i += 1
@@ -598,18 +695,81 @@ class BaseParser:
         membership = self._try_parse_membership(left, start_tok)
         if membership is not None:
             return membership
+        adj_cond = self._try_parse_adjective_condition(left, start_tok)
+        if adj_cond is not None:
+            return adj_cond
         operator = self._parse_comparator(left)
         right = self.expression()
         lt = self.type_of(left)
         rt = self.type_of(right)
         if lt != rt:
-            self.fail("a comparison requires values of the same type", "una comparación requiere valores del mismo tipo")
+            self.fail(
+                "a comparison requires values of the same type",
+                "una comparación requiere valores del mismo tipo",
+                teach_key="compare_kinds",
+            )
         if operator in (">", "<", ">=", "<=") and lt not in _ORDERABLE_TYPES:
             self.fail(
                 "ordering comparisons require numbers, money, or dates",
                 "las comparaciones de orden requieren números, dinero o fechas",
+                teach_key="compare_kinds",
             )
         return self.mark(Comparison(operator, left, right), start_tok)
+
+    def _expect_statement_terminator(self, stmt: Statement, *, allow_eof: bool = False):
+        if self.consumed_terminator:
+            return
+        if self.token.kind == ".":
+            self.i += 1
+            return
+        prev_tok = self.prev_token()
+        if (
+            self.fill_ins
+            and isinstance(stmt, Say)
+            and prev_tok.kind == "text"
+            and (self.token.kind == "end" or self.token.line != prev_tok.line)
+        ):
+            return
+        if allow_eof and self.token.kind == "end" and not self.fill_ins:
+            return
+        if not self.fill_ins:
+            self.fail("put a period between instructions", "ponga un punto entre instrucciones", teach_key="period")
+        if self.token.kind == "end" or self.token.line != prev_tok.line:
+            self.fail(
+                "this sentence is missing its ending period '.'",
+                "falta el punto final '.' en esta oración",
+                token=prev_tok,
+                teach_key="period",
+            )
+        if self.token.kind == ")":
+            self.fail(
+                "this ')' has no '(' before it",
+                "hay un paréntesis ')' sin su '(' correspondiente",
+                teach_key="brackets",
+            )
+        if self.language == "es" and self.is_word_text("dividido"):
+            self.fail(
+                "expected 'by' after 'divided'",
+                "después de 'dividido' se esperaba 'por' y el divisor (por ejemplo: '10 dividido por 2' o '10 entre 2')",
+                teach_key="arith",
+            )
+        if self.language == "en" and self.token.kind == "divided":
+            self.fail(
+                "expected 'by' after 'divided'",
+                "se esperaba 'por' después de 'dividido'",
+                teach_key="arith",
+            )
+        if isinstance(stmt, Say):
+            self.fail(
+                f"the sentence is complete before '{self.token.value}'; end it with '.', or join the values with a word such as 'plus'",
+                f"no se esperaba '{self.token.value}' después del valor de 'Diga'; use un operador ('más', 'menos', 'por', 'entre' o 'dividido por'), paréntesis '(...)', texto con '{{...}}' o termine con '.'",
+                teach_key="sentence_form",
+            )
+        self.fail(
+            f"the sentence is complete before '{self.token.value}'; end it with '.' or take the rest out",
+            f"no se esperaba '{self.token.value}' antes del final de la oración; revise los operadores, los paréntesis o termine con '.'",
+            teach_key="sentence_form",
+        )
 
     def _parse_block(
         self,
@@ -621,9 +781,13 @@ class BaseParser:
         allow_invariants: bool = False,
     ) -> tuple[tuple[VerbPromise, ...], tuple[Condition, ...], tuple[Statement, ...]]:
         if self.token.kind == "end" or self.token.line == colon_line:
-            self.fail("expected an indented block on the next line", "se esperaba un bloque con sangría en la siguiente línea")
+            self.fail(
+                "expected an indented block on the next line",
+                "se esperaba un bloque con sangría en la siguiente línea",
+                teach_key="colon",
+            )
         if self.token.indent <= header_indent:
-            self.fail("expected an indented block", "se esperaba un bloque con sangría")
+            self.fail("expected an indented block", "se esperaba un bloque con sangría", teach_key="indent")
         block_indent = self.token.indent
         promises: list[VerbPromise] = []
         invariants: list[Condition] = []
@@ -635,64 +799,198 @@ class BaseParser:
                 if self.token.indent < block_indent:
                     break
                 if self.token.indent > block_indent:
-                    self.fail("this line is indented further than its block", "sangría inesperada dentro del bloque")
+                    self.fail(
+                        "this line is indented further than its block",
+                        "sangría inesperada dentro del bloque",
+                        teach_key="indent",
+                    )
                 if (allow_promises or allow_workout_promises) and not body and self._promise_ahead(for_workout=allow_workout_promises):
                     promises.append(self._parse_promise(for_workout=allow_workout_promises))
-                    self.take(".", "expected '.' after promise", "se esperaba '.' después de la promesa")
+                    self.take(".", "expected '.' after promise", "se esperaba '.' después de la promesa", teach_key="period")
                     continue
                 if allow_invariants and not body and self._invariant_ahead():
                     invariants.append(self._parse_invariant())
-                    self.take(".", "expected '.' after loop invariant", "se esperaba '.' después del invariante del bucle")
+                    self.take(".", "expected '.' after loop invariant", "se esperaba '.' después del invariante del bucle", teach_key="period")
                     continue
                 self._count_statement()
                 stmt = self.statement(in_block=True)
                 body.append(stmt)
-                if self.consumed_terminator:
-                    continue
-                self.take(".", "put a period between instructions", "ponga un punto entre instrucciones")
+                self._expect_statement_terminator(stmt, allow_eof=False)
         finally:
             self.names = saved_names
             self.variable_types = saved_types
         if not body:
-            self.fail("expected at least one instruction inside the block", "se esperaba al menos una instrucción dentro del bloque")
+            self.fail(
+                "expected at least one instruction inside the block",
+                "se esperaba al menos una instrucción dentro del bloque",
+                teach_key="empty_block",
+            )
         return tuple(promises), tuple(invariants), tuple(body)
 
     def _check_list_target(self, target: Expression, *, require_mutable: bool = False) -> str:
         target_type = self.type_of(target)
         elem = list_element_type(target_type)
         if elem is None:
-            self.fail("expected a list here", "se esperaba una lista aquí")
+            self.fail("expected a list here", "se esperaba una lista aquí", teach_key="list")
         if require_mutable:
-            if isinstance(target, Name):
-                if key_of(target.value) not in self.names:
-                    self.fail("only a list variable or field can be changed", "solo se puede modificar una variable o campo de lista")
-            elif isinstance(target, FieldRead):
-                info = self._owner_info(target.instance)
-                if info is None or not info[2]:
-                    self.fail(
-                        f"record '{target.instance}' is immutable and its fields cannot be changed",
-                        f"el registro '{target.instance}' es inmutable y sus campos no pueden cambiarse",
-                    )
-            else:
-                self.fail("only a list variable or field can be changed", "solo se puede modificar una variable o campo de lista")
+            self._check_mutable_collection(target)
         return elem
+
+    def _check_collection_target(self, target: Expression, *, require_mutable: bool = False) -> tuple[str, str]:
+        target_type = self.type_of(target)
+        elem = list_element_type(target_type)
+        if elem is not None:
+            if require_mutable:
+                self._check_mutable_collection(target)
+            return "list", elem
+        elem = set_element_type(target_type)
+        if elem is not None:
+            if require_mutable:
+                self._check_mutable_collection(target)
+            return "set", elem
+        self.fail("expected a list or set here", "se esperaba una lista o un conjunto aquí", teach_key="list")
+
+    def _check_map_target(self, target: Expression, *, require_mutable: bool = False) -> tuple[str, str]:
+        kv = map_key_value_types(self.type_of(target))
+        if kv is None:
+            self.fail("expected a map here", "se esperaba un mapa aquí", teach_key="types")
+        if require_mutable:
+            self._check_mutable_collection(target)
+        return kv
+
+    def _check_mutable_collection(self, target: Expression):
+        if isinstance(target, Name):
+            if key_of(target.value) not in self.names:
+                self.fail(
+                    "only a variable or field can be changed",
+                    "solo se puede modificar una variable o una propiedad guardada",
+                    teach_key="changeable",
+                )
+        elif isinstance(target, FieldRead):
+            info = self._owner_info(target.instance)
+            if info is None or not info[2]:
+                self.fail(
+                    f"record '{target.instance}' is immutable and its fields cannot be changed",
+                    f"el registro '{target.instance}' es inmutable y sus campos no pueden cambiarse",
+                    teach_key="changeable",
+                )
+        else:
+            self.fail(
+                "only a variable or field can be changed",
+                "solo se puede modificar una variable o una propiedad guardada",
+                teach_key="changeable",
+            )
+
+    def _export_symbols(self) -> dict:
+        allowed = None if self.chapter_shares is None else {key_of(n) for n in self.chapter_shares}
+
+        def shared(name: str) -> bool:
+            return allowed is None or key_of(name) in allowed
+
+        exported_kinds = {k: v for k, v in self.kinds.items() if shared(v[0])}
+        exported_records = {k: v for k, v in self.records.items() if shared(v[0])}
+        exported_adjs = {}
+        for kkey, bucket in self.adjectives.items():
+            kept = {akey: val for akey, val in bucket.items() if shared(val[0])}
+            if kept:
+                exported_adjs[kkey] = kept
+        exported_instances = {k: v for k, v in self.instances.items() if shared(v[0])}
+        exported_verbs = {k: v for k, v in self.verbs.items() if shared(v[0])}
+        exported_workouts = {k: v for k, v in self.worked_out.items() if shared(v[0])}
+        exported_names = {k: v for k, v in self.names.items() if k in self.top_names and shared(v)}
+        exported_vtypes = {k: self.variable_types[k] for k in exported_names}
+        return {
+            "kinds": exported_kinds,
+            "records": exported_records,
+            "adjectives": exported_adjs,
+            "instances": exported_instances,
+            "verbs": exported_verbs,
+            "worked_out": exported_workouts,
+            "names": exported_names,
+            "variable_types": exported_vtypes,
+            "noun_grammar": dict(self.noun_grammar),
+        }
+
+    def _import_chapter(self, chapter_name: str, book: str | None, start_tok: Token):
+        if self.folder is None:
+            return
+        stem = chapter_name.lower().replace(" ", "_")
+        if book:
+            path = self.folder / book.lower().replace(" ", "_") / f"{stem}.english"
+        else:
+            path = self.folder / f"{stem}.english"
+        resolved = str(path.resolve())
+        if resolved in self.loading_chapters:
+            self.fail(
+                f"chapter '{chapter_name}' imports itself in a cycle",
+                f"el capítulo '{chapter_name}' se importa a sí mismo en un ciclo",
+                token=start_tok,
+                teach_key="chapter",
+            )
+        text = None
+        if self.read is not None:
+            text = self.read(path)
+        if text is None:
+            if not path.is_file():
+                self.fail(
+                    f"chapter '{chapter_name}' was not found at {path}",
+                    f"no se encontró el capítulo '{chapter_name}' en {path}",
+                    token=start_tok,
+                    teach_key="chapter",
+                )
+            text = path.read_text(encoding="utf-8")
+        chap_lang = detect_language(text) or "en"
+        from . import get_parser
+        parser_cls = get_parser(chap_lang)
+        sub = parser_cls(
+            text,
+            self.glossary,
+            fill_ins=self.fill_ins,
+            folder=path.parent,
+            read=self.read,
+            loading_chapters=self.loading_chapters | {resolved},
+        )
+        result = sub.parse_program()
+        exports = result.exports or {}
+        for k, v in exports.get("kinds", {}).items():
+            self.kinds[k] = v
+            self._register_type_plural(v[0])
+            self.all_fields.update(v[1].keys())
+        for k, v in exports.get("records", {}).items():
+            self.records[k] = v
+            self._register_type_plural(v[0])
+            self.all_fields.update(v[1].keys())
+        for k, bucket in exports.get("adjectives", {}).items():
+            self.adjectives.setdefault(k, {}).update(bucket)
+        for k, v in exports.get("instances", {}).items():
+            self.instances[k] = v
+        for k, v in exports.get("verbs", {}).items():
+            self.verbs[k] = v
+        for k, v in exports.get("worked_out", {}).items():
+            self.worked_out[k] = v
+        for k, v in exports.get("names", {}).items():
+            self.names[k] = v
+            self.top_names.add(k)
+        for k, v in exports.get("variable_types", {}).items():
+            self.variable_types[k] = v
+        for k, v in exports.get("noun_grammar", {}).items():
+            self.noun_grammar.setdefault(k, v)
 
     def parse_program(self) -> ParseResult:
         statements: list[Statement] = []
         offsets: list[int] = []
         while self.token.kind != "end":
             if self.token.indent != 0:
-                self.fail("this line should not be indented", "sangría inesperada en el nivel superior")
+                self.fail(
+                    "this line should not be indented",
+                    "sangría inesperada en el nivel superior",
+                    teach_key="stray_indent",
+                )
             self._count_statement()
             offsets.append(self.token.position)
             stmt = self.statement(in_block=False)
             statements.append(stmt)
-            if self.consumed_terminator:
-                continue
-            if self.token.kind == ".":
-                self.i += 1
-            elif self.token.kind != "end":
-                self.fail("put a period between instructions", "ponga un punto entre instrucciones")
+            self._expect_statement_terminator(stmt, allow_eof=True)
         return ParseResult(
             program=Program(tuple(statements)),
             offsets=tuple(offsets),
@@ -700,6 +998,7 @@ class BaseParser:
             language=self.language,
             had_header=self.had_header,
             learned_grammar=dict(self.noun_grammar),
+            exports=self._export_symbols(),
         )
 
     def _parse_primary(self, *, allow_unparenthesized_record: bool, allow_list_literal: bool, leading_es_el: bool) -> Expression:
@@ -718,6 +1017,9 @@ class BaseParser:
         raise NotImplementedError
 
     def _try_parse_membership(self, left: Expression, start_tok: Token) -> Membership | None:
+        raise NotImplementedError
+
+    def _try_parse_adjective_condition(self, left: Expression, start_tok: Token) -> HasAdjective | None:
         raise NotImplementedError
 
     def _parse_comparator(self, left: Expression) -> str:

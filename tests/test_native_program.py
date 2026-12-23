@@ -163,10 +163,8 @@ class WholeProgramTests(unittest.TestCase):
     def test_a_growing_list_leaves_its_copies_alone(self):
         self.assertEqual("6\n7\n5\n1\n5\n", self.assert_same(GROWING).stdout)
 
-    def test_strands_that_say_something_are_refused(self):
-        program = compile_source(THINGS + "\nFor each knight at the same time:\n  Say the knight.\n")
-        with self.assertRaisesRegex(UnsupportedSemanticsError, "at the same time"):
-            emit_c_program(program)
+    def test_strands_that_say_something_speak_in_order(self):
+        self.assert_same(THINGS + "\nFor each knight at the same time:\n  Say the knight.\n")
 
     def test_cleanup_sees_the_changes_and_never_hides_the_problem(self):
         built = self.assert_same(CLEANUP)

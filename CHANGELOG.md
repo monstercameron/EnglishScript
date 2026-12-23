@@ -30,8 +30,10 @@ This branch contains development after the recorded 1.13.0 release. `python -m e
 - `python -m englishscript native` builds whole programs into one executable through C, with things, rules, verbs, `Try`, `Whenever`, `Keep` and questions at the keyboard. The output, the problems and the exit code are the same as in the interpreter; what it can't translate yet is refused. See `docs/NATIVE.md` (#121, #123).
 - A built program that goes through many things of one kind keeps their properties in columns and handles several at a time, with money in exact cents (#122, #126).
 - A built program shares a `For each` loop among the computer's cores when the result provably stays the same (#124).
+- Built programs can wait, run strands, use time limits, and use libraries written in English, seeded randomness and the working-out parts of the system and dynamics libraries (#121, #123).
+- On a Python without the global lock, a `For each ... at the same time` can run on several threads, with the same output (#130). Random draws inside such a loop are allowed now, and each round has its own.
 - One program can run in several places: `lives on`, `may never leave`, `On the server:` and `--build-places` (#80).
-- A program can be written in Spanish. Its first line is `Este programa está escrito en español.` (#95).
+- A program can be written in Spanish. Its first line is `Este programa está escrito en español.` Problems are shown in Spanish too, and Spanish programs can use adjectives, `Cuando`, sets, maps and chapters (#95).
 - `python -m englishscript native program.english --backend lean -o program` builds a program through Lean and leaves out every rule check that Lean proves unnecessary (#91).
 - Reactions, `Keep` sentences, a kind's properties and whole chapters can be upgraded while a program runs (#94). A private value no longer appears in the message about a broken rule.
 - Native code leaves out the zero and overflow checks that a proof makes unnecessary, and `--report-perf` names the sentence that allowed each one (#125).

@@ -14,7 +14,15 @@ LANGUAGE_HEADERS = {
     "en": "This program is written in controlled English.",
 }
 
-_HEADER_LOOKUP = {header.casefold(): code for code, header in LANGUAGE_HEADERS.items()}
+CHAPTER_HEADERS = {
+    "es": "Este capítulo está escrito en español.",
+    "en": "This chapter is written in controlled English.",
+}
+
+_HEADER_LOOKUP = {
+    **{header.casefold(): code for code, header in LANGUAGE_HEADERS.items()},
+    **{header.casefold(): code for code, header in CHAPTER_HEADERS.items()},
+}
 
 
 class ControlledLanguageError(ValueError):
@@ -28,6 +36,7 @@ class ControlledLanguageError(ValueError):
         column: int | None = None,
         width: int = 1,
         hint: str = "",
+        teach_key: str = "sentence_form",
     ):
         self.language = language
         self.position = position
@@ -36,6 +45,7 @@ class ControlledLanguageError(ValueError):
         self.column = column
         self.width = max(1, width)
         self.hint = hint
+        self.teach_key = teach_key
         lead = "Error en el carácter" if language == "es" else "Controlled-language error at character"
         super().__init__(f"{lead} {position + 1}: {message}")
 
@@ -60,6 +70,7 @@ class ParseResult:
     language: str
     had_header: bool
     learned_grammar: dict[str, tuple[str, str]]
+    exports: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -205,6 +216,8 @@ WORDS = {
         "always": "always", "yes": "yes_lit", "repeat": "repeat", "while": "while",
         "try": "try", "fail": "fail", "because": "because",
         "add": "add", "remove": "remove", "stop": "stop", "skip": "skip",
+        "can": "can", "now": "now", "whenever": "whenever", "becomes": "becomes",
+        "use": "use", "chapter": "chapter", "shares": "shares", "its": "its",
     },
     "es": {
         "sea": "let", "igual": "be", "a": "a_prep", "diga": "say", "en": "in",
@@ -231,6 +244,7 @@ WORDS = {
         "intente": "try", "falle": "fail", "porque": "because",
         "agregue": "add", "quite": "remove", "deténgase": "stop", "salte": "skip",
         "deje": "leave_word", "está": "in_loc_s", "están": "in_loc_p",
+        "ahora": "now", "use": "use",
     },
 }
 
@@ -275,6 +289,28 @@ def es_pluralize(word: str) -> str:
     if low.endswith(("s", "x")):
         return word
     return word + "es"
+
+
+def es_adj_form(base: str, gender: str, number: str) -> str:
+    if not base:
+        return base
+    low = base.casefold()
+    stem = base
+    if gender == "f" and low.endswith("o"):
+        stem = base[:-1] + "a"
+    elif gender == "m" and low.endswith("a") and len(base) > 3:
+        stem = base
+    if number == "p":
+        return es_pluralize(stem)
+    return stem
+
+
+def es_adj_forms(base: str) -> set[str]:
+    return {
+        es_adj_form(base, g, n).casefold()
+        for g in ("m", "f")
+        for n in ("s", "p")
+    } | {base.casefold()}
 
 
 def validate_glossary(glossary) -> dict:
@@ -369,6 +405,7 @@ def require_es_grammar(canonical: str, glossary: dict, learned: dict | None = No
         f"se desconoce el género gramatical de '{shown}'; declárelo en el glosario con 'gender' ('m' o 'f')",
         line=1,
         column=0,
+        teach_key="article",
     )
 
 
@@ -399,6 +436,7 @@ def lex_source(
             else f"el programa supera el límite de {max_chars} caracteres",
             line=base_line,
             column=0,
+            teach_key="sentence_form",
         )
     tokens: list[Token] = []
     i = 0
@@ -435,6 +473,7 @@ def lex_source(
                         line=line,
                         column=col,
                         width=len(stripped),
+                        teach_key="sentence_form",
                     )
                 had_header = True
                 i = line_end + (1 if line_end < len(source) else 0)
@@ -453,6 +492,7 @@ def lex_source(
                 else f"el programa supera el límite de {max_tokens} tokens",
                 line=base_line + ln - 1,
                 column=col,
+                teach_key="sentence_form",
             )
         char = source[i]
         if char == "\n":
@@ -469,6 +509,7 @@ def lex_source(
                 "indent with spaces, not tabs" if language == "en" else "use espacios para la sangría, no tabulaciones",
                 line=line,
                 column=col,
+                teach_key="tabs",
             )
         if char.isspace():
             i += 1
@@ -499,6 +540,7 @@ def lex_source(
                         line=line,
                         column=col,
                         width=len(raw),
+                        teach_key="number_form",
                     )
                 tokens.append(Token("decimal", raw, base_offset + start, line, line_indent, col, len(raw), raw))
             else:
@@ -513,6 +555,7 @@ def lex_source(
                         line=line,
                         column=col,
                         width=len(raw),
+                        teach_key="number_form",
                     )
                 tokens.append(Token("integer", raw, base_offset + start, line, line_indent, col, len(raw), raw))
             continue
@@ -527,6 +570,7 @@ def lex_source(
                     "invalid quoted text" if language == "en" else "texto entre comillas no válido",
                     line=line,
                     column=col,
+                    teach_key="quotes",
                 ) from None
             if not isinstance(value, str):
                 raise ControlledLanguageError(
@@ -535,6 +579,7 @@ def lex_source(
                     "expected quoted text" if language == "en" else "se esperaba texto entre comillas",
                     line=line,
                     column=col,
+                    teach_key="quotes",
                 )
             if any(ch in value for ch in "\r\n\v\f\x1c\x1d\x1e\x85\u2028\u2029\x00“”"):
                 raise ControlledLanguageError(
@@ -546,6 +591,7 @@ def lex_source(
                     line=line,
                     column=col,
                     width=length,
+                    teach_key="quotes",
                 )
             raw = source[start:start + length]
             i += length
@@ -582,6 +628,7 @@ def lex_source(
                     else "se esperaba una cantidad en dólares con hasta dos decimales",
                     line=line,
                     column=col,
+                    teach_key="number_form",
                 )
             if len(whole) > 18:
                 raise ControlledLanguageError(
@@ -593,6 +640,7 @@ def lex_source(
                     line=line,
                     column=col,
                     width=i - start,
+                    teach_key="number_form",
                 )
             fraction = ""
             if i + 1 < len(source) and source[i] == "." and source[i + 1] in "0123456789":
@@ -610,6 +658,7 @@ def lex_source(
                         else "las cantidades de dinero admiten como máximo dos decimales",
                         line=line,
                         column=col + (fraction_start + 2 - start),
+                        teach_key="number_form",
                     )
             cents = int(whole) * 100 + int((fraction + "00")[:2])
             raw = source[start:i]
@@ -625,6 +674,7 @@ def lex_source(
             "carácter no permitido" if language == "es" else "character is not allowed",
             line=line,
             column=col,
+            teach_key="semicolon" if char == ";" else "marks",
         )
     tokens.append(Token("end", "", base_offset + len(source), line + 1, 0, 0, 1, ""))
     return tokens, had_header

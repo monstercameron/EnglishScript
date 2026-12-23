@@ -3,9 +3,9 @@ import unittest
 from englishscript import compile_source, prove_source
 
 
-def run_output(source):
+def run_output(source, **kwargs):
     output = []
-    compile_source(source).run(out=output.append, testing=True, simulated=True)
+    compile_source(source).run(out=output.append, testing=True, simulated=True, **kwargs)
     return output
 
 
@@ -23,6 +23,23 @@ class ParallelIdentityTests(unittest.TestCase):
             'Say "{B\'s count}".\n'
         )
         self.assertEqual(run_output(source), ["22"])
+
+    def test_duplicate_thing_heavy_loop_stays_in_order(self):
+        source = (
+            "A box has a count (number).\n"
+            "There is a box called B whose count is 0.\n"
+            "Let selection be a list of B, B, B, B, B, B, B and B.\n"
+            "For each box at pos in selection at the same time:\n"
+            "  Let step be 0.\n"
+            "  Repeat 200 times:\n"
+            "    Set step to step + 1.\n"
+            "  Set the box's count to the box's count * 2 + pos.\n"
+            'Say "{B\'s count}".\n'
+        )
+        expected = 0
+        for pos in range(1, 9):
+            expected = expected * 2 + pos
+        self.assertEqual(run_output(source), [str(expected)])
 
     def test_duplicate_references_remain_valid_in_a_serial_loop(self):
         source = (

@@ -64,6 +64,9 @@ class Problem:
 
     def render(self, filename=None):
         """The same layout as EnglishError.render: a teacher's mark."""
+        if getattr(self, "_language", None) == "es":
+            from ._languages import render_problem_es
+            return render_problem_es(self, filename=filename)
         where = f"line {self.line}"
         if self.file:
             where = f"{self.file}, {where}"
@@ -74,9 +77,12 @@ class Problem:
                     self.rule, self.see, fixed, warning=self.kind == "warning")
 
 
-def tally(problems):
+def tally(problems, language=None):
     """What a teacher writes at the foot of the page:
     "3 things to mend: 2 of spelling, 1 of punctuation. 1 suggestion." """
+    if language == "es" or any(getattr(p, "_language", None) == "es" for p in problems):
+        from ._languages import spanish_tally
+        return spanish_tally(problems)
     errors = [p for p in problems if p.kind == "error"]
     cant_tell = [p for p in problems if p.kind == "warning" and p.category == "promises" and p.message.startswith("I can't tell")]
     suggestions = len(problems) - len(errors) - len(cant_tell)

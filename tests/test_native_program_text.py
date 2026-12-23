@@ -3,6 +3,7 @@ from __future__ import annotations
 import subprocess
 import sys
 import tempfile
+import unicodedata
 import unittest
 from pathlib import Path
 
@@ -36,7 +37,7 @@ def compare_program(source: str, tmp: Path) -> tuple[tuple[str, str, int], tuple
 
 def with_tables(harness):
     """The harness after the tables of an empty program, which the runtime needs."""
-    return emit_c_program(compile_source('Say "".')).split("int main(void)")[0] + harness
+    return emit_c_program(compile_source('Say "".')).split("int main(")[0] + harness
 
 
 class NativeProgramTextTests(unittest.TestCase):
@@ -45,6 +46,7 @@ class NativeProgramTextTests(unittest.TestCase):
             py_res, nat_res = compare_program(source, Path(folder))
             self.assertEqual(nat_res, py_res, f"Mismatch for:\n{source}\nPY: {py_res}\nC : {nat_res}")
 
+    @unittest.skipUnless(unicodedata.unidata_version == "15.0.0", "The tables follow Unicode 15.0.0")
     def test_unicode_tables_match_python_for_every_scalar(self) -> None:
         harness = r"""
 #include "es_program_text.h"

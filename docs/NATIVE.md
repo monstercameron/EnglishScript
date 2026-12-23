@@ -30,13 +30,14 @@ You need Clang or Zig. `pip install ziglang` is enough. The program can be a `.e
 - `If`, `Repeat`, `While`, `For each` and `Try` with everything it puts back;
 - `Whenever` and `Keep`;
 - questions to the person at the keyboard;
+- `Wait`, `Every`, `Meanwhile`, `At the same time`, `Whichever finishes first` and `Try` with a time limit, on the real clock;
 - libraries written in English, seeded randomness from the random library, and the parts of the system and dynamics libraries that only work something out.
 
-`For each ... at the same time:` runs on several cores when the compiler can prove that the result stays the same and there is enough work. `ES_WORKERS=1` in the environment turns that off.
+`For each ... at the same time:` runs on several cores when the compiler can prove that the result stays the same and there is enough work. `ES_WORKERS=1` in the environment turns that off. `ES_SIMULATED_TIME=1` lets a program that waits run through without waiting, which helps when you test it.
 
 ## What it refuses
 
-Questions to a model, judges, the page and tensors libraries, reading and writing files, the web, randomness without a seed, waiting and schedules, live upgrades, permissions, assumptions, lifecycles and values that expire. The message names the first one it finds:
+Questions to a model, judges, the page and tensors libraries, reading and writing files, the web, randomness without a seed, supervised workers, live upgrades, permissions, assumptions, lifecycles and values that expire. The message names the first one it finds:
 
 ```
 The native build doesn't support asking a model on line 3 yet.

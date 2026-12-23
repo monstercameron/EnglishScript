@@ -10,7 +10,7 @@ from .build import NativeBuildError, _find_compiler, _is_msvc_target, _is_zig, _
 
 COLUMN_RUNTIME = ("libesrt.c", "es_rat.c", "es_money.c")
 PROGRAM_PARTS = ("es_program", "es_program_asking", "es_program_choices", "es_program_libraries",
-                 "es_program_reactions", "es_program_text", "es_program_undoing", "es_program_units")
+                 "es_program_reactions", "es_program_text", "es_program_time", "es_program_undoing", "es_program_units")
 PROGRAM_RUNTIME = ("es_rat.c", "es_pool.c", *(f"{part}.c" for part in PROGRAM_PARTS))
 
 

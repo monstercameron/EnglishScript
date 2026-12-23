@@ -164,6 +164,27 @@ def _compute_module_signatures(module: Module, *, trap_on_error: bool = True) ->
                             can_fail_map[function.id] = True
                             changed = True
 
+    can_problem_map: dict[str, bool] = {}
+    for function in module.functions:
+        can_problem_map[function.id] = any(
+            ins.opcode == "fail" or (ins.opcode in {"div", "mod"} and "may_fail" in ins.effects)
+            for blk in function.blocks
+            for ins in blk.instructions
+        )
+    changed = True
+    while changed:
+        changed = False
+        for function in module.functions:
+            if can_problem_map[function.id]:
+                continue
+            for blk in function.blocks:
+                for ins in blk.instructions:
+                    if ins.opcode == "call" and ins.operands and isinstance(ins.operands[0], Literal):
+                        cid = ins.operands[0].value
+                        if can_problem_map.get(cid, False):
+                            can_problem_map[function.id] = True
+                            changed = True
+
     signatures: dict[str, dict] = {}
     for function in module.functions:
         i64_values, verified, nonzero_divs = analyses[function.id]
@@ -186,6 +207,7 @@ def _compute_module_signatures(module: Module, *, trap_on_error: bool = True) ->
             "ret_kind": ret_kind,
             "params": tuple(param_specs),
             "can_fail": can_fail_map[function.id],
+            "can_problem": can_problem_map[function.id],
             "has_err_out": has_err_out,
         }
     return signatures
@@ -196,7 +218,7 @@ def describe_llvm_signatures(module: Module, *, trap_on_error: bool = True) -> d
 
 
 class _FunctionEmitter:
-    def __init__(self, function: Function, metadata: _MetadataContext, signatures: dict[str, dict], *, trap_on_error: bool = True, emitted_attrs: dict[str, tuple[str, ...]] | None = None, kind_layouts: dict | None = None):
+    def __init__(self, function: Function, metadata: _MetadataContext, signatures: dict[str, dict], *, trap_on_error: bool = True, emitted_attrs: dict[str, tuple[str, ...]] | None = None, kind_layouts: dict | None = None, problem_lines: tuple = (), problem_teachings: dict[str, str] | None = None):
         self.function = function
         self.metadata = metadata
         self.signatures = signatures
@@ -204,6 +226,8 @@ class _FunctionEmitter:
         self.trap_on_error = trap_on_error
         self.emitted_attrs = emitted_attrs if emitted_attrs is not None else {}
         self.kind_layouts = dict(kind_layouts or {})
+        self.problem_lines = problem_lines
+        self.problem_teachings = dict(problem_teachings or {})
         self.lines: list[str] = []
         self.i64_values = self.sig["i64_values"]
         self.verified_intervals = self.sig["verified"]
@@ -216,6 +240,12 @@ class _FunctionEmitter:
         self.needs_fail_msg = False
         self.needs_fail_val_i64 = False
         self.needs_fail_val_rat = False
+        self.needs_problem_fail = False
+        self.needs_problem_val_i64 = False
+        self.needs_problem_val_rat = False
+        self.needs_problem_field = False
+        self.needs_trace = False
+        self.needs_is_whole = False
         definitions = [*function.params, *(instruction.result for block in function.blocks for instruction in block.instructions if instruction.result is not None)]
         self.ssa_names = {value.id: f"%es.v.{index}" for index, value in enumerate(definitions)}
         self.values = dict(self.ssa_names)
@@ -659,7 +689,31 @@ class _FunctionEmitter:
                 result.append(verified)
         return result
 
-    def _value_call(self, symbol: str, operands: tuple[str, ...], type_name: str, proof_meta: str | None = None) -> str:
+    def _inline_places_str(self, problem: dict | None) -> str:
+        if not problem:
+            return ""
+        lid = problem.get("line", -1)
+        places = []
+        for tid in problem.get("inline_trace", ()):
+            if 0 <= tid < len(self.problem_lines) and tid != lid and self.problem_lines[tid].place:
+                places.append(self.problem_lines[tid].place)
+        return "\n".join(places)
+
+    def _emit_problem_fail_call(self, problem: dict | None, fallback_msg: str) -> None:
+        if problem:
+            self.needs_problem_fail = True
+            lid = problem.get("line", -1)
+            msg_ptr = self._string_pointer(problem.get("message") or fallback_msg)
+            hint_ptr = self._string_pointer(problem.get("hint", ""))
+            rule_ptr = self._string_pointer(self.problem_teachings.get(problem.get("teach", ""), ""))
+            inline_ptr = self._string_pointer(self._inline_places_str(problem))
+            self._emit(f"call void @es_problem_fail(i32 {lid}, ptr {msg_ptr}, ptr {hint_ptr}, ptr {rule_ptr}, ptr {inline_ptr})")
+        else:
+            self.needs_fail_msg = True
+            msg_ptr = self._string_pointer(fallback_msg)
+            self._emit(f"call void @es_fail_message(ptr {msg_ptr})")
+
+    def _value_call(self, symbol: str, operands: tuple[str, ...], type_name: str, proof_meta: str | None = None, problem: dict | None = None) -> str:
         if type_name == "money":
             self.needs_money = True
             destroy_symbol = "es_money_destroy"
@@ -672,14 +726,12 @@ class _FunctionEmitter:
         success = self._temporary("rat.ok")
         suffix = f", {proof_meta}" if proof_meta else ""
         self._emit(f"{success} = call i1 @{symbol}(ptr {operands[0]}, ptr {operands[1]}, ptr {slot}){suffix}")
-        if symbol == "es_rat_divide" and self.trap_on_error:
+        if symbol in {"es_rat_divide", "es_money_divide_rational"} and self.trap_on_error:
             ok_label = self._label("div.ok")
             fail_label = self._label("div.fail")
             self._emit(f"br i1 {success}, label %{ok_label}, label %{fail_label}")
             self.lines.append(f"{fail_label}:")
-            self.needs_fail_msg = True
-            msg_ptr = self._string_pointer("I can't divide by zero.")
-            self._emit(f"call void @es_fail_message(ptr {msg_ptr})")
+            self._emit_problem_fail_call(problem, "I can't divide by zero.")
             self._emit("unreachable")
             self.lines.append(f"{ok_label}:")
             self.current_label = ok_label
@@ -760,16 +812,89 @@ class _FunctionEmitter:
             self._finish_phis()
         opcode = instruction.opcode
         result = instruction.result
+        if opcode == "is_whole":
+            if result is None or len(instruction.operands) != 1:
+                raise LLVMEmissionError("malformed 'is_whole' instruction")
+            val_op = instruction.operands[0]
+            if isinstance(val_op, Value) and val_op.id in self.i64_values:
+                name = self.ssa_names[result.id]
+                self._emit(f"{name} = xor i1 false, true")
+                self._define(instruction, name)
+                return
+            self.needs_rat = True
+            self.needs_is_whole = True
+            val_ptr, _ = self._value(val_op)
+            num_slot = self._alloca("i64", "whole.num")
+            den_slot = self._alloca("i64", "whole.den")
+            fl_slot = self._alloca("ptr", "whole.fl")
+            ord_slot = self._alloca("i64", "whole.ord")
+            is_small = self._temporary("whole.small")
+            self._emit(f"{is_small} = call i1 @es_rat_small(ptr {val_ptr}, ptr {num_slot}, ptr {den_slot})")
+            small_bb = self._label("whole.small")
+            big_bb = self._label("whole.big")
+            merge_bb = self._label("whole.done")
+            self._emit(f"br i1 {is_small}, label %{small_bb}, label %{big_bb}")
+            self.lines.append(f"{small_bb}:")
+            self.current_label = small_bb
+            den_v = self._temporary("whole.denv")
+            small_res = self._temporary("whole.sres")
+            self._emit(f"{den_v} = load i64, ptr {den_slot}")
+            self._emit(f"{small_res} = icmp eq i64 {den_v}, 1")
+            self._emit(f"br label %{merge_bb}")
+            self.lines.append(f"{big_bb}:")
+            self.current_label = big_bb
+            self._emit(f"store ptr null, ptr {fl_slot}")
+            fl_ok = self._temporary("whole.flok")
+            self._emit(f"{fl_ok} = call i1 @es_rat_floor(ptr {val_ptr}, ptr {fl_slot})")
+            self._branch_on_ok(fl_ok, "whole.fl.ok", "whole.fl.fail")
+            fl_ptr = self._temporary("whole.flptr")
+            self._emit(f"{fl_ptr} = load ptr, ptr {fl_slot}")
+            cmp_ok = self._temporary("whole.cmpok")
+            self._emit(f"{cmp_ok} = call i1 @es_rat_compare(ptr {val_ptr}, ptr {fl_ptr}, ptr {ord_slot})")
+            self._emit(f"call void @es_rat_destroy(ptr {fl_ptr})")
+            self._branch_on_ok(cmp_ok, "whole.cmp.ok", "whole.cmp.fail")
+            ord_v = self._temporary("whole.ordv")
+            big_res = self._temporary("whole.bres")
+            self._emit(f"{ord_v} = load i64, ptr {ord_slot}")
+            self._emit(f"{big_res} = icmp eq i64 {ord_v}, 0")
+            big_end = self.current_label
+            self._emit(f"br label %{merge_bb}")
+            self.lines.append(f"{merge_bb}:")
+            self.current_label = merge_bb
+            name = self.ssa_names[result.id]
+            self._emit(f"{name} = phi i1 [ {small_res}, %{small_bb} ], [ {big_res}, %{big_end} ]")
+            self._define(instruction, name)
+            return
         if opcode == "fail":
             if self.trap_on_error:
+                prob = instruction.problem
                 if len(instruction.operands) == 1:
-                    self.needs_fail_msg = True
-                    msg_ptr = self._string_pointer(instruction.operands[0].value)
-                    self._emit(f"call void @es_fail_message(ptr {msg_ptr})")
+                    self._emit_problem_fail_call(prob, instruction.operands[0].value)
                 elif len(instruction.operands) == 2:
                     val_op, suffix_lit = instruction.operands
                     suffix_ptr = self._string_pointer(suffix_lit.value)
-                    if isinstance(val_op, Value) and val_op.id in self.i64_values:
+                    if prob:
+                        lid = prob.get("line", -1)
+                        prefix_ptr = self._string_pointer(prob.get("prefix", ""))
+                        hint_ptr = self._string_pointer(prob.get("hint", ""))
+                        rule_ptr = self._string_pointer(self.problem_teachings.get(prob.get("teach", ""), ""))
+                        inline_ptr = self._string_pointer(self._inline_places_str(prob))
+                        if isinstance(val_op, Value) and val_op.id in self.i64_values:
+                            self.needs_problem_val_i64 = True
+                            v_str, _ = self._value(val_op)
+                            self._emit(
+                                f"call void @es_problem_fail_val_i64(i32 {lid}, ptr {prefix_ptr}, i64 {v_str}, "
+                                f"ptr {suffix_ptr}, ptr {hint_ptr}, ptr {rule_ptr}, ptr {inline_ptr})"
+                            )
+                        else:
+                            self.needs_problem_val_rat = True
+                            self.needs_rat = True
+                            v_str, _ = self._value(val_op)
+                            self._emit(
+                                f"call void @es_problem_fail_val_rat(i32 {lid}, ptr {prefix_ptr}, ptr {v_str}, "
+                                f"ptr {suffix_ptr}, ptr {hint_ptr}, ptr {rule_ptr}, ptr {inline_ptr})"
+                            )
+                    elif isinstance(val_op, Value) and val_op.id in self.i64_values:
                         self.needs_fail_val_i64 = True
                         v_str, _ = self._value(val_op)
                         self._emit(f"call void @es_fail_value_i64(i64 {v_str}, ptr {suffix_ptr})")
@@ -778,6 +903,64 @@ class _FunctionEmitter:
                         self.needs_rat = True
                         v_str, _ = self._value(val_op)
                         self._emit(f"call void @es_fail_value_rat(ptr {v_str}, ptr {suffix_ptr})")
+                elif len(instruction.operands) == 4:
+                    thing_op, msg_lit, old_op, new_op = instruction.operands
+                    self.needs_problem_field = True
+                    prob = prob or {}
+                    lid = prob.get("line", -1)
+                    kname = thing_kind_name(thing_op.type)
+                    layout = self.kind_layouts[kname]
+                    kty = _kind_llvm_type(kname)
+                    thing_ptr, _ = self._value(thing_op)
+                    name_gep = self._temporary("thing.name.gep")
+                    name_ptr = self._temporary("thing.name")
+                    self._emit(f"{name_gep} = getelementptr inbounds {kty}, ptr {thing_ptr}, i32 0, i32 {len(layout.fields)}")
+                    self._emit(f"{name_ptr} = load ptr, ptr {name_gep}")
+                    msg_ptr = self._string_pointer(msg_lit.value)
+                    prop_ptr = self._string_pointer(prob.get("prop", ""))
+                    rule_ptr = self._string_pointer(self.problem_teachings.get(prob.get("teach", ""), ""))
+                    inline_ptr = self._string_pointer(self._inline_places_str(prob))
+                    if old_op.id in self.i64_values and new_op.id in self.i64_values:
+                        ov, _ = self._value(old_op)
+                        nv, _ = self._value(new_op)
+                        self._emit(
+                            f"call void @es_problem_fail_field(i32 {lid}, ptr {msg_ptr}, ptr {name_ptr}, ptr {prop_ptr}, "
+                            f"i32 0, i64 {ov}, ptr null, i64 {nv}, ptr null, ptr {rule_ptr}, ptr {inline_ptr})"
+                        )
+                    elif old_op.type in {"number", "percent"}:
+                        self.needs_rat = True
+                        optr, _, _ = self._as_rat_ptr(old_op)
+                        nptr, _, _ = self._as_rat_ptr(new_op)
+                        self._emit(
+                            f"call void @es_problem_fail_field(i32 {lid}, ptr {msg_ptr}, ptr {name_ptr}, ptr {prop_ptr}, "
+                            f"i32 1, i64 0, ptr {optr}, i64 0, ptr {nptr}, ptr {rule_ptr}, ptr {inline_ptr})"
+                        )
+                    elif old_op.type == "money":
+                        self.needs_money = True
+                        optr, _ = self._value(old_op)
+                        nptr, _ = self._value(new_op)
+                        self._emit(
+                            f"call void @es_problem_fail_field(i32 {lid}, ptr {msg_ptr}, ptr {name_ptr}, ptr {prop_ptr}, "
+                            f"i32 2, i64 0, ptr {optr}, i64 0, ptr {nptr}, ptr {rule_ptr}, ptr {inline_ptr})"
+                        )
+                    elif old_op.type == "yes or no":
+                        ov, _ = self._value(old_op)
+                        nv, _ = self._value(new_op)
+                        oz = self._temporary("fail.obool")
+                        nz = self._temporary("fail.nbool")
+                        self._emit(f"{oz} = zext i1 {ov} to i64")
+                        self._emit(f"{nz} = zext i1 {nv} to i64")
+                        self._emit(
+                            f"call void @es_problem_fail_field(i32 {lid}, ptr {msg_ptr}, ptr {name_ptr}, ptr {prop_ptr}, "
+                            f"i32 3, i64 {oz}, ptr null, i64 {nz}, ptr null, ptr {rule_ptr}, ptr {inline_ptr})"
+                        )
+                    else:
+                        optr, _ = self._value(old_op)
+                        nptr, _ = self._value(new_op)
+                        self._emit(
+                            f"call void @es_problem_fail_field(i32 {lid}, ptr {msg_ptr}, ptr {name_ptr}, ptr {prop_ptr}, "
+                            f"i32 4, i64 0, ptr {optr}, i64 0, ptr {nptr}, ptr {rule_ptr}, ptr {inline_ptr})"
+                        )
                 else:
                     raise LLVMEmissionError("malformed 'fail' instruction")
             else:
@@ -789,6 +972,7 @@ class _FunctionEmitter:
             return
         if opcode == "alloc_thing":
             kname = instruction.operands[0].value
+            display_name = instruction.operands[1].value if len(instruction.operands) > 1 else ""
             layout = self.kind_layouts[kname]
             kty = _kind_llvm_type(kname)
             slot = self._alloca(kty, f"thing.{_identifier(kname)}")
@@ -801,6 +985,10 @@ class _FunctionEmitter:
                     self._emit(f"store i1 false, ptr {gep}")
                 else:
                     self._emit(f"store ptr null, ptr {gep}")
+            name_gep = self._temporary("thing.name.init")
+            name_ptr = self._string_pointer(display_name)
+            self._emit(f"{name_gep} = getelementptr inbounds {kty}, ptr {slot}, i32 0, i32 {len(layout.fields)}")
+            self._emit(f"store ptr {name_ptr}, ptr {name_gep}")
             self.allocated_things.append((slot, kname))
             self._define(instruction, slot)
             return
@@ -911,12 +1099,18 @@ class _FunctionEmitter:
                 llvm_args.append(f"ptr {err_slot}")
             arg_list = ", ".join(llvm_args)
             callee_ret_llvm = callee_sig["ret_llvm"]
+            call_line = (instruction.problem or {}).get("call_line", -1) if (self.trap_on_error and callee_sig["can_problem"]) else -1
+            if call_line >= 0:
+                self.needs_trace = True
+                self._emit(f"call void @es_trace_push(i32 {call_line})")
             if callee_ret_llvm == "void":
                 self._emit(f"call void @{callee_sig['symbol']}({arg_list})")
                 call_val = None
             else:
                 call_val = self._temporary("call.res")
                 self._emit(f"{call_val} = call {callee_ret_llvm} @{callee_sig['symbol']}({arg_list})")
+            if call_line >= 0:
+                self._emit("call void @es_trace_pop()")
             for boxed in temp_ptrs:
                 self._release_temporary_rational(boxed)
             if err_slot is not None:
@@ -937,7 +1131,7 @@ class _FunctionEmitter:
                 elif res_is_i64 and not callee_sig["ret_is_i64"]:
                     raise LLVMEmissionError(f"call to {callee_id!r} returns boxed rational for i64 result")
                 else:
-                    if not res_is_i64 and callee_ret_llvm == "ptr":
+                    if not res_is_i64 and result.type in {"number", "percent", "money"}:
                         call_slot = self._alloca("ptr", "call.ret.slot")
                         self.temporary_value_slots.append(call_slot)
                         destroy_sym = "es_money_destroy" if result.type == "money" else "es_rat_destroy"
@@ -1106,7 +1300,7 @@ class _FunctionEmitter:
                 elif opcode == "mul" and left_type == "money" and right_type in {"number", "percent"}:
                     value = self._value_call("es_money_scale_rational", (left, right), "money")
                 elif opcode == "div" and left_type == "money" and right_type in {"number", "percent"}:
-                    value = self._value_call("es_money_divide_rational", (left, right), "money")
+                    value = self._value_call("es_money_divide_rational", (left, right), "money", problem=instruction.problem)
                 else:
                     raise LLVMEmissionError(f"LLVM backend does not support money {opcode!r} for {left_type!r} and {right_type!r}")
             elif result.type in {"number", "percent"} and left_type == right_type == result.type:
@@ -1120,7 +1314,10 @@ class _FunctionEmitter:
                         self._emit(f"{nz} = icmp ne i64 {raw_r}, 0")
                         self._emit(f"call void @llvm.assume(i1 noundef {nz}), {md}")
                     proof_meta = self.metadata.proof(self.nonzero_divs[result.id], uses_assume=False)
-                value = self._value_call(symbol, (left, right), result.type, proof_meta=proof_meta)
+                value = self._value_call(
+                    symbol, (left, right), result.type, proof_meta=proof_meta,
+                    problem=(instruction.problem if opcode == "div" else None),
+                )
             else:
                 raise LLVMEmissionError(f"LLVM backend does not support {opcode!r} for {left_type!r} and {right_type!r}")
             if left_tmp:
@@ -1269,13 +1466,18 @@ class _FunctionEmitter:
         body_lines = self.lines[1:]
         has_trap_or_exit = any(
             sym in ln for ln in body_lines
-            for sym in ("@llvm.trap(", "@exit(", "@es_fail_message(", "@es_fail_value_i64(", "@es_fail_value_rat(")
+            for sym in (
+                "@llvm.trap(", "@exit(", "@es_fail_message(", "@es_fail_value_i64(", "@es_fail_value_rat(",
+                "@es_problem_fail(", "@es_problem_fail_val_i64(", "@es_problem_fail_val_rat(", "@es_problem_fail_field(",
+            )
         )
         runtime_mem_calls = (
             "@es_rat_create(", "@es_rat_retain(", "@es_rat_add(", "@es_rat_subtract(",
             "@es_rat_multiply(", "@es_rat_divide(", "@es_rat_destroy(", "@es_rat_format(",
-            "@es_rat_compare(", "@es_money_", "@malloc(", "@free(", "@puts(", "@fflush(", "@exit(",
+            "@es_rat_compare(", "@es_rat_small(", "@es_rat_floor(", "@es_money_", "@malloc(", "@free(", "@puts(", "@fflush(", "@exit(",
             "@es_fail_message(", "@es_fail_value_i64(", "@es_fail_value_rat(",
+            "@es_problem_fail(", "@es_problem_fail_val_i64(", "@es_problem_fail_val_rat(", "@es_problem_fail_field(",
+            "@es_trace_push(", "@es_trace_pop(",
         )
         has_runtime_mem = any(sym in ln for ln in body_lines for sym in runtime_mem_calls)
         has_field_store = any(
@@ -1381,7 +1583,17 @@ class _FunctionEmitter:
             self.needs_trap,
             self.strings,
             verified_attrs,
-            (self.needs_fail_msg, self.needs_fail_val_i64, self.needs_fail_val_rat),
+            (
+                self.needs_fail_msg,
+                self.needs_fail_val_i64,
+                self.needs_fail_val_rat,
+                self.needs_problem_fail,
+                self.needs_problem_val_i64,
+                self.needs_problem_val_rat,
+                self.needs_problem_field,
+                self.needs_trace,
+                self.needs_is_whole,
+            ),
         )
 
 
@@ -1406,6 +1618,8 @@ def emit_llvm(module: Module, *, trap_on_error: bool = True) -> str:
     verify_module(verification_module)
     signatures = _compute_module_signatures(module, trap_on_error=trap_on_error)
     kind_layouts = {k.name: k for k in getattr(module, "kinds", ())}
+    problem_lines = tuple(getattr(module, "problem_lines", ()))
+    problem_teachings = dict(getattr(module, "problem_teachings", ()))
     metadata = _MetadataContext()
     declarations: set[str] = set()
     strings: dict[str, bytes] = {}
@@ -1417,9 +1631,16 @@ def emit_llvm(module: Module, *, trap_on_error: bool = True) -> str:
     needs_fail_msg = False
     needs_fail_val_i64 = False
     needs_fail_val_rat = False
+    needs_problem_fail = False
+    needs_problem_val_i64 = False
+    needs_problem_val_rat = False
+    needs_problem_field = False
+    needs_trace = False
+    needs_is_whole = False
     for function in module.functions:
         emitted, needs_rat, function_needs_money, function_needs_output, fn_needs_trap, function_strings, fn_attrs, fail_flags = _FunctionEmitter(
-            function, metadata, signatures, trap_on_error=trap_on_error, emitted_attrs=emitted_attrs, kind_layouts=kind_layouts
+            function, metadata, signatures, trap_on_error=trap_on_error, emitted_attrs=emitted_attrs,
+            kind_layouts=kind_layouts, problem_lines=problem_lines, problem_teachings=problem_teachings,
         ).emit()
         emitted_attrs[function.id] = fn_attrs
         functions.append(emitted)
@@ -1430,6 +1651,12 @@ def emit_llvm(module: Module, *, trap_on_error: bool = True) -> str:
         needs_fail_msg = needs_fail_msg or fail_flags[0]
         needs_fail_val_i64 = needs_fail_val_i64 or fail_flags[1]
         needs_fail_val_rat = needs_fail_val_rat or fail_flags[2]
+        needs_problem_fail = needs_problem_fail or fail_flags[3]
+        needs_problem_val_i64 = needs_problem_val_i64 or fail_flags[4]
+        needs_problem_val_rat = needs_problem_val_rat or fail_flags[5]
+        needs_problem_field = needs_problem_field or fail_flags[6]
+        needs_trace = needs_trace or fail_flags[7]
+        needs_is_whole = needs_is_whole or fail_flags[8]
         if needs_rat:
             declarations.update({
                 "declare i1 @es_rat_create(i64, i64, ptr)",
@@ -1453,6 +1680,11 @@ def emit_llvm(module: Module, *, trap_on_error: bool = True) -> str:
                     "declare void @free(ptr)",
                     "declare void @llvm.trap() cold noreturn nounwind",
                 })
+    if needs_is_whole:
+        declarations.update({
+            "declare i1 @es_rat_small(ptr, ptr, ptr)",
+            "declare i1 @es_rat_floor(ptr, ptr)",
+        })
     if needs_money:
         declarations.update({
             "declare i1 @es_money_create_ratio(i64, i64, ptr)",
@@ -1478,6 +1710,19 @@ def emit_llvm(module: Module, *, trap_on_error: bool = True) -> str:
         declarations.add("declare void @es_fail_value_i64(i64, ptr) cold noreturn")
     if needs_fail_val_rat:
         declarations.add("declare void @es_fail_value_rat(ptr, ptr) cold noreturn")
+    if needs_problem_fail:
+        declarations.add("declare void @es_problem_fail(i32, ptr, ptr, ptr, ptr) cold noreturn")
+    if needs_problem_val_i64:
+        declarations.add("declare void @es_problem_fail_val_i64(i32, ptr, i64, ptr, ptr, ptr, ptr) cold noreturn")
+    if needs_problem_val_rat:
+        declarations.add("declare void @es_problem_fail_val_rat(i32, ptr, ptr, ptr, ptr, ptr, ptr) cold noreturn")
+    if needs_problem_field:
+        declarations.add("declare void @es_problem_fail_field(i32, ptr, ptr, ptr, i32, i64, ptr, i64, ptr, ptr, ptr) cold noreturn")
+    if needs_trace:
+        declarations.update({
+            "declare void @es_trace_push(i32)",
+            "declare void @es_trace_pop()",
+        })
     if needs_output:
         declarations.update({
             "declare i32 @puts(ptr)",
@@ -1492,7 +1737,7 @@ def emit_llvm(module: Module, *, trap_on_error: bool = True) -> str:
         functions = [re.sub(r"!(\d+)", remap, function) for function in functions]
     output = [f'source_filename = "{_string_literal(module.name)[2:-1]}"']
     for layout in getattr(module, "kinds", ()):
-        ftypes = ", ".join(_llvm_type(ftype, is_i64=f_is_i64) for _fn, ftype, _fp, f_is_i64 in layout.fields)
+        ftypes = ", ".join([*(_llvm_type(ftype, is_i64=f_is_i64) for _fn, ftype, _fp, f_is_i64 in layout.fields), "ptr"])
         output.append(f"{_kind_llvm_type(layout.name)} = type {{ {ftypes} }}")
     for name, data in sorted(strings.items()):
         output.append(f"{name} = private unnamed_addr constant [{len(data)} x i8] {_string_literal(data)}, align 1")

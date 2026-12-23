@@ -1,0 +1,10 @@
+This chapter shares only knight, brave, seasoned and reward.
+
+A knight has a courage (number) and a purse (money).
+A knight can be brave.
+A knight is seasoned when its courage is greater than 5.
+A knight's purse is never less than $0.00.
+
+To reward a hero (knight) with a coin (money):
+  This verb works only when hero's purse is at least $0.00 and coin is at least $0.00.
+  Set hero's purse to hero's purse plus coin.

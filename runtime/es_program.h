@@ -6,10 +6,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define ES_STRAND_SUPPORT 1
+
 enum { ES_NOTHING, ES_BOOL, ES_NUMBER, ES_BIG, ES_TEXT, ES_LIST, ES_SET, ES_MAP, ES_RECORD, ES_CHOICE, ES_THING };
 
 enum { ES_T_RULE, ES_T_ZERO, ES_T_COUNT, ES_T_MISSING_ITEM, ES_T_REMOVED, ES_T_DEPTH, ES_T_LOOP, ES_T_ANSWER,
-       ES_T_FAIL, ES_T_ROUNDING, ES_T_EXAMPLE, ES_T_KEEP_ROUNDS, ES_T_COUNTED };
+       ES_T_FAIL, ES_T_ROUNDING, ES_T_EXAMPLE, ES_T_KEEP_ROUNDS, ES_T_TIME, ES_T_TIMEOUT, ES_T_INTERRUPTION,
+       ES_T_STUCK, ES_T_COUNTED };
 
 typedef struct es_object es_object;
 
@@ -49,6 +52,7 @@ typedef struct {
     int line, teach, own, trace[5], traces;
     const char *problem;
     bool recoverable;
+    void *limit_owner;
 } es_problem;
 
 typedef struct es_frame {
@@ -91,6 +95,24 @@ extern void (*es_hook_change)(esv thing, int field, esv value);
 extern void (*es_hook_try)(es_attempt *attempt);
 extern void (*es_hook_tried)(es_attempt *attempt);
 extern void (*es_hook_failed)(es_attempt *attempt);
+extern bool (*es_hook_say)(esv text, bool to_error);
+extern void (*es_hook_settle)(void);
+extern void (*es_hook_end)(int status);
+
+typedef struct {
+    es_frame *top_frame;
+    es_attempt *top_attempt;
+    es_object **pool;
+    size_t pool_count, pool_capacity;
+    void *undo;
+    size_t undo_count, undo_capacity;
+    int undoing, depth, line;
+    es_problem now;
+} es_strand_ctx;
+
+void es_strand_save(es_strand_ctx *ctx);
+void es_strand_load(const es_strand_ctx *ctx);
+void es_strand_ctx_free(es_strand_ctx *ctx);
 
 void es_drain(size_t mark);
 void es_release_object(es_object *object);

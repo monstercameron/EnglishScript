@@ -23,13 +23,14 @@ from ._c_libraries import Libraries
 from ._c_reactions import Reactions
 from ._c_runtime import PROGRAM_PARTS, PROGRAM_RUNTIME, build_source
 from ._c_text import Text
+from ._c_time import Time
 from ._c_undoing import Undoing
 from ._c_units import Units
 from ._parallel_loops import parallel_loop
 from .ir import UnsupportedSemanticsError
 
 TEACHINGS = ("rule_broken", "zero", "count", "missing_item", "removed", "depth", "loop_limit", "answer_paths", "fail",
-             "rounding", "example", "keep_rounds")
+             "rounding", "example", "keep_rounds", "time", "timeout", "interruption", "stuck")
 SHOWN_AS = {"number": "n", "money": "m", "percent": "p", "truth": "b", "yes or no": "b", "text": "t"}
 CONDITIONS = (SCmp, SBetween, SBool, SNot, SIn, SInColl, SIsNone, SIsKind, SIsWhole, SAdj, SQuant, STextTest, SPositions)
 TEXT_TESTS = {"contains": "c", "starts with": "s", "ends with": "e"}
@@ -116,7 +117,7 @@ class Function:
         return f"v[{self.locals - 1}]"
 
 
-class CProgram(Asking, Choices, Libraries, Text, Undoing, Units, Reactions):
+class CProgram(Asking, Choices, Libraries, Text, Time, Undoing, Units, Reactions):
     def __init__(self, program, source_name):
         self.program = program
         self.compiler = program.compiler
@@ -173,9 +174,14 @@ class CProgram(Asking, Choices, Libraries, Text, Undoing, Units, Reactions):
         for step in self.program.steps:
             self.top_statement(getattr(step, "sym", None), getattr(step, "line", None))
         body = self.function_text("static void program(void)", main, -1, False, "es_leave(&f);")
-        return "\n".join([*self.tables(), *self.declarations, "", *self.functions, *body, "",
-                          "int main(int argc, char **argv) {", "    es_libraries_args(argc, argv);",
-                          *self.first_values(), "    return es_start(program);", "}", ""])
+        if self.has_time():
+            entry = ["static void program_timed(void) { es_time_run(program); }", "",
+                     "int main(int argc, char **argv) {", "    es_libraries_args(argc, argv);",
+                     *self.first_values(), "    return es_start(program_timed);", "}", ""]
+        else:
+            entry = ["int main(int argc, char **argv) {", "    es_libraries_args(argc, argv);",
+                     *self.first_values(), "    return es_start(program);", "}", ""]
+        return "\n".join([*self.tables(), *self.declarations, "", *self.functions, *body, "", *entry])
 
     def survey(self):
         compiler = self.compiler
@@ -192,7 +198,7 @@ class CProgram(Asking, Choices, Libraries, Text, Undoing, Units, Reactions):
                            ("allowances", "allowances")):
             if getattr(compiler, name, None) and not any(name in part.supports for part in CProgram.__bases__):
                 refuse(what)
-        if getattr(compiler, "timed", False) and not getattr(compiler, "parallel_safety_checks", ()):
+        if getattr(compiler, "timed", False) and not any("timed" in part.supports for part in CProgram.__bases__) and not getattr(compiler, "parallel_safety_checks", ()):
             refuse("time")
         for name in ("amounts", "forgettable_fields", "expiring_fields"):
             if getattr(compiler.structured, name, None):
@@ -908,6 +914,7 @@ class CProgram(Asking, Choices, Libraries, Text, Undoing, Units, Reactions):
     def statement_SAssign(self, step, line):
         if step.lifecycle_spec is not None:
             refuse("a change of a lifecycle", line)
+        held_add = bool(detail_of(step).get("held_add")) and self.has_time() and self.time_shared()
         if step.target_kind == "var":
             self.need_type(step.val_type or "nothing", line)
             if self.grows_itself(step):
@@ -915,11 +922,28 @@ class CProgram(Asking, Choices, Libraries, Text, Undoing, Units, Reactions):
                 with self.indented(f"if (!es_list_grow(&{place}, {item})) {{"):
                     self.store(step.target, f"es_list_add({place}, {item})", line)
                 return
-            self.store(step.target, self.value(step.expr, line), line, new=bool(step.name) or str(step.target).startswith("\0inside:"))
+            is_new = bool(step.name) or str(step.target).startswith("\0inside:")
+            if held_add and not is_new and step.target not in self.now.names:
+                place = self.place(step.target, line)
+                old_v = self.now.local()
+                self.put(f"es_set(&{old_v}, {place});")
+                self.store(step.target, self.value(step.expr, line), line, new=False)
+                self.put(f"es_time_note_add(&{place}, es_subtract({place}, {old_v}));")
+                return
+            self.store(step.target, self.value(step.expr, line), line, new=is_new)
             return
         kind = self.compiler.kinds.get(base(getattr(step.target, "type_", "") or ""))
         if step.target_kind != "field" or kind is None or kind.is_record or step.prop not in kind.fields:
             refuse("this change", line)
+        if held_add:
+            value = self.value(step.expr, line)
+            thing = self.value(step.target, line)
+            old_v = self.now.local()
+            fid = self.fields[step.prop]
+            self.put(f"es_set(&{old_v}, *es_field({thing}, {fid}));")
+            self.change(kind, thing, step.prop, value, line)
+            self.put(f"es_time_note_add(es_field({thing}, {fid}), es_subtract(*es_field({thing}, {fid}), {old_v}));")
+            return
         value = self.value(step.expr, line)
         thing = self.value(step.target, line)
         self.change(kind, thing, step.prop, value, line)
@@ -1147,18 +1171,14 @@ class CProgram(Asking, Choices, Libraries, Text, Undoing, Units, Reactions):
         self.put("es_tidy(f.pool);")
 
     def statement_SOpaque(self, step, line):
-        loop = getattr(step, "loop", None)
-        if loop is None:
-            detail = detail_of(step)
-            if detail.get("verb") and detail.get("library"):
-                refuse(f'"{detail["verb"]}" from the {detail["library"]} library', line)
-            refuse(step.reason or "this sentence", line)
-        if loop.kind != "each" or detail_of(loop).get("limit") is not None:
-            refuse("this sentence", line)
-        if any(type(node) in (SOutput, SCall) for node in nodes(loop.body)):
-            refuse("saying something or running a verb for each thing at the same time", line)
-        self.each_loop(loop, line)
-        self.put(f"stop_{self.loop_name(loop.loop_id)}: __attribute__((unused));")
+        if self.time_opaque(step, line):
+            return
+        if self.for_each_together(step, line):
+            return
+        detail = detail_of(step)
+        if detail.get("verb") and detail.get("library"):
+            refuse(f'"{detail["verb"]}" from the {detail["library"]} library', line)
+        refuse(step.reason or "this sentence", line)
 
     def each_loop(self, step, line):
         detail = detail_of(step)
@@ -1207,6 +1227,8 @@ class CProgram(Asking, Choices, Libraries, Text, Undoing, Units, Reactions):
         self.put("}")
 
     def statement_STry(self, step, line):
+        if self.time_try(step, line):
+            return
         if step.retry_count_sym is not None or step.retry_wait_sym is not None:
             self.try_with_retries(step, line)
             return
@@ -1384,6 +1406,7 @@ class CProgram(Asking, Choices, Libraries, Text, Undoing, Units, Reactions):
         for (above, below), place in self.numbers.items():
             out.append(f'    {place} = es_hold(es_written("{above}", "{below}"));')
         out += self.other_first_values()
+        out += self.time_first_values()
         return out + ["    (void)g;", "    (void)k;", "    (void)big;", "    es_tidy(0);"]
 
 

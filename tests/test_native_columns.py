@@ -485,13 +485,13 @@ Say Arthur's health.
                 "no symbolic group detail",
             ),
             (
-                "Seed randomness bare SNoop",
+                "Seed randomness",
                 (
                     "Use the random library.\n"
                     "A box has a count (number).\n"
                     'Seed randomness from "abc".\n'
                 ),
-                "does not support",
+                "not yet support",
             ),
             (
                 "For example SNoop",

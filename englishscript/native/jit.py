@@ -72,12 +72,19 @@ _RAT_SYMBOLS = {
     "es_rat_divide",
     "es_rat_compare",
     "es_rat_format",
+    "es_rat_small",
+    "es_rat_floor",
     "es_rat_destroy",
 }
-_HOST_SYMBOLS = _RAT_SYMBOLS | {"puts", "fflush", "exit", "malloc", "free", "es_fail_message", "es_fail_value_i64", "es_fail_value_rat"}
+_HOST_SYMBOLS = _RAT_SYMBOLS | {
+    "puts", "fflush", "exit", "malloc", "free",
+    "es_fail_message", "es_fail_value_i64", "es_fail_value_rat",
+    "es_trace_push", "es_trace_pop",
+    "es_problem_fail", "es_problem_fail_val_i64", "es_problem_fail_val_rat", "es_problem_fail_field",
+}
 _INTRINSICS = {"llvm.trap", "llvm.assume"}
 _OPS = {
-    "const", "copy", "phi", "add", "sub", "mul", "div", "mod", "neg", "abs",
+    "const", "copy", "phi", "add", "sub", "mul", "div", "mod", "neg", "abs", "is_whole",
     "eq", "ne", "lt", "le", "gt", "ge", "and", "or", "not", "output",
     "jump", "branch", "return", "call",
 }
@@ -1359,6 +1366,8 @@ class _Runtime:
             symbols[name] = self._callback(ctypes.CFUNCTYPE(boolean, ptr, ptr, ptr), lambda a, b, out, operation=operation: self._new(operation(self._get(a), self._get(b)), out))
         symbols["es_rat_compare"] = self._callback(ctypes.CFUNCTYPE(boolean, ptr, ptr, ptr), self._compare)
         symbols["es_rat_format"] = self._callback(ctypes.CFUNCTYPE(boolean, ptr, ptr, i64, ptr), self._format)
+        symbols["es_rat_small"] = self._callback(ctypes.CFUNCTYPE(boolean, ptr, ptr, ptr), self._small)
+        symbols["es_rat_floor"] = self._callback(ctypes.CFUNCTYPE(boolean, ptr, ptr), self._floor)
         symbols["es_rat_destroy"] = self._callback(ctypes.CFUNCTYPE(void, ptr), self._destroy)
         symbols["puts"] = self._callback(ctypes.CFUNCTYPE(ctypes.c_int, ptr), self._puts)
         symbols["fflush"] = self._callback(ctypes.CFUNCTYPE(ctypes.c_int, ptr), lambda _: 0)
@@ -1366,9 +1375,31 @@ class _Runtime:
         symbols["es_fail_message"] = self._callback(ctypes.CFUNCTYPE(void, ptr), lambda _msg: self._exit(1))
         symbols["es_fail_value_i64"] = self._callback(ctypes.CFUNCTYPE(void, i64, ptr), lambda _v, _s: self._exit(1))
         symbols["es_fail_value_rat"] = self._callback(ctypes.CFUNCTYPE(void, ptr, ptr), lambda _v, _s: self._exit(1))
+        symbols["es_trace_push"] = self._callback(ctypes.CFUNCTYPE(void, ctypes.c_int32), lambda _lid: None)
+        symbols["es_trace_pop"] = self._callback(ctypes.CFUNCTYPE(void), lambda: None)
+        symbols["es_problem_fail"] = self._callback(ctypes.CFUNCTYPE(void, ctypes.c_int32, ptr, ptr, ptr, ptr), lambda *_a: self._exit(1))
+        symbols["es_problem_fail_val_i64"] = self._callback(ctypes.CFUNCTYPE(void, ctypes.c_int32, ptr, i64, ptr, ptr, ptr, ptr), lambda *_a: self._exit(1))
+        symbols["es_problem_fail_val_rat"] = self._callback(ctypes.CFUNCTYPE(void, ctypes.c_int32, ptr, ptr, ptr, ptr, ptr, ptr), lambda *_a: self._exit(1))
+        symbols["es_problem_fail_field"] = self._callback(ctypes.CFUNCTYPE(void, ctypes.c_int32, ptr, ptr, ptr, ctypes.c_int32, i64, ptr, i64, ptr, ptr, ptr), lambda *_a: self._exit(1))
         symbols["malloc"] = self._callback(ctypes.CFUNCTYPE(ptr, ctypes.c_uint64), self._malloc)
         symbols["free"] = self._callback(ctypes.CFUNCTYPE(void, ptr), self._free)
         return symbols
+
+    def _small(self, address, num_out, den_out):
+        if not address or address not in self.values or not num_out or not den_out:
+            return False
+        v = self.values[address]
+        if _I64_MIN <= v.numerator <= _I64_MAX and 1 <= v.denominator <= _I64_MAX:
+            ctypes.c_int64.from_address(num_out).value = v.numerator
+            ctypes.c_int64.from_address(den_out).value = v.denominator
+            return True
+        return False
+
+    def _floor(self, address, out):
+        if not address or address not in self.values or not out:
+            return False
+        v = self.values[address]
+        return self._new(Fraction(math.floor(v), 1), out)
 
     def _retain(self, address, out):
         if not address or address not in self.values or not out:

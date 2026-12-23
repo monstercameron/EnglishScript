@@ -36,6 +36,9 @@ void (*es_hook_change)(esv thing, int field, esv value);
 void (*es_hook_try)(es_attempt *attempt);
 void (*es_hook_tried)(es_attempt *attempt);
 void (*es_hook_failed)(es_attempt *attempt);
+bool (*es_hook_say)(esv text, bool to_error);
+void (*es_hook_settle)(void);
+void (*es_hook_end)(int status);
 
 static es_object **pool;
 static size_t pool_capacity;
@@ -544,6 +547,7 @@ bool es_text_test(esv text, esv part, char how) {
 }
 
 void es_say(esv text, bool to_error) {
+    if (es_hook_say && es_hook_say(text, to_error)) return;
     FILE *stream = to_error ? stderr : stdout;
     if (to_error) fflush(stdout);
     fwrite(bytes_of(text), 1, text.u.object->count, stream);
@@ -1150,7 +1154,11 @@ void es_failed(es_attempt *attempt) {
 
 static void print_problem(void) {
     fflush(stdout);
-    fprintf(stderr, "\n%s\n\n  %s\n", es_lines[es_now.line].head, bytes_of(es_now.message));
+    if (es_now.line >= 0) {
+        fprintf(stderr, "\n%s\n\n  %s\n", es_lines[es_now.line].head, bytes_of(es_now.message));
+    } else {
+        fprintf(stderr, "\nWhile running:\n\n  %s\n", bytes_of(es_now.message));
+    }
     if (es_now.hint.tag == ES_TEXT && es_now.hint.u.object->count) {
         const char *from = bytes_of(es_now.hint);
         while (from) {
@@ -1160,7 +1168,7 @@ static void print_problem(void) {
         }
     }
     for (int at = 0; at < es_now.traces; at++) fprintf(stderr, "  (while doing %s)\n", es_lines[es_now.trace[at]].place);
-    fputs(es_lines[es_now.line].after, stderr);
+    if (es_now.line >= 0) fputs(es_lines[es_now.line].after, stderr);
     if (es_teachings[es_now.teach].rule[0]) fprintf(stderr, "%s\n", es_teachings[es_now.teach].rule);
 }
 
@@ -1204,9 +1212,48 @@ _Noreturn void es_fail_again(esv message, esv hint, const es_problem *before) {
 void es_examples(void) { examples++; }
 
 _Noreturn void es_end(int status) {
+    if (es_hook_end) es_hook_end(status);
     fflush(stdout);
     if (examples) fprintf(stderr, "\n(%d example%s checked.)\n", examples, examples == 1 ? "" : "s");
     exit(status);
+}
+
+void es_strand_save(es_strand_ctx *ctx) {
+    ctx->top_frame = es_top_frame;
+    ctx->top_attempt = es_top_attempt;
+    ctx->pool = pool;
+    ctx->pool_count = es_pool_count;
+    ctx->pool_capacity = pool_capacity;
+    ctx->undo = undo;
+    ctx->undo_count = undo_count;
+    ctx->undo_capacity = undo_capacity;
+    ctx->undoing = undoing;
+    ctx->depth = depth;
+    ctx->line = es_line;
+    ctx->now = es_now;
+}
+
+void es_strand_load(const es_strand_ctx *ctx) {
+    es_top_frame = ctx->top_frame;
+    es_top_attempt = ctx->top_attempt;
+    pool = ctx->pool;
+    es_pool_count = ctx->pool_count;
+    pool_capacity = ctx->pool_capacity;
+    undo = (es_undo *)ctx->undo;
+    undo_count = ctx->undo_count;
+    undo_capacity = ctx->undo_capacity;
+    undoing = ctx->undoing;
+    depth = ctx->depth;
+    es_line = ctx->line;
+    es_now = ctx->now;
+}
+
+void es_strand_ctx_free(es_strand_ctx *ctx) {
+    free(ctx->pool);
+    free(ctx->undo);
+    es_let_go(ctx->now.message);
+    es_let_go(ctx->now.hint);
+    memset(ctx, 0, sizeof *ctx);
 }
 
 _Noreturn void es_end_with(esv status) {

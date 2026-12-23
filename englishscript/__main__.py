@@ -660,10 +660,10 @@ def main(argv=None):
                 print("I couldn't read a valid controlled-language glossary.", file=sys.stderr)
                 return 1
         try:
-            parsed = parse_with_meta(source, args.language, glossary)
+            parsed = parse_with_meta(source, args.language, glossary, folder=folder)
             controlled_program = parsed.program
             if args.translate_to:
-                lowered = lower_with_map(source, args.language, glossary)
+                lowered = lower_with_map(source, args.language, glossary, folder=folder)
                 try:
                     compile_source(lowered.source, folder, args.file)
                 except EnglishError as error:
@@ -675,10 +675,11 @@ def main(argv=None):
                     source_language=args.language,
                     glossary=glossary,
                     header=parsed.had_header,
+                    folder=folder,
                 )
                 sys.stdout.write(translated)
                 return 0
-            source = lower_with_map(source, args.language, glossary).source
+            source = lower_with_map(source, args.language, glossary, folder=folder).source
         except ControlledLanguageError as error:
             print(str(error), file=sys.stderr)
             return 1
@@ -1464,7 +1465,8 @@ def lint_file(filename, source, as_json, folder=None, *, style="mixed"):
         if item.get("hint"):
             print(f"    {item['hint']}")
         print()
-    print(tally(problems))  # at the foot, as a teacher writes it
+    from ._languages import detect_language
+    print(tally(problems, language=detect_language(source)))
     return 1 if errors else 0
 
 

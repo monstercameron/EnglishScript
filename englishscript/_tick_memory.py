@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 
 from .lexer import EnglishError
-from .prover import SConst, SField, SUnknown, SVar
+from .prover import SConst, SField, SUnknown, SVar, detailed
 from .runtime import Thing
 
 
@@ -95,5 +95,6 @@ def primary(compiler, s):
     context['used'] = True
     result = Expr(value.type, lambda env: _read(env.get(key), symbol))
     compiler.propagate_privacy(result, value)
-    result.sym = SUnknown(value.type, 'a value at the start of this tick')
+    result.sym = detailed(SUnknown(value.type, 'a value at the start of this tick'),
+                          exact=('tick_start', (key, symbol)))
     return compiler.stamp(s, result, start)

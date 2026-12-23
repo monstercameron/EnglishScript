@@ -969,7 +969,7 @@ def parallel_loop(generator, step, line, source) -> bool:
     if not isinstance(step, SLoop) or step.kind != "each" or step.item_slot is None:
         return False
     detail = detail_of(step)
-    if "group" not in detail or detail.get("limit") is not None:
+    if "group" not in detail or detail.get("limit") is not None or detail.get("limit_sym") is not None:
         return False
     group = detail["group"]
     pos_slot = detail.get("position")

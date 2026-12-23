@@ -1,0 +1,11 @@
+Este capítulo está escrito en español.
+Este capítulo comparte solo caballero, valiente, veterano y premiar.
+
+Un caballero tiene un valor (número) y un bolso (dinero).
+Un caballero puede ser valiente.
+Un caballero es veterano cuando su valor es mayor que 5.
+El bolso de un caballero nunca es menor que $0.00.
+
+Para premiar un heroe (caballero) con una moneda (dinero):
+  Este verbo solo funciona cuando el bolso de heroe es al menos $0.00 y moneda es al menos $0.00.
+  Fije el bolso de heroe al bolso de heroe más moneda.

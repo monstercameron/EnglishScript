@@ -236,6 +236,26 @@ def _c11_module_signatures(module) -> dict[str, dict]:
                                 if param.id not in bucket:
                                     bucket.add(param.id)
                                     changed = True
+    can_problem_map: dict[str, bool] = {}
+    for function in module.functions:
+        can_problem_map[function.id] = any(
+            ins.opcode == "fail" or (ins.opcode in {"div", "mod"} and "may_fail" in ins.effects)
+            for blk in function.blocks
+            for ins in blk.instructions
+        )
+    changed = True
+    while changed:
+        changed = False
+        for function in module.functions:
+            if can_problem_map[function.id]:
+                continue
+            for blk in function.blocks:
+                for ins in blk.instructions:
+                    if ins.opcode == "call" and ins.operands and getattr(ins.operands[0], "type", None) == "function":
+                        cid = ins.operands[0].value
+                        if can_problem_map.get(cid, False):
+                            can_problem_map[function.id] = True
+                            changed = True
     sigs: dict[str, dict] = {}
     for function in module.functions:
         i64_values, verified, nonzero_divs = analyses[function.id]
@@ -253,6 +273,7 @@ def _c11_module_signatures(module) -> dict[str, dict]:
             "ret_is_i64": ret_is_i64,
             "ret_type": function.return_type,
             "params": params,
+            "can_problem": can_problem_map[function.id],
         }
     return sigs
 
@@ -267,7 +288,29 @@ def _c11_prototype(function, sig: dict) -> str:
     return f"static bool {sig['symbol']}({param_str})"
 
 
-def _emit_function(function, signatures: dict[str, dict], kind_layouts: dict) -> list[str]:
+def _inline_places_text(problem: dict | None, problem_lines: tuple) -> str:
+    if not problem:
+        return ""
+    line_id = problem.get("line", -1)
+    places = []
+    for lid in problem.get("inline_trace", ()):
+        if 0 <= lid < len(problem_lines) and lid != line_id and problem_lines[lid].place:
+            places.append(problem_lines[lid].place)
+    return "\n".join(places)
+
+
+def _c11_problem_call(problem: dict | None, fallback_msg: str, teachings: dict[str, str], problem_lines: tuple) -> str:
+    if not problem:
+        return f"fputs({_c_string(fallback_msg + chr(10))}, stderr); fflush(stderr);"
+    lid = problem.get("line", -1)
+    msg = problem.get("message") or fallback_msg
+    hint = problem.get("hint", "")
+    rule = teachings.get(problem.get("teach", ""), "")
+    inline_places = _inline_places_text(problem, problem_lines)
+    return f"es_report_problem({lid}, {_c_string(msg)}, {_c_string(hint)}, {_c_string(rule)}, {_c_string(inline_places)});"
+
+
+def _emit_function(function, signatures: dict[str, dict], kind_layouts: dict, teachings: dict[str, str], problem_lines: tuple) -> list[str]:
     sig = signatures[function.id]
     is_entry = sig["is_entry"]
     constant_rationals = _constant_rationals(function)
@@ -453,12 +496,19 @@ def _emit_function(function, signatures: dict[str, dict], kind_layouts: dict) ->
                         raise C11EmissionError(f"C11 backend does not support money {opcode} with types {operand_types!r}")
                     lines.extend(_release_lines(target, "    ", instruction.result.type))
                     cleanup = " ".join(f"es_rat_destroy({t});" for t in temps)
+                    div_report = (
+                        _c11_problem_call(instruction.problem, "I can't divide by zero.", teachings, problem_lines) + " "
+                        if opcode == "div" and "may_fail" in instruction.effects else ""
+                    )
                     if temps:
-                        lines.append(f"  if (!{call}) {{ {cleanup} goto es_fail; }}")
+                        lines.append(f"  if (!{call}) {{ {cleanup} {div_report}goto es_fail; }}")
                         for t in temps:
                             lines.append(f"  es_rat_destroy({t});")
                     else:
-                        lines.append(f"  if (!{call}) goto es_fail;")
+                        if div_report:
+                            lines.append(f"  if (!{call}) {{ {div_report}goto es_fail; }}")
+                        else:
+                            lines.append(f"  if (!{call}) goto es_fail;")
                 elif _is_number(instruction.result.type):
                     if any(_is_money(type_name) for type_name in operand_types):
                         raise C11EmissionError(f"C11 backend does not support {opcode} between money and {instruction.result.type!r}")
@@ -474,17 +524,21 @@ def _emit_function(function, signatures: dict[str, dict], kind_layouts: dict) ->
                         right = _materialize_i64_operand(right_op, names, i64_values, "es_tmp_r", lines, temps)
                         function_name = {"add": "add", "sub": "subtract", "mul": "multiply", "div": "divide"}[opcode]
                         lines.extend(_release_lines(target, "    ", instruction.result.type))
+                        div_report = (
+                            _c11_problem_call(instruction.problem, "I can't divide by zero.", teachings, problem_lines)
+                            if opcode == "div" else ""
+                        )
                         if temps:
                             cleanup = " ".join(f"es_rat_destroy({t});" for t in temps)
                             if opcode == "div":
-                                lines.append(f"  if (!es_rat_divide({left}, {right}, &{target})) {{ {cleanup} fputs(\"I can't divide by zero.\\n\", stderr); fflush(stderr); goto es_fail; }}")
+                                lines.append(f"  if (!es_rat_divide({left}, {right}, &{target})) {{ {cleanup} {div_report} goto es_fail; }}")
                             else:
                                 lines.append(f"  if (!es_rat_{function_name}({left}, {right}, &{target})) {{ {cleanup} goto es_fail; }}")
                             for t in temps:
                                 lines.append(f"  es_rat_destroy({t});")
                         else:
                             if opcode == "div":
-                                lines.append(f"  if (!es_rat_divide({left}, {right}, &{target})) {{ fputs(\"I can't divide by zero.\\n\", stderr); fflush(stderr); goto es_fail; }}")
+                                lines.append(f"  if (!es_rat_divide({left}, {right}, &{target})) {{ {div_report} goto es_fail; }}")
                             else:
                                 lines.append(f"  if (!es_rat_{function_name}({left}, {right}, &{target})) goto es_fail;")
                 else:
@@ -567,41 +621,93 @@ def _emit_function(function, signatures: dict[str, dict], kind_layouts: dict) ->
                     lines.append(f"  if (!es_money_scale({_operand(instruction.operands[0], names)}, INT64_C(-1), INT64_C(1), &{target})) goto es_fail;")
                 else:
                     raise C11EmissionError(f"C11 backend does not support {opcode!r} for {instruction.result.type!r}")
+            elif opcode == "is_whole":
+                if instruction.result is None or len(instruction.operands) != 1:
+                    raise C11EmissionError("Malformed is_whole instruction")
+                val_op = instruction.operands[0]
+                target = _op_result(instruction, names)
+                if val_op.id in i64_values:
+                    lines.append(f"  {target} = true;")
+                else:
+                    lines.append(f"  {target} = es_rat_is_whole({_operand(val_op, names)});")
             elif opcode == "fail":
+                prob = instruction.problem or {}
+                lid = prob.get("line", -1)
+                hint = prob.get("hint", "")
+                rule = teachings.get(prob.get("teach", ""), "")
+                inline_places = _inline_places_text(prob, problem_lines)
                 if len(instruction.operands) == 1:
-                    lines.append(f"  fputs({_c_string(instruction.operands[0].value)}, stderr);")
-                    lines.append("  fputc('\\n', stderr);")
-                    lines.append("  fflush(stderr);")
+                    msg = instruction.operands[0].value
+                    lines.append(
+                        f"  es_report_problem({lid}, {_c_string(msg)}, {_c_string(hint)}, {_c_string(rule)}, {_c_string(inline_places)});"
+                    )
                     lines.append("  goto es_fail;")
                 elif len(instruction.operands) == 2:
                     val_op, suffix_lit = instruction.operands
+                    prefix = prob.get("prefix", "")
                     if val_op.id in i64_values:
-                        lines.append(f"  fprintf(stderr, \"%lld%s\\n\", (long long){_operand(val_op, names)}, {_c_string(suffix_lit.value)});")
-                        lines.append("  fflush(stderr);")
-                        lines.append("  goto es_fail;")
+                        lines.append(
+                            f"  es_report_problem_val_i64({lid}, {_c_string(prefix)}, {_operand(val_op, names)}, "
+                            f"{_c_string(suffix_lit.value)}, {_c_string(hint)}, {_c_string(rule)}, {_c_string(inline_places)});"
+                        )
                     else:
-                        val_name = _operand(val_op, names)
-                        lines.extend([
-                            "  int64_t es_req_f = 0;",
-                            f"  es_rat_format({val_name}, NULL, 0, &es_req_f);",
-                            "  if (es_req_f > 0) {",
-                            "    char *es_fbuf = (char *)malloc((size_t)es_req_f);",
-                            "    if (es_fbuf != NULL && es_rat_format(" + val_name + ", es_fbuf, es_req_f, &es_req_f)) {",
-                            f"      fprintf(stderr, \"%s%s\\n\", es_fbuf, {_c_string(suffix_lit.value)});",
-                            "    }",
-                            "    free(es_fbuf);",
-                            "  }",
-                            "  fflush(stderr);",
-                            "  goto es_fail;",
-                        ])
+                        lines.append(
+                            f"  es_report_problem_val_rat({lid}, {_c_string(prefix)}, {_operand(val_op, names)}, "
+                            f"{_c_string(suffix_lit.value)}, {_c_string(hint)}, {_c_string(rule)}, {_c_string(inline_places)});"
+                        )
+                    lines.append("  goto es_fail;")
+                elif len(instruction.operands) == 4:
+                    thing_op, msg_lit, old_op, new_op = instruction.operands
+                    prop_name = prob.get("prop", "")
+                    thing_name_expr = f"{_operand(thing_op, names)}->es_name"
+                    val_type = old_op.type
+                    if old_op.id in i64_values and new_op.id in i64_values:
+                        lines.append(
+                            f"  es_report_problem_field({lid}, {_c_string(msg_lit.value)}, {thing_name_expr}, "
+                            f"{_c_string(prop_name)}, 0, {_operand(old_op, names)}, NULL, {_operand(new_op, names)}, NULL, "
+                            f"{_c_string(rule)}, {_c_string(inline_places)});"
+                        )
+                    elif _is_number(val_type):
+                        temps = []
+                        old_r = _materialize_i64_operand(old_op, names, i64_values, "es_tmp_fo", lines, temps)
+                        new_r = _materialize_i64_operand(new_op, names, i64_values, "es_tmp_fn", lines, temps)
+                        lines.append(
+                            f"  es_report_problem_field({lid}, {_c_string(msg_lit.value)}, {thing_name_expr}, "
+                            f"{_c_string(prop_name)}, 1, 0, {old_r}, 0, {new_r}, "
+                            f"{_c_string(rule)}, {_c_string(inline_places)});"
+                        )
+                        for t in temps:
+                            lines.append(f"  es_rat_destroy({t});")
+                    elif _is_money(val_type):
+                        lines.append(
+                            f"  es_report_problem_field({lid}, {_c_string(msg_lit.value)}, {thing_name_expr}, "
+                            f"{_c_string(prop_name)}, 2, 0, {_operand(old_op, names)}, 0, {_operand(new_op, names)}, "
+                            f"{_c_string(rule)}, {_c_string(inline_places)});"
+                        )
+                    elif _is_boolean(val_type):
+                        lines.append(
+                            f"  es_report_problem_field({lid}, {_c_string(msg_lit.value)}, {thing_name_expr}, "
+                            f"{_c_string(prop_name)}, 3, (int64_t)({_operand(old_op, names)} ? 1 : 0), NULL, "
+                            f"(int64_t)({_operand(new_op, names)} ? 1 : 0), NULL, "
+                            f"{_c_string(rule)}, {_c_string(inline_places)});"
+                        )
+                    else:
+                        lines.append(
+                            f"  es_report_problem_field({lid}, {_c_string(msg_lit.value)}, {thing_name_expr}, "
+                            f"{_c_string(prop_name)}, 4, 0, {_operand(old_op, names)}, 0, {_operand(new_op, names)}, "
+                            f"{_c_string(rule)}, {_c_string(inline_places)});"
+                        )
+                    lines.append("  goto es_fail;")
                 else:
                     raise C11EmissionError("Malformed fail instruction")
             elif opcode == "alloc_thing":
                 kname = instruction.operands[0].value
+                display_name = instruction.operands[1].value if len(instruction.operands) > 1 else ""
                 sname = _kind_struct_name(kname)
                 target = _op_result(instruction, names)
                 lines.append(f"  {target} = ({sname} *)calloc(1, sizeof({sname}));")
                 lines.append(f"  if ({target} == NULL) goto es_fail;")
+                lines.append(f"  {target}->es_name = {_c_string(display_name)};")
                 allocated_things.append((target, kname))
             elif opcode == "get_field":
                 thing_op, field_lit, _perm_lit = instruction.operands
@@ -663,6 +769,10 @@ def _emit_function(function, signatures: dict[str, dict], kind_layouts: dict) ->
                     else:
                         c_args.append(_operand(arg_op, names))
                 cleanup = " ".join(f"es_rat_destroy({t});" for t in temps)
+                call_line = (instruction.problem or {}).get("call_line", -1) if callee_sig["can_problem"] else -1
+                if call_line >= 0:
+                    lines.append(f"  es_trace_push({call_line});")
+                pop_stmt = "es_trace_pop(); " if call_line >= 0 else ""
                 if instruction.result is not None:
                     target = _op_result(instruction, names)
                     target_is_i64 = instruction.result.id in i64_values
@@ -671,25 +781,38 @@ def _emit_function(function, signatures: dict[str, dict], kind_layouts: dict) ->
                         c_args.append("&es_call_i64")
                         call_expr = f"{callee_sig['symbol']}({', '.join(c_args)})"
                         lines.extend(_release_lines(target, "    ", instruction.result.type))
+                        lines.append(f"  bool es_call_ok = {call_expr};")
+                        if call_line >= 0:
+                            lines.append("  es_trace_pop();")
                         if temps:
-                            lines.append(f"  if (!{call_expr} || !es_rat_create(es_call_i64, INT64_C(1), &{target})) {{ {cleanup} goto es_fail; }}")
+                            lines.append(f"  if (!es_call_ok || !es_rat_create(es_call_i64, INT64_C(1), &{target})) {{ {cleanup} goto es_fail; }}")
                         else:
-                            lines.append(f"  if (!{call_expr} || !es_rat_create(es_call_i64, INT64_C(1), &{target})) goto es_fail;")
+                            lines.append(f"  if (!es_call_ok || !es_rat_create(es_call_i64, INT64_C(1), &{target})) goto es_fail;")
                     else:
                         if not target_is_i64 and (_is_number(instruction.result.type) or _is_money(instruction.result.type)):
                             lines.extend(_release_lines(target, "    ", instruction.result.type))
                         c_args.append(f"&{target}")
                         call_expr = f"{callee_sig['symbol']}({', '.join(c_args)})"
                         if temps:
-                            lines.append(f"  if (!{call_expr}) {{ {cleanup} goto es_fail; }}")
+                            lines.append(f"  if (!{call_expr}) {{ {pop_stmt}{cleanup} goto es_fail; }}")
                         else:
-                            lines.append(f"  if (!{call_expr}) goto es_fail;")
+                            if pop_stmt:
+                                lines.append(f"  if (!{call_expr}) {{ {pop_stmt}goto es_fail; }}")
+                            else:
+                                lines.append(f"  if (!{call_expr}) goto es_fail;")
+                        if call_line >= 0:
+                            lines.append("  es_trace_pop();")
                 else:
                     call_expr = f"{callee_sig['symbol']}({', '.join(c_args)})"
                     if temps:
-                        lines.append(f"  if (!{call_expr}) {{ {cleanup} goto es_fail; }}")
+                        lines.append(f"  if (!{call_expr}) {{ {pop_stmt}{cleanup} goto es_fail; }}")
                     else:
-                        lines.append(f"  if (!{call_expr}) goto es_fail;")
+                        if pop_stmt:
+                            lines.append(f"  if (!{call_expr}) {{ {pop_stmt}goto es_fail; }}")
+                        else:
+                            lines.append(f"  if (!{call_expr}) goto es_fail;")
+                    if call_line >= 0:
+                        lines.append("  es_trace_pop();")
                 for t in temps:
                     lines.append(f"  es_rat_destroy({t});")
             elif opcode == "output":
@@ -828,6 +951,7 @@ def emit_c11(module) -> str:
         "#include <stdint.h>",
         "#include <stdio.h>",
         "#include <stdlib.h>",
+        "#include <string.h>",
         "typedef struct es_rat es_rat_t;",
         "typedef struct es_money es_money_t;",
         "bool es_rat_create(int64_t numerator, int64_t denominator, es_rat_t **out);",
@@ -838,6 +962,8 @@ def emit_c11(module) -> str:
         "bool es_rat_divide(const es_rat_t *a, const es_rat_t *b, es_rat_t **out);",
         "bool es_rat_compare(const es_rat_t *a, const es_rat_t *b, int64_t *ordering);",
         "bool es_rat_format(const es_rat_t *value, char *buffer, int64_t capacity, int64_t *required);",
+        "bool es_rat_small(const es_rat_t *value, int64_t *numerator, int64_t *denominator);",
+        "bool es_rat_floor(const es_rat_t *value, es_rat_t **out);",
         "void es_rat_destroy(es_rat_t *value);",
         "bool es_money_create_cents(int64_t cents, es_money_t **out);",
         "bool es_money_create_ratio(int64_t numerator, int64_t denominator, es_money_t **out);",
@@ -851,6 +977,173 @@ def emit_c11(module) -> str:
         "bool es_money_format(const es_money_t *value, char *buffer, int64_t capacity, int64_t *required);",
         "void es_money_destroy(es_money_t *value);",
     ]
+    needs_is_whole = any(
+        ins.opcode == "is_whole"
+        for fn in module.functions
+        for block in fn.blocks
+        for ins in block.instructions
+    )
+    if needs_is_whole:
+        lines.extend([
+            "static bool es_rat_is_whole(const es_rat_t *value) {",
+            "  int64_t num = 0, den = 0;",
+            "  if (es_rat_small(value, &num, &den)) return den == 1;",
+            "  es_rat_t *fl = NULL;",
+            "  int64_t ord = 1;",
+            "  if (!es_rat_floor(value, &fl)) return false;",
+            "  bool ok = es_rat_compare(value, fl, &ord);",
+            "  es_rat_destroy(fl);",
+            "  return ok && ord == 0;",
+            "}",
+        ])
+    has_problem_code = any(sig["can_problem"] for sig in signatures.values())
+    problem_lines = tuple(getattr(module, "problem_lines", ()))
+    teachings = dict(getattr(module, "problem_teachings", ()))
+    if has_problem_code:
+        has_rat_runtime = any(
+            v.type in {"number", "percent", "money"}
+            for fn in module.functions
+            for v in (
+                *fn.params,
+                *(ins.result for blk in fn.blocks for ins in blk.instructions if ins.result is not None),
+            )
+        )
+        has_money_runtime = any(
+            v.type == "money"
+            for fn in module.functions
+            for v in (
+                *fn.params,
+                *(ins.result for blk in fn.blocks for ins in blk.instructions if ins.result is not None),
+            )
+        )
+        lines.append("typedef struct { const char *head; const char *place; const char *after; } es_problem_line_t;")
+        if problem_lines:
+            lines.append("static const es_problem_line_t es_problem_lines[] = {")
+            for pl in problem_lines:
+                lines.append(f"  {{{_c_string(pl.head)}, {_c_string(pl.place)}, {_c_string(pl.after)}}},")
+            lines.append("};")
+        else:
+            lines.append('static const es_problem_line_t es_problem_lines[] = {{"", "", ""}};')
+        lines.extend([
+            f"static const int32_t es_problem_line_count = {len(problem_lines)};",
+            "static int32_t es_trace_stack[64];",
+            "static int32_t es_trace_depth = 0;",
+            "static void es_trace_push(int32_t lid) { if (es_trace_depth < 64) es_trace_stack[es_trace_depth] = lid; es_trace_depth++; }",
+            "static void es_trace_pop(void) { if (es_trace_depth > 0) es_trace_depth--; }",
+            "static void es_fmt_i64_commas(int64_t val, char *out, size_t cap) {",
+            "  char raw[32];",
+            "  uint64_t mag = val < 0 ? (uint64_t)(-(val + 1)) + 1u : (uint64_t)val;",
+            "  int n = 0;",
+            "  do { raw[n++] = (char)('0' + (mag % 10u)); mag /= 10u; } while (mag > 0);",
+            "  size_t pos = 0;",
+            "  if (val < 0 && pos + 1 < cap) out[pos++] = '-';",
+            "  for (int i = n - 1; i >= 0 && pos + 1 < cap; i--) {",
+            "    out[pos++] = raw[i];",
+            "    if (i > 0 && (i % 3) == 0 && pos + 1 < cap) out[pos++] = ',';",
+            "  }",
+            "  out[pos] = '\\0';",
+            "}",
+            "static void es_report_problem(int32_t lid, const char *msg, const char *hint, const char *rule, const char *inline_places) {",
+            "  fflush(stdout);",
+            "  if (lid >= 0 && lid < es_problem_line_count && es_problem_lines[lid].head[0]) {",
+            "    fprintf(stderr, \"\\n%s\\n\\n  %s\\n\", es_problem_lines[lid].head, msg ? msg : \"\");",
+            "  } else {",
+            "    fprintf(stderr, \"%s\\n\", msg ? msg : \"\");",
+            "    fflush(stderr);",
+            "    return;",
+            "  }",
+            "  if (hint && hint[0]) {",
+            "    const char *from = hint;",
+            "    while (from) {",
+            "      const char *end = strchr(from, '\\n');",
+            "      fprintf(stderr, \"  %.*s\\n\", (int)(end ? (size_t)(end - from) : strlen(from)), from);",
+            "      from = end ? end + 1 : NULL;",
+            "    }",
+            "  }",
+            "  int32_t printed = 0;",
+            "  if (inline_places && inline_places[0]) {",
+            "    const char *from = inline_places;",
+            "    while (from && printed < 5) {",
+            "      const char *end = strchr(from, '\\n');",
+            "      size_t len = end ? (size_t)(end - from) : strlen(from);",
+            "      if (len > 0) { fprintf(stderr, \"  (while doing %.*s)\\n\", (int)len, from); printed++; }",
+            "      from = end ? end + 1 : NULL;",
+            "    }",
+            "  }",
+            "  int32_t top = es_trace_depth < 64 ? es_trace_depth : 64;",
+            "  for (int32_t i = top - 1; i >= 0 && printed < 5; i--) {",
+            "    int32_t tlid = es_trace_stack[i];",
+            "    if (tlid >= 0 && tlid < es_problem_line_count && tlid != lid && es_problem_lines[tlid].place[0]) {",
+            "      fprintf(stderr, \"  (while doing %s)\\n\", es_problem_lines[tlid].place);",
+            "      printed++;",
+            "    }",
+            "  }",
+            "  fputs(es_problem_lines[lid].after, stderr);",
+            "  if (rule && rule[0]) fprintf(stderr, \"%s\\n\", rule);",
+            "  fflush(stderr);",
+            "}",
+            "static void es_report_problem_val_i64(int32_t lid, const char *prefix, int64_t val, const char *suffix, const char *hint, const char *rule, const char *inline_places) {",
+            "  char numbuf[48];",
+            "  es_fmt_i64_commas(val, numbuf, sizeof(numbuf));",
+            "  size_t need = strlen(prefix ? prefix : \"\") + strlen(numbuf) + strlen(suffix ? suffix : \"\") + 1;",
+            "  char *buf = (char *)malloc(need);",
+            "  if (buf != NULL) {",
+            "    snprintf(buf, need, \"%s%s%s\", prefix ? prefix : \"\", numbuf, suffix ? suffix : \"\");",
+            "    es_report_problem(lid, buf, hint, rule, inline_places);",
+            "    free(buf);",
+            "  }",
+            "}",
+            "static char *es_dup_fmt_value(int32_t kind, int64_t iv, const void *pv) {",
+            "  if (kind == 0) { char *b = (char *)malloc(48); if (b) es_fmt_i64_commas(iv, b, 48); return b; }",
+            "  if (kind == 3) { const char *s = iv ? \"yes\" : \"no\"; char *b = (char *)malloc(4); if (b) strcpy(b, s); return b; }",
+            "  if (kind == 4) { const char *s = pv ? (const char *)pv : \"\"; char *b = (char *)malloc(strlen(s) + 1); if (b) strcpy(b, s); return b; }",
+        ])
+        if has_rat_runtime:
+            lines.extend([
+                "  if (kind == 1 && pv != NULL) {",
+                "    int64_t req = 0; es_rat_format((const es_rat_t *)pv, NULL, 0, &req);",
+                "    if (req > 0) { char *b = (char *)malloc((size_t)req); if (b && es_rat_format((const es_rat_t *)pv, b, req, &req)) return b; free(b); }",
+                "  }",
+            ])
+        if has_money_runtime:
+            lines.extend([
+                "  if (kind == 2 && pv != NULL) {",
+                "    int64_t req = 0; es_money_format((const es_money_t *)pv, NULL, 0, &req);",
+                "    if (req > 0) { char *b = (char *)malloc((size_t)req); if (b && es_money_format((const es_money_t *)pv, b, req, &req)) return b; free(b); }",
+                "  }",
+            ])
+        lines.extend([
+            "  char *b = (char *)malloc(1); if (b) b[0] = '\\0'; return b;",
+            "}",
+            "static void es_report_problem_val_rat(int32_t lid, const char *prefix, const es_rat_t *val, const char *suffix, const char *hint, const char *rule, const char *inline_places) {",
+            "  char *vstr = es_dup_fmt_value(1, 0, val);",
+            "  size_t need = strlen(prefix ? prefix : \"\") + strlen(vstr ? vstr : \"\") + strlen(suffix ? suffix : \"\") + 1;",
+            "  char *buf = (char *)malloc(need);",
+            "  if (buf != NULL) {",
+            "    snprintf(buf, need, \"%s%s%s\", prefix ? prefix : \"\", vstr ? vstr : \"\", suffix ? suffix : \"\");",
+            "    es_report_problem(lid, buf, hint, rule, inline_places);",
+            "    free(buf);",
+            "  }",
+            "  free(vstr);",
+            "}",
+            "static void es_report_problem_field(int32_t lid, const char *msg, const char *tname, const char *prop, int32_t kind, int64_t o_i64, const void *o_ptr, int64_t n_i64, const void *n_ptr, const char *rule, const char *inline_places) {",
+            "  char *os = es_dup_fmt_value(kind, o_i64, o_ptr);",
+            "  char *ns = es_dup_fmt_value(kind, n_i64, n_ptr);",
+            "  const char *tn = tname ? tname : \"\";",
+            "  const char *pn = prop ? prop : \"\";",
+            "  size_t need = strlen(tn) + strlen(pn) + strlen(os ? os : \"\") + strlen(ns ? ns : \"\") + 40;",
+            "  char *hbuf = (char *)malloc(need);",
+            "  if (hbuf != NULL) {",
+            "    snprintf(hbuf, need, \"(%s's %s is %s and would become %s.)\", tn, pn, os ? os : \"\", ns ? ns : \"\");",
+            "    es_report_problem(lid, msg, hbuf, rule, inline_places);",
+            "    free(hbuf);",
+            "  }",
+            "  free(os);",
+            "  free(ns);",
+            "}",
+            "(void)es_trace_push; (void)es_trace_pop; (void)es_report_problem_val_i64; (void)es_report_problem_val_rat; (void)es_report_problem_field;",
+        ])
+        lines.pop()
     if any(ins.opcode == "parallel_sum" for fn in module.functions for block in fn.blocks for ins in block.instructions):
         lines.extend([
             "#include <stdatomic.h>",
@@ -871,11 +1164,11 @@ def emit_c11(module) -> str:
             f"{_c_type(ftype, f_is_i64)} f_{_identifier(fname)};"
             for fname, ftype, _is_perm, f_is_i64 in layout.fields
         )
-        lines.append(f"typedef struct {{ {field_decls} }} {_kind_struct_name(layout.name)};")
+        lines.append(f"typedef struct {{ {field_decls} const char *es_name; }} {_kind_struct_name(layout.name)};")
     for function in module.functions:
         lines.append(_c11_prototype(function, signatures[function.id]) + ";")
     for function in module.functions:
-        lines.extend(_emit_function(function, signatures, kind_layouts))
+        lines.extend(_emit_function(function, signatures, kind_layouts, teachings, problem_lines))
     if any(signatures[fn.id]["is_entry"] for fn in module.functions):
         lines.extend(["int main(void) {", "  return es_main();", "}"])
     return "\n".join(lines) + "\n"

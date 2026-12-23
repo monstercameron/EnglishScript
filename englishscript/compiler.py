@@ -55,6 +55,7 @@ from . import _policy_syntax as policy_syntax
 from . import _role_views as role_views
 from . import _ai_syntax as ai_syntax
 from . import _parallel_safety as parallel_safety
+from . import _free_threads as free_threads
 from . import _allowance as allowance_syntax
 from . import _profiles as profile_syntax
 from ._decision_resume import DecisionSuspended
@@ -2177,6 +2178,7 @@ class Effects:
         self.direct_unmocked_effects = {}
         self.direct_asks_user = None
         self.direct_reads_external = None
+        self.direct_non_random_external = None
         self.direct_waits = None
         self.direct_ends = None
         self.debounced = False
@@ -4294,6 +4296,10 @@ class Compiler:
                 self.current_reaction_effects.direct_unmocked_effects.setdefault(cat, ln)
         if self.current_find_effects is not None:
             self.current_find_effects.direct_effects.setdefault(cat, ln)
+        for rec in self.recorders:
+            rec.direct_effects.setdefault(cat, ln)
+            if unmocked:
+                rec.direct_unmocked_effects.setdefault(cat, ln)
         for ab in self.atomic_stack:
             ab.direct_effects.setdefault(cat, ln)
         for pt in self.property_test_stack:
@@ -4323,6 +4329,9 @@ class Compiler:
             self.current_reaction_effects.direct_asks_user = ln
         if self.current_find_effects is not None and self.current_find_effects.direct_asks_user is None:
             self.current_find_effects.direct_asks_user = ln
+        for rec in self.recorders:
+            if rec.direct_asks_user is None:
+                rec.direct_asks_user = ln
         for pt in self.property_test_stack:
             if pt.direct_asks_user is None:
                 pt.direct_asks_user = ln
@@ -4338,6 +4347,9 @@ class Compiler:
             self.current_reaction_effects.direct_waits = ln
         if self.current_find_effects is not None and self.current_find_effects.direct_waits is None:
             self.current_find_effects.direct_waits = ln
+        for rec in self.recorders:
+            if rec.direct_waits is None:
+                rec.direct_waits = ln
         for ab in self.atomic_stack:
             if ab.direct_waits is None:
                 ab.direct_waits = ln
@@ -4346,18 +4358,29 @@ class Compiler:
                 pt.direct_waits = ln
         counterfactual_syntax.record_counterfactual_wait(self, ln)
 
-    def record_read_external(self, line=None, *, replayable=False):
+    def record_read_external(self, line=None, *, replayable=False, random_draw=False):
         ln = line or self.line
         if not replayable:
             self.replay_barriers.setdefault("outside information", ln)
-        if self.verb is not None and self.verb.direct_reads_external is None:
-            self.verb.direct_reads_external = ln
-        if self.workout is not None and self.workout.direct_reads_external is None:
-            self.workout.direct_reads_external = ln
+        if self.verb is not None:
+            if self.verb.direct_reads_external is None:
+                self.verb.direct_reads_external = ln
+            if not random_draw and getattr(self.verb, "direct_non_random_external", None) is None:
+                self.verb.direct_non_random_external = ln
+        if self.workout is not None:
+            if self.workout.direct_reads_external is None:
+                self.workout.direct_reads_external = ln
+            if not random_draw and getattr(self.workout, "direct_non_random_external", None) is None:
+                self.workout.direct_non_random_external = ln
         if self.current_reaction_effects is not None and self.current_reaction_effects.direct_reads_external is None:
             self.current_reaction_effects.direct_reads_external = ln
         if self.current_find_effects is not None and self.current_find_effects.direct_reads_external is None:
             self.current_find_effects.direct_reads_external = ln
+        for rec in self.recorders:
+            if rec.direct_reads_external is None:
+                rec.direct_reads_external = ln
+            if not random_draw and rec.direct_non_random_external is None:
+                rec.direct_non_random_external = ln
 
     def record_end_program(self, line=None):
         ln = line or self.line
@@ -4367,6 +4390,9 @@ class Compiler:
             self.current_reaction_effects.direct_ends = ln
         if self.current_find_effects is not None and self.current_find_effects.direct_ends is None:
             self.current_find_effects.direct_ends = ln
+        for rec in self.recorders:
+            if rec.direct_ends is None:
+                rec.direct_ends = ln
         for ab in self.atomic_stack:
             if ab.direct_ends is None:
                 ab.direct_ends = ln
@@ -4385,6 +4411,8 @@ class Compiler:
             self.current_reaction_effects.called_workouts.append((w, ln))
         if self.current_find_effects is not None:
             self.current_find_effects.called_workouts.append((w, ln))
+        for rec in self.recorders:
+            rec.called_workouts.append((w, ln))
         for ab in self.atomic_stack:
             ab.called_workouts.append((w, ln))
         if self.property_test_stack:
@@ -12926,7 +12954,7 @@ class Compiler:
             "source_kind": source_kind, "item_type": item_type, "together": together, "concurrency_limit": limit,
         })
 
-    def loop_body(self, lines, noun=None, binding=None, head=None, together=False, extra_binding=None):
+    def loop_body(self, lines, noun=None, binding=None, head=None, together=False, extra_binding=None, boundary=None):
         """Compile the block of a loop. Returns (loop id, steps), or (loop id, steps,
         condition) when `head` compiles a condition checked before each round
         ("While"): what it shows holds inside the block.
@@ -12995,7 +13023,7 @@ class Compiler:
                 if loop.get("pc_exit_integrity_deps") is not None and any(loop["pc_exit_integrity_deps"]):
                     self.pc_integrity_deps_stack.append(loop["pc_exit_integrity_deps"])
                     pushed_loop_exit_idep = True
-                scope = Scope(self.scope)
+                scope = Scope(boundary if boundary is not None else self.scope)
                 if binding is not None:
                     scope.names[binding.name] = binding
                 if extra_binding is not None:
@@ -13144,6 +13172,8 @@ class Compiler:
         s = Sentence(line)
         s.next()
         seconds = cond = None
+        within_expr = while_expr = None
+        said = None
         retry_count = retry_wait = None
         if s.at_words("up", "to"):
             s.next()
@@ -13179,12 +13209,14 @@ class Compiler:
             if s.at_word("within"):
                 s.next()
                 self.strand_form(s, "Try within")
-                seconds = self.time_value(s, "Try within")
+                within_expr = self.time_expr(s, "Try within")
+                seconds = within_expr.fn
             if s.at_word("while"):
                 s.next()
                 self.strand_form(s, "Try while")
                 start = s.peek().col
-                cond = self.condition(s).fn
+                while_expr = self.condition(s)
+                cond = while_expr.fn
                 said = line.text[start:s.prev_end(start)]
             if s.at_words("up", "to"):
                 s.fail('"Try up to ... times" cannot be combined with "within" or "while" on the same line; nest it inside "Try within ...:" instead.',
@@ -13562,7 +13594,11 @@ class Compiler:
             caught_names=tuple(caught_names),
             retry_count_sym=retry_count.sym if retry_count is not None else None,
             retry_wait_sym=retry_wait.sym if retry_wait is not None else None,
-        ), cleanup=deferred_cleanup)
+        ), cleanup=deferred_cleanup,
+            within_sym=within_expr.sym if within_expr is not None else None,
+            while_sym=while_expr.sym if while_expr is not None else None,
+            while_text=said if while_expr is not None else None,
+            may_wait=may_wait(tried))
         return k + (0 if either is None else 1), step
 
     def atomic_block(self, s):
@@ -18089,10 +18125,10 @@ class Compiler:
         self.defines("currency", code, s.line, ctok.col, len(code))
         self.note(f'currency "{code}"')
 
-    def _record_random_mutation(self, line):
-        self.record_read_external(line)
+    def _record_random_mutation(self, line, way="set"):
+        self.record_read_external(line, random_draw=(way == "draw"))
         for rec in self.recorders:
-            rec.changes.append((("library", "random"), "set", line))
+            rec.changes.append((("library", "random"), way, line))
 
     def seed_random_stmt(self, s):
         self.no_change_here(s, "seed randomness")
@@ -18155,7 +18191,7 @@ class Compiler:
                 s, "number", '"Draw a whole number"'
             )
             self.end(s)
-            self._record_random_mutation(s.line)
+            self._record_random_mutation(s.line, way="draw")
             lf, hf = lo.fn, hi.fn
 
             def step(env, lf=lf, hf=hf, ret_mode=ret_mode, ret_slot=ret_slot, ret_put=ret_put, sym_target=sym_target):
@@ -18177,7 +18213,7 @@ class Compiler:
                 s, "percent", '"Draw a chance"'
             )
             self.end(s)
-            self._record_random_mutation(s.line)
+            self._record_random_mutation(s.line, way="draw")
 
             def step(env, ret_mode=ret_mode, ret_slot=ret_slot, ret_put=ret_put, sym_target=sym_target):
                 ans = env.world.draw_chance()
@@ -18207,7 +18243,7 @@ class Compiler:
             s, opt(it), '"Pick from"', src_expr=src
         )
         self.end(s)
-        self._record_random_mutation(s.line)
+        self._record_random_mutation(s.line, way="draw")
         if ret_mode == "let" and ret_slot is not None:
             b = self.scope.names.get(ret_slot)
             if b is not None:
@@ -18277,7 +18313,7 @@ class Compiler:
         if not is_list(tgt.declared):
             s.fail_span(f'"Shuffle" needs a changeable list, not {self.describe(tgt.declared)}.', tgt.span, teach="list")
         self.end(s)
-        self._record_random_mutation(s.line)
+        self._record_random_mutation(s.line, way="draw")
         put_fn = self.store(tgt)
         self.changed_by(tgt, False)
         sym_t = None
@@ -21206,7 +21242,7 @@ class Compiler:
 
     def prepare_source(self, source, unit):
         from ._languages import prepare_multilingual
-        lowered = prepare_multilingual(source, unit)
+        lowered = prepare_multilingual(source, unit, read=self.read)
         if lowered is not None:
             return lowered.source
         if "single-use" in source.lower() or "consuming" in source.lower():
@@ -21284,7 +21320,10 @@ class Compiler:
         try:
             with self.fresh(chapter=True):
                 layout = [] if collector is not None else None
-                lines = read_source(self.prepare_source(text, unit), unit=unit, problems=layout,
+                prepared = self.prepare_source(text, unit)
+                if collector is not None:
+                    collector.language = getattr(unit, "source_language", None)
+                lines = read_source(prepared, unit=unit, problems=layout,
                                     source_map=unit.source_map, inherited_version=self.main.version_line)
                 for error in layout or ():
                     collector.add(error, "error")
@@ -23048,6 +23087,8 @@ class Compiler:
                 assign_sym = SNoop(exprs=(new.sym,) if new.sym is not None else ())
         else:
             assign_sym = SNoop(exprs=(new.sym,) if new.sym is not None else ())
+        if adding and target.target[0] in ("var", "field"):
+            detailed(assign_sym, held_add=True)
         step.sym = SSeq(tuple(pre_checks) + (assign_sym,)) if pre_checks else assign_sym
         return step
 
@@ -23299,7 +23340,7 @@ class Compiler:
         return None
 
     def target_key(self, target):
-        if target.target[0] == "entry":
+        if target.target[0] in ("entry", "item"):
             return self.target_key(target.target[1])
         if target.target[0] == "var":
             binding = self.scope.find(target.target[1])
@@ -23362,6 +23403,7 @@ class Compiler:
         touches_global = any(key[0] in ("var", "things", "file", "library", "beliefs") for key, _, _ in effects.changes)
         whole = Effects()
         whole.reads, whole.changes = list(effects.reads), list(effects.changes)
+        whole.direct_waits = effects.direct_waits
         fired = set()
         nonlocal_ids = {id(e) for e in self.nonlocal_reactions}
         changed = True
@@ -23425,7 +23467,14 @@ class Compiler:
                     if same_place(key, changed, own_differs) and not (
                             way == also == "add" and not self.ruled(key)
                             and not any(same_place(key, r, own_differs) for r, _ in one.reads + other.reads)):
-                        return key, "changes"
+                        if not (
+                            how == "together"
+                            and key == ("library", "random")
+                            and way == also == "draw"
+                            and one.direct_waits is None
+                            and other.direct_waits is None
+                        ):
+                            return key, "changes"
         return None
 
     def ruled(self, key):
@@ -23476,30 +23525,38 @@ class Compiler:
             s.fail(f'A reaction is carried out at once, so "{what}" can\'t be used inside one.', s.toks[0],
                    hint='Start the work that waits with "Meanwhile:".', teach="strand_place")
 
-    def time_value(self, s, after):
+    def time_expr(self, s, after):
         value = self.expr(s)
         self.need(s, value)
         if self.base_prim(value.type) != "time":
             s.fail_span(f'After "{after}" comes a length of time, such as 3 seconds, but {value.text} is '
                         f"{self.describe(value.type)}.", value.span,
                         hint=f"To get a time from a number, multiply: {value.text} * 1 second.", teach="time")
-        return value.fn
+        return value
+
+    def time_value(self, s, after):
+        return self.time_expr(s, after).fn
 
     def wait(self, s):
         """Wait <time>.   Wait until <condition>."""
         s.next()
         self.strand_form(s, "Wait")
         line = s.line
+        wait_detail = {}
         if s.eat_word("until"):
-            cond = self.condition(s).fn
+            cond_expr = self.condition(s)
+            cond = cond_expr.fn
             self.end(s)
+            wait_detail = {"time_form": "wait_until", "cond": cond_expr.sym}
 
             async def waiting(env):
                 if not await awaited(cond, env):
                     await Pause(("until", lambda: cond(env), line))
         else:
-            seconds = self.time_value(s, "Wait")
+            sec_expr = self.time_expr(s, "Wait")
+            seconds = sec_expr.fn
             self.end(s)
+            wait_detail = {"time_form": "wait_time", "seconds": sec_expr.sym}
 
             async def waiting(env):
                 length = await awaited(seconds, env)
@@ -23511,7 +23568,7 @@ class Compiler:
         self.forget_after_verb()
         step = lambda env: cannot_wait(env)  # noqa: E731
         step.waits = waiting
-        step.sym = SOpaque('"Wait"', line)
+        step.sym = detailed(SOpaque('"Wait"', line), **wait_detail)
         return step
 
     def meanwhile(self, s):
@@ -23550,7 +23607,8 @@ class Compiler:
             if world.strands is None:
                 cannot_wait(env)
             world.strands.begin(strand(frame))
-        step.sym = SOpaque('"Meanwhile"', s.line, tuple(getattr(st, "sym", None) for st in body))
+        body_syms = tuple(getattr(st, "sym", None) for st in body)
+        step.sym = detailed(SOpaque('"Meanwhile"', s.line, body_syms), time_form="meanwhile", body=body_syms)
         return step
 
     def together(self, s):
@@ -23577,10 +23635,12 @@ class Compiler:
             await join(env.world.strands, [strand_of(step, Env(env)) for step in steps])
         step = lambda env: cannot_wait(env)  # noqa: E731
         step.waits = waiting
-        step.sym = SOpaque('"At the same time"', s.line, tuple(getattr(st, "sym", None) for st in steps))
+        step_syms = tuple(getattr(st, "sym", None) for st in steps)
+        step.sym = detailed(SOpaque('"At the same time"', s.line, step_syms), time_form="together", steps=step_syms)
         return step
 
-    def together_step(self, name, items, loop, body, group, pos_name=None, concurrency_limit=None):
+    def together_step(self, name, items, loop, body, group, pos_name=None, concurrency_limit=None,
+                      free_thread_safety=None):
         async def round_alone(inner):
             await round_of(body, inner, loop)
 
@@ -23618,11 +23678,20 @@ class Compiler:
                         if not await round_of(body, Env(inner), loop):
                             break
                     return
+            active_values = [thing for thing in values if not (group and thing.removed)]
+            free_threads.reset_last_dispatch()
+            if free_thread_safety is not None and free_thread_safety.eligible:
+                if free_threads.try_run_together(
+                    env, name, pos_name, active_values, loop, body, free_thread_safety,
+                    concurrency_limit=limit,
+                ):
+                    return
+            if free_thread_safety is not None and free_thread_safety.uses_random:
+                free_threads.run_together_sequential_random(env, name, pos_name, active_values, loop, body)
+                return
             rounds = []
             idx = 0
-            for thing in values:
-                if group and thing.removed:
-                    continue
+            for thing in active_values:
                 idx += 1
                 inner = Env(env)
                 inner.vars[name] = thing
@@ -23642,7 +23711,8 @@ class Compiler:
         """Every <time> until <condition>:   Wait the time; finish if the condition holds; else the block."""
         s.next()
         self.strand_form(s, "Every")
-        seconds = self.time_value(s, "Every")
+        sec_expr = self.time_expr(s, "Every")
+        seconds = sec_expr.fn
         s.expect_word("until", hint='For example: "Every 10 seconds until the rounds is 3:"', teach="time")
         mark = s.i
 
@@ -23656,7 +23726,9 @@ class Compiler:
             try:
                 found = self.condition(s)
                 self.end(s)
-                return Expr("truth", found.fn)
+                res = Expr("truth", found.fn)
+                res.sym = found.sym
+                return res
             finally:
                 self._tick_context = context
         self._tick_context = context
@@ -23682,7 +23754,17 @@ class Compiler:
         self.forget_after_verb()
         step = lambda env: cannot_wait(env)  # noqa: E731
         step.waits = waiting
-        step.sym = SOpaque('"Every"', s.line, tuple(getattr(st, "sym", None) for st in body))
+        body_syms = tuple(getattr(st, "sym", None) for st in body)
+        step.sym = detailed(
+            SOpaque('"Every"', s.line, body_syms),
+            time_form="every",
+            seconds=sec_expr.sym,
+            cond=found.sym,
+            body=body_syms,
+            loop_id=loop,
+            tick_key=context["key"],
+            tick_used=context["used"],
+        )
         return step
 
     def whichever(self, s):
@@ -23717,7 +23799,8 @@ class Compiler:
                 raise race.strands[-1].failure
         step = lambda env: cannot_wait(env)  # noqa: E731
         step.waits = waiting
-        step.sym = SOpaque('"Whichever finishes first"', s.line, tuple(getattr(st, "sym", None) for st in steps))
+        step_syms = tuple(getattr(st, "sym", None) for st in steps)
+        step.sym = detailed(SOpaque('"Whichever finishes first"', s.line, step_syms), time_form="whichever", steps=step_syms)
         return step
 
     def remember_why_it_leaves(self, loop):
@@ -25868,22 +25951,35 @@ class Compiler:
         try:
             with self.recording(effects):
                 loop, body = self.loop_body(s.line.children, noun=name, binding=binding, together=True,
-                                            extra_binding=pos_binding)
+                                            extra_binding=pos_binding, boundary=effects.boundary)
         finally:
             self.own_things.discard(binding.slot)
         self.conflict_checks.append((s.line, [effects, effects], "together", None))
         safety = parallel_safety.assess_native_loop(source, binding.type, effects, body, self.kinds)
         self.parallel_safety_checks.append((s.line, safety))
+        ft_safety = parallel_safety.assess_free_threaded_loop(
+            source, binding.type, effects, body, self.kinds,
+            item_slot=binding.slot,
+            forgettable_fields=self.forgettable_fields,
+            expiring_fields=self.expiring_fields,
+            structured=self.structured,
+            ancestors=self.ancestors,
+            currencies=self.currencies,
+            refinements=self.refinements,
+            has_links=bool(self.links),
+        )
         limit = getattr(s, "concurrency_limit", None)
         step = self.together_step(name, items, loop, body, group, pos_name=pos_binding.name if pos_binding else None,
-                                  concurrency_limit=limit)
+                                  concurrency_limit=limit, free_thread_safety=ft_safety)
         loop_sym = SLoop(
             "each", None, None, None, step.sym.exprs, s.line, loop, item_slot=binding.slot,
             source=getattr(source, "sym", None))
         detailed(loop_sym, group=chosen, position=pos_binding.slot if pos_binding else None,
-                 together=True, limit=limit)
+                 together=True, limit=None if isinstance(limit, Expr) else limit,
+                 limit_sym=limit.sym if isinstance(limit, Expr) else None)
         step.sym = replace(step.sym, line=s.line, loop=loop_sym)
         step.native_parallel_safety = safety
+        step.free_thread_safety = ft_safety
         self.note_loop(s.line, "for_each", effects, body, source_kind=src_kind, item_type=binding.type,
                        together=True, limit=limit)
         return step
@@ -26353,6 +26449,8 @@ class Compiler:
             self.call_edges.append((self.verb, proc, arg_tags, s.line))
         if self.current_reaction_effects is not None:
             self.current_reaction_effects.called_procs.append((proc, s.line))
+        for rec in self.recorders:
+            rec.called_procs.append((proc, s.line))
         locations_syntax.note_proc_call(self, proc, s.line)
         for ab in self.atomic_stack:
             ab.called_procs.append((proc, s.line))
@@ -28870,7 +28968,7 @@ class Program:
 
     def run(self, out=print, ask=None, trace=None, model=None, judge=None, testing=False, *, judges=None,
             panel_providers=None, simulated=False, web=None, err=None, cli_args=(), blocked_env=(), seed=None,
-            session=None, revision_ledger=None, checked_rules=None, places=None):
+            session=None, revision_ledger=None, checked_rules=None, places=None, threads=None):
         """Carry out the program. `ask` takes a question and returns the reply,
         or None (or raises EOFError) when input has ended; by default it reads
         a line from standard input.
@@ -28899,6 +28997,7 @@ class Program:
         world = World(out, ask, model, judge, judges, web=web, err=err, cli_args=cli_args, blocked_env=blocked_env,
                       seed=seed, testing=testing)
         world.places = places
+        world.max_threads = threads
         from ._panels import validate_provider_bindings
         world.panel_providers = validate_provider_bindings(panel_providers)
         self._bind_project(world, cli_args)

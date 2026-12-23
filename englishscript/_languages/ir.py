@@ -10,6 +10,8 @@ from typing import TypeAlias
 _DECIMAL_RE = re.compile(r"^[0-9]+\.[0-9]+$")
 _DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 LIST_PREFIX = "list:"
+SET_PREFIX = "set:"
+MAP_PREFIX = "map:"
 
 
 def list_type(element_type: str) -> str:
@@ -20,6 +22,30 @@ def list_element_type(type_name: str) -> str | None:
     if type_name.startswith(LIST_PREFIX):
         return type_name[len(LIST_PREFIX):]
     return None
+
+
+def set_type(element_type: str) -> str:
+    return SET_PREFIX + element_type
+
+
+def set_element_type(type_name: str) -> str | None:
+    if type_name.startswith(SET_PREFIX):
+        return type_name[len(SET_PREFIX):]
+    return None
+
+
+def map_type(key_type: str, value_type: str) -> str:
+    return f"{MAP_PREFIX}{key_type}:{value_type}"
+
+
+def map_key_value_types(type_name: str) -> tuple[str, str] | None:
+    if not type_name.startswith(MAP_PREFIX):
+        return None
+    rest = type_name[len(MAP_PREFIX):]
+    if ":" not in rest:
+        return None
+    key_t, val_t = rest.split(":", 1)
+    return key_t, val_t
 
 
 @dataclass(frozen=True)
@@ -133,6 +159,26 @@ class EmptyList:
 
 
 @dataclass(frozen=True)
+class SetLiteral:
+    items: tuple[Expression, ...]
+
+    def __post_init__(self):
+        if not self.items:
+            raise ValueError("SetLiteral requires at least one item; use EmptySet for an empty set")
+
+
+@dataclass(frozen=True)
+class EmptySet:
+    element_type: str
+
+
+@dataclass(frozen=True)
+class EmptyMap:
+    key_type: str
+    value_type: str
+
+
+@dataclass(frozen=True)
 class ListLength:
     target: Expression
 
@@ -168,6 +214,34 @@ class ListJoin:
 
 
 @dataclass(frozen=True)
+class MapGet:
+    key: Expression
+    target: Expression
+    fallback: Expression
+
+
+@dataclass(frozen=True)
+class MapLength:
+    target: Expression
+
+
+@dataclass(frozen=True)
+class MapKeys:
+    target: Expression
+
+
+@dataclass(frozen=True)
+class MapValues:
+    target: Expression
+
+
+@dataclass(frozen=True)
+class CountKind:
+    kind: str
+    adjective: str | None = None
+
+
+@dataclass(frozen=True)
 class ProblemText:
     pass
 
@@ -185,8 +259,9 @@ class PriorValue:
 Expression: TypeAlias = (
     Integer | Decimal | Money | DateLiteral | BoolLiteral | Text | Template | Name
     | Negate | Arithmetic | WorkOut | FieldRead | RecordValue | ListLiteral
-    | EmptyList | ListLength | ListTotal | ListFirst | ListLast | ListItem
-    | ListJoin | ProblemText | AnswerRef | PriorValue
+    | EmptyList | SetLiteral | EmptySet | EmptyMap | ListLength | ListTotal
+    | ListFirst | ListLast | ListItem | ListJoin | MapGet | MapLength | MapKeys
+    | MapValues | CountKind | ProblemText | AnswerRef | PriorValue
 )
 
 
@@ -205,13 +280,20 @@ class Membership:
 
 
 @dataclass(frozen=True)
+class HasAdjective:
+    target: Expression
+    adjective: str
+    negated: bool = False
+
+
+@dataclass(frozen=True)
 class Logical:
     operator: str
     left: Condition
     right: Condition
 
 
-Condition: TypeAlias = Comparison | Membership | Logical
+Condition: TypeAlias = Comparison | Membership | HasAdjective | Logical
 
 
 @dataclass(frozen=True)
@@ -235,6 +317,13 @@ class SetField:
 
 
 @dataclass(frozen=True)
+class SetAdjective:
+    target: Expression
+    adjective: str
+    negated: bool = False
+
+
+@dataclass(frozen=True)
 class ListAdd:
     item: Expression
     target: Expression
@@ -251,6 +340,19 @@ class ListSetItem:
     index: Expression
     target: Expression
     value: Expression
+
+
+@dataclass(frozen=True)
+class MapSetEntry:
+    key: Expression
+    target: Expression
+    value: Expression
+
+
+@dataclass(frozen=True)
+class MapRemoveEntry:
+    key: Expression
+    target: Expression
 
 
 @dataclass(frozen=True)
@@ -290,6 +392,19 @@ class KindDecl:
 class RecordDecl:
     name: str
     properties: tuple[Property, ...]
+
+
+@dataclass(frozen=True)
+class AdjectiveStoredDecl:
+    kind: str
+    name: str
+
+
+@dataclass(frozen=True)
+class AdjectiveComputedDecl:
+    kind: str
+    name: str
+    condition: Condition
 
 
 @dataclass(frozen=True)
@@ -353,6 +468,30 @@ class WorkOutDecl:
 
 
 @dataclass(frozen=True)
+class WheneverStmt:
+    subject_kind: str
+    target_name: str | None
+    trigger: str
+    name: str
+    body: tuple[Statement, ...]
+
+    def __post_init__(self):
+        if self.trigger not in ("becomes", "becomes_not", "changes"):
+            raise ValueError(f"unsupported Whenever trigger: {self.trigger}")
+
+
+@dataclass(frozen=True)
+class ChapterShares:
+    names: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class UseChapter:
+    name: str
+    book: str | None = None
+
+
+@dataclass(frozen=True)
 class IfStmt:
     condition: Condition
     then_body: tuple[Statement, ...]
@@ -378,6 +517,7 @@ class ForEach:
     kind: str
     body: tuple[Statement, ...]
     invariants: tuple[Condition, ...] = ()
+    adjective: str | None = None
 
 
 @dataclass(frozen=True)
@@ -410,9 +550,11 @@ class ControlStmt:
 
 
 Statement: TypeAlias = (
-    Let | SetVar | SetField | ListAdd | ListRemove | ListSetItem | Say
-    | AssertEqual | AssertCondition | ExampleStmt | KindDecl | RecordDecl
-    | InstanceDecl | KindRule | VerbDecl | VerbCall | WorkOutDecl | ReturnAnswer
+    Let | SetVar | SetField | SetAdjective | ListAdd | ListRemove | ListSetItem
+    | MapSetEntry | MapRemoveEntry | Say | AssertEqual | AssertCondition
+    | ExampleStmt | KindDecl | RecordDecl | AdjectiveStoredDecl
+    | AdjectiveComputedDecl | InstanceDecl | KindRule | VerbDecl | VerbCall
+    | WorkOutDecl | ReturnAnswer | WheneverStmt | ChapterShares | UseChapter
     | IfStmt | RepeatStmt | WhileStmt | ForEach | ForEachInList | TryStmt
     | FailStmt | ControlStmt
 )

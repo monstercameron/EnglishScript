@@ -296,9 +296,6 @@ class NativeIRTests(unittest.TestCase):
 
     def test_refuses_random_seed_effect(self):
         program = compile_source("Use the random library.\nSeed randomness with 42.\n")
-        with self.assertRaisesRegex(UnsupportedSemanticsError, "unclassified compiler no-op"):
-            lower_program(program, source_name="seed.english")
-        program.steps = program.steps[1:]
         with self.assertRaisesRegex(UnsupportedSemanticsError, "Random seed mutation.*:2"):
             lower_program(program, source_name="seed.english")
 

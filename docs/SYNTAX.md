@@ -3626,9 +3626,10 @@ block-opener = ...
 
 ### 12.9 How it runs
 
-- All strands run on one thread, taking turns at each `Wait` (in Python, `asyncio`).
+- Strands take turns: one runs at a time, until its next `Wait`.
 - Tests and replays use a simulated clock, so `Wait 2 seconds` takes no real time. Recordings number requests and keep the time of each answer or timeout, so a replay follows the same order and an abandoned answer cannot answer a later request. Older recordings without numbers or times are answered in order without time passing.
-- Operating-system threads are not part of the design.
+- On a Python without the global lock (3.13t, 3.14t), a `For each ... at the same time` that doesn't wait can use several of the computer's cores. The compiler has to show first that the rounds can't affect each other. The output, the problems and the random draws are the same with any number of threads. An ordinary Python runs the same rounds one after another.
+- Each round of such a loop draws its own random numbers, so what one round draws doesn't depend on the others.
 
 ### 12.10 Left for later
 

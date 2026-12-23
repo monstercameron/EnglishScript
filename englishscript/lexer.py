@@ -513,6 +513,14 @@ class EnglishError(Exception):
         return {"line": number, "text": text}
 
     def render(self, filename=None, location=True):
+        lang = (
+            getattr(self, "language", None)
+            or getattr(getattr(self.line, "source_map", None), "language", None)
+            or getattr(getattr(self.line, "unit", None), "source_language", None)
+        )
+        if lang == "es":
+            from ._languages import render_english_error_es
+            return render_english_error_es(self, filename=filename, location=location)
         chapter = chapter_of(self.line)
         where, sentence = None, None
         col, width = self.col, self.width

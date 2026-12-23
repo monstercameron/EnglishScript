@@ -1,0 +1,43 @@
+Este programa está escrito en español.
+
+# Adjetivos, reacciones Cuando, mapas, conjuntos y capítulos.
+Use el capítulo caballeros.
+
+Hay un caballero llamado Ana cuyo valor es 8 y cuyo bolso es $20.00.
+Hay un caballero llamado Bo cuyo valor es 3 y cuyo bolso es $10.00.
+
+Cuando un caballero se vuelve valiente:
+  Diga "{el caballero} ahora es valiente".
+  Premiar el caballero con $5.00.
+
+Cuando Ana deja de ser valiente:
+  Diga "Ana descansó".
+
+Ahora Ana es valiente.
+
+Diga "Valientes: {la cantidad de caballeros valientes}".
+Para cada caballero valiente:
+  Diga "Caballero valiente: {el caballero} ({el bolso del caballero})".
+
+Para cada caballero veterano:
+  Diga "Veterano: {el caballero}".
+
+Sea etiquetas (conjunto de texto) igual a un conjunto de "oro", "plata" y "oro".
+Agregue "bronce" a etiquetas.
+Quite "plata" de etiquetas.
+Diga "Etiquetas: {la cantidad de elementos en etiquetas}".
+Si "oro" está en etiquetas y "plata" no está en etiquetas:
+  Diga "Conjunto OK".
+
+Sea puntajes (mapa de texto a número) igual a un mapa vacío de texto a número.
+Fije la entrada para "Ana" en puntajes a 10 dividido por 2.
+Fije la entrada para "Bo" en puntajes a 3.
+Sea notaAna (número) igual a la entrada para "Ana" en puntajes o si no 0.
+Diga "Ana={notaAna}, entradas={la cantidad de entradas en puntajes}".
+Quite la entrada para "Bo" de puntajes.
+Para cada clave en las claves de puntajes:
+  Diga "Clave: {clave}".
+
+Ahora Ana no es valiente.
+Por ejemplo, el bolso de Ana es $25.00.
+Por ejemplo, la cantidad de entradas en puntajes es 1.

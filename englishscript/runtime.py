@@ -90,6 +90,18 @@ def _splitmix64_step(state):
     return state, z
 
 
+def split_rng_state(base_state, index):
+    state = (base_state + ((index + 1) * 0x9E3779B97F4A7C15)) & 0xFFFFFFFFFFFFFFFF
+    _, mixed = _splitmix64_step(state)
+    return mixed
+
+
+def advance_rng_state(base_state, count):
+    state = (base_state ^ (((count + 1) * 0xBF58476D1CE4E5B9) & 0xFFFFFFFFFFFFFFFF)) & 0xFFFFFFFFFFFFFFFF
+    next_state, _ = _splitmix64_step(state)
+    return next_state
+
+
 def _seed_to_u64(seed):
     if isinstance(seed, str):
         return int.from_bytes(hashlib.sha256(seed.encode("utf-8")).digest()[:8], "big")
@@ -280,6 +292,9 @@ class World:
             seed = 0 if testing else int.from_bytes(os.urandom(8), "big")
         self.random_seed = seed
         self.rng_state = _seed_to_u64(seed)
+        self.max_threads = None
+        self._gil_warning_emitted = False
+        self._fraction_cls = Fraction
         self.exit_status = 0
         self.ask = ask if ask is not None else read_line
         self.model = model
@@ -849,10 +864,10 @@ class World:
                 f"The first number ({lo_i}) cannot be greater than the second ({hi_i}).",
                 stage="run", recoverable=True, teach="rounding",
             )
-        return Fraction(lo_i + self.next_below(hi_i - lo_i + 1))
+        return self._fraction_cls(lo_i + self.next_below(hi_i - lo_i + 1))
 
     def draw_chance(self):
-        return Fraction(self.next_u64() >> 11, 1 << 53)
+        return self._fraction_cls(self.next_u64() >> 11, 1 << 53)
 
     def pick_item(self, items):
         if not items:
@@ -2386,12 +2401,24 @@ def value_state(value, type_="", label=None):
 # -------------------------------------------------------------- formatting
 
 
+_REALITY_SET_TYPE = None
+
+
+def _is_reality_set(value):
+    global _REALITY_SET_TYPE
+    if _REALITY_SET_TYPE is None:
+        if type(value).__name__ != "RealitySet":
+            return False
+        from ._realities import RealitySet
+        _REALITY_SET_TYPE = RealitySet
+    return type(value) is _REALITY_SET_TYPE
+
+
 def fmt(value, type_):
     """Render a value the way a person would write it."""
     if value is None:
         return "nothing"
-    from ._realities import RealitySet
-    if type(value) is RealitySet:
+    if _is_reality_set(value):
         return str(value)
     type_ = type_.rstrip("?")  # "money?" is money that turned out to be there
     if isinstance(value, RealValue):
@@ -2454,16 +2481,20 @@ def fmt(value, type_):
 def scaled(value, places):
     """The value times 10 ** places, rounded to a whole number on the exact fraction:
     a half is rounded away from zero. Never through a float."""
-    n = Fraction(value) * 10 ** places
-    whole = (abs(n.numerator) * 2 + n.denominator) // (2 * n.denominator)  # floor(|n| + 1/2)
-    return -whole if n < 0 else whole
+    if not hasattr(value, "_numerator"):
+        value = Fraction(value)
+    num = value._numerator * (10 ** places)
+    den = value._denominator
+    whole = (abs(num) * 2 + den) // (2 * den)
+    return -whole if num < 0 else whole
 
 
 def _number(value):
     """A number to at most four places, rounded exactly; never "-0"."""
-    value = Fraction(value)
-    if value.denominator == 1:
-        return f"{value.numerator:,}"
+    if not hasattr(value, "_numerator"):
+        value = Fraction(value)
+    if value._denominator == 1:
+        return f"{value._numerator:,}"
     n = scaled(value, 4)
     sign = "-" if n < 0 else ""
     whole, rest = divmod(abs(n), 10_000)
@@ -2485,6 +2516,8 @@ def remainder(value, divisor):
     -7 divided by 2 is 1, and of 7 divided by -2 is -1."""
     if divisor == 0:
         raise _problem("I can't divide by zero, so there is no remainder.", teach="zero")
+    if hasattr(value, "_numerator") and hasattr(divisor, "_numerator"):
+        return value - divisor * ((value._numerator * divisor._denominator) // (value._denominator * divisor._numerator))
     return value - divisor * (Fraction(value) / divisor).__floor__()
 
 
@@ -2838,8 +2871,7 @@ def unique_items(items):
 def _to_json_obj(value, type_="", seen=None, spec=None, defs=None):
     if value is None:
         return None
-    from ._realities import RealitySet
-    if type(value) is RealitySet:
+    if _is_reality_set(value):
         return list(value.labels)
     if isinstance(spec, tuple) and spec[0] == "ref" and defs is not None:
         spec = defs.get(spec[1])

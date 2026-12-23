@@ -1,0 +1,41 @@
+# Adjectives, Whenever reactions, maps, sets, and chapters (English twin of examples/gremio_es.english).
+Use the knights chapter.
+
+There is a knight called Ana whose courage is 8 and whose purse is $20.00.
+There is a knight called Bo whose courage is 3 and whose purse is $10.00.
+
+Whenever a knight becomes brave:
+  Say "{the knight} ahora es valiente".
+  Reward the knight with $5.00.
+
+Whenever Ana becomes not brave:
+  Say "Ana descansó".
+
+Now Ana is brave.
+
+Say "Valientes: {the number of brave knights}".
+For each brave knight:
+  Say "Caballero valiente: {the knight} ({the knight's purse})".
+
+For each seasoned knight:
+  Say "Veterano: {the knight}".
+
+Let tags (set of text) be a set of "oro", "plata" and "oro".
+Add "bronce" to tags.
+Remove "plata" from tags.
+Say "Etiquetas: {the number of items in tags}".
+If "oro" is in tags and "plata" is not in tags:
+  Say "Conjunto OK".
+
+Let scores (map from text to number) be an empty map from text to number.
+Set the entry for "Ana" in scores to 10 divided by 2.
+Set the entry for "Bo" in scores to 3.
+Let anaScore (number) be the entry for "Ana" in scores or else 0.
+Say "Ana={anaScore}, entradas={the number of entries in scores}".
+Remove the entry for "Bo" from scores.
+For each key in the keys of scores:
+  Say "Clave: {key}".
+
+Now Ana is not brave.
+For example, Ana's purse is $25.00.
+For example, the number of entries in scores is 1.
