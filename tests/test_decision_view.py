@@ -54,8 +54,8 @@ class DecisionViewTests(unittest.TestCase):
     def test_a_limit_written_in_another_sentence_is_pointed_out(self):
         page = render_decision(compile_file(Path(__file__).resolve().parents[1] / "docs" / "red" / "battle.english"), "settle a duel")
         section = page.split("<h2>Where else these limits are written</h2>")[1].split("<h2>")[0]
-        self.assertEqual(["battle.english:38", "battle.english:464"], re.findall(r'href="#source-([^"]*)"', section))
-        self.assertIn('id="source-battle.english:38"', page)
+        self.assertEqual(["battle.english:43", "battle.english:480"], re.findall(r'href="#source-([^"]*)"', section))
+        self.assertIn('id="source-battle.english:43"', page)
 
     def test_a_repeated_limit_beside_a_private_value_is_counted_but_not_shown(self):
         page = render_decision(compile_source("""A box has a load (number) and a private weight (number).
@@ -120,7 +120,7 @@ To check a box:
         self.assertIn("If the duel&#x27;s ally&#x27;s health is less than 1 and the duel&#x27;s active is 1:", battle_page)
         self.assertIn("Defeat the duel&#x27;s foe.", battle_page)
         self.assertIn("Faint the duel&#x27;s ally.", battle_page)
-        self.assertIn("When true, the branch runs <a href=\"#source-battle.english:605\">Defeat the duel&#x27;s foe</a>", battle_page)
+        self.assertIn("When true, the branch runs <a href=\"#source-battle.english:623\">Defeat the duel&#x27;s foe</a>", battle_page)
         self.assertIn("the duel&#x27;s active is 1", battle_page)
         self.assertIn("the next member is not nothing", battle_page)
         self.assertIn("No test, proof, or human review result is attached", battle_page)

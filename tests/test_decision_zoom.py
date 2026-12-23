@@ -38,12 +38,12 @@ class DecisionZoomTests(unittest.TestCase):
     def test_red_battle_double_knockout_surfaces_ordered_checks_and_active_dependency(self):
         root = Path(__file__).parents[1]
         page = render_decision(compile_file(root / "docs" / "red" / "battle.english"), "settle a duel")
-        self.assertIn("Check 1: If the duel&#x27;s foe&#x27;s health is less than 1: · battle.english:604", page)
-        self.assertIn("Check 2: If the duel&#x27;s ally&#x27;s health is less than 1 and the duel&#x27;s active is 1: · battle.english:606", page)
+        self.assertIn("Check 1: If the duel&#x27;s foe&#x27;s health is less than 1: · battle.english:622", page)
+        self.assertIn("Check 2: If the duel&#x27;s ally&#x27;s health is less than 1 and the duel&#x27;s active is 1: · battle.english:624", page)
         self.assertIn("Requires all of: duel&#x27;s ally&#x27;s health is less than 1; duel&#x27;s active is 1.", page)
         self.assertIn("Depends on <strong>duel&#x27;s active</strong>", page)
-        self.assertIn('win at <a href="#source-battle.english:579">battle.english:579</a>', page)
-        self.assertIn('guarded at <a href="#source-battle.english:590">battle.english:590</a>', page)
+        self.assertIn('win at <a href="#source-battle.english:597">battle.english:597</a>', page)
+        self.assertIn('guarded at <a href="#source-battle.english:608">battle.english:608</a>', page)
 
     def test_cli_surfaces_indirect_scenario_rules_reactions_and_withholds_private_values(self):
         source = '''Use structured English.
