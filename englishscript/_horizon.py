@@ -491,11 +491,38 @@ def _reject_external_effects(eff, line):
         raise EnglishError('Inside "Look ahead:", a program cannot read external sources.', line, teach="counterfactual")
 
 
+def _tried_steps(each_steps, option_bodies, horizon, line, initial_checks=(), step_checks=()):
+    """What the prover checks of a look ahead: each option before Each step, and nothing is kept."""
+    from .prover import SConst, SLoop, SNoop, SSuppose
+
+    def repeated(steps):
+        return SLoop("repeat", None, SConst(True, "yes or no"), None, steps, line, loop_id=object(),
+                     count_expr=SConst(Fraction(horizon), "number"))
+
+    def syms(steps):
+        return tuple(getattr(step, "sym", None) for step in steps)
+
+    def checked(exprs):
+        return tuple(SNoop((expr,), expr_line) for expr, expr_line in exprs if expr is not None)
+
+    options = tuple(repeated(syms(body)) for body in option_bodies if body)
+    return SSuppose(checked(initial_checks) + (repeated(options + syms(each_steps) + checked(step_checks)),), line=line)
+
+
+def _found_later(bindings, line):
+    """A look ahead changes only its two answers, and it can reach its search limit."""
+    from .prover import SAssign, SMayFail, SUnknown
+
+    return (SMayFail("a look ahead can fail", line), *(
+        SAssign("var", binding.slot, None, SUnknown(binding.type, "the answer of a look ahead"), line,
+                name=binding.name, val_type=binding.type) for binding in bindings))
+
+
 def _plan_stateful(c, s, header):
     from ._counterfactual_syntax import asks_a_model, dry_run, imagined_block
     from ._information import bind_result_outputs
     from .compiler import Effects, Scope
-    from .prover import SOpaque
+    from .prover import SSeq
     from .runtime import Env
 
     line = s.line
@@ -513,8 +540,12 @@ def _plan_stateful(c, s, header):
     each_step_body = None
     safety_conds = []
     stop_conds = []
+    safety_syms = []
+    stop_syms = []
     score_expr = None
     reward_expr = None
+    score_sym = None
+    reward_sym = None
     action_limits = {}
     already_used = {}
     max_nodes = None
@@ -566,9 +597,9 @@ def _plan_stateful(c, s, header):
                         bo = c.try_saw_opinion_stack.pop()
                     _reject_external_effects(scratch, child)
                     if bp is not None and saw_protected is None:
-                        saw_protected = bp
+                        saw_protected = bp[0]
                     if bo is not None and saw_opinion is None:
-                        saw_opinion = bo
+                        saw_opinion = bo[0]
                     options[name] = tuple(body)
             elif each_row:
                 if each_step_body is not None:
@@ -590,9 +621,9 @@ def _plan_stateful(c, s, header):
                     bo = c.try_saw_opinion_stack.pop()
                 _reject_external_effects(scratch, child)
                 if bp is not None and saw_protected is None:
-                    saw_protected = bp
+                    saw_protected = bp[0]
                 if bo is not None and saw_opinion is None:
-                    saw_opinion = bo
+                    saw_opinion = bo[0]
             elif safe_row or stop_row:
                 if child.children:
                     raise EnglishError("Horizon condition rows cannot contain nested steps.", child, teach="sentence_form")
@@ -611,8 +642,10 @@ def _plan_stateful(c, s, header):
                     saw_opinion = getattr(cond, "integrity_from", None) or "a model opinion"
                 if safe_row:
                     safety_conds.append(cond.fn)
+                    safety_syms.append((cond.sym, child))
                 else:
                     stop_conds.append(cond.fn)
+                    stop_syms.append((cond.sym, child))
             elif score_row or reward_row:
                 if child.children:
                     raise EnglishError("Horizon score rows cannot contain nested steps.", child, teach="sentence_form")
@@ -640,8 +673,10 @@ def _plan_stateful(c, s, header):
                     saw_opinion = getattr(expr, "integrity_from", None) or "a model opinion"
                 if score_row:
                     score_expr = expr.fn
+                    score_sym = (expr.sym, child)
                 else:
                     reward_expr = expr.fn
+                    reward_sym = (expr.sym, child)
             elif node_row:
                 if child.children:
                     raise EnglishError("Horizon rows cannot contain nested steps.", child, teach="sentence_form")
@@ -827,7 +862,9 @@ def _plan_stateful(c, s, header):
             env.vars[bindings[0].slot] = choice[1][0]
             env.vars[bindings[1].slot] = choice[0]
 
-    execute.sym = SOpaque("the bounded stateful horizon plan is not expanded into prover decisions", line)
+    initial_checks = tuple(safety_syms) + tuple(stop_syms) + ((score_sym,) if stop_syms and score_sym is not None else ())
+    step_checks = tuple(safety_syms) + tuple(stop_syms) + tuple(item for item in (reward_sym, score_sym) if item is not None)
+    execute.sym = SSeq((_tried_steps(each_steps, option_bodies, horizon, line, initial_checks, step_checks), *_found_later(bindings, line)))
     return execute
 
 
@@ -836,7 +873,7 @@ def plan(c, s):
     if stateful_header is not None:
         return _plan_stateful(c, s, stateful_header)
     from ._information import bind_result_outputs
-    from .prover import SOpaque
+    from .prover import SSeq
 
     line = s.line
     header = _PLAN_HEADER.fullmatch(line.text.strip())
@@ -941,5 +978,5 @@ def plan(c, s):
         env.vars[bindings[0].slot] = first
         env.vars[bindings[1].slot] = total
 
-    execute.sym = SOpaque("the bounded horizon plan is not expanded into prover decisions", line)
+    execute.sym = SSeq(_found_later(bindings, line))
     return execute

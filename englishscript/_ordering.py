@@ -28,6 +28,20 @@ def key_reader(keys):
     return lambda env, thing: [_comparable(getter(env, thing), is_text) for _, _, getter, is_text, _, _ in keys]
 
 
+def sorter(keys, by_age):
+    """Puts things in the order of these keys. `by_age` puts equal things in the order they were made."""
+    read = key_reader(keys)
+
+    def ordered(env, things):
+        entries = [(thing, read(env, thing)) for thing in things]
+        if by_age:
+            entries.sort(key=lambda entry: entry[0].serial)
+        for index in reversed(range(len(keys))):
+            entries.sort(key=lambda entry: entry[1][index], reverse=keys[index][5])
+        return tuple(thing for thing, _ in entries)
+    return ordered
+
+
 def in_order(rows, descending):
     for before, after in zip(rows, rows[1:]):
         for first, second, down in zip(before, after, descending):

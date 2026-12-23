@@ -313,7 +313,8 @@ def bind_result_outputs(c, s, line, outputs):
 
 
 def plan(c, s):
-    from .prover import SOpaque
+    from ._horizon import _found_later
+    from .prover import SSeq
     line = s.line
     match = _PLAN_HEADER.fullmatch(line.text.strip())
     if match is None:
@@ -468,7 +469,7 @@ def plan(c, s):
         env.vars[output_bindings[0].slot] = question
         env.vars[output_bindings[1].slot] = gain
 
-    step.sym = SOpaque("the bounded information plan is not expanded into prover decisions", line)
+    step.sym = SSeq(_found_later(output_bindings, line))
     return step
 
 

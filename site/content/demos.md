@@ -2,6 +2,7 @@ EnglishScript pairs strict, single-meaning English with the day-to-day ergonomic
 
 Every numbered example below runs live in your browser with the real compiler — press **Run** or **Open in playground** on any card, or launch the standalone single-HTML web apps:
 
+- **[Open the support desk](support.html)** — a customer service desk for a shop. Complaints come in, are sorted, given to somebody, worked on and closed. The desk suggests the next step for every case, exact rules decide the money, and those rules are proved. The judge's and model's answers are recorded, so nothing is sent anywhere.
 - **[Open Live Async, Fetch & Components App](async_demo.html)** — live debounced search with automatic cancellation, browser `fetch` via Pyodide, background clock ticks, dates, tagged unions, and keyed components in one standalone HTML file.
 - **[Open EnglishScript Studio](studio.html)** — complete expense tracker with palettes, looks, modal dialogs, hash routing, and System 3 proofs.
 - **[Open the Playground](playground.html)** — load `EnglishScript 1.0 showcase`, `Maps, sets, tagged unions & JSON`, `Release calendar (dates & ordering)`, `Reusable components & keyed lists`, or `Async, fetch & components in Pyodide` from the menu and click **Run**, **Prove**, or **Mount page**.

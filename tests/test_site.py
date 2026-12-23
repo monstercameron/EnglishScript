@@ -84,6 +84,9 @@ class WhatTheSiteServes(unittest.TestCase):
     def test_async_demo_standalone_app_is_current(self):
         self.assertEqual(read("async_demo.html"), build_site.async_demo_page(), REBUILD)
 
+    def test_support_desk_standalone_app_is_current(self):
+        self.assertEqual(read("support.html"), build_site.support_page(), REBUILD)
+
     def test_what_the_pages_fetch_is_current(self):
         for name in build_site.COPIES:
             with self.subTest(name):

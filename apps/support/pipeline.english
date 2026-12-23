@@ -1,0 +1,182 @@
+# The way of a ticket: it comes in, is sorted, is given to somebody, is worked on, and is closed.
+
+Use structured English.
+Use the tickets chapter.
+
+# Sorting by a person.
+
+To accept the sorting for a ticket by a worker (agent):
+  If the ticket's stage is not checking:
+    Fail because "Nobody has to check this ticket.".
+  Set the ticket's stage to ready.
+  Set the ticket's sorting time to Larkspur's clock.
+  Note "{the worker's title} checked the sorting." from person on the ticket.
+
+To move a ticket to a team (team) for a worker (agent):
+  If the ticket's stage is not one of checking or ready:
+    Fail because "Somebody works on this ticket already.".
+  If the ticket's team is not the team:
+    Now the ticket is corrected.
+  Set the ticket's team to the team.
+  If the ticket's stage is checking:
+    Set the ticket's stage to ready.
+    Set the ticket's sorting time to Larkspur's clock.
+  Note "{the worker's title} sent it to {the team}." from person on the ticket.
+
+To rate a ticket as an urgency (urgency) by a worker (agent):
+  If the ticket's stage is solved:
+    Fail because "This ticket is closed.".
+  If the ticket's urgency is not the urgency:
+    Now the ticket is corrected.
+  Set the ticket's urgency to the urgency.
+  Let the promise be the promised waits for the urgency on the ticket's sender's plan.
+  Set the ticket's due to the ticket's opened + (the promise's wait or else 1440).
+  Note "{the worker's title} set the urgency to {the urgency}." from person on the ticket.
+
+# Giving it to somebody. The person with the right skill and the fewest tickets comes first, and a lead is the last resort.
+
+To work out the best hand (agent, if any) for a ticket:
+  Let the pick (agent, if any) be nothing.
+  Let the lightest (number) be 99.
+  For each agent whose craft is the ticket's team:
+    If the load of the agent is less than the agent's limit and the load of the agent is less than the lightest:
+      Set the pick to the agent.
+      Set the lightest to the load of the agent.
+  If the pick is not nothing:
+    The answer is the pick.
+  For each lead:
+    If the load of the lead is less than the lead's limit and the load of the lead is less than the lightest:
+      Set the pick to the lead.
+      Set the lightest to the load of the lead.
+  The answer is the pick.
+
+To take a ticket for a worker (agent):
+  If the load of the worker is at least the worker's limit:
+    Fail because "{the worker's title} already has {the worker's limit} tickets.".
+  If the ticket's stage is not one of ready, waiting or solved:
+    Fail because "This ticket is not ready to be worked on.".
+  Set the ticket's holder to the worker.
+  Set the ticket's stage to working.
+  Set the ticket's handover time to Larkspur's clock.
+  Note "{the worker's title} has it now." from person on the ticket.
+
+To hand a ticket to a colleague (agent) by a worker (agent):
+  If the ticket's stage is not one of ready, working or waiting:
+    Fail because "This ticket is not ready to be worked on.".
+  If the load of the colleague is at least the colleague's limit:
+    Fail because "{the colleague's title} already has {the colleague's limit} tickets.".
+  If the ticket's stage is not working:
+    Set the ticket's stage to working.
+  Set the ticket's holder to the colleague.
+  Set the ticket's handover time to Larkspur's clock.
+  Note "{the worker's title} gave it to {the colleague's title}." from person on the ticket.
+
+To dispatch a ticket:
+  Let the hand be the ticket's holder or else the best hand for the ticket.
+  If the ticket's stage is ready and the hand is not nothing:
+    If the load of the hand is less than the hand's limit:
+      Take the ticket for the hand.
+
+To share out the work:
+  For each ticket whose stage is ready in order of due:
+    Dispatch the ticket.
+
+To escalate a ticket for a worker (agent):
+  If the ticket is escalated:
+    Fail because "A lead has this ticket already.".
+  If the ticket's stage is not working:
+    Fail because "Take the ticket first.".
+  Let the boss (agent, if any) be nothing.
+  For each lead:
+    If the load of the lead is less than the lead's limit:
+      Set the boss to the lead.
+  If the boss is nothing:
+    Fail because "No lead has room for it now.".
+  Set the ticket's holder to the boss.
+  Now the ticket is escalated.
+  Note "{the worker's title} passed it to {the boss's title}." from person on the ticket.
+
+# Working on it.
+
+To send a letter (text) for a ticket by a worker (agent):
+  If the slip of the letter for the ticket is not "":
+    Fail because the slip of the letter for the ticket.
+  Set the ticket's draft to the letter.
+  Now the ticket is answered.
+  If the ticket's response time is nothing:
+    Set the ticket's response time to Larkspur's clock.
+  Note "{the worker's title} sent the reply." from person on the ticket.
+
+To park a ticket:
+  If the ticket's stage is not working:
+    Fail because "Only a ticket that someone works on can wait.".
+  Set the ticket's stage to waiting.
+  Set the ticket's pause time to Larkspur's clock.
+  Note "Waiting for the customer." from person on the ticket.
+
+# Closing it. A ticket closes only when every line of the checklist is done, and it says how it ended.
+
+To work out the open point (text) of a ticket:
+  If the ticket's team is nothing:
+    The answer is "Sort it first.".
+  If the ticket's stage is not working:
+    The answer is "Only a ticket that someone works on can be closed.".
+  If the ticket's holder is nothing:
+    The answer is "Give it to somebody first.".
+  If the ticket is not answered:
+    The answer is "Send the customer a reply first.".
+  The answer is "".
+
+To finish a ticket with an ending (ending):
+  If the ticket's stage is not working:
+    Fail because "Only a ticket that someone works on can be closed.".
+  Set the ticket's stage to solved.
+  Set the ticket's ending to the ending.
+  Set the ticket's closing time to Larkspur's clock.
+  Note "Closed: {the ending}." from rule on the ticket.
+
+To close a ticket:
+  If the open point of the ticket is not "":
+    Fail because the open point of the ticket.
+  If the ticket's paid is more than $0:
+    Finish the ticket with refunded.
+  Otherwise if the ticket's voucher is more than $0:
+    Finish the ticket with credited.
+  Otherwise:
+    Finish the ticket with explained.
+
+To merge a ticket for a worker (agent):
+  Let the first case be the ticket's twin or else fail because "No other case says the same.".
+  If the ticket's stage is not one of checking, ready, working or waiting:
+    Fail because "This ticket can't be merged now.".
+  If the ticket's stage is checking:
+    Set the ticket's stage to ready.
+    Set the ticket's sorting time to Larkspur's clock.
+  If the ticket's stage is not working:
+    Set the ticket's stage to working.
+  Set the ticket's holder to the first case's holder.
+  Note "{the worker's title} merged it into {the first case's code}." from person on the ticket.
+  Note "{the ticket's code} was merged into this one. It says: {the ticket's gist or else the ticket's wording}" from person on the first case.
+  Finish the ticket with repeated.
+
+To reopen a ticket for a worker (agent):
+  If the ticket's stage is not solved:
+    Fail because "This ticket is open already.".
+  Set the ticket's ending to nothing.
+  Set the ticket's closing time to nothing.
+  Now the ticket is not automatic.
+  Take the ticket for the worker.
+
+# A ticket that waits two days for its customer closes itself.
+
+To give up waiting on a ticket:
+  If the ticket's stage is not waiting:
+    Stop.
+  If (the ticket's pause time or else Larkspur's clock) + 2880 is more than Larkspur's clock:
+    Stop.
+  Set the ticket's stage to working.
+  Finish the ticket with lapsed.
+
+To sweep the waiting tickets:
+  For each ticket whose stage is waiting:
+    Give up waiting on the ticket.

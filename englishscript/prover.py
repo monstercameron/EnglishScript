@@ -5,7 +5,7 @@ from datetime import date
 from dataclasses import dataclass, field, replace, fields as dataclass_fields, is_dataclass
 from fractions import Fraction
 
-from .runtime import active_currencies, using_currencies
+from .runtime import active_currencies, read_reply, using_currencies
 from .solver import InfVal, ZERO_INF, LinTerm, SimplexSolver
 from .lexer import EnglishError
 from ._semantic_proof import SSemanticFilter, constrain_semantic_length
@@ -676,10 +676,11 @@ class PathState:
 
 
 class _CantTell(Exception):
-    def __init__(self, reason, line=None):
+    def __init__(self, reason, line=None, refusal=False):
         super().__init__(reason)
         self.reason = reason
         self.line = line
+        self.refusal = refusal
 
 
 def detailed(node, **parts):
@@ -710,6 +711,11 @@ class SField:
     target: object
     prop: str
     type_: str
+
+
+@dataclass(frozen=True)
+class SMaybeField(SField):
+    """A property of a thing that may be nothing: nothing if the thing is. The type is the property's own."""
 
 
 @dataclass(frozen=True)
@@ -1098,6 +1104,23 @@ class SFail:
     kind: object
     line: object
     message: object = None
+
+
+@dataclass(frozen=True)
+class SRowOf:
+    """The row of a fact table for some keys, or nothing. Each row is its keys, its name and its values."""
+    keys: tuple
+    rows: tuple
+    columns: tuple
+    kind: str
+    complete: bool
+
+
+@dataclass(frozen=True)
+class SReadAs:
+    """A value read as a value type: the value itself where it follows the type's rule, else nothing."""
+    inner: object
+    type_: str
 
 
 @dataclass(frozen=True)
@@ -1507,6 +1530,8 @@ class SEachValue:
 
 
 SEQUENCES = (SSeq, SRace, SDetached)
+MADE, REMOVED, WORLD, ANYTHING = 1, 2, 3, 4
+MOST_ROWS = 12
 CHANGE_NOTHING = (SNoop, SPromise, SReturn, SFail, SLoopCtrl, SPause, SMayFail, SRefinementCheck, SJudge)
 
 
@@ -1597,7 +1622,7 @@ def rename_sym_roles(node, role_map):
             return SOldVar(new_slot, new_slot, node.type_)
         return node
     if isinstance(node, SField):
-        return SField(rename_sym_roles(node.target, role_map), node.prop, node.type_)
+        return replace(node, target=rename_sym_roles(node.target, role_map))
     if isinstance(node, SOldField):
         return SOldField(rename_sym_roles(node.target, role_map), node.prop, node.type_)
     if isinstance(node, SBin):
@@ -1608,7 +1633,9 @@ def rename_sym_roles(node, role_map):
         return SAbs(rename_sym_roles(node.inner, role_map), node.type_)
     if isinstance(node, SRealCall):
         return SRealCall(node.name, rename_sym_roles(node.inner, role_map))
-    if isinstance(node, SRealRound):
+    if isinstance(node, SRowOf):
+        return replace(node, keys=tuple(rename_sym_roles(key, role_map) for key in node.keys))
+    if isinstance(node, (SRealRound, SReadAs)):
         return replace(node, inner=rename_sym_roles(node.inner, role_map))
     if isinstance(node, SMinMax):
         return SMinMax(node.op, rename_sym_roles(node.left, role_map), rename_sym_roles(node.right, role_map), node.type_)
@@ -1812,14 +1839,14 @@ def strands_in_turn(steps, line, reason):
     return None if None in steps or _leaves(steps) else SSeq((*steps, SPause(reason, line)))
 
 
-def _leaves(steps, inside=()):
+def _leaves(steps, inside=(), stop_counts=True):
     for step in map(_followable, steps):
         if isinstance(step, SDetached):
             continue
-        if isinstance(step, SReturn) or isinstance(step, SLoopCtrl) and step.loop_id not in inside:
+        if isinstance(step, SReturn) and (stop_counts or not step.is_stop) or isinstance(step, SLoopCtrl) and step.loop_id not in inside:
             return True
         loops = (*inside, step.loop_id) if isinstance(step, SLoop) else inside
-        if any(_leaves(part, loops) for part in _parts(step)):
+        if any(_leaves(part, loops, stop_counts) for part in _parts(step)):
             return True
     return False
 
@@ -1843,6 +1870,12 @@ def every_as_loop(length, cond, body, loop_id, line, reason, promises):
     if promises["inv_line"] is not None or _leaves(body):
         return SSeq((pause, loop))
     return SSeq((pause, loop, SPause(reason, line, until=cond)))
+
+
+def _keys(changes):
+    """What is changed. A library verb that says all that it changes in the program is as harmless as writing a file."""
+    for key, *_ in changes:
+        yield ("file", key[1]) if key[0] == "library" and (key[2:] == ("said",) or key[1] == "random") else key
 
 
 def _followable(step):
@@ -2062,6 +2095,8 @@ class Verifier:
         self.active_pre_checks = set()
         self.fail_record = None
         self.active_fail_bucket = None
+        self.carrying_out = False
+        self.own_reactions = None
         self.active_dec = None
         self.caught_all_depth = 0
         self.caught_kinds_stack = []
@@ -3118,7 +3153,7 @@ class Verifier:
         elif isinstance(expr, (SBin, SCmp, STextTest, SMinMax, SOrElse)):
             self._check_nested_workouts(expr.left, state)
             self._check_nested_workouts(expr.right, state)
-        elif isinstance(expr, (SNeg, SAbs, SRealCall, SRealRound, SNot, SIsNone, SIsKind, SIsWhole, SCollLen, SStrLen, SStrTrim, SRound, SMustSucceed)):
+        elif isinstance(expr, (SNeg, SAbs, SRealCall, SRealRound, SReadAs, SNot, SIsNone, SIsKind, SIsWhole, SCollLen, SStrLen, SStrTrim, SRound, SMustSucceed)):
             sub = getattr(expr, "inner", getattr(expr, "target", getattr(expr, "expr", None)))
             self._check_nested_workouts(sub, state)
         elif isinstance(expr, SFilter):
@@ -3184,6 +3219,9 @@ class Verifier:
         elif isinstance(expr, SStrFirstLast):
             self._check_nested_workouts(expr.count, state)
             self._check_nested_workouts(expr.expr, state)
+        elif isinstance(expr, SRowOf):
+            for key in expr.keys:
+                self._check_nested_workouts(key, state)
         elif isinstance(expr, SStrConcat):
             for psym, _ in expr.parts:
                 self._check_nested_workouts(psym, state)
@@ -3612,6 +3650,10 @@ class Verifier:
                 cv = self._alloc_coll(nst, CollInfo(ck, expr.type_, lterm, item_facts=facts))
                 out.append((nst, cv))
             return out
+        if isinstance(expr, SRowOf):
+            return self._row_branches(expr, state, answer_val)
+        if isinstance(expr, SReadAs):
+            return self._read_as_branches(expr, state, answer_val)
         if isinstance(expr, SConvert):
             out = []
             for st, rval in self._eval_expr_branches(expr.rate, state, answer_val):
@@ -3726,6 +3768,8 @@ class Verifier:
                 state.old_env[expr.slot] = val
                 return [(state, val)]
             raise _CantTell(f'"{nice_label(expr.name)} as it was" could not be tracked')
+        if isinstance(expr, SMaybeField):
+            return self._maybe_field_branches(expr, state, answer_val)
         if isinstance(expr, SField):
             out = []
             for st, target in self._eval_expr_branches(expr.target, state, answer_val):
@@ -4076,10 +4120,11 @@ class Verifier:
                                 )
                         if self.active_fail_bucket is not None:
                             self.active_fail_bucket.extend(failures)
-                        elif self.fail_record is None:
+                        elif self.fail_record is None and not self.carrying_out:
                             raise _CantTell(
                                 f'the closed policy "{w.name}" may refuse in this case',
                                 expr.line,
+                                refusal=True,
                             )
                     out.extend(returns)
                     continue
@@ -5576,7 +5621,7 @@ class Verifier:
             elif isinstance(node, (SBin, SCmp, STextTest, SMinMax, SOrElse)):
                 walk(node.left)
                 walk(node.right)
-            elif isinstance(node, (SNeg, SAbs, SRealCall, SRealRound, SNot, SIsNone, SIsKind, SIsWhole, SCollLen, SStrLen, SStrTrim, SRound, SMustSucceed)):
+            elif isinstance(node, (SNeg, SAbs, SRealCall, SRealRound, SReadAs, SNot, SIsNone, SIsKind, SIsWhole, SCollLen, SStrLen, SStrTrim, SRound, SMustSucceed)):
                 walk(getattr(node, "inner", getattr(node, "target", getattr(node, "expr", None))))
             elif isinstance(node, SBetween):
                 walk(node.val)
@@ -5603,6 +5648,9 @@ class Verifier:
             elif isinstance(node, SStrFirstLast):
                 walk(node.count)
                 walk(node.expr)
+            elif isinstance(node, SRowOf):
+                for key in node.keys:
+                    walk(key)
             elif isinstance(node, SStrConcat):
                 for psym, _ in node.parts:
                     walk(psym)
@@ -5950,7 +5998,7 @@ class Verifier:
             elif isinstance(node, (SBin, SCmp, STextTest, SMinMax, SOrElse)):
                 walk(node.left)
                 walk(node.right)
-            elif isinstance(node, (SNeg, SAbs, SRealCall, SRealRound, SNot, SIsNone, SIsKind, SIsWhole, SCollLen, SStrLen, SStrTrim, SRound, SMustSucceed)):
+            elif isinstance(node, (SNeg, SAbs, SRealCall, SRealRound, SReadAs, SNot, SIsNone, SIsKind, SIsWhole, SCollLen, SStrLen, SStrTrim, SRound, SMustSucceed)):
                 walk(getattr(node, "inner", getattr(node, "target", getattr(node, "expr", None))))
             elif isinstance(node, SBetween):
                 walk(node.val)
@@ -6269,8 +6317,16 @@ class Verifier:
                 return []
         return cur
 
-    def _check_cond_holds(self, cond, states, line, desc, hint=None, answer_fn=None,
-                          teach=None, extra_conseq_fn=None, extra_vids_fn=None, filter_inputs=False):
+    def _check_cond_holds(self, *args, **options):
+        """A promise is only read, so a policy that may refuse leaves it unknown."""
+        saved_out, self.carrying_out = self.carrying_out, False
+        try:
+            return self._cond_holds(*args, **options)
+        finally:
+            self.carrying_out = saved_out
+
+    def _cond_holds(self, cond, states, line, desc, hint=None, answer_fn=None,
+                    teach=None, extra_conseq_fn=None, extra_vids_fn=None, filter_inputs=False):
         uses_real = _expr_uses_real(cond)
         if cond is None or isinstance(cond, SUnknown):
             reason = cond.reason if isinstance(cond, SUnknown) else "I can't follow this condition yet"
@@ -6485,6 +6541,13 @@ class Verifier:
                     return aname
         return adj_key
 
+    def _own_reactions(self):
+        """The reactions that the program's own sentences can set off."""
+        if self.own_reactions is None:
+            self.own_reactions = [(kind, effects) for kind, effects in self.compiler.reaction_effects
+                                  if self.compiler.set_off_by_program(effects)]
+        return self.own_reactions
+
     def _after_mutation_reactions(self, state, kind_key=None, is_global=False):
         if not self.compiler.reaction_effects and not self.has_settled_or_keeps:
             return
@@ -6506,7 +6569,7 @@ class Verifier:
         changed = True
         while changed:
             changed = False
-            for reacting, extra in self.compiler.reaction_effects:
+            for reacting, extra in self._own_reactions():
                 if id(extra) in fired:
                     continue
                 triggers = (is_global and id(extra) in nonlocal_ids) or any(
@@ -6517,7 +6580,7 @@ class Verifier:
                     continue
                 fired.add(id(extra))
                 changed = True
-                for key, _, _ in extra.changes:
+                for key in _keys(extra.changes):
                     forget(key, "a reaction may change it")
                     if key[0] in ("field", "mark"):
                         affected.add(key[1])
@@ -6525,7 +6588,7 @@ class Verifier:
                         is_global = True
             if self.in_top_level and self.has_settled_or_keeps and not settled_done:
                 settled_done = True
-                for key in getattr(self.compiler, "keep_and_settled_changes", ()):
+                for key in _keys((key, None, None) for key in getattr(self.compiler, "keep_and_settled_changes", ())):
                     forget(key, "a kept value or settled block may change it")
                     if key[0] in ("field", "mark"):
                         if key[1] not in affected:
@@ -6564,24 +6627,29 @@ class Verifier:
                     state.adjs[(tid, adj_name)] = ("unknown", reason)
                     self._evict_thing_judges(state, tid)
         elif key[0] == "things":
-            removed_kind = key[1]
+            removed = self._removed_kinds(key[1])
             for tid, k in list(state.thing_kinds.items()):
                 K = self.compiler.kinds.get(k)
                 if K is None:
                     continue
                 for prop, ftype in K.fields.items():
-                    bt = ftype[:-1] if ftype.endswith("?") else ftype
-                    if bt in self.compiler.kinds and (self._is_subkind(removed_kind, bt) or self._is_subkind(bt, removed_kind)):
+                    if self._type_overlaps_removed(ftype, removed):
                         fkey = (tid, prop)
                         if fkey in state.fields and fkey not in state.old_fields and fkey not in state.written_fields:
                             state.old_fields[fkey] = state.fields[fkey]
                         state.written_fields.add(fkey)
                         state.fields[fkey] = ("unknown", reason)
                         self._evict_thing_judges(state, tid)
+            for slot in list(state.env):
+                if self._var_holds_removed(state, slot, removed):
+                    if slot not in state.old_env and slot not in state.written_env:
+                        state.old_env[slot] = state.env[slot]
+                    state.written_env.add(slot)
+                    state.env[slot] = ("unknown", reason)
             self._evict_thing_judges(state)
         elif key[0] == "library":
-            for slot in list(state.env):
-                if slot in state.env and slot not in state.old_env and slot not in state.written_env:
+            for slot in {binding.slot for binding in self.compiler.globals.names.values()} & set(state.env):
+                if slot not in state.old_env and slot not in state.written_env:
                     state.old_env[slot] = state.env[slot]
                 state.written_env.add(slot)
                 state.env[slot] = ("unknown", reason)
@@ -6632,8 +6700,8 @@ class Verifier:
                 self._record_unreachable_promises(st.none_body)
 
     def _exec_steps(self, steps, states, return_bucket=None, loop_stack=(), fail_bucket=None):
-        saved_fb = self.active_fail_bucket
-        self.active_fail_bucket = fail_bucket
+        saved_fb, saved_out = self.active_fail_bucket, self.carrying_out
+        self.active_fail_bucket, self.carrying_out = fail_bucket, True
         try:
             cur = states
             for idx, step in enumerate(steps):
@@ -6646,7 +6714,7 @@ class Verifier:
                 cur = self._exec_one(step, cur, return_bucket, loop_stack, fail_bucket)
             return cur
         finally:
-            self.active_fail_bucket = saved_fb
+            self.active_fail_bucket, self.carrying_out = saved_fb, saved_out
 
     def _patch_owners(self, fields):
         """The things that have been made, told by a stored property other than the name."""
@@ -6890,18 +6958,15 @@ class Verifier:
             out = []
             for st in states:
                 for st1, speaker in self._eval_expr_branches(step.speaker, st.copy()):
-                    if not (isinstance(speaker, tuple) and speaker[0] == "thing"
-                            and not str(speaker[1]).startswith("thing#")):
-                        raise _CantTell("the attributed speaker identity is not exact", step.line)
                     for st2, subject in self._eval_expr_branches(step.subject, st1):
-                        if not (isinstance(subject, tuple) and subject[0] == "thing"
-                                and not str(subject[1]).startswith("thing#")):
-                            raise _CantTell("the attributed subject identity is not exact", step.line)
+                        exact = all(isinstance(one, tuple) and one[0] == "thing" and not str(one[1]).startswith("thing#")
+                                    for one in (speaker, subject))
                         for st3, value in self._eval_expr_branches(step.value, st2):
-                            if isinstance(value, tuple) and value[0] == "unknown":
-                                raise _CantTell(value[1], step.line)
-                            key = (speaker[1], subject[1], step.member_kind, step.member)
-                            st3.perspective_beliefs[key] = value
+                            if not exact or isinstance(value, tuple) and value[0] == "unknown":
+                                st3.perspective_beliefs.clear()
+                                st3.perspective_complete = False
+                            else:
+                                st3.perspective_beliefs[(speaker[1], subject[1], step.member_kind, step.member)] = value
                             self._after_mutation_reactions(st3, is_global=True)
                             out.append(st3)
                             if len(out) > self.path_budget:
@@ -7262,12 +7327,16 @@ class Verifier:
         if isinstance(step, SIf):
             remaining = states
             done = []
-            for cond, body in step.branches:
+            for number, (cond, body) in enumerate(step.branches):
                 taken = []
                 not_taken = []
-                for st in remaining:
-                    taken.extend(self._split_cond(cond, True, st.copy()))
-                    not_taken.extend(self._split_cond(cond, False, st.copy()))
+                try:
+                    for st in remaining:
+                        taken.extend(self._split_cond(cond, True, st.copy()))
+                        not_taken.extend(self._split_cond(cond, False, st.copy()))
+                except _CantTell as cant:
+                    rest = replace(step, branches=step.branches[number:])
+                    return done + self._either_branch(rest, remaining, cant.reason, return_bucket, loop_stack, fail_bucket)
                 taken = self._propagate_deferred(taken)
                 not_taken = self._propagate_deferred(not_taken)
                 if taken:
@@ -7621,7 +7690,7 @@ class Verifier:
                         opt_f = ftype.endswith("?")
                         plain_ft = ftype[:-1] if opt_f else ftype
                         life_spec = self.compiler.lifecycles.get(plain_ft)
-                        if life_spec is not None and life_spec.initial is not None:
+                        if life_spec is not None and life_spec.initial is not None and prop not in K.permanent_fields:
                             self._check_lifecycle_initial(nst, nst.fields.get((tid, prop)), life_spec, opt_f, step.line, fail_bucket=fail_bucket)
                 if step.slot is not None:
                     nst.env[step.slot] = ("thing", tid)
@@ -7665,43 +7734,17 @@ class Verifier:
                     tval = None
                 if isinstance(tval, tuple) and tval[0] == "thing" and not str(tval[1]).startswith("thing#"):
                     tid = tval[1]
+                    rem_kind = nst.thing_kinds.get(tid)
                     nst.perspective_beliefs = {
                         key: value for key, value in nst.perspective_beliefs.items()
                         if key[0] != tid and key[1] != tid
                     }
-                    for fkey, fval in list(nst.fields.items()):
-                        if fval == ("thing", tid):
-                            ok_kind = nst.thing_kinds.get(fkey[0])
-                            oK = self.compiler.kinds.get(ok_kind) if ok_kind else None
-                            if oK is not None and fkey[1] in getattr(oK, "permanent_fields", ()):
-                                continue
-                            if fkey not in nst.old_fields and fkey not in nst.written_fields:
-                                nst.old_fields[fkey] = fval
-                            nst.written_fields.add(fkey)
-                            nst.fields[fkey] = ("lit", None)
-                            if self.check_rules:
-                                self._check_mutation_rules(nst, fkey[0], fkey[1], step.line)
+                    self._invalidate_removed_refs(nst, tid, rem_kind, step.line)
                 else:
                     nst.perspective_beliefs.clear()
                     nst.perspective_complete = False
                     rem_kind = nst.thing_kinds.get(tval[1]) if (isinstance(tval, tuple) and tval[0] == "thing") else None
-                    for otid, ok in list(nst.thing_kinds.items()):
-                        K = self.compiler.kinds.get(ok)
-                        if K is None:
-                            continue
-                        perm = getattr(K, "permanent_fields", ())
-                        for prop, ftype in K.fields.items():
-                            if prop in perm:
-                                continue
-                            bt = ftype[:-1] if ftype.endswith("?") else ftype
-                            if bt in self.compiler.kinds and (rem_kind is None or self._is_subkind(rem_kind, bt) or self._is_subkind(bt, rem_kind)):
-                                fkey = (otid, prop)
-                                if fkey in nst.fields and fkey not in nst.old_fields and fkey not in nst.written_fields:
-                                    nst.old_fields[fkey] = nst.fields[fkey]
-                                nst.written_fields.add(fkey)
-                                nst.fields[fkey] = ("unknown", "a removed thing may have cleared this property")
-                                if self.check_rules:
-                                    self._mark_rules_unknown_for_prop(ok, prop)
+                    self._invalidate_removed_refs(nst, None, rem_kind, step.line)
                 self._evict_thing_judges(nst)
                 self._after_mutation_reactions(nst, is_global=True)
                 out.append(nst)
@@ -8023,7 +8066,18 @@ class Verifier:
                 ist = st.copy()
                 inner_ret = []
                 inner_fail = []
-                live = self._exec_steps(step.body, [ist], return_bucket=inner_ret, loop_stack=(), fail_bucket=inner_fail)
+                try:
+                    live = self._exec_steps(step.body, [ist], return_bucket=inner_ret, loop_stack=(), fail_bucket=inner_fail)
+                except _CantTell as cant:
+                    if self._contains_obligation(step.body) or step.return_slot is None and _leaves(step.body):
+                        raise
+                    if self.check_rules:
+                        self._mark_rules_unknown_after(step.body)
+                    live, inner_ret, inner_fail = [st], [(st, ("unknown", cant.reason))], [st]
+                    if step.return_slot is None:
+                        inner_ret = []
+                    if self.fail_record is not None:
+                        self._record_failure("unknown", st, step.line, f"I can't tell whether what is imagined can fail: {cant.reason}")
                 if fail_bucket is not None and inner_fail:
                     fail_bucket.append(st.copy())
                 if step.return_slot is not None:
@@ -8275,28 +8329,37 @@ class Verifier:
         return None
 
     def _modified_in(self, steps, own=None):
-        """What these sentences may change, without what they change directly of the thing in `own`."""
+        """What these sentences may change, without what they change directly of the thing in `own`.
+        The fourth part says how far the rest reaches: which things there are (MADE), all but the
+        variables of this verb (WORLD), or ANYTHING."""
         vars_mod = set()
         fields_mod = set()
         adjs_mod = set()
         kinds_mod = set()
         touches_global = False
-        has_opaque = False
+        reach = 0
         beliefs_mod = False
 
         def is_own(target):
             return own is not None and isinstance(target, SVar) and target.slot == own
 
+        def comes_and_goes(kind):
+            fields_mod.update(self._fields_holding(kind))
+
         def walk(seq):
-            nonlocal has_opaque, touches_global, beliefs_mod
+            nonlocal reach, touches_global, beliefs_mod
             for st in seq:
                 st = _followable(st)
-                if st is None or isinstance(st, SOpaque) or self.compiler.works_alongside and self._may_wait(st):
-                    has_opaque = True
+                if st is not None and self.compiler.works_alongside and self._may_wait(st):
+                    reach = max(reach, WORLD)
+                    touches_global = True
+                    beliefs_mod = True
+                if st is None or isinstance(st, SOpaque):
+                    reach = ANYTHING
                     touches_global = True
                     beliefs_mod = True
                 elif isinstance(st, (SSnapshotRestore, SPatchApply, SUndoStep)):
-                    has_opaque = True
+                    reach = ANYTHING
                     touches_global = True
                     beliefs_mod = True
                     fields_mod.add("*")
@@ -8307,7 +8370,7 @@ class Verifier:
                     beliefs_mod = True
                 elif isinstance(st, SIndirectCall):
                     if not st.pure:
-                        has_opaque = True
+                        reach = ANYTHING
                         touches_global = True
                         beliefs_mod = True
                         fields_mod.add("*")
@@ -8354,7 +8417,8 @@ class Verifier:
                         walk(h)
                     walk(st.always_steps)
                 elif isinstance(st, SLoop):
-                    has_opaque = has_opaque or own is not None and st.item_slot == own
+                    if own is not None and st.item_slot == own:
+                        reach = ANYTHING
                     walk(st.body)
                 elif isinstance(st, SFind):
                     for slot, *_ in st.vars:
@@ -8381,7 +8445,7 @@ class Verifier:
                                 continue
                             allowed = getattr(tp, "changes_only", None)
                             if allowed is None:
-                                has_opaque = True
+                                reach = ANYTHING
                                 touches_global = True
                                 beliefs_mod = True
                                 fields_mod.add("*")
@@ -8400,7 +8464,7 @@ class Verifier:
                                     elif entry[0] == "beliefs":
                                         beliefs_mod = True
                                     else:
-                                        has_opaque = True
+                                        reach = ANYTHING
                                         touches_global = True
                                         beliefs_mod = True
                                         fields_mod.add("*")
@@ -8408,7 +8472,7 @@ class Verifier:
                 elif isinstance(st, SCall):
                     own_roles = {("role", p.name) for p, arg in zip(st.proc.params, st.args) if is_own(arg)}
                     if st.proc.effects is not None:
-                        for key, _, _ in st.proc.effects.changes:
+                        for key in _keys(st.proc.effects.changes):
                             if key[0] == "var":
                                 vars_mod.add(key[1].slot)
                                 if key[1].slot in self.compiler.globals.names:
@@ -8425,7 +8489,9 @@ class Verifier:
                                 touches_global = True
                                 beliefs_mod = True
                             elif key[0] in ("things", "library", "contract"):
-                                has_opaque = True
+                                reach = max(reach, REMOVED if key[0] == "things" else ANYTHING)
+                                if key[0] == "things":
+                                    comes_and_goes(key[1])
                                 touches_global = True
                                 beliefs_mod = True
                     if st.ret_slot is not None:
@@ -8443,14 +8509,18 @@ class Verifier:
                             if st.ret_target[3] is not None:
                                 kinds_mod.add(st.ret_target[3])
                         elif rt_kind in ("entry", "item"):
-                            has_opaque = True
+                            reach = ANYTHING
                             touches_global = True
                 elif isinstance(st, (SCreate, SRemove)):
-                    has_opaque = True
+                    reach = max(reach, MADE if isinstance(st, SCreate) else REMOVED)
                     touches_global = True
                     beliefs_mod = True
                     if isinstance(st, SCreate):
                         kinds_mod.add(st.kind)
+                        if st.slot is not None:
+                            vars_mod.add(st.slot)
+                    else:
+                        comes_and_goes(None)
 
         walk(steps)
         if self.compiler.reaction_effects or (self.in_top_level and self.has_settled_or_keeps):
@@ -8460,7 +8530,7 @@ class Verifier:
             changed = True
             while changed:
                 changed = False
-                for reacting, extra in self.compiler.reaction_effects:
+                for reacting, extra in self._own_reactions():
                     if id(extra) in fired:
                         continue
                     triggers = (touches_global and id(extra) in nonlocal_ids) or any(
@@ -8471,7 +8541,7 @@ class Verifier:
                         continue
                     fired.add(id(extra))
                     changed = True
-                    for key, _, _ in extra.changes:
+                    for key in _keys(extra.changes):
                         if key[0] == "var":
                             vars_mod.add(key[1].slot)
                             touches_global = True
@@ -8485,12 +8555,14 @@ class Verifier:
                             touches_global = True
                             beliefs_mod = True
                         elif key[0] in ("things", "library", "contract"):
-                            has_opaque = True
+                            reach = max(reach, REMOVED if key[0] == "things" else WORLD)
+                            if key[0] == "things":
+                                comes_and_goes(key[1])
                             touches_global = True
                             beliefs_mod = True
                 if self.in_top_level and self.has_settled_or_keeps and not settled_done:
                     settled_done = True
-                    for key in getattr(self.compiler, "keep_and_settled_changes", ()):
+                    for key in _keys((key, None, None) for key in getattr(self.compiler, "keep_and_settled_changes", ())):
                         if key[0] == "var":
                             vars_mod.add(key[1].slot)
                             if not touches_global:
@@ -8510,12 +8582,182 @@ class Verifier:
                             touches_global = True
                             beliefs_mod = True
                         elif key[0] in ("things", "library", "contract"):
-                            has_opaque = True
+                            reach = max(reach, REMOVED if key[0] == "things" else WORLD)
+                            if key[0] == "things":
+                                comes_and_goes(key[1])
                             beliefs_mod = True
                             if not touches_global:
                                 touches_global = True
                                 changed = True
-        return vars_mod, fields_mod, adjs_mod, has_opaque, beliefs_mod
+        return vars_mod, fields_mod, adjs_mod, reach, beliefs_mod
+
+    def _held_kinds(self, type_):
+        """The thing kinds held directly or inside a list, set or map of this type."""
+        if not isinstance(type_, str):
+            return ()
+        plain = type_.rstrip("?")
+        if plain in self.compiler.kinds:
+            return (plain,)
+        if plain.startswith("list of "):
+            return self._held_kinds(plain[len("list of "):])
+        if plain.startswith("set of "):
+            return self._held_kinds(plain[len("set of "):])
+        if plain.startswith("map from ") and "\0to\0" in plain:
+            key_t, val_t = plain[len("map from "):].split("\0to\0", 1)
+            return self._held_kinds(key_t) + self._held_kinds(val_t)
+        return ()
+
+    def _kinds_overlap(self, first, second):
+        if first is None or second is None:
+            return True
+        return self._is_subkind(first, second) or self._is_subkind(second, first)
+
+    def _removed_kinds(self, kind):
+        """The kinds removed when a thing of this kind is removed, or None when any kind may be owned."""
+        if kind is None:
+            return None
+        if any(getattr(K, "components", ()) for k, K in self.compiler.kinds.items() if self._kinds_overlap(kind, k)):
+            return None
+        if any(key[0] == "things" for key in getattr(self.compiler, "keep_and_settled_changes", ())):
+            return None
+        return (kind,)
+
+    def _type_overlaps_removed(self, type_, removed):
+        held = self._held_kinds(type_)
+        if not held:
+            return False
+        if removed is None:
+            return True
+        return any(self._kinds_overlap(rem, kind) for rem in removed for kind in held)
+
+    def _var_holds_removed(self, state, slot, removed):
+        val = state.env.get(slot)
+        if isinstance(val, tuple) and val[0] == "thing":
+            kind = state.thing_kinds.get(val[1])
+            return removed is None or any(self._kinds_overlap(rem, kind) for rem in removed)
+        return self._type_overlaps_removed(self._slot_type(state, slot), removed)
+
+    def _invalidate_removed_refs(self, state, exact_tid, rem_kind, line):
+        """Match runtime removal: clear single-thing fields, invalidate collections, owned children and removed variables."""
+        removed = self._removed_kinds(rem_kind)
+        has_owned = removed is None
+        for otid, ok in list(state.thing_kinds.items()):
+            K = self.compiler.kinds.get(ok)
+            if K is None:
+                continue
+            perm = getattr(K, "permanent_fields", ())
+            for prop, ftype in K.fields.items():
+                if prop in perm or not self._type_overlaps_removed(ftype, removed):
+                    continue
+                fkey = (otid, prop)
+                direct = ftype.rstrip("?") in self.compiler.kinds
+                if exact_tid is not None and direct and not has_owned:
+                    if state.fields.get(fkey) != ("thing", exact_tid):
+                        continue
+                    if fkey not in state.old_fields and fkey not in state.written_fields:
+                        state.old_fields[fkey] = state.fields[fkey]
+                    state.written_fields.add(fkey)
+                    state.fields[fkey] = ("lit", None)
+                    if self.check_rules:
+                        self._check_mutation_rules(state, otid, prop, line)
+                    continue
+                if fkey in state.fields and fkey not in state.old_fields and fkey not in state.written_fields:
+                    state.old_fields[fkey] = state.fields[fkey]
+                state.written_fields.add(fkey)
+                reason = ("a removed thing may have cleared this property" if direct
+                          else "removing a thing may change this collection")
+                state.fields[fkey] = ("unknown", reason)
+                if self.check_rules:
+                    self._mark_rules_unknown_for_prop(ok, prop)
+        for slot, val in list(state.env.items()):
+            if exact_tid is not None and not has_owned:
+                hit = (val == ("thing", exact_tid)
+                       or isinstance(val, tuple) and val[0] == "coll"
+                       and self._type_overlaps_removed(self._slot_type(state, slot), removed))
+            else:
+                hit = self._var_holds_removed(state, slot, removed)
+            if not hit:
+                continue
+            if slot not in state.old_env and slot not in state.written_env:
+                state.old_env[slot] = val
+            state.written_env.add(slot)
+            state.env[slot] = ("unknown", "a removed thing can't be used any more")
+
+    def _steps_may_remove(self, steps, seen):
+        for step in steps:
+            step = _followable(step)
+            if step is None or isinstance(step, (SRemove, SOpaque, SIndirectCall, SSnapshotRestore, SPatchApply, SUndoStep)):
+                return True
+            if isinstance(step, SCall):
+                if self._proc_removes(step.proc, seen):
+                    return True
+            elif isinstance(step, SSuppose):
+                continue
+            elif any(self._steps_may_remove(part, seen) for part in _parts(step)):
+                return True
+        return False
+
+    def _proc_removes(self, proc, seen=None):
+        """Whether this verb, or a verb or reaction it can set off, may remove a thing."""
+        seen = set() if seen is None else seen
+        if id(proc) in seen:
+            return False
+        seen.add(id(proc))
+        if proc.sym_body is None:
+            return proc.library_changes is None
+        if self._steps_may_remove(proc.sym_body, seen):
+            return True
+        if proc.effects is None:
+            return False
+        kinds = {key[1] for key in _keys(proc.effects.changes) if key[0] in ("field", "mark")}
+        touches_global = any(key[0] in ("var", "things", "file", "library", "beliefs") for key in _keys(proc.effects.changes))
+        nonlocal_ids = {id(e) for e in getattr(self.compiler, "nonlocal_reactions", ())}
+        rx_by_line = {id(rline): sym_body for _, sym_body, rline in getattr(self.compiler, "reactions_sym", ())}
+        fired = set()
+        changed = True
+        while changed:
+            changed = False
+            for reacting, extra in self._own_reactions():
+                if id(extra) in fired:
+                    continue
+                triggers = (touches_global and id(extra) in nonlocal_ids) or any(
+                    self._kinds_overlap(reacting, k) for k in kinds
+                )
+                if not triggers:
+                    continue
+                fired.add(id(extra))
+                changed = True
+                if any(k[0] == "things" for k in _keys(extra.changes)):
+                    body = rx_by_line.get(id(getattr(extra, "line", None)))
+                    if body is None or self._steps_may_remove(body, seen):
+                        return True
+                for key in _keys(extra.changes):
+                    if key[0] in ("field", "mark"):
+                        kinds.add(key[1])
+                    elif key[0] in ("var", "things", "file", "library"):
+                        touches_global = True
+        return False
+
+    def _fields_holding(self, kind):
+        """The properties that can hold a thing of this kind or one it owns."""
+        removed = self._removed_kinds(kind)
+        return {prop for K in self.compiler.kinds.values() for prop, type_ in K.fields.items()
+                if self._type_overlaps_removed(type_, removed)}
+
+    def _widened(self, reach, states, vars_mod, fields_mod, adjs_mod):
+        """These changes, with all that steps reaching this far may change besides."""
+        if reach < REMOVED:
+            return vars_mod, fields_mod, adjs_mod
+        if reach == REMOVED:
+            if not states:
+                return vars_mod, fields_mod, adjs_mod
+            held_slots = {slot for slot in states[0].env if self._var_holds_removed(states[0], slot, None)}
+            return set(vars_mod) | held_slots, fields_mod, adjs_mod
+        if reach == ANYTHING:
+            slots = set(states[0].env) if states else set()
+        else:
+            slots = {binding.slot for binding in self.compiler.globals.names.values() if not binding.fixed}
+        return set(vars_mod) | slots, set(fields_mod) | {"*"}, set(adjs_mod) | {"*"}
 
     def _slot_type(self, state, slot):
         if slot in state.var_types:
@@ -8716,6 +8958,99 @@ class Verifier:
             raise _CantTell(wording[1])
         return (tid, f"{prop} of {wording!r}")
 
+    def _maybe_field_branches(self, expr, state, answer_val):
+        owner = "\0maybe owner"
+        out = []
+        for st, target in self._eval_expr_branches(expr.target, state, answer_val):
+            if target != ("lit", None) and target[0] not in ("thing", "tagged"):
+                raise _CantTell(f'the owner of "{expr.prop}" could not be followed')
+            if target[0] != "thing":
+                missing = st.copy()
+                if target[0] == "tagged":
+                    missing.add_eq(target[2], ("lit", None))
+                    st.add_neq(target[2], ("lit", None))
+                if missing.check_sat()[0]:
+                    out.append((missing, ("lit", None)))
+            if target == ("lit", None) or not st.check_sat()[0]:
+                continue
+            st.env[owner] = target
+            for found, value in self._eval_expr_branches(SField(SVar(owner, owner, ""), expr.prop, expr.type_), st, answer_val):
+                found.env.pop(owner, None)
+                out.append((found, value))
+        return out
+
+    def _row_branches(self, expr, state, answer_val):
+        if len(expr.rows) > MOST_ROWS:
+            raise _CantTell("a table with this many rows can't be followed yet")
+        states = [(state.copy(), ())]
+        for key in expr.keys:
+            followed = []
+            for st, values in states:
+                try:
+                    followed += [(after, (*values, value))
+                                 for after, value in self._eval_expr_branches(key, st.copy(), answer_val)]
+                except _CantTell as cant:
+                    if cant.refusal:
+                        raise
+                    followed.append((st, (*values, ("unknown", "a key"))))
+            states = followed
+        out = []
+        for st, values in states:
+            for number, (keys, name, row) in enumerate(expr.rows):
+                found = st.copy()
+                for value, key in zip(values, keys):
+                    self._make_equal(found, value, self._eval_one_val(key, found))
+                if not found.check_sat()[0]:
+                    continue
+                tid = f"{expr.kind}:{number}"
+                found.thing_kinds[tid] = expr.kind
+                found.thing_labels[tid] = name
+                for column, cell in zip(expr.columns, row):
+                    found.fields[(tid, column)] = self._eval_one_val(cell, found)
+                out.append((found, ("thing", tid)))
+            if not expr.complete:
+                missing = st.copy()
+                if len(expr.keys) == 1:
+                    for (key,), _, _ in expr.rows:
+                        self._make_equal(missing, values[0], self._eval_one_val(key, missing), equal=False)
+                if missing.check_sat()[0]:
+                    out.append((missing, ("lit", None)))
+        return out
+
+    def _make_equal(self, state, value, wanted, equal=True):
+        if value[0] == "rat" and wanted[0] == "rat":
+            if equal:
+                state.add_lin(value[1], "==", wanted[1].const)
+        elif value[0] in ("lit", "sym") and wanted[0] == "lit":
+            (state.add_eq if equal else state.add_neq)(value, wanted)
+
+    def _read_as_branches(self, expr, state, answer_val):
+        ref = self.compiler.refinements[expr.type_]
+        try:
+            values = self._eval_expr_branches(expr.inner, state.copy(), answer_val)
+        except _CantTell as cant:
+            if cant.refusal:
+                raise
+            values = [(state.copy(), None)]
+        out = []
+        for st, value in values:
+            if isinstance(value, tuple) and value[0] == "lit" and isinstance(value[1], str) \
+                    and ref.base_type in ("number", "money", "percent"):
+                read = read_reply(value[1], ref.base_type)
+                value = ("lit", None) if read is None else ("rat", LinTerm(read, {}))
+            number = isinstance(value, tuple) and value[0] == "rat" and ref.base_type != "text"
+            fits = None if not number or value[1].coeffs else ref.check(value[1].const)
+            if fits is not True:
+                out.append((st.copy(), ("lit", None)))
+            if fits is not False and value != ("lit", None):
+                if number:
+                    self._apply_refinement_to_val(st, ref, value, "the value")
+                else:
+                    value = self._make_unknown_for_type(st, expr.type_, "the value read", source="var")
+                if st.check_sat()[0]:
+                    out.append((st, value))
+        return out
+
     def _or_else_left(self, left, state, answer_val):
         """The values of what stands before "or else", with nothing as a case of its own when its type needs that."""
         try:
@@ -8745,7 +9080,7 @@ class Verifier:
             return self._expr_has_pre_workout(expr.value) or self._expr_has_pre_workout(expr.threshold)
         if isinstance(expr, (SBin, SCmp, STextTest, SMinMax, SOrElse)):
             return self._expr_has_pre_workout(expr.left) or self._expr_has_pre_workout(expr.right)
-        if isinstance(expr, (SNeg, SAbs, SRealCall, SRealRound, SNot, SIsNone, SIsKind, SIsWhole, SCollLen, SStrLen, SStrTrim, SRound, SMustSucceed)):
+        if isinstance(expr, (SNeg, SAbs, SRealCall, SRealRound, SReadAs, SNot, SIsNone, SIsKind, SIsWhole, SCollLen, SStrLen, SStrTrim, SRound, SMustSucceed)):
             sub = getattr(expr, "inner", getattr(expr, "target", getattr(expr, "expr", None)))
             return self._expr_has_pre_workout(sub)
         if isinstance(expr, SField):
@@ -8776,6 +9111,8 @@ class Verifier:
             return any(self._expr_has_pre_workout(x) for x in (expr.expr, expr.start, expr.end))
         if isinstance(expr, SStrFirstLast):
             return self._expr_has_pre_workout(expr.count) or self._expr_has_pre_workout(expr.expr)
+        if isinstance(expr, SRowOf):
+            return any(self._expr_has_pre_workout(key) for key in expr.keys)
         if isinstance(expr, SStrConcat):
             return any(self._expr_has_pre_workout(p) for p, _ in expr.parts)
         return False
@@ -8904,7 +9241,7 @@ class Verifier:
                 self._check_count(step.count_expr, states, step.line, 0, "repeat", fail_bucket)
         vars_mod, fields_mod, adjs_mod, has_opaque, beliefs_mod = self._modified_in(step.body)
         dec_list = getattr(step, "decreases_exprs", ())
-        if step.inv_line is None and not dec_list:
+        if step.inv_line is None and step.invariant is None and not dec_list:
             proved = self._prove_loop_from_item_facts(step, states, return_bucket, loop_stack, fail_bucket)
             if proved is not None:
                 return proved
@@ -8921,9 +9258,10 @@ class Verifier:
                        ) and self._check_unpromised_loop(step, states, return_bucket, loop_stack, fail_bucket)
             if self.check_rules and not checked:
                 if has_rule_mut:
-                    if has_opaque:
+                    if has_opaque >= WORLD:
                         self._mark_rules_unknown_for_prop(None, "*")
                     else:
+                        self._mark_rules_unknown_after(step.body)
                         for prop in fields_mod:
                             self._mark_rules_unknown_for_prop(None, prop)
                 self._mark_unique_unknown_for_loop(step.line, step.body, fields_mod, has_opaque)
@@ -8941,10 +9279,7 @@ class Verifier:
                     teach="promise_unknown",
                     is_top_level=self.in_top_level,
                 ))
-            if has_opaque:
-                vars_mod = set(vars_mod) | set(states[0].env) if states else vars_mod
-                fields_mod = set(fields_mod) | {"*"}
-                adjs_mod = set(adjs_mod) | {"*"}
+            vars_mod, fields_mod, adjs_mod = self._widened(has_opaque, states, vars_mod, fields_mod, adjs_mod)
             out = [self._havoc(st, vars_mod, fields_mod, adjs_mod, unknown_reason=reason,
                                       beliefs_mod=beliefs_mod) for st in states]
             for st, group_count in zip(out, group_count_values):
@@ -8993,10 +9328,7 @@ class Verifier:
                     "unknown", states[0], step.line,
                     'a loop whose "Each time round" promise could not be followed was not checked for failures',
                 )
-            if has_opaque:
-                vars_mod = set(vars_mod) | (set(states[0].env) if states else set())
-                fields_mod = set(fields_mod) | {"*"}
-                adjs_mod = set(adjs_mod) | {"*"}
+            vars_mod, fields_mod, adjs_mod = self._widened(has_opaque, states, vars_mod, fields_mod, adjs_mod)
             bad_out = [self._havoc(st, vars_mod, fields_mod, adjs_mod,
                                        unknown_reason="an \"Each time round\" promise could not be followed",
                                        beliefs_mod=beliefs_mod) for st in states]
@@ -9017,10 +9349,7 @@ class Verifier:
             if entry_res.status != "holds":
                 self.results.append(entry_res)
 
-        if has_opaque:
-            vars_mod = set(vars_mod) | (set(states[0].env) if states else set())
-            fields_mod = set(fields_mod) | {"*"}
-            adjs_mod = set(adjs_mod) | {"*"}
+        vars_mod, fields_mod, adjs_mod = self._widened(has_opaque, states, vars_mod, fields_mod, adjs_mod)
 
         inductive = []
         still_chosen = self._still_chosen(step)
@@ -9144,6 +9473,55 @@ class Verifier:
         after.extend(ctx["stops"])
         return self._dedup_states(after)
 
+    def _either_branch(self, step, states, reason, return_bucket, loop_stack, fail_bucket):
+        """Any branch may be taken: each is followed, and what they may change is unknown afterwards."""
+        bodies = _parts(step)
+        if any(_leaves(body, stop_counts=False) or self._contains_obligation(body) for body in bodies):
+            raise _CantTell(reason, step.line)
+        if self.fail_record is not None and states:
+            self._record_failure("unknown", states[0], step.line, reason)
+        if fail_bucket is not None:
+            fail_bucket.extend(st.copy() for st in states)
+        stopped = None if return_bucket is None else []
+        read = {node.prop for cond, _ in step.branches for node in _sym_nodes(cond) if isinstance(node, SField)}
+        after, left = [], [self._with_choices(st, read) for st in states]
+        for cond, body in (*step.branches, (None, step.else_steps)):
+            taken = [st.copy() for st in left] if cond is None else self._as_far_as_known(cond, True, left)
+            after += self._exec_steps(body, taken, stopped, loop_stack, fail_bucket)
+            left = left if cond is None else self._as_far_as_known(cond, False, left)
+        *changed, reach, beliefs = self._modified_in([step])
+        changed = self._widened(reach, states, *changed)
+
+        def blurred(state):
+            return self._havoc(state, *changed, unknown_reason=reason, beliefs_mod=beliefs)
+
+        if stopped:
+            return_bucket.extend((blurred(st), value) for st, value in stopped)
+        return self._dedup_states([blurred(st) for st in after])
+
+    def _with_choices(self, state, props):
+        """The state with each lost choice in these properties as some choice of its set, so that a condition can narrow it."""
+        state = state.copy()
+        for (tid, prop), value in list(state.fields.items()):
+            kind = self.compiler.kinds.get(state.thing_kinds.get(tid))
+            type_ = kind.fields.get(prop, "") if kind and prop in props else ""
+            if isinstance(value, tuple) and value[0] == "unknown" and type_.rstrip("?") in self.compiler.choice_sets:
+                try:
+                    state.fields[(tid, prop)] = self._make_unknown_for_type(state, type_, f"{prop} of {tid}", source="field")
+                except _CantTell:
+                    break
+        return state
+
+    def _as_far_as_known(self, cond, truth, states):
+        """The states where the condition comes out so, by its first parts up to one that can't be followed."""
+        parts = cond.parts if truth and isinstance(cond, SBool) and cond.op == "and" else (cond,)
+        for part in parts:
+            try:
+                states = [after for st in states for after in self._split_cond(part, truth, st.copy())]
+            except _CantTell:
+                break
+        return [st.copy() for st in states]
+
     def _contains_obligation(self, steps):
         for st in steps:
             st = _followable(st)
@@ -9238,15 +9616,26 @@ class Verifier:
         state.env = {slot: forget(value) for slot, value in state.env.items()}
         state.fields = {key: forget(value) for key, value in state.fields.items()}
 
+    def _argument_branches(self, arg, param, state):
+        """The values an argument may have. An unfollowed value still holds some value of the role's type."""
+        try:
+            return self._eval_expr_branches(arg, state)
+        except _CantTell as cant:
+            if cant.refusal or not isinstance(arg, (SVar, SUnknown)):
+                raise
+            self._check_nested_workouts(arg, state)
+            label = nice_label(arg.name if isinstance(arg, SVar) else param.name)
+            return [(state, self._make_unknown_for_type(state, param.type, label, source="var"))]
+
     def _exec_call(self, step, states, fail_bucket=None):
         proc = step.proc
         out = []
         for st in states:
             arg_combos = [(st, ())]
-            for a in step.args:
+            for a, param in zip(step.args, proc.params):
                 nxt = []
                 for cst, acc in arg_combos:
-                    for nst, val in self._eval_expr_branches(a, cst):
+                    for nst, val in self._argument_branches(a, param, cst):
                         nxt.append((nst, acc + (val,)))
                 arg_combos = nxt
             for cst, arg_vals in arg_combos:
@@ -9272,7 +9661,7 @@ class Verifier:
                 if proc.effects is not None:
                     beliefs_mod = beliefs_mod or any(
                         key[0] in ("beliefs", "things", "library", "contract")
-                        for key, _, _ in proc.effects.changes
+                        for key in _keys(proc.effects.changes)
                     )
                 if proc.changes_only is not None:
                     for target in proc.changes_only:
@@ -9316,10 +9705,10 @@ class Verifier:
                             touched_global = True
                 elif proc.effects is not None:
                     whole = self.compiler.with_reactions(proc.effects)
-                    vars_mod = {k[1].slot for k, _, _ in whole.changes if k[0] == "var"}
-                    fields_mod = {k[2] for k, _, _ in whole.changes if k[0] == "field"}
-                    adjs_mod = {self._resolve_adj_name(k[1], k[2]) for k, _, _ in whole.changes if k[0] == "mark"}
-                    for k, _, _ in whole.changes:
+                    vars_mod = {k[1].slot for k in _keys(whole.changes) if k[0] == "var"}
+                    fields_mod = {k[2] for k in _keys(whole.changes) if k[0] == "field"}
+                    adjs_mod = {self._resolve_adj_name(k[1], k[2]) for k in _keys(whole.changes) if k[0] == "mark"}
+                    for k in _keys(whole.changes):
                         if k[0] in ("field", "mark"):
                             touched_kinds.add(k[1])
                         elif k[0] == "beliefs":
@@ -9328,8 +9717,8 @@ class Verifier:
                             if k[0] in ("things", "library", "contract"):
                                 beliefs_mod = True
                             touched_global = True
-                    has_library = any(k[0] in ("library", "contract") for k, _, _ in whole.changes)
-                    things_kinds = [k[1] for k, _, _ in whole.changes if k[0] == "things"]
+                    has_library = any(k[0] in ("library", "contract") for k in _keys(whole.changes))
+                    things_kinds = [k[1] for k in _keys(whole.changes) if k[0] == "things"]
                     if has_library:
                         vars_mod = set(vars_mod) | set(nst.env)
                         fields_mod = set(fields_mod) | {"*"}
@@ -9337,8 +9726,11 @@ class Verifier:
                     nst = self._havoc(nst, vars_mod, fields_mod, adjs_mod,
                                       unknown_reason=f'"{proc.verb}" uses a library or unconstrained contract' if has_library else None,
                                       beliefs_mod=beliefs_mod)
-                    for tk in things_kinds:
-                        self._mark_unknown_effect(nst, ("things", tk), f'"{proc.verb}" creates or removes things')
+                    if things_kinds:
+                        nst.open_world = True
+                        if self._proc_removes(proc):
+                            for tk in things_kinds:
+                                self._mark_unknown_effect(nst, ("things", tk), f'"{proc.verb}" creates or removes things')
                 if beliefs_mod:
                     nst.perspective_beliefs.clear()
                     nst.perspective_complete = False
@@ -9352,12 +9744,12 @@ class Verifier:
                     ]
                 elif proc.effects is not None:
                     whole_au = self.compiler.with_reactions(proc.effects)
-                    au_has_lib = any(k[0] in ("library", "contract") for k, _, _ in whole_au.changes)
+                    au_has_lib = any(k[0] in ("library", "contract") for k in _keys(whole_au.changes))
                     if au_has_lib:
                         nst.absent_unique = []
                     else:
-                        au_things = [k[1] for k, _, _ in whole_au.changes if k[0] == "things"]
-                        au_fields = [(k[1], k[2]) for k, _, _ in whole_au.changes if k[0] == "field"]
+                        au_things = [k[1] for k in _keys(whole_au.changes) if k[0] == "things"]
+                        au_fields = [(k[1], k[2]) for k in _keys(whole_au.changes) if k[0] == "field"]
                         nst.absent_unique = [
                             (ak, ap, av) for ak, ap, av in nst.absent_unique
                             if not any(self._is_subkind(tk, ak) or self._is_subkind(ak, tk) for tk in au_things)
@@ -9531,7 +9923,7 @@ class Verifier:
                 continue
             if isinstance(step, SEQUENCES):
                 found |= self._changes_in(step.steps)
-            elif isinstance(step, (SAtomic, SLoop)):
+            elif isinstance(step, (SAtomic, SLoop, SSuppose)):
                 found |= self._changes_in(step.body)
             elif isinstance(step, SIf):
                 for _, body in step.branches:
@@ -9551,7 +9943,7 @@ class Verifier:
                 found |= {(kind, "*") for kind in detail_of(step)["makes"]}
             elif isinstance(step, SRemove):
                 found |= {(kind, prop) for kind, K in self.compiler.kinds.items()
-                          for prop, type_ in K.fields.items() if type_.rstrip("?") in self.compiler.kinds}
+                          for prop, type_ in K.fields.items() if self._held_kinds(type_)}
             elif isinstance(step, SSetAdj):
                 found |= {(kind, "*") for kind, K in self.compiler.kinds.items() if step.adj in K.adjectives}
             elif isinstance(step, SMutate) and step.kind in ("var", "file", "library"):
@@ -9564,7 +9956,7 @@ class Verifier:
 
     def _changes_of(self, effects):
         found = set()
-        for key, _, _ in effects.changes:
+        for key in _keys(effects.changes):
             if key[0] == "field":
                 found.add((key[1], key[2]))
             elif key[0] in ("mark", "things"):
@@ -9578,6 +9970,13 @@ class Verifier:
             if prop in (rule.prop, "*") and (kind_key is None or self._is_subkind(kind_key, rule.kind)
                                              or self._is_subkind(rule.kind, kind_key)):
                 self.rule_checked[rule.text] = False
+                if getattr(rule, "provably", False) and not any(r.rule_text == rule.text for r in self.results):
+                    self.results.append(ProofResult(
+                        "unknown", line or rule.line,
+                        f'I can\'t prove "{rule.text.rstrip(".")}" for every change.',
+                        hint="Guard every creation and change to this property so uniqueness stays provable.",
+                        rule_text=rule.text, teach="promise_rule",
+                    ))
         for k, K in self.compiler.kinds.items():
             if kind_key is not None and not (self._is_subkind(kind_key, k) or self._is_subkind(k, kind_key)):
                 continue
@@ -9753,7 +10152,7 @@ class Verifier:
             elif isinstance(node, (SBin, SCmp, STextTest, SMinMax, SOrElse)):
                 walk_expr(node.left)
                 walk_expr(node.right)
-            elif isinstance(node, (SNeg, SAbs, SRealCall, SRealRound, SNot, SIsNone, SIsKind, SIsWhole, SCollLen, SStrLen, SStrTrim, SRound, SMustSucceed)):
+            elif isinstance(node, (SNeg, SAbs, SRealCall, SRealRound, SReadAs, SNot, SIsNone, SIsKind, SIsWhole, SCollLen, SStrLen, SStrTrim, SRound, SMustSucceed)):
                 walk_expr(getattr(node, "inner", getattr(node, "target", getattr(node, "expr", None))))
             elif isinstance(node, SWhether):
                 walk_expr(node.cond)
@@ -9802,6 +10201,9 @@ class Verifier:
             elif isinstance(node, SStrFirstLast):
                 walk_expr(node.count)
                 walk_expr(node.expr)
+            elif isinstance(node, SRowOf):
+                for key in node.keys:
+                    walk_expr(key)
             elif isinstance(node, SStrConcat):
                 for p, _ in node.parts:
                     walk_expr(p)
@@ -10416,6 +10818,11 @@ class Verifier:
                 st.thing_labels[tid] = nice_label(K.word if K else shared_kind)
                 st.env[shared_kind] = ("thing", tid)
                 st.role_names = [shared_kind]
+                for display, part_kind, slot in getattr(K, "component_parts", {}).values():
+                    ptid = f"part:{slot}"
+                    st.thing_kinds[ptid] = part_kind
+                    st.thing_labels[ptid] = display
+                    st.env[slot] = ("thing", ptid)
             try:
                 self._exec_steps(sym_body, [st])
             except _CantTell as cant:

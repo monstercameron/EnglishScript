@@ -105,7 +105,7 @@ from .prover import (
     SLoopCtrl, SMapGet, SMapLit, SMinMax, SMustSucceed, SMutate, SNeg, SNoop, SNot, SOldField, SOldVar, SOpaque,
     SOrElse, SPromise, SQuant, SRecord, SRecordCopy, SRefinementCheck, SRemove, SReturn, SRound, SSeq, SSetAdj, SSetLit,
     SStrConcat, SStrFirstLast, SStrLen, SStrSlice, SStrTrim, SSuppose, STagged, STry, SUnknown, SVar, SWhether, SWordCount, SWorkout, Verifier,
-    SFilter, SIndirectCall, rename_sym_roles, SConvert, SSeedRandom, SDrawInt, SDrawChance, SPick, SShuffle,
+    SFilter, SIndirectCall, rename_sym_roles, SConvert, SMaybeField, SReadAs, SRowOf, SSeedRandom, SDrawInt, SDrawChance, SPick, SShuffle,
     SIntervalRange, SIntervalCondition, STextTest, TEXT_TESTS,
 )
 from .lexer import (
@@ -1832,6 +1832,8 @@ class Proc:
     called_workouts: list = field(default_factory=list)
     disclosed_roles: set = field(default_factory=set)
     disclosed_role_info: dict = field(default_factory=dict)
+    stored_roles: set = field(default_factory=set)
+    stored_role_info: dict = field(default_factory=dict)
     returns_protected: bool = False
     returns_protected_from: object = None
     provides_verified_evidence: bool = False
@@ -1929,6 +1931,8 @@ class Workout:
     called_workouts: list = field(default_factory=list)
     disclosed_roles: set = field(default_factory=set)
     disclosed_role_info: dict = field(default_factory=dict)
+    stored_roles: set = field(default_factory=set)
+    stored_role_info: dict = field(default_factory=dict)
     returns_protected: bool = False
     returns_protected_from: object = None
     provides_verified_evidence: bool = False
@@ -2196,6 +2200,7 @@ class Effects:
         self.direct_ends = None
         self.debounced = False
         self.answers_outside = False
+        self.momentary_marks = frozenset()
         self.called_procs = []
         self.called_workouts = []
         self.protected_oracle = False
@@ -2505,6 +2510,7 @@ class Compiler:
         self.strand_scope = None  # the scope of the Meanwhile block being compiled
         self.effects = None  # Effects: what the sentences being compiled read and change (section 12.7, rule 2)
         self.reaction_effects = []  # (kind, Effects) of each reaction
+        self.marks_made = set()
         self.conflict_checks = []  # the checks of rule 2, made once every reaction is known
         self.parallel_safety_checks = []
         self.perf_loops = []
@@ -2610,6 +2616,8 @@ class Compiler:
         self.currency_symbols = {"$": "money", "€": "EUR", "£": "GBP", "¥": "JPY"}
         self.privacy_call_sites = []
         self.privacy_global_sinks = []
+        self.privacy_global_writes = []
+        self.privacy_return_stores = []
         self.page_privacy = _omission.PagePrivacyGraph(self.kinds)
         self.page_form_types = {}
         self.last_state_sym = None
@@ -2888,6 +2896,9 @@ class Compiler:
     def real_math_enabled(self):
         return self.syntax_at_least(24)
 
+    def is_approximate_number(self, type_):
+        return self.real_math_enabled() and type_ == "real" or approximate_amount(type_) == "number"
+
     def syntax_at_least(self, minor):
         line = self.language_version()
         if line is None:
@@ -2912,6 +2923,8 @@ class Compiler:
                 return f"an approximate {self.measure_label(inner)}"
             if inner == "time":
                 return "an approximate length of time"
+            if inner == "number":
+                return "an approximate number"
             return f"an approximate amount ({inner})"
         if self.structured and type_ in self.structured.amounts:
             return article(self.structured.amounts[type_])
@@ -4106,6 +4119,34 @@ class Compiler:
             return True
         return getattr(obj, "protected_from", None) != self._protected_reason_for_type(t)
 
+    def _item_reason(self, source, item):
+        """Why one thing out of a list or group is private: for what the list tells, or only for what its kind holds."""
+        told = source.protected_from if not hasattr(source, "type") or self.is_value_protected(source) else None
+        return told or self._protected_reason_for_type(item)
+
+    def is_plain_thing(self, type_):
+        kind = self.kinds.get(base(type_))
+        return kind is not None and not kind.is_record and not locations_syntax.is_never_leave_kind(self, base(type_))
+
+    def propagate_own_privacy(self, cond, *sides):
+        """Which thing or which case this is tells nothing of the private properties inside it."""
+        for side in sides:
+            cond.role_deps = cond.role_deps | side.role_deps
+            cond.global_deps = cond.global_deps | side.global_deps
+            cond.call_deps = cond.call_deps | side.call_deps
+            cond.source_deps = cond.source_deps | side.source_deps
+            if side.protected and side.protected_from != self._protected_reason_for_type(side.type):
+                cond.protected = True
+                cond.protected_from = cond.protected_from or side.protected_from or side.text
+
+    def propagate_presence_privacy(self, cond, *values):
+        for value in values:
+            if self.is_plain_thing(value.type):
+                self.propagate_own_privacy(cond, value)
+                policy_syntax.propagate_integrity(cond, value)
+            else:
+                self.propagate_privacy(cond, value)
+
     def _merge_binding_protection(self, binding, src_protected, src_from, src_type=None):
         if binding is None or not src_protected:
             return
@@ -4161,7 +4202,7 @@ class Compiler:
         target.call_deps = cdeps
         policy_syntax.propagate_integrity(target, *sources)
         fallbacks_syntax.propagate_origins(target, *sources)
-        if prot and self.trying > 0:
+        if self.trying > 0 and self.is_value_protected(target):
             policy_syntax.mark_try_protected(self, pfrom or target.text, self.line.number if self.line else 0)
         if target.integrity == "opinion" and self.trying > 0:
             policy_syntax.mark_try_opinion(self, target.integrity_from or target.text, self.line.number if self.line else 0)
@@ -4257,6 +4298,28 @@ class Compiler:
                 for vt in vts:
                     pt.referenced_callables.append((vt, pt_ab))
 
+    def record_store_role_deps(self, target_desc, line, role_deps):
+        if not role_deps:
+            return
+        owner = self.workout or self.verb
+        if owner is not None:
+            for rname in role_deps:
+                owner.stored_roles.add(rname)
+                owner.stored_role_info.setdefault(rname, (target_desc, line))
+
+    @staticmethod
+    def _stored_role_message(source, callable_name, role_name, target_desc):
+        if target_desc.startswith(("creating ", "removing ")):
+            return f'You cannot pass private data ({source}) to "{callable_name}", because it depends on "{role_name}" when {target_desc}.'
+        return f'You cannot pass private data ({source}) to "{callable_name}", because it stores "{role_name}" in {target_desc}, which is not marked private or confidential.'
+
+    def record_global_write_roles(self, slot, role_deps):
+        if not role_deps:
+            return
+        owner = self.workout or self.verb
+        if owner is not None:
+            self.privacy_global_writes.append((owner, slot, frozenset(role_deps)))
+
     def check_store_privacy(self, s, expr, is_private, target_type, target_desc, span=None, allow_forgettable=False):
         if not allow_forgettable and expr is not None and (expr.protected_from or "").startswith("forgettable field "):
             s.fail_span(
@@ -4274,6 +4337,7 @@ class Compiler:
                     hint="Mark that property or field private or confidential, or store only non-private values.",
                     teach="privacy",
                 )
+            self.record_store_role_deps(target_desc, s.line, expr.role_deps)
             if expr.global_deps or expr.call_deps:
                 self.privacy_global_sinks.append(("store", s.line, span or expr.span, target_desc, expr.global_deps, expr.call_deps))
 
@@ -4758,8 +4822,8 @@ class Compiler:
                 if not expr.protected or expr.protected_from in (None, expr_type_reason):
                     expr.protected = True
                     expr.protected_from = owner.protected_from
-        if owner.sym is not None and not maybe:
-            expr.sym = SField(owner.sym, name, expr.type)
+        if owner.sym is not None:
+            expr.sym = SMaybeField(owner.sym, name, type_) if maybe else SField(owner.sym, name, expr.type)
         if owner.source_deps:
             expr.source_deps = frozenset(
                 f"{src}'s {name}" if "'s " not in src else src for src in owner.source_deps
@@ -5365,7 +5429,7 @@ class Compiler:
                            bf(env).join(fmt(v, item) for v in lf(env)))
                 self.propagate_privacy(new, between)
                 self.described(new, "joined", expr.sym, between.sym, item)
-            elif self.real_math_enabled() and expr.type == "real" and s.at_words("rounded", "to") and s.peek(2).kind == "NUMBER":
+            elif self.is_approximate_number(expr.type) and s.at_words("rounded", "to") and s.peek(2).kind == "NUMBER":
                 said = s.next()
                 s.next()
                 places_tok = s.next()
@@ -5373,7 +5437,7 @@ class Compiler:
                     s.fail("Decimal places must be a non-negative whole number.", places_tok, teach="rounding")
                 places = int(places_tok.value)
                 s.expect_word("decimal", teach="rounding")
-                s.expect_word("places", teach="rounding")
+                s.expect_word("place" if places == 1 and s.at_word("place") else "places", teach="rounding")
                 vf = expr.fn
                 new = Expr("number", lambda env, vf=vf, places=places: real_to_exact(vf(env), places=places))
                 if expr.sym is not None:
@@ -5433,13 +5497,20 @@ class Compiler:
                            "be said.", said, hint=f'For example: "{expr.text} {s.line.text[said.col:s.prev_end(0)]} '
                                                   f'to the nearest {"$1" if eb == "money" else "1%"}".',
                            teach="rounded_whole")
-                if eb != "number" and not (self.structured and eb in self.structured.amounts):
-                    s.fail_span(f"Rounding needs a number, but {expr.text} is {self.describe(expr.type)}.", expr.span,
-                                teach="arith")
                 vf = expr.fn
-                new = Expr(eb, lambda env, vf=vf, how=how: rounded(vf(env), Fraction(1), how))
-                if expr.sym is not None:
-                    new.sym = SRound(expr.sym, how, eb)
+                if self.is_approximate_number(expr.type):
+                    new = Expr("number", lambda env, vf=vf, how=how: real_to_exact(vf(env), step=1, how=how))
+                    if expr.sym is not None:
+                        new.sym = SRealRound(expr.sym, Fraction(1), how, "number")
+                else:
+                    if eb != "number" and not (self.structured and eb in self.structured.amounts):
+                        hint = ('Say how fine the steps are, such as "rounded to the nearest 0.1 metres".'
+                                if approximate_amount(expr.type) else None)
+                        s.fail_span(f"Rounding needs a number, but {expr.text} is {self.describe(expr.type)}.",
+                                    expr.span, teach="arith", hint=hint)
+                    new = Expr(eb, lambda env, vf=vf, how=how: rounded(vf(env), Fraction(1), how))
+                    if expr.sym is not None:
+                        new.sym = SRound(expr.sym, how, eb)
             elif s.at_words("raised", "to", "the", "power", "of"):
                 for _ in range(5):
                     s.next()
@@ -5751,17 +5822,8 @@ class Compiler:
             made_order = len(keys) > 1 and not K.is_record
             if len(keys) > 1 and K.is_record and is_set(expr.type):
                 s.fail('Multi-key order of records requires a list so equal items retain their input order.', teach="list")
-            read = _ordering.key_reader(keys)
-
-            def ordered(env):
-                entries = [(thing, read(env, thing)) for thing in lf(env)]
-                if made_order:
-                    entries.sort(key=lambda entry: entry[0].serial)
-                for index in reversed(range(len(keys))):
-                    entries.sort(key=lambda entry: entry[1][index], reverse=keys[index][5])
-                return tuple(thing for thing, _ in entries)
-
-            out = Expr(out_type, ordered)
+            arrange = _ordering.sorter(keys, made_order)
+            out = Expr(out_type, lambda env: arrange(env, lf(env)))
             self.propagate_privacy(out, expr)
             self.trace_order_keys(out, K, keys)
             out.sym = _ordering.symbolic(expr.sym, out_type, _ordering.symbolic_keys(self, item, keys))
@@ -5814,14 +5876,18 @@ class Compiler:
                             fix=swap(s.line, expr.span[1], span[1], ""))
             if have_prim == R.base_type:
                 chk = R.check
-                return Expr(opt(want), lambda env, fn=fn, chk=chk: (v if (v := fn(env)) is not None and chk(v) else None))
+                out = Expr(opt(want), lambda env, fn=fn, chk=chk: (v if (v := fn(env)) is not None and chk(v) else None))
+                out.sym = SReadAs(expr.sym, want)
+                return out
             if have_prim == "text":
                 chk, bt = R.check, R.base_type
                 def from_text_ref(env, fn=fn, chk=chk, bt=bt):
                     raw = fn(env)
                     parsed = parse_date(raw) if bt == "date" else read_reply(raw, bt)
                     return parsed if parsed is not None and chk(parsed) else None
-                return Expr(opt(want), from_text_ref)
+                out = Expr(opt(want), from_text_ref)
+                out.sym = SReadAs(expr.sym, want)
+                return out
             s.fail_span(f'{cap(expr.text)} is {self.describe(have)}, so it can\'t be read {written}.', span, teach="conversion")
         if want == "real" and have_prim in ("number", "real") and self.real_math_enabled():
             return Expr("real", lambda env, fn=fn: as_real(fn(env)))
@@ -6391,6 +6457,7 @@ class Compiler:
         text = Expr(LIST + "text" if is_list(type_) else ("text?" if is_opt(type_) else "text"), expr.fn)
         text.text, text.span, text.key, text.check = expr.text, expr.span, expr.key, expr.check
         text.matched = None if is_list(type_) else base(type_)
+        self.propagate_privacy(text, expr)
         return text
 
     def no_value(self, s, tok):
@@ -6791,7 +6858,9 @@ class Compiler:
                     threshold = max((n for n in candidates if n <= limit), default=None)
                     return candidates.get(threshold)
                 return Expr(opt(lookup.kind), find_row)
-            return Expr(opt(lookup.kind), lambda env: lookup.rows.get(kf(env)))
+            out = Expr(opt(lookup.kind), lambda env: lookup.rows.get(kf(env)))
+            out.sym = self.row_sym(lookup, (key.sym,))
+            return out
         found = self.pattern_phrase(s)
         if found:
             return found
@@ -7084,12 +7153,19 @@ class Compiler:
                 self.record_read_external(s.line)
         for p in w.params:
             aval = raw_args[p.name]
-            if self.is_value_protected(aval) and p.name in w.disclosed_roles:
-                sink_name, _ = w.disclosed_role_info.get(p.name, ("an external sink", w.line))
-                s.fail_span(
-                    f'You cannot pass private data ({aval.protected_from or aval.text}) to "the {w.name}", because it sends "{p.name}" to {sink_name}.',
-                    aval.span, teach="privacy",
-                )
+            if self.is_value_protected(aval):
+                if p.name in w.disclosed_roles:
+                    sink_name, _ = w.disclosed_role_info.get(p.name, ("an external sink", w.line))
+                    s.fail_span(
+                        f'You cannot pass private data ({aval.protected_from or aval.text}) to "the {w.name}", because it sends "{p.name}" to {sink_name}.',
+                        aval.span, teach="privacy",
+                    )
+                if p.name in w.stored_roles:
+                    target_desc, _ = w.stored_role_info.get(p.name, ("a public property", w.line))
+                    s.fail_span(
+                        self._stored_role_message(aval.protected_from or aval.text, f"the {w.name}", p.name, target_desc),
+                        aval.span, teach="privacy",
+                    )
         wo_arg_info = {
             p.name: (
                 self.is_value_protected(raw_args[p.name]),
@@ -7276,7 +7352,7 @@ class Compiler:
 
     def keyed_lookup(self, s, table):
         usage = f"It goes: the {table.name} for {self.key_pattern(table.keys, article)}."
-        fns = []
+        fns, syms = [], []
         for k, (prep, key, type_) in enumerate(table.keys):
             if k:
                 s.expect_word(prep, hint=usage, teach="keyed_table")
@@ -7286,8 +7362,25 @@ class Compiler:
                 s.fail_span(f'Here "the {table.name}" needs {article(key)}, which is {self.describe(type_)}, but '
                             f"{value.text} is {self.describe(value.type)}.", value.span, hint=usage, teach="fit")
             fns.append(value.fn)
+            syms.append(value.sym)
         rows = table.rows
-        return Expr(opt(table.kind), lambda env: rows.get(tuple(fn(env) for fn in fns)))
+        out = Expr(opt(table.kind), lambda env: rows.get(tuple(fn(env) for fn in fns)))
+        out.sym = self.row_sym(table, tuple(syms))
+        return out
+
+    def row_sym(self, table, keys):
+        """What the prover knows of a row looked up by these keys."""
+        props = self.kinds[table.kind].props
+        columns = tuple(name for name, prop in props.items() if prop.source == "a fact table")
+        types = [props[column].type for column in columns]
+        key_types = [type_ for _, _, type_ in table.keys] if table.keys else ["text"]
+        rows = tuple(
+            (tuple(SConst(part, type_) for part, type_ in zip(key if table.keys else (key,), key_types)), row.name,
+             tuple(SConst(value, type_) for value, type_ in zip(row.values, types)))
+            for key, row in table.rows.items() if not row.removed)
+        places = math.prod(len(self.choice_sets[type_].choices) if type_ in self.choice_sets else math.inf
+                           for type_ in key_types)
+        return SRowOf(keys, rows, columns, table.kind, len(rows) == places)
 
     # Text, files and finding things ---------------------------------------
 
@@ -7929,6 +8022,13 @@ class Compiler:
                 or type_ in self.kinds or type_ in self.choice_sets or type_ in self.contracts
                 or plain == "time" or self.is_measure_type(plain) or is_list(type_) or is_set(type_) or is_map(type_))
 
+    def shared_item_type(self, first, second):
+        """The type both items have, such as text for a title and a quoted text, or None."""
+        if first == second:
+            return first
+        first, second = (self.refinements[t].base_type if t in self.refinements else t for t in (first, second))
+        return first if first == second else None
+
     def list_written(self, s):
         """'a list of <value>, <value> ... and <value>' or 'an empty list of <plural type>'."""
         if s.eat_word("an"):
@@ -7943,6 +8043,7 @@ class Compiler:
         s.next()  # list
         s.next()  # of
         items = []
+        shared = None
         while True:
             item = self.record_copy_expr(s) or self.record_expr(s) or self.tagged_variant_expr(s) or self.expr(s)
             self.need(s, item)
@@ -7950,7 +8051,8 @@ class Compiler:
                 s.fail_span(f"{cap(item.text)} is {self.describe(item.type)}. A list can hold numbers, money, "
                             "text, percentages, dates, choices, records, containers or things of one kind.",
                             item.span, teach="list")
-            if items and item.type != items[0].type:
+            shared = self.shared_item_type(shared, item.type) if items else item.type
+            if shared is None:
                 s.fail_span(f"The items of a list are all of one kind: {items[0].text} is "
                             f"{self.describe(items[0].type)}, but {item.text} is {self.describe(item.type)}.",
                             item.span, teach="list")
@@ -7964,7 +8066,7 @@ class Compiler:
                 continue
             break
         fns = [item.fn for item in items]
-        ltype = LIST + items[0].type
+        ltype = LIST + shared
         out = Expr(ltype, lambda env: tuple(fn(env) for fn in fns))
         self.propagate_privacy(out, *items)
         out.sym = SListLit(tuple(item.sym for item in items), ltype)
@@ -9039,7 +9141,13 @@ class Compiler:
         """A group starting with 'all', a kind, or a possessive pronoun and a plural."""
         if s.at_word(*POSSESSIVES):
             return self.noun_ahead(s, 1, plural_only=True)
-        return s.at_word("all") or (self.noun_ahead(s) and not self.scope.find(s.peek().low))
+        return s.at_word("all") or (self.noun_ahead(s) and not self.scope.find(s.peek().low)
+                                    and not self.name_covers_noun(s))
+
+    def name_covers_noun(self, s):
+        """Whether a name such as 'Flight Entry' starts here and takes in the kind that its words mention."""
+        name = self.match_words(s, self.names) or self.match_words(s, self.scope.visible())
+        return name is not None and any(self.match_noun(s, offset=k) is not None for k in range(name[1]))
 
     def collection(self, s, plural, value_start=None):
         """'grumpy dragons', 'treasures of Smaug', 'its treasures', 'Smaug's treasures'."""
@@ -10550,8 +10658,7 @@ class Compiler:
             return matches
         if case.condition_expr.sym is None:
             return None
-        return detailed(SUnknown("truth", "I can't follow this condition yet"),
-                        exact=("condition", (SBool("and", (matches, case.condition_expr.sym)),)))
+        return SBool("and", (matches, case.condition_expr.sym))
 
     def case_subjects(self, s):
         """Depending on <value> [and <value>]...: each subject is read once."""
@@ -10945,7 +11052,7 @@ class Compiler:
                             teach="nothing_checks")
             lf = left.fn
             cond = Expr("truth", lambda env: lf(env) is None)
-            self.propagate_privacy(cond, left)
+            self.propagate_presence_privacy(cond, left)
             if left.key is not None:
                 cond.nf = frozenset([left.key])
             if left.sym is not None:
@@ -11218,7 +11325,7 @@ class Compiler:
                     rcond.field_deps = rcond.field_deps | adj.field_deps
                     return rcond
                 cond = Expr("truth", lambda env: test(env.world, alive(lf(env))))
-                self.propagate_privacy(cond, left)
+                self.propagate_presence_privacy(cond, left)
                 if adj.protected:
                     cond.protected = True
                     cond.protected_from = adj.protected_from or f'"{adj.name}"'
@@ -11688,15 +11795,8 @@ class Compiler:
             and self.choice_sets[lt].payloads
             and (right.literal or left.literal)
         )
-        if tag_only_cmp:
-            for side in (left, right):
-                cond.role_deps = cond.role_deps | side.role_deps
-                cond.global_deps = cond.global_deps | side.global_deps
-                cond.call_deps = cond.call_deps | side.call_deps
-                cond.source_deps = cond.source_deps | side.source_deps
-                if side.protected and side.protected_from != self._protected_reason_for_type(side.type):
-                    cond.protected = True
-                    cond.protected_from = cond.protected_from or side.protected_from or side.text
+        if tag_only_cmp or op == "=" and self.is_plain_thing(lt):
+            self.propagate_own_privacy(cond, left, right)
             policy_syntax.propagate_integrity(cond, left, right)
         else:
             self.propagate_privacy(cond, left, right)
@@ -15624,6 +15724,8 @@ class Compiler:
                 return True
             if t2.is_word("number", "percent", "date", "time"):
                 return True
+            if t2.is_word("text") and t3.is_word("whose", "matching", "that"):
+                return True
             if self.match_refinement(s, offset=after_pl + 2, singular_only=True) is not None:
                 return True
         return False
@@ -15909,7 +16011,7 @@ class Compiler:
                 s.next(); s.next()
                 base_type = "number"
                 whole = True
-            elif s.at_word("number", "percent", "date", "time"):
+            elif s.at_word("number", "percent", "date", "time", "text"):
                 base_type = s.next().low
             else:
                 rm = self.match_refinement(s, singular_only=True)
@@ -19464,7 +19566,10 @@ class Compiler:
             if self.reactive:  # the library's Python code may change things
                 step = self.watched(step, None)
             proc.body = [step]
-            proc.effects.changes.append((("library", self.library[0]), "set", s.line))
+            said = () if proc.library_changes is None else ("said",)
+            proc.effects.changes.append((("library", self.library[0], *said), "set", s.line))
+            proc.effects.changes.extend((key, "set", s.line) for key in proc.library_changes or ())
+            self.marks_made.update((key[1], key[2]) for key in proc.library_changes or () if key[0] == "mark")
             return
         with self.fresh(verb=proc), self.recording(proc.effects):
             rest = self.parse_contracts(s.line.children, scope, proc, is_workout=False)
@@ -20049,6 +20154,7 @@ class Compiler:
             self.kept_things[(thing_slot, ("adjective", adj.name))] = line
         self.has_keeps_or_settled = True
         self.keep_and_settled_changes.append(("mark", K.name, adj.name, thing_slot))
+        self.marks_made.add((K.name, adj.name))
         if _omission.is_page_kind(K, self.kinds):
             from ._ui_proof import register_keep
             register_keep(self, thing_slot, K.name, adj.name, cond.sym, line)
@@ -20148,7 +20254,7 @@ class Compiler:
         saved_rx_kl = self.current_reaction_effects
         self.current_reaction_effects = keep_list_eff
         group = True
-        order_fn = None
+        arrange = None
         order_reverse = False
         try:
             if j > s.i and s.toks[j].is_word("in") and not in_order_here:
@@ -20184,42 +20290,14 @@ class Compiler:
                     order_reverse = bool(s.eat_word("reverse"))
                     s.expect_word("order", hint='For example: in order of priority', teach="keep_form")
                     s.expect_word("of", hint='For example: in order of priority', teach="keep_form")
-                    m = self.match_member(s, item_type_name)
-                    if not m:
-                        self.no_member(s, item_type_name)
-                    prop_name, cnt = m
-                    ptok = s.peek()
-                    for _ in range(cnt):
-                        s.next()
-                    IK = self.kinds[item_type_name]
-                    if prop_name == "name":
-                        order_fn = lambda world, th: alive(th).name.casefold()
-                    elif prop_name in IK.fields:
-                        pt = IK.fields[prop_name]
-                        if self.base_prim(base(pt)) not in ("number", "text", "money", "percent", "date", "time") or is_opt(pt):
-                            s.fail(f'"{prop_name}" is {self.describe(pt)}, which can\'t be ordered.', ptok, teach="types")
-                        if prop_name in IK.private_fields:
-                            keep_list_eff.protected_oracle = True
-                        if self.base_prim(base(pt)) == "text":
-                            order_fn = lambda world, th, fn=prop_name: alive(th).fields[fn].casefold()
-                        else:
-                            order_fn = lambda world, th, fn=prop_name: alive(th).fields[fn]
-                    else:
-                        prop = IK.props[prop_name]
-                        if prop.effects is not None:
-                            keep_list_eff.referenced_callables.append(prop.effects)
-                        if prop.protected:
-                            keep_list_eff.protected_oracle = True
-                        if prop.global_deps:
-                            keep_list_eff.oracle_global_deps.update(prop.global_deps)
-                        if prop.call_deps:
-                            keep_list_eff.oracle_call_deps.update(prop.call_deps)
-                        if self.base_prim(base(prop.type)) not in ("number", "text", "money", "percent", "date", "time") or is_opt(prop.type):
-                            s.fail(f'"{prop_name}" is {self.describe(prop.type)}, which can\'t be ordered.', ptok, teach="types")
-                        if self.base_prim(base(prop.type)) == "text":
-                            order_fn = lambda world, th, p=prop: p.fn(world, alive(th)).casefold()
-                        else:
-                            order_fn = lambda world, th, p=prop: p.fn(world, alive(th))
+                    from . import _ordering
+                    keys = _ordering.read_keys(self, s, item_type_name, order_reverse)
+                    arrange = _ordering.sorter(keys, len(keys) > 1)
+                    order = Expr("text", None)
+                    self.trace_order_keys(order, self.kinds[item_type_name], keys)
+                    keep_list_eff.protected_oracle = keep_list_eff.protected_oracle or order.protected
+                    keep_list_eff.oracle_global_deps.update(order.global_deps)
+                    keep_list_eff.oracle_call_deps.update(order.call_deps)
             self.end(s)
             item_scope = Scope(self.globals)
             for bname, binding in self.scope.visible().items():
@@ -20308,8 +20386,8 @@ class Compiler:
                 raw = list(get_items(env))
                 if group:
                     raw = [item for item in raw if not item.removed]
-                if order_fn is not None:
-                    raw.sort(key=lambda item: order_fn(inner_world, item), reverse=order_reverse)
+                if arrange is not None:
+                    raw = arrange(env, raw)
                 seen_vals = {}
                 desired = []
                 for item in raw:
@@ -20634,7 +20712,7 @@ class Compiler:
             raise EnglishError("This reaction was not expected by the compiler.", s.line, start.col, len(start.text))
         in_comp = bool(self.comp_stack)
         if in_comp:
-            comp_K, comp_scope, _, _ = self.comp_stack[-1]
+            comp_K, comp_scope, comp_parts, _ = self.comp_stack[-1]
             if not all(is_part for _, _, _, _, _, is_part in triggers):
                 s.fail('Inside "Inside each ...", watch one of this kind\'s named parts.', start, teach="reaction_form")
             shared = None
@@ -20654,6 +20732,8 @@ class Compiler:
         effects.watched_fields = self.watched_fields(triggers)
         effects.answers_outside = not effects.debounced and all(
             not negated and self.is_momentary(K.name, tok.low) for K, _, _, negated, tok, _ in triggers)
+        if all(not negated and self.is_momentary(K.name, tok.low) for K, _, _, negated, tok, _ in triggers):
+            effects.momentary_marks = frozenset((K.name, adj.name) for K, _, adj, _, _, _ in triggers)
         for K, _, adj, _, _, _ in triggers:
             if K.is_record:
                 s.fail(f'"{K.word}" is a record, and records never change, so "Whenever" can\'t watch them.', start, teach="reaction_form")
@@ -20679,8 +20759,9 @@ class Compiler:
             self.current_reaction_effects = saved_rx
         effects.watched = assessment_syntax.watched_properties(triggers)
         assessment_syntax.check_reassessment_cycles(effects, triggers)
-        if not in_comp:
-            self.reactions_sym.append((shared, tuple(getattr(st, "sym", None) for st in body), s.line))
+        if in_comp:
+            comp_K.component_parts = dict(comp_parts)
+        self.reactions_sym.append((comp_K.name if in_comp else shared, tuple(getattr(st, "sym", None) for st in body), s.line))
         text = s.line.text.strip().rstrip(":").strip()
         line = s.line
         self.defines("reaction", text, line, start.col, len(text), of=self.kinds[shared].word if shared else None)
@@ -21614,6 +21695,9 @@ class Compiler:
         lib, fn = self.library_function(s, "verb_" + proc.verb.replace(" ", "_"))
         roles = [(p.name, p.name.replace(" ", "_")) for p in proc.params]
         proc.result_depends_on_roles.update(p.name for p in proc.params)
+        for p in proc.params:
+            proc.disclosed_roles.add(p.name)
+            proc.disclosed_role_info.setdefault(p.name, (f"the {lib} library", s.line))
 
         def step(env):
             world = env.world
@@ -21666,11 +21750,20 @@ class Compiler:
                                                       in_confidential_panel=in_confidential, kinds=self.kinds)
                 if message:
                     s.fail_span(message, value.span, teach="privacy")
+                if not in_confidential:
+                    self.check_disclosure_sink(s, value, f"{article(K.word)}'s {field_name}", span=value.span)
+                    self.check_store_privacy(s, value, field_name in K.private_fields, K.fields[field_name],
+                                             f"{article(K.word)}'s {field_name}", span=value.span)
             return
+        in_confidential = self.page_privacy.is_confidential_element(key)
         for field_name, value in exprs.items():
             message = self.page_privacy.disclose(key, K, field_name, value, key, line=s.line)
             if message:
                 s.fail_span(message, value.span, teach="privacy")
+            if not in_confidential:
+                self.check_disclosure_sink(s, value, f"{key}'s {field_name}", span=value.span)
+                self.check_store_privacy(s, value, field_name in K.private_fields, K.fields[field_name],
+                                         f"{article(K.word)}'s {field_name}", span=value.span)
 
     def create_thing(self, s):
         """There is a | an [<adjective>]... <kind> called <Name> [whose ...]... .   (top level)"""
@@ -21810,6 +21903,7 @@ class Compiler:
             if not self.fits(name.type, "text"):
                 s.fail_span(f"A name is text, but {name.text} is {self.describe(name.type)}.", name.span,
                             hint='Put a name in quotes: called "Puff".', teach="fit")
+            self.check_store_privacy(s, name, False, "text", f"{article(K.word)}'s name")
             name_fn = name.fn
             if name.literal:
                 display = name.fn(None)
@@ -22131,7 +22225,7 @@ class Compiler:
                 dir_op, dir_src, all_g, all_f, all_r, all_c, s.line, value.span, owner_cur,
             ))
             life_spec = self.lifecycles.get(base(want))
-            if life_spec is not None and life_spec.initial is not None:
+            if life_spec is not None and life_spec.initial is not None and fname not in K.permanent_fields:
                 cs_l = self.choice_sets[life_spec.choice_set]
                 init_disp = dict(zip(cs_l.choices, cs_l.displays)).get(life_spec.initial, life_spec.initial)
                 art_lead = cap(article(cs_l.word))
@@ -23001,6 +23095,8 @@ class Compiler:
                     policy_syntax.propagate_integrity(b, new)
                     policy_syntax.mark_binding_integrity_from_pc(self, b)
                 if inner.target[1] in self.globals.names:
+                    _, pc_pr, _ = policy_syntax.current_pc_deps(self)
+                    self.record_global_write_roles(inner.target[1], new.role_deps | pc_pr)
                     for writes in self.e5_try_global_write_stack:
                         writes.add(inner.target[1])
                     policy_syntax.record_opinion_write(self, "global", inner.target[1], new, s.line.number)
@@ -23044,6 +23140,8 @@ class Compiler:
                         o for o in new.provenance_origins if o not in b.provenance_origins
                     )
             if target.target[1] in self.globals.names:
+                _, pc_pr, _ = policy_syntax.current_pc_deps(self)
+                self.record_global_write_roles(target.target[1], new.role_deps | pc_pr)
                 for writes in self.e5_try_global_write_stack:
                     writes.add(target.target[1])
                 if not allow_verified_establish:
@@ -23379,6 +23477,12 @@ class Compiler:
                 effects.reads.append((key, self.line))
             else:
                 effects.changes.append((key, how, self.line))
+
+    def set_off_by_program(self, effects):
+        """Can the program's own sentences set off this reaction, or only a person using the page?"""
+        return not effects.momentary_marks or any(
+            mark == made and (self.is_subkind(kind, maker) or self.is_subkind(maker, kind))
+            for kind, mark in effects.momentary_marks for maker, made in self.marks_made)
 
     def belongs(self, binding, boundary):
         """Was `binding` made inside the scope `boundary`?"""
@@ -24220,6 +24324,7 @@ class Compiler:
         tf, name = thing.fn, adj.mark
         adj.used = True
         self.affects("set", ("mark", K.name, adj.mark, self.owner_tag(thing)))
+        self.marks_made.add((K.name, adj.name))
         self.record_atomic_mutation(kind=K.name)
         line_now = s.line
 
@@ -24326,6 +24431,11 @@ class Compiler:
                 out_ex.sym = detailed(SCollUpdate("list_remove_end", target.sym, SConst(which, "text"), None,
                                                   target.declared, s.line), shown=cap(shown))
             return self.finish_assignment(s, target, out_ex, target)
+        kind = self.match_noun(s, offset=1) if s.at_word("all", "every", "each") else None
+        if kind is not None:
+            word = self.kinds[kind[2]].word
+            s.fail('"Remove" takes one thing at a time.', s.peek(),
+                   hint=f'Write "For each {word}:" and under it "Remove the {word}.".', teach="props_of")
         thing = self.expr(s)
         if s.at_word("from"):  # "Remove <value> from <list>."
             return self.remove_item(s, thing)
@@ -25878,14 +25988,15 @@ class Compiler:
         loop_b = Binding(name, coll.kind, focus=True)
         if source.protected or self.type_contains_protected(coll.kind):
             loop_b.protected = True
-            loop_b.protected_from = source.protected_from or self._protected_reason_for_type(coll.kind)
+            loop_b.protected_from = self._item_reason(source, coll.kind)
         loop_b.role_deps = source.role_deps
         loop_b.global_deps = source.global_deps
         loop_b.call_deps = source.call_deps
         loop_b.integrity = source.integrity
         loop_b.integrity_from = source.integrity_from
         loop_b.field_deps = source.field_deps
-        if source.protected:
+        tells = source.protected if source is coll else self.is_value_protected(source)
+        if tells:
             policy_syntax.push_pc_protected(self, source.protected_from or self.kinds[coll.kind].plural, s.line.number)
         if source.integrity == "opinion":
             policy_syntax.push_pc_integrity(self, "opinion", source.integrity_from or self.kinds[coll.kind].plural, s.line.number)
@@ -25900,7 +26011,7 @@ class Compiler:
                 return self.each_loop(s, name, source.fn, loop_b, group=False, source=source)
             return self.each_loop(s, name, coll.fn, loop_b, source=coll, chosen=coll.group)
         finally:
-            if source.protected:
+            if tells:
                 policy_syntax.pop_pc_protected(self)
             if source.integrity == "opinion":
                 policy_syntax.pop_pc_integrity(self)
@@ -25989,9 +26100,10 @@ class Compiler:
             binding = Binding(name, item, focus=item in self.kinds)
             if items.protected or self.type_contains_protected(item):
                 binding.protected = True
-                binding.protected_from = items.protected_from or self._protected_reason_for_type(item)
+                binding.protected_from = self._item_reason(items, item)
             binding.role_deps = items.role_deps
             binding.global_deps = items.global_deps
+            binding.call_deps = items.call_deps
             get = items.fn
         else:
             coll = self.collection(s, plural=True)
@@ -26017,7 +26129,8 @@ class Compiler:
         if src_imagined:
             binding.imagined = True
             self.pc_imagined_stack.append(s.line.number)
-        if src_obj.protected:
+        tells = src_obj.protected if items is None else self.is_value_protected(src_obj)
+        if tells:
             policy_syntax.push_pc_protected(self, src_obj.protected_from or getattr(src_obj, "text", self.kinds[binding.type].plural), s.line.number)
         if src_obj.integrity == "opinion":
             policy_syntax.push_pc_integrity(self, "opinion", src_obj.integrity_from or getattr(src_obj, "text", self.kinds[binding.type].plural), s.line.number)
@@ -26035,7 +26148,7 @@ class Compiler:
         finally:
             if src_imagined:
                 self.pc_imagined_stack.pop()
-            if src_obj.protected:
+            if tells:
                 policy_syntax.pop_pc_protected(self)
             if src_obj.integrity == "opinion":
                 policy_syntax.pop_pc_integrity(self)
@@ -26597,12 +26710,19 @@ class Compiler:
                 self.record_read_external(s.line)
         for p in proc.params:
             aval = raw_args[p.name]
-            if self.is_value_protected(aval) and p.name in proc.disclosed_roles:
-                sink_name, _ = proc.disclosed_role_info.get(p.name, ("an external sink", proc.line))
-                s.fail_span(
-                    f'You cannot pass private data ({aval.protected_from or aval.text}) to "{proc.verb}", because it sends "{p.name}" to {sink_name}.',
-                    aval.span, teach="privacy",
-                )
+            if self.is_value_protected(aval):
+                if p.name in proc.disclosed_roles:
+                    sink_name, _ = proc.disclosed_role_info.get(p.name, ("an external sink", proc.line))
+                    s.fail_span(
+                        f'You cannot pass private data ({aval.protected_from or aval.text}) to "{proc.verb}", because it sends "{p.name}" to {sink_name}.',
+                        aval.span, teach="privacy",
+                    )
+                if p.name in proc.stored_roles:
+                    target_desc, _ = proc.stored_role_info.get(p.name, ("a public property", proc.line))
+                    s.fail_span(
+                        self._stored_role_message(aval.protected_from or aval.text, proc.verb, p.name, target_desc),
+                        aval.span, teach="privacy",
+                    )
         res_protected = proc.returns_protected
         res_pfrom = proc.returns_protected_from
         res_integrity = proc.returns_integrity
@@ -26672,13 +26792,32 @@ class Compiler:
                 if self.current_reaction_effects is not None:
                     self.current_reaction_effects.written_fields_set.add(fkey)
                 if not (fname in K.private_fields or self.type_contains_protected(rt.declared)):
+                    target_desc = f"{article(K.word)}'s {fname}"
                     if res_protected:
                         s.fail_span(
-                            f'You cannot store private data ({res_pfrom or proc.verb}) in {article(K.word)}\'s {fname}, because it is not marked private or confidential.',
+                            f"You cannot store private data ({res_pfrom or proc.verb}) in {target_desc}, because {target_desc} is not marked private or confidential.",
                             ret_target.span, teach="privacy",
                         )
+                    self.record_store_role_deps(target_desc, s.line, res_role_deps)
+                    self.privacy_return_stores.append((
+                        self.workout or self.verb,
+                        proc,
+                        {
+                            p.name: (
+                                self.is_value_protected(raw_args[p.name]),
+                                raw_args[p.name].protected_from or raw_args[p.name].text,
+                                raw_args[p.name].role_deps,
+                                raw_args[p.name].global_deps,
+                                raw_args[p.name].call_deps,
+                            )
+                            for p in proc.params
+                        },
+                        target_desc,
+                        s.line,
+                        ret_target.span,
+                    ))
                     if res_global_deps or res_call_deps:
-                        self.privacy_global_sinks.append(("store", s.line, ret_target.span, f"{article(K.word)}'s {fname}", res_global_deps, res_call_deps))
+                        self.privacy_global_sinks.append(("store", s.line, ret_target.span, target_desc, res_global_deps, res_call_deps))
                 if res_integrity == "opinion":
                     policy_syntax.record_opinion_write(self, "field", fkey, res_ifrom or proc.verb, s.line.number)
                 elif res_global_deps or res_field_deps or res_call_deps:
@@ -26714,6 +26853,8 @@ class Compiler:
                     if rt.target[1] in self.globals.names and b.integrity == "opinion":
                         policy_syntax.record_opinion_write(self, "global", b.slot, b.integrity_from or proc.verb, s.line.number)
                 if rt.target[1] in self.globals.names:
+                    _, pc_pr, _ = policy_syntax.current_pc_deps(self)
+                    self.record_global_write_roles(rt.target[1], res_role_deps | pc_pr)
                     if self.verb is not None:
                         self.verb.written_globals_set.add(rt.target[1])
                     self.record_atomic_mutation(is_global=True)
@@ -28150,6 +28291,11 @@ class Compiler:
                     return global_tainted[dep]
             return None
 
+        global_writes_by_callable = {}
+        for owner, slot, w_roles in self.privacy_global_writes:
+            bucket = global_writes_by_callable.setdefault(id(owner), {})
+            bucket.setdefault(slot, set()).update(w_roles)
+
         changed = True
         while changed:
             changed = False
@@ -28305,6 +28451,25 @@ class Compiler:
                                 caller.disclosed_roles.add(r)
                                 caller.disclosed_role_info[r] = info
                                 changed = True
+                    if caller is not None and hasattr(caller, "stored_roles") and pname in getattr(callee, "stored_roles", ()):
+                        sinfo = callee.stored_role_info.get(pname, ("a public property", call_line))
+                        for r in rdeps:
+                            if r not in caller.stored_roles:
+                                caller.stored_roles.add(r)
+                                caller.stored_role_info[r] = sinfo
+                                changed = True
+                    for gslot, w_roles in list(global_writes_by_callable.get(id(callee), {}).items()):
+                        if pname not in w_roles:
+                            continue
+                        if arg_taint is not None and gslot not in global_tainted:
+                            global_tainted[gslot] = arg_taint
+                            changed = True
+                        if caller is not None and rdeps:
+                            cbucket = global_writes_by_callable.setdefault(id(caller), {})
+                            existing = cbucket.setdefault(gslot, set())
+                            if rdeps - existing:
+                                existing.update(rdeps)
+                                changed = True
                     if caller is not None and pname in callee_oracle_roles:
                         if arg_taint is not None and not getattr(caller, "protected_oracle", False):
                             caller.protected_oracle = True
@@ -28359,6 +28524,18 @@ class Compiler:
                             if cdeps - caller.oracle_call_deps:
                                 caller.oracle_call_deps.update(cdeps)
                                 changed = True
+            for caller, callee, r_arg_info, target_desc, store_line, _ in self.privacy_return_stores:
+                if caller is None or not hasattr(caller, "stored_roles"):
+                    continue
+                for pname in getattr(callee, "result_depends_on_roles", ()):
+                    entry = r_arg_info.get(pname)
+                    if entry is None:
+                        continue
+                    for r in entry[2]:
+                        if r not in caller.stored_roles:
+                            caller.stored_roles.add(r)
+                            caller.stored_role_info[r] = (target_desc, store_line)
+                            changed = True
         self.privacy_global_tainted = global_tainted
         errors = []
         for kind, line, span, target_name, gdeps, cdeps in self.privacy_global_sinks:
@@ -28383,7 +28560,9 @@ class Compiler:
         for caller, callee, arg_info, call_line, ret_binding in self.privacy_call_sites:
             cname = callee.verb if isinstance(callee, Proc) else f"the {callee.name}"
             for pname, (is_prot, pfrom, rdeps, span, gdeps, cdeps) in arg_info.items():
-                if pname not in callee.disclosed_roles:
+                in_sink = pname in callee.disclosed_roles
+                in_store = pname in getattr(callee, "stored_roles", ())
+                if not in_sink and not in_store:
                     continue
                 eff_prot = is_prot
                 eff_from = pfrom
@@ -28401,12 +28580,42 @@ class Compiler:
                             eff_from = t_src
                             break
                 if eff_prot:
-                    sink_name, _ = callee.disclosed_role_info.get(pname, ("an external sink", call_line))
                     col = span[0] if span else (call_line.indent if call_line else 0)
                     width = max(1, span[1] - span[0]) if span else 1
+                    if in_sink:
+                        sink_name, _ = callee.disclosed_role_info.get(pname, ("an external sink", call_line))
+                        msg = f'You cannot pass private data ({eff_from}) to "{cname}", because it sends "{pname}" to {sink_name}.'
+                    else:
+                        target_desc, _ = callee.stored_role_info.get(pname, ("a public property", call_line))
+                        msg = self._stored_role_message(eff_from, cname, pname, target_desc)
+                    errors.append(EnglishError(msg, call_line, col, width, teach="privacy"))
+        for caller, callee, r_arg_info, target_desc, store_line, span in self.privacy_return_stores:
+            for pname in getattr(callee, "result_depends_on_roles", ()):
+                entry = r_arg_info.get(pname)
+                if entry is None:
+                    continue
+                is_prot, pfrom, _, gdeps, cdeps = entry
+                eff_prot = is_prot
+                eff_from = pfrom
+                if not eff_prot:
+                    for dep in gdeps:
+                        if dep in global_tainted:
+                            eff_prot = True
+                            eff_from = global_tainted[dep]
+                            break
+                if not eff_prot:
+                    for cid in cdeps:
+                        t_src = _callable_taint(cid)
+                        if t_src is not None:
+                            eff_prot = True
+                            eff_from = t_src
+                            break
+                if eff_prot:
+                    col = span[0] if span else (store_line.indent if store_line else 0)
+                    width = max(1, span[1] - span[0]) if span else 1
                     errors.append(EnglishError(
-                        f'You cannot pass private data ({eff_from}) to "{cname}", because it sends "{pname}" to {sink_name}.',
-                        call_line, col, width, teach="privacy",
+                        f"You cannot store private data ({eff_from}) in {target_desc}, because {target_desc} is not marked private or confidential.",
+                        store_line, col, width, teach="privacy",
                     ))
         for target, is_wo, req_pure, req_forbid, line, tok in self.verb_value_checks:
             label = f'"the {target.name}"' if is_wo else f'"{target.verb}"'

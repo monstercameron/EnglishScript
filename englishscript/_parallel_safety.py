@@ -38,7 +38,7 @@ _ALLOWED_THREAD_EXPRS = frozenset((
     "SCollUpdate", "SCond", "SConst", "SConvert", "SField", "SHasOrigin", "SIn",
     "SIntervalCondition", "SIntervalRange", "SIsKind", "SIsNone", "SIsWhole", "SListLit",
     "SMapGet", "SMapLit", "SMethodOrigin", "SMinMax", "SNeg", "SNot", "SOrElse", "SQuant",
-    "SRealCall", "SRealRound", "SRecordCopy", "SRound", "SSetLit", "SStrConcat", "SStrLen",
+    "SRealCall", "SRealRound", "SReadAs", "SRecordCopy", "SRound", "SSetLit", "SStrConcat", "SStrLen",
     "SStrSlice", "SStrTrim", "STagged", "STextTest", "SVar", "SWhether", "SWordCount",
     "SWorkout", "SAdj",
 ))

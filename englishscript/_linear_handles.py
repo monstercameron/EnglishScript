@@ -108,7 +108,7 @@ class LinearHandles:
     def prepare_source(self, source, unit):
         lines = source.splitlines(keepends=True)
         transformed = []
-        role_pattern = re.compile(r"\ba[n]?\s+([\w -]+?)\s*\(\s*consuming\s+([^()]+?)\s*\)", re.I)
+        role_pattern = re.compile(r"\ban?\s+((?:(?!\ban?\s)[\w -])+?)\s*\(\s*consuming\s+([^()]+?)\s*\)", re.I)
         strip_pattern = re.compile(r"\(\s*consuming\s+([^()]+?)\s*\)", re.I)
         in_heading = False
         heading_start = 0
@@ -217,13 +217,13 @@ class LinearHandles:
         for proc in procs:
             if proc.line is None:
                 continue
-            roles = by_line.get((proc.line.unit, proc.line.number))
-            if not roles and proc.line.text:
-                normalized = " ".join(proc.line.text.strip().split()).casefold()
-                roles = by_header.get((proc.line.unit, normalized))
-            if not roles:
-                continue
             params_by_name = {param.name.lower(): param for param in proc.params}
+            normalized = " ".join((proc.line.text or "").split()).casefold()
+            roles = by_header.get((proc.line.unit, normalized))
+            if not roles:
+                roles = by_line.get((proc.line.unit, proc.line.number), ())
+                if not params_by_name.keys() >= set(roles):
+                    continue
             for role in roles:
                 param = params_by_name.get(role)
                 if param is None or param.type not in linear_types:
@@ -246,6 +246,13 @@ class LinearHandles:
     @staticmethod
     def _vars(node):
         return {n.slot for n in _iter_nodes(node) if n.__class__.__name__ == "SVar"}
+
+    @staticmethod
+    def _held(node):
+        """The variables whose own value this gives: reading a property of a record gives only the property."""
+        nodes = tuple(_iter_nodes(node))
+        read = {id(n.target) for n in nodes if n.__class__.__name__ == "SField"}
+        return {n.slot for n in nodes if n.__class__.__name__ == "SVar" and id(n) not in read}
 
     def _delegated_consuming_slots(self, nodes, owned_slots):
         delegated = set()
@@ -384,7 +391,7 @@ class LinearHandles:
             )
 
     def _check_no_escape_expr(self, expr, state, linear_types, line):
-        live = sorted(slot for slot in self._vars(expr) if slot in state and state[slot].status == "live")
+        live = sorted(slot for slot in self._held(expr) if slot in state and state[slot].status == "live")
         if not live:
             return
         cls = expr.__class__.__name__
@@ -497,7 +504,7 @@ class LinearHandles:
                 for _, fexpr in getattr(node, "fields", ()):
                     self._check_consumed_in(fexpr, state, line)
                     self._check_no_inline_linear(fexpr, linear_types, line)
-                    live = sorted(slot for slot in self._vars(fexpr) if slot in state and state[slot].status == "live")
+                    live = sorted(slot for slot in self._held(fexpr) if slot in state and state[slot].status == "live")
                     if live:
                         self._fail(
                             f'The single-use value "{live[0]}" cannot escape into a field, collection, or other value{_at_line(line)}.',
@@ -511,8 +518,9 @@ class LinearHandles:
                 call_resources = set()
                 for param, arg in zip(node.proc.params, node.args):
                     is_consuming = getattr(param, "consuming", False)
-                    args = self._vars(arg)
-                    resources = args & set(state)
+                    if arg.__class__.__name__ != "SVar":
+                        self._check_consumed_in(arg, state, line)
+                    resources = self._held(arg) & set(state)
                     if not resources:
                         if not is_consuming:
                             self._check_no_inline_linear(arg, linear_types, line)
@@ -757,7 +765,7 @@ class LinearHandles:
                 continue
 
             if name == "SReturn":
-                live_ret = sorted(slot for slot in self._vars(node.expr) if slot in state and state[slot].status == "live")
+                live_ret = sorted(slot for slot in self._held(node.expr) if slot in state and state[slot].status == "live")
                 if live_ret:
                     self._fail(
                         f'The single-use value "{live_ret[0]}" cannot be returned from its block{_at_line(line)}.',

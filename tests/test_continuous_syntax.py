@@ -717,6 +717,44 @@ Continuously for each vehicle:
   Its position changes at 1.
 """)
 
+    def test_a_thing_at_rest_on_its_limit_can_leave_it_and_come_back(self):
+        self.assertEqual(run("""Use the dynamics library.
+A rocket has a height (approximate length), a climb (approximate speed) and a thrust (acceleration).
+Continuously for each rocket:
+  Its height changes at its climb.
+  Its climb changes at its thrust.
+There is a rocket called Sky whose height is 0 metres, whose climb is 0 metres per second and whose thrust is 20 metres per second per second.
+Whenever a rocket's height becomes more than 0 metres:
+  Say "up".
+Whenever a rocket's height becomes at most 0 metres:
+  Say "down".
+  Set the rocket's climb to 0 metres per second.
+  Set the rocket's thrust to 0 metres per second per second.
+Simulate every rocket for 1 second with a step of 0.05 seconds.
+Say Sky's height rounded to the nearest 0.1 metres.
+Set Sky's thrust to -20 metres per second per second.
+Simulate every rocket for 5 seconds with a step of 0.05 seconds.
+"""), ["up", "10", "down"])
+
+    def test_an_approximate_ratio_rounds_like_any_other_number(self):
+        output = run("""Use the dynamics library.
+A rocket has a height (approximate length).
+There is a rocket called Sky whose height is 7 metres.
+Say (Sky's height / (4 metres)) rounded.
+Say (Sky's height / (4 metres)) rounded down.
+Say (Sky's height / (4 metres)) rounded to 1 decimal place.
+""")
+        self.assertEqual(output, ["2", "1", "1.8"])
+
+    def test_rounding_an_approximate_length_asks_for_a_step(self):
+        with self.assertRaisesRegex(EnglishError, "approximate length") as caught:
+            compile_source("""Use the dynamics library.
+A rocket has a height (approximate length).
+There is a rocket called Sky whose height is 7 metres.
+Say Sky's height rounded.
+""")
+        self.assertIn("rounded to the nearest 0.1 metres", caught.exception.hint)
+
 
 if __name__ == "__main__":
     unittest.main()

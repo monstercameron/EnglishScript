@@ -571,12 +571,14 @@ class FrontEnd:
             self.resources[name] = resource(project, name)
         return self.resources[name]
 
-    def gather(self, source, folder, key):
+    def take(self, source, key):
         from ._project_inputs import with_glossary
+        self.outlines[key] = read_outline(source, key)
+        self.units[key] = with_glossary(unfold(self.outlines[key].source), key, self.compiler.project)
+
+    def gather(self, source, folder, key):
         project = self.compiler.project
-        outline = read_outline(source, key)
-        self.outlines[key] = outline
-        self.units[key] = with_glossary(unfold(outline.source), key, project)
+        self.take(source, key)
         self.dependencies[key] = []
         from ._chapter_pin import strip_pin_clause
         for line in self.units[key].splitlines():
@@ -621,6 +623,8 @@ class FrontEnd:
             try:
                 if path not in self.units:
                     self.gather(source, folder, path)
+                else:
+                    self.take(source, path)
                 unit.outline = self.outlines[path]
                 declarations = "\n".join([self.units[p] for p in self.dependencies[path] if p in self.units] + [self.units[path]])
                 self.forgettable_fields.update(_retention.forgettable_fields(declarations))

@@ -1183,6 +1183,9 @@ def _simulate_system(world, env, model, initial_targets, collection_kind, total_
             state_e = cached_state(est.estimated_time.value)
             state_a = cached_state(est.after.value)
             rates_e = _eval_combined_rates(equations, state_e, state_dims, params, param_dims)
+            if rates_e[est.state] == 0.0 and est.after.value == 0.0:
+                soon = cached_state(solution.times[1].value / 1024)
+                rates_e[est.state] = soon[est.state] - est.boundary.value
             for serial, rx_order, reaction, spec, boundary, thing in matches:
                 akey = (id(reaction), id(thing))
                 action = _crossing_action(

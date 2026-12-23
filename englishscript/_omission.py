@@ -19,16 +19,20 @@ def _parents(kind, kinds=None):
         current = kinds.get(parent) if kinds is not None and parent in kinds else parent
 
 
+def _is_from_page(kind):
+    unit = getattr(kind, "unit", None)
+    return getattr(unit, "kind", None) == "library" and getattr(unit, "name", None) == "page"
+
+
 def is_page_kind(kind, kinds=None):
-    return any(
-        getattr(getattr(candidate, "unit", None), "kind", None) == "library"
-        and getattr(getattr(candidate, "unit", None), "name", None) == "page"
-        for candidate in _parents(kind, kinds)
-    )
+    return any(map(_is_from_page, _parents(kind, kinds)))
 
 
 def is_page_text_sink(kind, field, kinds=None):
-    return is_page_kind(kind, kinds) and field in TEXT_SINK_FIELDS
+    """Whether the page shows this property. A property that a program adds to a kind of its own isn't shown."""
+    return field in TEXT_SINK_FIELDS and any(
+        _is_from_page(candidate) and field in getattr(candidate, "fields", TEXT_SINK_FIELDS)
+        for candidate in _parents(kind, kinds))
 
 
 def is_confidential_panel_kind(kind, kinds=None):

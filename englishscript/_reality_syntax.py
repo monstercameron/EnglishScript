@@ -337,7 +337,7 @@ def _compile_executable_actions(compiler, lines, index, line, sentence, name, na
             _reject_reality_action_effects(compiler, scratch, child, bp)
             if bo is not None:
                 query_integrity = "opinion"
-                query_integrity_from = bo
+                query_integrity_from = bo[0]
             action_defs.append((label, body))
 
     _reject_reality_action_effects(compiler, cb.effects, line, None)

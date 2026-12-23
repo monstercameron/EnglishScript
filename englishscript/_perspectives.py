@@ -99,8 +99,8 @@ def _read_claim_body(c, s, speaker):
         s.fail('After the speaker and comma comes a stored property or an adjective assertion.', teach="sentence_form")
     is_token = s.next()
     negated = bool(s.eat_word("not"))
-    if left.type in c.kinds and not c.kinds[left.type].is_record and left.target is not None \
-            and left.target[0] != "field":
+    if left.type in c.kinds and not c.kinds[left.type].is_record \
+            and (left.target is None or left.target[0] != "field"):
         adjective_token = s.next()
         adj = c.kinds[left.type].adjectives.get(adjective_token.low) if adjective_token.kind == "WORD" else None
         if adj is None or not adj.stored:
@@ -225,7 +225,7 @@ def query(c, s):
     result.sym = (SUnknown(result.type, "an attributed account read in a recorded rule may depend on prior runtime claims")
                   if c.recorders else
                   SAttributedValue(speaker.sym, subject.sym, key_kind, name, result.type))
-    c.propagate_privacy(result, speaker, subject)
+    c.propagate_presence_privacy(result, speaker, subject)
     _inherit_claim_metadata(c, result, subject.type, key_kind, name)
     private = name in K.private_fields or result.protected
     if private:
@@ -260,7 +260,8 @@ def _bound_thing_length(c, s, start):
         consumed += 1
     match = c.match_words(s, c.scope.visible(), offset)
     if match is None:
-        return None
+        named = c.match_words(s, c.names, offset)
+        return consumed + named[1] if named else None
     binding = c.scope.find(match[0])
     if binding is None or binding.type not in c.kinds or c.kinds[binding.type].is_record:
         return None
@@ -329,7 +330,7 @@ def disagree(c, s):
                   SBool("and", (SCmp("==", first_present, SConst(True, "yes or no")),
                                 SCmp("==", second_present, SConst(True, "yes or no")),
                                 SCmp("!=", first_value, second_value))))
-    c.propagate_privacy(result, first, second, subject)
+    c.propagate_presence_privacy(result, first, second, subject)
     if name in K.private_fields or (adj is not None and adj.protected):
         result.protected = True
         result.protected_from = f'{K.word} {name}'
@@ -391,7 +392,7 @@ def believes(c, s):
                   if c.recorders else
                   SBool("and", (SCmp("==", present, SConst(True, "yes or no")),
                                 SCmp("==", claimed, expected_sym))))
-    c.propagate_privacy(result, speaker, subject, *( (value,) if member_kind == "field" else () ))
+    c.propagate_presence_privacy(result, speaker, subject, *( (value,) if member_kind == "field" else () ))
     if name in K.private_fields or (adj is not None and adj.protected):
         result.protected = True
         result.protected_from = f'{K.word} {name}'

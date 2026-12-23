@@ -323,6 +323,8 @@ def compile_step(c, s):
                 restore()
                 raise EnglishError("This step gives or takes back an authorization, and that can't be undone.", line,
                                    stage="run", recoverable=True, hint="Write that sentence before or after the step.")
+            if world.hold is not None:
+                world.hold.steps_done.append((step_name, earlier))
             steps[step_name] = _StepRecord(
                 name=step_name,
                 changes=changes,

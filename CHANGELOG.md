@@ -33,6 +33,23 @@ These changes came after the recorded 1.13.0 release. They are in `main` and hav
 - Fixed: messages said "a hour" and "an user".
 - Corrected a false proof: a verb with `Repeat 1.5 times` was proved never to fail.
 - Fixed: a value changed inside `Imagine` still counted as imagined after the block, so real sentences refused it. In the other direction, a change inside `Suppose` could make an imagined value or an opinion count as real.
+- `apps/support` is a new example: [a support desk](https://monstercameron.github.io/EnglishScript/support.html). A complaint comes in, is sorted, is given to somebody, is worked on and is closed. The desk guesses how each next step would land with the customer, tries the steps on a copy of itself, and suggests the best one that its rules allow. Its money rules are proved.
+- A page made with `--build-app` opens much faster. The program is proved when the page is built, and the browser no longer proves it again. The support desk took 69 seconds to open and takes about 2 now.
+- Fixed: a private value could reach a public property, a list or a page element when it was passed through a verb. Such a call is refused now. So is `Remember` or `Download` with a private value.
+- Corrected nine false proofs. They came from the order of the steps in `Look ahead`, from a sentence inside `Imagine` that the prover couldn't follow, from `Remove` and lists that held the removed thing, from a `Whenever` inside a component, and from a policy that can refuse.
+- `Look 30 days ahead for cash` and `Plan investigations` no longer leave the other rules of a program unsettled.
+- Fixed: `Look ahead` crashed when an option used a thing whose kind has a private property.
+- Fixed: in structured English, `consuming` could be read as belonging to another verb.
+- `examples/web_skylark.english` is a new example: a model rocket with a launch policy, a prediction and a flight log.
+- `--serve PORT` shows a page on this computer, and `--model` says who answers its questions. `--build-app` can pack recorded answers into a page with `--model replay:FILE`, and accepts `--ai-proxy`.
+- `Keep a card for each ticket in order of ...` accepts several properties, and properties that may be missing.
+- A failed `Try` in a page releases the name of a step that was done inside it. Before, `Do as a step called "..."` then said that the step had already been recorded.
+- Which thing something is, whether it is nothing and what its adjectives say no longer count as private because its kind has a private property. The private property itself is as protected as before.
+- `According to` accepts named things as speaker and subject.
+- Fixed: a chapter in structured English lost its single-use records, agreements and reasons when another program used it.
+- Fixed: a `consuming` role after another role was not read, and a property of a single-use record couldn't be stored or passed on.
+- Fixed: a kind of panel couldn't have a property called `caption`, or a permanent property that holds a stage.
+- The prover follows an `If` whose condition it can't settle, also when a branch ends with `Stop`. Such an `If` used to leave the program's other rules unsettled.
 - The [Pokémon Red demo](https://monstercameron.github.io/EnglishScript/red/) has Field notes beside the game: a Pokédex that fills in as you play, your moves ranked by usual damage, and a coach that looks three turns ahead with the game's own battle rules. Types, move effects and stat stages are closed types, the story can only go forward one milestone at a time, and a badge can't be taken back. The recorded playthroughs give the same results as before.
 - The item of `the total of ... for each <item> in ...` can have a name of several words.
 - `Keep` sentences are worked out again after `Whenever everything has settled:` if that block changed something. A page could show an old value until the next event.

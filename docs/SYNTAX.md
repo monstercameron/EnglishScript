@@ -4387,7 +4387,7 @@ If parsed is not nothing:
 ### 16.4 Encapsulated components, keyed lists, and debounced async reactions
 
 - **Reusable components (`Inside each <kind>:`):** Declares private per-instance parts, scoped `Keep` sentences, and scoped `Whenever` reactions that live inside each instance of `<kind>` without polluting global names. Removing the instance cascade-removes its private parts and cleans up its keepers, reactions, and in-flight async strands.
-- **Declarative keyed list rendering (`Keep a <widget> for each ...:`):** Inside an `Inside <holder>:` block, keeps one `<widget>` per live item in a collection, list, or set, with optional `in [reverse] order of <prop>`. Existing widgets update in place (preserving local component state), reorder cleanly, and cascade-remove when items leave or are removed.
+- **Declarative keyed list rendering (`Keep a <widget> for each ...:`):** Inside an `Inside <holder>:` block, keeps one `<widget>` per live item in a collection, list, or set, with optional `in [reverse] order of <prop>`. Several properties can be given, as in `in order of urgency descending then due ascending`. Things whose property is missing come last. Existing widgets update in place (preserving local component state), reorder cleanly, and cascade-remove when items leave or are removed.
 - **Millisecond timing and debounced/cancellable reactions:** Time units include `millisecond` / `milliseconds`. A `Whenever` reaction may add `, after <duration> of stillness` (debouncing) and/or `, stopping any earlier run` (cancelling in-flight async runs), and may use `Wait`, `Meanwhile`, and `Ask the web` directly. In single-HTML Pyodide apps, `Ask the web` uses browser `fetch()` (`pyodide.http.pyfetch`) asynchronously.
 
 ## 17. EnglishScript 0.1.0 — Self-hosting, value records, returning verbs, and 4-system interop
@@ -4575,7 +4575,7 @@ Say "{the shipping label for box} ({summary})".        #> Heavy: TRK-7 (TRK-7)
   - Text: `matching a | an <pattern>`, `that is never empty`, `whose length is ...`, `that is one of ...`.
   - Date: `between <d1> and <d2>`, `that comes before/after <d>`, `that is at least/at most <d>`.
   - Literals violating a rule and trivially unsatisfiable definitions are refused at compile time. Runtime entries check the rule and raise recoverable `a broken rule` on failure. Safe conversion uses `<value> as a | an <type>` (returning `<type>, if any`) and `<value> can be read as a | an <type>`. Collections are invariant in their element type so a `list of ages` cannot be mutated as a `list of numbers`. System 3 assumes every live value of a constrained type satisfies its rule.
-- **Permanent properties (`permanent`):** Marking an entity property `permanent` in `has` or `also has` forbids changing it after creation (refused on `Set`, `Add`, `Remove ... from`, `Keep`, and `Copy` destinations). A `permanent` `if any` property pointing at another thing refuses `Remove` on that target so it is never silently cleared. Value record fields are already immutable, so writing `permanent` on a record field is refused.
+- **Permanent properties (`permanent`):** Marking an entity property `permanent` in `has` or `also has` forbids changing it after creation (refused on `Set`, `Add`, `Remove ... from`, `Keep`, and `Copy` destinations). A `permanent` `if any` property pointing at another thing refuses `Remove` on that target so it is never silently cleared. Value record fields are already immutable, so writing `permanent` on a record field is refused. A permanent property may hold a stage of a life cycle, such as the stage that a column of a board shows. It is only a label, so it can start at any stage.
 - **Identity vs. value equality:** `<a_thing> is [not] the same <kind|thing> as <b_thing>` checks whether two things are the exact same object in the world. `<a> has [not / does not have] the same values as <b>` compares structural values (for things, comparing every stored property and stored adjective while ignoring `name` and `serial`).
 
 ```englishscript
@@ -6720,7 +6720,7 @@ A generator can't change anything outside itself, write files, or wait for an an
 
 #### Keep a person's account separate from the program's state
 
-`According to` records what a speaker claims about a stored property or adjective. The subject’s actual state stays unchanged.
+`According to` records what a speaker claims about a stored property or adjective. The subject’s actual state stays unchanged. The speaker and the subject can be roles, variables or named things, as in `According to Swift Post, Side Table is delivered.`
 
 ```englishscript-dev
 EnglishScript 1.41.

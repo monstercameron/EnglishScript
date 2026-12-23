@@ -22,7 +22,7 @@ PYODIDE_CACHE_TAG = "cpython-312"
 EXCLUDED_MODULES = frozenset({
     "server.py", "rename.py", "tour.py", "app_builder.py",
     "vulkan.py", "_spirv.py", "_vk.py", "system.py",
-    "lean_backend.py", "web_targets.py", "_hybrid.py",
+    "lean_backend.py", "web_targets.py", "_hybrid.py", "_page_server.py",
 })
 
 
@@ -137,6 +137,8 @@ def build_app_html(
     runtime_zip=None,
     extra_files=None,
     allow_hosts=None,
+    answers=None,
+    ai_proxy=None,
 ):
     program = compile_source(source, folder=folder, name=name)
     if "system" in program.compiler.libraries:
@@ -160,6 +162,8 @@ def build_app_html(
         "chapters": chapters,
         "timed": bool(program.compiler.timed or program.compiler.asks or program.compiler.uses_web()),
         "allow_hosts": list(allow_hosts) if allow_hosts is not None else None,
+        "answers": answers,
+        "ai_proxy": ai_proxy,
     }
     payload_b64 = base64.b64encode(json.dumps(payload, ensure_ascii=False).encode("utf-8")).decode("ascii")
     zip_b64 = base64.b64encode(zip_bytes).decode("ascii")
@@ -253,24 +257,31 @@ async function boot() {{
     pyodide.FS.writeFile(full, text);
   }}
   pyodide.FS.writeFile("/work/" + payload.name, payload.main);
-  progress(85, "Compiling and verifying EnglishScript…");
+  progress(85, "Reading the program…");
   pyodide.globals.set("_es_main_name", payload.name);
   pyodide.globals.set("_es_timed", Boolean(payload.timed));
   pyodide.globals.set("_es_allow_hosts", payload.allow_hosts || null);
+  pyodide.globals.set("_es_ai_proxy", payload.ai_proxy || "");
+  if (payload.answers) pyodide.FS.writeFile("/answers.jsonl", payload.answers);
+  pyodide.globals.set("_es_answers", payload.answers ? "/answers.jsonl" : "");
   await pyodide.runPythonAsync(`
 import asyncio, os, sys
 sys.path.insert(0, "/site")
 os.chdir("/work")
-from englishscript import compile_file
+from englishscript import compile_source
+from englishscript._page_listener import page_listeners as _es_page_listeners
 from englishscript.libraries import page as _es_page, web as _es_web
 
 _es_hosts = list(_es_allow_hosts) if _es_allow_hosts is not None else None
 _es_browser_web = _es_web.make_browser_handler(allow_hosts=_es_hosts)
-_es_program = compile_file("/work/" + _es_main_name)
+with open("/work/" + _es_main_name, encoding="utf-8") as _es_file:
+    _es_program = compile_source(_es_file.read(), folder="/work", name=_es_main_name, prove=False)
+_es_who = _es_page_listeners(_es_answers, _es_ai_proxy)
+_es_who = dict(model=_es_who[0], judge=_es_who[1], judges=_es_who.judges)
 if _es_timed or _es_program.compiler.timed or _es_program.compiler.uses_web():
-    _es_world = await _es_program.run_async(out=lambda *_: None, web=_es_browser_web)
+    _es_world = await _es_program.run_async(out=lambda *_: None, web=_es_browser_web, **_es_who)
 else:
-    _es_world = _es_program.run(out=lambda *_: None, web=_es_browser_web)
+    _es_world = _es_program.run(out=lambda *_: None, web=_es_browser_web, **_es_who)
 `);
   progress(100, "Ready.");
   splash.hidden = true;
@@ -283,11 +294,13 @@ boot().catch(err => showError(String(err && err.stack ? err.stack : err)));
 '''
 
 
-def build_app_file(source_path, output_path, *, pyodide_url=DEFAULT_PYODIDE_URL, extra_files=None, allow_hosts=None):
+def build_app_file(source_path, output_path, *, pyodide_url=DEFAULT_PYODIDE_URL, extra_files=None, allow_hosts=None,
+                   answers=None, ai_proxy=None):
     src = Path(source_path).resolve()
     text = src.read_text(encoding="utf-8")
     rendered = build_app_html(
         text, folder=src.parent, name=src.name, pyodide_url=pyodide_url, extra_files=extra_files, allow_hosts=allow_hosts,
+        answers=answers, ai_proxy=ai_proxy,
     )
     out = Path(output_path)
     out.parent.mkdir(parents=True, exist_ok=True)

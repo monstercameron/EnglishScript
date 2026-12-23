@@ -1,0 +1,86 @@
+# Looking ahead. The judge guesses how each step would land, and the rules throw out the steps that are not allowed.
+
+Use structured English.
+Use the tickets chapter.
+
+A hunch has a ticket (ticket), a move (move), a hope (percent) and a remark (text).
+A hunch can be refused.
+
+To work out the step line (text) of a move (move):
+  Depending on the move:
+    For repay:
+      The answer is "Pay the money back and reply".
+    For gift:
+      The answer is "Give a $10 voucher and reply".
+    For explain:
+      The answer is "Reply and explain".
+    For inquire:
+      The answer is "Reply and wait for the customer".
+
+To work out the odds (percent) for a move (move) on a ticket:
+  For each hunch whose ticket is the ticket:
+    If the hunch's move is the move:
+      The answer is the hunch's hope.
+  The answer is 0%.
+
+To guess a move (move) for a ticket:
+  Let the scene (text) be "Complaint: {the ticket's wording} Step: {the step line of the move}.".
+  Judge "Would this step leave the customer content?" about the scene and let the hope (percent) be the chance.
+  There is a new hunch whose ticket is the ticket and whose move is the move and whose hope is the hope and whose remark is "".
+
+To foresee a ticket:
+  Judge "Will this customer stop buying from the shop?" about the ticket's wording and let the chill (percent) be the chance.
+  Set the ticket's flight risk to the chill.
+  If the ticket's claim is not nothing and the ticket's purchase is not nothing:
+    Guess repay for the ticket.
+  If the ticket's mood is not calm or the ticket's claim is not nothing:
+    Guess gift for the ticket.
+  Guess explain for the ticket.
+  Guess inquire for the ticket.
+  Replan the ticket.
+  If the ticket's best move is not nothing:
+    Note "Suggests: {the step line of the ticket's best move}. Every step was tried on a copy of the desk first." from rule on the ticket.
+
+# Every step is tried on a copy of the desk. A step that breaks a rule fails there, so it is never suggested.
+
+To replan a ticket:
+  Let the claim be the ticket's claim or else $0.
+  Look 1 step ahead, giving the first step (text, if any) and the outlook (percent, if any):
+    Stay safe when Larkspur's fund is at least $0.
+    Option "repay":
+      Let the parcel be the ticket's purchase or else fail because "There is no order to pay back.".
+      Let the amount be the claim as a payment or else fail because "There is nothing to pay back.".
+      Let the leave be the refund leave of the parcel for the ticket's sender's plan with the amount.
+      Pay back the amount for the parcel on the ticket.
+      Set the ticket's outlook to the odds for repay on the ticket.
+    Option "gift":
+      Gift the ticket.
+      Set the ticket's outlook to the odds for gift on the ticket.
+    Option "explain":
+      Set the ticket's outlook to the odds for explain on the ticket.
+    Option "inquire":
+      Set the ticket's outlook to the odds for inquire on the ticket.
+    Score by the ticket's outlook.
+    Search at most 20 states.
+  Set the ticket's outlook to the outlook or else 0%.
+  For each hunch whose ticket is the ticket:
+    If "{the hunch's move}" is the first step:
+      Set the ticket's best move to the hunch's move.
+    Set the hunch's remark to "".
+    Now the hunch is not refused.
+    If the hunch's move is repay:
+      Try:
+        Let the parcel be the ticket's purchase or else fail because "There is no order to pay back.".
+        Let the amount be the claim as a payment or else fail because "There is nothing to pay back.".
+        Let the leave be the refund leave of the parcel for the ticket's sender's plan with the amount.
+        If the leave is no:
+          Set the hunch's remark to "A lead has to sign it.".
+      If that fails:
+        Set the hunch's remark to the problem.
+        Now the hunch is refused.
+    If the hunch's move is gift:
+      Try:
+        Let the grace be the voucher leave of the ticket for the ticket's sender's plan.
+      If that fails:
+        Set the hunch's remark to the problem.
+        Now the hunch is refused.

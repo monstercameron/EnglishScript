@@ -8,7 +8,7 @@ import sys
 import unicodedata
 from pathlib import Path
 
-from . import EnglishError, __version__, build_app_file, compile_source, explain, lint, prove_source
+from . import EnglishError, __version__, build_app_file, build_app_html, compile_source, explain, lint, prove_source
 from .app_builder import DEFAULT_PYODIDE_URL
 from .linter import tally
 from .tour import tour
@@ -136,6 +136,8 @@ def main(argv=None):
                         help="send the bearer key from ENVVAR with requests to HOST")
     parser.add_argument("--build-app", metavar="HTML",
                         help="compile, prove and package the program into a single HTML file backed by Pyodide WASM")
+    parser.add_argument("--serve", type=int, metavar="PORT",
+                        help="show the program's page on this computer; --model says who answers its questions")
     parser.add_argument("--build-static", metavar="DIR",
                         help="compile, prove and render a zero-JavaScript static site into DIR")
     parser.add_argument("--build-web", metavar="DIR",
@@ -203,7 +205,7 @@ def main(argv=None):
     parser.add_argument("--strict-a11y", action="store_true",
                         help="treat accessibility requirement warnings as errors; don't run the program")
     parser.add_argument("--ai-proxy", metavar="URL",
-                        help="with --build-web: server endpoint URL for browser AI calls")
+                        help="with --build-web or --build-app: server endpoint URL for browser AI calls")
     parser.add_argument("--certificate", action="store_true",
                         help="emit a tiered Guarantee Certificate (Tier 1/2/3) for the program")
     parser.add_argument("--format", default="markdown", metavar="FMT",
@@ -814,9 +816,16 @@ def main(argv=None):
         for warning in artifact.warnings:
             print(f"Warning: {warning}", file=sys.stderr)
         return 0
+    if args.serve is not None:
+        return _serve_page(args, source, folder)
     if args.build_app:
+        if args.model and not args.model.startswith("replay:"):
+            parser.error("--build-app takes only --model replay:FILE, since a page can't hold a key. "
+                         "Use --serve PORT, or --ai-proxy URL")
         try:
-            out_path = build_app_file(args.file, args.build_app, pyodide_url=args.pyodide)
+            answers = _recorded_answers(args.model)
+            out_path = build_app_file(args.file, args.build_app, pyodide_url=args.pyodide,
+                                      answers=answers, ai_proxy=args.ai_proxy)
         except EnglishError as error:
             print("\n" + error.render(args.file), file=sys.stderr)
             return 1
@@ -965,6 +974,37 @@ def main(argv=None):
     except KeyboardInterrupt:  # Ctrl+C while the program waits for a reply
         print()
         return 130
+
+
+def _recorded_answers(spec):
+    if not spec:
+        return None
+    path = spec[len("replay:"):]
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as error:
+        raise EnglishError(f"I couldn't read the recorded answers in {path}: {error}.") from None
+
+
+def _serve_page(args, source, folder):
+    from . import models
+    from ._page_server import QUESTIONS, page_server
+    try:
+        listeners = models.connect(args.model) if args.model else models.Listeners(None, None)
+        page = build_app_html(source, folder=folder, name=Path(args.file).name, pyodide_url=args.pyodide, ai_proxy=QUESTIONS)
+        server = page_server(page, listeners, args.serve)
+    except EnglishError as error:
+        print("\n" + error.render(args.file), file=sys.stderr)
+        return 1
+    except (OSError, OverflowError) as error:
+        print(f"I couldn't serve on port {args.serve}: {error}.", file=sys.stderr)
+        return 1
+    print(f"Open http://127.0.0.1:{server.server_port}/ and press Ctrl+C here to stop.", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        server.server_close()
+    return 0
 
 
 def _unique_json_object(pairs):

@@ -1,0 +1,254 @@
+# Reading a complaint. A judge sorts it, a model reads and writes, and the rules here decide what to do with both.
+
+Use structured English.
+Use the tickets chapter.
+Use the foresight chapter.
+Use the pipeline chapter.
+
+A second look is one of approve, reject or defer.
+A review panel has perspectives:
+  "customer advocate".
+  "finance".
+  "fraud prevention".
+
+A complaint is a record with:
+  a purchase code (text, if any).
+  a claim (money, if any).
+  a wish (text).
+It is understood from a message (text), grounded in its passages, where:
+  its claim, if any, must be at least $0.
+  it should faithfully represent the message (at least 70%).
+
+The word signs give a team (team) for a sign (text):
+  "refund" gives returns.
+  "broken" gives returns.
+  "charged" gives billing.
+  "invoice" gives billing.
+  "parcel" gives delivery.
+  "late" gives delivery.
+  "app" gives technical.
+  "switch" gives technical.
+
+To route a ticket to a team (team):
+  Set the ticket's team to the team.
+  If the ticket's stage is arrived or the ticket's stage is checking:
+    Set the ticket's stage to ready.
+    Set the ticket's sorting time to Larkspur's clock.
+
+To hold a ticket over a reason (text):
+  Note "A person must check this: {the reason}" from rule on the ticket.
+  If the ticket's stage is arrived:
+    Set the ticket's stage to checking.
+
+To time a ticket for an urgency (urgency):
+  Set the ticket's urgency to the urgency.
+  Let the promise be the promised waits for the urgency on the ticket's sender's plan.
+  Set the ticket's due to the ticket's opened + (the promise's wait or else 1440).
+
+To word sort a ticket:
+  For each word in the words of (the ticket's wording in lower case):
+    Let the row be the word signs for the word.
+    If the row is not nothing:
+      Set the ticket's team to the row's team.
+  Time the ticket for normal.
+  Hold the ticket over "No judge answered, so the words alone chose the team.".
+
+To sort a ticket:
+  Judge "Which team should handle this complaint?" about the ticket's wording and let the pick (team) be the verdict and the certainty (percent) be the likelihood.
+  Judge "How urgent is this complaint?" about the ticket's wording and let the level (urgency) be the grade.
+  Set the ticket's sureness to the certainty.
+  Time the ticket for the level.
+  Note "{the pick}, {the certainty} sure. Urgency {the level}." from judge on the ticket.
+  Depending on the certainty:
+    For at least 85%:
+      Route the ticket to the pick.
+    For at least 50%:
+      Ask the model "Which team should handle this complaint? Think it through on your own." about the ticket's wording and let the second (team) be the reply.
+      Note "Second opinion: {the second}." from model on the ticket.
+      If the second is the pick:
+        Route the ticket to the pick.
+      Otherwise:
+        Set the ticket's team to the pick.
+        Hold the ticket over "The two opinions disagree.".
+    Otherwise:
+      Set the ticket's team to the pick.
+      Hold the ticket over "The judge is not sure enough.".
+
+To read a ticket:
+  Understand the ticket's wording as a complaint and let the facts be the result.
+  Set the ticket's claim to the facts's claim's value.
+  Set the ticket's wish to the facts's wish's value.
+  Let the code be the facts's purchase code's value.
+  If the code is not nothing:
+    For each purchase whose code is the code:
+      If the purchase's buyer is the ticket's sender:
+        Set the ticket's purchase to the purchase.
+        Note "The customer wrote ""{the facts's purchase code's passage or else the code}"": {the purchase's product}, {the purchase's total}." from model on the ticket.
+      Otherwise:
+        Hold the ticket over "That order belongs to someone else.".
+
+To run an automation on a ticket:
+  Judge the automation's condition about the ticket's wording and let the match (percent) be the chance.
+  If the match is less than 80%:
+    Stop.
+  Add 1 to the automation's score.
+  Note "{the match} sure: {the automation's condition} So: {the effect line of the automation}." from judge on the ticket.
+  Depending on the automation's result:
+    For alarm:
+      Time the ticket for critical.
+    For hurry:
+      If the ticket's urgency is low or the ticket's urgency is normal:
+        Time the ticket for high.
+    For hold:
+      Hold the ticket over "An automation stopped it.".
+    For boss:
+      For each lead:
+        If the load of the lead is less than the lead's limit and the ticket's holder is nothing:
+          Set the ticket's holder to the lead.
+          Set the ticket's handover time to Larkspur's clock.
+
+To automate a ticket:
+  Judge "How upset is the customer?" about the ticket's wording and let the feeling (mood) be the grade.
+  Set the ticket's mood to the feeling.
+  For each automation:
+    If the automation is not paused:
+      Run the automation on the ticket.
+
+To proofread a ticket:
+  Let the letter be the ticket's draft or else "".
+  Let the pair (text) be "Complaint: {the ticket's wording} Reply: {the letter}".
+  Judge "Does the reply answer everything in the complaint, without a promise?" about the pair and let the grip (percent) be the chance.
+  Set the ticket's draft check to the grip.
+  If the grip is at least 80%:
+    Note "The draft answers the letter, {the grip} sure." from judge on the ticket.
+    Stop.
+  Note "The draft misses something, only {the grip} sure. The model writes it again." from judge on the ticket.
+  Ask the model "This reply misses a part of the complaint. Write it again and answer every part. Name no amount and promise no date." about the pair and let the better (text) be the reply where the length of the better is at most 400 and the better does not contain "$".
+  Set the ticket's draft to the better.
+  Note "Wrote the reply again." from model on the ticket.
+
+To fly alone with a ticket:
+  Let the claim be the ticket's claim.
+  Let the parcel be the ticket's purchase.
+  Let the sureness be the ticket's sureness or else 0%.
+  Let the grip be the ticket's draft check or else 0%.
+  If the claim is nothing or the parcel is nothing:
+    Stop.
+  If the claim is more than $40:
+    Stop.
+  If the sureness is less than 85% or the grip is less than 80% or the ticket's twin is not nothing:
+    Stop.
+  Try:
+    Let the amount be the claim as a payment or else fail because "There is nothing to pay back.".
+    Settle alone the ticket for the parcel with the amount.
+  If that fails:
+    Note "The autopilot left it to a person: {the problem}" from rule on the ticket.
+
+# What the customer writes back.
+
+To hear an echo (text) on a ticket:
+  Note "{the ticket's sender's title} wrote back: {the echo}" from person on the ticket.
+  If the ticket's stage is waiting:
+    Set the ticket's stage to working.
+    Try:
+      Judge "Does this answer say that all is well?" about the echo and let the calm (percent) be the chance.
+      If the calm is at least 80%:
+        Note "All is well, {the calm} sure." from judge on the ticket.
+        Finish the ticket with confirmed.
+      Otherwise:
+        Note "This customer still needs help." from judge on the ticket.
+    If that fails:
+      Note "No judge answered. A person should read it." from rule on the ticket.
+
+To check the mail for a ticket:
+  For each comeback whose sender is the ticket's sender:
+    If the comeback is not opened:
+      Now the comeback is opened.
+      Hear the comeback's wording on the ticket.
+      Stop.
+
+# The same reply in another tone. The facts stay, and an exact check still guards the money.
+
+To shorten a letter (text), giving (text):
+  Ask the model "Write this reply again in one or two short sentences. Keep every fact." about the letter and let the brief (text) be the reply where the length of the brief is at most 250.
+  The answer is the brief.
+
+To warm a letter (text), giving (text):
+  Ask the model "Write this reply again, warmer and more personal. Keep every fact and add none." about the letter and let the kind words (text) be the reply where the length of the kind words is at most 500.
+  The answer is the kind words.
+
+To sum up the day, giving (text):
+  Let the lines be "".
+  For each ticket:
+    If the ticket's gist is not nothing:
+      Set the lines to "{the lines}{the ticket's gist}. ".
+  Ask the model "What is going on at the shop today? Name the biggest problem first and say what to do about it, in at most three sentences." about the lines and let the story (text) be the reply where the length of the story is at most 500.
+  The answer is the story.
+
+To check the parcel for a ticket:
+  Let the parcel be the ticket's purchase.
+  If the parcel is not nothing and the ticket's team is delivery:
+    Let the customer be the ticket's sender.
+    According to the customer, the parcel is not delivered.
+    If the customer and Swift Post disagree about whether the parcel is delivered:
+      Note "The customer and the courier tell different stories. The file says neither." from rule on the ticket.
+
+To match a ticket:
+  For each earlier in tickets whose sender is the ticket's sender:
+    If the earlier is not the ticket and the earlier is open and the ticket's twin is nothing:
+      If according to a judge, the ticket's wording means the same as the earlier's wording with at least 80% confidence:
+        Set the ticket's twin to the earlier.
+        Note "Says the same as {the earlier's code}." from judge on the ticket.
+
+To render a ticket:
+  Judge "Is this complaint not written in English?" about the ticket's wording and let the foreign (percent) be the chance.
+  If the foreign is at least 80%:
+    Translate the ticket's wording into "English" preserving all numbers and let the version (text) be the result.
+    Set the ticket's translation to the version.
+    Note "Translated. Every number was kept." from model on the ticket.
+
+To review a ticket:
+  Let the claim be the ticket's claim.
+  Let the parcel be the ticket's purchase.
+  If the claim is nothing or the parcel is nothing:
+    Stop.
+  If the claim is at most $40:
+    Stop.
+  Let the question be "Should Larkspur pay back {the claim} for {the parcel's product}? The customer wrote: {the ticket's wording}".
+  Assess the question with the review panel requiring at least 2 of 3 in agreement
+    and let the view (second look, if any) be the consensus
+    and let the votes (map from second look to number) be the vote counts.
+  Let the ayes be the entry for approve in the votes or else 0.
+  Set the ticket's advice to "Review panel: {the ayes} of 3 would pay. It only advises. The rules decide.".
+  If the view is nothing:
+    Note "The review panel could not agree." from judge on the ticket.
+  Otherwise:
+    Note "The review panel says {the view}." from judge on the ticket.
+
+To draft for a ticket:
+  Summarize the ticket's wording in at most 14 words and let the short (text) be the result.
+  Set the ticket's gist to the short.
+  Let the task (text) be "Complaint: {the ticket's wording} We will: {the step line of (the ticket's best move or else explain)}.".
+  Ask the model "Write a kind reply of two or three sentences that goes with what we will do. Name no amount and promise no date." about the task and let the letter (text) be the reply where the length of the letter is at most 400 and the letter does not contain "$".
+  Set the ticket's draft to the letter.
+  Note "Wrote a summary and a draft reply." from model on the ticket.
+
+To triage a ticket with an autopilot (yes or no):
+  Try:
+    Sort the ticket.
+  If that fails:
+    Word sort the ticket.
+  Try:
+    Match the ticket.
+    Render the ticket.
+    Read the ticket.
+    Review the ticket.
+    Automate the ticket.
+    Foresee the ticket.
+    Draft for the ticket.
+    Proofread the ticket.
+  If that fails:
+    Note "The model gave no usable answer: {the problem}" from rule on the ticket.
+  Check the parcel for the ticket.
+  If the autopilot is yes:
+    Fly alone with the ticket.

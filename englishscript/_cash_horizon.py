@@ -120,7 +120,8 @@ def _carry_privacy(compiler, bindings, sources):
 
 def plan(c, s):
     from .compiler import Effects
-    from .prover import SOpaque
+    from ._horizon import _found_later
+    from .prover import SSeq
 
     line = s.line
     header = _HEADER.fullmatch(line.text.strip())
@@ -230,5 +231,5 @@ def plan(c, s):
         for binding, value in zip(bindings, values):
             env.vars[binding.slot] = value
 
-    execute.sym = SOpaque("the plan is worked out while running", line)
+    execute.sym = SSeq(_found_later(bindings, line))
     return execute

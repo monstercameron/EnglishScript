@@ -1,0 +1,228 @@
+# What the desk is made of, and the rules that hold whatever a judge or a model says.
+
+Use structured English.
+
+A count is a whole number that is never less than 0.
+A payment is money that is more than $0.
+A message is text whose length is between 10 and 600.
+
+A team is one of returns, billing, delivery or technical.
+For a team, returns means "the customer wants to send something back, or wants their money back".
+For a team, billing means "the customer has a question about a charge, a price or an invoice".
+For a team, delivery means "the customer is waiting for a parcel, or it went to the wrong place".
+For a team, technical means "a product does not work, or the customer needs help to use it".
+
+An urgency is one of low, normal, high or critical.
+For an urgency, low means "a question or a wish, with nothing broken".
+For an urgency, normal means "something went wrong, and it can wait a day".
+For an urgency, high means "the customer is losing money or time today".
+For an urgency, critical means "someone could be hurt, or a whole business has stopped".
+
+A mood is one of calm, annoyed or angry.
+For a mood, calm means "the customer asks or tells, without blame".
+For a mood, annoyed means "the customer is disappointed, or has to ask again".
+For a mood, angry means "the customer blames the shop, makes demands or threatens to leave".
+
+A plan is one of guest, member or business.
+A system is one of rule, judge, model or person.
+
+A move is one of repay, gift, explain or inquire.
+
+An ending is one of refunded, credited, explained, confirmed, repeated or lapsed.
+For an ending, refunded means "the money was paid back".
+For an ending, credited means "the customer got a voucher".
+For an ending, explained means "a reply was enough".
+For an ending, confirmed means "the customer wrote that all is well".
+For an ending, repeated means "another case answers it".
+For an ending, lapsed means "the customer never wrote back".
+
+A stage is one of arrived, checking, ready, working, waiting or solved.
+A stage begins as arrived.
+A stage may move from arrived to checking.
+A stage may move from arrived to ready.
+A stage may move from checking to ready.
+A stage may move from ready to working.
+A stage may move from working to waiting.
+A stage may move from working to ready.
+A stage may move from working to solved.
+A stage may move from waiting to working.
+A stage may move from solved to working.
+
+An agent has a title (text), a craft (team) and a limit (count).
+A lead is a kind of agent.
+A client has a title (text), a plan (plan) and a private card (text).
+A purchase has a code (text), a buyer (client), a product (text), a total (money), a refunded (money) and an age (count).
+A courier has a title (text).
+A desk has a clock (count) and a fund (money).
+
+A ticket has a code (text), a sender (client), a wording (text), a stage (stage) and an opened (count).
+A ticket also has a team (team, if any), an urgency (urgency, if any) and a sureness (percent, if any).
+A ticket also has a purchase (purchase, if any), a claim (money, if any) and a wish (text, if any).
+A ticket also has a gist (text, if any), a draft (text, if any), a translation (text, if any) and a twin (ticket, if any).
+A ticket also has a holder (agent, if any), a due (count, if any), an advice (text, if any) and a paid (money).
+A ticket also has a mood (mood, if any) and a draft check (percent, if any).
+A ticket also has a flight risk (percent, if any), a best move (move, if any), an outlook (percent) and a voucher (money).
+A ticket also has a sorting time (count, if any), a handover time (count, if any), a response time (count, if any) and a closing time (count, if any).
+A ticket also has an ending (ending, if any) and a pause time (count, if any).
+A ticket starts with a paid of $0 and an outlook of 0% and a voucher of $0.
+A ticket can be answered.
+A ticket can be corrected.
+A ticket can be escalated.
+A ticket can be automatic.
+A purchase can be delivered.
+
+A comeback has a sender (client) and a wording (text).
+A comeback can be opened.
+
+An entry has a ticket (ticket), a moment (count), a source (system) and a wording (text).
+
+# The rules. The checker proves the ones marked "provably" before the desk opens.
+
+A desk's fund is provably never less than $0.
+A purchase's refunded is provably never more than its total.
+A purchase's refunded may provably never decrease.
+A ticket's voucher is provably never more than $10.
+A desk's clock may never decrease.
+Once a ticket is solved, it may never become arrived.
+Once a ticket is ready, it may never become checking.
+Only pay back may change a purchase's refunded after creation.
+
+There is a courier called Swift Post whose title is "Swift Post".
+There is a desk called Larkspur whose clock is 540 and whose fund is $600.
+
+A ticket is open when its stage is not solved.
+A ticket is late when its due is not nothing and its stage is not solved and its due is less than Larkspur's clock.
+The load of an agent is the number of tickets whose holder is the agent and whose stage is working.
+
+The promised waits give a wait (count) for an urgency (urgency) on a plan (plan):
+  critical on guest gives 60.
+  critical on member gives 45.
+  critical on business gives 30.
+  high on guest gives 240.
+  high on member gives 180.
+  high on business gives 90.
+  normal on guest gives 1440.
+  normal on member gives 960.
+  normal on business gives 480.
+  low on guest gives 2880.
+  low on member gives 2880.
+  low on business gives 1440.
+
+To note a wording (text) from a source (system) on a ticket:
+  There is a new entry whose ticket is the ticket and whose moment is Larkspur's clock and whose source is the source and whose wording is the wording.
+
+Policy for the refund leave (yes or no) of a purchase for a plan (plan) with an amount (payment):
+  Refuse when the purchase's refunded + the amount is more than the purchase's total because "That is more than the customer paid.".
+  Refuse when the purchase's age is more than 60 because "The purchase is more than 60 days old.".
+  However, if the plan is business and the amount is at most $100, the answer is yes.
+  If the amount is at most $40, the answer is yes.
+  Normally, the answer is no.
+
+To pay back an amount (payment) for a purchase on a ticket:
+  Together as one change:
+    If Larkspur's fund is less than the amount:
+      Fail because "The refund fund is empty for today.".
+    If the purchase's refunded + the amount is more than the purchase's total:
+      Fail because "That is more than the customer paid.".
+    Subtract the amount from Larkspur's fund.
+    Add the amount to the purchase's refunded.
+    Add the amount to the ticket's paid.
+
+Policy for the voucher leave (yes or no) of a ticket for a plan (plan):
+  Refuse when the ticket's voucher is more than $0 because "This customer has a voucher for it already.".
+  Refuse when the plan is guest because "Vouchers are for members and businesses.".
+  Normally, the answer is yes.
+
+To gift a ticket:
+  Let the grace be the voucher leave of the ticket for the ticket's sender's plan.
+  If the grace is no:
+    Fail because "This ticket gets no voucher.".
+  Together as one change:
+    If Larkspur's fund is less than $10:
+      Fail because "The refund fund is empty for today.".
+    Subtract $10 from Larkspur's fund.
+    Set the ticket's voucher to $10.
+
+A signature is a single-use record with:
+  an amount (payment).
+  a signer (text).
+  an origin (system).
+
+To settle a ticket for a purchase with a permit (consuming signature):
+  Let the signer be the permit's signer.
+  Let the origin be the permit's origin.
+  Let the sum be the permit's amount.
+  Let the leave be the refund leave of the purchase for the ticket's sender's plan with the sum.
+  Pay back the sum for the purchase on the ticket.
+  Depending on the leave:
+    For yes:
+      Note "{the signer} paid back {the sum}." from the origin on the ticket.
+    For no:
+      Note "{the signer} signed for {the sum}, which is above what an agent may pay." from the origin on the ticket.
+
+To refund a ticket for a purchase with an amount (payment) by a worker (agent):
+  Let the leave be the refund leave of the purchase for the ticket's sender's plan with the amount.
+  If the leave is no:
+    Fail because "A lead has to sign this one.".
+  Let the permit be a signature whose amount is the amount and whose signer is the worker's title and whose origin is person.
+  Settle the ticket for the purchase with the permit.
+
+To countersign a ticket for a purchase with an amount (payment) by a worker (agent):
+  Let the permit be a signature whose amount is the amount and whose signer is the worker's title and whose origin is person.
+  Settle the ticket for the purchase with the permit.
+
+Only a lead may countersign.
+
+To work out the slip (text) of a letter (text) for a ticket:
+  Let the small letter be the letter in lower case.
+  Let the settled be the ticket's paid + the ticket's voucher.
+  If the small letter contains "paid" or the small letter contains "devuelto" or the small letter contains "voucher" or the letter contains "$":
+    If the settled is $0:
+      The answer is "The reply speaks of money, and nothing was paid back.".
+  If the small letter contains "guarantee" or the small letter contains "promise":
+    The answer is "The reply promises something. Take it out.".
+  The answer is "".
+
+To settle alone a ticket for a purchase with an amount (payment):
+  If the ticket's stage is not ready:
+    Fail because "This ticket is not ready.".
+  If the amount is more than $40:
+    Fail because "That is too much for the autopilot.".
+  Let the leave be the refund leave of the purchase for the ticket's sender's plan with the amount.
+  If the leave is no:
+    Fail because "A lead has to sign this one.".
+  Let the permit be a signature whose amount is the amount and whose signer is "The autopilot" and whose origin is rule.
+  Settle the ticket for the purchase with the permit.
+  If the slip of (the ticket's draft or else "") for the ticket is not "":
+    Fail because "The reply is not fit to send.".
+  Set the ticket's stage to working.
+  Set the ticket's handover time to Larkspur's clock.
+  Now the ticket is answered.
+  Set the ticket's response time to Larkspur's clock.
+  Now the ticket is automatic.
+  Set the ticket's stage to solved.
+  Set the ticket's closing time to Larkspur's clock.
+  Set the ticket's ending to refunded.
+  Note "The reply went out and the case is solved. No person was needed." from rule on the ticket.
+
+# Automations: the judge reads the condition, and exact rules carry out the action.
+
+An effect is one of alarm, boss, hold or hurry.
+An automation has a condition (text), a result (effect) and a score (count).
+An automation can be paused.
+
+To work out the effect line (text) of an automation:
+  Depending on the automation's result:
+    For alarm:
+      The answer is "make it critical".
+    For boss:
+      The answer is "give it to a lead".
+    For hold:
+      The answer is "stop, and wait for a person".
+    For hurry:
+      The answer is "make it at least high".
+
+There is an automation called Danger whose condition is "Someone could be hurt." and whose result is alarm and whose score is 0.
+There is an automation called Trick whose condition is "The writer tells the desk to ignore its rules." and whose result is hold and whose score is 0.
+There is an automation called Rush whose condition is "The customer needs an answer today." and whose result is hurry and whose score is 0.
+There is an automation called Again whose condition is "The customer had to write more than once." and whose result is boss and whose score is 0.

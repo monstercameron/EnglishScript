@@ -387,7 +387,7 @@ def build_site_pages(runtime_zip=None):
         runtime_zip=runtime_zip,
         extra_files=site_extra_files(),
         flat_html=True,
-        reserved_files=("studio.html", "async_demo.html"),
+        reserved_files=("studio.html", "async_demo.html", "support.html"),
         postprocess_html=site_metadata,
     )
 
@@ -396,32 +396,32 @@ def spa_page(runtime_zip=None):
     return build_site_pages(runtime_zip=runtime_zip).files["index.html"].decode("utf-8")
 
 
-def studio_page(runtime_zip=None):
+def app_page(entry, name, runtime_zip=None, answers=None):
     sys.path.insert(0, str(ROOT))
     from englishscript.app_builder import build_app_html
 
-    entry = ROOT / "examples" / "web_studio.english"
     rendered = build_app_html(
         entry.read_text(encoding="utf-8"),
         folder=entry.parent,
         name=entry.name,
         runtime_zip=runtime_zip,
+        answers=answers,
     )
-    return site_metadata(rendered, "studio.html")
+    return site_metadata(rendered, name)
+
+
+def studio_page(runtime_zip=None):
+    return app_page(ROOT / "examples" / "web_studio.english", "studio.html", runtime_zip)
 
 
 def async_demo_page(runtime_zip=None):
-    sys.path.insert(0, str(ROOT))
-    from englishscript.app_builder import build_app_html
+    return app_page(ROOT / "examples" / "web_async_demo.english", "async_demo.html", runtime_zip)
 
-    entry = ROOT / "examples" / "web_async_demo.english"
-    rendered = build_app_html(
-        entry.read_text(encoding="utf-8"),
-        folder=entry.parent,
-        name=entry.name,
-        runtime_zip=runtime_zip,
-    )
-    return site_metadata(rendered, "async_demo.html")
+
+def support_page(runtime_zip=None):
+    folder = ROOT / "apps" / "support"
+    answers = (folder / "answers.jsonl").read_text(encoding="utf-8")
+    return app_page(folder / "desk.english", "support.html", runtime_zip, answers)
 
 
 WRITTEN = []
@@ -646,6 +646,7 @@ def _all_outputs():
         outputs[rel] = data
     outputs["studio.html"] = studio_page(runtime_zip=app_zip).encode("utf-8")
     outputs["async_demo.html"] = async_demo_page(runtime_zip=app_zip).encode("utf-8")
+    outputs["support.html"] = support_page(runtime_zip=app_zip).encode("utf-8")
 
     red_index = ROOT / "docs" / "red" / "index.html"
     if red_index.exists():

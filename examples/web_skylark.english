@@ -1,0 +1,383 @@
+# Skylark: load a small rocket, ask the range officer, and fly it.
+
+Use structured English.
+Use the page, dynamics and random libraries.
+Title the page "Skylark".
+Describe the page as "A small rocket, a changing wind and a range officer. The flight and the rules are written in English.".
+
+A palette called Dawn has:
+  Surface is "#f3e9e4".
+  Panel is "#fffaf6".
+  Ink is "#2a1f3d".
+  Muted is "#665a78".
+  Accent is "#a8321a".
+  Accent ink is "#ffffff".
+  Border is "#dccbc6".
+  Bad is "#9c2f1c".
+  Lightest shade is "#f7d9c4".
+  Light shade is "#fffaf6".
+  Dark shade is "#7d6b5d".
+  Darkest shade is "#2a1f3d".
+  In dark mode:
+    Surface is "#0d0f1f".
+    Panel is "#171a30".
+    Ink is "#ece7f5".
+    Muted is "#a7a3c0".
+    Accent is "#ff9d6e".
+    Accent ink is "#1a1020".
+    Border is "#2b2f4d".
+    Bad is "#ff9e90".
+    Lightest shade is "#10132b".
+    Light shade is "#5b628f".
+    Dark shade is "#66584f".
+    Darkest shade is "#f5f0ff".
+
+A font called Display uses "Georgia", serif.
+A font called Sans uses "Inter", system.
+Use the palette Dawn.
+Use the font Sans.
+Every look meets WCAG AA contrast.
+
+A look called Field Page has:
+  Stack with a gap of 16 pixels.
+  Items aligned to the stretched.
+  Width is at most 900 pixels, centered.
+  Padding is 24 pixels.
+  On a narrow screen:
+    Padding is 12 pixels.
+
+A look called Masthead has:
+  Font is Display.
+  Text size is 34 pixels.
+  Italic text.
+
+A look called Section Title has:
+  Font is Display.
+  Text size is 20 pixels.
+
+A look called Quiet has:
+  Text color is muted.
+
+A look called Warning has:
+  Text color is bad.
+  Bold text.
+
+A look called Big Number has:
+  Font is Display.
+  Text size is 28 pixels.
+
+A look called Launch Pad has:
+  Grid of 2 columns with a gap of 18 pixels.
+  Items aligned to the start.
+  On a narrow screen:
+    Stack with a gap of 14 pixels.
+    Items aligned to the stretched.
+
+A look called Night Sky has:
+  Full width.
+  Border is 1 pixel in border.
+  Rounded corners are 12 pixels.
+
+A look called Desk has:
+  Stack with a gap of 12 pixels.
+  Items aligned to the start.
+  Padding is 18 pixels.
+  Background is panel.
+  Border is 1 pixel in border.
+  Rounded corners are 12 pixels.
+  Scroll horizontally.
+  On a narrow screen:
+    Padding is 14 pixels.
+
+A look called Flight Table has:
+  On a narrow screen:
+    Text size is 13 pixels.
+
+A look called Way Link has:
+  Padding is 6 pixels vertically and 12 pixels horizontally.
+  Border is 1 pixel in transparent.
+  Rounded corners are 8 pixels.
+  Text color is ink.
+  No underline.
+  When hovered:
+    Background is panel.
+  When chosen:
+    Background is panel.
+    Text color is accent.
+    Bold text.
+    Border is 1 pixel in border.
+
+A look called Sheet has:
+  Stack with a gap of 14 pixels.
+  Padding is 24 pixels.
+  Background is panel.
+  Rounded corners are 14 pixels.
+  Shadow is deep.
+
+A look called Bar has:
+  Row with a gap of 10 pixels.
+  Items aligned to the center.
+  Wrapped.
+
+A look called Main Button has:
+  Background is accent.
+  Text color is accent ink.
+  Border is none.
+  Padding is 10 pixels vertically and 18 pixels horizontally.
+  Rounded corners are 8 pixels.
+  Bold text.
+  Pointer cursor.
+  When disabled:
+    Opacity is 45%.
+
+A look called Plain Button has:
+  Background is panel.
+  Text color is ink.
+  Border is 1 pixel in border.
+  Padding is 9 pixels vertically and 16 pixels horizontally.
+  Rounded corners are 8 pixels.
+  Pointer cursor.
+  When hovered:
+    Background is surface.
+
+# What there is.
+
+A charge is a whole number between 1 and 9.
+A count is a whole number that is never less than 0.
+A flight title is text whose length is between 1 and 24.
+A flight stage is one of ready, burning, coasting, falling or landed.
+A flight stage begins as ready.
+A flight stage may move from ready to burning.
+A flight stage may move from burning to coasting.
+A flight stage may move from coasting to falling.
+A flight stage may move from falling to landed.
+A flight stage may move from landed to ready.
+
+A rocket has a height (approximate length), a climb (approximate speed), a thrust (acceleration), a drift (approximate length), a slide (speed), a stage (flight stage) and a peak (count).
+A flight has a title (flight title), a load (charge), a wind (count) and a top (count).
+A field day has a wind (count) and a record (count).
+A field day's record may never decrease.
+A puff has a column (count) and a line (count).
+A star has a column (count) and a line (count).
+
+There is a field day called Today whose wind is 4 and whose record is 0.
+There is a rocket called Skylark whose height is 0 metres, whose climb is 0 metres per second, whose thrust is 0 metres per second per second, whose drift is 0 metres, whose slide is 0 metres per second and whose peak is 0.
+
+# How a rocket moves.
+
+Continuously for each rocket:
+  Its height changes at its climb.
+  Its climb changes at its thrust.
+  Its drift changes at its slide.
+
+Whenever a rocket's climb becomes at most 0 metres per second:
+  If the rocket's stage is coasting:
+    Set the rocket's stage to falling.
+    Set the rocket's peak to (the rocket's height / (1 metre)) rounded.
+    Set the rocket's climb to -30 metres per second.
+    Set the rocket's thrust to 0 metres per second per second.
+    Set the rocket's slide to Today's wind * (1 metre per second).
+
+Whenever a rocket's height becomes at most 0 metres:
+  If the rocket's stage is falling:
+    Set the rocket's stage to landed.
+    Set the rocket's climb to 0 metres per second.
+    Set the rocket's slide to 0 metres per second.
+
+# The rules of the field.
+
+Policy for the launch leave (yes or no) of a field day with a charge (charge):
+  Refuse when the field day's wind is more than 12 because "The wind is too strong. Wait for it to drop.".
+  Refuse when the field day's wind + the charge is more than 16 because "That much powder needs a calmer day.".
+  Normally, the answer is yes.
+
+To light a rocket with a charge (charge):
+  Let leave be the launch leave of Today with the charge.
+  If leave is no or the rocket's stage is not ready:
+    Fail because "The rocket is not ready.".
+  Set the rocket's stage to burning.
+  Set the rocket's thrust to the charge * (4 metres per second per second).
+
+To douse a rocket:
+  If the rocket's stage is burning:
+    Set the rocket's stage to coasting.
+    Set the rocket's thrust to -10 metres per second per second.
+
+To work out the medal (text) for a top (count):
+  If the top is at least 250:
+    The answer is "gold".
+  If the top is at least 120:
+    The answer is "silver".
+  The answer is "bronze".
+
+# The page.
+
+There is a panel called Field Page, dressed as Field Page.
+Inside Field Page:
+  There is a heading called Page Title whose wording is "Skylark" and whose level is 1, dressed as Masthead.
+  There is a navigation called Ways, dressed as Bar.
+  Inside Ways:
+    A link to "#/" saying "Launch", dressed as Way Link.
+    A link to "#/log" saying "Flight log", dressed as Way Link.
+  There is a panel called Launch View, dressed as Launch Pad.
+  Inside Launch View:
+    There is a canvas called Sky whose width is 160 and whose height is 180 and whose caption is "The rocket over the field", dressed as Night Sky.
+    There is a panel called Desk, dressed as Desk.
+    Inside Desk:
+      There is a note called Weather, dressed as Quiet.
+      There is a slider called Powder whose label is "Charge" and whose minimum is 1 and whose maximum is 9 and whose level is 4.
+      There is a note called Officer.
+      There is a panel called Choices, dressed as Bar.
+      Inside Choices:
+        There is a button called Launch whose label is "Launch", dressed as Main Button.
+        There is a button called Wait Here whose label is "Wait for the wind", dressed as Plain Button.
+      There is a note called Altimeter whose wording is "0 m", dressed as Big Number.
+      There is a note called Notice.
+  There is a panel called Log View, dressed as Desk.
+  Inside Log View:
+    There is a heading called Log Title whose wording is "Flight log" and whose level is 2, dressed as Section Title.
+    There is a note called Best, dressed as Quiet.
+    There is a table called Log Table whose title is "Flights, highest first", dressed as Flight Table.
+    Inside Log Table:
+      There is a row called Log Head whose words are a list of "Flight", "Charge", "Wind", "Height" and "Medal".
+      Now Log Head is leading.
+      Keep a row for each flight in reverse order of top:
+        words are a list of the flight's title, "{the flight's load}", "{the flight's wind} m/s", "{the flight's top} m" and the medal for the flight's top.
+
+There is a dialog called Checklist whose title is "Ready to launch?", dressed as Sheet.
+Inside Checklist:
+  There is a paragraph called Checks.
+  There is a field called Flight Entry whose label is "Name this flight" and whose wording is "First light", expecting a flight title.
+  There is a panel called Answers, dressed as Bar.
+  Inside Answers:
+    There is a button called Fire whose label is "Light the motor", dressed as Main Button.
+    There is a button called Hold whose label is "Not yet", dressed as Plain Button.
+
+Now Altimeter is quiet.
+Keep Weather's wording as "Wind {Today's wind} m/s. Record {Today's record} m.".
+Keep Best's wording as "Record: {Today's record} m.".
+Keep Checks's wording as "Charge {Powder's level}, wind {Today's wind} m/s.".
+Keep Fire disabled when Flight Entry is not valid.
+Keep Powder disabled when Skylark's stage is not ready.
+Keep Wait Here disabled when Skylark's stage is not ready.
+
+At "/":
+  Now Launch View is not hidden.
+  Now Log View is hidden.
+At "/log":
+  Now Launch View is hidden.
+  Now Log View is not hidden.
+At any other path:
+  Go to "/".
+
+To consult the officer:
+  Let load be Powder's level as a charge or else 1.
+  Try:
+    Imagine guess (number):
+      Light Skylark with load.
+      Simulate every rocket for 2 seconds with a step of 0.1 seconds.
+      Douse Skylark.
+      Simulate every rocket for 9 seconds with a step of 0.1 seconds.
+      The answer is Skylark's peak.
+    Adapt guess to reality and let forecast be the result where:
+      Forecast is at least 0.
+    Set Officer's wording to "Range officer: clear to launch. Expect about {forecast} m.".
+    Strip Warning from Officer.
+    Now Launch is not disabled.
+  If that fails:
+    Set Officer's wording to "Range officer: {the problem}".
+    Layer Warning onto Officer.
+    Now Launch is disabled.
+
+To change the wind:
+  Draw a whole number from 0 to 14 and let gust be the result.
+  Set Today's wind to gust.
+
+To draw the sky:
+  Fill Sky from 0 by 0 with 160 over 180 as white.
+  Fill Sky from 0 by 172 with 160 over 8 as dark gray.
+  For each star:
+    Paint Sky at the star's column by the star's line with light gray.
+  For each puff:
+    Fill Sky from the puff's column by the puff's line with 2 over 2 as light gray.
+  Let lift be (Skylark's height / (2.2 metres)) rounded.
+  Let sway be (Skylark's drift / (2.2 metres)) rounded.
+  Move the pen to (the smaller of (40 + sway) and 150) by (the larger of (171 - lift) and 14).
+  Let the body be a list of -2, 0, -2, -8, 0, -12, 2, -8 and 2, 0.
+  Shade Sky at 0 by 0 with the body as black.
+  If Skylark's stage is burning:
+    Fill Sky from -1 by 1 with 3 over 3 as dark gray.
+  If Skylark's stage is falling:
+    Let the chute be a list of -7, -16, -4, -21, 4, -21 and 7, -16.
+    Shade Sky at 0 by 0 with the chute as dark gray.
+  Move the pen to 0 by 0.
+
+To fly one moment:
+  Simulate every rocket for 0.2 seconds with a step of 0.1 seconds.
+  Let lift be (Skylark's height / (2.2 metres)) rounded.
+  Let sway be (Skylark's drift / (2.2 metres)) rounded.
+  There is a new puff whose column is the smaller of (39 + sway) and 150 and whose line is the larger of (170 - lift) and 14.
+  Set Altimeter's wording to "{(Skylark's height / (1 metre)) rounded} m".
+
+To enter a title (flight title):
+  Let load be Powder's level as a charge or else 1.
+  There is a new flight whose title is the title and whose load is the load and whose wind is Today's wind and whose top is Skylark's peak.
+  Set Notice's wording to "{the title} reached {Skylark's peak} m, a {the medal for Skylark's peak} flight.".
+  If Skylark's peak is more than Today's record:
+    Set Today's record to Skylark's peak.
+    Remember "{Skylark's peak}" under "skylark-best".
+
+To prepare the pad:
+  If Skylark's stage is landed:
+    Set Skylark's stage to ready.
+  Set Skylark's height to 0 metres.
+  Set Skylark's drift to 0 metres.
+  Set Skylark's thrust to 0 metres per second per second.
+  Change the wind.
+  Consult the officer.
+
+Whenever everything has settled:
+  Draw the sky.
+
+Whenever Powder is changed:
+  Consult the officer.
+
+Whenever Wait Here is pressed:
+  Change the wind.
+  Consult the officer.
+
+Whenever Launch is pressed:
+  Open Checklist.
+
+Whenever Hold is pressed:
+  Close Checklist.
+
+Whenever Fire is pressed, stopping any earlier run:
+  Let title be Flight Entry's value or else fail because "Give the flight a name of up to 24 letters.".
+  Close Checklist.
+  For each puff:
+    Remove the puff.
+  Now Launch is disabled.
+  Let load be Powder's level as a charge or else 1.
+  Let seconds be 3.
+  Every 1 second until seconds is 0:
+    Set Notice's wording to "{seconds}...".
+    Subtract 1 from seconds.
+  Set Notice's wording to "Lift-off!".
+  Light Skylark with load.
+  Let ticks be 0.
+  Every 0.1 seconds until Skylark's stage is landed:
+    Fly one moment.
+    Add 1 to ticks.
+    If ticks is 10:
+      Douse Skylark.
+  Enter title.
+  Prepare the pad.
+
+Repeat 24 times:
+  Draw a whole number from 2 to 157 and let across be the result.
+  Draw a whole number from 2 to 120 and let down be the result.
+  There is a new star whose column is across and whose line is down.
+Let kept be the memory of "skylark-best" or else "0".
+Set Today's record to kept as a count or else 0.
+Consult the officer.

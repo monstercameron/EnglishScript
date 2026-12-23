@@ -525,7 +525,7 @@ def _coalesce_uncertainties(items):
 
 
 def _picard_enclosure(parsed, second_parsed, box_a, state_b, t_a, t_b, names, param_floats, time_variable):
-    """Bound the states and rates on [t_a, t_b] for every path that starts inside box_a."""
+    """Bound the states, rates and accelerations on [t_a, t_b] for every path that starts inside box_a."""
     dt = t_b - t_a
     if dt <= 0:
         return None
@@ -579,9 +579,11 @@ def _picard_enclosure(parsed, second_parsed, box_a, state_b, t_a, t_b, names, pa
                 end_bound = None if delta_end is None else _iv_add(box_a[name], delta_end)
                 merged_end = _iv_intersect(enclosure[name], end_bound)
                 box_end[name] = merged_end if merged_end is not None else enclosure[name]
+            accelerations = None
             if second_parsed is not None:
                 rates_a = _interval_rates(parsed, box_a, t_a, t_a, param_floats, time_variable)
                 rates2 = _interval_rates(second_parsed, enclosure, t_a, t_b, param_floats, time_variable)
+                accelerations = rates2
                 if rates_a is not None and rates2 is not None:
                     for name in names:
                         lin_end = _iv_mul(dt_pt, rates_a[name])
@@ -603,7 +605,7 @@ def _picard_enclosure(parsed, second_parsed, box_a, state_b, t_a, t_b, names, pa
                             merged_r = _iv_intersect(rates[name], r_t2)
                             if merged_r is not None:
                                 rates[name] = merged_r
-            return enclosure, rates, box_end
+            return enclosure, rates, box_end, accelerations
         next_box = {}
         for name in names:
             lo = min(box[name][0], enclosure[name][0])
@@ -636,7 +638,7 @@ def _search_crossings(rate, parsed, second_parsed, state_a, state_b, box_a, t_a,
     box_end = None
 
     if enclosure_pair is not None:
-        enclosure, rates, box_end = enclosure_pair
+        enclosure, rates, box_end, accelerations = enclosure_pair
         e_lo, e_hi = enclosure[name]
         r_lo, r_hi = rates[name]
         lo_all = min(e_lo, state_a[name], state_b[name])
@@ -652,6 +654,10 @@ def _search_crossings(rate, parsed, second_parsed, state_a, state_b, box_a, t_a,
             return (), (), box_end
         if before == 0 and ((r_hi <= 0.0 and box_end[name][1] < boundary) or (r_lo >= 0.0 and box_end[name][0] > boundary)):
             return (), (), box_end
+        if before == 0 and accelerations is not None and box_a[name][0] == box_a[name][1]:
+            first_rate = rate(t_a, state_a)[name]
+            if first_rate >= 0.0 and accelerations[name][0] > 0.0 or first_rate <= 0.0 and accelerations[name][1] < 0.0:
+                return (), (), box_end
         if after == 0 and before != 0 and ((r_lo >= 0.0 and before < 0) or (r_hi <= 0.0 and before > 0)):
             return (CrossingEstimate(name, as_real(boundary), RealValue(t_a), RealValue(t_b), RealValue(t_b)),), (), box_end
         if before == 0 and after == 0 and e_lo == boundary and e_hi == boundary:

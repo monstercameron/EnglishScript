@@ -199,19 +199,24 @@ def check_pc_mutation(c, s, is_private, target_desc, span=None, verb_word="Chang
     if is_private:
         return
     active, src, ln = current_pc_protected(c)
-    if not active:
-        return
-    where = f" on line {ln}" if ln else ""
-    prefix = "" if target_desc.lower().startswith(("creating ", "removing ")) else f"{verb_word} "
-    lead = f"{prefix}{target_desc}"
-    lead = lead[0].upper() + lead[1:] if lead else lead
-    msg = (
-        f"{lead} runs only when the private check ({src}){where} holds, "
-        "which would reveal private information."
-    )
-    if span is not None:
-        s.fail_span(msg, span, teach="privacy")
-    s.fail(msg, s.toks[0], teach="privacy")
+    if active:
+        where = f" on line {ln}" if ln else ""
+        prefix = "" if target_desc.lower().startswith(("creating ", "removing ")) else f"{verb_word} "
+        lead = f"{prefix}{target_desc}"
+        lead = lead[0].upper() + lead[1:] if lead else lead
+        msg = (
+            f"{lead} runs only when the private check ({src}){where} holds, "
+            "which would reveal private information."
+        )
+        if span is not None:
+            s.fail_span(msg, span, teach="privacy")
+        s.fail(msg, s.toks[0], teach="privacy")
+    pc_g, pc_r, pc_c = current_pc_deps(c)
+    if pc_r:
+        c.record_store_role_deps(target_desc, s.line, pc_r)
+    if pc_g or pc_c:
+        err_span = span if span is not None else (s.toks[0].col, s.toks[-1].end)
+        c.privacy_global_sinks.append(("store", s.line, err_span, target_desc, pc_g, pc_c))
 
 
 def mark_binding_from_pc(c, binding):

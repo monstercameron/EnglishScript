@@ -1338,6 +1338,7 @@ class HeldChanges:
     kept as the amount added, so another strand's change in between is not lost."""
 
     def __init__(self, world):
+        self.steps_done = []
         self.world = world
         self.adds = {}  # (thing, property) or ("var", slot) -> how much Add and Subtract changed it, in all
         self.sets = set()  # those keys once something else has changed them too
@@ -1438,9 +1439,22 @@ class HeldChanges:
         self.kept = []
 
     def mark(self):
-        return self.state(), dict(self.adds), set(self.sets)
+        return self.state(), dict(self.adds), set(self.sets), len(self.steps_done)
+
+    def drop_steps(self, since=0):
+        """A step done in what is dropped was never done, unless it carried out something that stays."""
+        steps = getattr(self.world, "undo_steps", {})
+        for name, earlier in reversed(self.steps_done[since:]):
+            if steps[name].calls or steps[name].uncompensated_effects:
+                continue
+            if earlier is None:
+                del steps[name]
+            else:
+                steps[name] = earlier
+        del self.steps_done[since:]
 
     def rollback(self, mark):
+        self.drop_steps(mark[3])
         changes, self.adds, self.sets = mark[0], dict(mark[1]), set(mark[2])
         self.put_outside()
         self.look()
@@ -1619,6 +1633,7 @@ class Strands:
         if kept:
             hold.commit()
         else:
+            hold.drop_steps()
             hold.put_outside()
 
     # Going on -------------------------------------------------------------------

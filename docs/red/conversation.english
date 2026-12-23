@@ -31,8 +31,8 @@ To heed a discussion:
     For opening and closed, when Journey's mode is one of walk or dialogue:
       Let the nearby person be the person ahead.
       If the nearby person is not "":
-        Set the discussion's actor to the nearby person.
         Set the discussion's phase to composing.
+        Set the discussion's actor to the nearby person.
     For closing and anything, when the discussion is open:
       Set the discussion's phase to closed.
       Set the discussion's actor to "".
