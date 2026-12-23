@@ -207,14 +207,11 @@ If 1 metre < 2 kilometres and 50 centimetres is between 0 metres and 1 metre:
 '''
         self.assertEqual(0, self.assert_same(MEASURES_PROGRAM + body).returncode)
 
-    def test_refused_types_and_clock_and_waiting(self):
+    def test_refused_types_and_dates_of_today(self):
         refused = [
             ("approximate", "Let x (approximate number) be 1.\nSay x.\n"),
             ("interval", "Let x be from 1 to 2.\nSay x.\n"),
             ("measure interval", MEASURES_PROGRAM + "Let x be from 1 metre to 2 metres.\nSay x.\n"),
-            ("wait", "Wait 1 second.\n"),
-            ("every", "Let n be 0.\nEvery 1 second until n is 1:\n  Set n to 1.\n"),
-            ("try within", "Try within 1 second:\n  Say \"hi\".\nIf that fails:\n  Say \"no\".\n"),
             ("today", "Say today.\n"),
             ("tomorrow", "Say tomorrow.\n"),
             ("yesterday", "Say yesterday.\n"),

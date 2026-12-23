@@ -2170,8 +2170,9 @@ class Effects:
     thing's key, "own" for the thing of a strand of "For each ... at the same time", or None
     for a thing that could be any."""
 
-    def __init__(self, boundary=None):
+    def __init__(self, boundary=None, of_rounds=False):
         self.boundary = boundary
+        self.of_rounds = of_rounds
         self.reads = []
         self.changes = []
         self.direct_effects = {}
@@ -4296,7 +4297,7 @@ class Compiler:
                 self.current_reaction_effects.direct_unmocked_effects.setdefault(cat, ln)
         if self.current_find_effects is not None:
             self.current_find_effects.direct_effects.setdefault(cat, ln)
-        for rec in self.recorders:
+        for rec in self.round_recorders():
             rec.direct_effects.setdefault(cat, ln)
             if unmocked:
                 rec.direct_unmocked_effects.setdefault(cat, ln)
@@ -4329,7 +4330,7 @@ class Compiler:
             self.current_reaction_effects.direct_asks_user = ln
         if self.current_find_effects is not None and self.current_find_effects.direct_asks_user is None:
             self.current_find_effects.direct_asks_user = ln
-        for rec in self.recorders:
+        for rec in self.round_recorders():
             if rec.direct_asks_user is None:
                 rec.direct_asks_user = ln
         for pt in self.property_test_stack:
@@ -4347,7 +4348,7 @@ class Compiler:
             self.current_reaction_effects.direct_waits = ln
         if self.current_find_effects is not None and self.current_find_effects.direct_waits is None:
             self.current_find_effects.direct_waits = ln
-        for rec in self.recorders:
+        for rec in self.round_recorders():
             if rec.direct_waits is None:
                 rec.direct_waits = ln
         for ab in self.atomic_stack:
@@ -4376,7 +4377,7 @@ class Compiler:
             self.current_reaction_effects.direct_reads_external = ln
         if self.current_find_effects is not None and self.current_find_effects.direct_reads_external is None:
             self.current_find_effects.direct_reads_external = ln
-        for rec in self.recorders:
+        for rec in self.round_recorders():
             if rec.direct_reads_external is None:
                 rec.direct_reads_external = ln
             if not random_draw and rec.direct_non_random_external is None:
@@ -4390,7 +4391,7 @@ class Compiler:
             self.current_reaction_effects.direct_ends = ln
         if self.current_find_effects is not None and self.current_find_effects.direct_ends is None:
             self.current_find_effects.direct_ends = ln
-        for rec in self.recorders:
+        for rec in self.round_recorders():
             if rec.direct_ends is None:
                 rec.direct_ends = ln
         for ab in self.atomic_stack:
@@ -4411,7 +4412,7 @@ class Compiler:
             self.current_reaction_effects.called_workouts.append((w, ln))
         if self.current_find_effects is not None:
             self.current_find_effects.called_workouts.append((w, ln))
-        for rec in self.recorders:
+        for rec in self.round_recorders():
             rec.called_workouts.append((w, ln))
         for ab in self.atomic_stack:
             ab.called_workouts.append((w, ln))
@@ -23293,6 +23294,10 @@ class Compiler:
 
     # what sentences read and change (section 12.7, rule 2) -----------------
 
+    def round_recorders(self):
+        """The Effects of the "For each ... at the same time" loops around this sentence."""
+        return [effects for effects in self.recorders if effects.of_rounds]
+
     @contextmanager
     def recording(self, effects):
         self.recorders.append(effects)
@@ -25946,7 +25951,7 @@ class Compiler:
             self.note_loop(s.line, "for_each", effects, body, source_kind=src_kind, item_type=binding.type)
             return step
         self.strand_form(s, "For each ... at the same time")
-        effects = Effects(Scope(self.scope))
+        effects = Effects(Scope(self.scope), of_rounds=True)
         self.own_things.add(binding.slot)
         try:
             with self.recording(effects):
@@ -26449,7 +26454,7 @@ class Compiler:
             self.call_edges.append((self.verb, proc, arg_tags, s.line))
         if self.current_reaction_effects is not None:
             self.current_reaction_effects.called_procs.append((proc, s.line))
-        for rec in self.recorders:
+        for rec in self.round_recorders():
             rec.called_procs.append((proc, s.line))
         locations_syntax.note_proc_call(self, proc, s.line)
         for ab in self.atomic_stack:
