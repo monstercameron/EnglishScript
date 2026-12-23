@@ -13,6 +13,7 @@ from .compiler import (
     Compiler,
     _Answer,
     base,
+    cap,
     compile_source,
     is_list,
     is_map,
@@ -31,6 +32,7 @@ from ._questions import (
     parse_critic_reply,
     web_mutation_questions,
 )
+from ._intent import goal_questions, review_notes
 from ._memory import (compare_pinned_examples, replay_safety_reason,
                       resolve_recorded_transcript, separate_rule_metadata)
 from .imports import import_parts
@@ -705,6 +707,14 @@ def build_certificate(
 
     parsed_lines = read_source(source, unit=compiler.main)
     _scan_lines_for_empirical(parsed_lines, display_file, empirical, seen_emp, compiler.procs)
+    for _, note, line in review_notes(compiler):
+        empirical.append({
+            "category": "review_note",
+            "file": _line_file(line, display_file),
+            "line": line.number,
+            "claim": cap(note) + ".",
+            "detail": "A person has to check this. The compiler cannot tell, and nothing here is proved.",
+        })
 
     for ptest in getattr(compiler, "property_tests", ()):
         raw_line = ptest.get("line") if isinstance(ptest, dict) else getattr(ptest, "line", None)
@@ -1303,6 +1313,7 @@ def _describe_model(source, folder=None, name=None, actor=None):
                 allowance_info["fixed_amount_usd"] = _format_exact_amount(amount)
             has_ai = any(e in (shape.actual_effects or {}) for e in ("model", "judge", "web"))
             tier = _item_guarantee_tier(shape.post_line or shape.never_fails_line or shape.line, cert, has_empirical=has_ai)
+            purpose = compiler.intents.get(shape.verb)
             verbs_info.append({
                 "verb": shape.verb,
                 "usage": shape.usage(),
@@ -1319,6 +1330,8 @@ def _describe_model(source, folder=None, name=None, actor=None):
                 "postconditions": _extract_clause_texts(shape.post_clauses, shape.post_line),
                 "changes_only": _format_changes_only(shape.changes_only),
                 "never_fails": shape.never_fails_line is not None,
+                "purpose": purpose.purpose if purpose is not None else None,
+                "review_notes": [cap(note) + "." for note, _ in shape.review_notes],
                 "may_effects": sorted(shape.may_effects) if shape.may_effects else [],
                 "forbid_effects": sorted(shape.forbid_effects) if shape.forbid_effects else [],
                 "actual_effects": sorted((shape.actual_effects or {}).keys()),
@@ -1455,6 +1468,8 @@ def _render_describe_markdown(info):
     else:
         for v in info["verbs"]:
             out.append(f"### `{v['usage']}`")
+            if v["purpose"]:
+                out.append(f"- Purpose: {v['purpose']}")
             out.append(f"- Guarantee tier: {v['guarantee_tier']}")
             for authority in v["authority"]:
                 if authority["rule"] == "withheld":
@@ -1469,6 +1484,8 @@ def _render_describe_markdown(info):
                 out.append("- Changes only: " + (", ".join(v["changes_only"]) or "nothing"))
             if v["never_fails"]:
                 out.append("- Never fails: yes")
+            if v["review_notes"]:
+                out.append("- For a person to check: " + " ".join(v["review_notes"]))
             if v["actual_effects"]:
                 out.append("- Effects: " + ", ".join(v["actual_effects"]))
             allowance = v["allowance"]
@@ -2749,7 +2766,7 @@ def analyze_questions(source, *, folder=None, name=None, critic_model=None) -> l
     steps, results, proved_rules, compiler, parsed_lines = _compile_full_steps(source, folder=folder, name=name)
     display_file = name or getattr(compiler.main, "file", None) or "<program>"
     proved_set = set(proved_rules or ())
-    proved_nf_lines = {r.line for r in results if r.status == "holds" and r.line is not None}
+    proved_nf_lines = {id(r.line) for r in results if r.status == "holds" and r.line is not None}
     questions = []
     seen = set()
 
@@ -2762,14 +2779,14 @@ def analyze_questions(source, *, folder=None, name=None, critic_model=None) -> l
             if id(shape) in seen_procs or shape.unit is None or getattr(shape.line, "library", None):
                 continue
             seen_procs.add(id(shape))
-            nf_ok = shape.never_fails_line is not None and shape.never_fails_line in proved_nf_lines
+            nf_ok = shape.never_fails_line is not None and id(shape.never_fails_line) in proved_nf_lines
             _walk_questions_block(
                 shape.sym_body, compiler, display_file, proved_set, questions, seen,
                 enclosing_never_fails=nf_ok,
             )
     for _, w in compiler.workouts.every():
         if w.unit is not None and not getattr(w.line, "library", None):
-            nf_ok = w.never_fails_line is not None and w.never_fails_line in proved_nf_lines
+            nf_ok = w.never_fails_line is not None and id(w.never_fails_line) in proved_nf_lines
             _walk_questions_block(
                 w.sym_body, compiler, display_file, proved_set, questions, seen,
                 enclosing_never_fails=nf_ok,
@@ -2780,6 +2797,7 @@ def analyze_questions(source, *, folder=None, name=None, critic_model=None) -> l
         _walk_questions_block(sbody, compiler, display_file, proved_set, questions, seen)
 
     _check_lifecycle_and_authority_and_privacy_gaps(steps, compiler, display_file, parsed_lines, questions, seen)
+    questions.extend(goal_questions(compiler, display_file))
     questions.extend(web_mutation_questions(compiler, parsed_lines, display_file))
     add_source_evidence(questions, parsed_lines, display_file)
 

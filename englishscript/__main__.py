@@ -89,6 +89,8 @@ def main(argv=None):
     parser.add_argument("--synthesize", metavar="FILE", help="check and show an accepted indented body for an intended verb")
     parser.add_argument("--candidate", metavar="FILE", help="with --synthesize: indented body to check without changing the file")
     parser.add_argument("--target", metavar="VERB", help="with --synthesize: intended verb to check")
+    parser.add_argument("--write", action="store_true",
+                        help="with --synthesize: put the body into the file once every promise is proved")
     parser.add_argument("--explain", action="store_true", help="show how each sentence was read; don't run it")
     parser.add_argument("--check", action="store_true", help="compile only; don't run it")
     parser.add_argument("--outline", action="store_true", help="show files, sections, imports and action relationships as JSON without running")
@@ -231,7 +233,7 @@ def main(argv=None):
         print(json.dumps(report, ensure_ascii=False, indent=2) if args.json else format_report(report))
         return 0
     if args.synthesize is not None:
-        allowed = {"--synthesize", "--target"}
+        allowed = {"--synthesize", "--target", "--write"}
         if args.candidate is not None:
             allowed.add("--candidate")
         if args.model is not None:
@@ -243,7 +245,7 @@ def main(argv=None):
                 option_counts[option] = option_counts.get(option, 0) + 1
         if (args.file or program_args or had_separator
                 or any(arg.startswith("-") and arg.partition("=")[0] not in allowed for arg in raw_argv)):
-            parser.error("--synthesize accepts only --target and exactly one of --candidate or --model")
+            parser.error("--synthesize accepts only --target, --write and exactly one of --candidate or --model")
         if (args.target is None or (args.candidate is None) == (args.model is None)
                 or option_counts.get("--synthesize") != 1 or option_counts.get("--target") != 1
                 or option_counts.get("--candidate", 0) + option_counts.get("--model", 0) != 1):
@@ -268,6 +270,7 @@ def main(argv=None):
                     state = json.dumps(dict(context), ensure_ascii=False, sort_keys=True)
                     prompt = ("Write only an indented implementation body for the intended verb. "
                               "Use the purpose, signature and retained contracts in the supplied JSON state. "
+                              "If the state lists rejected bodies, fix every reason given for them. "
                               "Return plain text statements only: no code fences, no explanation, no tools, "
                               "and no surrounding text. The body will be checked and will not be run.")
                     from . import models
@@ -279,8 +282,8 @@ def main(argv=None):
                     return answer
 
                 result = synthesize_candidate(intent_source, args.target, proposer,
-                                              folder=os.path.dirname(intent_path), name=intent_path)
-                review_body = proposed[0] if result.proofs_hold and len(proposed) == 1 else ""
+                                              folder=os.path.dirname(intent_path), name=intent_path, tries=3)
+                review_body = proposed[-1] if result.proofs_hold and proposed else ""
         except OSError:
             print("I couldn't read a synthesis input.", file=sys.stderr)
             return 1
@@ -294,14 +297,19 @@ def main(argv=None):
                                           or unicodedata.category(char) == "Cf" for char in review_body):
                     print("The checked body contains no safe text to display.", file=sys.stderr)
                     return 1
+            if args.write:
+                return write_synthesis(intent_path, intent_source, result.source, args.target, len(result.proofs))
+            if model_mode:
                 sys.stdout.write(review_body)
             else:
                 print(f"Candidate checked: {len(result.proofs)} proof obligations hold for {args.target}. Source was not run.")
             return 0
         print("The synthesis body did not pass verification.", file=sys.stderr)
+        for reason in () if model_mode else result.reasons:
+            print(f"- {reason}", file=sys.stderr)
         return 1
-    if args.candidate or args.target:
-        parser.error("--candidate and --target go with --synthesize")
+    if args.candidate or args.target or args.write:
+        parser.error("--candidate, --target and --write go with --synthesize")
     if args.json and not (args.lint or args.diff or args.connect or args.questions or args.why or args.what_if_removed or args.eval or args.challenge):
         parser.error("--json goes with --lint, --diff, --connect, --questions, --why, --what-if-removed, --eval, or --challenge")
     if args.write_case and not (args.prove or args.challenge):
@@ -1113,6 +1121,24 @@ def test_program(program, filename, seed=None):
     noun = "example" if count == 1 else "examples"
     print(f"\n{count} {noun}: {count - failed} held, {failed} did not.")
     return 1 if failed else 0
+
+
+def write_synthesis(path, original, checked, target, proofs):
+    """Put a checked body into its file, unless the file changed while it was being checked."""
+    if "\r\n" in original:
+        checked = checked.replace("\r\n", "\n").replace("\n", "\r\n")
+    try:
+        with open(path, encoding="utf-8", newline="") as handle:
+            if handle.read() != original:
+                print("The file changed while the body was being checked, so nothing was written.", file=sys.stderr)
+                return 1
+        with open(path, "w", encoding="utf-8", newline="") as handle:
+            handle.write(checked)
+    except OSError:
+        print("I couldn't write the checked body.", file=sys.stderr)
+        return 1
+    print(f"Wrote the steps of {target} to {path}: {proofs} proof obligations hold. Review them before you commit.")
+    return 0
 
 
 def prove_file(filename, source, folder, write_case=None, *, strict_guarantees=False, allow_assumptions=False, prover="simplex", proved=None):

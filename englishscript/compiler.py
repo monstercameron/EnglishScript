@@ -1773,6 +1773,8 @@ class Proc:
     changes_only: object = None
     changes_line: object = None
     never_fails_line: object = None
+    review_notes: tuple = ()
+    unfinished_line: object = None
     sym_body: tuple = ()
     return_type: str = None
     may_effects: object = None
@@ -2438,6 +2440,8 @@ class Compiler:
         self.scope = self.globals
         self.notes = []
         self.intents = {}
+        self.unit_goals = {}
+        self.unfinished = []
         self.line = None
         self._uid = 0
         route_syntax.init_compiler_state(self)
@@ -12091,6 +12095,8 @@ class Compiler:
                 raise EnglishError(f'A taught concept needs text or a declared kind. I cannot find "{subject}".',
                                    getattr(concept, "line", None))
         self.prescan_unit_callables(rest)
+        from . import _intent
+        _intent.gather(self, rest)
         self.component_slot_top_lines = {id(line) for line in rest}
         if rest:
             steps.extend(self.block(rest, self.globals))
@@ -12123,6 +12129,8 @@ class Compiler:
             steps = self._program_inner(lines)
             from . import _residency
             _residency.finalize(self)
+            from . import _intent
+            _intent.finish(self)
             handles = self.linear_handles
             if handles.records or handles.consumers:
                 try:
@@ -13337,6 +13345,11 @@ class Compiler:
         from . import _intent
         if top and _intent.ahead(s):
             return _intent.declaration(self, s)
+        if top and _intent.goal_ahead(s):
+            return _intent.goal(self, s)
+        if _intent.placeholder_ahead(self, s):
+            self.needs_block(s, False)
+            return _intent.placeholder(self, s, self.verb)
 
         from . import _compile_time
         if _compile_time.ahead(s):
@@ -18994,6 +19007,8 @@ class Compiler:
             return
         with self.fresh(verb=proc), self.recording(proc.effects):
             rest = self.parse_contracts(s.line.children, scope, proc, is_workout=False)
+            from . import _intent
+            _intent.apply_goals(self, proc, scope)
             saved_ivp = self.in_verified_provider
             if proc.provides_verified_evidence:
                 self.in_verified_provider = True
@@ -28504,7 +28519,7 @@ class Program:
         return failures
 
 
-def compile_source(source, folder=None, name=None, read=None):
+def compile_source(source, folder=None, name=None, read=None, *, unfinished=False):
     try:
         with no_digit_limit():
             compiler = Compiler(folder, name, read)
@@ -28512,7 +28527,11 @@ def compile_source(source, folder=None, name=None, read=None):
                                 source_map=compiler.main.source_map)
             steps = compiler.program(lines)
         compiler.check_conflicts()
-        compiler.check_promises(steps)
+        if not compiler.unfinished:
+            compiler.check_promises(steps)
+        elif not unfinished:
+            from ._intent import unfinished_error
+            raise unfinished_error(compiler.unfinished[0])
     except RecursionError:
         raise EnglishError("This program nests more deeply than I can follow.", teach="sentence_form") from None
     compiler.main.source = source
@@ -28577,10 +28596,10 @@ def _collect_owner_line_map(compiler):
             seen_shapes.add(id(shape))
             key = f"proc:{id(shape)}"
             walk_lines(getattr(shape, "line", None), key)
-            for ln in (getattr(shape, "pre_line", None), getattr(shape, "post_line", None)):
+            for ln in (shape.pre_line, shape.post_line, shape.never_fails_line):
                 if ln is not None:
                     owner_by_line[id(ln)] = key
-            for _, c_line in getattr(shape, "post_clauses", ()) or ():
+            for _, c_line in (*shape.post_clauses, *shape.fail_clauses):
                 if c_line is not None:
                     owner_by_line[id(c_line)] = key
             walk(getattr(shape, "sym_body", ()), key)
@@ -28600,6 +28619,8 @@ def _is_owner_summary_result(result):
 
 
 def prove_source(source, folder=None, name=None, read=None, *, prover="simplex", lean_bin="lean", lean_timeout=30):
+    from ._intent import unfinished_results
+
     if prover not in ("simplex", "lean", "auto"):
         raise EnglishError(
             f'Unknown prover "{prover}". Use "simplex", "lean", or "auto".',
@@ -28701,7 +28722,7 @@ def prove_source(source, folder=None, name=None, read=None, *, prover="simplex",
                         is_top_level=v.is_top_level,
                         assumptions=frozenset(v.assumptions),
                     ))
-            return results, compiler.proved_rules, compiler
+            return results + unfinished_results(compiler), compiler.proved_rules, compiler
         results = compiler.check_promises(steps, linting=True, check_rules=True)
         if compiler.compared_with:
             from ._regression import proof_results
@@ -28773,7 +28794,7 @@ def prove_source(source, folder=None, name=None, read=None, *, prover="simplex",
                     results = upgraded
     except RecursionError:
         raise EnglishError("This program nests more deeply than I can follow.", teach="sentence_form") from None
-    return results, compiler.proved_rules, compiler
+    return results + unfinished_results(compiler), compiler.proved_rules, compiler
 
 
 def compile_file(path):

@@ -31,7 +31,7 @@ def run_source(source, out=print, ask=None, folder=None, name=None, model=None, 
 
 def explain(source, folder=None, name=None):
     """The source, with a note under each sentence on how it was read."""
-    program = compile_source(source, folder, name)
+    program = compile_source(source, folder, name, unfinished=True)
     notes = {}
     for number, text in program.notes:
         notes.setdefault(number, []).append(text)

@@ -434,7 +434,7 @@ The version labels below preserve the intended feature order and module plan. Th
 | `1.52.0` (`G12`) | `--why` and `--what-if-removed` development queries | `tests/test_executable_memory.py` and `tests/test_cli_integration.py` cover selected paths. Removal checks compilation, proofs, and safe `For example` tests; it does not run `--diff` or linked incident transcripts |
 | `1.53.0` (`I13`) | Bounded proposals, acceptance checks, explicit fallback and chapter-local typed caches work on the development branch. | Cache reads may return `nothing`. An unconfirmed model reply cannot be saved. Confirmation is local to the current value and run. |
 
-For a verb with a stated purpose, `--synthesize` checks a proposed body against the original signature and contracts. `--candidate` reads an indented body from a local file. `--model` requests a body from a configured provider using the target declaration and contracts. Neither command executes or installs the proposal. See `tests/test_intent.py` and `tests/test_intent_cli.py`.
+For a verb with a stated purpose, `--synthesize` checks a proposed body against the original signature and contracts. `--candidate` reads an indented body from a local file. `--model` requests a body from a configured provider using the target declaration and contracts. Neither command executes the proposal, and only `--write` puts it into the file. Lists of what success requires and what must never happen become promises of the verb. See `tests/test_intent.py`, `tests/test_intent_cli.py` and `tests/test_intent_goals.py`.
 
 ---
 

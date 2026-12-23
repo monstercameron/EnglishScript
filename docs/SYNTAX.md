@@ -5716,11 +5716,44 @@ The purpose of increment is "Count the next arrival.".
 
 The purpose explains why a person wants this calculation. The postcondition says exactly what it must return. A person still decides whether counting by one meets the stated purpose.
 
-Save the example as `counter.english`. Put `  The answer is 1 + the count.` in `body.english` with the same indentation as the original body. Run `python -m englishscript --synthesize counter.english --target increment --candidate body.english`. The checker accepts the reversed addition and rejects a body that adds two or always fails. Both files stay unchanged.
+A purpose can also be written without quotes, and a file can say what success requires and what must never happen. These lists may come before or after the verb.
 
-To ask a configured model for a replacement, use `--model SPEC` in place of `--candidate body.english`. The request includes the purpose, signature, written contracts and formatting instructions. Review those sentences before sharing them with a provider. The current body and other verbs stay out of the request. The command prints a proposal only after the retained proof obligations hold. It never runs or installs the proposed body.
+```englishscript-standalone
+A stage is one of waiting, reserved or paid.
+An order has a total (number), a charge (number) and a stage (stage).
 
-A target must be a single verb in the entry file with an existing body, a success promise, a promise of no failure and explicit limits on changes and external effects. The development checker refuses proposals that add assumptions or rewrite the contracts. It checks the written promises. It cannot determine whether the author omitted a requirement.
+The purpose of check out is to complete a valid purchase.
+
+A successful check out of an order requires:
+  the order's stage is paid.
+  the order's charge is the order's total.
+  a person should check that the receipt is easy to read.
+
+Check out of an order must never:
+  the order's charge is more than the order's total.
+  use the network.
+  sell unavailable stock.
+
+To check out an order:
+  This verb changes only the order's charge and the order's stage.
+  Set the order's charge to the order's total.
+  Set the order's stage to paid.
+
+There is an order called Lunch whose total is 12 and whose charge is 0 and whose stage is waiting.
+Check out Lunch.
+Say Lunch's charge.
+#> 12
+```
+
+Each requirement is an exact condition and becomes an `On success` promise. A condition under `must never` has to be false when the verb succeeds and when it fails; a state that comes and goes in between is not checked. `fail`, `use the network`, `contact the web`, `ask a judge`, `ask a model`, `write files` and `change anything` become the promises of those names. Any other forbidden action, such as `sell unavailable stock`, is a note for a person, and so is a requirement that starts with `a person should check that`. The certificate lists these notes under Empirical Properties and `--questions` asks who checks them. They are never shown as proved. A condition that cannot be read is an error, not a note.
+
+A verb whose steps are not written yet says `Implement this to satisfy its purpose.` The program is refused when it is run, and `--prove` answers that it cannot tell. The goals of a verb taught in more than one shape are refused, and the lists belong in the file that teaches the verb.
+
+Save the counter example as `counter.english`. Put `  The answer is 1 + the count.` in `body.english` with the same indentation as the original body. Run `python -m englishscript --synthesize counter.english --target increment --candidate body.english`. The checker accepts the reversed addition and rejects a body that adds two or always fails. Both files stay unchanged. Add `--write` to put a body that passes into the file, for you to review before you commit it.
+
+To ask a configured model for a replacement, use `--model SPEC` in place of `--candidate body.english`. The request includes the purpose, signature, written contracts and formatting instructions. Review those sentences before sharing them with a provider. The current body and other verbs stay out of the request. A rejected body goes back with the reasons, up to three tries in all. The command prints a proposal only after the retained proof obligations hold. It never runs the proposed body, and only `--write` changes the file.
+
+A target must be a single verb in the entry file with a body or the sentence that stands in for one, a success promise, a promise of no failure and explicit limits on changes and external effects. The development checker refuses proposals that add assumptions or rewrite the contracts. It checks the written promises. It cannot determine whether the author omitted a requirement.
 
 To trace an existing decision without a provider, run `python -m englishscript apps/maintenance/desk.english --decision assess`. The HTML view shows the $200 boundary and the later calls skipped when the estimate exceeds it. It links to the visible source, declared purpose and available proof results. Recompile after changing a chapter. The view withholds stale proof results and reports when it has no evidence.
 

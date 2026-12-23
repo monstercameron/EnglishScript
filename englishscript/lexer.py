@@ -327,6 +327,9 @@ RULES = {
     "missing_page": ("running", "The requested web address had nothing at it.", "9.4"),
     "refused_request": ("running", "The web site refused the request.", "9.4"),
     "failed_request": ("running", "The web request failed or did not answer.", "9.4"),
+    "intent": ("grammar", 'Say what a verb is for with "The purpose of <verb> is to ...", what it has to achieve under '
+                         '"A successful <verb> requires:" and what it has to avoid under "<Verb> must never:". Each line is '
+                         'an exact condition, or a note for a person to check.', "18"),
     "promise_form": ("grammar", 'A promise is written "In every case, <condition>.", "This verb works only when '
                                 '<condition>.", "This verb changes only <targets>.", "By the end, <condition>." '
                                 'or "Each time round, <condition>."', "15"),
