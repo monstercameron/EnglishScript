@@ -537,7 +537,17 @@ With `--prover lean`, the compiler translates supported obligations into Lean th
 
 The experimental `build_native_lean` function in `englishscript.native.lean` accepts a smaller fragment. It translates closed integer assignments and assumption-free promises into that model. A Lake build must first prove that the model accepts the translated commands and that all their obligations hold. The resulting executable prints `verified` and each variable's final value in order of first assignment. The [native test](../tests/test_native_lean.py) starts a total at 3, adds 2 and checks the result against the interpreter. This does not prove that the translator itself preserves every program.
 
-For an optional second attempt, a host can pass a synchronous `model` callback to `check_with_lean`. It receives the generated goal, a bounded diagnostic and a list of permitted tactic names. It can choose a tactic by returning a value such as `{"tactic": "trivial"}`. The host appends that fixed tactic to the proof and asks Lean to check the same theorem again. The limit is three suggestions per obligation. Sending the generated goal to an outside service is a decision for the host.
+When Lean can't finish by itself, a model may suggest the steps of the proof. Add `--model` with any listener that answers `Ask the model`:
+
+```text
+python -m englishscript shifted.english --prove --prover lean --model anthropic
+```
+
+The model receives the theorem, the definitions it uses and Lean's complaint. Its steps replace the steps of the proof and never the theorem, and Lean checks the result. If Lean refuses it, the model sees the new complaint and may try again, three times for each promise. Time spent waiting for the model doesn't count against Lean's time limit. Without `--model`, nothing is sent anywhere. With `record:` and `replay:`, a proof found once can be checked again without asking.
+
+Suggested steps are not trusted. They may use only a fixed list of proof words, the names in the theorem and the facts of Lean's core library, so they can't add a rule, run a command or leave a gap. After Lean accepts the steps, it is asked which assumptions the proof rests on. Anything beyond Lean's three standard ones and the assumptions your program states leaves the promise at `CAN'T TELL`. A wrong suggestion can therefore waste time and can't make a false promise hold.
+
+A host can pass its own `model` callback to `check_with_lean`, or `proof_model` to `prove_source`. It returns `{"script": "..."}` with proof steps, or `{"tactic": "trivial"}` to choose one of the permitted names it was sent.
 
 ## Left for later
 

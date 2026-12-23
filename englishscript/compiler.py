@@ -28913,7 +28913,8 @@ def _is_owner_summary_result(result):
     return "every promise in" in (result.message or "").lower()
 
 
-def prove_source(source, folder=None, name=None, read=None, *, prover="simplex", lean_bin="lean", lean_timeout=30):
+def prove_source(source, folder=None, name=None, read=None, *, prover="simplex", lean_bin="lean", lean_timeout=30,
+                 proof_model=None):
     from ._intent import unfinished_results
 
     if prover not in ("simplex", "lean", "auto"):
@@ -28935,7 +28936,7 @@ def prove_source(source, folder=None, name=None, read=None, *, prover="simplex",
             from .lean_backend import check_with_lean
             from .prover import ProofResult
             prog = Program(steps, compiler.notes, compiler)
-            verdicts = check_with_lean(prog, lean_bin=lean_bin, timeout_seconds=lean_timeout)
+            verdicts = check_with_lean(prog, lean_bin=lean_bin, timeout_seconds=lean_timeout, model=proof_model)
             for v in verdicts:
                 if v.status == "unavailable":
                     raise EnglishError(v.diagnostic, stage="compile", teach="promise_unknown")
@@ -29026,7 +29027,7 @@ def prove_source(source, folder=None, name=None, read=None, *, prover="simplex",
                 from .lean_backend import check_with_lean
                 from .prover import ProofResult
                 prog = Program(steps, compiler.notes, compiler)
-                verdicts = check_with_lean(prog, lean_bin=lean_bin, timeout_seconds=lean_timeout)
+                verdicts = check_with_lean(prog, lean_bin=lean_bin, timeout_seconds=lean_timeout, model=proof_model)
                 if verdicts and not any(v.status == "unavailable" for v in verdicts):
                     owner_by_line = _collect_owner_line_map(compiler)
                     failed_pre_owners = {

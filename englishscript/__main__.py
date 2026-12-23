@@ -128,7 +128,8 @@ def main(argv=None):
     parser.add_argument("--seed", metavar="VALUE", help="seed for the random library (whole number or text)")
     parser.add_argument("--model", metavar="SPEC",
                         help="who answers 'Ask the model' and 'Judge' (see englishscript/models.py); "
-                             "with --synthesize, proposes a body for proof checking. --test never connects one")
+                             "with --synthesize, proposes a body for proof checking; with --prover lean or auto, "
+                             "suggests proof steps for Lean to check. --test never connects one")
     parser.add_argument("--web", nargs="*", metavar="HOST",
                         help="open the web to the program: named hosts, or every public address with no host given")
     parser.add_argument("--web-key", action="append", default=[], metavar="HOST=ENVVAR",
@@ -684,11 +685,18 @@ def main(argv=None):
         print(f"Wrote Lean 4 module to {args.emit_lean} ({len(obligations)} {noun}).")
         if not args.prove and not args.certificate:
             return 0
+    proof_helper = None
+    if args.model and args.prover != "simplex":
+        try:
+            proof_helper = proof_model(args.model)
+        except EnglishError as error:
+            print(f"I couldn't connect the model {args.model}: {error}", file=sys.stderr)
+            return 1
     if args.certificate:
         from .describe import build_certificate, render_certificate
         rc = 0
         try:
-            proved = prove_source(source, folder, args.file, prover=args.prover)
+            proved = prove_source(source, folder, args.file, prover=args.prover, proof_model=proof_helper)
             results, proved_rules, comp = proved
             if args.prove:
                 rc = prove_file(args.file, source, folder, args.write_case,
@@ -715,14 +723,14 @@ def main(argv=None):
         if args.language:
             from ._controlled_diagnostics import remap_proof_lines
             try:
-                proved = prove_source(source, folder, args.file, prover=args.prover)
+                proved = prove_source(source, folder, args.file, prover=args.prover, proof_model=proof_helper)
                 proved = remap_proof_lines(proved, original_source, args.language, glossary)
             except EnglishError as error:
                 print(remap_compiler_error(error, original_source, controlled_program, args.language, glossary), file=sys.stderr)
                 return 1
         return prove_file(args.file, source, folder, args.write_case,
                           strict_guarantees=args.strict_guarantees, allow_assumptions=args.allow_assumptions,
-                          prover=args.prover, proved=proved)
+                          prover=args.prover, proved=proved, model=proof_helper)
     if args.report_perf:
         from .native._coaching import render_loop_report
         try:
@@ -1252,12 +1260,29 @@ def write_synthesis(path, original, checked, target, proofs):
     return 0
 
 
-def prove_file(filename, source, folder, write_case=None, *, strict_guarantees=False, allow_assumptions=False, prover="simplex", proved=None):
+def proof_model(spec):
+    """The listener a --model names, asked for the steps Lean could not find."""
+    from . import models
+    from ._lean_search import proof_writer
+    listener = models.connect(spec)[0]
+    if listener is None:
+        raise models.problem("It can't write proof steps. Choose a listener that answers 'Ask the model'.")
+
+    def listen(*question):
+        try:
+            return listener(*question)
+        except Exception as error:
+            print(f"The model could not suggest proof steps: {error}", file=sys.stderr)
+            raise
+    return proof_writer(listen)
+
+
+def prove_file(filename, source, folder, write_case=None, *, strict_guarantees=False, allow_assumptions=False, prover="simplex", proved=None, model=None):
     try:
         if proved is not None:
             results, proved_rules, compiler = proved
         else:
-            results, proved_rules, compiler = prove_source(source, folder, filename, prover=prover)
+            results, proved_rules, compiler = prove_source(source, folder, filename, prover=prover, proof_model=model)
     except EnglishError as error:
         print("\n" + error.render(filename), file=sys.stderr)
         return 1

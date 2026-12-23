@@ -8,8 +8,8 @@ import re
 import shutil
 import subprocess
 import tempfile
-import time
 
+from ._lean_search import Deadline
 from .prover import (
     SAbs,
     SAdj,
@@ -2791,7 +2791,7 @@ def _run_lean_file_feedback(lean_path: Path, lean_bin: str, timeout_seconds: flo
         return False, "Lean reported an unfinished proof.", failure_feedback("unfinished", lines, attempt=0)
     if proc.returncode != 0:
         return False, "Lean could not confirm this promise.", failure_feedback("kernel_rejected", lines, attempt=0)
-    return True, "", failure_feedback("kernel_accepted", (), attempt=0)
+    return True, "", {"kind": "kernel_accepted", "diagnostics": tuple(lines), "attempt": 0}
 
 
 def _search_tactic_with_model(
@@ -2799,13 +2799,15 @@ def _search_tactic_with_model(
     ob: LeanObligation,
     lean_path: Path,
     lean_bin: str,
-    deadline: float,
+    deadline: Deadline,
     model,
     max_rounds: int,
     initial_diagnostic: str,
     initial_feedback: dict,
 ) -> tuple[bool, str]:
-    from ._lean_search import append_tactic, failure_feedback, select_tactic
+    from ._lean_search import (
+        append_tactic, axioms_accepted, failure_feedback, replace_proof, script_problem, select_step,
+    )
 
     diagnostic = initial_diagnostic
     feedback = initial_feedback
@@ -2814,31 +2816,49 @@ def _search_tactic_with_model(
     if feedback["kind"] in {"timeout", "unavailable", "unfinished"}:
         return False, diagnostic
     tried: list[str] = []
+    tried_scripts: list[str] = []
+    definitions = hdr.removeprefix(_lean_prelude()).strip()
     current_code = ob.lean_code
     for attempt in range(1, max_rounds + 1):
         feedback = failure_feedback(feedback["kind"], feedback["diagnostics"], attempt=attempt)
-        tactic_id = select_tactic(
-            model,
+        step = select_step(
+            deadline.waiting_for(model),
             goal_name=ob.name,
             goal_code=ob.lean_code,
             failure=feedback,
+            definitions=definitions,
             tried=tuple(tried),
+            tried_scripts=tuple(tried_scripts),
         )
-        if tactic_id is None:
+        if step is None:
             return False, diagnostic
-        tried.append(tactic_id)
-        candidate = append_tactic(current_code, tactic_id)
+        kind, answer = step
+        audit = ""
+        if kind == "script":
+            tried_scripts.append(answer)
+            problem = script_problem(answer, ob.lean_code, definitions)
+            if problem is not None:
+                feedback = failure_feedback("refused_steps", (problem,), attempt=attempt)
+                continue
+            candidate = replace_proof(ob.lean_code, answer)
+            audit = f"\n#print axioms {ob.name}\n"
+        else:
+            tried.append(answer)
+            candidate = append_tactic(current_code, answer)
+            current_code = candidate or current_code
         if candidate is None:
             return False, diagnostic
-        current_code = candidate
-        remaining = deadline - time.monotonic()
+        remaining = deadline.remaining()
         if remaining <= 0:
             return False, "Lean did not finish within the time limit."
-        lean_path.write_text(hdr + "\n" + current_code + "\n", encoding="utf-8")
+        lean_path.write_text(hdr + "\n" + candidate + "\n" + audit, encoding="utf-8")
         ok, diagnostic, feedback = _run_lean_file_feedback(lean_path, lean_bin, remaining)
-        if ok:
+        if ok and (not audit or axioms_accepted("\n".join(feedback["diagnostics"]), ob.name, hdr)):
             return True, ""
-        if feedback["kind"] in {"timeout", "unavailable", "unfinished"}:
+        if ok:
+            diagnostic = "Lean could not confirm this promise."
+            feedback = failure_feedback("unstated_axiom", feedback["diagnostics"], attempt=attempt)
+        if feedback["kind"] in {"timeout", "unavailable"} or (feedback["kind"] == "unfinished" and not audit):
             return False, diagnostic
     return False, diagnostic
 
@@ -2905,7 +2925,7 @@ def check_with_lean(
             checkable.append((idx, ob))
 
     if checkable:
-        deadline = time.monotonic() + max(1.0, float(timeout_seconds))
+        deadline = Deadline(max(1.0, float(timeout_seconds)))
         with tempfile.TemporaryDirectory(prefix="englishscript_lean_") as tmp_dir:
             tmp_root = Path(tmp_dir)
             groups: dict[tuple[str, ...], list[tuple[int, LeanObligation]]] = {}
@@ -2918,7 +2938,7 @@ def check_with_lean(
                 batch_text = hdr + "\n" + "\n\n".join(ob.lean_code for _, ob in group_items) + "\n"
                 batch_path = tmp_root / f"batch_{g_idx}.lean"
                 batch_path.write_text(batch_text, encoding="utf-8")
-                remaining = deadline - time.monotonic()
+                remaining = deadline.remaining()
                 if remaining <= 0:
                     for idx, ob in group_items:
                         verdicts[idx] = LeanVerdict(
@@ -2951,7 +2971,7 @@ def check_with_lean(
                         )
                 elif len(group_items) == 1:
                     idx, ob = group_items[0]
-                    remaining = deadline - time.monotonic()
+                    remaining = deadline.remaining()
                     search_ok, search_diag = _search_tactic_with_model(
                         hdr, ob, batch_path, resolved_bin, deadline, model,
                         rounds if remaining > 0 else 0,
@@ -2971,7 +2991,7 @@ def check_with_lean(
                     )
                 else:
                     for sub_i, (idx, ob) in enumerate(group_items, 1):
-                        remaining = deadline - time.monotonic()
+                        remaining = deadline.remaining()
                         single_path = tmp_root / f"ob_{g_idx}_{sub_i}.lean"
                         single_path.write_text(hdr + "\n" + ob.lean_code + "\n", encoding="utf-8")
                         if remaining <= 0:
