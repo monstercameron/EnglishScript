@@ -206,12 +206,175 @@ def _blocking_candidates(env, lefts, rights, left_slot, right_slot, blocking, ke
     return pairs, checks
 
 
+def _connected_components(edges):
+    left_adj = {}
+    right_adj = {}
+    for edge in edges:
+        left_id, right_id, _ = edge
+        left_adj.setdefault(left_id, []).append(edge)
+        right_adj.setdefault(right_id, []).append(edge)
+    seen_left = set()
+    seen_right = set()
+    components = []
+    for start_left in sorted(left_adj):
+        if start_left in seen_left:
+            continue
+        comp_lefts = set()
+        comp_rights = set()
+        comp_edges = []
+        queue = [("L", start_left)]
+        seen_left.add(start_left)
+        while queue:
+            side, node = queue.pop()
+            if side == "L":
+                comp_lefts.add(node)
+                for edge in left_adj.get(node, ()):
+                    comp_edges.append(edge)
+                    if edge[1] not in seen_right:
+                        seen_right.add(edge[1])
+                        queue.append(("R", edge[1]))
+            else:
+                comp_rights.add(node)
+                for edge in right_adj.get(node, ()):
+                    if edge[0] not in seen_left:
+                        seen_left.add(edge[0])
+                        queue.append(("L", edge[0]))
+        comp_edges.sort(key=lambda item: (item[0], item[1]))
+        components.append((sorted(comp_lefts), sorted(comp_rights), comp_edges))
+    return components
+
+
+def _alternating_lefts(base_edges, alt_edges, start_left, start_right):
+    base_pairs = {(left_id, right_id) for left_id, right_id, _ in base_edges}
+    alt_pairs = {(left_id, right_id) for left_id, right_id, _ in alt_edges}
+    diff_pairs = base_pairs ^ alt_pairs
+    left_adj = {}
+    right_adj = {}
+    for left_id, right_id in diff_pairs:
+        left_adj.setdefault(left_id, []).append(right_id)
+        right_adj.setdefault(right_id, []).append(left_id)
+    seen_left = {start_left}
+    seen_right = {start_right}
+    queue = [("L", start_left), ("R", start_right)]
+    while queue:
+        side, node = queue.pop()
+        if side == "L":
+            for right_id in left_adj.get(node, ()):
+                if right_id not in seen_right:
+                    seen_right.add(right_id)
+                    queue.append(("R", right_id))
+        else:
+            for left_id in right_adj.get(node, ()):
+                if left_id not in seen_left:
+                    seen_left.add(left_id)
+                    queue.append(("L", left_id))
+    return seen_left
+
+
+def _verify_assignment(lefts, rights, scored, solved, unmatched, ambiguous, threshold):
+    eligible_map = {
+        (left.serial, right.serial): score
+        for left, right, score in scored
+        if score >= threshold
+    }
+    left_ids = {item.serial for item in lefts}
+    right_ids = {item.serial for item in rights}
+    seen_left = set()
+    seen_right = set()
+    for left_id, right_id, score in solved:
+        if left_id not in left_ids or right_id not in right_ids:
+            raise EnglishError("Semantic matching produced an unknown item.", stage="run", teach="fit")
+        if left_id in seen_left or right_id in seen_right:
+            raise EnglishError("Semantic matching violated its one-to-one assignment check.", stage="run", teach="fit")
+        if eligible_map.get((left_id, right_id)) != score or score < threshold:
+            raise EnglishError("Semantic matching selected an ineligible pair.", stage="run", teach="fit")
+        seen_left.add(left_id)
+        seen_right.add(right_id)
+    unmatched_ids = {item.serial for item in unmatched}
+    ambiguous_ids = {item.serial for item in ambiguous}
+    if (len(unmatched_ids) != len(unmatched)
+            or len(ambiguous_ids) != len(ambiguous)
+            or not seen_left.isdisjoint(unmatched_ids)
+            or not seen_left.isdisjoint(ambiguous_ids)
+            or not unmatched_ids.isdisjoint(ambiguous_ids)
+            or (seen_left | unmatched_ids | ambiguous_ids) != left_ids):
+        raise EnglishError("Semantic matching did not partition every left item cleanly.", stage="run", teach="fit")
+
+
+def _global_assignment(lefts, rights, scored, threshold, margin):
+    from .solver import solve_max_weight_matching
+
+    eligible_edges = [
+        (left.serial, right.serial, score)
+        for left, right, score in scored
+        if score >= threshold
+    ]
+    below_edges = [
+        (left.serial, right.serial, score)
+        for left, right, score in scored
+        if score < threshold
+    ]
+    solved = []
+    ambiguous_ids = set()
+    for comp_lefts, comp_rights, comp_edges in _connected_components(eligible_edges):
+        comp_solved = solve_max_weight_matching(comp_lefts, comp_rights, comp_edges)
+        solved.extend(comp_solved)
+        if margin <= 0:
+            continue
+        base_weight = sum((score for _, _, score in comp_solved), Fraction(0))
+        chosen = {(left_id, right_id) for left_id, right_id, _ in comp_solved}
+        for left_id, right_id, score in comp_edges:
+            if (left_id, right_id) in chosen:
+                continue
+            rest_edges = [
+                edge for edge in comp_edges
+                if edge[0] != left_id and edge[1] != right_id
+            ]
+            if rest_edges:
+                rest_lefts = [item for item in comp_lefts if item != left_id]
+                rest_rights = [item for item in comp_rights if item != right_id]
+                rest_solved = solve_max_weight_matching(rest_lefts, rest_rights, rest_edges)
+            else:
+                rest_solved = []
+            alt_weight = score + sum((weight for _, _, weight in rest_solved), Fraction(0))
+            if alt_weight > base_weight:
+                raise EnglishError("Semantic matching failed its global assignment check.", stage="run", teach="fit")
+            if base_weight - alt_weight < margin:
+                alt_edges = [(left_id, right_id, score), *rest_solved]
+                ambiguous_ids.update(_alternating_lefts(comp_solved, alt_edges, left_id, right_id))
+
+    if margin > 0 and below_edges:
+        while True:
+            remaining = [edge for edge in solved if edge[0] not in ambiguous_ids]
+            matched_left = {left_id: (right_id, score) for left_id, right_id, score in remaining}
+            matched_right = {right_id: (left_id, score) for left_id, right_id, score in remaining}
+            added = set()
+            for left_id, right_id, score in below_edges:
+                if left_id in matched_left and left_id not in ambiguous_ids and right_id not in matched_right:
+                    _, chosen_score = matched_left[left_id]
+                    if chosen_score - score < margin:
+                        added.add(left_id)
+                if right_id in matched_right and left_id not in matched_left:
+                    winner_left, chosen_score = matched_right[right_id]
+                    if winner_left not in ambiguous_ids and chosen_score - score < margin:
+                        added.add(winner_left)
+            if not added:
+                break
+            ambiguous_ids.update(added)
+
+    solved.sort(key=lambda item: (item[0], item[1]))
+    final_solved = [edge for edge in solved if edge[0] not in ambiguous_ids]
+    matched_ids = {left_id for left_id, _, _ in final_solved}
+    ambiguous = [left for left in lefts if left.serial in ambiguous_ids]
+    unmatched = [left for left in lefts if left.serial not in matched_ids and left.serial not in ambiguous_ids]
+    _verify_assignment(lefts, rights, scored, final_solved, unmatched, ambiguous, threshold)
+    return final_solved, unmatched, ambiguous
+
+
 def _semantic_pair_match(env, left_values, right_values, left_kind, right_kind, left_slot, right_slot, blocking_keys,
                          range_blocking,
                          blocking, question, state_for, threshold, margin, pair_limit, line):
     from .compiler import ask_judge, judge_key, judge_request, judgement_of, judges_answers
-    from .solver import solve_max_weight_matching
-    from ._semantic_filter import _scan_limit_error
 
     lefts = _unique_things(left_values)
     rights = _unique_things(right_values)
@@ -261,29 +424,7 @@ def _semantic_pair_match(env, left_values, right_values, left_kind, right_kind, 
         score = answer[0] if isinstance(answer, tuple) else answer
         scored.append((pair[0], pair[1], Fraction(score)))
 
-    by_left = {}
-    for left, right, score in scored:
-        if score >= threshold:
-            by_left.setdefault(left.serial, []).append((left, right, score))
-
-    ambiguous = []
-    viable = []
-    for left in lefts:
-        options = by_left.get(left.serial, [])
-        options.sort(key=lambda edge: (-edge[2], edge[1].serial))
-        if margin > 0 and len(options) > 1 and options[0][2] - options[1][2] < margin:
-            ambiguous.append(left)
-        else:
-            viable.extend(options)
-
-    ambiguous_ids = {left.serial for left in ambiguous}
-    viable = [edge for edge in viable if edge[0].serial not in ambiguous_ids]
-    edges = [(left.serial, right.serial, score) for left, right, score in viable]
-    solved = solve_max_weight_matching(
-        [left.serial for left in lefts if left.serial not in ambiguous_ids],
-        [right.serial for right in rights],
-        edges,
-    )
+    solved, unmatched, ambiguous = _global_assignment(lefts, rights, scored, threshold, margin)
     left_by_id = {item.serial: item for item in lefts}
     right_by_id = {item.serial: item for item in rights}
     matches = [
@@ -294,8 +435,6 @@ def _semantic_pair_match(env, left_values, right_values, left_kind, right_kind, 
         )
         for left_id, right_id, score in solved
     ]
-    matched_ids = {left_id for left_id, _, _ in solved}
-    unmatched = [left for left in lefts if left.serial not in matched_ids and left.serial not in ambiguous_ids]
     return tuple(matches), tuple(unmatched), tuple(ambiguous)
 
 
@@ -421,9 +560,9 @@ def compile_semantic_match(compiler, sentence):
                 threshold = pct.value
                 child_sentence.expect_word("confidence", teach="judge_form")
                 if child_sentence.eat_word("and"):
-                    child_sentence.expect_word("a", teach="judge_form")
+                    child_sentence.eat_word("a")
                     child_sentence.expect_word("margin", teach="judge_form")
-                    child_sentence.expect_word("of", teach="judge_form")
+                    child_sentence.eat_word("of")
                     child_sentence.expect_word("at", teach="judge_form")
                     child_sentence.expect_word("least", teach="judge_form")
                     margin_tok = child_sentence.next()

@@ -269,7 +269,14 @@ Let the word be "hello".
 In every case, the word contains "ell".
 ''')
         self.assertEqual(len(results), 1)
-        self.assertEqual(results[0].status, "unknown")
+        self.assertEqual(results[0].status, "holds")
+
+        results, _, _ = prove_source('''
+Let the word be "hello".
+In every case, the word contains "elf".
+''')
+        self.assertEqual(len(results), 1)
+        self.assertNotEqual(results[0].status, "holds")
 
     def test_soundness_as_it_was_and_reactions_and_keeps(self):
         results, _, _ = prove_source('''

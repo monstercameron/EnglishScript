@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from fractions import Fraction
 import hashlib
 import json
 import os
@@ -58,45 +59,220 @@ def _source(original, candidate, specs, return_type, proof_conds, type_prelude):
     return "\n".join(lines)
 
 
-def _operation_count(steps):
-    from .prover import SAssign, SAugAssign, SBin, SConst, SNeg, SReturn, SVar
+def _operation_count(steps, _seen_workouts=None):
+    from .prover import (
+        SAbs,
+        SAdj,
+        SAssign,
+        SAugAssign,
+        SBetween,
+        SBin,
+        SBool,
+        SCmp,
+        SConst,
+        SField,
+        SIf,
+        SIn,
+        SIsKind,
+        SIsNone,
+        SMinMax,
+        SNeg,
+        SNoop,
+        SNot,
+        SOrElse,
+        SPromise,
+        SReturn,
+        SSeq,
+        SVar,
+        SWhether,
+        SWorkout,
+    )
 
-    count = 0
+    seen_workouts = set() if _seen_workouts is None else set(_seen_workouts)
 
     def expression(node):
-        nonlocal count
         if isinstance(node, (SConst, SVar)):
-            return
+            return 0
         if isinstance(node, SBin) and node.op in ("+", "-", "*", "/"):
-            count += 1
-            expression(node.left)
-            expression(node.right)
-            return
-        if isinstance(node, SNeg):
-            count += 1
-            expression(node.inner)
-            return
-        raise ValueError("The operation count supports only constants, parameters, and linear arithmetic.")
+            return 1 + expression(node.left) + expression(node.right)
+        if isinstance(node, (SNeg, SAbs)):
+            return 1 + expression(node.inner)
+        if isinstance(node, (SMinMax, SCmp, SOrElse)):
+            return 1 + expression(node.left) + expression(node.right)
+        if isinstance(node, SBetween):
+            return 2 + expression(node.val) + expression(node.lo) + expression(node.hi)
+        if isinstance(node, SIn):
+            return max(1, len(node.options)) + expression(node.val) + sum(expression(opt) for opt in node.options)
+        if isinstance(node, SBool) and node.op in ("and", "or"):
+            return max(1, len(node.parts) - 1) + sum(expression(part) for part in node.parts)
+        if isinstance(node, SNot):
+            return 1 + expression(node.inner)
+        if isinstance(node, SWhether):
+            return expression(node.cond)
+        if isinstance(node, (SIsNone, SIsKind, SField, SAdj)):
+            return 1 + expression(node.target)
+        if isinstance(node, SWorkout) and node.workout is not None:
+            callee = node.workout
+            if callee.name in seen_workouts or not getattr(callee, "sym_body", ()):
+                raise ValueError("The operation count does not support recursive or empty helper calculations.")
+            arg_ops = sum(expression(arg) for arg in node.args)
+            callee_ops = _operation_count(callee.sym_body, seen_workouts | {callee.name})
+            return 1 + arg_ops + callee_ops
+        raise ValueError("The operation count supports only pure arithmetic, comparisons, logic, helpers, and piecewise If/Otherwise.")
 
-    for step in steps:
-        if isinstance(step, SAssign) and step.target_kind == "var":
-            count += 1
-            expression(step.expr)
-        elif isinstance(step, SAugAssign) and step.target_kind == "var" and step.op in ("+", "-", "*", "/"):
-            count += 1
-            expression(step.expr)
-        elif isinstance(step, SReturn) and step.expr is not None:
-            expression(step.expr)
+    def count_block(block):
+        total = 0
+        returned = False
+        for step in block:
+            if returned:
+                raise ValueError("Statements after a final answer are outside the counted fragment.")
+            if isinstance(step, SAssign) and step.target_kind == "var":
+                total += 1 + expression(step.expr)
+            elif isinstance(step, SAugAssign) and step.target_kind == "var" and step.op in ("+", "-", "*", "/"):
+                total += 1 + expression(step.expr)
+            elif isinstance(step, SReturn) and step.expr is not None and not step.is_stop:
+                total += expression(step.expr)
+                returned = True
+            elif isinstance(step, SIf):
+                if not step.branches:
+                    raise ValueError("Conditional has no branches.")
+                all_return = bool(step.else_steps)
+                for cond, branch_steps in step.branches:
+                    branch_ops, branch_returns = count_block(branch_steps)
+                    total += 1 + expression(cond) + branch_ops
+                    all_return = all_return and branch_returns
+                if step.else_steps:
+                    else_ops, else_returns = count_block(step.else_steps)
+                    total += else_ops
+                    all_return = all_return and else_returns
+                if all_return:
+                    returned = True
+            elif isinstance(step, SSeq):
+                seq_ops, seq_returns = count_block(step.steps)
+                total += seq_ops
+                if seq_returns:
+                    returned = True
+            elif isinstance(step, (SNoop, SPromise)) or type(step).__name__ == "SRefinementCheck":
+                continue
+            else:
+                raise ValueError("The operation count supports local assignments, piecewise If/Otherwise, and returned values only.")
+        return total, returned
+
+    if not steps:
+        raise ValueError("Each implementation must return an answer.")
+    total, returned = count_block(steps)
+    if not returned:
+        raise ValueError("Every path in an implementation must return an answer.")
+    return total
+
+
+def _definite_sat(state):
+    result = state.check_sat()
+    if not isinstance(result, tuple) or not result or type(result[0]) is not bool:
+        return None
+    return result[0]
+
+
+def _remap_vid(vid, base_count, offset):
+    return vid + offset if vid >= base_count else vid
+
+
+def _remap_term(term, base_count, offset):
+    from .solver import LinTerm
+
+    if not offset or not term.coeffs:
+        return term
+    return LinTerm(
+        term.const,
+        {_remap_vid(vid, base_count, offset): coeff for vid, coeff in term.coeffs.items()},
+    )
+
+
+def _remap_val(val, base_count, offset):
+    if not offset or not isinstance(val, tuple) or not val:
+        return val
+    tag = val[0]
+    if tag == "rat":
+        return ("rat", _remap_term(val[1], base_count, offset))
+    if tag == "sym":
+        return ("sym", _remap_vid(val[1], base_count, offset))
+    return val
+
+
+def _merge_states(base_count, old_st, old_val, new_st, new_val):
+    from .solver import LinTerm
+
+    merged = old_st.copy()
+    offset = len(old_st.metas) - base_count
+    for meta in new_st.metas[base_count:]:
+        merged.metas.append(
+            type(meta)(
+                meta.vid + offset,
+                meta.kind,
+                meta.type_,
+                meta.label,
+                meta.domain,
+                meta.source,
+                meta.question,
+                meta.subject,
+                meta.choices,
+                meta.scale,
+                meta.is_likelihood,
+            )
+        )
+    for term, op, rhs in new_st.lin:
+        merged.lin.append((
+            _remap_term(term, base_count, offset),
+            op,
+            _remap_term(rhs, base_count, offset) if isinstance(rhs, LinTerm) else rhs,
+        ))
+    for left, right in new_st.eqs:
+        merged.eqs.append((_remap_val(left, base_count, offset), _remap_val(right, base_count, offset)))
+    for left, right in new_st.neqs:
+        merged.neqs.append((_remap_val(left, base_count, offset), _remap_val(right, base_count, offset)))
+    for key, dom in new_st.domains.items():
+        rkey = _remap_val(key, base_count, offset)
+        if rkey in merged.domains:
+            merged.domains[rkey] = merged.domains[rkey] & set(dom)
         else:
-            raise ValueError("The operation count supports straight-line local assignments and one returned value only.")
-    if not steps or type(steps[-1]).__name__ != "SReturn" or sum(type(step).__name__ == "SReturn" for step in steps) != 1:
-        raise ValueError("Each implementation must have exactly one final answer.")
-    return count
+            merged.domains[rkey] = set(dom)
+    for wv in new_st.whole_vids:
+        merged.whole_vids.add(_remap_vid(wv, base_count, offset))
+    for nwt in new_st.not_whole_terms:
+        merged.not_whole_terms.append(_remap_term(nwt, base_count, offset))
+    return merged, old_val, _remap_val(new_val, base_count, offset)
+
+
+def _collect_global_reads(owner, bindings, parameters):
+    from .pgre import _walk_sym_nodes
+    from .prover import SAssign, SAugAssign, SVar, SWorkout
+
+    reads = set()
+    visited = {owner.name}
+    queue = [(owner, parameters)]
+    while queue:
+        current, current_params = queue.pop()
+        local_writes = {
+            step.target
+            for step in _walk_sym_nodes(current.sym_body)
+            if isinstance(step, (SAssign, SAugAssign)) and step.target_kind == "var"
+        }
+        if local_writes & bindings.keys():
+            return None
+        for node in _walk_sym_nodes(current.sym_body):
+            if isinstance(node, SVar) and node.slot in bindings and node.slot not in current_params:
+                reads.add(node.slot)
+            elif isinstance(node, SWorkout) and node.workout is not None:
+                callee = node.workout
+                if callee.name not in visited:
+                    visited.add(callee.name)
+                    callee_params = {param.name for param in callee.params}
+                    queue.append((callee, callee_params))
+    return reads
 
 
 def _prove_equivalent(compiler, original, candidate):
-    from .pgre import _walk_sym_nodes
-    from .prover import SAssign, SAugAssign, SVar, Verifier, _CantTell
+    from .prover import Verifier, _CantTell
 
     if len(original.params) != len(candidate.params):
         return False, "The public parameter signatures differ."
@@ -106,74 +282,101 @@ def _prove_equivalent(compiler, original, candidate):
         return False, "The public signatures differ."
     verifier = Verifier(compiler)
     try:
-        initial = verifier._init_role_states(
+        initial_all = verifier._init_role_states(
             original.params, original.pre_sym, original.pre_line,
             pre_clauses=getattr(original, "pre_clauses", ()),
         )
-        if len(initial) != 1:
-            return False, "The input contract does not produce one provable symbolic state."
-        base = initial[0].copy()
+        initial = []
+        for state in initial_all:
+            sat = _definite_sat(state)
+            if sat is None:
+                return False, "The prover did not return definite SAT results for both directions."
+            if sat:
+                initial.append(state)
+        if not initial:
+            return False, "The input contract has no symbolically reachable state."
         bindings = {binding.slot: binding for _, binding in compiler.globals.names.items()}
         parameters = {param.name for param in original.params}
         global_reads = set()
         for owner in (original, candidate):
-            local_writes = {
-                step.target
-                for step in owner.sym_body
-                if isinstance(step, (SAssign, SAugAssign)) and step.target_kind == "var"
-            }
-            if local_writes & bindings.keys():
+            owner_reads = _collect_global_reads(owner, bindings, parameters)
+            if owner_reads is None:
                 return False, "A calculation may not assign to a top-level value."
-            global_reads.update(
-                node.slot for node in _walk_sym_nodes(owner.sym_body)
-                if isinstance(node, SVar)
-                and node.slot in bindings
-                and node.slot not in parameters
-            )
-        for slot in sorted(global_reads):
-            if slot in base.env:
-                continue
-            binding = bindings[slot]
-            value = verifier._make_unknown_for_type(base, binding.type, slot, source="var")
-            base.env[slot] = value
-            base.old_env.setdefault(slot, value)
-        original_returns = []
-        candidate_returns = []
-        if verifier._exec_steps(original.sym_body, [base.copy()], return_bucket=original_returns):
-            return False, "The original has an unreturned path."
-        if verifier._exec_steps(candidate.sym_body, [base.copy()], return_bucket=candidate_returns):
-            return False, "The candidate has an unreturned path."
-        if len(original_returns) != 1 or len(candidate_returns) != 1:
-            return False, "Both implementations must have one straight-line result."
-        original_state, left = original_returns[0]
-        candidate_state, right = candidate_returns[0]
-        if original_state.approx_used or candidate_state.approx_used:
-            return False, "A calculation used an approximation."
-        if len(original_state.metas) != len(base.metas) or len(candidate_state.metas) != len(base.metas):
-            return False, "A calculation introduced an independent unknown value."
-        if left[0] == "unknown" or right[0] == "unknown":
-            return False, "The prover produced an unknown result."
-        left_term = verifier._to_lin(left)
-        right_term = verifier._to_lin(right)
-        if left_term is None or right_term is None:
-            return False, "Equivalence is supported only for exact linear numeric results."
-        difference = left_term - right_term
-        below = base.copy()
-        below.add_lin(difference, "<", 0)
-        above = base.copy()
-        above.add_lin(difference, ">", 0)
-        below_result = below.check_sat()
-        above_result = above.check_sat()
-        if (not isinstance(below_result, tuple) or not below_result
-                or type(below_result[0]) is not bool
-                or not isinstance(above_result, tuple) or not above_result
-                or type(above_result[0]) is not bool):
-            return False, "The prover did not return definite SAT results for both directions."
-        below_sat, above_sat = below_result[0], above_result[0]
-        if below_sat or above_sat:
-            return False, "The prover found inputs on which the results differ."
-        if base.approx_used or below.approx_used or above.approx_used:
-            return False, "The equivalence proof used an approximation."
+            global_reads.update(owner_reads)
+
+        for raw_base in initial:
+            base = raw_base.copy()
+            for slot in sorted(global_reads):
+                if slot in base.env:
+                    continue
+                binding = bindings[slot]
+                value = verifier._make_unknown_for_type(base, binding.type, slot, source="var")
+                base.env[slot] = value
+                base.old_env.setdefault(slot, value)
+            base_count = len(base.metas)
+            original_returns = []
+            candidate_returns = []
+            original_fails = []
+            candidate_fails = []
+            if verifier._exec_steps(original.sym_body, [base.copy()],
+                                    return_bucket=original_returns, fail_bucket=original_fails):
+                return False, "The original has an unreturned path."
+            if verifier._exec_steps(candidate.sym_body, [base.copy()],
+                                    return_bucket=candidate_returns, fail_bucket=candidate_fails):
+                return False, "The candidate has an unreturned path."
+            if original_fails or candidate_fails:
+                return False, "A calculation has a failing path."
+            if not original_returns or not candidate_returns:
+                return False, "Both implementations must produce at least one symbolic result."
+            for state, value in (*original_returns, *candidate_returns):
+                if state.approx_used:
+                    return False, "A calculation used an approximation."
+                if any(meta.source != "workout" for meta in state.metas[base_count:]):
+                    return False, "A calculation introduced an independent unknown value."
+                if not isinstance(value, tuple) or not value or value[0] == "unknown":
+                    return False, "The prover produced an unknown result."
+            compared_pairs = 0
+            for old_state, old_val in original_returns:
+                for new_state, new_val in candidate_returns:
+                    merged, left, right = _merge_states(base_count, old_state, old_val, new_state, new_val)
+                    pair_sat = _definite_sat(merged)
+                    if pair_sat is None:
+                        return False, "The prover did not return definite SAT results for both directions."
+                    if not pair_sat:
+                        continue
+                    compared_pairs += 1
+                    left_term = verifier._to_lin(left)
+                    right_term = verifier._to_lin(right)
+                    if left_term is not None and right_term is not None:
+                        difference = left_term - right_term
+                        below = merged.copy()
+                        below.add_lin(difference, "<", 0)
+                        above = merged.copy()
+                        above.add_lin(difference, ">", 0)
+                        below_sat = _definite_sat(below)
+                        above_sat = _definite_sat(above)
+                        if below_sat is None or above_sat is None:
+                            return False, "The prover did not return definite SAT results for both directions."
+                        if below_sat or above_sat:
+                            return False, "The prover found inputs on which the results differ."
+                        if base.approx_used or merged.approx_used or below.approx_used or above.approx_used:
+                            return False, "The equivalence proof used an approximation."
+                    elif left[0] in ("lit", "sym") and right[0] in ("lit", "sym"):
+                        if left == right:
+                            continue
+                        neq_state = merged.copy()
+                        neq_state.add_neq(left, right)
+                        neq_sat = _definite_sat(neq_state)
+                        if neq_sat is None:
+                            return False, "The prover did not return definite SAT results for both directions."
+                        if neq_sat:
+                            return False, "The prover found inputs on which the results differ."
+                        if base.approx_used or merged.approx_used or neq_state.approx_used:
+                            return False, "The equivalence proof used an approximation."
+                    else:
+                        return False, "Equivalence is supported only for exact numeric, boolean, text, and choice values."
+            if compared_pairs == 0:
+                return False, "No reachable input pair matched between the original and candidate."
         return True, None
     except _CantTell as error:
         return False, f"The prover could not decide equivalence: {error.reason}."
@@ -311,7 +514,7 @@ def verify_optimization(
             "guarantees": "proved for both implementations",
             "original_guarantees": original_proof.proof_summary["checked"],
             "candidate_guarantees": candidate_proof.proof_summary["checked"],
-            "operation_metric": "proved symbolic arithmetic and local assignment nodes",
+            "operation_metric": "proved symbolic arithmetic, comparison, branch, helper, and local assignment nodes",
         }
         unbounded, unbounded_reason = _prove_unbounded_equivalent(
             original_source, candidate_source, specs, return_type, type_prelude,

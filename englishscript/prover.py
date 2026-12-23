@@ -1311,6 +1311,13 @@ class SOpaque:
 
 
 @dataclass(frozen=True)
+class SMayFail:
+    """A step that changes nothing and can fail."""
+    reason: str
+    line: object
+
+
+@dataclass(frozen=True)
 class SRank(SOpaque):
     source: object = None
     target_slot: object = None
@@ -7868,6 +7875,12 @@ class Verifier:
                             branch.var_types[step.target_slot] = step.target_type
                             out.append(branch)
             return self._dedup_states(out)
+        if isinstance(step, SMayFail):
+            if self.fail_record is not None and states:
+                self._record_failure("fails", states[0], step.line, step.reason)
+            if fail_bucket is not None:
+                fail_bucket.extend(state.copy() for state in states)
+            return states
         if isinstance(step, SOpaque):
             for ex in step.exprs:
                 for st in states:

@@ -211,7 +211,7 @@ python -m englishscript examples/invoices.english
 | `--explain` | Shows how each sentence was read, and runs nothing. |
 | `--check` | Compiles only. |
 | `--connect SOURCE TARGET [--json]` | Compares pairs of operations with matching parameter types and positions. It checks whether the sender's guarantees meet the receiver's requirements and can show input values that fail. A match says nothing about shared intent or permission to act. |
-| `--simplify FILE [--json]` | Suggests shorter numeric expressions for self-contained files. Each suggestion needs a symbolic equivalence check. The command leaves the file untouched. |
+| `--simplify FILE [--json]` | Suggests shorter numeric expressions for self-contained files, and calculations or closed policies without unused `Let` values, repeated checks or unreachable branches. Each suggestion needs a symbolic equivalence check. The command leaves the file untouched. |
 | `--diff OLD NEW --baseline-pin sha256:…` | Checks the earlier program and its chapters against the supplied digest before comparing behavior. A changed or inconclusive result exits with a nonzero status. |
 | `--check-amendment CURRENT PROPOSED` | Checks whether the proposed constitution preserves supported rules, including those from imported chapters. |
 | `--describe --role KIND` | Lists operations available to a role and shows public conditions without disclosing private details. |
@@ -219,7 +219,7 @@ python -m englishscript examples/invoices.english
 | `causes FILE [--event N] [--json]` | Runs a self-contained program and reports observed links between a change and the reactions it triggered. Omits state values. |
 | `check-upgrade CURRENT CANDIDATE --reaction N [--pin DIGEST] [--json]` | Checks a proposed change to one reaction body in isolation. Shows both chapter pins and the changed lines. Leaves files and live programs alone. |
 | `--revision-ledger PATH` | Saves verified verb changes between runs. Read the [ledger settings](docs/SYNTAX.md) before relying on a file supplied by someone else. |
-| `improve ORIGINAL CANDIDATE --spec SPEC.json` | Checks and measures a proposed replacement for a pure calculation. To apply it, repeat the command with `--accept` and the review digest. The command rechecks the sources and specification before writing. |
+| `improve ORIGINAL CANDIDATE --spec SPEC.json` | Checks and measures a proposed replacement for a pure calculation, including one with `If` branches, comparisons, text or choice answers, and helper calculations. Both versions must give the same answer for every allowed input. To apply it, repeat the command with `--accept` and the review digest. The command rechecks the sources and specification before writing. |
 | `--lint` | Lists every problem at once, with advice and warnings, and runs nothing. The exit status is 1 if there is an error. |
 | `--lint --json` | The same, as data, for an editor or an agent. |
 | `--test` | Carries the program out with nothing said, asked or written, and reports every `For example`, going on past one that does not hold. |
@@ -242,9 +242,9 @@ The [calculation and grammar examples](docs/SYNTAX.md#1813-measured-calculations
 {"cycle":"R3","event":"shipped","state":{"demand":1,"replenished":2}}
 ```
 
-Run `python -m englishscript --mine-specs warehouse.jsonl --min-support 3 --json` to propose fixed-template patterns such as `demand <= replenished` and `"ordered" precedes "shipped"`. A proposal requires 100% support among its observed rows or eligible cycles; it remains an empirical candidate, never a promise or an installed rule.
+Run `python -m englishscript --mine-specs warehouse.jsonl --min-support 3 --json` to propose fixed-template patterns such as `demand <= replenished`, `opening + received == closing` and `"ordered" precedes "shipped"`. A proposal requires 100% support among its observed rows or eligible cycles; it remains an empirical candidate, never a promise or an installed rule.
 
-Add `--against warehouse.english` to check numeric candidates against matching top-level variables. For a sequence of simple assignments, the prover can check a candidate after each assignment where its variables exist. For other programs the report states when only the final state was checked. An observed pattern is a suggestion. It cannot prove event order or behavior outside the checked states.
+Add `--against warehouse.english` to check numeric candidates against matching top-level variables. For assignments, questions and `If` branches, the prover checks a candidate after each assignment that can affect it. For other programs the report states when only the final state was checked. An observed pattern is a suggestion. It cannot prove event order or behavior outside the checked states.
 
 Project commands read the fixed-English `project.english` manifest and accept a project folder or manifest path. For example, `python -m englishscript check apps/red-syntax`, `python -m englishscript outline apps/red-syntax`, and `python -m englishscript test apps/red-syntax` check, inspect, or run the declared test program. `install` creates a dependency lock when absent and checks it when present; `update` refreshes it. `build` creates a project bundle. These are project subcommands, not flags for an arbitrary `.english` file. See `python -m englishscript --help` for the current public project-command list.
 

@@ -11743,8 +11743,8 @@ class Compiler:
             Sentence(line).fail('"Guided by a judge" has to come straight after a "Find ... where:" block.',
                                 hint='Line it up with the "Find ... where:" block.', teach="sentence_form")
         from . import _combinators
-        if _combinators.propose_ahead(line):
-            i, step = _combinators.compile_propose(self, lines, i)
+        if _combinators.combinator_ahead(line):
+            i, step = _combinators.compile_combinator(self, lines, i)
             return i, self.located(line, step)
         if find_syntax.find_chain_ahead(self, line):
             i, step = find_syntax.find_chain(self, lines, i)

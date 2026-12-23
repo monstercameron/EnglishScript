@@ -5674,7 +5674,7 @@ With quick consideration:
   Say response.
 ```
 
-Each block starts a fresh budget. A nested call counts against every active profile. The listener must declare a maximum reply size and report actual usage. The program refuses a call if the largest possible reply would exceed the remaining budget. `within` is a positive time limit for the whole block; the call is refused before dispatch if the deadline has passed, and a reply that arrives after it is refused too. A nested profile shares the outer deadline, and the lowest active effort setting is sent to the provider. Time and effort are optional: if omitted, there is no profile time limit and effort defaults to `medium`. Each may be declared at most once. `tests/test_profile_limits.py` checks expired calls, late replies, nested limits and provider-context isolation.
+Each block starts a fresh budget. A nested call counts against every active profile. The listener must declare a maximum reply size and report actual usage. The program refuses a call if the largest possible reply would exceed the remaining budget. `within` is a positive time limit for the whole block; the call is refused before dispatch if the deadline has passed, and a reply that arrives after it is refused too. The program stops waiting at the deadline, even for a listener that is still working. That listener cannot be stopped from outside, so it may finish in the background, and its reply is dropped. `--questions` asks what should happen when a timed block is not inside `Try:`. A nested profile shares the outer deadline, and the lowest active effort setting is sent to the provider. Time and effort are optional: if omitted, there is no profile time limit and effort defaults to `medium`. Each may be declared at most once. `tests/test_profile_limits.py` checks expired calls, late replies, nested limits and provider-context isolation.
 
 #### Read a record from a message
 
@@ -6056,10 +6056,12 @@ There is a charge called C1 whose merchant is "Shop A" and whose amount is $10.
 There is a receipt called R1 whose vendor is "Shop A" and whose amount is $10.
 Match each c in all charges to at most one r in all receipts:
   Only pair when r's amount is c's amount.
-  Judge whether they are "the same purchase" with at least 80% confidence.
+  Judge whether they are "the same purchase" with at least 80% confidence and a margin of at least 15%.
   Judge at most 200 pairs.
   Let paired be the matches, missing be the unmatched and unclear be the ambiguous.
 ```
+
+The margin is optional. A pair is matched only if it scores at least that much higher than each other free choice for either record, and only if no other complete set of pairs comes within the margin of the best one. Records that fail this are `ambiguous`. A near tie in one group of records does not affect the others. Before the results are used, the program checks again that no record was matched twice. `tests/test_semantic_join_margins.py` covers these cases.
 
 The exact-key check narrows the candidate set before judgement. If several records share a key, all resulting pairs still count toward the limit. The condition must remain an ordinary conjunct to be used as a key; putting it under `or` would omit valid matches. `tests/test_join_blocking.py` checks candidate counts and confirms that over-budget scans do not call the judge.
 
@@ -6429,7 +6431,39 @@ If saved rate is not nothing:
 
 A missing key gives `nothing`. A confirmed value can be looked up again without calling the model. If the user declines, the save fails and the program says “No discount saved.” Changing the suggestion clears its confirmation. An exact value such as `5%` can be saved directly.
 
-The cache belongs to this chapter and this run. A failed `Try` and a completed `Suppose` restore the earlier entries. Restoring a public snapshot is refused if a confirmation has changed since the snapshot. Confirmation evidence does not follow a value through a procedure parameter.
+The cache belongs to this chapter and this run. A failed `Try` and a completed `Suppose` restore the earlier entries. Restoring a public snapshot is refused if a confirmation has changed since the snapshot. Confirmation evidence does not follow a value through a procedure parameter by itself.
+
+To use an approval inside a verb, share it around the call and ask for it by name inside the verb:
+
+```englishscript-dev
+EnglishScript 1.41.
+A confirmed cache called Discounts maps text to percent.
+To record a rate (percent):
+  Reuse confirmation for the rate.
+  Save confirmed the rate for "gold" in Discounts.
+Ask the model "Suggest a discount." and let rate (percent) be the reply.
+Confirm rate with the user.
+With confirmation of rate:
+  Record rate.
+```
+
+The approval covers this value, inside this block only. A changed value, a different guess that happens to be equal, or a call after the block is refused.
+
+`Map each` looks up a whole list, in order. The block under it works out a value for each missing key:
+
+```englishscript-dev
+EnglishScript 1.41.
+A confirmed cache called Discounts maps text to percent.
+Save confirmed 10% for "gold" in Discounts.
+Let tiers be a list of "gold" and "silver".
+Map each tier in tiers using Discounts, at most 5 items, and let rates be the results:
+  Ask the model "Suggest a discount." about tier and let rate (percent) be the reply.
+  The answer is rate.
+For each r in rates:
+  Say r.
+```
+
+The limit is checked before the first request. Missing keys are worked out one at a time, and their values are not saved. Without a block, `Map each ... and let entries be the results.` gives entries with a `key`, a `value` and an `origin` of `confirmed_cache` or `missing`. A mapping can fail, so a verb that promises never to fail needs `Try:` around it.
 
 #### Reconsider a stored assessment
 

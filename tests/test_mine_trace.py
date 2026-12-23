@@ -34,10 +34,11 @@ Set qty to 5. # the transient low value must still be checked
         self.assertIn("counterexample at an intermediate source state", check)
         self.assertIn("qty is 0", check)
 
-    def test_branching_program_falls_back_to_final_state_only(self):
+    def test_looping_program_falls_back_to_final_state_only(self):
         program = self.write("program.english", """A quantity is a whole number.
 Let qty (quantity) be 5.
-If qty is at least 1:
+Repeat 2 times:
+  Each time round, qty is at least 5.
   Set qty to 7.
 """)
 

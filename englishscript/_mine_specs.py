@@ -144,6 +144,28 @@ def mine_specs(path, *, min_support=3, against=None):
                                              "all jointly observed row pairs",
                                              {"kind": "comparison", "left": left, "operator": ">=", "right": right}))
 
+    if len(fields) >= 3:
+        for left_index, left in enumerate(fields):
+            for right in fields[left_index + 1:]:
+                for total in fields:
+                    if total == left or total == right:
+                        continue
+                    count = 0
+                    holds = True
+                    for row in records:
+                        state = row["state"]
+                        if left in state and right in state and total in state:
+                            if state[left] + state[right] != state[total]:
+                                holds = False
+                                break
+                            count += 1
+                    if holds and count >= min_support:
+                        candidates.append(_candidate(
+                            f"{left} + {right} == {total}", count, count,
+                            "all jointly observed row triples",
+                            {"kind": "sum_equality", "left": left, "right": right, "total": total},
+                        ))
+
     cycles = {}
     for row in records:
         cycles.setdefault(row["cycle"], []).append(row["event"])
@@ -195,6 +217,40 @@ def mine_specs(path, *, min_support=3, against=None):
     return report
 
 
+def _form_names(form):
+    if form["kind"] == "bound":
+        return [form["field"]]
+    if form["kind"] == "sum_equality":
+        return [form["left"], form["right"], form["total"]]
+    return [form["left"], form["right"]]
+
+
+def _insert_claim_at(source_lines, after_line, indent, claim):
+    before = "".join(source_lines[:after_line])
+    if before and not before.endswith(("\n", "\r")):
+        before += "\n"
+    after = "".join(source_lines[after_line:])
+    return f"{before}{indent}{claim}\n{after}", after_line + 1
+
+
+def _applicable_checkpoints(checkpoints, names):
+    selected = []
+    seen_initial = False
+    seen_positions = set()
+    for after_line, declared, indent, target in checkpoints:
+        if not (names <= declared):
+            continue
+        if seen_initial and target is not None and target not in names:
+            continue
+        seen_initial = True
+        pos = (after_line, indent)
+        if pos in seen_positions:
+            continue
+        seen_positions.add(pos)
+        selected.append(pos)
+    return selected
+
+
 def _check_against_program(report, path):
     from . import EnglishError, compile_source, prove_source
 
@@ -231,14 +287,15 @@ def _check_against_program(report, path):
         if form["kind"] == "lifecycle":
             item["proof_check"] = "unknown: lifecycle events have no numeric variable binding"
             continue
-        names = ([form["field"]] if form["kind"] == "bound" else
-                 [form["left"], form["right"]])
+        names = _form_names(form)
         if any(name not in bindings or bindings[name].name != name for name in names):
             item["proof_check"] = "unknown: exact top-level numeric variable binding not found"
             continue
         if form["kind"] == "bound":
             direction = "at least" if form["operator"] == ">=" else "at most"
             claim = f"In every case, {form['field']} is {direction} {form['value']}."
+        elif form["kind"] == "sum_equality":
+            claim = f"In every case, {form['left']} + {form['right']} is {form['total']}."
         else:
             direction = "at least" if form["operator"] == ">=" else "at most"
             claim = f"In every case, {form['left']} is {direction} {form['right']}."
@@ -246,29 +303,34 @@ def _check_against_program(report, path):
         line_claims.append(item)
 
     if claims:
-        checkpoints, unsupported_reason = _proof_checkpoints(compiled, line_claims)
         source_lines = source.splitlines(keepends=True)
-        final_state_needed = not checkpoints or checkpoints[-1][0] != len(source_lines)
-        check_count = sum(len(eligible) for _, eligible, _ in checkpoints)
+        checkpoints, unsupported_reason = _proof_checkpoints(compiled, bindings, source_lines)
+        final_state_needed = (
+            not checkpoints or
+            checkpoints[-1][0] != len(source_lines) or
+            checkpoints[-1][2] != ""
+        )
+        per_item_points = [
+            _applicable_checkpoints(checkpoints, set(_form_names(item["form"])))
+            for item in line_claims
+        ]
+        check_count = sum(len(points) for points in per_item_points)
         if final_state_needed:
             check_count += len(claims)
         if check_count > MAX_INTERMEDIATE_CHECKS:
             unsupported_reason = f"more than {MAX_INTERMEDIATE_CHECKS} intermediate proof checks would be needed"
         if not checkpoints:
-            unsupported_reason = unsupported_reason or "no compiled top-level sentence checkpoints were available"
+            unsupported_reason = unsupported_reason or "no compiled assignment checkpoints were available"
 
         if unsupported_reason is None:
             proof_bytes = 0
             for index, item in enumerate(line_claims):
-                form = item["form"]
-                names = {form["field"]} if form["kind"] == "bound" else {form["left"], form["right"]}
-                applicable = [(number, indent) for number, declared, indent in checkpoints if names <= declared]
+                applicable = per_item_points[index]
                 checks = []
-                for number, indent in applicable:
-                    prefix = "".join(source_lines[:number])
-                    if not prefix.endswith(("\n", "\r")):
-                        prefix += "\n"
-                    claim_source = f"{prefix}{indent}{claims[index]}\n"
+                for after_line, indent in applicable:
+                    claim_source, target_line = _insert_claim_at(
+                        source_lines, after_line, indent, claims[index]
+                    )
                     claim_bytes = len(claim_source.encode("utf-8"))
                     proof_bytes += claim_bytes
                     if claim_bytes > MAX_INPUT_BYTES or proof_bytes > MAX_INTERMEDIATE_PROOF_BYTES:
@@ -277,13 +339,14 @@ def _check_against_program(report, path):
                     try:
                         results, _, _ = prove_source(claim_source, folder=folder, name=str(source_path))
                         result = next((result for result in results if result.line is not None
-                                       and result.line.number == len(claim_source.splitlines())), None)
+                                       and result.line.number == target_line), None)
                         checks.append(result)
                     except EnglishError as error:
                         checks.append(error)
                 if unsupported_reason is None and final_state_needed:
                     final_source = source if source.endswith(("\n", "\r")) else source + "\n"
                     claim_source = final_source + claims[index] + "\n"
+                    target_line = len(final_source.splitlines()) + 1
                     claim_bytes = len(claim_source.encode("utf-8"))
                     proof_bytes += claim_bytes
                     if claim_bytes > MAX_INPUT_BYTES or proof_bytes > MAX_INTERMEDIATE_PROOF_BYTES:
@@ -292,7 +355,7 @@ def _check_against_program(report, path):
                         try:
                             results, _, _ = prove_source(claim_source, folder=folder, name=str(source_path))
                             result = next((result for result in results if result.line is not None
-                                           and result.line.number == len(claim_source.splitlines())), None)
+                                           and result.line.number == target_line), None)
                             checks.append(result)
                         except EnglishError as error:
                             checks.append(error)
@@ -327,32 +390,95 @@ def _check_against_program(report, path):
             )
     report["program_scope"] = str(source_path)
     report["evidence_limits"].append(
-        "--against checks each compiled flat top-level Let or Set source-prefix state and the final state when needed; these are static checks, not a runtime execution trace."
+        "--against checks each compiled assignment checkpoint (flat top-level Let or Set, augmented assignment, and If/Otherwise branches) and the final state when needed; these are static checks, not a runtime execution trace."
     )
 
 
-def _proof_checkpoints(compiled, line_claims):
-    steps = compiled.steps
-    lines = [getattr(step, "line", None) for step in steps]
+def _line_indent(source_lines, line_number):
+    if 1 <= line_number <= len(source_lines):
+        match = re.match(r"^([ \t]*)", source_lines[line_number - 1])
+        if match:
+            return match.group(1)
+    return ""
+
+
+def _walk_checkpoint_steps(sym_steps, bindings, source_lines, declared, checkpoints, *, at_top_level):
+    from .prover import SAsk, SAssign, SAugAssign, SIf, SNoop, SPromise, SSeq
+
+    current_declared = set(declared)
+    for sym in sym_steps:
+        if sym is None:
+            continue
+        if isinstance(sym, SSeq):
+            updated, reason = _walk_checkpoint_steps(
+                sym.steps, bindings, source_lines, current_declared, checkpoints,
+                at_top_level=at_top_level,
+            )
+            if reason is not None:
+                return current_declared, reason
+            current_declared = updated
+            continue
+        if isinstance(sym, SAssign):
+            line = getattr(sym, "line", None)
+            if line is None or line.children:
+                return current_declared, "an assignment statement has an unsupported nested block layout"
+            if sym.target_kind != "var":
+                continue
+            if at_top_level and sym.target in bindings and line.tokens and line.tokens[0].is_word("let"):
+                current_declared.add(sym.target)
+            indent = _line_indent(source_lines, line.number)
+            checkpoints.append((line.end_number, frozenset(current_declared), indent, sym.target))
+            continue
+        if isinstance(sym, SAugAssign):
+            line = getattr(sym, "line", None)
+            if line is None or line.children:
+                return current_declared, "an assignment statement has an unsupported nested block layout"
+            if sym.target_kind != "var":
+                continue
+            indent = _line_indent(source_lines, line.number)
+            checkpoints.append((line.end_number, frozenset(current_declared), indent, sym.target))
+            continue
+        if isinstance(sym, SAsk):
+            line = getattr(sym, "line", None)
+            if line is None or line.children:
+                return current_declared, "an ask statement has an unsupported nested block layout"
+            if at_top_level and sym.slot in bindings:
+                current_declared.add(sym.slot)
+                indent = _line_indent(source_lines, line.number)
+                checkpoints.append((line.end_number, frozenset(current_declared), indent, sym.slot))
+            continue
+        if isinstance(sym, SIf):
+            for _, branch_steps in sym.branches:
+                _, reason = _walk_checkpoint_steps(
+                    branch_steps, bindings, source_lines, current_declared, checkpoints,
+                    at_top_level=False,
+                )
+                if reason is not None:
+                    return current_declared, reason
+            if sym.else_steps:
+                _, reason = _walk_checkpoint_steps(
+                    sym.else_steps, bindings, source_lines, current_declared, checkpoints,
+                    at_top_level=False,
+                )
+                if reason is not None:
+                    return current_declared, reason
+            continue
+        if isinstance(sym, (SNoop, SPromise)) or type(sym).__name__ in ("SOutput", "SRefinementCheck"):
+            continue
+        return current_declared, "the program contains a loop, verb call, or unsupported step outside straight-line and If/Otherwise intermediate checking"
+    return current_declared, None
+
+
+def _proof_checkpoints(compiled, bindings, source_lines):
     if len(compiled.compiler.chapters) > 1:
         return [], "program imports include additional chapters"
-    if any(line is None or line.indent != 0 or line.children
-           or not line.tokens or not line.tokens[0].is_word("let", "set") for line in lines):
-        return [], "the program contains a branch, nested block, or non-Let/Set top-level step"
-
-    names_by_item = []
-    for item in line_claims:
-        form = item["form"]
-        names_by_item.append({form["field"]} if form["kind"] == "bound"
-                             else {form["left"], form["right"]})
-    declared = set()
+    sym_steps = [getattr(step, "sym", None) for step in compiled.steps]
     checkpoints = []
-    for line in lines:
-        if line.tokens[0].is_word("let") and len(line.tokens) > 1:
-            declared.add(line.tokens[1].text)
-        eligible = [index for index, names in enumerate(names_by_item) if names <= declared]
-        if eligible:
-            checkpoints.append((line.number, declared.copy(), " " * line.indent))
+    _, reason = _walk_checkpoint_steps(
+        sym_steps, bindings, source_lines, set(), checkpoints, at_top_level=True
+    )
+    if reason is not None:
+        return [], reason
     return checkpoints, None
 
 

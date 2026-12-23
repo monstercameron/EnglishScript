@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import contextmanager
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
 from dataclasses import dataclass, field
 from fractions import Fraction
 import re
+import threading
 import time
 
 from .lexer import EnglishError
@@ -304,11 +305,48 @@ def check_deadline(reservation):
 
 
 def invoke_sync(reservation, callback, *args):
+    """Call a listener under its profiles' deadline, or inline where threads can't start, as in a browser."""
     check_deadline(reservation)
     if reservation is None:
         return callback(*args)
-    with _provider_scope(reservation[0]):
-        reply = callback(*args)
+    runs = reservation[0]
+    with _provider_scope(runs) as context:
+        remaining = context.remaining_seconds
+        if remaining is None:
+            reply = callback(*args)
+        else:
+            if remaining <= 0:
+                _check_deadlines(runs)
+                _exhausted("The active profile's time limit was exceeded.", runs[-1].profile.line)
+            copied = copy_context()
+            done = threading.Event()
+            cancelled = threading.Event()
+            result = []
+            error = []
+
+            def worker():
+                if cancelled.is_set():
+                    done.set()
+                    return
+                try:
+                    result.append(copied.run(callback, *args))
+                except BaseException as caught:
+                    error.append(caught)
+                finally:
+                    done.set()
+
+            try:
+                threading.Thread(target=worker, daemon=True).start()
+            except RuntimeError:
+                worker()
+            if not done.wait(remaining):
+                cancelled.set()
+                _check_deadlines(runs)
+                earliest = min((run for run in runs if run.deadline is not None), key=lambda run: run.deadline)
+                _exhausted("The active profile's time limit was exceeded.", earliest.profile.line)
+            if error:
+                raise error[0]
+            reply = result[0]
     check_deadline(reservation)
     return reply
 

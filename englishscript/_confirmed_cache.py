@@ -227,10 +227,10 @@ def _cache(compiler, sentence, direction):
     binding.integrity = key.integrity
     binding.integrity_from = key.integrity_from
     binding.provenance_origins = tuple(key.provenance_origins or ())
-    slot = compiler.slot(variable_name, compiler.unit) if compiler.scope is compiler.globals else compiler.slot(variable_name)
-    binding.slot = slot
     if compiler.scope is compiler.globals:
         binding.unit = compiler.unit
+        binding.slot = compiler.slot(variable_name, compiler.unit)
+    slot = binding.slot
     compiler.scope.names[slot] = binding
     compiler.declare("variable", variable_name, sentence.line, (names[0].col, names[-1].end - names[0].col), lambda: binding.reads > 0, type_=out_type)
     kfn = key.fn

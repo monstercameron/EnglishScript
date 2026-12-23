@@ -69,7 +69,7 @@ class EvolutionTests(unittest.TestCase):
         self.assertIn("does not reduce", report.reason)
         self.assertEqual(report.original_operations, report.candidate_operations)
 
-    def test_rejects_control_flow_outside_the_counted_fragment(self):
+    def test_rejects_a_branching_candidate_with_different_results(self):
         report = self.assess(
             "If the purchase is at least $1:\n"
             "  The answer is 10% of the purchase.\n"
@@ -78,7 +78,7 @@ class EvolutionTests(unittest.TestCase):
         )
 
         self.assertFalse(report.accepted)
-        self.assertIn("operation count supports", report.reason)
+        self.assertIn("results differ", report.reason)
 
     def test_rejects_effectful_candidate(self):
         report = self.assess("Ask the model whether the purchase is fair.\nThe answer is 10% of the purchase.")

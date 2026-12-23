@@ -1980,24 +1980,25 @@ def solve_max_weight_matching(
         return []
 
     size = max(len(lefts), len(rights))
-    cost: list[list[Fraction]] = [[max_w] * (size + 1) for _ in range(size + 1)]
+    scale = math.lcm(*(w.denominator for w in edge_map.values()))
+    cost = [[int(max_w * scale)] * (size + 1) for _ in range(size + 1)]
     for (i, j), w in edge_map.items():
-        cost[i][j] = max_w - w
+        cost[i][j] = int((max_w - w) * scale)
 
-    u = [Fraction(0)] * (size + 1)
-    v = [Fraction(0)] * (size + 1)
+    u = [0] * (size + 1)
+    v = [0] * (size + 1)
     p = [0] * (size + 1)
     way = [0] * (size + 1)
 
     for i in range(1, size + 1):
         p[0] = i
         j0 = 0
-        minv: list[Fraction | None] = [None] * (size + 1)
+        minv: list[int | None] = [None] * (size + 1)
         used = [False] * (size + 1)
         while True:
             used[j0] = True
             i0 = p[j0]
-            delta: Fraction | None = None
+            delta: int | None = None
             j1 = 0
             for j in range(1, size + 1):
                 if not used[j]:

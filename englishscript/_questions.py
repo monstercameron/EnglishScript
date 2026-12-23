@@ -73,6 +73,32 @@ def web_mutation_questions(compiler, parsed_lines, display_file):
     return questions
 
 
+def time_limit_questions(compiler, parsed_lines, display_file):
+    """One question for each timed profile used outside "Try:", since how long a reply takes can vary."""
+    timed = {name for profiles in getattr(compiler, "execution_profiles", {}).values()
+             for name, profile in profiles.items() if profile.max_seconds is not None}
+
+    def unguarded(lines):
+        for line in lines:
+            text = line.text.strip().casefold()
+            if text.startswith("try"):
+                continue
+            if text.startswith("with ") and " ".join(text[5:].rstrip(":").split()) in timed:
+                yield line
+            yield from unguarded(line.children)
+
+    return [{
+        "check": "time_limit_without_fallback",
+        "severity": "question",
+        "file": _line_file(line, display_file),
+        "line": line.number,
+        "question": "What should happen when the reply takes too long?",
+        "detail": 'This profile has a time limit, and a slow reply raises a problem. Put it inside "Try:" with "If that fails:".',
+        "source": "static",
+        "advisory": False,
+    } for line in unguarded(parsed_lines)]
+
+
 def missing_find_policy_questions(find_nodes, display_file):
     questions = []
     seen = set()

@@ -42,6 +42,7 @@ from ._questions import (
     missing_find_policy_questions,
     parse_critic_reply,
     stated_facts,
+    time_limit_questions,
     web_mutation_questions,
 )
 from ._intent import goal_questions, review_notes
@@ -3955,6 +3956,7 @@ def analyze_questions(source, *, folder=None, name=None, critic_model=None) -> l
     _check_lifecycle_and_authority_and_privacy_gaps(steps, compiler, display_file, parsed_lines, questions, seen)
     questions.extend(goal_questions(compiler, display_file))
     questions.extend(web_mutation_questions(compiler, parsed_lines, display_file))
+    questions.extend(time_limit_questions(compiler, parsed_lines, display_file))
     add_source_evidence(questions, parsed_lines, display_file)
 
     if critic_model is not None:
