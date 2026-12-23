@@ -347,6 +347,7 @@ class World:
         self.code_epoch = 0
         self.revision_fuel = None
         self.external_spend = {}
+        self.has_origins = False
         self.allowance_stack = []
         self.confirmed_caches = {}
         self.provenance_log = {}

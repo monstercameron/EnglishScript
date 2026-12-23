@@ -50,6 +50,7 @@ def store_origin(env, slot, origin):
         owner.provenance.pop(key, None)
     else:
         owner.provenance[key] = origin
+        env.world.has_origins = True
 
 
 def lookup_origin(env, slot):
@@ -77,16 +78,22 @@ def _part_origin(env, part):
         return lookup_origin(env, part[1:])
     if part.asks_kind is not None:
         return "model_inferred"
+    effects = getattr(part, "effects", None)
+    if effects is None or not env.world.has_origins:
+        return None
     root = env.world.globals
-    read = {lookup_origin(root, key[1].slot) for key, _ in part.effects.reads
-            if key[0] == "var" and key[1].slot in root.vars} if part.effects is not None else set()
+    read = {lookup_origin(root, key[1].slot) for key, _ in effects.reads
+            if key[0] == "var" and key[1].slot in root.vars}
     return "model_inferred" if "model_inferred" in read else "rule_derived" if read - {None} else None
 
 
 def propagate_origins(target, *sources):
+    """`target` is worked out from `sources`. Collections and bindings carry no origin of their own."""
+    if not hasattr(target, "origin_parts"):
+        return
     parts = target.origin_parts
     for source in sources:
-        if source is None:
+        if not hasattr(source, "origin_parts"):
             continue
         own = source.origin_parts
         if source.method_origin_slot is not None:
