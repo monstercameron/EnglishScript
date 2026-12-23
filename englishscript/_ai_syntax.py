@@ -258,7 +258,7 @@ def _parse_one_tool_line(c, line, allow_changes_actor):
     chosen.used = True
     from . import _counterfactual_syntax as counterfactual_syntax
     counterfactual_syntax.record_counterfactual_call(c, chosen, line)
-    if c.verb is not None:
+    if getattr(c.verb, "effects", None) is not None:
         c.call_edges.append((c.verb, chosen, {}, line))
     if c.current_reaction_effects is not None:
         c.current_reaction_effects.called_procs.append((chosen, line))

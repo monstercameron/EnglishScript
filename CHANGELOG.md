@@ -19,8 +19,12 @@ These changes came after the recorded 1.13.0 release. They are in `main` and hav
 - In `For each ship whose stage is waiting:`, the prover knows that each ship is still waiting when its round begins, unless another round may change that. The same goes for an adjective, for `where`, and for a group in order.
 - `Look ahead`, `Imagine` and `Suppose` can be used in a program where `Whenever everything has settled:`, `Keep` or a button changes the page. None of those happens inside the block.
 - The prover follows `Open <dialog>.` and `Close <dialog>.`.
+- `Look ahead`, `Imagine` and `Suppose` leave alone what they used to change for good: the steps that are undone inside them, the calls counted in a trial of a revision, and forgettable data. `Forget` is refused there.
+- A step that authorizes someone, or takes an authorization back, is refused, because undoing it left the authorization as it was.
+- A confirmed cache can be used inside `Together as one change:`.
+- Fixed crashes: a name that was made after a snapshot and used after the snapshot was restored, `At "/":` inside a block, and a verb offered to a model in an answer to something a person does.
 - When a policy refuses with a reason, `the problem` is that reason.
-- Fixed: in structured English, a message that named another line gave its number in the lowered program.
+- Fixed: in structured English, a message that named another line gave the wrong number.
 - `examples/web_harbour.english` is a new example: a harbour with a tide, a mooring policy and a harbour master who looks ahead.
 - `examples/web_basecamp.english` is a new example: a bag to pack for a walk, with undo, a food planner and a walk that goes on by itself.
 - Fixed: `Stack` on a panel could leave a gap below a grid inside it, because the stack still wrapped like a row. `Growing` can be used with `Width is at least ...`.

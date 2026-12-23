@@ -206,6 +206,23 @@ def alive(thing):
     return thing
 
 
+class GoneName(EnglishError, KeyError):
+    """A name made after the snapshot that the world was put back to."""
+
+    def __init__(self, name):
+        super().__init__(f'"{name}" was made after the snapshot that the world was put back to, so it isn\'t there any more.',
+                         stage="run", recoverable=True, teach="removed",
+                         hint="Take the snapshot after it is made, or make it again before using it.")
+
+
+def named(world, slot):
+    """The thing that a name stands for."""
+    try:
+        return world.named[slot]
+    except KeyError:
+        raise GoneName(slot) from None
+
+
 class Env:
     """A chain of variable tables. The root one holds the globals."""
 
@@ -223,7 +240,7 @@ class Env:
             if name in env.vars:
                 return env.vars[name]
             env = env.parent
-        raise KeyError(name)
+        raise GoneName(name)
 
     def set(self, name, value):
         env = self
@@ -232,7 +249,7 @@ class Env:
                 env.vars[name] = value
                 return
             env = env.parent
-        raise KeyError(name)
+        raise GoneName(name)
 
 
 def read_line(prompt):
@@ -730,6 +747,32 @@ class World:
         def put_back():
             restore()
             hold.adds, hold.sets = dict(adds), set(sets)
+        return put_back
+
+    def imagined(self, env, extra_things=()):
+        """As `snapshot`, for a block that only tries something out: what it carried out never happened either."""
+        restore, put_back = self.snapshot(env, extra_things=extra_things), self.carried_out()
+
+        def forget():
+            restore()
+            put_back()
+        return forget
+
+    def carried_out(self):
+        """What a failed "Try" keeps: the compensations carried out and the calls counted. Returns a function that puts it back."""
+        steps = getattr(self, "undo_steps", {})
+        records = {name: (record, {**vars(record), "compensated_log": list(record.compensated_log)})
+                   for name, record in steps.items()}
+        trials = [(trial, dict(vars(trial))) for trial in self.revision_trials.values()]
+
+        def put_back():
+            for name in [name for name in getattr(self, "undo_steps", {}) if name not in records]:
+                del self.undo_steps[name]
+            for name, (record, was) in records.items():
+                vars(record).update(was, compensated_log=list(was["compensated_log"]))
+                self.undo_steps[name] = record
+            for trial, was in trials:
+                vars(trial).update(was)
         return put_back
 
     def _snapshot(self, env, extra_things=()):

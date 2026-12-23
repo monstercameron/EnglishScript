@@ -115,7 +115,7 @@ from .runtime import (
     BUILTIN_CURRENCIES, EMPTY_MAP, EMPTY_SET, RECURSION_LIMIT, ESMap, ESSet, Env, Example, HeldChanges, Limit, Pause, ProviderValue, Race, Reaction,
     RecordValue, Strands, TaggedValue, Thing, VerbValue, World, _EndProgram, _NeedAnswer, _Signal, alive, chance_of, clamp_value,
     date_add_days, date_diff_days, date_weekday, expected, fmt, found_in, from_json_text, is_capital, is_small,
-    join_bounded,
+    join_bounded, named,
     no_digit_limit, parse_date, pattern_match, pattern_matches, pattern_replaced, power, read_file, read_image, read_lines,
     read_match, read_model_reply, read_number, read_reply, remainder, rounded, said, same_values, shortened, split_lines,
     square_root, thing_state, to_json_text, today_date, tomorrow_date, unique_items, using_currencies, value_state, verdict_of, write_file, yesterday_date,
@@ -171,6 +171,13 @@ EFFECT_LABELS = {
     "files": "reads or writes files",
     "user": "talks to the user",
 }
+
+
+def outside_effects(effects):
+    """Those that reach outside the program: a confirmed cache is inside, so a change to it can be taken back."""
+    return [(effect, found) for effect, found in effects.items() if effect in EFFECT_LABELS]
+
+
 VERB = "\0verb:"
 _VERB_TYPE_INFO = {}
 VERIFIED = "\0verified:"
@@ -6532,7 +6539,7 @@ class Compiler:
             entry = self.names[key]
             self.rule_refuses(s, (start, s.prev_end(start)), f"another thing, {entry[0]}")
             slot = entry.slot
-            expr = Expr(entry[1], lambda env: env.world.named[slot])
+            expr = Expr(entry[1], lambda env: named(env.world, slot))
             expr.key = ("thing", slot)
             expr.sym = SConst(slot, entry[1])
             if self.type_contains_protected(entry[1]):
@@ -7492,7 +7499,7 @@ class Compiler:
                     s.next()
                 entry = self.names[name]
                 kind, slot = entry[1], entry.slot
-                return self.stamp(s, Expr(kind, lambda env, sl=slot: env.world.named[sl]), start)
+                return self.stamp(s, Expr(kind, lambda env, sl=slot: named(env.world, sl)), start)
             var_by_name = {b.name: b for b in self.globals.names.values()
                            if self.can_see(b.unit, b.name)}
             var_m = self.match_words(s, var_by_name)
@@ -13789,6 +13796,8 @@ class Compiler:
 
         if route_syntax.is_at_ahead(self, s):
             self.needs_block(s, True)
+            if not top:
+                s.fail('"At" with a path belongs at the top level, not inside a block.', teach="top_level")
             return route_syntax.compile_at(self, s)
 
         if web_syntax.unnamed_markup_ahead(self, s):
@@ -23061,6 +23070,9 @@ class Compiler:
                 self.forget(("field", inner.target[2]))
         else:
             self.forget(("field", target.target[2]))
+        if target.target[0] == "field" and (new.type == "nothing" or is_opt(new.type)) and \
+                target.target[2] in self.forgettable_fields(target.target[3].name):
+            counterfactual_syntax.record_forbidden_effect(self, "forget", s.line)
         if target.key is not None and is_opt(want) and new.type != "nothing" and not is_opt(new.type):
             self.present = self.present | {target.key}
         if target.key is not None and target.target[0] in ("var", "field") and (
@@ -24969,7 +24981,7 @@ class Compiler:
             for tp in tool_procs:
                 if getattr(tp, "effects", None) is not None:
                     self.merge_effects(tp.effects, {})
-                if self.verb is not None:
+                if getattr(self.verb, "effects", None) is not None:
                     self.call_edges.append((self.verb, tp, {}, s.line))
             if tool_cfg["actor_expr"] is not None:
                 self.forget_after_verb()
@@ -27713,7 +27725,7 @@ class Compiler:
             ln = ab.line
             col = ln.indent if ln is not None else 0
             width = max(1, len(ln.text.strip())) if ln is not None else 1
-            for cat, oln in ab.direct_effects.items():
+            for cat, oln in outside_effects(ab.direct_effects):
                 errors.append(EnglishError(
                     f'Inside "Together as one change:", you cannot perform an external action: line {oln.number} {EFFECT_LABELS[cat]}.',
                     oln, oln.indent, max(1, len(oln.text.strip())), teach="atomic",
@@ -27731,7 +27743,7 @@ class Compiler:
                     oln, oln.indent, max(1, len(oln.text.strip())), teach="atomic",
                 ))
             for proc, cln in ab.called_procs:
-                for cat, (oln, chain) in proc.actual_effects.items():
+                for cat, (oln, chain) in outside_effects(proc.actual_effects):
                     via = self._format_effect_chain(EFFECT_LABELS[cat], oln, (proc.verb.capitalize(),) + chain)
                     errors.append(EnglishError(
                         f'Inside "Together as one change:", {via}.',
@@ -27752,7 +27764,7 @@ class Compiler:
                         cln, cln.indent, max(1, len(cln.text.strip())), teach="atomic",
                     ))
             for cw, cln in ab.called_workouts:
-                for cat, (oln, chain) in cw.actual_effects.items():
+                for cat, (oln, chain) in outside_effects(cw.actual_effects):
                     via = self._format_effect_chain(EFFECT_LABELS[cat], oln, (f"the {cw.name}",) + chain)
                     errors.append(EnglishError(
                         f'Inside "Together as one change:", {via}.',
@@ -27782,7 +27794,7 @@ class Compiler:
                 entry = rx_map.get(id(eff))
                 if entry is not None:
                     r_cats, r_waits, r_ends, _, _ = entry
-                    for cat, (oln, chain) in r_cats.items():
+                    for cat, (oln, chain) in outside_effects(r_cats):
                         errors.append(EnglishError(
                             f'Inside "Together as one change:", a change can trigger a reaction (line {eff.line.number}) that {EFFECT_LABELS[cat]} on line {oln.number}.',
                             ln, col, width, teach="atomic",
@@ -27866,7 +27878,7 @@ class Compiler:
 
         for pt in self.property_test_blocks:
             ln = pt.line
-            for cat, oln in pt.direct_effects.items():
+            for cat, oln in outside_effects(pt.direct_effects):
                 if cat in ("model", "judge"):
                     _err(
                         ln,

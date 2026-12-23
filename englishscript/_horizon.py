@@ -770,7 +770,7 @@ def _plan_stateful(c, s, header):
                 cpos = constrained_index_map.get(index)
                 if cpos is not None and uses[cpos] >= limit_vector[index]:
                     continue
-                restore_step = world.snapshot(env)
+                restore_step = world.imagined(env)
                 try:
                     try:
                         if option_bodies[index]:

@@ -45,7 +45,7 @@ Say the strict approval needed of Negative.
 '''
         with self.assertRaises(EnglishError) as caught:
             compile_source(source).run(lambda *_: None, testing=True)
-        self.assertIn('because "except that"', caught.exception.message)
+        self.assertEqual(caught.exception.message, "except that.")
 
     def test_same_tier_overlap_is_reverified_and_rejected(self):
         source = BASE + '''Policy for whether corporate approval needed of an expense follows approval needed, except that:

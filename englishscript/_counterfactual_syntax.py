@@ -134,7 +134,7 @@ def is_orderable_score_type(c, type_):
 def counterfactual_error_message(kind_label, line_num):
     return (
         f'Inside "{kind_label}", a program may not contact the web, write files, wait, '
-        f"create obligations, or change page elements (found on line {line_num}). "
+        f"create obligations, forget data or change page elements (found on line {line_num}). "
         'Install a mock handler with "Using ... as ..." if you want to simulate it.'
     )
 
@@ -384,7 +384,7 @@ def check_imagined_effect_calls(c, linting=False):
 @contextmanager
 def dry_run(world, env, extra_things=()):
     """Show nothing, ask nobody, and put every change back afterwards."""
-    restore = world.snapshot(env, extra_things=extra_things)
+    restore = world.imagined(env, extra_things=extra_things)
     hosts = ("out", "err", "web", "ask", "model", "judge", "judges", "model_tainted")
     kept = {name: getattr(world, name) for name in hosts}
     names = [(thing, thing.name) for things in (*world.things.values(), extra_things) for thing in things]
@@ -656,7 +656,7 @@ def stmt_suppose(c, s):
     def step(env):
         from .runtime import _NeedAnswer
         world = env.world
-        restore = world.snapshot(env)
+        restore = world.imagined(env)
         saved_answers = dict(world.answers)
         saved_traces = list(world.tool_traces)
         saved_handlers = {k: list(v) for k, v in world.handler_stacks.items()}
@@ -1520,16 +1520,8 @@ def consider_chain(c, lines, i):
 
     def step(env):
         world = env.world
-        base_restore, initial_states = world._snapshot(env)
-        initial_things = tuple(t for t, *_ in initial_states)
-        hold = world.hold
-        if hold is not None:
-            init_adds, init_sets = dict(hold.adds), set(hold.sets)
-            def restore_initial():
-                base_restore()
-                hold.adds, hold.sets = dict(init_adds), set(init_sets)
-        else:
-            restore_initial = base_restore
+        restore_initial = world.imagined(env)
+        initial_things = tuple(thing for things in world.things.values() for thing in things)
         saved_answers = dict(world.answers)
         saved_traces = list(world.tool_traces)
         saved_handlers = {hk: list(hv) for hk, hv in world.handler_stacks.items()}
@@ -1602,7 +1594,7 @@ def consider_chain(c, lines, i):
                     raise
                 any_tainted = any_tainted or world.model_tainted
                 if best is None or (is_smallest and score_val < best[0]) or (not is_smallest and score_val > best[0]):
-                    apply_winner = world.snapshot(env, extra_things=initial_things)
+                    apply_winner = world.imagined(env, extra_things=initial_things)
                     best = (
                         score_val,
                         idx,

@@ -294,6 +294,7 @@ def compile_step(c, s):
             raise EnglishError("A step can't be done inside another step.", line, stage="run", recoverable=True)
         restore = world.snapshot(env)
         before, epoch = _step_changes.picture(world), _retention.epoch(world)
+        granted = [grant["revoked"] for grant in world.authorizations]
         active = _ActiveStep(step_name)
         saved_out = world.out
 
@@ -318,6 +319,10 @@ def compile_step(c, s):
                 restore()
                 raise EnglishError("This step records an event or makes an obligation, and that can't be undone.", line,
                                    stage="run", recoverable=True, hint="Write that sentence after the step.")
+            if granted != [grant["revoked"] for grant in world.authorizations]:
+                restore()
+                raise EnglishError("This step gives or takes back an authorization, and that can't be undone.", line,
+                                   stage="run", recoverable=True, hint="Write that sentence before or after the step.")
             steps[step_name] = _StepRecord(
                 name=step_name,
                 changes=changes,

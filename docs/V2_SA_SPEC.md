@@ -1166,7 +1166,7 @@ Prints `Preview balance: $60.` then `Actual balance: $100.`.
 #### Exact Refusal & Error Cases (Zero Banned Jargon)
 - **Disallowed external or host-side effects inside `Suppose:` or `Consider:`** (`Meaning`):
   Statically forbids `Ask the web`, `Write ... to the file`, `Send`, `Wait`, `Meanwhile:`, `End the program.`, `Install`, `Record that ... owes`, `page`/DOM/canvas/`Remember` mutations, and real `E9` delegations inside `Suppose:`/`Consider:` →
-  `Inside "Suppose:", a program may not contact the web, write files, wait, create obligations, or change page elements (found on line 6). Install a mock handler with "Using ... as ..." if you want to simulate it.`
+  `Inside "Suppose:", a program may not contact the web, write files, wait, create obligations, forget data or change page elements (found on line 6). Install a mock handler with "Using ... as ..." if you want to simulate it.`
 - **Returning a live `Thing` from `Suppose, giving (...)`** (`Meaning`):
   `Only inert values (numbers, money, text, records, choices, or collections of them without live things) may leave a "Suppose:" block.`
 - **Duplicate possibility labels** (`Vocabulary`):

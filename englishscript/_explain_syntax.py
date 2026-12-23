@@ -889,7 +889,7 @@ class _SymRecourseExtractor:
 
 
 def _verify_candidate_in_snapshot(world, env, tf, extractor, deltas, desired_val):
-    outer_restore = world.snapshot(env)
+    outer_restore = world.imagined(env)
     saved_out = world.out
     saved_err = world.err
     saved_trace = list(world.trace_stack)
