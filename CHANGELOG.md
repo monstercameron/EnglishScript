@@ -65,7 +65,7 @@ This branch contains development after the recorded 1.13.0 release. `python -m e
 - Fixed: a rule about a subkind was not kept when a thing was changed as one of its parent kind, such as `A knight's health is never less than 5.` and `Subtract 3 from the creature's health.` The change is now refused, and `--prove` no longer calls such a rule proved. Built programs already refused the change, except for a value kept with `Keep each creature's health as ...`, which they now check too.
 - Fixed: `--prove` said `Proved rule` for a `No two ... may have the same ...` rule that it could not settle. It now lists every rule it can't settle as `CAN'T TELL for every change`.
 - The reader study (#138) is a page that anyone can open: <https://monstercameron.github.io/EnglishScript/study/>. Readers predict, point to a line and change a program, and `tools/reader_study.py` scores the change by running it. Results from models and people are kept apart. The plan is in `docs/READER_STUDY.md`.
-- The decision view (#137) starts with the numbered steps, then the limits and checks. What isn't recorded is listed at the end instead of filling the first screen.
+- The decision view (#137) starts with the numbered steps, then the limits and checks. What isn't recorded is listed at the end instead of filling the first screen. If another sentence tests the same limit, the view lists it.
 - An action can be steps that are tried in every remaining reality, with `If no single action fits every reality:` (#85).
 - `Look 3 steps ahead, giving ...` can try ordinary steps on the world itself and leaves it as it was (#96).
 - Tensors: given values, more neural operations, and `the shape of X is ...`. Fixed: a false promise about a symbolic shape was reported as holding (#84).

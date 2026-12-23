@@ -3,8 +3,24 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex">
 <title>Can you read this program? — EnglishScript</title>
+<meta name="description" content="Read five short pieces of real EnglishScript programs, say what they do, and change two of them. Your answers stay on your computer until you save them.">
+<link rel="canonical" href="https://monstercameron.github.io/EnglishScript/study/">
+<link rel="icon" href="../assets/favicon.ico">
+<link rel="icon" type="image/png" sizes="32x32" href="../assets/favicon-32.png">
+<link rel="apple-touch-icon" sizes="180x180" href="../assets/apple-touch-icon.png">
+<meta property="og:title" content="Can you read this program? — EnglishScript">
+<meta property="og:description" content="Read five short pieces of real EnglishScript programs, say what they do, and change two of them. Your answers stay on your computer until you save them.">
+<meta property="og:url" content="https://monstercameron.github.io/EnglishScript/study/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="EnglishScript">
+<meta property="og:image" content="https://monstercameron.github.io/EnglishScript/assets/social-preview.png">
+<meta property="og:image:alt" content="EnglishScript and a dragon program written in English.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Can you read this program? — EnglishScript">
+<meta name="twitter:description" content="Read five short pieces of real EnglishScript programs, say what they do, and change two of them. Your answers stay on your computer until you save them.">
+<meta name="twitter:image" content="https://monstercameron.github.io/EnglishScript/assets/social-preview.png">
+<meta name="twitter:image:alt" content="EnglishScript and a dragon program written in English.">
 <style>
 :root { --ink: #1f1b16; --soft: #6a6055; --paper: #fbf7ee; --card: #fffdf8; --line: #ddd2be; --accent: #8f1d14; --pick: #f6e3b8; color-scheme: light; }
 @media (prefers-color-scheme: dark) { :root { --ink: #ece4d6; --soft: #a99d8c; --paper: #181512; --card: #211d19; --line: #3d362e; --accent: #e98b7d; --pick: #55431c; color-scheme: dark; } }
@@ -30,7 +46,7 @@ legend { float: left; width: 100%; padding: 0; margin-bottom: .45rem; font-weigh
 legend + * { clear: both; }
 label.choice { display: flex; gap: .55rem; padding: .28rem 0; cursor: pointer; }
 input[type=number], select, textarea { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 5px; padding: .45rem .55rem; }
-input[type=number] { width: 7rem; }
+input[type=number], input[name=trace] { width: 8rem; }
 select { width: 100%; }
 textarea { width: 100%; }
 textarea.program { font: 13.5px/1.5 ui-monospace, monospace; height: 60vh; white-space: pre; }
@@ -74,14 +90,18 @@ function scale() {
     make('div', { className: 'scale' }, ...[1, 2, 3, 4, 5].map(n => make('label', { className: 'choice' },
       make('input', { type: 'radio', name: 'confidence', value: n, required: true }), n === 1 ? '1, a guess' : n === 5 ? '5, certain' : String(n)))));
 }
-function lineBox(name, words) {
-  const box = make('input', { type: 'number', name, min: 1, required: true });
+function lineBox(name, words, several) {
+  const box = make('input', several ? { type: 'text', name, required: true, pattern: '\\s*\\d+(\\s*,\\s*\\d+)*\\s*', inputMode: 'numeric' } : { type: 'number', name, min: 1, required: true });
   box.setAttribute('aria-label', words);
   box.addEventListener('focus', () => { lineBox.active = box; });
-  return make('fieldset', {}, make('legend', { textContent: words }), make('div', {}, 'Line ', box, make('span', { className: 'soft', textContent: '  Type its number, or click here and then the line.' })));
+  return make('fieldset', {}, make('legend', { textContent: words }), make('div', {}, several ? 'Lines ' : 'Line ', box,
+    make('span', { className: 'soft', textContent: several ? '  Type the numbers with commas, or click here and then each line.' : '  Type its number, or click here and then the line.' })));
 }
 function fill(number) {
-  if (lineBox.active && lineBox.active.isConnected) lineBox.active.value = number;
+  const box = lineBox.active;
+  if (!box || !box.isConnected) return;
+  const old = box.type === 'text' ? box.value.split(',').map(text => text.trim()).filter(Boolean) : [];
+  box.value = box.type === 'text' ? [...new Set([...old, String(number)])].join(', ') : number;
 }
 function reading(task, form) {
   if (form === 'view') {
@@ -150,7 +170,7 @@ function read(at) {
   form.append(make('p', { className: 'soft', textContent: `Part ${at + 1} of ${order.length}` }), make('h1', { textContent: spec.setting }));
   for (const [name, [words, options]] of Object.entries(spec.questions)) form.append(choices(name, words, options));
   form.append(lineBox('line', spec.cite), scale());
-  if (spec.trace) form.append(lineBox('trace', spec.trace));
+  if (spec.trace) form.append(lineBox('trace', spec.trace, true));
   const unclear = make('textarea', { name: 'unclear', rows: 2, maxLength: 300 });
   form.append(make('fieldset', {}, make('legend', { textContent: 'Which words or sentences were hard to follow, if any?' }), unclear));
   const problem = make('p', { className: 'problem' });
@@ -161,7 +181,7 @@ function read(at) {
   form.addEventListener('submit', event => {
     event.preventDefault();
     if (!form.checkValidity()) {
-      problem.textContent = 'Something is still empty. A guess is fine.';
+      problem.textContent = 'Something is still empty, or isn’t a line number. A guess is fine.';
       const empty = form.querySelector(':invalid:not(fieldset)');
       if (empty) empty.focus();
       return;
@@ -169,7 +189,7 @@ function read(at) {
     const data = new FormData(form);
     const answer = { choices: {}, line: Number(data.get('line')), confidence: Number(data.get('confidence')), unclear: data.get('unclear'), seconds: Math.round((Date.now() - started) / 1000) };
     for (const name of Object.keys(spec.questions)) answer.choices[name] = Number(data.get(name));
-    if (spec.trace) answer.trace = Number(data.get('trace'));
+    if (spec.trace) answer.trace = data.get('trace').split(',').map(Number);
     record.answers[task] = answer;
     spec.edit ? change(at) : read(at + 1);
   });

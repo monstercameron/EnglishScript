@@ -6,7 +6,7 @@ from pathlib import Path
 
 from englishscript._decision_view import _line_text, _source_position, render_decision
 from englishscript._source_map import SourceMap
-from englishscript.compiler import Program, compile_file, prove_source
+from englishscript.compiler import Program, compile_file, compile_source, prove_source
 from englishscript.lexer import read_source
 
 
@@ -50,6 +50,24 @@ class DecisionViewTests(unittest.TestCase):
         self.assertEqual("Not recorded", titles[-1])
         self.assertIn("No visible compiled purpose is declared", page.split("<h2>Not recorded</h2>")[1])
         self.assertIn('<code>  If the duel&#x27;s foe&#x27;s health is less than 1:</code>', page.split("<h2>")[1])
+
+    def test_a_limit_written_in_another_sentence_is_pointed_out(self):
+        page = render_decision(compile_file(Path(__file__).resolve().parents[1] / "docs" / "red" / "battle.english"), "settle a duel")
+        section = page.split("<h2>Where else these limits are written</h2>")[1].split("<h2>")[0]
+        self.assertEqual(["battle.english:38", "battle.english:464"], re.findall(r'href="#source-([^"]*)"', section))
+        self.assertIn('id="source-battle.english:38"', page)
+
+    def test_a_repeated_limit_beside_a_private_value_is_counted_but_not_shown(self):
+        page = render_decision(compile_source("""A box has a load (number) and a private weight (number).
+A box is heavy when its load is more than 9.
+A box is risky when its load is more than 9 and its weight is more than 4.
+To check a box:
+  If the box's load is more than 9:
+    Say "Too much.".
+"""), "check a box")
+        self.assertIn("A box is heavy when its load is more than 9.", page)
+        self.assertIn("1 more in sentences that this entry can't see.", page)
+        self.assertNotIn("risky", page)
 
     def test_changed_compiled_source_is_reported_stale(self):
         with tempfile.TemporaryDirectory() as folder:

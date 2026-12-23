@@ -1,0 +1,267 @@
+{
+ "study": 3,
+ "revision": "097c253cfebcd250fc607ebfb8247915a981f49c",
+ "model:claude-haiku-5-5": {
+  "readers": 16,
+  "tasks": {
+   "cutoff": {
+    "named": {
+     "assigned": 8,
+     "answered": 8,
+     "right": {
+      "edit": "7 of 8",
+      "edit left the rest alone": "7 of 8",
+      "prediction": "8 of 8",
+      "source": "7 of 8"
+     },
+     "confident mistakes": 1,
+     "median seconds": 5
+    },
+    "plain": {
+     "assigned": 8,
+     "answered": 8,
+     "right": {
+      "edit": "7 of 8",
+      "edit left the rest alone": "8 of 8",
+      "prediction": "8 of 8",
+      "source": "7 of 8"
+     },
+     "confident mistakes": 1,
+     "median seconds": 5
+    }
+   },
+   "route": {
+    "named": {
+     "assigned": 8,
+     "answered": 8,
+     "right": {
+      "edit": "8 of 8",
+      "edit left the rest alone": "8 of 8",
+      "prediction": "8 of 8",
+      "source": "8 of 8"
+     },
+     "confident mistakes": 0,
+     "median seconds": 10
+    },
+    "plain": {
+     "assigned": 8,
+     "answered": 8,
+     "right": {
+      "edit": "8 of 8",
+      "edit left the rest alone": "8 of 8",
+      "prediction": "8 of 8",
+      "source": "8 of 8"
+     },
+     "confident mistakes": 0,
+     "median seconds": 8
+    }
+   },
+   "counted": {
+    "plain": {
+     "assigned": 16,
+     "answered": 16,
+     "right": {
+      "prediction": "16 of 16",
+      "source": "16 of 16"
+     },
+     "confident mistakes": 0,
+     "median seconds": 4
+    }
+   },
+   "opinion": {
+    "plain": {
+     "assigned": 8,
+     "answered": 8,
+     "right": {
+      "prediction": "8 of 8",
+      "source": "8 of 8",
+      "trace": "8 of 8"
+     },
+     "confident mistakes": 0,
+     "median seconds": 6
+    },
+    "view": {
+     "assigned": 8,
+     "answered": 8,
+     "right": {
+      "prediction": "8 of 8",
+      "source": "8 of 8",
+      "trace": "8 of 8"
+     },
+     "confident mistakes": 0,
+     "median seconds": 4
+    }
+   },
+   "knockout": {
+    "plain": {
+     "assigned": 8,
+     "answered": 8,
+     "right": {
+      "prediction": "7 of 8",
+      "source": "8 of 8",
+      "trace": "8 of 8"
+     },
+     "confident mistakes": 0,
+     "median seconds": 8
+    },
+    "view": {
+     "assigned": 8,
+     "answered": 8,
+     "right": {
+      "prediction": "8 of 8",
+      "source": "8 of 8",
+      "trace": "1 of 8"
+     },
+     "confident mistakes": 0,
+     "median seconds": 8
+    }
+   }
+  },
+  "unclear": [
+   "opinion: The scope of \"Stop.\" (lines 58, 64, 67) is not stated. I read it as ending only the current ticket's assessment.",
+   "opinion: Lines 130-132 ('For example ...') read as checks on the results rather than steps, so it is unclear whether the program runs them.",
+   "knockout: Line 38 also states the foe's less-than-1 limit, and the review says edits to the steps don't change that sentence. Line 464 is a separate check that the settle steps don't use.",
+   "route: The 'By the end' lines read as guarantees rather than steps, so I did not treat them as deciding the route.",
+   "knockout: The phrase 'the value that keeps the player's own knockout from counting' could also point to the active gate on line 606, but line 579 is where the value is actually set to 0 when there is no reserve.",
+   "route: The 'By the end' lines: I treated them as conditions the answer must satisfy, not as steps that compute it.",
+   "knockout: The phrase 'the value that keeps the player's own knockout from counting' was ambiguous. I took it to mean the active flag being set to 0 in 'To win'.",
+   "knockout: Line 38 also states the foe's less-than-1 knockout limit in prose, and I did not count it as a line to change. Line 464 uses a similar check for a move's defender, which is not the settle check.",
+   "route: I read 'The answer is ...' as an immediate return, which the layout suggests but the language never states. I also treated the 'By the end' lines as checks rather than logic that changes the result.",
+   "route: It is unclear whether 'The answer is ...' ends the route decision or whether later lines can overwrite it. I assumed the first matching if-block decides, as in a decide-phrase. The 'By the end' lines are read as checks on the result.",
+   "knockout: Line 464 is a generic defender-health check, so changing it is my reading of 'counts as knocked out' rather than a clear requirement. The language never sets an outcome of 'loss', so 'loses' has no direct match. With a reserve, the ally's faint sets the outcome to 'fainted' while the foe's replaceme",
+   "route: I'm unsure whether the 'By the end' lines are checked constraints or part of the control flow, and whether 'The answer is ...' stops the procedure at once, as I assumed. Line 74 ('If the desk is full') is where the two cases split.",
+   "knockout: The question for 'line' is ambiguous. I chose line 579 (Win sets active to 0, so the ally's knockout check at line 606 no longer applies), but line 606 could also be meant. The with_reserve answer depends on reading the ally's faint (outcome 'fainted', active 0) as a player loss.",
+   "knockout: The outcome 'fainted' is never mapped to 'loss' in the code, so 'player loses' for with_reserve is my reading. The 'line' answer is the Win step that sets active to 0, which blocks the ally's faint check at line 606.",
+   "knockout: Line 38 also states the foe's knockout limit (less than 1). It is outside the settle steps, so I left it unchanged; it would need matching if the duel-decided rule should also use 3.",
+   "knockout: Line 38 is a separate written copy of the foe limit, so I included it. The lines 604 and 606 are the checks; 579 is where the active value that blocks the ally's faint is set.",
+   "opinion: Lines 65 and 70 both start with 'If that fails', and it is hard to tell which Try block each one belongs to. Lines 130-132 read like checks rather than steps. 'the problem' in lines 66, 76 and 111 is never defined.",
+   "route: The lines that begin 'By the end' read as checks on the answer rather than steps, and I was not sure how they were meant to be used.",
+   "knockout: Line 38 also states the foe's knockout limit (less than 1) in the duel-decided definition. I did not list it, and the answer assumes that definition is not used by the settle path. I also did not verify whether the trainer's reserve check at line 589 uses the same threshold.",
+   "opinion: Whether the 'If that fails because of no model or a bad reply' clauses at lines 65, 70 and 75 each belong to the Try block directly above them, and whether 'Stop.' ends only the current ticket.",
+   "knockout: Line 38 also says a duel is decided when the foe's health is less than 1, so it may need the same change. Line 464 uses the same '< 1' wording for attacks, not duels."
+  ]
+ },
+ "model:claude-sonnet-5-5": {
+  "readers": 16,
+  "tasks": {
+   "cutoff": {
+    "named": {
+     "assigned": 8,
+     "answered": 8,
+     "right": {
+      "edit": "8 of 8",
+      "edit left the rest alone": "8 of 8",
+      "prediction": "8 of 8",
+      "source": "8 of 8"
+     },
+     "confident mistakes": 0,
+     "median seconds": 2
+    },
+    "plain": {
+     "assigned": 8,
+     "answered": 8,
+     "right": {
+      "edit": "8 of 8",
+      "edit left the rest alone": "8 of 8",
+      "prediction": "8 of 8",
+      "source": "8 of 8"
+     },
+     "confident mistakes": 0,
+     "median seconds": 3
+    }
+   },
+   "route": {
+    "named": {
+     "assigned": 8,
+     "answered": 8,
+     "right": {
+      "edit": "8 of 8",
+      "edit left the rest alone": "8 of 8",
+      "prediction": "8 of 8",
+      "source": "8 of 8"
+     },
+     "confident mistakes": 0,
+     "median seconds": 5
+    },
+    "plain": {
+     "assigned": 8,
+     "answered": 8,
+     "right": {
+      "edit": "8 of 8",
+      "edit left the rest alone": "8 of 8",
+      "prediction": "8 of 8",
+      "source": "8 of 8"
+     },
+     "confident mistakes": 0,
+     "median seconds": 4
+    }
+   },
+   "counted": {
+    "plain": {
+     "assigned": 16,
+     "answered": 16,
+     "right": {
+      "prediction": "16 of 16",
+      "source": "16 of 16"
+     },
+     "confident mistakes": 0,
+     "median seconds": 3
+    }
+   },
+   "opinion": {
+    "plain": {
+     "assigned": 8,
+     "answered": 8,
+     "right": {
+      "prediction": "8 of 8",
+      "source": "8 of 8",
+      "trace": "8 of 8"
+     },
+     "confident mistakes": 0,
+     "median seconds": 3
+    },
+    "view": {
+     "assigned": 8,
+     "answered": 8,
+     "right": {
+      "prediction": "8 of 8",
+      "source": "8 of 8",
+      "trace": "8 of 8"
+     },
+     "confident mistakes": 0,
+     "median seconds": 3
+    }
+   },
+   "knockout": {
+    "plain": {
+     "assigned": 8,
+     "answered": 8,
+     "right": {
+      "prediction": "8 of 8",
+      "source": "8 of 8",
+      "trace": "8 of 8"
+     },
+     "confident mistakes": 0,
+     "median seconds": 6
+    },
+    "view": {
+     "assigned": 8,
+     "answered": 8,
+     "right": {
+      "prediction": "8 of 8",
+      "source": "8 of 8",
+      "trace": "8 of 8"
+     },
+     "confident mistakes": 0,
+     "median seconds": 6
+    }
+   }
+  },
+  "unclear": [
+   "counted: The check runs on its own counters (processed, delivered, held, muted) and the total 5. It never looks at the results list. The loop in the check is a model of the loop that handles messages. Line 121 (Add 1 to held) is the line that makes the sum grow, and line 122 grows processed to match.",
+   "counted: The check only counts held, processed and the total in its own loop and never refers to the results list. 'Add 1 to held' is the line that makes the sum grow, since processed also grows on line 122 but the sum equals processed only through held.",
+   "counted: The check only counts a separate loop with its own counters (processed, delivered, held, muted) and never refers to the results list or the inbox. It therefore can't show that verdicts were stored, and deleting the Add line wouldn't affect it. Line 121 (Add 1 to held) grows the sum, and line 122 gro",
+   "counted: The check runs on its own counters (processed, held) and the number 5. It never looks at the inbox or the results list. Line 121 'Add 1 to held' is the only line that grows delivered + held + muted. Line 122 grows processed, which keeps the sum equal to it."
+  ]
+ }
+}

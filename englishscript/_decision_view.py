@@ -709,6 +709,52 @@ def _boundary_decisions(compiler, proc):
     return output
 
 
+def _limits(compiler, node, line):
+    """Each (kind, property, value) that a condition compares with a fixed value, and its sentence."""
+    if isinstance(node, (tuple, list)):
+        for item in node:
+            yield from _limits(compiler, item, line)
+        return
+    if not type(node).__name__.startswith("S") or not hasattr(node, "__dict__"):
+        return
+    line = getattr(node, "line", None) or line
+    if type(node).__name__ == "SCmp" and type(node.left).__name__ == "SField" and type(node.right).__name__ == "SConst":
+        yield (_field_kind(compiler, node.left), node.left.prop, node.right.value, node.right.type_), line
+    for item in vars(node).values():
+        yield from _limits(compiler, item, line)
+
+
+def _repeated_limits(compiler, proc):
+    """Sentences outside this verb that test one of its limits, and how many more the entry can't see."""
+    wanted = {limit for step in proc.body or () for limit, _ in _limits(compiler, getattr(step, "sym", None), None)
+              if limit[0] and not _is_private_field(compiler, *limit[:2])}
+    found, hidden = {}, set()
+
+    def look(symbol, line, visible, private):
+        for limit, at in _limits(compiler, symbol, line):
+            if limit in wanted and at is not None:
+                if visible and not private(at):
+                    found.setdefault(id(at), (limit, at))
+                else:
+                    hidden.add(id(at))
+
+    for kind in compiler.kinds.values():
+        for adjective in kind.adjectives.values():
+            unit = adjective.unit
+            visible = unit in (None, compiler.main) or unit in compiler.main.uses and unit.shares_name(adjective.name)
+            look(adjective.sym, adjective.line, visible, lambda _: _expr_contains_private(compiler, adjective.sym))
+        for rule in kind.rules:
+            look(rule.sym, rule.line, True, lambda _: rule.has_private_dep)
+    for other in {id(other): other for other in compiler.procs.values()}.values():
+        if other is proc or any(other is shape for shape in getattr(proc, "shapes", ())):
+            continue
+        withheld = _private_source_line_ids(compiler, other, (), ())
+        for step in other.body or ():
+            look(getattr(step, "sym", None), getattr(step, "line", None), _visible_from_entry(compiler, other),
+                 lambda at: id(at) in withheld)
+    return sorted(found.values(), key=lambda item: item[1].number), len(hidden)
+
+
 def _revision_status(compiler, items):
     status = _source_status(items)
     if status != "current":
@@ -1134,7 +1180,7 @@ def _examples(program, proc, source_status):
 
 _SECTION_ORDER = (
     "Steps", "Declared purpose", "Boundary consequences", "Decision branches (in execution order)",
-    "Applicable rules, reactions, and possible failures", "Recorded effects and calls", "Compiler-recognized conditions",
+    "Where else these limits are written", "Applicable rules, reactions, and possible failures", "Recorded effects and calls", "Compiler-recognized conditions",
     "Named scenario evidence", "Declared examples", "Compiler proof evidence", "Values read and changed",
     "Source lines and spans", "Human review attribution",
 )
@@ -1197,6 +1243,10 @@ def render_decision(program, name, *, human_reviews=(), trusted_reviewers=None) 
         unit = getattr(reaction_line, "unit", None)
         num, _ = _source_position(reaction_line)
         extra_rule_items.setdefault((getattr(unit, "file", None) or getattr(unit, "name", None) or "<entry>", num), reaction_line)
+    repeated_limits, unseen_limits = _repeated_limits(compiler, proc)
+    for _, line in repeated_limits:
+        unit = getattr(line, "unit", None)
+        extra_rule_items.setdefault((getattr(unit, "file", None) or getattr(unit, "name", None) or "<entry>", _source_position(line)[0]), line)
     core_items = [item for item in _source_lines(proc, related)
                   if getattr(item[1], "review_example_visible", True)]
     core_items = sorted({**dict(core_items), **extra_rule_items}.items(),
@@ -1400,6 +1450,17 @@ def render_decision(program, name, *, human_reviews=(), trusted_reviewers=None) 
             body.append("</p>")
     else:
         body.append("<p>No simple literal comparison is available for a mechanically derived boundary summary. Follow the source below.</p>")
+
+    if repeated_limits or unseen_limits:
+        body.append("<h2>Where else these limits are written</h2>")
+        body.append("<p>These sentences test the same limit. If the limit changes, check whether they must change too.</p><ul>")
+        for (kind_name, prop_name, value, type_), line in repeated_limits:
+            loc = _location(line, getattr(getattr(line, "unit", None), "file", None) or file_name, getattr(line, "number", 0))
+            body.append(f'<li>{escape(kind_name)}&#x27;s {escape(prop_name)} and {escape(fmt(value, type_))}: '
+                        f'<a href="#source-{escape(loc, quote=True)}">{escape(_line_text(line).strip())}</a> · {escape(loc)}</li>')
+        if unseen_limits:
+            body.append(f"<li>{unseen_limits} more in sentences that this entry can't see.</li>")
+        body.append("</ul>")
 
     ordered_flow = _ordered_decision_flow(compiler, proc)
     body.append("<h2>Decision branches (in execution order)</h2>")

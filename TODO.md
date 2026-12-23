@@ -35,8 +35,7 @@ The review below records acceptance decisions for each proposal.
 
 - **#135 Event history** passed the identity, rollback, replay and incomplete-history checks. The map and dialogue now consult the same recorded victory.
 - **#136 Named relationships:** Test reverse queries through identity, transfer, deletion, privacy and rollback. Keep one explicit stored reference as the source of truth.
-- **#137 Semantic zoom**. Extend coverage of observed examples beyond direct, public calls. Keep source freshness, compiler proofs, test observations and human reviews separate. Named scenario and human-review evidence still need trustworthy links.
-- **#138 Reader study:** Recruit actual readers, run the pilot and publish anonymized results. Current packet generation and scoring tests cover the study tooling. Reader comprehension still needs participant results.
+- **#138 Reader study:** Send <https://monstercameron.github.io/EnglishScript/study/> to at least two readers in each role, score their files with `tools/reader_study.py report` and publish the totals in `docs/READER_STUDY.md`. Models have answered it; people haven't.
 
 ## Feature review for December 12, 2026
 
@@ -197,8 +196,8 @@ This review tracks the 118 issues open when the review began. The integration br
 |---|---|---|---|
 | [#135](https://github.com/monstercameron/EnglishScript/issues/135) Event history | Completed | Two active customers retain distinct counts and dates through rollback, replay and hypothetical changes. One victory list supplies map and dialogue checks against both original flags. | `tests/test_history.py` |
 | [#136](https://github.com/monstercameron/EnglishScript/issues/136) Relationships | Completed | Identity, transfer, deletion, rollback and privacy match explicit reference queries. Ambiguous possessives now suggest both named and explicit forms. | `tests/test_relationship_hints.py` |
-| [#137](https://github.com/monstercameron/EnglishScript/issues/137) Decision review | Partial | One page follows a decision from its rule through ordered checks, values, reactions and failures to the exact source, and withholds private details. The comparison with real readers has not been done. | `tests/test_decision_zoom.py`, `tests/test_decision_view.py` |
-| [#138](https://github.com/monstercameron/EnglishScript/issues/138) Reader study | Validation | Pinned exercises and scoring exist. Conduct a real pilot across the requested roles, report aggregate results and repeat after changes. | `tests/test_reader_study.py` |
+| [#137](https://github.com/monstercameron/EnglishScript/issues/137) Decision review | Done | One page follows a decision from its steps through limits, ordered checks, values, reactions and failures to the exact source, lists other sentences with the same limit, and withholds private details. Models did no better with it than with the whole chapter. Whether people do is part of #138. | `tests/test_decision_zoom.py`, `tests/test_decision_view.py`, `docs/READER_STUDY.md` |
+| [#138](https://github.com/monstercameron/EnglishScript/issues/138) Reader study | Validation | A public study page, an answer key checked by running the programs, scoring by running each edit, and a pilot with two models. The pilot with people remains. | `tests/test_reader_study.py`, `docs/READER_STUDY.md` |
 
 ## Native work
 

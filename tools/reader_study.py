@@ -29,7 +29,7 @@ sys.path.insert(0, str(ROOT))
 from englishscript import compile_file, compile_source
 from englishscript.lexer import EnglishError
 
-STUDY = 2
+STUDY = 3
 REVISION = "097c253cfebcd250fc607ebfb8247915a981f49c"
 PINNED = {
     "apps/maintenance/desk.english": "8c9e03b35e715343e973d8fb304d8826b7d9c4a90f60230e5260b1cd4f7bdbbb",
@@ -96,7 +96,7 @@ TASKS = {
                          ("It becomes eligible as a plumbing job", "It is left for a supervisor", "The whole program stops", "It is assessed again")),
         },
         "cite": "Which line decides that outcome?",
-        "trace": "The team wants a second opinion only when the judge is less than 80% sure. Which one line would you change?",
+        "trace": "The team wants a second opinion only when the judge is less than 80% sure. Which lines would you change?",
     },
     "knockout": {
         "experiment": "view", "file": BATTLE, "verb": "settle a duel",
@@ -108,7 +108,7 @@ TASKS = {
                                 ("The player wins", "The player loses", "It goes on")),
         },
         "cite": "With no other fighter waiting, which line changes the value that keeps the player's own knockout from counting?",
-        "trace": "The foe should count as knocked out when its health is less than 3. The player's fighter keeps the old limit. Which one line would you change?",
+        "trace": "The foe should count as knocked out when its health is less than 3. The player's fighter keeps the old limit. Which lines would you change?",
     },
 }
 ANSWERS = {
@@ -124,7 +124,8 @@ CITED = {
     ("counted", "plain"): (121,), ("opinion", "plain"): (65, 66, 67), ("opinion", "view"): (65, 66, 67),
     ("knockout", "plain"): (579,), ("knockout", "view"): (579,),
 }
-TRACED = {"opinion": 59, "knockout": 604}
+# The lines that must change, and those that may.
+TRACED = {"opinion": ({59}, {59}), "knockout": ({38, 604}, {38, 464, 604})}
 
 
 def git(*arguments):
@@ -353,7 +354,8 @@ def score(record):
             continue
         got = {"prediction": answer.get("choices") == ANSWERS[task], "source": answer.get("line") in CITED[task, form]}
         if task in TRACED:
-            got["trace"] = answer.get("trace") == TRACED[task]
+            needed, allowed = TRACED[task]
+            got["trace"] = needed <= set(answer.get("trace") or ()) <= allowed
         if "edit" in TASKS[task]:
             result = edit_result(task, form, str(answer.get("edit") or ""))
             got["edit"], got["edit left the rest alone"] = result["intended"], result["unaffected"]
@@ -415,40 +417,59 @@ def question(task, form):
     shape = '{"choices": {' + ", ".join(f'"{key}": 0' for key in spec["questions"]) + '}, "line": 0, "confidence": 1'
     tail = [f'"line": a line number. {spec["cite"]}', '"confidence": from 1 (a guess) to 5 (certain), about the answers above.']
     if "trace" in spec:
-        shape += ', "trace": 0'
-        tail.append(f'"trace": a line number. {spec["trace"]}')
+        shape += ', "lines_to_change": [0]'
+        tail.append(f'"lines_to_change": a list of line numbers, and no others. {spec["trace"]}')
     if "edit" in spec:
-        shape += ', "edit": {"12": "  The new text."}'
-        tail.append(f'"edit": {spec["edit"]} Give the number and the whole new text of each line you change, with the spaces it starts with.')
+        shape += ', "edit": {"12": "The new text."}'
+        tail.append(f'"edit": {spec["edit"]} Give the number and the whole new text of each line you change.')
     tail.append('"unclear": the words that were hard to follow, or "".')
     return (f"You haven't used this language before. {spec['setting']}\n\n{source}\n\nAnswer with one JSON object and nothing else, shaped like "
             f"{shape}, \"unclear\": \"\"}}\n\n" + "\n".join(["Inside \"choices\":", *asks, *tail]))
 
 
 def with_changes(task, form, changes):
-    """The shown lines with a model's changes put in."""
-    changes = changes if isinstance(changes, dict) else {}
-    return "\n".join(str(changes.get(str(number), line)) for number, line in shown(task, form)[0][1])
+    """The shown lines with a model's changes put in, each as far from the edge as the line it replaces."""
+    changes = {number: re.sub(rf"^\s*{re.escape(number)}\s+", "", str(line)) for number, line in changes.items()} if isinstance(changes, dict) else {}
+    return "\n".join(line[:len(line) - len(line.lstrip())] + changes[str(number)].strip() if str(number) in changes else line
+                     for number, line in shown(task, form)[0][1])
 
 
-def ask_model(model, task, form):
-    """One fresh conversation, without tools or files."""
-    with tempfile.TemporaryDirectory() as empty:
-        started = time.monotonic()
-        reply = subprocess.run(
-            ["claude", "-p", "--model", model, "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "",
-             "--no-session-persistence", "--system-prompt", "You are a reader in a study of a programming language.", "--output-format", "json"],
-            input=question(task, form), cwd=empty, capture_output=True, text=True, timeout=600)
-    result = json.loads(reply.stdout)
-    text = result.get("result", "")
+def read_reply(text):
+    """The JSON object in a reply, or nothing when it can't be read."""
     try:
         answer = json.loads(text[text.index("{"):text.rindex("}") + 1], strict=False)
     except ValueError:
-        answer = {}
-    if answer and "edit" in TASKS[task]:
+        return {}
+    choices = answer.get("choices")
+    if not isinstance(choices, dict):
+        return {}
+    for name in ("line", "confidence", "lines_to_change", "edit", "unclear"):
+        if name in choices:
+            answer.setdefault(name, choices.pop(name))
+    if "lines_to_change" in answer:
+        answer["trace"] = answer.pop("lines_to_change")
+    return answer
+
+
+def ask_model(model, task, form, tries=4):
+    """One fresh conversation, without tools or files. A reply that isn't JSON is asked for again."""
+    for _ in range(tries):
+        with tempfile.TemporaryDirectory() as empty:
+            started = time.monotonic()
+            reply = subprocess.run(
+                ["claude", "-p", "--model", model, "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "",
+                 "--no-session-persistence", "--system-prompt", "You are a reader in a study of a programming language.", "--output-format", "json"],
+                input=question(task, form), cwd=empty, capture_output=True, text=True, timeout=600)
+        result = json.loads(reply.stdout)
+        answer = read_reply(result.get("result", ""))
+        if answer:
+            break
+    name = next((name for name in result.get("modelUsage", {}) if model in name), model)
+    if not answer:
+        return name, {}
+    if "edit" in TASKS[task]:
         answer["edit"] = with_changes(task, form, answer.get("edit"))
-    names = [name for name in result.get("modelUsage", {}) if model in name] or [model]
-    return names[0], {**answer, "seconds": round(time.monotonic() - started)} if answer else {}
+    return name, {**answer, "seconds": round(time.monotonic() - started)}
 
 
 def ask(model, out, cells, jobs=6):

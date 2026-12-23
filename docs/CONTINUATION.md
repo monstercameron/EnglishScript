@@ -56,8 +56,8 @@ The event-history and direct-relationship experiments passed their acceptance ch
 |---|---|---|
 | [#135](https://github.com/monstercameron/EnglishScript/issues/135) | Explicit occurrences, typed queries, identity checks and `unknown` for incomplete histories. | Closed after testing rollback and comparing the campaign’s shared victory record against the original map and dialogue flags. |
 | [#136](https://github.com/monstercameron/EnglishScript/issues/136) | Named ownership and custody queries match explicit reference filters after transfers, clearing a keeper, rollback and deletion. | Closed after checking identity, privacy and ambiguous possessives. The compiler offers both named phrases and explicit property filters. |
-| [#137](https://github.com/monstercameron/EnglishScript/issues/137) | The decision view links thresholds, purposes, proof results and visible examples to the compiled source. After `program.test()`, the same instance can display observations for direct calls with public inputs and simple arithmetic. Stale source, a failed test run or changed results invalidate the corresponding evidence. | Complex paths remain unobserved. Named scenarios and human reviews have no verified linkage yet. |
-| [#138](https://github.com/monstercameron/EnglishScript/issues/138) | Reader-study packet assignment, answer-key separation, scoring and fixture checks. | Participant results remain to be collected. Recruit readers, run the pilot and report anonymized findings. |
+| [#137](https://github.com/monstercameron/EnglishScript/issues/137) | The decision view starts with the steps and links limits, checks, purposes, proof results and visible examples to the compiled source. It lists other sentences with the same limit. Stale source, a failed test run or changed results invalidate the evidence. | Whether it helps people is part of #138. |
+| [#138](https://github.com/monstercameron/EnglishScript/issues/138) | A study page, an answer key checked by running the programs, scoring and a pilot with two models: [READER_STUDY.md](READER_STUDY.md). | Results from people. |
 
 ## Immediate integration work
 

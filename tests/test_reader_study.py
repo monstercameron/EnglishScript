@@ -10,7 +10,7 @@ def answers(cell, reader="person", code="r1"):
     given = {}
     for task, form in study.assignment(cell):
         given[task] = {"choices": study.ANSWERS[task], "line": study.CITED[task, form][0], "confidence": 5, "seconds": 60,
-                       "trace": study.TRACED.get(task), "unclear": ""}
+                       "trace": sorted(study.TRACED.get(task, [()])[0]), "unclear": ""}
         if task == "cutoff":
             given[task]["edit"] = "\n".join(line for _, line in study.shown(task, form)[0][1]).replace("$200", "$250")
     return {"study": study.STUDY, "reader": reader, "code": code, "cell": cell, "background": {"role": "engineer"}, "answers": given}
@@ -65,8 +65,20 @@ class ReaderStudyTests(unittest.TestCase):
         self.assertEqual((1, 0), (tasks["counted"]["plain"]["assigned"], tasks["counted"]["plain"]["answered"]))
         self.assertEqual((1, "0 of 1"), (tasks["opinion"]["plain"]["confident mistakes"], tasks["opinion"]["plain"]["right"]["prediction"]))
 
+    def test_every_line_that_must_change_has_to_be_named(self):
+        for lines, right in (([38, 604], "1 of 1"), ([604, 464, 38], "1 of 1"), ([604], "0 of 1"), ([38, 604, 606], "0 of 1")):
+            record = answers(0)
+            record["answers"]["knockout"]["trace"] = lines
+            with self.subTest(lines=lines):
+                self.assertEqual(right, study.report([record])["person"]["tasks"]["knockout"]["view"]["right"]["trace"])
+
+    def test_a_reply_is_read_only_when_it_is_an_answer(self):
+        self.assertEqual({"choices": {"a": 1}, "line": 4}, study.read_reply('Here: {"choices": {"a": 1, "line": 4}}'))
+        self.assertEqual({}, study.read_reply("I can't say."))
+        self.assertEqual({}, study.read_reply('{"choices": {"a": 1}, "edit": {"5": "say "x"."}}'))
+
     def test_records_with_other_data_or_no_reader_are_refused(self):
-        for change in ({"name": "x"}, {"reader": "someone"}, {"cell": 8}, {"study": 1}, {"background": {"email": "x"}}, {"code": "a b"}):
+        for change in ({"name": "x"}, {"reader": "someone"}, {"cell": 8}, {"study": 2}, {"background": {"email": "x"}}, {"code": "a b"}):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 study.score({**answers(0), **change})
 
@@ -77,8 +89,9 @@ class ReaderStudyTests(unittest.TestCase):
             study.pinned(study.DESK)
 
     def test_a_models_changed_lines_go_into_the_shown_text(self):
-        text = study.with_changes("cutoff", "plain", {"48": "  If the ticket's quote is more than $250:"})
+        text = study.with_changes("cutoff", "plain", {"48": "If the ticket's quote is more than $250:"})
         self.assertIn("  If the ticket's quote is more than $250:\n    Set the ticket's reason", text)
+        self.assertEqual(text, study.with_changes("cutoff", "plain", {"48": "48   If the ticket's quote is more than $250:"}))
 
 
 if __name__ == "__main__":
