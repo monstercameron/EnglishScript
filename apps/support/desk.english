@@ -998,7 +998,7 @@ To work out the banner (text) of a ticket:
   If the ticket is automatic:
     The answer is "Settled with no person. {the ticket's paid} paid back.".
   If the ticket is closed:
-    The answer is "Closed. {the ticket's ending or else explained}.".
+    The answer is "Closed, {the ticket's ending or else explained}.".
   If the ticket's stage is checking:
     The answer is "Stopped. A person has to look at this first.".
   The answer is "".
