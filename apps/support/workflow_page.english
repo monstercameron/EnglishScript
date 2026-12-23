@@ -1,0 +1,185 @@
+# The team's workflow in English. A visitor can change it or have it refined, and sees how a busy day goes with it.
+
+Use structured English.
+Use the page library.
+Use the looks, frame, service level, excerpts, workflow and refiner chapters.
+
+Inside Shell:
+  There is a panel called Workflow View, dressed as Wide Page.
+  Inside Workflow View:
+    There is a panel called Workflow Top, dressed as Page Top.
+    Inside Workflow Top:
+      There is a heading called Workflow Title whose level is 2, dressed as Page Title.
+      There is a panel called Workflow Bar, dressed as Bar.
+      Inside Workflow Bar:
+        There is a button called Refine whose label is "Refine it", dressed as Main Button.
+        There is a button called Start Again whose label is "Start again", dressed as Plain Button.
+      There is a note called Workflow News, dressed as Quiet.
+    There is a panel called Measure Row, dressed as Measures.
+    There is a panel called Workflow Sides, dressed as Three Sides.
+    Inside Workflow Sides:
+      There is a panel called Draft Side, dressed as Sheet.
+      Inside Draft Side:
+        There is a heading called Draft Title whose wording is "The workflow, in English" and whose level is 2, dressed as Section Title.
+        There is an editor called Draft Box whose label is "The workflow" and whose line count is 15, dressed as Rule Box.
+        There is a note called Draft Help whose wording is "Change any sentence. It is proved and rehearsed again.", dressed as Quiet.
+        There is a heading called Promise Title whose wording is "What every version has to keep" and whose level is 2, dressed as Section Title.
+        A note saying "A dangerous request never goes to the robot.", dressed as Proof Line.
+        A note saying "A trick never goes to the robot.", dressed as Proof Line.
+        A note saying "Everything above $100 goes to a manager.", dressed as Proof Line.
+      There is a panel called Hours Side, dressed as Sheet.
+      Inside Hours Side:
+        There is a heading called Hours Title whose wording is "How long people wait, hour by hour" and whose level is 2, dressed as Section Title.
+        There is a panel called Hours Stack, dressed as Stacked.
+        There is a note called Hours Help whose wording is "240 made-up requests come in over eight hours. Three people need 8 minutes for each, one manager needs 10, and the robot needs none. The robot is wrong as often as it says it is. An hour of work costs $30 and a minute of average wait costs $12. All these numbers are made up.", dressed as Quiet.
+      There is a panel called Edits Side, dressed as Sheet.
+      Inside Edits Side:
+        There is a heading called Edits Title whose wording is "What the tool changed" and whose level is 2, dressed as Section Title.
+        There is a note called Edits Help whose wording is "Press Refine it. The tool changes one sentence at a time and rehearses the whole day. It keeps a change only when the day gets cheaper or the workflow gets shorter, and every promise is proved.", dressed as Quiet.
+        There is a panel called Edit Stack, dressed as Stacked.
+        There is a panel called Warning Stack, dressed as Stacked.
+
+# The figures of the day, and what they were with the first workflow.
+
+Let the empty shift (shift) be a shift whose robot share is 0 and whose wait is 0 and whose prompt share is 0% and whose workload is 0 and whose loss is $0 and whose price is $0 and whose hourly waits are a list of 0.
+Let the first shift (shift) be the empty shift.
+Let the shown shift (shift) be the empty shift.
+
+A measure is a kind of panel.
+A measure has a caption (text), a figure (text) and a first figure (text).
+Inside each measure:
+  There is a note called Measure Caption, dressed as Quiet.
+  There is a note called Measure Figure, dressed as Big Figure.
+  There is a note called Measure Before, dressed as Quiet.
+  Keep Measure Caption's wording as its caption.
+  Keep Measure Figure's wording as its figure.
+  Keep Measure Before's wording as "at first {its first figure}".
+  Keep Measure Before hidden when its figure is its first figure.
+Inside Measure Row:
+  There is a measure called Wait Measure whose caption is "Average wait" and whose figure is "" and whose first figure is "", dressed as Measure.
+  There is a measure called Robot Measure whose caption is "Settled by the robot" and whose figure is "" and whose first figure is "", dressed as Measure.
+  There is a measure called Work Measure whose caption is "Work for people" and whose figure is "" and whose first figure is "", dressed as Measure.
+  There is a measure called Loss Measure whose caption is "Lost to robot mistakes" and whose figure is "" and whose first figure is "", dressed as Measure.
+  There is a measure called Price Measure whose caption is "Cost of the day" and whose figure is "" and whose first figure is "", dressed as Measure.
+Keep Wait Measure's figure as "{the shown shift's wait} min".
+Keep Wait Measure's first figure as "{the first shift's wait} min".
+Keep Robot Measure's figure as "{the shown shift's robot share} of 240".
+Keep Robot Measure's first figure as "{the first shift's robot share} of 240".
+Keep Work Measure's figure as "{the shown shift's workload} hours".
+Keep Work Measure's first figure as "{the first shift's workload} hours".
+Keep Loss Measure's figure as "{the shown shift's loss}".
+Keep Loss Measure's first figure as "{the first shift's loss}".
+Keep Price Measure's figure as "{the shown shift's price}".
+Keep Price Measure's first figure as "{the first shift's price}".
+
+To work out the busy day line (text):
+  If the shown shift's prompt share is less than the service goal:
+    The answer is "On a busy day, this workflow answers {the shown shift's prompt share} within 30 minutes. The SLA asks for {the service goal}.".
+  The answer is "On a busy day, this workflow answers {the shown shift's prompt share} within 30 minutes. That keeps the SLA.".
+Keep Workflow Title's wording as the busy day line.
+
+An hour row is a kind of panel.
+An hour row has an hour (number), a wait (number) and a first wait (number).
+Inside each hour row:
+  There is a note called Hour Mark, dressed as Code Tag.
+  There is a gauge called Hour Gauge whose limit is 240.
+  There is a note called Hour Words, dressed as Code Tag.
+  Keep Hour Mark's wording as "{its hour + 8}:00".
+  Keep Hour Gauge's level as its wait.
+  Keep Hour Words's wording as "{its wait} min, was {its first wait}".
+Inside Hours Stack:
+  Repeat 8 times:
+    There is a new hour row whose hour is the number of hour rows + 1 and whose wait is 0 and whose first wait is 0 and whose look is "Hour Row".
+Keep each hour row's wait as item (its hour) of the shown shift's hourly waits or else 0.
+Keep each hour row's first wait as item (its hour) of the first shift's hourly waits or else 0.
+
+# What the tool changed, and what it may not change.
+
+To work out the edit headline (text) of an edit:
+  If the edit's fresh line is "":
+    The answer is "Taken out".
+  The answer is "Changed".
+
+An edit card is a kind of panel.
+An edit card has an edit (edit).
+Inside each edit card:
+  There is a note called Edit Head, dressed as Card Title.
+  There is a note called Former Line, dressed as Former Line.
+  There is a note called Fresh Line, dressed as Fresh Line.
+  There is a note called Edit Reason, dressed as Quiet.
+  Keep Edit Head's wording as the edit headline of its edit.
+  Keep Former Line's wording as its edit's former line.
+  Keep Fresh Line's wording as its edit's fresh line.
+  Keep Fresh Line hidden when its edit's fresh line is "".
+  Keep Edit Reason's wording as its edit's reason.
+Inside Edit Stack:
+  Keep an edit card, dressed as Edit Kept, for each kept edit:
+    edit is the edit.
+
+A warning card is a kind of panel.
+A warning card has an edit (edit).
+Inside each warning card:
+  There is a note called Warning Head whose wording is "Has to stay", dressed as Card Title.
+  There is a note called Warning Line, dressed as Fresh Line.
+  There is a note called Warning Reason, dressed as Quiet.
+  Keep Warning Line's wording as its edit's former line.
+  Keep Warning Reason's wording as its edit's reason.
+Inside Warning Stack:
+  Keep a warning card, dressed as Edit Refused, for each refused edit:
+    edit is the edit.
+
+Keep Edits Help hidden when there is an edit.
+
+# Checking the draft. Only a draft that is understood and proved is called proved.
+
+To check the draft, giving (yes or no):
+  Let the draft be "{Draft Box's wording}".
+  Rehearse the draft and let the output be the result.
+  Let the outcome be the shift report of the output.
+  If the outcome is nothing:
+    Set Workflow News's wording to the plain message of the output.
+    The answer is no.
+  Let the breach be the broken promise of the draft.
+  If the breach is not "":
+    Set Workflow News's wording to "Refused. {the breach}".
+    The answer is no.
+  Start from the draft with the outcome.
+  Set the shown shift to the outcome.
+  Set Workflow News's wording to "Proved and rehearsed.".
+  The answer is yes.
+
+To show the first workflow:
+  Set Draft Box's wording to the first workflow.
+  Check the draft and let the fit be the result.
+  Set the first shift to the shown shift.
+
+To open the workflow:
+  If Draft Box's wording is "":
+    Show the first workflow.
+    Set Workflow News's wording to "Seven sentences. Two of them never decide anything, and one limit sends too much to one manager.".
+
+Whenever Draft Box is changed, after 500 milliseconds of stillness, stopping any earlier run:
+  Check the draft and let the fit be the result.
+
+Whenever Refine is pressed, stopping any earlier run:
+  Check the draft and let the fit be the result.
+  If the fit is no:
+    Stop.
+  Now Refine is disabled.
+  Set Workflow News's wording to "Trying one change after another. Each one is rehearsed with 240 requests.".
+  Refine the best draft.
+  Set Draft Box's wording to "{the best draft}".
+  Set the shown shift to the best shift or else the shown shift.
+  Set Workflow News's wording to "{the draft count} versions tried. {the number of kept edits} changes kept, {the contradiction count} contradictions found.".
+  Now Refine is not disabled.
+
+To work out the refine label (text):
+  If Refine is disabled:
+    The answer is "Trying version {the draft count}".
+  The answer is "Refine it".
+Keep Refine's label as the refine label.
+
+Whenever Start Again is pressed, stopping any earlier run:
+  Now Refine is not disabled.
+  Show the first workflow.
+  Set Workflow News's wording to "Back to the first workflow.".

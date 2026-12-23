@@ -1,0 +1,35 @@
+# The top of every page, and what the pages share: who is working, and how many steps can be undone.
+
+Use structured English.
+Use the page library.
+Use the looks, tickets, service level, cases and wording chapters.
+
+Let the worker (agent) be Tom.
+Let the moves (count) be 0.
+
+There is a panel called Shell, dressed as Shell.
+Inside Shell:
+  There is a header called Top, dressed as Top Bar.
+  Inside Top:
+    There is a heading called Brand whose wording is "Larkspur support" and whose level is 1, dressed as Brand.
+    There is a navigation called Page Links, dressed as Page Links.
+    Inside Page Links:
+      A link to "#/" saying "Desk", dressed as Page Link.
+      A link to "#/board" saying "Board", dressed as Page Link.
+      A link to "#/automations" saying "Automations", dressed as Page Link.
+      A link to "#/people" saying "Customers", dressed as Page Link.
+      A link to "#/numbers" saying "Numbers", dressed as Page Link.
+      A link to "#/rules" saying "Rules", dressed as Page Link.
+      A link to "#/workflow" saying "Workflow", dressed as Page Link.
+      A link to "#/attack" saying "Fool it", dressed as Page Link.
+    There is a note called Service Face, dressed as Service Mark.
+    There is a note called Clock Face, dressed as Clock.
+    There is a menu called Worker Menu whose label is "Working as" and whose hint is "Tom Reyes".
+
+Keep Clock Face's wording as "{the hour for Larkspur's clock}, {Larkspur's fund} for refunds".
+Keep Service Face's wording as the service line.
+
+A worker choice is a kind of option.
+A worker choice has a worker (agent).
+For each agent:
+  There is a new worker choice whose wording is the agent's title and whose worker is the agent and whose menu is Worker Menu.

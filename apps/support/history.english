@@ -1,0 +1,91 @@
+# Who decided what: every step of the open case, and the English sentence that did it.
+
+Use structured English.
+Use the page library.
+Use the sandbox library.
+Use the looks, tickets, sources, wording and case layout chapters.
+
+To work out the rail look (text) for a color (system) at a source (system):
+  Let the light be "".
+  If the color is the source:
+    Set the light to " On".
+  Depending on the color:
+    For rule:
+      The answer is "Rail Rule{the light}".
+    For judge:
+      The answer is "Rail Judge{the light}".
+    For model:
+      The answer is "Rail Model{the light}".
+    For person:
+      The answer is "Rail Person{the light}".
+
+Let the shown step (entry, if any) be nothing.
+
+An entry line is a kind of panel.
+An entry line has an entry (entry).
+Inside each entry line:
+  There is a note called Rail One.
+  There is a note called Rail Two.
+  There is a note called Rail Three.
+  There is a note called Rail Four.
+  There is a panel called Step Body, dressed as Step Body.
+  Inside Step Body:
+    There is a note called Mark.
+    There is a note called Words, dressed as Step Words.
+    There is a note called Step Hour, dressed as Code Tag.
+  Keep Rail One's look as the rail look for rule at its entry's source.
+  Keep Rail Two's look as the rail look for judge at its entry's source.
+  Keep Rail Three's look as the rail look for model at its entry's source.
+  Keep Rail Four's look as the rail look for person at its entry's source.
+  Keep Mark's wording as the decider for its entry's source.
+  Keep Mark's look as the mark look for its entry's source.
+  Keep Step Hour's wording as the hour for its entry's moment.
+  Keep Words's wording as its entry's wording.
+
+To work out the step look (text) of an entry:
+  If the shown step is the entry:
+    The answer is "Step Row Open".
+  The answer is "Step Row".
+
+Inside History:
+  Keep an entry line for each entry whose ticket is the shown case:
+    entry is the entry.
+    look is the step look of the entry.
+
+To quote a citation:
+  Let the body be the bundled wording of the citation's chapter or else "".
+  Let the inside (yes or no) be yes.
+  For each saying at spot in the lines of the body:
+    If the spot is more than the citation's start and the saying is not "" and the first 1 letters of the saying is not " ":
+      Set the inside to no.
+    Let the line look be "Source Line".
+    If the spot is the citation's spot:
+      Set the line look to "Source Spot".
+    If the inside is yes and the saying is not "" and the spot is at least the citation's start:
+      If the spot is the citation's start or (the spot is at least the citation's spot - 4 and the spot is at most the citation's spot + 3):
+        There is a new source line whose wording is the saying and whose look is the line look and whose panel is Source Stack.
+  Set Source Place's wording to "Line {the citation's spot} of {the citation's chapter}, as it runs here.".
+
+To show the source for an entry:
+  Set the shown step to the entry.
+  For each source line:
+    Remove the source line.
+  If there is no citation:
+    Index the program.
+  Let the hit be the origin line of the entry's wording.
+  Now Source Sheet is hidden.
+  If the hit is not nothing:
+    Now Source Sheet is not hidden.
+    Quote the hit.
+
+Whenever an entry line is pressed:
+  Show the source for the entry line's entry.
+
+To open the source for a ticket:
+  Let the choice (entry, if any) be nothing.
+  For each entry whose ticket is the ticket:
+    If the entry's source is judge and the choice is nothing:
+      Set the choice to the entry.
+  Now Source Sheet is hidden.
+  If the choice is not nothing:
+    Show the source for the choice.

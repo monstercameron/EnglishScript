@@ -348,7 +348,7 @@ Every promise gets one of three answers:
 
 **A verb is proved as if it ends.** `By the end` says what holds if the verb ends, not that it does. At runtime, a `While` that passes 1,000,000 rounds ends with a program fault (section 8.3); a static termination proof does not remove that safety cap.
 
-**The same answer every time.** The prover's limits are counted in the program's own terms, never in time or in solver steps: at most 1,024 paths before a promise and 512 unknown values at once. Past either limit, the answer is "I can't tell", naming the limit. A faster solver therefore cannot change which programs pass.
+**The same answer every time.** The prover's limits are counted in the program's own terms, never in time or in solver steps: at most 1,024 paths before a promise and 10,000 unknown values at once. Past either limit, the answer is "I can't tell", naming the limit. A faster solver therefore cannot change which programs pass.
 
 Promise failures use the **Promises** error category in section 10 and the `category` field of `--lint --json`.
 

@@ -13,6 +13,7 @@ NAME = "sandbox"
 
 SOURCE = '''
 To work out the run output (text) of a source (text) is done by the library.
+To work out the unproved output (text) of a source (text) is done by the library.
 To work out the run status (text) of a source (text) is done by the library.
 To work out the lint report (text) of a source (text) is done by the library.
 To work out the proof report (text) of a source (text) is done by the library.
@@ -30,13 +31,13 @@ def _shelf_folder():
     return cwd
 
 
-def _run_text(source):
+def _run_text(source, prove=True):
     said = []
     refusal = None
     saved_store = dict(page_lib.STORE)
     page_lib._HEADLESS_DEPTH += 1
     try:
-        program = compile_source(str(source), folder=_shelf_folder())
+        program = compile_source(str(source), folder=_shelf_folder(), prove=prove)
         program.run(out=lambda text="": said.append(str(text)), ask=lambda *_: None)
     except EnglishError as error:
         refusal = error.render()
@@ -54,6 +55,12 @@ def _run_text(source):
 
 def value_run_output(world, source):
     _, output = _run_text(source)
+    return output
+
+
+def value_unproved_output(world, source):
+    """What the program says, without proving its rules first. They are still checked while it runs."""
+    _, output = _run_text(source, prove=False)
     return output
 
 

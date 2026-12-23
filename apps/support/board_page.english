@@ -1,0 +1,156 @@
+# All cases in lanes, what will be late, and what to do first.
+
+Use structured English.
+Use the page library.
+Use the looks, tickets, service level, pipeline, wording and frame chapters.
+
+Inside Shell:
+  There is a panel called Board View, dressed as Page Pad.
+  Inside Board View:
+    There is a panel called Filters, dressed as Bar.
+    Inside Filters:
+      There is a button called Share Button whose label is "Share out the work", dressed as Main Button.
+      There is a button called Undo Button whose label is "Undo", dressed as Plain Button.
+      There is a field called Finder whose label is "Search" and whose hint is "Kettle, CASE-2, refund" and whose format is search.
+      There is a menu called Team Menu whose label is "Team" and whose hint is "Every team".
+      There is a toggle called Mine whose label is "Only mine".
+      There is a toggle called Overdue whose label is "Only late".
+    There is a note called News, dressed as Quiet.
+    There is a panel called Ahead Bar, dressed as Look Out.
+    Inside Ahead Bar:
+      There is a slider called Ahead whose label is "Look ahead, in hours" and whose minimum is 0 and whose maximum is 12 and whose step is 1 and whose level is 2.
+      There is a note called Ahead Line.
+    There is a panel called Tip Sheet, dressed as Stacked.
+    Inside Tip Sheet:
+      There is a heading called Tip Title whose wording is "Do this next" and whose level is 2, dressed as Section Title.
+      There is a panel called Tip Row, dressed as People Grid.
+    There is a panel called Lane Row, dressed as Board.
+
+# Which cases are shown.
+
+A filter choice is a kind of option.
+A filter choice has a team (team).
+Inside Team Menu:
+  For each choice in the crafts:
+    There is a new filter choice whose wording is "{the choice}" and whose team is the choice.
+
+Let the team filter (team, if any) be nothing.
+Whenever a filter choice becomes picked:
+  Set the team filter to the filter choice's team.
+
+To work out the searched words (text) of a ticket:
+  The answer is "{the ticket's code} {the ticket's sender's title} {the ticket's wording}" in lower case.
+
+To work out the match (yes or no) of a ticket:
+  If the team filter is not nothing and the ticket's team is not the team filter:
+    The answer is no.
+  If Mine is checked and the ticket's holder is not the worker:
+    The answer is no.
+  If Overdue is checked and the ticket is not late:
+    The answer is no.
+  If Finder's wording is "" or the searched words of the ticket contains (Finder's wording in lower case):
+    The answer is yes.
+  The answer is no.
+
+A ticket is wanted when the match of the ticket is yes.
+
+# The lanes.
+
+A ticket card is a kind of panel.
+A ticket card has a ticket (ticket).
+Inside each ticket card:
+  There is a panel called Card Top, dressed as Row Ends.
+  Inside Card Top:
+    There is a note called Code, dressed as Code Tag.
+    There is a badge called Urgency whose wording is "", dressed as Calm Tag.
+  There is a heading called Gist whose wording is "" and whose level is 3, dressed as Card Title.
+  There is a note called Buyer, dressed as Quiet.
+  There is a panel called Card Foot, dressed as Row Ends.
+  Inside Card Foot:
+    There is a badge called Also whose wording is "", dressed as Plain Tag.
+    There is a note called Promise, dressed as Quiet.
+  Keep Code's wording as its ticket's code.
+  Keep Urgency's wording as "{its ticket's urgency or else low}".
+  Keep Urgency's look as the urgency look of its ticket.
+  Keep Urgency hidden when its ticket is not urgent.
+  Keep Gist's wording as the headline of its ticket.
+  Keep Buyer's wording as "{its ticket's sender's title}, {its ticket's mood or else calm}".
+  Keep Also's wording as the state line of its ticket.
+  Keep Also's look as the state look of its ticket.
+  Keep Promise's wording as the promise line of its ticket.
+  Keep Promise's look as the promise look of its ticket.
+  Keep Promise hidden when its ticket's stage is solved.
+
+Whenever a ticket card is pressed:
+  Go to "/case/{the ticket card's ticket's code}".
+
+A lane is a kind of panel.
+A lane has a permanent stage (stage) and a caption (text).
+Inside each lane:
+  There is a heading called Lane Caption whose wording is "" and whose level is 2, dressed as Lane Title.
+  Keep Lane Caption's wording as "{its caption}  {the number of tickets whose stage is its stage}".
+  Keep a ticket card, dressed as Ticket, for each wanted ticket whose stage is its stage in order of due:
+    ticket is the ticket.
+
+Inside Lane Row:
+  There is a lane called Checking Lane whose stage is checking and whose caption is "Needs a person", dressed as Lane.
+  There is a lane called Ready Lane whose stage is ready and whose caption is "Ready", dressed as Lane.
+  There is a lane called Working Lane whose stage is working and whose caption is "Being worked on", dressed as Lane.
+  There is a lane called Waiting Lane whose stage is waiting and whose caption is "Waiting for the customer", dressed as Lane.
+  There is a lane called Solved Lane whose stage is solved and whose caption is "Solved", dressed as Lane.
+
+# What will happen if nobody acts, tried on a copy of the desk.
+
+To look ahead by a stretch (count):
+  Imagine idle (number):
+    Pass the stretch.
+    The answer is the number of late tickets.
+  Imagine shared (number):
+    Share out the work.
+    Pass the stretch.
+    The answer is the number of late tickets whose holder is nothing.
+  Adapt idle to reality and let the late count be the result where:
+    The late count is at least 0.
+  Adapt shared to reality and let the lonely count be the result where:
+    The lonely count is at least 0.
+  Let the moment be Larkspur's clock + the stretch.
+  Let the failure count be the number of tardy tickets + the late count.
+  Let the level be the service level for the number of timely tickets with the failure count.
+  Set Ahead Line's wording to "At {the hour for the moment}, {the late count} would be late if nobody acts, and the SLA would be at {the level}. Share out the work, and {the lonely count} of them would still have nobody.".
+
+To look out:
+  If Ahead's level is 0:
+    Set Ahead Line's wording to "Move it to see what is late by then.".
+  Otherwise:
+    Look ahead by (Ahead's level * 60) as a count or else 0.
+Whenever Ahead becomes changed:
+  Look out.
+Look out.
+
+# What to do first.
+
+To work out the place (number) of a ticket:
+  Let the count so far be 0.
+  For each other in tickets whose stage is one of checking or ready:
+    If the other's best move is not nothing and (the other's due or else 9999) is less than (the ticket's due or else 9999):
+      Add 1 to the count so far.
+  The answer is the count so far.
+
+A ticket is undecided when its best move is not nothing and its stage is one of checking or ready.
+A ticket is pressing when it is undecided and its place is less than 3.
+
+A tip card is a kind of panel.
+A tip card has a ticket (ticket).
+Inside each tip card:
+  There is a heading called Tip Gist whose wording is "" and whose level is 3, dressed as Card Title.
+  There is a note called Tip Step, dressed as Tip Step.
+  There is a note called Tip Why, dressed as Quiet.
+  Keep Tip Gist's wording as "{its ticket's code}  {its ticket's gist or else its ticket's code}".
+  Keep Tip Step's wording as the next line of its ticket.
+  Keep Tip Why's wording as "{its ticket's outlook} content after it. {the promise line of its ticket}.".
+Inside Tip Row:
+  Keep a tip card, dressed as Ticket, for each pressing ticket in order of due:
+    ticket is the ticket.
+Keep Tip Sheet hidden when there is no undecided ticket.
+Whenever a tip card is pressed:
+  Go to "/case/{the tip card's ticket's code}".

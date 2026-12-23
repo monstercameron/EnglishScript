@@ -92,22 +92,12 @@ There is a courier called Swift Post whose title is "Swift Post".
 There is a desk called Larkspur whose clock is 540 and whose fund is $600.
 
 A ticket is open when its stage is not solved.
-A ticket is late when its due is not nothing and its stage is not solved and its due is less than Larkspur's clock.
+A ticket is critical when its urgency is critical.
+A ticket is closed when its stage is solved.
 The load of an agent is the number of tickets whose holder is the agent and whose stage is working.
 
-The promised waits give a wait (count) for an urgency (urgency) on a plan (plan):
-  critical on guest gives 60.
-  critical on member gives 45.
-  critical on business gives 30.
-  high on guest gives 240.
-  high on member gives 180.
-  high on business gives 90.
-  normal on guest gives 1440.
-  normal on member gives 960.
-  normal on business gives 480.
-  low on guest gives 2880.
-  low on member gives 2880.
-  low on business gives 1440.
+To pass a stretch (count):
+  Add the stretch to Larkspur's clock.
 
 To note a wording (text) from a source (system) on a ticket:
   There is a new entry whose ticket is the ticket and whose moment is Larkspur's clock and whose source is the source and whose wording is the wording.
@@ -189,6 +179,8 @@ To settle alone a ticket for a purchase with an amount (payment):
     Fail because "This ticket is not ready.".
   If the amount is more than $40:
     Fail because "That is too much for the autopilot.".
+  If the purchase's refunded is more than $0:
+    Fail because "The autopilot pays an order back only once.".
   Let the leave be the refund leave of the purchase for the ticket's sender's plan with the amount.
   If the leave is no:
     Fail because "A lead has to sign this one.".

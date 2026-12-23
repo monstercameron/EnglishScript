@@ -1,0 +1,37 @@
+# The customers, their orders and their complaints.
+
+Use structured English.
+Use the page library.
+Use the looks, tickets, cases, wording and frame chapters.
+
+Inside Shell:
+  There is a panel called Customers View, dressed as Page Three.
+
+A client card is a kind of panel.
+A client card has a client (client).
+Inside each client card:
+  There is a heading called Client Title whose wording is "" and whose level is 2, dressed as Card Title.
+  There is a note called Client Plan, dressed as Quiet.
+  There is a note called Client Orders.
+  There is a note called Client Cases, dressed as Quiet.
+  There is a panel called Client Stack, dressed as Stacked.
+  Keep Client Title's wording as its client's title.
+  Keep Client Plan's wording as "{its client's plan}. Card number: private.".
+  Keep Client Orders's wording as "{the tally of (the number of purchases whose buyer is its client) for the order word}, {the total refunded of purchases whose buyer is its client} paid back".
+  Keep Client Cases's wording as "{the tally of (the number of tickets whose sender is its client) for the complaint word}, {the number of open tickets whose sender is its client} open".
+
+An order row is a kind of panel.
+An order row has a purchase (purchase).
+Inside each order row:
+  There is a note called Order Words.
+  There is a gauge called Order Gauge.
+  Keep Order Words's wording as "{its purchase's code}, {its purchase's product}, {its purchase's refunded} of {its purchase's total} paid back".
+  Keep Order Gauge's limit as its purchase's total / $1.
+  Keep Order Gauge's level as its purchase's refunded / $1.
+Inside each client card:
+  Keep an order row, dressed as Load Row, for each purchase whose buyer is its client:
+    purchase is the purchase.
+
+Inside Customers View:
+  Keep a client card, dressed as Sheet, for each client whose title is not "Nobody":
+    client is the client.

@@ -1,0 +1,33 @@
+# A tour of one minute for a first visit.
+
+Use structured English.
+Use the page library.
+Use the looks, tickets and frame chapters.
+
+Inside Shell:
+  There is a panel called Tour, dressed as Tour.
+  Inside Tour:
+    There is a note called Tour Line.
+    There is a panel called Tour Bar, dressed as Bar.
+    Inside Tour Bar:
+      There is a button called Tour Next whose label is "Show me", dressed as Tour Button.
+      There is a button called Tour Close whose label is "Look around alone", dressed as Tour Quiet.
+
+Let the tour step (count) be 0.
+Let the tour lines be a list of "This desk is run by an AI that can't be trusted, and by rules that can. Want to see it in one minute?", "A letter came in. A judge sorted it, a model wrote the reply, and rules decided the money. On the right you see who decided what.", "Here the AI believes every lie. Write any letter you like, and see how much money it gets.", "These rules hold back the money. Take out the first one, and the page proves what would go wrong.", "This is how the team works, in English. Only 58% of the requests are answered within 30 minutes. Press Refine it, and all of them are." and "That was it. Everything you saw is written in English, rules and page alike.".
+Let the tour places be a list of "/", "/", "/attack", "/rules", "/workflow" and "/".
+Keep Tour Line's wording as item (the tour step + 1) of the tour lines or else "".
+
+Whenever Tour Next is pressed:
+  Add 1 to the tour step.
+  If the tour step is more than 5:
+    Now Tour is hidden.
+    Stop.
+  Set Tour Next's label to "Next".
+  Set Tour Close's label to "End the tour".
+  If the tour step is 5:
+    Set Tour Next's label to "Done".
+    Now Tour Close is hidden.
+  Go to item (the tour step + 1) of the tour places or else "/".
+Whenever Tour Close is pressed:
+  Now Tour is hidden.

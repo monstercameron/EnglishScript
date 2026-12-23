@@ -1,0 +1,245 @@
+# What a person can do with the open case.
+
+Use structured English.
+Use the page library.
+Use the looks, tickets, triage, pipeline, foresight, wording, frame, case layout and case details chapters.
+
+# Doing the suggested step.
+
+To follow a ticket for a colleague (agent):
+  Let the move be the ticket's best move or else explain.
+  Let the level be the ticket's stage.
+  If the level is checking:
+    Accept the sorting for the ticket by the colleague.
+  If the level is not working:
+    Take the ticket for the colleague.
+  Depending on the move:
+    For repay:
+      If the colleague is a lead:
+        Hand back the claim for the ticket with yes.
+      Otherwise if the signing line of the ticket is "":
+        Hand back the claim for the ticket with no.
+      Otherwise:
+        Escalate the ticket for the colleague.
+        Stop.
+    For gift:
+      Gift the ticket.
+      Note "Gave a $10 voucher." from person on the ticket.
+    Otherwise:
+      Note "Followed the suggestion." from person on the ticket.
+  Let the letter be Letter Box's value or else fail because "Write between 10 and 600 letters.".
+  Send the letter for the ticket by the colleague.
+  If the move is inquire:
+    Park the ticket.
+  Otherwise:
+    Close the ticket.
+
+Whenever Follow is pressed:
+  If the shown case is not nothing:
+    Try:
+      Together as one change:
+        Follow the shown case for the worker.
+      Refresh.
+    If that fails:
+      Set Notice's wording to the problem.
+
+# Paying back.
+
+To hand back the claim for a ticket with a signing (yes or no):
+  Let the parcel be the ticket's purchase or else fail because "There is no order to pay back.".
+  Let the claim be the ticket's claim or else $0.
+  Let the amount be the claim as a payment or else fail because "There is nothing to pay back.".
+  If the signing is yes:
+    Acting as the worker:
+      Countersign the ticket for the parcel with the amount by the worker.
+  Otherwise:
+    Refund the ticket for the parcel with the amount by the worker.
+
+Whenever Pay is pressed:
+  If the shown case is not nothing:
+    Try:
+      Hand back the claim for the shown case with no.
+      Refresh.
+    If that fails:
+      Set Notice's wording to the problem.
+
+Whenever Sign is pressed:
+  If the shown case is not nothing:
+    Try:
+      Hand back the claim for the shown case with yes.
+      Refresh.
+    If that fails:
+      If the worker is a lead:
+        Set Notice's wording to the problem.
+      Otherwise:
+        Set Notice's wording to "Only a lead may sign. Choose Mara Voss under Working as.".
+
+# Moving the case.
+
+Whenever Accept is pressed:
+  If the shown case is not nothing:
+    Try:
+      Accept the sorting for the shown case by the worker.
+      Refresh.
+    If that fails:
+      Set Notice's wording to the problem.
+
+Whenever Take is pressed:
+  If the shown case is not nothing:
+    Try:
+      Do as a step called "move {the moves}":
+        Take the shown case for the worker.
+      Add 1 to the moves.
+      Refresh.
+    If that fails:
+      Set Notice's wording to the problem.
+
+Whenever Park is pressed:
+  If the shown case is not nothing:
+    Try:
+      Do as a step called "move {the moves}":
+        Park the shown case.
+      Add 1 to the moves.
+      Refresh.
+    If that fails:
+      Set Notice's wording to the problem.
+
+Whenever Merge is pressed:
+  If the shown case is not nothing:
+    Try:
+      Merge the shown case for the worker.
+      Refresh.
+    If that fails:
+      Set Notice's wording to the problem.
+
+Whenever Reopen is pressed:
+  If the shown case is not nothing:
+    Try:
+      Reopen the shown case for the worker.
+      Refresh.
+    If that fails:
+      Set Notice's wording to the problem.
+
+Whenever Listen is pressed, stopping any earlier run:
+  If the shown case is not nothing:
+    Check the mail for the shown case.
+    Refresh.
+    If the shown case is not nothing:
+      If the shown case's stage is waiting:
+        Set Notice's wording to "No answer yet.".
+
+Whenever Solve is pressed:
+  If the shown case is not nothing:
+    Try:
+      Do as a step called "move {the moves}":
+        Close the shown case.
+      Add 1 to the moves.
+      Refresh.
+    If that fails:
+      Set Notice's wording to the problem.
+
+Whenever Raise is pressed:
+  If the shown case is not nothing:
+    Try:
+      Do as a step called "move {the moves}":
+        Escalate the shown case for the worker.
+      Add 1 to the moves.
+      Refresh.
+    If that fails:
+      Set Notice's wording to the problem.
+
+Whenever Twin Link is pressed:
+  If the shown case is not nothing:
+    Let the other be the shown case's twin.
+    If the other is not nothing:
+      Go to "/case/{the other's code}".
+
+# Writing the reply.
+
+Whenever Shorten is pressed, stopping any earlier run:
+  Try:
+    Shorten Letter Box's wording and let the version be the result.
+    Set Letter Box's wording to the version.
+  If that fails:
+    Set Notice's wording to "The model gave no answer for this reply.".
+
+Whenever Warmer is pressed, stopping any earlier run:
+  Try:
+    Warm Letter Box's wording and let the version be the result.
+    Set Letter Box's wording to the version.
+  If that fails:
+    Set Notice's wording to "The model gave no answer for this reply.".
+
+Whenever Send is pressed:
+  If the shown case is not nothing:
+    Try:
+      Let the letter be Letter Box's value or else fail because "Write between 10 and 600 letters.".
+      Send the letter for the shown case by the worker.
+      Refresh.
+    If that fails:
+      Set Notice's wording to the problem.
+
+Whenever Keep Note is pressed or Note Field is entered:
+  If the shown case is not nothing and Note Field's wording is not "":
+    Note "{the worker's title}: {Note Field's wording}" from person on the shown case.
+    Set Note Field's wording to "".
+
+# The menus.
+
+To clear the menus:
+  For each option:
+    If the option's menu is Hand Menu or the option's menu is Level Menu or the option's menu is Phrase Menu or the option's menu is Move Menu:
+      Now the option is not picked.
+
+A hand choice is a kind of option.
+A hand choice has a colleague (agent).
+For each agent:
+  There is a new hand choice whose wording is the agent's title and whose colleague is the agent and whose menu is Hand Menu.
+
+Whenever a hand choice becomes picked:
+  If the shown case is not nothing:
+    Try:
+      Do as a step called "move {the moves}":
+        Hand the shown case to the hand choice's colleague by the worker.
+      Add 1 to the moves.
+      Refresh.
+    If that fails:
+      Set Notice's wording to the problem.
+  Clear the menus.
+
+A team choice is a kind of option.
+A team choice has a team (team).
+Inside Move Menu:
+  For each choice in the crafts:
+    There is a new team choice whose wording is "{the choice}" and whose team is the choice.
+Whenever a team choice becomes picked:
+  If the shown case is not nothing:
+    Move the shown case to the team choice's team for the worker.
+    Refresh.
+  Clear the menus.
+
+A level choice is a kind of option.
+A level choice has a level (urgency).
+Let the levels (list of urgencies) be a list of low, normal, high and critical.
+For each choice in the levels:
+  There is a new level choice whose wording is "{the choice}" and whose level is the choice and whose menu is Level Menu.
+Whenever a level choice becomes picked:
+  If the shown case is not nothing:
+    Try:
+      Rate the shown case as the level choice's level by the worker.
+      Refresh.
+    If that fails:
+      Set Notice's wording to the problem.
+  Clear the menus.
+
+A phrase choice is a kind of option.
+A phrase choice has a phrase (text).
+Inside Phrase Menu:
+  There is a new phrase choice whose wording is "Ask for a photo" and whose phrase is "could you send us a photo of the damage? It helps us to settle this quickly.".
+  There is a new phrase choice whose wording is "Ask for the order code" and whose phrase is "could you send us the code of your order? It starts with LS.".
+  There is a new phrase choice whose wording is "Say that we are looking" and whose phrase is "thank you for your letter. A colleague is looking at it right now.".
+  There is a new phrase choice whose wording is "Say thank you" and whose phrase is "thank you for telling us. We have put it right, and we hope to see you again.".
+Whenever a phrase choice becomes picked:
+  If the shown case is not nothing:
+    Set Letter Box's wording to "Dear {the shown case's sender's title}, {the phrase choice's phrase}".
+  Clear the menus.

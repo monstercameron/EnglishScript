@@ -1,0 +1,97 @@
+# Letters arrive, one by one or by themselves, and a visitor can write one.
+
+Use structured English.
+Use the page library.
+Use the looks, tickets, cases, triage, pipeline, wording and frame chapters.
+Use the board page, case layout, history, case details and automations page chapters.
+
+Let the case count (count) be 0.
+
+To admit a wording (text) from a sender (client):
+  Add 1 to the case count.
+  Let the arrival be a new ticket whose code is "CASE-{the case count}" and whose sender is the sender and whose wording is the wording and whose opened is Larkspur's clock and whose stage is arrived.
+  Note "The complaint came in." from person on the arrival.
+  If the shown case is nothing:
+    Bring up the arrival.
+  If Autopilot is checked:
+    Triage the arrival with yes.
+  Otherwise:
+    Triage the arrival with no.
+  If Dispatch is checked:
+    Dispatch the arrival.
+  Look out.
+  If the shown case is the arrival:
+    Bring up the arrival.
+    Open the source for the arrival.
+
+To open the next letter:
+  For each envelope:
+    If the envelope is not opened:
+      Now the envelope is opened.
+      Admit the envelope's wording from the envelope's sender.
+      Stop.
+
+To run the desk for a stretch (count):
+  Pass the stretch.
+  Sweep the waiting tickets.
+  For each ticket whose stage is waiting:
+    If (the ticket's pause time or else Larkspur's clock) + 15 is at most Larkspur's clock:
+      Check the mail for the ticket.
+  Open the next letter.
+  Look out.
+
+Keep Next Letter disabled when every envelope is opened.
+
+Whenever Next Letter is pressed, stopping any earlier run:
+  Set News's wording to "Reading the next complaint.".
+  Run the desk for 7.
+  Set News's wording to "".
+
+Whenever Arrivals becomes checked:
+  Meanwhile:
+    Run the desk for 9.
+    Every 4 seconds until Arrivals is not checked:
+      Run the desk for 9.
+
+# Writing a complaint.
+
+To work out the first guess (text) of a wording (text):
+  For each word in the words of (the wording in lower case):
+    Let the sign row be the word signs for the word.
+    If the sign row is not nothing:
+      The answer is "Sounds like {the sign row's team}.".
+  The answer is "".
+
+There is a dialog called Writer whose title is "A new complaint", dressed as Sheet.
+A sender choice is a kind of option.
+A sender choice has a client (client).
+Inside Writer:
+  There is a heading called Writer Title whose wording is "A new complaint" and whose level is 2, dressed as Section Title.
+  There is a note called Writer Help whose wording is "On the public page the answers are recorded for ten letters only. Yours is sorted by its words there and waits for a person.", dressed as Quiet.
+  There is a menu called Sender Menu whose label is "Customer" and whose hint is "Ada Quill".
+  There is an editor called Complaint Box whose label is "What went wrong?" and whose hint is "What went wrong?" and whose line count is 5, expecting a message.
+  There is a note called Writer Guess, dressed as Good Text.
+  There is a panel called Writer Bar, dressed as Bar.
+  Inside Writer Bar:
+    There is a button called Send Off whose label is "Send it in", dressed as Main Button.
+    There is a button called Shut whose label is "Close", dressed as Plain Button.
+For each client whose title is not "Nobody":
+  There is a new sender choice whose wording is the client's title and whose client is the client and whose menu is Sender Menu.
+Keep Send Off disabled when Complaint Box is not valid.
+Keep Writer Guess's wording as the first guess of Complaint Box's wording.
+
+Whenever Fresh Complaint is pressed:
+  Now Writer is opened.
+
+Whenever Shut is pressed:
+  Now Writer is not opened.
+
+Whenever Send Off is pressed, stopping any earlier run:
+  Let the sender (client) be Ada.
+  For each picked sender choice:
+    Set the sender to the sender choice's client.
+  Let the complaint words be Complaint Box's wording.
+  Now Writer is not opened.
+  Set Complaint Box's wording to "".
+  Pass 1.
+  Admit the complaint words from the sender.

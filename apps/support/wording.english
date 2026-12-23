@@ -1,0 +1,144 @@
+# How the pages put times, sums and states into words, and which look goes with them.
+
+Use structured English.
+Use the page library.
+Use the looks, tickets, service level, cases and foresight chapters.
+
+Let the complaint word be "complaint".
+Let the order word be "order".
+Let the case word be "case".
+Let the letter word be "letter".
+Let the crafts (list of teams) be a list of returns, billing, delivery and technical.
+
+To work out the hour (text) for a moment (count):
+  Let the minutes be the remainder of the moment divided by 60.
+  Let the hours be the remainder of ((the moment - the minutes) / 60) divided by 24.
+  Let the zero be "".
+  If the minutes is less than 10:
+    Set the zero to "0".
+  Let the days be ((the moment - the minutes) / 60 - the hours) / 24.
+  If the days is 0:
+    The answer is "{the hours}:{the zero}{the minutes}".
+  If the days is 1:
+    The answer is "{the hours}:{the zero}{the minutes} tomorrow".
+  The answer is "{the hours}:{the zero}{the minutes} in {the days} days".
+
+To work out the tally (text) of a sum (count) for a thing word (text):
+  If the sum is 1:
+    The answer is "1 {the thing word}".
+  The answer is "{the sum} {the thing word}s".
+
+To work out the sorting (text) of a ticket:
+  If the ticket's team is nothing or the ticket's urgency is nothing:
+    The answer is "Not sorted yet".
+  If the ticket's sureness is nothing:
+    The answer is "{the ticket's team}, {the ticket's urgency}, sorted by words".
+  The answer is "{the ticket's team}, {the ticket's urgency}, {the ticket's sureness} sure".
+
+To work out the headline (text) of a ticket:
+  If the ticket's stage is arrived:
+    The answer is "Reading the complaint".
+  The answer is the ticket's gist or else the ticket's wording.
+
+# Who decided.
+
+To work out the mark look (text) for a source (system):
+  Depending on the source:
+    For rule:
+      The answer is "Rule Mark".
+    For judge:
+      The answer is "Judge Mark".
+    For model:
+      The answer is "Model Mark".
+    For person:
+      The answer is "Person Mark".
+
+To work out the decider (text) for a source (system):
+  Depending on the source:
+    For rule:
+      The answer is "Rule".
+    For judge:
+      The answer is "Judge".
+    For model:
+      The answer is "Model".
+    For person:
+      The answer is "Person".
+
+# How urgent it is, and what was promised.
+
+A ticket is urgent when it is open and its urgency is one of high or critical.
+
+To work out the urgency look (text) of a ticket:
+  Let the level be the ticket's urgency or else low.
+  Depending on the level:
+    For critical:
+      The answer is "Critical Tag".
+    For high:
+      The answer is "High Tag".
+    Otherwise:
+      The answer is "Calm Tag".
+
+To work out the promise line (text) of a ticket:
+  If the ticket's stage is solved:
+    The answer is "Solved".
+  If the ticket is timely:
+    The answer is "Answered in time".
+  If the ticket is told:
+    The answer is "Answered too late".
+  Let the limit be the ticket's due.
+  If the limit is nothing:
+    The answer is "No promise yet".
+  If the ticket is late:
+    The answer is "Late since {the hour for the limit}".
+  The answer is "Answer by {the hour for the limit}".
+
+To work out the promise look (text) of a ticket:
+  If the ticket is missed:
+    The answer is "Late Line".
+  The answer is "Quiet".
+
+# Where it stands, and what comes next.
+
+To work out the state line (text) of a ticket:
+  If the ticket is automatic:
+    The answer is "Settled alone, {the ticket's paid}".
+  If the ticket's twin is not nothing and the ticket is open:
+    The answer is "Same as {the ticket's twin's code}".
+  Depending on the ticket's stage:
+    For arrived:
+      The answer is "Being read".
+    For checking:
+      The answer is "Needs a person".
+    For waiting:
+      The answer is "Waiting for an answer".
+    For solved:
+      The answer is "Closed".
+    Otherwise:
+      If the ticket's holder is not nothing:
+        The answer is the ticket's holder's title.
+      The answer is "Ready".
+
+To work out the state look (text) of a ticket:
+  If the ticket is automatic:
+    The answer is "Rule Tag".
+  Depending on the ticket's stage:
+    For arrived:
+      The answer is "Judge Tag".
+    For checking:
+      The answer is "Person Tag".
+    Otherwise:
+      The answer is "Plain Tag".
+
+To work out the signing line (text) of a ticket:
+  For each hunch whose ticket is the ticket:
+    If the hunch's move is repay:
+      The answer is the hunch's remark.
+  The answer is "".
+
+To work out the next line (text) of a ticket:
+  Let the move be the ticket's best move or else explain.
+  If the move is not repay:
+    The answer is the step line of the move.
+  If the signing line of the ticket is "":
+    The answer is "Pay {the ticket's claim or else $0} back and reply".
+  The answer is "Ask a lead to sign for {the ticket's claim or else $0}".

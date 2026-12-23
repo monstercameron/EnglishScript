@@ -2325,6 +2325,17 @@ class Expr:
         self.origin_parts = ()
 
 
+def react_from(world, before, line):
+    """Carry out the reactions to what changed since `before`, naming the sentence that set them off."""
+    try:
+        world.react(before)
+    except EnglishError as error:
+        # A problem in a reaction is a problem in the sentence that set it off.
+        if line is not None and error.line is not None and error.line is not line and len(error.trace) < 5:
+            error.trace.append(line)
+        raise
+
+
 class Sentence:
     """A cursor over one sentence's tokens."""
 
@@ -8972,6 +8983,15 @@ class Compiler:
             expr.target = ("item", items, number)
         return expr
 
+    def first_item(self, items):
+        """The first item of a list, if there is one, for '<list> starts with <item>'."""
+        lf = items.fn
+        first = Expr(opt(item_type(items.type)), lambda env: next(iter(lf(env)), None))
+        first.text, first.span = f"the first item of {items.text}", items.span
+        self.propagate_privacy(first, items)
+        self.described(first, "item of", items.sym, SConst(Fraction(1), "number"))
+        return first
+
     def text_letter(self, s, col, number, text):
         """'letter <number> of <text>': that letter, if there is one (numbered from 1)."""
         self.need(s, number)
@@ -10051,6 +10071,8 @@ class Compiler:
                     s.next()
                 if s.at_word("a", "an") and words[0] != "comes" and self.pattern_ahead(s, 1):
                     return self.pattern_test(s, left, " ".join(words), " ".join(words))
+                if words[0] == "starts" and is_list(left.type):
+                    return self.compare(s, "=", self.as_it_is(self.first_item(left)), self.expr(s))
                 return self.text_test(s, " ".join(words), left, self.expr(s))
         for words, phrase in ((("does", "not", "contain"), "contains"), (("does", "not", "start", "with"), "starts with"),
                               (("does", "not", "end", "with"), "ends with")):
@@ -12273,13 +12295,7 @@ class Compiler:
                 return
             before = world.noting(focus(env) if focus is not None else None)
             fn(env)
-            try:
-                world.react(before)
-            except EnglishError as error:
-                # A problem in a reaction is a problem in the sentence that set it off.
-                if line is not None and error.line is not None and error.line is not line and len(error.trace) < 5:
-                    error.trace.append(line)
-                raise
+            react_from(world, before, line)
         step.sym = getattr(fn, "sym", None)
         if step.sym is not None:
             detailed(step.sym, watched=True, focus=getattr(fn, "focus_sym", None))
@@ -12289,6 +12305,22 @@ class Compiler:
                 env.world.changed = True
                 await waits(env)
             step.waits = waiting
+        return step
+
+    @staticmethod
+    def watched_late(apply, line):
+        """Like watched, for a sentence that often changes nothing: `apply(env, changing)` calls
+        `changing()` just before each change, and what fits is noted only at the first one."""
+        def step(env):
+            world, before = env.world, []
+
+            def changing():
+                world.changed = True
+                if world.reactions and not before:
+                    before.append(world.noting())
+            apply(env, changing)
+            for noted in before:
+                react_from(world, noted, line)
         return step
 
     @staticmethod
@@ -20017,13 +20049,14 @@ class Compiler:
         vf, kind = value.fn, K.name
         ftype = want
 
-        def set_one(world, thing, env, bucket):
+        def set_one(world, thing, env, bucket, changing):
             new = vf(env)
             old = thing.fields[fname]
             if (old is new) if isinstance(new, Thing) or isinstance(old, Thing) else (old == new):
                 return
             if isinstance(new, Thing):
                 alive(new)
+            changing()
             thing.fields[fname] = new
             for rule in world.rules_for(thing.kind):
                 if not rule.fn(world, thing):
@@ -20044,12 +20077,12 @@ class Compiler:
                 part = env.get(part_slot)
                 bucket = []
 
-                def run_one(inner_env):
+                def run_one(inner_env, changing):
                     if inst.removed or part.removed:
                         return
-                    set_one(inner_env.world, part, inner_env, bucket)
+                    set_one(inner_env.world, part, inner_env, bucket, changing)
 
-                watched = self.watched(run_one, line)
+                watched = self.watched_late(run_one, line)
 
                 def keeper(world):
                     if inst.removed or part.removed:
@@ -20066,18 +20099,18 @@ class Compiler:
 
         changes = []
 
-        def apply(env):
+        def apply(env, changing):
             world = env.world
             if each:
                 for thing in list(world.things.get(kind, ())):
                     if not thing.removed:
                         inner = Env(env)
                         inner.vars[kind] = thing
-                        set_one(world, thing, inner, changes)
+                        set_one(world, thing, inner, changes, changing)
             else:
                 thing = world.named.get(thing_slot)
                 if thing is not None and not thing.removed:
-                    set_one(world, thing, env, changes)
+                    set_one(world, thing, env, changes, changing)
         kept_step = self.keeper_step(line, apply, changes)
         detailed(kept_step.sym, sentence="keep_field", kind=K.name, prop=fname, thing_slot=thing_slot,
                  value=value.sym, val_type=want)
@@ -20168,15 +20201,16 @@ class Compiler:
                 part = env.get(part_slot)
                 bucket = []
 
-                def run_one(inner_env):
+                def run_one(inner_env, changing):
                     if inst.removed or part.removed:
                         return
                     fits = bool(cf(inner_env))
                     if fits != (mark in part.marks):
+                        changing()
                         inner_env.world.mark(part, mark, fits)
                         bucket.append(f"{part.name} being {name}")
 
-                watched = self.watched(run_one, line)
+                watched = self.watched_late(run_one, line)
 
                 def keeper(world):
                     if inst.removed or part.removed:
@@ -20193,7 +20227,7 @@ class Compiler:
 
         changes = []
 
-        def apply(env):
+        def apply(env, changing):
             if thing_slot is None:
                 for thing in list(env.world.things.get(kind, ())):
                     if thing.removed:
@@ -20202,6 +20236,7 @@ class Compiler:
                     inner.vars[kind] = thing
                     fits = bool(cf(inner))
                     if fits != (mark in thing.marks):
+                        changing()
                         env.world.mark(thing, mark, fits)
                         changes.append(f"{thing.name} being {name}")
             else:
@@ -20209,6 +20244,7 @@ class Compiler:
                 if thing is not None and not thing.removed:
                     fits = bool(cf(env))
                     if fits != (mark in thing.marks):
+                        changing()
                         env.world.mark(thing, mark, fits)
                         changes.append(f"{thing.name} being {name}")
         kept_step = self.keeper_step(line, apply, changes)
@@ -20475,8 +20511,8 @@ class Compiler:
 
     def keeper_step(self, line, apply, changes):
         """The step of a "Keep" sentence: from here on, `apply` keeps the value in step
-        at the end of each turn; its changes set off reactions (watched)."""
-        watched = self.watched(apply, line)
+        at the end of each turn; its changes set off reactions (watched_late)."""
+        watched = self.watched_late(apply, line)
 
         def keeper(world):
             changes.clear()

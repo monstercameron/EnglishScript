@@ -1,0 +1,53 @@
+# The queue: the open letters, the one due first on top, and the closed ones below.
+
+Use structured English.
+Use the page library.
+Use the looks, tickets, wording and case layout chapters.
+
+A queue row is a kind of panel.
+A queue row has a ticket (ticket).
+Inside each queue row:
+  There is a panel called Row Top, dressed as Row Ends.
+  Inside Row Top:
+    There is a note called Row Buyer, dressed as Quiet.
+    There is a badge called Row Level whose wording is "", dressed as Calm Tag.
+  There is a note called Row Gist, dressed as Row Gist.
+  There is a panel called Row Foot, dressed as Row Ends.
+  Inside Row Foot:
+    There is a badge called Row State whose wording is "", dressed as Plain Tag.
+    There is a note called Row Promise, dressed as Quiet.
+  Keep Row Buyer's wording as its ticket's sender's title.
+  Keep Row Level's wording as "{its ticket's urgency or else low}".
+  Keep Row Level's look as the urgency look of its ticket.
+  Keep Row Level hidden when its ticket is not urgent.
+  Keep Row Gist's wording as its ticket's gist or else its ticket's wording.
+  Keep Row State's wording as the state line of its ticket.
+  Keep Row State's look as the state look of its ticket.
+  Keep Row Promise's wording as the promise line of its ticket.
+  Keep Row Promise's look as the promise look of its ticket.
+  Keep Row Promise hidden when its ticket's stage is solved.
+
+To work out the row look (text) of a ticket:
+  If the shown case is the ticket:
+    The answer is "Queue Row Open".
+  The answer is "Queue Row".
+
+Inside Queue Stack:
+  Keep a queue row for each open ticket in order of due:
+    ticket is the ticket.
+    look is the row look of the ticket.
+Inside Done Stack:
+  Keep a queue row for each closed ticket:
+    ticket is the ticket.
+    look is the row look of the ticket.
+Keep Done Title hidden when there is no closed ticket.
+Whenever a queue row is pressed:
+  Go to "/case/{the queue row's ticket's code}".
+
+To work out the greeting (text) for a crowd (count):
+  If the crowd is 0:
+    The answer is "The shop opens. The letters are about to arrive.".
+  Let the settled count be the number of automatic tickets.
+  Let the stopped count be the number of tickets whose stage is checking.
+  The answer is "{the tally of the crowd for the letter word} read. {the settled count} settled with no person. {the stopped count} stopped for you to check.".
+Keep Day Line's wording as the greeting for the number of tickets.

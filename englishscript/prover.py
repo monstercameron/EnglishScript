@@ -23,7 +23,7 @@ from ._undo_syntax import SUndoStep
 
 
 MAX_PATHS = 1024
-MAX_UNKNOWNS = 512
+MAX_UNKNOWNS = 10_000
 _MISSING = object()
 
 
@@ -2090,6 +2090,8 @@ class Verifier:
         self.paired = None
         self.results = []
         self.rule_checked = {}
+        self.kind_lines = {}
+        self.fields_holding = {}
         self.rule_broken = {}
         self.path_budget = MAX_PATHS
         self.placing_items = False
@@ -2997,13 +2999,21 @@ class Verifier:
         return rules
 
     def _is_subkind(self, sub, anc):
-        cur = sub
-        while cur is not None:
-            if cur == anc:
-                return True
-            K = self.compiler.kinds.get(cur)
-            cur = K.parent if K is not None else None
-        return False
+        if sub is None:
+            return False
+        line = self.kind_lines.get(sub)
+        if line is None:
+            line = self.kind_lines[sub] = self._kind_line(sub)
+        return anc in line
+
+    def _kind_line(self, kind):
+        """A kind with every kind above it."""
+        line = []
+        while kind is not None:
+            line.append(kind)
+            K = self.compiler.kinds.get(kind)
+            kind = K.parent if K is not None else None
+        return frozenset(line)
 
     def _thing_label(self, state, tid):
         if tid in state.thing_labels:
@@ -6636,17 +6646,13 @@ class Verifier:
         elif key[0] == "things":
             removed = self._removed_kinds(key[1])
             for tid, k in list(state.thing_kinds.items()):
-                K = self.compiler.kinds.get(k)
-                if K is None:
-                    continue
-                for prop, ftype in K.fields.items():
-                    if self._type_overlaps_removed(ftype, removed):
-                        fkey = (tid, prop)
-                        if fkey in state.fields and fkey not in state.old_fields and fkey not in state.written_fields:
-                            state.old_fields[fkey] = state.fields[fkey]
-                        state.written_fields.add(fkey)
-                        state.fields[fkey] = ("unknown", reason)
-                        self._evict_thing_judges(state, tid)
+                for prop in self._fields_holding_removed(k, removed):
+                    fkey = (tid, prop)
+                    if fkey in state.fields and fkey not in state.old_fields and fkey not in state.written_fields:
+                        state.old_fields[fkey] = state.fields[fkey]
+                    state.written_fields.add(fkey)
+                    state.fields[fkey] = ("unknown", reason)
+                    self._evict_thing_judges(state, tid)
             for slot in list(state.env):
                 if self._var_holds_removed(state, slot, removed):
                     if slot not in state.old_env and slot not in state.written_env:
@@ -8636,6 +8642,16 @@ class Verifier:
         if removed is None:
             return True
         return any(self._kinds_overlap(rem, kind) for rem in removed for kind in held)
+
+    def _fields_holding_removed(self, kind, removed):
+        """The properties of a kind that can hold a thing of a removed kind."""
+        if (kind, removed) not in self.fields_holding:
+            K = self.compiler.kinds.get(kind)
+            self.fields_holding[kind, removed] = [
+                prop for prop, type_ in (K.fields.items() if K is not None else ())
+                if self._type_overlaps_removed(type_, removed)
+            ]
+        return self.fields_holding[kind, removed]
 
     def _var_holds_removed(self, state, slot, removed):
         val = state.env.get(slot)

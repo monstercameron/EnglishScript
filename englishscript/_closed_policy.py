@@ -247,7 +247,7 @@ def validate_policy(policy, verifier, initial_states=None):
                                             witness = _describe_witness(
                                                 verifier, different[0], SBool("and", (left.cond_sym, right.cond_sym))
                                             )
-                                            when = f" when {witness}" if witness else " in a case both conditions allow"
+                                            when = f" when {witness.removeprefix('This fails when ').rstrip('.')}" if witness else " in a case both conditions allow"
                                             _fail(
                                                 f"Two rules in this policy disagree{when}: line {_line_number(left.line)} gives one answer, while line {_line_number(right.line)} gives another. Promote one with \"However,\" or narrow their conditions so they cannot both hold.",
                                                 right.line or policy.line,

@@ -1,0 +1,130 @@
+# Makes the workflow shorter and better. It changes one sentence at a time, rehearses the day with it, and proves what it keeps.
+
+Use structured English.
+Use the sandbox library.
+Use the service level, workflow and excerpts chapters.
+
+An edit is a kind of thing.
+An edit has a former line (text), a fresh line (text) and a reason (text).
+An edit can be kept.
+An edit is refused when it is not kept.
+
+To work out the first workflow (text):
+  The answer is the excerpt of "workflow.english" with "Policy for the route needed".
+
+To work out the program (text) of a draft (text):
+  The answer is the amended wording of (the bundled wording of "workflow.english" or else "") with the draft for the first workflow.
+
+To rehearse a draft (text), giving (text):
+  Let the rehearsal be these lines:
+    "{the program of the draft}"
+    "Rehearse the day and let the outcome be the result."
+    "Say the json of the outcome."
+  The answer is the unproved output of the rehearsal.
+
+To work out the shift report (shift, if any) of an output (text):
+  Try:
+    The answer is the output from json as (shift).
+  If that fails:
+    The answer is nothing.
+
+To work out the broken promise (text) of a draft (text):
+  Let the parts be the program of the draft split by "# One busy day".
+  For each saying in the lines of the proof report of (item 1 of the parts or else ""):
+    If the saying contains "[fails]" or the saying contains "[unknown]":
+      Let the halves be the saying split by "in every case. ".
+      The answer is item 2 of the halves or else the saying.
+  The answer is "".
+
+# The search keeps the best draft so far. It proves a draft only when its day is better.
+
+Let the best draft be "".
+Let the best shift (shift, if any) be nothing.
+Let the draft count (number) be 0.
+Let the contradiction count (number) be 0.
+
+To start from a draft (text) with a shift (shift):
+  For each edit:
+    Remove the edit.
+  Set the best draft to the draft.
+  Set the best shift to the shift.
+  Set the draft count to 0.
+  Set the contradiction count to 0.
+
+To credit a former line (text) as a fresh line (text) with a reason (text):
+  For each refused edit whose former line is the former line:
+    Remove the edit.
+  For each kept edit whose fresh line is the former line:
+    Set the edit's fresh line to the fresh line.
+    Set the edit's reason to the reason.
+    Stop.
+  There is a new kept edit whose former line is the former line and whose fresh line is the fresh line and whose reason is the reason.
+
+To defend a line (text) with a reason (text):
+  If there is no refused edit whose former line is the line:
+    There is a new edit whose former line is the line and whose fresh line is "" and whose reason is the reason.
+
+To test a fresh line (text) for a former line (text), giving (yes or no):
+  Add 1 to the draft count.
+  Wait 1 millisecond.
+  Let the draft be the amended wording of the best draft with the fresh line for the former line.
+  Rehearse the draft and let the output be the result.
+  Let the outcome be the shift report of the output.
+  If the outcome is nothing or the best shift is nothing:
+    Add 1 to the contradiction count.
+    The answer is no.
+  If the outcome's price is more than the best shift's price:
+    The answer is no.
+  If the outcome's price is the best shift's price and the fresh line is not "":
+    The answer is no.
+  If the outcome's prompt share is less than the service goal and the outcome's prompt share is less than the best shift's prompt share:
+    The answer is no.
+  Let the breach be the broken promise of the draft.
+  If the breach is not "":
+    Defend the former line trimmed with "Cheaper without it, but wrong. {the breach}".
+    The answer is no.
+  If the fresh line is "":
+    Credit the former line trimmed as "" with "The day goes just as well without it.".
+  Otherwise:
+    Credit the former line trimmed as the fresh line trimmed with "The day costs {the outcome's price} instead of {the best shift's price}.".
+  Set the best draft to the draft.
+  Set the best shift to the outcome.
+  The answer is yes.
+
+To drop useless lines:
+  For each saying in the lines of the best draft:
+    If the saying contains "If " or the saying contains "if ":
+      Test "" for "{the saying}{new line}" and let the gain be the result.
+
+# A limit is a sum or a share in a line. The tool tries other limits and keeps the best one.
+
+To tune a line (text) with a limit (text) by a ladder (list of text), giving (text):
+  Let the best line be the line.
+  Let the best limit be the limit.
+  For each choice in the ladder:
+    If the choice is not the best limit:
+      Let the fresh line be the amended wording of the best line with the choice for the best limit.
+      Test the fresh line for the best line and let the gain be the result.
+      If the gain is yes:
+        Set the best line to the fresh line.
+        Set the best limit to the choice.
+  The answer is the best line.
+
+To tune the limits:
+  Let the sums be a list of "$5", "$10", "$20", "$40", "$60", "$80", "$100" and "$150".
+  Let the shares be a list of "70%", "75%", "80%", "85%", "90%" and "95%".
+  For each saying in the lines of the best draft:
+    Let the current line be the saying.
+    For each word in the words of the saying:
+      Let the limit be item 1 of (the word split by ",") or else "".
+      If the limit contains "$":
+        Tune the current line with the limit by the sums and let the tuned line be the result.
+        Set the current line to the tuned line.
+      If the limit contains "%":
+        Tune the current line with the limit by the shares and let the tuned line be the result.
+        Set the current line to the tuned line.
+
+To refine the best draft:
+  Repeat 2 times:
+    Drop useless lines.
+    Tune the limits.

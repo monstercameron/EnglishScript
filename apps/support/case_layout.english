@@ -1,0 +1,126 @@
+# The desk page: the queue on the left, the open case in the middle, and who decided what on the right.
+
+Use structured English.
+Use the page library.
+Use the looks, tickets and frame chapters.
+
+Let the shown case (ticket, if any) be nothing.
+Let the shown client (client, if any) be nothing.
+
+Inside Shell:
+  There is a panel called Case View, dressed as Three Panes.
+  Inside Case View:
+    There is a panel called Queue Pane, dressed as Queue Pane.
+    Inside Queue Pane:
+      There is a note called Day Line, dressed as Story.
+      There is a panel called Controls, dressed as Bar.
+      Inside Controls:
+        There is a button called Next Letter whose label is "Next letter", dressed as Main Button.
+        There is a button called Fresh Complaint whose label is "Write one", dressed as Plain Button.
+      There is a toggle called Arrivals whose label is "Letters keep arriving".
+      There is a panel called Queue Stack, dressed as Queue Stack.
+      There is a heading called Done Title whose wording is "Closed" and whose level is 2, dressed as Card Title.
+      There is a panel called Done Stack, dressed as Queue Stack.
+
+    There is a panel called Case Pane, dressed as Case Pane.
+    Inside Case Pane:
+      There is a note called Wait Line whose wording is "The first letter is on its way.", dressed as Big Line.
+      There is a panel called Case Body, dressed as Stacked.
+      Inside Case Body:
+        There is a panel called Track, dressed as Track Row.
+        Inside Track:
+          There is a note called Track Came, dressed as Track Done.
+          There is a note called Track Sorted, dressed as Track Later.
+          There is a note called Track Given, dressed as Track Later.
+          There is a note called Track Told, dressed as Track Later.
+          There is a note called Track Shut, dressed as Track Later.
+        There is a panel called Case Top, dressed as Bar.
+        Inside Case Top:
+          There is a note called Case Tag, dressed as Code Tag.
+          There is a badge called Case Urgency whose wording is "", dressed as Calm Tag.
+          There is a note called Case Promise, dressed as Quiet.
+          There is a note called Case Buyer, dressed as Quiet.
+        There is a heading called Case Gist whose wording is "" and whose level is 2, dressed as Section Title.
+        There is a quote called Case Letter whose wording is "", dressed as Letter.
+        There is a note called Case English, dressed as Translation.
+        There is a note called Case Sorting, dressed as Quiet.
+        There is a button called Twin Link whose label is "", dressed as Plain Button.
+        There is a panel called Outcome Sheet, dressed as Outcome.
+        Inside Outcome Sheet:
+          There is a note called Outcome Line, dressed as Hint Move.
+          There is a note called Outcome Reason, dressed as Outcome Help.
+        There is a panel called Hint Sheet, dressed as Hint Sheet.
+        Inside Hint Sheet:
+          There is a panel called Hint Head, dressed as Hint Head.
+          Inside Hint Head:
+            There is a note called Hint Line, dressed as Hint Move.
+            There is a button called Follow whose label is "Do this", dressed as Go Button.
+          There is a note called Hint Help, dressed as Hint Quiet.
+          There is a panel called Hunch Stack, dressed as Hunch Grid.
+        There is a note called Notice, dressed as Warning.
+        There is a panel called Letter Sheet, dressed as Tool Sheet.
+        Inside Letter Sheet:
+          There is a panel called Tone Bar, dressed as Bar.
+          Inside Tone Bar:
+            There is a heading called Letter Title whose wording is "Reply" and whose level is 3, dressed as Section Title.
+            There is a button called Shorten whose label is "Shorter", dressed as Plain Button.
+            There is a button called Warmer whose label is "Warmer", dressed as Plain Button.
+            There is a menu called Phrase Menu whose label is "Ready-made replies" and whose hint is "Ready-made replies".
+          There is an editor called Letter Box whose label is "Reply to the customer" and whose line count is 5, expecting a message.
+          There is a panel called Send Bar, dressed as Bar.
+          Inside Send Bar:
+            There is a button called Send whose label is "Send the reply", dressed as Main Button.
+            There is a note called Letter Help, dressed as Quiet.
+          There is a note called Letter Alarm, dressed as Quiet.
+        There is a panel called Refund, dressed as Tool Sheet.
+        Inside Refund:
+          There is a heading called Refund Title whose wording is "Refund" and whose level is 3, dressed as Section Title.
+          There is a note called Refund Facts, dressed as Quiet.
+          There is a note called Refund Verdict.
+          There is a note called Refund Advice, dressed as Quiet.
+          There is a panel called Pay Bar, dressed as Bar.
+          Inside Pay Bar:
+            There is a button called Pay whose label is "Pay it back", dressed as Main Button.
+            There is a button called Sign whose label is "Sign as lead", dressed as Plain Button.
+        There is a panel called Step Sheet, dressed as Tool Sheet.
+        Inside Step Sheet:
+          There is a heading called Moves Title whose wording is "Move the case" and whose level is 3, dressed as Section Title.
+          There is a note called Owner Line.
+          There is a note called Fit Line, dressed as Quiet.
+          There is a note called Shut Line, dressed as Quiet.
+          There is a panel called Move Bar, dressed as Bar.
+          Inside Move Bar:
+            There is a button called Accept whose label is "The sorting is right", dressed as Main Button.
+            There is a menu called Move Menu whose label is "Team" and whose hint is "Change the team".
+            There is a menu called Level Menu whose label is "Urgency" and whose hint is "Change the urgency".
+            There is a menu called Hand Menu whose label is "Give it to" and whose hint is "Give it to".
+            There is a button called Take whose label is "Take it", dressed as Plain Button.
+            There is a button called Park whose label is "Wait for the customer", dressed as Plain Button.
+            There is a button called Raise whose label is "Pass it to a lead", dressed as Plain Button.
+            There is a button called Listen whose label is "Check for an answer", dressed as Plain Button.
+            There is a button called Merge whose label is "Merge", dressed as Plain Button.
+            There is a button called Solve whose label is "Close it", dressed as Plain Button.
+            There is a button called Reopen whose label is "Open it again", dressed as Plain Button.
+        There is a panel called Note Bar, dressed as Bar.
+        Inside Note Bar:
+          There is a field called Note Field whose label is "Note for the team" and whose hint is "Only the team sees this".
+          There is a button called Keep Note whose label is "Save the note", dressed as Plain Button.
+        There is a heading called Others Title whose wording is "All cases of this customer" and whose level is 3, dressed as Card Title.
+        There is a panel called Others, dressed as Stacked.
+
+    There is a panel called Track Pane, dressed as Track Pane.
+    Inside Track Pane:
+      There is a heading called History Title whose wording is "Who decided what" and whose level is 2, dressed as Section Title.
+      There is a panel called Legend, dressed as Bar.
+      Inside Legend:
+        There is a note called Legend Rule whose wording is "Rules", dressed as Rule Mark.
+        There is a note called Legend Judge whose wording is "Judge", dressed as Judge Mark.
+        There is a note called Legend Model whose wording is "Model", dressed as Model Mark.
+        There is a note called Legend Person whose wording is "People", dressed as Person Mark.
+      There is a panel called History, dressed as Steps.
+      There is a panel called Source Sheet, dressed as Source Sheet.
+      Inside Source Sheet:
+        There is a heading called Source Title whose wording is "The English that did it" and whose level is 3, dressed as Card Title.
+        There is a panel called Source Stack, dressed as Source Stack.
+        There is a note called Source Place, dressed as Quiet.
+        There is a link called Source Link whose wording is "Read the whole program" and whose target is "https://github.com/monstercameron/EnglishScript/tree/main/apps/support".

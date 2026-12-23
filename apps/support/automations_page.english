@@ -1,0 +1,96 @@
+# The automations, the autopilot, and what happens to a letter.
+
+Use structured English.
+Use the page library.
+Use the looks, tickets, wording and frame chapters.
+
+Inside Shell:
+  There is a panel called Automations View, dressed as Page Two.
+  Inside Automations View:
+    There is a panel called Automations Sheet, dressed as Sheet.
+    Inside Automations Sheet:
+      There is a heading called Automations Title whose wording is "For every complaint, the judge asks" and whose level is 2, dressed as Section Title.
+      There is a panel called Automations Stack, dressed as Stacked.
+      There is a heading called Teach Title whose wording is "Teach it another" and whose level is 3, dressed as Card Title.
+      There is a panel called Teach Bar, dressed as Bar.
+      Inside Teach Bar:
+        There is a field called Condition Field whose label is "When this is true" and whose hint is "The customer mentions a child.", dressed as Wide Field.
+        There is a menu called Effect Menu whose label is "Do this" and whose hint is "make it critical".
+        There is a button called Teach whose label is "Teach it", dressed as Main Button.
+      There is a note called Teach Help whose wording is "Write any sentence. The judge says how sure it is that the sentence is true, and 80% is enough. On the public page the answers are recorded, so a sentence of your own finds none there.", dressed as Quiet.
+    There is a panel called Pilot Side, dressed as Stacked.
+    Inside Pilot Side:
+      There is a panel called Pilot Sheet, dressed as Sheet.
+      Inside Pilot Sheet:
+        There is a heading called Pilot Title whose wording is "Autopilot" and whose level is 2, dressed as Section Title.
+        There is a toggle called Autopilot whose label is "Settle small refunds without a person".
+        Now Autopilot is checked.
+        There is a note called Pilot Help whose wording is "It pays only when the judge is at least 85% sure of the team, the judge finds that the reply answers the letter, the refund rules say yes, the amount is at most $40, and the order got nothing back before. The proved limits hold for it as they do for everyone.", dressed as Quiet.
+        There is a note called Pilot Line, dressed as Big Line.
+        There is a toggle called Dispatch whose label is "Give every sorted case to the best person".
+        There is a note called Dispatch Help whose wording is "The best person has the right skill and the fewest open cases. A lead is the last resort.", dressed as Quiet.
+      There is a panel called Path Sheet, dressed as Sheet.
+      Inside Path Sheet:
+        There is a heading called Path Title whose wording is "What happens to a letter" and whose level is 2, dressed as Section Title.
+        There is a panel called Path Stack, dressed as Stacked.
+
+An automation row is a kind of panel.
+An automation row has an automation (automation).
+Inside each automation row:
+  There is a note called Automation Condition.
+  There is a note called Automation Result, dressed as Quiet.
+  There is a button called Automation Switch whose label is "Pause", dressed as Plain Button.
+  Keep Automation Condition's wording as its automation's condition.
+  Keep Automation Result's wording as "Then: {the effect line of its automation}. Matched {the tally of its automation's score for the case word}.".
+  Whenever Automation Switch is pressed:
+    If its automation is paused:
+      Now its automation is not paused.
+      Set Automation Switch's label to "Pause".
+    Otherwise:
+      Now its automation is paused.
+      Set Automation Switch's label to "Resume".
+Inside Automations Stack:
+  Keep an automation row, dressed as Automation Row, for each automation:
+    automation is the automation.
+
+An effect choice is a kind of option.
+An effect choice has a result (effect).
+Inside Effect Menu:
+  There is a new effect choice whose wording is "make it critical" and whose result is alarm.
+  There is a new effect choice whose wording is "make it at least high" and whose result is hurry.
+  There is a new effect choice whose wording is "give it to a lead" and whose result is boss.
+  There is a new effect choice whose wording is "stop, and wait for a person" and whose result is hold.
+Keep Teach disabled when Condition Field's wording is "".
+
+Whenever Teach is pressed or Condition Field is entered:
+  If Condition Field's wording is not "":
+    Let the result pick (effect) be alarm.
+    For each picked effect choice:
+      Set the result pick to the effect choice's result.
+    There is a new automation whose condition is Condition Field's wording and whose result is the result pick and whose score is 0.
+    Set Condition Field's wording to "".
+
+Keep Pilot Line's wording as "{the tally of (the number of automatic tickets) for the case word} settled without a person".
+
+# What happens to a letter, and who does it.
+
+A duty row is a kind of panel.
+A duty row has a source (system) and a job (text).
+Inside each duty row:
+  There is a note called Duty Mark.
+  There is a note called Duty Words.
+  Keep Duty Mark's wording as "{its source}".
+  Keep Duty Mark's look as the mark look for its source.
+  Keep Duty Words's wording as its job.
+
+Inside Path Stack:
+  There is a new duty row whose source is judge and whose job is "Picks the team, the urgency and the mood, and says how sure it is." and whose look is "Entry Line".
+  There is a new duty row whose source is model and whose job is "Gives a second opinion when the judge is between 50% and 85% sure." and whose look is "Entry Line".
+  There is a new duty row whose source is judge and whose job is "Looks for an open case that says the same." and whose look is "Entry Line".
+  There is a new duty row whose source is model and whose job is "Translates, finds the order and the amount, and quotes the words that show it." and whose look is "Entry Line".
+  There is a new duty row whose source is judge and whose job is "Sits as a panel of three on claims above $40." and whose look is "Entry Line".
+  There is a new duty row whose source is judge and whose job is "Runs your automations, and guesses how content the customer is after each possible step." and whose look is "Entry Line".
+  There is a new duty row whose source is rule and whose job is "Tries every step on a copy of the desk, drops what the rules forbid, and suggests the best." and whose look is "Entry Line".
+  There is a new duty row whose source is model and whose job is "Writes the summary, and a reply that goes with the suggestion." and whose look is "Entry Line".
+  There is a new duty row whose source is judge and whose job is "Checks the reply. A weak one is written again." and whose look is "Entry Line".
+  There is a new duty row whose source is rule and whose job is "Sets the deadline, weighs the refund and lets the autopilot pay, or stops it." and whose look is "Entry Line".

@@ -6,8 +6,8 @@
       "kind": "native",
       "sources": {
         "_web_style.py": "a9327d68624998cd36ec83c8cbe4889d64666a6f927b025d873b64ee87493685",
-        "page.py": "72dca0cf0f323986620ed14cd0c3b9a14a9c177700ab5ee3aa5821f1b2d18f2d",
-        "sandbox.py": "a95d7661f2498aa5ef9a92205981c8d6ee69e0d36c13aaf6ca9905e7baa7f2ac"
+        "page.py": "afc95e18910ebc055201fbc78d06b8698a570ace4df8f98d676b81ee32a17522",
+        "sandbox.py": "5cae955810dd11e5a30c3a4379a611e191cf43b215fa0dd92dd3e4ed2c722ce8"
       }
     }
   ]

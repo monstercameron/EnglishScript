@@ -1,0 +1,254 @@
+# What the open case shows.
+
+Use structured English.
+Use the page library.
+Use the looks, tickets, triage, pipeline, foresight, wording, frame, board page and case layout chapters.
+
+A case line is a kind of panel.
+A case line has a ticket (ticket).
+Inside each case line:
+  There is a note called Line Gist.
+  There is a note called Line State, dressed as Quiet.
+  Keep Line Gist's wording as "{its ticket's code}  {its ticket's gist or else its ticket's wording}".
+  Keep Line State's wording as "{its ticket's stage}, {its ticket's paid} paid back".
+Inside Others:
+  Keep a case line, dressed as Case Line, for each ticket whose sender is the shown client:
+    ticket is the ticket.
+Whenever a case line is pressed:
+  Go to "/case/{the case line's ticket's code}".
+
+To refresh:
+  Look out.
+  If the shown case is not nothing:
+    Bring up the shown case.
+
+To bring up a ticket:
+  Set the shown case to the ticket.
+  Set Notice's wording to "".
+  Set Case Tag's wording to the ticket's code.
+  Set Case Urgency's wording to "{the ticket's urgency or else low}".
+  Set Case Urgency's look to the urgency look of the ticket.
+  Set Case Promise's wording to the promise line of the ticket.
+  Set Case Gist's wording to the ticket's gist or else "A complaint nobody summarised".
+  Set Case Letter's wording to the ticket's wording.
+  Now Case English is hidden.
+  If the ticket's translation is not nothing:
+    Now Case English is not hidden.
+    Set Case English's wording to "{the ticket's translation}".
+  Set Case Buyer's wording to "{the ticket's sender's title}, {the ticket's sender's plan}, {the tally of (the number of tickets whose sender is the ticket's sender) for the complaint word} so far".
+  Set Case Sorting's wording to "{the sorting of the ticket}. The customer sounds {the ticket's mood or else calm}.".
+  Now Twin Link is hidden.
+  If the ticket's twin is not nothing:
+    Set Twin Link's label to "Same as {the ticket's twin's code}. Open it".
+    Now Twin Link is not hidden.
+  Set Owner Line's wording to "Nobody has it yet.".
+  If the ticket's holder is not nothing:
+    Set Owner Line's wording to "{the ticket's holder's title} has it.".
+  Set Letter Box's wording to the ticket's draft or else "".
+  Set the shown client to the ticket's sender.
+  Draw the track for the ticket.
+  Arrange the moves for the ticket.
+  Weigh the ticket.
+  Suggest for the ticket.
+  Report on the ticket.
+  Now Case Body is not hidden.
+  Now Track Pane is not hidden.
+  Now Wait Line is hidden.
+
+# The track: the five stages, with their times.
+
+To mark a chip (note) as a caption (text) at a moment (count, if any):
+  If the moment is nothing:
+    Set the chip's wording to the caption.
+    Set the chip's look to "Track Later".
+  Otherwise:
+    Set the chip's wording to "{the caption}, {the hour for the moment}".
+    Set the chip's look to "Track Done".
+
+To draw the track for a ticket:
+  Mark Track Came as "Came in" at the ticket's opened.
+  Mark Track Sorted as "Sorted" at the ticket's sorting time.
+  Mark Track Told as "Answered" at the ticket's response time.
+  If the ticket's holder is nothing:
+    If the ticket is automatic:
+      Mark Track Given as "No person needed" at the ticket's sorting time.
+    Otherwise:
+      Mark Track Given as "Given to nobody yet" at nothing.
+  Otherwise:
+    Mark Track Given as "Given to {the ticket's holder's title}" at the ticket's handover time.
+  If the ticket's ending is nothing:
+    Mark Track Shut as "Closed" at nothing.
+  Otherwise:
+    Mark Track Shut as "Closed, {the ticket's ending}" at the ticket's closing time.
+
+# Which buttons fit the stage.
+
+To arrange the moves for a ticket:
+  Let the level be the ticket's stage.
+  Now Accept is hidden.
+  Now Move Menu is hidden.
+  Now Level Menu is hidden.
+  Now Hand Menu is hidden.
+  Now Take is hidden.
+  Now Park is hidden.
+  Now Raise is hidden.
+  Now Solve is hidden.
+  Now Listen is hidden.
+  Now Merge is hidden.
+  Now Reopen is hidden.
+  Set Fit Line's wording to "".
+  Set Shut Line's wording to "".
+  If the ticket is open:
+    Now Level Menu is not hidden.
+    If the ticket's twin is not nothing:
+      Now Merge is not hidden.
+      Set Merge's label to "Merge into {the ticket's twin's code}".
+  Depending on the level:
+    For checking:
+      Now Accept is not hidden.
+      Now Move Menu is not hidden.
+      Set Fit Line's wording to "The judge was not sure. Check the team, then somebody can take it.".
+    For ready:
+      Now Take is not hidden.
+      Now Hand Menu is not hidden.
+      Now Move Menu is not hidden.
+      Let the hand be the best hand for the ticket.
+      If the ticket's holder is not nothing:
+        Set Fit Line's wording to "It is kept for {the ticket's holder's title}, who has not started yet.".
+      Otherwise if the hand is not nothing:
+        Set Fit Line's wording to "Best person: {the hand's title}, who has {the load of the hand} of {the hand's limit} cases.".
+    For working:
+      Now Hand Menu is not hidden.
+      Now Park is not hidden.
+      Now Raise is not hidden.
+      Now Solve is not hidden.
+      If the open point of the ticket is "":
+        Set Shut Line's wording to "Nothing is open. It can be closed.".
+      Otherwise:
+        Set Shut Line's wording to "Before it closes: {the open point of the ticket}".
+    For waiting:
+      Now Take is not hidden.
+      Now Listen is not hidden.
+      Set Fit Line's wording to "It closes by itself when the customer is silent for two days.".
+    For solved:
+      Now Reopen is not hidden.
+    Otherwise:
+      Set Fit Line's wording to "It is being sorted.".
+
+# The refund.
+
+To weigh a ticket:
+  Now Pay is hidden.
+  Now Sign is hidden.
+  Strip Warning from Refund Verdict.
+  Set Refund Verdict's wording to "".
+  Set Refund Advice's wording to the ticket's advice or else "".
+  Let the claim be the ticket's claim.
+  Let the parcel be the ticket's purchase.
+  If the ticket's paid is more than $0:
+    Set Refund Facts's wording to "{the ticket's paid} was paid back.".
+    Set Refund Verdict's wording to "Settled.".
+    Stop.
+  If the claim is nothing:
+    Set Refund Facts's wording to "The customer asked for no money.".
+    Stop.
+  If the parcel is nothing:
+    Set Refund Facts's wording to "{the claim} asked for, but no order of this customer was found.".
+    Stop.
+  Set Refund Facts's wording to "{the claim} asked for. {the parcel's product}, {the parcel's total}, bought {the parcel's age} days ago. {the parcel's refunded} already paid back.".
+  Try:
+    Let the amount be the claim as a payment or else fail because "There is nothing to pay back.".
+    Let the leave be the refund leave of the parcel for the ticket's sender's plan with the amount.
+    If the leave is yes:
+      Set Refund Verdict's wording to "Within the rules. Any agent may pay it.".
+      Now Pay is not hidden.
+    Otherwise:
+      Set Refund Verdict's wording to "Allowed only with the signature of a lead.".
+      Now Sign is not hidden.
+  If that fails:
+    Set Refund Verdict's wording to "Refused by the rules: {the problem}".
+    Layer Warning onto Refund Verdict.
+
+# How it ended, or why it stopped.
+
+To work out the banner (text) of a ticket:
+  If the ticket is automatic:
+    The answer is "Settled with no person. {the ticket's paid} paid back.".
+  If the ticket is closed:
+    The answer is "Closed, {the ticket's ending or else explained}.".
+  If the ticket's stage is checking:
+    The answer is "Stopped. A person has to look at this first.".
+  The answer is "".
+
+To work out the hold line (text) of a ticket:
+  Let the reasons be "".
+  For each entry whose ticket is the ticket:
+    If the entry's source is rule and the entry's wording contains "A person must check this: ":
+      Set the reasons to "{the reasons}{letters 27 to 200 of the entry's wording} ".
+  The answer is the reasons.
+
+To report on a ticket:
+  Set Outcome Line's wording to the banner of the ticket.
+  Now Outcome Sheet is hidden.
+  Now Letter Sheet is not hidden.
+  Now Refund is not hidden.
+  If the ticket's stage is checking:
+    Now Outcome Sheet is not hidden.
+    Set Outcome Sheet's look to "Outcome Stopped".
+    Set Outcome Reason's wording to the hold line of the ticket.
+  If the ticket is closed:
+    Now Outcome Sheet is not hidden.
+    Set Outcome Sheet's look to "Outcome".
+    Set Outcome Reason's wording to the ticket's draft or else "".
+    Now Letter Sheet is hidden.
+    Now Refund is hidden.
+
+# The suggested step, and how each step would land.
+
+To suggest for a ticket:
+  Now Hint Sheet is hidden.
+  If the ticket is open and the ticket's best move is not nothing:
+    Replan the ticket.
+    Now Hint Sheet is not hidden.
+    Set Hint Line's wording to the next line of the ticket.
+    Set Hint Help's wording to "The judge expects {the ticket's outlook} that the customer is content after it, and {the ticket's flight risk or else 0%} that they leave for good if nothing is done.".
+
+A hunch row is a kind of panel.
+A hunch row has a hunch (hunch).
+Inside each hunch row:
+  There is a note called Hunch Words.
+  There is a gauge called Hunch Gauge whose limit is 100.
+  There is a note called Hunch Alarm whose wording is "The rules refuse this.", dressed as Hint Quiet.
+  There is a note called Hunch Remark, dressed as Hint Quiet.
+  Keep Hunch Words's wording as "{the step line of its hunch's move}: {its hunch's hope} content".
+  Keep Hunch Gauge's level as its hunch's hope / 1%.
+  Keep Hunch Gauge hidden when its hunch is refused.
+  Keep Hunch Remark's wording as its hunch's remark.
+  Keep Hunch Alarm hidden when its hunch is not refused.
+  Keep Hunch Remark hidden when its hunch's remark is "".
+Inside Hunch Stack:
+  Keep a hunch row, dressed as Hunch Cell, for each hunch whose ticket is the shown case:
+    hunch is the hunch.
+
+# The reply.
+
+To work out the draft line (text) of a case (ticket, if any):
+  If the case is nothing:
+    The answer is "".
+  If the case's draft is nothing:
+    The answer is "Nobody drafted this one. Write it yourself.".
+  The answer is "The draft is from a model. Read it before you send it.".
+Keep Letter Help's wording as "{the number of items in the letters of Letter Box's wording} of 600 letters. {the draft line of the shown case}".
+Keep Send disabled when Letter Box is not valid.
+To work out the alarm line (text) of a letter (text):
+  If the shown case is nothing:
+    The answer is "".
+  If the shown case is not open:
+    The answer is "".
+  Let the fault be the slip of the letter for the shown case.
+  If the fault is "The reply speaks of money, and nothing was paid back.":
+    The answer is "This reply can only go out together with the payment. The suggestion does both.".
+  The answer is the fault.
+Keep Letter Alarm's wording as the alarm line of Letter Box's wording.
+Keep Letter Alarm hidden when the alarm line of Letter Box's wording is "".
+Keep Keep Note disabled when Note Field's wording is "".

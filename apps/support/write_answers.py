@@ -200,7 +200,7 @@ class Writer:
 
 async def every_letter(program, model, judge):
     world = await program.run_async(out=lambda *_: None, model=model, judge=judge)
-    page.toggle(world, "Post", False)
+    page.toggle(world, "Arrivals", False)
     await asyncio.sleep(0.6)
     for _ in range(len(CASES) - 1):
         page.press(world, "Next Letter")

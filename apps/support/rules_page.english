@@ -1,0 +1,145 @@
+# The rules, a place to try them, and a box to change them.
+
+Use structured English.
+Use the page library.
+Use the looks, tickets, cases, rulebook, wording, frame and automations page chapters.
+
+Inside Shell:
+  There is a panel called Rules View, dressed as Page Two.
+  Inside Rules View:
+    There is a panel called Workshop, dressed as Workshop.
+    Inside Workshop:
+      There is a panel called Rule Side, dressed as Stacked.
+      Inside Rule Side:
+        There is a heading called Workshop Title whose wording is "Change a refund rule" and whose level is 2, dressed as Section Title.
+        There is a note called Workshop Help whose wording is "These are the lines that decide the real refunds. Change them here. Your version is checked and tried on the letters that came in. The desk keeps its own rules.", dressed as Quiet.
+        There is an editor called Rule Box whose label is "The refund rules" and whose line count is 11, dressed as Rule Box.
+        There is a panel called Rule Bar, dressed as Bar.
+        Inside Rule Bar:
+          There is a button called Raise Limit whose label is "Raise $40 to $100", dressed as Plain Button.
+          There is a button called Drop Guard whose label is "Take out the first rule", dressed as Plain Button.
+          There is a button called Rule Reset whose label is "Put it back", dressed as Plain Button.
+      There is a panel called Verdict Side, dressed as Outcome.
+      Inside Verdict Side:
+        There is a note called Rule Verdict, dressed as Story.
+        There is a note called Rule Reason, dressed as Rule Reason.
+        There is a panel called Ruling Stack, dressed as Stacked.
+    There is a panel called Proofs, dressed as Sheet.
+    Inside Proofs:
+      There is a heading called Proof Title whose wording is "Proved before the desk opened" and whose level is 2, dressed as Section Title.
+      There is a panel called Proof Rows, dressed as Stacked.
+    There is a panel called Right Side, dressed as Stacked.
+    Inside Right Side:
+      There is a panel called Tester, dressed as Sheet.
+      Inside Tester:
+        There is a heading called Test Title whose wording is "Try the refund rules" and whose level is 2, dressed as Section Title.
+        There is a slider called Test Price whose label is "Dollars paid" and whose minimum is 10 and whose maximum is 500 and whose step is 10 and whose level is 120.
+        There is a slider called Test Claim whose label is "Dollars wanted back" and whose minimum is 10 and whose maximum is 500 and whose step is 10 and whose level is 60.
+        There is a slider called Test Age whose label is "Days since the purchase" and whose minimum is 0 and whose maximum is 120 and whose step is 1 and whose level is 10.
+        There is a checkbox called Test Business whose label is "A business customer".
+        There is a note called Test Verdict, dressed as Big Line.
+        There is a note called Test Help whose wording is "The same policy decides the real refunds.", dressed as Quiet.
+      There is a panel called Duties, dressed as Sheet.
+      Inside Duties:
+        There is a heading called Duties Title whose wording is "Who decides what" and whose level is 2, dressed as Section Title.
+        There is a panel called Duty Stack, dressed as Stacked.
+
+Inside Duty Stack:
+  There is a new duty row whose source is rule and whose job is "Decides the money, the deadlines and who may do what. It gives the same answer every time." and whose look is "Entry Line".
+  There is a new duty row whose source is judge and whose job is "Reads fast. It picks a team and an urgency and says how sure it is." and whose look is "Entry Line".
+  There is a new duty row whose source is model and whose job is "Reads slowly. It finds the order, sums up the letter and drafts the reply." and whose look is "Entry Line".
+  There is a new duty row whose source is person and whose job is "Checks what the judge is unsure of, sends every reply and signs the large refunds." and whose look is "Entry Line".
+
+# What is proved, and trying the rules on one purchase.
+
+Let the certainties be a list of "The refund fund never goes below $0.", "Nobody is ever paid back more than they paid.", "What was paid back never goes down.", "Only one verb can pay money back, and it does all of it or nothing.", "A signature works once." and "A solved complaint never becomes a new one.".
+Inside Proof Rows:
+  For each line in the certainties:
+    There is a new note whose wording is the line and whose look is "Proof Line".
+
+To test the rules:
+  Let the plan (plan) be guest.
+  If Test Business is checked:
+    Set the plan to business.
+  Try:
+    Let the amount be (Test Claim's level * $1) as a payment or else fail because "There is nothing to pay back.".
+    If Test Price's level * $1 is at least Sample's refunded:
+      Set Sample's total to Test Price's level * $1.
+    Set Sample's age to (Test Age's level as a count or else 0).
+    Let the leave be the refund leave of Sample for the plan with the amount.
+    If the leave is yes:
+      Set Test Verdict's wording to "Any agent may pay it.".
+    Otherwise:
+      Set Test Verdict's wording to "A lead has to sign.".
+  If that fails:
+    Set Test Verdict's wording to "Refused. {the problem}".
+
+Whenever Test Price becomes changed or Test Claim becomes changed or Test Age becomes changed or Test Business becomes changed:
+  Test the rules.
+Test the rules.
+
+# Changing a rule. The page proves the changed policy and decides the cases again with it.
+
+To work out the change line (text) of a ruling:
+  If the ruling is not moved:
+    The answer is the ruling's result.
+  The answer is "{the ruling's result}. Before: {the ruling's earlier result}".
+
+To work out the ruling look (text) of a ruling:
+  If the ruling is not moved:
+    The answer is "Ruling Row".
+  The answer is "Ruling Row New".
+
+A ruling row is a kind of panel.
+A ruling row has a ruling (ruling).
+Inside each ruling row:
+  There is a note called Ruling Case, dressed as Code Tag.
+  There is a note called Ruling Words.
+  Keep Ruling Case's wording as "{its ruling's case code}, {its ruling's claim}".
+  Keep Ruling Words's wording as the change line of its ruling.
+
+Inside Ruling Stack:
+  Keep a ruling row for each ruling:
+    ruling is the ruling.
+    look is the ruling look of the ruling.
+
+To weigh the rules:
+  Let the trouble be the objection of Rule Box's wording.
+  Set Rule Reason's wording to the trouble.
+  If the trouble is "":
+    Review the cases by Rule Box's wording.
+    Now Ruling Stack is not hidden.
+    Let the shifts be the number of moved rulings.
+    Set Verdict Side's look to "Outcome".
+    Set Rule Verdict's wording to "Proved. Nobody can be paid back more than they paid. {the shifts} of {the number of rulings} cases would end another way.".
+    Stop.
+  Now Ruling Stack is hidden.
+  Set Verdict Side's look to "Outcome Stopped".
+  If the trouble contains "This can break":
+    Set Rule Verdict's wording to "Refused. Somebody could be paid back more than they paid.".
+  Otherwise:
+    Set Rule Verdict's wording to "Not understood yet.".
+
+Whenever Rule Box is changed, after 400 milliseconds of stillness, stopping any earlier run:
+  Weigh the rules.
+
+Whenever Raise Limit is pressed:
+  Set Rule Box's wording to Rule Box's wording with each "$40" replaced by "$100".
+  Weigh the rules.
+
+Whenever Drop Guard is pressed:
+  Let the remains be "".
+  For each saying in the lines of Rule Box's wording:
+    If the saying does not contain "more than the customer paid":
+      Set the remains to "{the remains}{the saying}{new line}".
+  Set Rule Box's wording to the remains.
+  Weigh the rules.
+
+Whenever Rule Reset is pressed:
+  Set Rule Box's wording to the refund rules.
+  Weigh the rules.
+
+To open the rules:
+  If Rule Box's wording is "":
+    Set Rule Box's wording to the refund rules.
+  Weigh the rules.

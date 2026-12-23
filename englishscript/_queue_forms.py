@@ -26,8 +26,5 @@ def lower(source: str) -> str:
                     f'{indent}  Fail because "Cannot take from an empty queue.".\n'
                     f'{indent}Let {item} be item 1 of {queue} or else fail because "Cannot take from an empty queue."{period or ""}\n'
                     f'{indent}Remove the first item from {queue}.')
-        starts = re.fullmatch(r'(\s*If )(.+?) starts with (.+?)(:)', body, re.I)
-        if starts:
-            body = f'{starts.group(1)}item 1 of {starts.group(2)} is {starts.group(3)}{starts.group(4)}'
         out.append(body + ending)
     return "".join(out)

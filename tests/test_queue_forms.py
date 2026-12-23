@@ -38,6 +38,23 @@ Say the number of items in empty lines.
             'If ready:\n  Add line to Ledger\'s pending entries.\nSay "ok".\n',
         )
 
+    def test_starts_with_reads_a_list_by_its_first_item_and_a_text_by_its_letters(self):
+        output = []
+        compile_source('''Use structured English.
+Let the saying be "the fox".
+If the saying starts with "the":
+  Say "text".
+Let names (queue of text) be an empty queue of text.
+If names starts with "Ann":
+  Say "wrong".
+Add "Ann" to the back of names.
+If names starts with "Ann" and the saying starts with "t":
+  Say "list".
+If names starts with "A":
+  Say "wrong".
+''').run(output.append)
+        self.assertEqual(output, ["text", "list"])
+
     def test_quotes_and_object_defaults_are_not_queue_predicates(self):
         source = '''A ledger starts with no author and an empty queue of pending entries.
 Say "A queue of text starts with none".

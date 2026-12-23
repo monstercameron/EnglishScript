@@ -1,0 +1,60 @@
+# The service level agreement: how soon each customer is promised an answer, and how many of these promises the desk has to keep.
+
+Use structured English.
+Use the tickets chapter.
+
+Let the service goal (percent) be 95%.
+
+# The promised minutes from the letter to the first answer.
+
+The promised waits give a wait (count) for an urgency (urgency) on a plan (plan):
+  critical on guest gives 60.
+  critical on member gives 45.
+  critical on business gives 30.
+  high on guest gives 240.
+  high on member gives 180.
+  high on business gives 90.
+  normal on guest gives 1440.
+  normal on member gives 960.
+  normal on business gives 480.
+  low on guest gives 2880.
+  low on member gives 2880.
+  low on business gives 1440.
+
+To time a ticket for an urgency (urgency):
+  Set the ticket's urgency to the urgency.
+  Let the promise be the promised waits for the urgency on the ticket's sender's plan.
+  Set the ticket's due to the ticket's opened + (the promise's wait or else 1440).
+
+# Which promises are kept, and which are missed.
+
+A ticket is told when its response time is not nothing.
+A ticket is timely when it is told and (its response time or else 0) is at most (its due or else 0).
+A ticket is late when it is open and it is not told and its due is not nothing and its due is less than Larkspur's clock.
+A ticket is tardy when it is told and it is not timely.
+A ticket is missed when it is late or it is tardy.
+
+To work out the quiet start (yes or no):
+  If there is no told ticket and there is no missed ticket:
+    The answer is yes.
+  The answer is no.
+
+To work out the service level (percent) for a success count (count) with a failure count (count):
+  If the success count + the failure count is 0:
+    The answer is 100%.
+  The answer is (the success count / (the success count + the failure count) * 100%) rounded down to the nearest 1%.
+
+To work out the level reached (percent):
+  The answer is the service level for the number of timely tickets with the number of missed tickets.
+
+To work out the promised span (text) for an urgency (urgency) on a plan (plan):
+  Let the promise be the promised waits for the urgency on the plan.
+  Let the wait be the promise's wait or else 1440.
+  If the wait is less than 120:
+    The answer is "{the wait} minutes".
+  The answer is "{the wait / 60} hours".
+
+To work out the service line (text):
+  If the quiet start is yes:
+    The answer is "SLA goal {the service goal}".
+  The answer is "SLA {the level reached}, goal {the service goal}".

@@ -33,11 +33,16 @@ These changes came after the recorded 1.13.0 release. They are in `main` and hav
 - Fixed: messages said "a hour" and "an user".
 - Corrected a false proof: a verb with `Repeat 1.5 times` was proved never to fail.
 - Fixed: a value changed inside `Imagine` still counted as imagined after the block, so real sentences refused it. In the other direction, a change inside `Suppose` could make an imagined value or an opinion count as real.
-- `apps/support` is a new example: [a support desk](https://monstercameron.github.io/EnglishScript/support.html). A complaint comes in, is sorted, is given to somebody, is worked on and is closed. The desk guesses how each next step would land with the customer, tries the steps on a copy of itself, and suggests the best one that its rules allow. Its money rules are proved. Press any step in a case's history to read the English sentence that did it.
+- `apps/support` is a new example: [a support desk](https://monstercameron.github.io/EnglishScript/support.html). A complaint comes in, is sorted, is given to somebody, is worked on and is closed. The desk guesses how each next step would land with the customer, tries the steps on a copy of itself, and suggests the best one that its rules allow. Its money rules are proved. Press any step in a case's history to read the English sentence that did it. It has a service level agreement: how soon each customer is promised an answer, and a goal of 95% in time. Every page shows where the desk stands. A visitor can change a refund rule, refine the workflow and try to fool the AI.
+- Pages redraw faster. A `Keep` sentence whose value stays the same no longer checks every `Whenever`, and `Every look meets WCAG AA contrast.` checks again only when the page's looks or elements change.
+- `the unproved output of` in the sandbox library runs a program without proving it first. Its rules are still checked while it runs.
+- Fixed: `If the list starts with "a":` was refused. It compares the first item of the list.
+- A policy whose sentences contradict each other says for which values they disagree, in plain words.
 - Fixed: `Go to "/path"` inside an `At "/path":` block stopped the page. An unknown address that leads to another page now also corrects the address bar.
 - A recording can stand in for one of two listeners: `--model jev+replay:answers.jsonl` asks Jev to judge and replays the writing.
 - `the bundled wording of "file"` also finds files next to the program, whichever folder you start it from.
 - A page made with `--build-app` opens much faster. The program is proved when the page is built, and the browser no longer proves it again. The support desk took 69 seconds to open and takes about 2 now.
+- The prover follows up to 10,000 unknown values at once, 512 before, so larger programs can be proved. It remembers how kinds are related, which makes a large page faster to prove.
 - Fixed: a private value could reach a public property, a list or a page element when it was passed through a verb. Such a call is refused now. So is `Remember` or `Download` with a private value.
 - Corrected nine false proofs. They came from the order of the steps in `Look ahead`, from a sentence inside `Imagine` that the prover couldn't follow, from `Remove` and lists that held the removed thing, from a `Whenever` inside a component, and from a policy that can refuse.
 - `Look 30 days ahead for cash` and `Plan investigations` no longer leave the other rules of a program unsettled.

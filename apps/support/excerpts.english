@@ -1,0 +1,33 @@
+# Cuts excerpts out of the program's own text, and changes lines in them.
+
+Use structured English.
+Use the sandbox library.
+
+To work out the excerpt (text) of a chapter (text) with an opening (text):
+  Let the found be "".
+  Let the inside (yes or no) be no.
+  For each saying in the lines of (the bundled wording of the chapter or else ""):
+    If the saying starts with the opening:
+      Set the inside to yes.
+    If the saying is "":
+      Set the inside to no.
+    If the inside is yes:
+      Set the found to "{the found}{the saying}{new line}".
+  The answer is the found.
+
+To work out the amended wording (text) of a whole (text) with a fresh piece (text) for a former piece (text):
+  If the whole does not contain the former piece:
+    The answer is the whole.
+  Let the halves be the whole split by the former piece.
+  Let the opening be item 1 of the halves or else "".
+  Let the closing be item 2 of the halves or else "".
+  The answer is "{the opening}{the fresh piece}{the closing}".
+
+# What the checker says about a text, without line numbers and marks.
+
+To work out the plain message (text) of a report (text):
+  Let the found be "".
+  For each saying in the lines of the report:
+    If the saying is not "" and the saying does not contain "^" and the saying does not contain "(line " and the saying does not contain "The rule: ":
+      Set the found to "{the found}{the saying trimmed}{new line}".
+  The answer is the found.

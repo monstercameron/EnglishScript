@@ -1,0 +1,245 @@
+# The numbers of the day, and plans for the next ones.
+
+Use structured English.
+Use the page library.
+Use the looks, tickets, service level, cases, triage, wording and frame chapters.
+
+Inside Shell:
+  There is a panel called Numbers View, dressed as Page Pad.
+  Inside Numbers View:
+    There is a panel called Tiles, dressed as Tile Row.
+    There is a panel called Service Sheet, dressed as Sheet.
+    Inside Service Sheet:
+      There is a heading called Service Title whose wording is "Are we keeping our SLA?" and whose level is 2, dressed as Section Title.
+      There is a note called Service Score, dressed as Big Line.
+      There is a gauge called Service Gauge whose limit is 100.
+      There is a note called Service Help.
+      There is a panel called Service Stack, dressed as Two Sides.
+      There is a panel called Service Bar, dressed as Bar.
+      Inside Service Bar:
+        There is a button called Rescue whose label is "", dressed as Main Button.
+    There is a panel called Flow Sheet, dressed as Sheet.
+    Inside Flow Sheet:
+      There is a heading called Flow Title whose wording is "From the letter to the closed case" and whose level is 2, dressed as Section Title.
+      There is a panel called Flow Stack, dressed as Track Row.
+      There is a note called Flow Line, dressed as Quiet.
+      There is a panel called Flow Bar, dressed as Bar.
+      Inside Flow Bar:
+        There is a button called Export whose label is "Download all cases", dressed as Plain Button.
+    There is a panel called Figures, dressed as Two Sides.
+    Inside Figures:
+      There is a panel called Day Sheet, dressed as Sheet.
+      Inside Day Sheet:
+        There is a heading called Day Title whose wording is "What is going on today" and whose level is 2, dressed as Section Title.
+        There is a note called Day Story whose wording is "The model reads all the summaries and tells you what matters most. It is ready when the ten letters are in."
+        There is a panel called Day Bar, dressed as Bar.
+        Inside Day Bar:
+          There is a button called Sum Up whose label is "Sum up the day", dressed as Main Button.
+      There is a panel called Fund Sheet, dressed as Sheet.
+      Inside Fund Sheet:
+        There is a heading called Fund Title whose wording is "Will the refund fund last?" and whose level is 2, dressed as Section Title.
+        There is a slider called Pace whose label is "Dollars paid back a day" and whose minimum is 20 and whose maximum is 400 and whose step is 10 and whose level is 120.
+        There is a note called Fund Line, dressed as Big Line.
+        There is a note called Fund Help whose wording is "It plans 30 days ahead, adds as little money as late as possible, and never lets the fund go below $0.", dressed as Quiet.
+      There is a panel called Team Sheet, dressed as Sheet.
+      Inside Team Sheet:
+        There is a heading called Team Title whose wording is "What people write about" and whose level is 2, dressed as Section Title.
+        There is a panel called Team Stack, dressed as Stacked.
+      There is a panel called Load Sheet, dressed as Sheet.
+      Inside Load Sheet:
+        There is a heading called Load Title whose wording is "Who has how much" and whose level is 2, dressed as Section Title.
+        There is a panel called Load Stack, dressed as Stacked.
+      There is a panel called Plan Sheet, dressed as Sheet.
+      Inside Plan Sheet:
+        There is a heading called Plan Title whose wording is "Staff for tomorrow" and whose level is 2, dressed as Section Title.
+        There is a slider called Expected whose label is "Complaints expected" and whose minimum is 10 and whose maximum is 200 and whose step is 10 and whose level is 80.
+        There is a slider called Wage Fund whose label is "Dollars for wages" and whose minimum is 200 and whose maximum is 3000 and whose step is 100 and whose level is 1200.
+        There is a note called Plan Line, dressed as Big Line.
+        There is a note called Plan Help whose wording is "An agent answers 12 and costs $160. A lead answers 20 and costs $260. There must be a lead for every four agents.", dressed as Quiet.
+
+# The figures.
+
+Inside Tiles:
+  There is a note called Tile One, dressed as Tile.
+  There is a note called Tile Two, dressed as Tile.
+  There is a note called Tile Three, dressed as Tile.
+  There is a note called Tile Four, dressed as Tile.
+Keep Tile One's wording as "{the number of open tickets} open".
+Keep Tile Two's wording as "{the number of late tickets} late".
+Keep Tile Three's wording as "{the number of tickets whose stage is not checking} of {the number of tickets} sorted, {the number of corrected tickets} corrected".
+Keep Tile Four's wording as "{the total refunded of purchases} paid back".
+
+# The service level agreement, and the next step towards its goal.
+
+To work out the service story (text):
+  If the quiet start is yes:
+    The answer is "No answer was due yet. The goal is {the service goal} in time.".
+  The answer is "{the number of timely tickets} answered in time, {the number of missed tickets} missed. That is {the level reached}, and the goal is {the service goal}.".
+Keep Service Score's wording as the service story.
+Keep Service Gauge's level as the level reached / 1%.
+
+To work out the catch up (count):
+  Let the extra (count) be 0.
+  While the service level for (the number of timely tickets + the extra) with the number of missed tickets is less than the service goal:
+    Add 1 to the extra.
+  The answer is the extra.
+
+To work out the goal line (text):
+  If the catch up is 0:
+    The answer is "The goal is met.".
+  The answer is "{the catch up} more answers in time bring it back to the goal.".
+Keep Service Help's wording as the goal line.
+Keep Service Help hidden when the quiet start is yes.
+Keep Service Gauge hidden when the quiet start is yes.
+
+To work out the next promise (ticket, if any):
+  Let the pick (ticket, if any) be nothing.
+  For each open ticket in order of due:
+    If the ticket is not told and the ticket's due is not nothing and the pick is nothing:
+      Set the pick to the ticket.
+  The answer is the pick.
+
+To work out the rescue label (text):
+  Let the pick be the next promise.
+  If the pick is nothing:
+    The answer is "Every letter has an answer".
+  The answer is "Open {the pick's code}: {the promise line of the pick}".
+Keep Rescue's label as the rescue label.
+Keep Rescue disabled when the next promise is nothing.
+Whenever Rescue is pressed:
+  Let the pick be the next promise.
+  If the pick is not nothing:
+    Go to "/case/{the pick's code}".
+
+A promise row is a kind of panel.
+A promise row has a permanent urgency (urgency).
+Inside each promise row:
+  There is a note called Promise Words.
+  There is a note called Promise Waits, dressed as Quiet.
+  Keep Promise Words's wording as "{its urgency}: {the number of timely tickets whose urgency is its urgency} in time, {the number of missed tickets whose urgency is its urgency} missed".
+  Keep Promise Waits's wording as "Businesses have an answer within {the promised span for its urgency on business}, members within {the promised span for its urgency on member}, guests within {the promised span for its urgency on guest}.".
+Inside Service Stack:
+  There is a new promise row whose urgency is critical and whose look is "Load Row".
+  There is a new promise row whose urgency is high and whose look is "Load Row".
+  There is a new promise row whose urgency is normal and whose look is "Load Row".
+  There is a new promise row whose urgency is low and whose look is "Load Row".
+
+A ticket is sorted when its sorting time is not nothing.
+A ticket is given when its handover time is not nothing.
+A ticket is completed when its closing time is not nothing.
+
+Inside Flow Stack:
+  There is a note called Flow Came, dressed as Track Done.
+  There is a note called Flow Sorted, dressed as Track Done.
+  There is a note called Flow Given, dressed as Track Done.
+  There is a note called Flow Told, dressed as Track Done.
+  There is a note called Flow Shut, dressed as Track Done.
+Keep Flow Came's wording as "{the number of tickets} came in".
+Keep Flow Sorted's wording as "{the number of sorted tickets} sorted".
+Keep Flow Given's wording as "{the number of given tickets} given to a person or the autopilot".
+Keep Flow Told's wording as "{the number of told tickets} answered".
+Keep Flow Shut's wording as "{the number of completed tickets} closed, {the number of automatic tickets} by the autopilot".
+
+To work out the mean (count) of a sum (count) for a crowd (count):
+  If the crowd is 0:
+    The answer is 0.
+  The answer is ((the sum - the remainder of the sum divided by the crowd) / the crowd) as a count or else 0.
+
+To measure the flow:
+  Let the wait sum (count) be 0.
+  Let the work sum (count) be 0.
+  For each told ticket:
+    Add ((the ticket's response time or else 0) - the ticket's opened) as a count or else 0 to the wait sum.
+  For each completed ticket:
+    Add ((the ticket's closing time or else 0) - the ticket's opened) as a count or else 0 to the work sum.
+  Set Flow Line's wording to "On average a customer has a reply after {the mean of the wait sum for the number of told tickets} minutes, and a case is closed after {the mean of the work sum for the number of completed tickets} minutes.".
+
+To work out the ending line (text) of a ticket:
+  Let the finish be the ticket's ending.
+  If the finish is nothing:
+    The answer is "open".
+  The answer is "{the finish}".
+
+Whenever Export is pressed:
+  Let the lines be "case;customer;sorting;stage;ending;paid back{new line}".
+  For each ticket:
+    Set the lines to "{the lines}{the ticket's code};{the ticket's sender's title};{the sorting of the ticket};{the ticket's stage};{the ending line of the ticket};{the ticket's paid}{new line}".
+  Download the lines as "larkspur-cases.csv".
+
+# The day in words.
+
+Keep Sum Up disabled when there is a sealed envelope.
+Whenever Sum Up is pressed, stopping any earlier run:
+  Set Day Story's wording to "Reading all the summaries.".
+  Try:
+    Sum up the day and let the story be the result.
+    Set Day Story's wording to the story.
+  If that fails:
+    Set Day Story's wording to "The model gave no answer.".
+
+# Who has how much.
+
+A team row is a kind of panel.
+A team row has a permanent team (team).
+Inside each team row:
+  There is a note called Team Words.
+  There is a gauge called Team Gauge whose limit is 1.
+  Keep Team Words's wording as "{its team}: {the number of tickets whose team is its team}, {the number of critical tickets whose team is its team} critical".
+  Keep Team Gauge's limit as the number of tickets + 1.
+  Keep Team Gauge's level as the number of tickets whose team is its team.
+Inside Team Stack:
+  For each choice in the crafts:
+    There is a new team row whose team is the choice and whose look is "Load Row".
+
+A load row is a kind of panel.
+A load row has a worker (agent).
+Inside each load row:
+  There is a note called Load Words.
+  There is a gauge called Load Gauge.
+  Keep Load Words's wording as "{its worker's title}, {its worker's craft}: works on {the load of its worker}, has room for {its worker's limit}".
+  Keep Load Gauge's limit as its worker's limit + 0.
+  Keep Load Gauge's level as the load of its worker.
+Inside Load Stack:
+  Keep a load row, dressed as Load Row, for each agent:
+    worker is the agent.
+
+# Will the refund fund last?
+
+To plan the fund:
+  Look 30 days ahead for cash, giving the outcome (text), the first draw (money, if any), the draws (list of money), the price (money, if any), and the first bad day (number, if any):
+    Start with Larkspur's fund.
+    Keep at least $0.
+    Every day, spend Pace's level * $1.
+    Credit line up to $500 per day, at most $15,000 in total, costing 0%.
+  Let the day be 0.
+  Let the dry day be 0.
+  Let the sum be $0.
+  For each draw in the draws:
+    Add 1 to the day.
+    If the draw is more than $0 and the dry day is 0:
+      Set the dry day to the day.
+    Add the draw to the sum.
+  If the dry day is 0:
+    Set Fund Line's wording to "It lasts all 30 days.".
+  Otherwise:
+    Set Fund Line's wording to "It lasts {the dry day - 1} days. Add money by day {the dry day}: {the sum} for the month.".
+Whenever Pace becomes changed or Larkspur's fund changes:
+  Plan the fund.
+Plan the fund.
+
+# Staff for tomorrow.
+
+To plan the staff:
+  Find an agent count (whole number between 0 and 30) and a lead count (whole number between 0 and 10) where:
+    12 * agent count + 20 * lead count is at least Expected's level.
+    160 * agent count + 260 * lead count is at most Wage Fund's level.
+    4 * lead count is at least agent count.
+  Minimize 160 * agent count + 260 * lead count.
+  If none exists:
+    Set Plan Line's wording to "That money can't answer that many complaints.".
+    Stop.
+  Set Plan Line's wording to "{agent count} agents and {lead count} leads, for {(160 * agent count + 260 * lead count) * $1}".
+
+Whenever Expected becomes changed or Wage Fund becomes changed:
+  Plan the staff.
+Plan the staff.

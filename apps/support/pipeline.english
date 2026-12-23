@@ -1,7 +1,7 @@
 # The way of a ticket: it comes in, is sorted, is given to somebody, is worked on, and is closed.
 
 Use structured English.
-Use the tickets chapter.
+Use the tickets and service level chapters.
 
 # Sorting by a person.
 
@@ -28,9 +28,7 @@ To rate a ticket as an urgency (urgency) by a worker (agent):
     Fail because "This ticket is closed.".
   If the ticket's urgency is not the urgency:
     Now the ticket is corrected.
-  Set the ticket's urgency to the urgency.
-  Let the promise be the promised waits for the urgency on the ticket's sender's plan.
-  Set the ticket's due to the ticket's opened + (the promise's wait or else 1440).
+  Time the ticket for the urgency.
   Note "{the worker's title} set the urgency to {the urgency}." from person on the ticket.
 
 # Giving it to somebody. The person with the right skill and the fewest tickets comes first, and a lead is the last resort.

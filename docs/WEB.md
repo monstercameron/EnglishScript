@@ -187,7 +187,7 @@ Supported rule categories include:
 - `Style <thing>:` block with live expressions (`Background is the swatch.`, `Opacity is the strength.`, `Width is the share.`, `Gap is the spacing pixels.`).
 - `Arrange <panel> as a grid of the columns with a gap of 12 pixels.`
 - `the current route` and `the current theme`, plus guarded routes (`At "/admin", when <condition>:`) whose views stay omitted unless a guard holds, and page proofs (`Checkout is provably disabled when ...`, `mounted only when ...`).
-- `Use the sandbox library.` provides `the run output of`, `the run status of`, `the lint report of`, `the proof report of`, `the explanation of`, `the section outline of`, and `the bundled wording of`, while `Mount <source> into <panel>.` and `Clear the mount on <panel>.` run and clear live scoped nested EnglishScript apps without affecting host styles or routes.
+- `Use the sandbox library.` provides `the run output of`, `the unproved output of` (faster: it runs without proving first), `the run status of`, `the lint report of`, `the proof report of`, `the explanation of`, `the section outline of`, and `the bundled wording of`, while `Mount <source> into <panel>.` and `Clear the mount on <panel>.` run and clear live scoped nested EnglishScript apps without affecting host styles or routes.
 
 ---
 

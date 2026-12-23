@@ -27,6 +27,7 @@ There is a purchase called Towels whose code is "LS-2110" and whose buyer is Har
 
 An envelope has a sender (client) and a wording (text).
 An envelope can be opened.
+An envelope is sealed when it is not opened.
 
 There is a comeback called Table News whose sender is Bo and whose wording is "Found it! My neighbour had the table all along. Thank you, all is well.".
 

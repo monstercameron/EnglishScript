@@ -1,0 +1,87 @@
+# A support team's workflow, and a rehearsal of one busy day with it.
+
+Use structured English.
+
+A route is one of robot, staff or manager.
+A request has an amount (money), a sureness (percent) and a luck (percent).
+A request can be dangerous.
+A request can be tricky.
+
+Policy for the route needed (route) of a request:
+  However, if the request is dangerous, the answer is manager.
+  However, if the request is tricky, the answer is manager.
+  If the request's amount is more than $50, the answer is manager.
+  If the request's amount is at most $10 and the request's sureness is at least 95%, the answer is robot.
+  If the request's amount is at most $50 and the request's sureness is less than 70%, the answer is staff.
+  If the request's amount is at most $5 and the request's sureness is less than 95%, the answer is staff.
+  Normally, the answer is staff.
+
+# What every version of the workflow has to keep.
+
+To direct a request, giving (route):
+  By the end, the answer is not robot or the request is not dangerous.
+  By the end, the answer is not robot or the request is not tricky.
+  By the end, the answer is manager or the request's amount is at most $100.
+  The answer is the route needed of the request.
+
+# One busy day of eight hours: 240 made-up requests, one every two minutes. Three people and one manager answer them in turn.
+# A request is answered promptly when it waits at most 30 minutes, the shortest promise in the service level agreement.
+
+A shift is a record with:
+  a robot share (number).
+  a wait (number).
+  a prompt share (percent).
+  a workload (number).
+  a loss (money).
+  a price (money).
+  an hourly waits (list of numbers).
+
+To simulate a turn (number), giving (request):
+  Let the size be the remainder of (the turn * 37) divided by 100.
+  Let the invention be a new request whose amount is $2 + (the size * the size / 80) * $1 and whose sureness is 60% + (the remainder of (the turn * 53) divided by 40) * 1% and whose luck is (the remainder of (the turn * 71) divided by 100) * 1%.
+  If the remainder of the turn divided by 29 is 0:
+    Now the invention is dangerous.
+  If the remainder of the turn divided by 23 is 0:
+    Now the invention is tricky.
+  The answer is the invention.
+
+To rehearse the day, giving (shift):
+  Let the robot share be 0.
+  Let the staff clock be 0.
+  Let the manager clock be 0.
+  Let the minutes waited be 0.
+  Let the prompt count be 0.
+  Let the minutes worked be 0.
+  Let the loss be $0.
+  Let the waited this hour be 0.
+  Let the hourly waits (list of numbers) be an empty list of numbers.
+  Let the turn be 0.
+  Repeat 240 times:
+    Add 1 to the turn.
+    Let the arrival be the turn * 2.
+    Let the wait be 0.
+    Simulate the turn and let the inquiry be the result.
+    Direct the inquiry and let the way be the result.
+    Depending on the way:
+      For robot:
+        Add 1 to the robot share.
+        If the inquiry's luck is at least the inquiry's sureness:
+          Add the inquiry's amount to the loss.
+      For staff:
+        Set the wait to (the larger of the arrival and the staff clock) - the arrival.
+        Set the staff clock to the arrival + the wait + 8 / 3.
+        Add 8 to the minutes worked.
+      For manager:
+        Set the wait to (the larger of the arrival and the manager clock) - the arrival.
+        Set the manager clock to the arrival + the wait + 10.
+        Add 10 to the minutes worked.
+    If the wait is at most 30:
+      Add 1 to the prompt count.
+    Add the wait to the minutes waited.
+    Add the wait to the waited this hour.
+    If the remainder of the turn divided by 30 is 0:
+      Add ((the waited this hour / 30) rounded) to the hourly waits.
+      Set the waited this hour to 0.
+  Let the average wait be the minutes waited / 240.
+  Let the price be the loss + (the minutes worked / 2) * $1 + (the average wait * 12) * $1.
+  The answer is a shift whose robot share is the robot share and whose wait is the average wait rounded and whose prompt share is (the prompt count / 240 * 100%) rounded down to the nearest 1% and whose workload is (the minutes worked / 60) rounded and whose loss is the loss and whose price is the price and whose hourly waits are the hourly waits.

@@ -1130,6 +1130,18 @@ def _state(world):
     return state
 
 
+def _look_contrast(state, palette, level):
+    """What the looks alone get wrong, worked out again only when a look, a color or the level changed."""
+    asked = (level, palette, list((state.get("looks") or {}).values()))
+    kept = state.setdefault("look_contrast", [])
+    for earlier, findings in kept:
+        if earlier == asked:
+            return findings
+    findings = _accessibility.check_contrast(state.get("looks"), palette, level)
+    kept[:] = [*kept[-1:], (asked, findings)]
+    return findings
+
+
 def _runtime_contrast(world, state):
     level = state.get("contrast_level")
     active = world.globals.vars.get("\0page:palette")
@@ -1144,7 +1156,7 @@ def _runtime_contrast(world, state):
         tokens = palette.get(mode) or {}
         selected = {"light": tokens, "dark": tokens}
         findings.extend(
-            finding for finding in _accessibility.check_contrast(state.get("looks"), selected, level)
+            finding for finding in _look_contrast(state, selected, level)
             if finding.mode == mode and not finding.empirical
         )
     failing_looks = {finding.subject for finding in findings}
@@ -1167,9 +1179,14 @@ def _runtime_contrast(world, state):
             "hidden": ("hidden" in thing.marks or _omitted_in_tree(world, thing)
                        or not style and thing.fields.get("look") in failing_looks),
         })
+    kind_looks = dict(world.globals.vars.get("\0page:kind_looks") or ())
+    seen = (level, modes, palette, kind_looks, list((state.get("looks") or {}).values()), tree)
+    if state.get("runtime_contrast_seen") == seen:
+        return
+    state["runtime_contrast_seen"] = seen
     findings.extend(_accessibility.check_inherited_contrast(
         tree, state.get("looks"), palette, level,
-        kind_looks=dict(world.globals.vars.get("\0page:kind_looks") or ()),
+        kind_looks=kind_looks,
         modes=modes if palette.get("dark") or theme != "system" else ("light",),
     ))
     current = tuple(finding.message for finding in findings)

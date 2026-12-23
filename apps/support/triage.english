@@ -1,9 +1,7 @@
 # Reading a complaint. A judge sorts it, a model reads and writes, and the rules here decide what to do with both.
 
 Use structured English.
-Use the tickets chapter.
-Use the foresight chapter.
-Use the pipeline chapter.
+Use the tickets, service level, foresight and pipeline chapters.
 
 A second look is one of approve, reject or defer.
 A review panel has perspectives:
@@ -44,11 +42,6 @@ To hold a ticket over a reason (text):
   Note "A person must check this: {the reason}" from rule on the ticket.
   If the ticket's stage is arrived:
     Set the ticket's stage to checking.
-
-To time a ticket for an urgency (urgency):
-  Set the ticket's urgency to the urgency.
-  Let the promise be the promised waits for the urgency on the ticket's sender's plan.
-  Set the ticket's due to the ticket's opened + (the promise's wait or else 1440).
 
 To word sort a ticket:
   For each word in the words of (the ticket's wording in lower case):

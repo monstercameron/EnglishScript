@@ -1,0 +1,84 @@
+# Tries out a changed refund policy. It proves that nobody can be paid too much, and decides today's cases again with it.
+
+Use structured English.
+Use the sandbox library.
+Use the tickets and excerpts chapters.
+
+A ruling is a kind of thing.
+A ruling has a case code (text), a claim (text), a result (text) and an earlier result (text).
+A ruling is moved when its result is not its earlier result.
+
+To work out the refund rules (text):
+  The answer is the excerpt of "tickets.english" with "Policy for the refund leave".
+
+# A small program around the policy: a purchase, and the one verb that pays money back.
+
+To work out the trial program (text) of a wording (text):
+  The answer is these lines:
+    "Use structured English."
+    "A plan is one of guest, member or business."
+    "A count is a whole number that is never less than 0."
+    "A payment is money that is more than $0."
+    "A purchase has a code (text), a plan (plan), a claim (payment), a total (money), a refunded (money) and an age (count)."
+    "A purchase's refunded is provably never more than its total."
+    ""
+    "{the wording}"
+    ""
+    "To pay alone an amount (payment) for a purchase on a plan (plan):"
+    "  Let the leave be the refund leave of the purchase for the plan with the amount."
+    "  If the leave is yes:"
+    "    Add the amount to the purchase's refunded."
+    ""
+
+To work out the trial purchase (text) of a ticket:
+  Let the parcel be the ticket's purchase.
+  Let the claim be the ticket's claim or else $0.
+  If the parcel is nothing or the claim is $0:
+    The answer is "".
+  The answer is "There is a new purchase whose code is ""{the ticket's code}"" and whose plan is {the ticket's sender's plan} and whose claim is {the claim} and whose total is {the parcel's total} and whose refunded is $0 and whose age is {the parcel's age}.{new line}".
+
+To work out the trial cases (text):
+  Let the trial purchases be "".
+  For each ticket:
+    Set the trial purchases to "{the trial purchases}{the trial purchase of the ticket}".
+  The answer is these lines:
+    "{the trial purchases}"
+    "For each purchase:"
+    "  Try:"
+    "    Let the leave be the refund leave of the purchase for the purchase's plan with the purchase's claim."
+    "    If the leave is yes:"
+    "      Say ""{{the purchase's code}}|{{the purchase's claim}}|An agent may pay it""."
+    "    Otherwise:"
+    "      Say ""{{the purchase's code}}|{{the purchase's claim}}|A lead has to sign""."
+    "  If that fails:"
+    "    Say ""{{the purchase's code}}|{{the purchase's claim}}|Refused. {{the problem}}""."
+
+# The objection is empty when the changed policy is understood and proved.
+
+To work out the objection (text) of a wording (text):
+  Let the report be the proof report of the trial program of the wording.
+  Let the halves be the report split by "This can break".
+  If the number of items in the halves is more than 1:
+    Let the sample be item 1 of (the lines of (item 2 of the halves or else "")) or else "".
+    The answer is "This can break{the sample}".
+  If the report contains "[unknown]" or the report does not contain "[holds]":
+    The answer is the plain message of the report.
+  The answer is "".
+
+To record a result (text) for a case code (text) with a claim (text):
+  For each ruling whose case code is the case code:
+    Set the ruling's result to the result.
+    Stop.
+  There is a new ruling whose case code is the case code and whose claim is the claim and whose result is the result and whose earlier result is the result.
+
+To decide the cases by a wording (text):
+  For each saying in the lines of the run output of "{the trial program of the wording}{the trial cases}":
+    Let the parts be the saying split by "|".
+    If the number of items in the parts is 3:
+      Record (item 3 of the parts or else "") for (item 1 of the parts or else "") with (item 2 of the parts or else "").
+
+To review the cases by a wording (text):
+  Decide the cases by the refund rules.
+  For each ruling:
+    Set the ruling's earlier result to the ruling's result.
+  Decide the cases by the wording.

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 
 
 _HEX = re.compile(r"^#([0-9a-fA-F]{3,8})$")
@@ -43,7 +44,12 @@ class Finding:
 
 
 def _slugify(name):
-    return re.sub(r"[^a-z0-9]+", "-", str(name).strip().lower()).strip("-")
+    return _slug(str(name))
+
+
+@lru_cache(maxsize=4096)
+def _slug(name):
+    return re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-")
 
 
 def _clamp01(value):

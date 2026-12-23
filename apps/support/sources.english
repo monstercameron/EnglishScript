@@ -41,7 +41,7 @@ To index a chapter (text):
         There is a new citation whose chapter is the chapter and whose start is the start and whose spot is (spot as a count or else 1) and whose clue is the clue words.
 
 To index the program:
-  Let the chapters be a list of "triage.english", "tickets.english", "pipeline.english", "foresight.english" and "desk.english".
+  Let the chapters be a list of "triage.english", "tickets.english", "pipeline.english", "foresight.english", "case_actions.english" and "letters.english".
   For each chapter in the chapters:
     Index the chapter.
 

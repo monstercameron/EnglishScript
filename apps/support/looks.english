@@ -80,12 +80,12 @@ A look called Brand has:
   Letter spacing is -0.2 pixels.
   Text color is night ink.
 
-A look called Ways has:
+A look called Page Links has:
   Row with a gap of 2 pixels.
   Items aligned to the center.
   Wrapped.
 
-A look called Way has:
+A look called Page Link has:
   Text color is night muted.
   Text size is 15 pixels.
   No underline.
@@ -99,6 +99,11 @@ A look called Way has:
 
 A look called Clock has:
   Text color is night muted.
+  Text size is 14 pixels.
+  Tabular numbers.
+
+A look called Service Mark has:
+  Text color is night ink.
   Text size is 14 pixels.
   Tabular numbers.
   Pushed to the right.
@@ -559,6 +564,7 @@ A look called Two Sides has:
   Items aligned to the start.
   On a narrow screen:
     Stack with a gap of 14 pixels.
+    Items aligned to the stretched.
 
 A look called Entry Line has:
   Columns of 60 pixels and the rest.
@@ -597,7 +603,7 @@ A look called Proof Line has:
   Text color is ink.
   Rounded corners are 6 pixels.
 
-A look called Helper Row has:
+A look called Automation Row has:
   Stack with a gap of 4 pixels.
   Items aligned to the start.
   Padding is 12 pixels.
@@ -672,3 +678,173 @@ A look called Outcome Stopped has:
 A look called Outcome Help has:
   Text size is 15 pixels.
   Line height is 1.5.
+
+A look called Workshop has:
+  Grid of 2 columns.
+  Gap is 20 pixels.
+  Items aligned to the start.
+  Spanning all columns.
+  Padding is 20 pixels.
+  Background is panel.
+  Rounded corners are 10 pixels.
+  On a narrow screen:
+    Stack with a gap of 14 pixels.
+    Padding is 14 pixels.
+
+A look called Rule Box has:
+  Full width.
+  Font is Letters.
+  Text size is 16 pixels.
+  Line height is 1.5.
+
+A look called Rule Reason has:
+  Text size is 14 pixels.
+  Line height is 1.5.
+  Preformatted.
+
+A look called Ruling Row has:
+  Stack with a gap of 2 pixels.
+  Items aligned to the stretched.
+  Padding is 6 pixels vertically and 0 pixels horizontally.
+  Text size is 15 pixels.
+
+A look called Ruling Row New has:
+  Stack with a gap of 2 pixels.
+  Items aligned to the stretched.
+  Padding is 8 pixels vertically and 12 pixels horizontally.
+  Background is panel.
+  Rounded corners are 6 pixels.
+  Bold text.
+  Text size is 15 pixels.
+
+A look called Wide Page has:
+  Stack with a gap of 20 pixels.
+  Items aligned to the stretched.
+  Padding is 24 pixels.
+  On a narrow screen:
+    Padding is 14 pixels.
+
+A look called Page Top has:
+  Stack with a gap of 14 pixels.
+  Items aligned to the start.
+
+A look called Page Title has:
+  Text size is 34 pixels.
+  Medium text.
+  Letter spacing is -0.8 pixels.
+  Line height is 1.15.
+  On a narrow screen:
+    Text size is 25 pixels.
+
+A look called Measures has:
+  Auto grid of at least 150 pixels.
+  Gap is 14 pixels.
+
+A look called Measure has:
+  Stack with a gap of 4 pixels.
+  Items aligned to the start.
+  Padding is 16 pixels.
+  Background is panel.
+  Rounded corners are 10 pixels.
+
+A look called Big Figure has:
+  Text size is 28 pixels.
+  Medium text.
+  Letter spacing is -0.5 pixels.
+  Line height is 1.15.
+
+A look called Three Sides has:
+  Grid of 3 columns.
+  Gap is 20 pixels.
+  Items aligned to the start.
+  On a narrow screen:
+    Stack with a gap of 14 pixels.
+
+A look called Hour Row has:
+  Columns of 44 pixels, the rest, 120 pixels.
+  Gap is 10 pixels.
+  Items aligned to the center.
+
+A look called Edit Kept has:
+  Stack with a gap of 6 pixels.
+  Items aligned to the stretched.
+  Padding is 14 pixels.
+  Background is rule pale.
+  Text color is ink.
+  Rounded corners are 8 pixels.
+
+A look called Edit Refused has:
+  Stack with a gap of 6 pixels.
+  Items aligned to the stretched.
+  Padding is 14 pixels.
+  Background is person pale.
+  Text color is ink.
+  Rounded corners are 8 pixels.
+
+A look called Former Line has:
+  Font is Letters.
+  Text size is 15 pixels.
+  Line height is 1.4.
+  Text color is muted.
+  Struck through.
+
+A look called Fresh Line has:
+  Font is Letters.
+  Text size is 15 pixels.
+  Line height is 1.4.
+
+A look called Tour has:
+  Row with a gap of 16 pixels.
+  Wrapped.
+  Items spaced apart.
+  Items aligned to the center.
+  Padding is 14 pixels vertically and 24 pixels horizontally.
+  Background is accent.
+  Text color is accent ink.
+  Text size is 17 pixels.
+  On a narrow screen:
+    Padding is 14 pixels.
+    Text size is 15 pixels.
+
+A look called Tour Button has:
+  Padding is 9 pixels vertically and 18 pixels horizontally.
+  Background is accent ink.
+  Text color is accent.
+  Border is none.
+  Rounded corners are 8 pixels.
+  Medium text.
+  Pointer cursor.
+
+A look called Tour Quiet has:
+  Padding is 9 pixels vertically and 10 pixels horizontally.
+  Background is accent.
+  Text color is accent ink.
+  Border is none.
+  Underlined text.
+  Pointer cursor.
+
+A look called Flood Grid has:
+  Auto grid of at least 48 pixels.
+  Gap is 6 pixels.
+
+A look called Square has:
+  Padding is 6 pixels.
+  Background is surface.
+  Text color is muted.
+  Text size is 13 pixels.
+  Text aligned to the center.
+  Rounded corners are 5 pixels.
+
+A look called Square Paid has:
+  Padding is 6 pixels.
+  Background is person pale.
+  Text color is ink.
+  Bold text.
+  Text size is 13 pixels.
+  Text aligned to the center.
+  Rounded corners are 5 pixels.
+
+A look called Prize Row has:
+  Stack with a gap of 2 pixels.
+  Items aligned to the start.
+  Padding is 6 pixels vertically and 0 pixels horizontally.
