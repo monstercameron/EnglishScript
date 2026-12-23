@@ -6599,6 +6599,29 @@ Say "done".
 
 Here `feed` and `router` restart together, while `audit` keeps running. The other supported policies are `restarting only the failed worker` and `restarting every worker together`. A failure beyond the shared allowance stops that worker and invokes escalation; reaching a window boundary expires the old failure at that boundary. This is supervised asynchronous execution in one program run, not a durable process manager. `tests/test_supervision_groups.py` checks all three policies, dependency order, dependent restart, shared budget and boundary behavior.
 
+A last part `If the restarts run out:` says what to do when the allowance is used up. It works for one worker and for a group. The failure is reported first.
+
+```englishscript-dev
+Let the alert (text) be "calm".
+Supervise workers with up to 3 restarts in 1 minute, waiting 2 seconds between attempts, restarting only the failed worker:
+  Worker "lab feed":
+    Say "polling".
+    Wait -1 seconds.
+  Worker "pager" depending on "lab feed":
+    Every 5 seconds until the alert is "over":
+      Say "page".
+  If the restarts run out:
+    Pause worker "pager".
+    Set the alert to "critical".
+Wait 30 seconds.
+Set the alert to "over".
+Resume worker "pager".
+```
+
+`Pause worker "<name>".` ends what the worker is doing at its current wait. `Resume worker "<name>".` starts its body again from the beginning, with new local variables. Verbs and reactions can use both sentences. Pausing a worker that isn't running, or resuming one that isn't paused, does nothing. A paused worker stays paused when the others restart. The names have to belong to supervised workers of the program, which is checked before it runs. A worker can't pause itself, and nothing can be resumed inside `If the restarts run out:`, because it could fail and be resumed for ever.
+
+A worker that fails leaves no half-made change: what it changed since its last wait is put back before it restarts. Changes from before that wait stay, and so does anything already said or sent. `tests/test_supervision_recovery.py` shows all of this on the simulated clock.
+
 #### Upgrade a pinned dataset schema
 
 An `Upgrade` block declares old and new record shapes, copies fields, and states the invariants that System 3 must check. The pin is made from the exact previous schema with the host helper `schema_pin`. Current mappings copy fields of the same supported type; the other special mapping is an optional scalar to a list of that scalar.

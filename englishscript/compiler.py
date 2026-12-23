@@ -2464,6 +2464,8 @@ class Compiler:
         self.asking = False  # does the sentence being compiled ask a person or a model?
         self.timed = False  # does the program wait, or do things at once (section 12)?
         self.replay_barriers = {}
+        self.supervised_workers = set()
+        self.worker_mentions = []
         self.strands_started = False  # does it start strands: Meanwhile, At the same time, Whichever or Every?
         self.trying = 0  # how many Try blocks are around the sentence
         self.perspective_try_claim_stack = []
@@ -12302,6 +12304,9 @@ class Compiler:
         ai_syntax.check_i4_tools_post(self, linting=linting)
         self.check_property_tests(linting=linting)
         self.check_shares(main)
+        if self.worker_mentions:
+            from . import _supervision_syntax
+            _supervision_syntax.check_mentions(self)
         return steps
 
     def expects_reactions(self, lines, folder, seen):
@@ -13450,6 +13455,9 @@ class Compiler:
             return _compile_time.statement(self, s)
 
         from . import _supervision_syntax
+        if _supervision_syntax.control_ahead(s) and not self.verbs_ahead(s):
+            self.needs_block(s, False)
+            return _supervision_syntax.control(self, s)
         if top and _supervision_syntax.ahead(s):
             self.needs_block(s, True)
             return _supervision_syntax.statement(self, s)

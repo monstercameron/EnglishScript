@@ -121,7 +121,7 @@ class Supervisor:
         while self.failures and now - self.failures[0] > self.window:
             self.failures.popleft()
         slot.error = error
-        restart = self._restart_set(name)
+        restart = [each for each in self._restart_set(name) if self.slots[each].state != 'paused']
         if len(self.failures) > self.max_restarts:
             self._stop_names(restart)
             self.escalate(name, error, len(self.failures))
@@ -198,15 +198,18 @@ class Supervisor:
             except BaseException as error:
                 if cancellation_error is None:
                     cancellation_error = error
-        self.pending = [(deadline, workers) for deadline, workers in self.pending
-                        if not names_set.intersection(workers)]
+        self.pending = [(deadline, left) for deadline, workers in self.pending
+                        if (left := tuple(worker for worker in workers if worker not in names_set))]
         if cancellation_error is not None:
             raise cancellation_error
 
     def pause(self, name):
         self._open()
+        if self._slot(name).state not in ('running', 'restarting'):
+            return False
         self._stop_names([name])
         self.slots[name].state = 'paused'
+        return True
 
     def resume(self, name):
         self._open()

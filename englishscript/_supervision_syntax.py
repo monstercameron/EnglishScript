@@ -1,125 +1,89 @@
+from dataclasses import dataclass
+
 from ._supervision import Supervisor, Worker
-from .compiler import Env, Scope, SOpaque, carry_out
+from .compiler import Env, Proc, Scope, SOpaque, _StopVerb, carry_out
+from .lexer import EnglishError
 from .runtime import Pause
+
+RUN_OUT = ('if', 'the', 'restarts', 'run', 'out')
+STRATEGIES = {
+    'one_for_one': 'only the failed worker',
+    'rest_for_one': 'the failed worker and every worker depending on it',
+    'one_for_all': 'every worker together',
+}
+HANDLER = 'supervision handler'
+
+
+@dataclass(frozen=True)
+class Plan:
+    """What a "Supervise" sentence says: its workers, its limits and what to do when they are used up."""
+    workers: tuple
+    allowance: int
+    window: object
+    delay: object
+    strategy: str
+    handler: tuple
+    line: object
 
 
 def ahead(s):
-    return s.at_words('supervise', 'worker') or group_ahead(s)
+    return s.at_words('supervise', 'worker') or s.at_words('supervise', 'workers')
 
 
-def group_ahead(s):
-    return s.at_words('supervise', 'workers')
+def control_ahead(s):
+    return s.at_words('pause', 'worker') or s.at_words('resume', 'worker')
 
 
 def statement(c, s):
-    if group_ahead(s):
-        return group_statement(c, s)
-    line = s.line
+    line, several = s.line, s.at_words('supervise', 'workers')
     s.next()
     s.next()
-    name = s.peek()
-    if name.kind != 'STRING' or not name.value.strip():
-        s.fail('Name the worker with nonempty quoted text.', name, teach='sentence_form')
-    s.next()
-    s.expect_word('with')
-    s.expect_word('up')
-    s.expect_word('to')
-    count = s.peek()
-    if count.kind != 'NUMBER' or int(count.value) != count.value or count.value < 1:
-        s.fail('The restart allowance needs a whole number of at least 1.', count, teach='number')
-    s.next()
-    if not s.eat_word('restart', 'restarts'):
-        s.fail('After the restart allowance, write "restart" or "restarts".', teach='sentence_form')
-    s.expect_word('in')
-    window = c.expr(s)
-    c.need(s, window)
-    if c.base_prim(window.type) != 'time':
-        s.fail_span('The failure window needs a length of time, such as 10 seconds.', window.span,
-                    teach='time')
-    s.expect_punct(',')
-    s.expect_word('waiting')
-    delay = c.expr(s)
-    c.need(s, delay)
-    if c.base_prim(delay.type) != 'time':
-        s.fail_span('The restart delay needs a length of time, such as 1 second.', delay.span, teach='time')
-    s.expect_word('between')
-    s.expect_word('attempts')
+    name = None if several else worker_name(s, 'the worker')
+    allowance, window, delay = limits(c, s)
+    strategy = restart_strategy(s) if several else 'one_for_one'
     c.end(s)
     if c.scope is not c.globals:
         s.fail('Supervise a worker at the top level of the program.', s.toks[0], teach='strand_place')
-    if not line.children:
-        s.fail('A supervised worker needs an indented body.', s.toks[0], teach='block')
+    lines = line.children
+    run_out = lines[-1] if lines and type(s)(lines[-1]).at_words(*RUN_OUT) else None
+    if run_out is not None:
+        lines = lines[:-1]
+    if not lines:
+        s.fail('A supervised group needs at least one worker.' if several
+               else 'A supervised worker needs an indented body.', s.toks[0], teach='block')
     c.timed = True
     c.record_wait(line)
-    body = c.block(line.children, Scope(c.globals))
-    worker_name = name.value.strip()
-    worker_key = worker_name.casefold()
+    if several:
+        headers = [worker_header(c, type(s)(each)) for each in lines]
+        check_dependencies(s, headers)
+    else:
+        headers = [(name, (), lines)]
+    for key, _, _ in headers:
+        if key in c.supervised_workers:
+            s.fail(f'Worker "{key}" is supervised already.', teach='taken')
+        c.supervised_workers.add(key)
+    workers = tuple((key, needs, strand_body(c, line, body)) for key, needs, body in headers)
+    plan = Plan(workers, allowance, window, delay, strategy, run_out_steps(c, s, run_out), line)
 
-    def register(env):
-        world = env.world
-        strands = world.strands
-        window_value = window.fn(env)
-        delay_value = delay.fn(env)
-        if window_value <= 0 or delay_value <= 0:
-            from .lexer import EnglishError
-            raise EnglishError('The failure window and restart delay must be positive.', line,
-                               stage='run', recoverable=True, teach='time')
-        holder = {}
-        timer_count = [0]
+    def step(env):
+        supervise(env, plan)
 
-        def token(generation):
-            return ('supervised worker', id(holder), worker_key, generation)
-
-        async def execute(generation):
-            frame = Env(world.globals)
-            await carry_out(body, frame)
-            strands.failure_handlers.pop(token(generation), None)
-            holder['supervisor'].complete(worker_key, generation)
-
-        def start(generation):
-            owner_id = token(generation)
-            strands.on_owner_failure(owner_id, lambda error: holder['supervisor'].fail(
-                worker_key, error, generation=generation))
-            child = strands.begin(execute(generation), alone=False, owner_id=owner_id, supervised_owner=True)
-            return child
-
-        def cancel(_, generation):
-            owner_id = token(generation)
-            strands.failure_handlers.pop(owner_id, None)
-            strands.abandon_owned({owner_id})
-
-        def schedule(deadline):
-            timer_count[0] += 1
-            owner_id = ('supervision timer', id(holder), timer_count[0])
-
-            async def wake_supervisor():
-                await Pause(('time', deadline))
-                holder['supervisor'].poll()
-
-            strands.begin(wake_supervisor(), alone=False, owner_id=owner_id)
-
-        def escalate(_, error, failures):
-            world.report_async_error(error)
-
-        worker = Worker(worker_key, start)
-        supervisor = Supervisor([worker], strands.now, max_restarts=int(count.value), window=window_value,
-                                backoff=delay_value, cancel=cancel, escalate=escalate, schedule=schedule)
-        holder['supervisor'] = supervisor
-        supervisor.start()
-
-    step = register
-    step.sym = SOpaque('"Supervise worker"', line)
+    step.sym = SOpaque('"Supervise workers"' if several else '"Supervise worker"', line)
     step.line = line
     return step
 
 
-def group_statement(c, s):
-    line = s.line
+def worker_name(s, what):
+    name = s.peek()
+    if name.kind != 'STRING' or not name.value.strip():
+        s.fail(f'Name {what} with nonempty quoted text.', name, teach='sentence_form')
     s.next()
-    s.next()
-    s.expect_word('with')
-    s.expect_word('up')
-    s.expect_word('to')
+    return name.value.strip().casefold()
+
+
+def limits(c, s):
+    for word in ('with', 'up', 'to'):
+        s.expect_word(word)
     count = s.peek()
     if count.kind != 'NUMBER' or int(count.value) != count.value or count.value < 1:
         s.fail('The restart allowance needs a whole number of at least 1.', count, teach='number')
@@ -127,152 +91,184 @@ def group_statement(c, s):
     if not s.eat_word('restart', 'restarts'):
         s.fail('After the restart allowance, write "restart" or "restarts".', teach='sentence_form')
     s.expect_word('in')
-    window = c.expr(s)
-    c.need(s, window)
-    if c.base_prim(window.type) != 'time':
-        s.fail_span('The failure window needs a length of time, such as 10 seconds.', window.span,
-                    teach='time')
+    window = length_of_time(c, s, 'The failure window needs a length of time, such as 10 seconds.')
     s.expect_punct(',')
     s.expect_word('waiting')
-    delay = c.expr(s)
-    c.need(s, delay)
-    if c.base_prim(delay.type) != 'time':
-        s.fail_span('The restart delay needs a length of time, such as 1 second.', delay.span, teach='time')
+    delay = length_of_time(c, s, 'The restart delay needs a length of time, such as 1 second.')
     s.expect_word('between')
     s.expect_word('attempts')
+    return int(count.value), window, delay
+
+
+def length_of_time(c, s, message):
+    value = c.expr(s)
+    c.need(s, value)
+    if c.base_prim(value.type) != 'time':
+        s.fail_span(message, value.span, teach='time')
+    return value
+
+
+def restart_strategy(s):
     s.expect_punct(',')
     s.expect_word('restarting')
-    if s.at_words('only', 'the', 'failed', 'worker'):
-        for _ in range(4):
-            s.next()
-        strategy = 'one_for_one'
-    elif s.at_words('the', 'failed', 'worker', 'and', 'every', 'worker', 'depending', 'on', 'it'):
-        for _ in range(9):
-            s.next()
-        strategy = 'rest_for_one'
-    elif s.at_words('every', 'worker', 'together'):
-        for _ in range(3):
-            s.next()
-        strategy = 'one_for_all'
-    else:
-        s.fail('Choose "only the failed worker", "the failed worker and every worker depending on it", or "every worker together".',
-               teach='sentence_form')
+    for strategy, words in STRATEGIES.items():
+        words = words.split()
+        if s.at_words(*words):
+            for _ in words:
+                s.next()
+            return strategy
+    s.fail('Choose "only the failed worker", "the failed worker and every worker depending on it", or '
+           '"every worker together".', teach='sentence_form')
+
+
+def worker_header(c, s):
+    s.expect_word('worker')
+    key, needs = worker_name(s, 'the worker'), []
+    if s.eat_word('depending'):
+        s.expect_word('on')
+        needs.append(worker_name(s, 'each dependency'))
+        while s.eat_punct(','):
+            s.eat_word('and')
+            needs.append(worker_name(s, 'each dependency'))
     c.end(s)
-    if c.scope is not c.globals:
-        s.fail('Supervise workers at the top level of the program.', s.toks[0], teach='strand_place')
-    if not line.children:
-        s.fail('A supervised group needs at least one worker.', s.toks[0], teach='block')
-    c.timed = True
-    c.record_wait(line)
-    workers = []
-    seen = set()
-    for worker_line in line.children:
-        ws = type(s)(worker_line)
-        ws.expect_word('worker')
-        name = ws.peek()
-        if name.kind != 'STRING' or not name.value.strip():
-            ws.fail('Name the worker with nonempty quoted text.', name, teach='sentence_form')
-        ws.next()
-        dependencies = []
-        if ws.eat_word('depending'):
-            ws.expect_word('on')
-            while True:
-                dependency = ws.peek()
-                if dependency.kind != 'STRING' or not dependency.value.strip():
-                    ws.fail('Name each dependency with nonempty quoted text.', dependency, teach='sentence_form')
-                dependencies.append(dependency.value.strip().casefold())
-                ws.next()
-                if not ws.eat_punct(','):
-                    break
-                ws.eat_word('and')
-        c.end(ws)
-        if not worker_line.children:
-            ws.fail('A supervised worker needs an indented body.', ws.toks[0], teach='block')
-        key = name.value.strip().casefold()
-        if key in seen:
-            ws.fail(f'Worker "{name.value.strip()}" is named more than once.', name, teach='duplicate_name')
-        seen.add(key)
-        body = c.block(worker_line.children, Scope(c.globals))
-        workers.append((key, tuple(dependencies), body))
-    if not workers:
-        s.fail('A supervised group needs at least one worker.', s.toks[0], teach='block')
-    graph = {key: dependencies for key, dependencies, _ in workers}
-    for key, dependencies, _ in workers:
-        missing = set(dependencies) - set(graph)
-        if missing:
-            s.fail(f'Worker {key} depends on unknown worker {sorted(missing)[0]}.', teach='sentence_form')
-    visiting, visited = set(), set()
+    if not s.line.children:
+        s.fail('A supervised worker needs an indented body.', s.toks[0], teach='block')
+    return key, tuple(needs), s.line.children
 
-    def visit(key):
-        if key in visiting:
+
+def check_dependencies(s, headers):
+    needs = {}
+    for key, wanted, _ in headers:
+        if key in needs:
+            s.fail(f'Worker "{key}" is named more than once.', teach='taken')
+        needs[key] = wanted
+    for key, wanted in needs.items():
+        unknown = next((name for name in wanted if name not in needs), None)
+        if unknown is not None:
+            s.fail(f'Worker {key} depends on unknown worker {unknown}.', teach='sentence_form')
+    settled = set()
+    while len(settled) < len(needs):
+        found = {key for key, wanted in needs.items() if key not in settled and settled.issuperset(wanted)}
+        if not found:
             s.fail('Worker dependencies must be acyclic.', teach='sentence_form')
-        if key in visited:
-            return
-        visiting.add(key)
-        for dependency in graph[key]:
-            visit(dependency)
-        visiting.remove(key)
-        visited.add(key)
+        settled |= found
 
-    for key in graph:
-        visit(key)
 
-    def register(env):
-        world = env.world
-        strands = world.strands
-        window_value = window.fn(env)
-        delay_value = delay.fn(env)
-        if window_value <= 0 or delay_value <= 0:
-            from .lexer import EnglishError
-            raise EnglishError('The failure window and restart delay must be positive.', line,
-                               stage='run', recoverable=True, teach='time')
-        holder = {}
-        timer_count = [0]
+def strand_body(c, line, lines):
+    scope = Scope(c.globals)
+    saved = (c.loops, c.verb, c.strand_scope, c.present)
+    c.loops, c.verb, c.strand_scope = [], Proc('supervise worker', [], line), scope
+    try:
+        return c.block(lines, scope)
+    finally:
+        c.loops, c.verb, c.strand_scope, c.present = saved
+        c.forget_after_verb()
 
-        def token(key, generation):
-            return ('supervised worker', id(holder), key, generation)
 
-        def make_worker(key, dependencies, body):
-            async def execute(generation):
-                frame = Env(world.globals)
-                await carry_out(body, frame)
-                strands.failure_handlers.pop(token(key, generation), None)
-                holder['supervisor'].complete(key, generation)
+def run_out_steps(c, s, line):
+    if line is None:
+        return ()
+    head = type(s)(line)
+    head.i = len(RUN_OUT)
+    c.needs_block(head, True)
+    c.end(head)
+    return tuple(strand_body(c, line, line.children))
 
-            def start(generation):
-                owner_id = token(key, generation)
-                strands.on_owner_failure(owner_id, lambda error: holder['supervisor'].fail(
-                    key, error, generation=generation))
-                return strands.begin(execute(generation), alone=False, owner_id=owner_id, supervised_owner=True)
 
-            return Worker(key, start, dependencies)
+def supervise(env, plan):
+    world, strands = env.world, env.world.strands
+    window, delay = plan.window.fn(env), plan.delay.fn(env)
+    if window <= 0 or delay <= 0:
+        raise EnglishError('The failure window and restart delay must be positive.', plan.line,
+                           stage='run', recoverable=True, teach='time')
+    group = object()
 
-        def cancel(key, generation):
-            owner_id = token(key, generation)
-            strands.failure_handlers.pop(owner_id, None)
-            strands.abandon_owned({owner_id})
+    def owner(key, generation):
+        return ('supervised worker', id(group), key, generation)
 
-        def schedule(deadline):
-            timer_count[0] += 1
-            owner_id = ('supervision timer', id(holder), timer_count[0])
+    async def carry(steps):
+        try:
+            await carry_out(steps, Env(world.globals))
+        except _StopVerb:
+            pass
 
-            async def wake_supervisor():
-                await Pause(('time', deadline))
-                holder['supervisor'].poll()
+    def make_worker(key, needs, body):
+        async def execute(generation):
+            await carry(body)
+            strands.failure_handlers.pop(owner(key, generation), None)
+            supervisor.complete(key, generation)
 
-            strands.begin(wake_supervisor(), alone=False, owner_id=owner_id)
+        def start(generation):
+            strands.on_owner_failure(owner(key, generation), lambda error: supervisor.fail(
+                key, error, generation=generation))
+            return strands.begin(execute(generation), alone=False, owner_id=owner(key, generation),
+                                 supervised_owner=True)
 
-        def escalate(_, error, failures):
-            world.report_async_error(error)
+        return Worker(key, start, needs)
 
-        definitions = [make_worker(*worker) for worker in workers]
-        supervisor = Supervisor(definitions, strands.now, max_restarts=int(count.value), window=window_value,
-                                backoff=delay_value, strategy=strategy, cancel=cancel,
-                                escalate=escalate, schedule=schedule)
-        holder['supervisor'] = supervisor
-        supervisor.start()
+    def cancel(key, generation):
+        strands.failure_handlers.pop(owner(key, generation), None)
+        strands.abandon_owned({owner(key, generation)})
 
-    step = register
-    step.sym = SOpaque('"Supervise workers"', line)
+    def schedule(deadline):
+        async def wake_supervisor():
+            await Pause(('time', deadline))
+            supervisor.poll()
+
+        strands.begin(wake_supervisor(), alone=False, owner_id=('supervision timer', id(group)))
+
+    def escalate(_, error, failures):
+        world.report_async_error(error)
+        if plan.handler:
+            strands.begin(carry(plan.handler), alone=False, detached=True, owner_id=(HANDLER, id(group)),
+                          supervised_owner=True)
+
+    supervisor = Supervisor([make_worker(*worker) for worker in plan.workers], strands.now,
+                            max_restarts=plan.allowance, window=window, backoff=delay, strategy=plan.strategy,
+                            cancel=cancel, escalate=escalate, schedule=schedule)
+    supervisor.group = group
+    for key, _, _ in plan.workers:
+        world.supervisors[key] = supervisor
+    supervisor.start()
+
+
+def control(c, s):
+    line, pausing = s.line, s.next().low == 'pause'
+    s.next()
+    name = s.peek()
+    key = worker_name(s, 'the worker')
+    c.end(s)
+    c.worker_mentions.append((key, name, s))
+    c.record_wait(line)
+    c.forget_after_verb()
+
+    def step(env):
+        supervisor = env.world.supervisors.get(key)
+        if supervisor is None:
+            raise EnglishError(f'Worker "{key}" has not been started yet.', line, stage='run', recoverable=True,
+                               teach='strand_place')
+        current = env.world.strands.current
+        mine = current.owner_id if current is not None else None
+        if pausing and mine == ('supervised worker', id(supervisor.group), key, supervisor.slots[key].generation):
+            raise EnglishError('A worker can\'t pause itself. Use "Stop." to end its work.', line, stage='run',
+                               recoverable=True, teach='strand_place')
+        if not pausing and mine == (HANDLER, id(supervisor.group)):
+            raise EnglishError('A worker can\'t be resumed because the restarts ran out: it could fail and be resumed '
+                               'for ever.', line, stage='run', recoverable=True, teach='strand_place')
+        supervisor.pause(key) if pausing else supervisor.resume(key)
+
+    step.sym = SOpaque('"Pause worker"' if pausing else '"Resume worker"', line)
     step.line = line
     return step
+
+
+def check_mentions(c):
+    for key, token, s in c.worker_mentions:
+        if key in c.supervised_workers:
+            continue
+        problem = EnglishError(f'No worker is called "{key}".', s.line, token.col, token.end - token.col,
+                               hint='Name it in a "Supervise worker" or "Supervise workers" sentence.',
+                               teach='sentence_form')
+        if c.lint is None:
+            raise problem
+        c.lint.add(problem, 'error')

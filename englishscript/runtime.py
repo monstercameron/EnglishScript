@@ -339,6 +339,7 @@ class World:
         self._next_handler_identity = 0
         self.actor_stack = []
         self.authorizations = []
+        self.supervisors = {}
         self.model_tainted = False
         self.in_test_mode = bool(testing)
         self.today_override = None
@@ -1596,6 +1597,7 @@ class Strands:
         world.output_buffer = strand.output_buffer
         world.hold = hold
         world.busy = True
+        put_back = world.snapshot(world.globals) if strand.supervised_owner else None
         try:
             if how == "throw":
                 wait = strand.coro.throw(value)
@@ -1606,6 +1608,8 @@ class Strands:
         except BaseException as error:  # noqa: BLE001 - kept for whoever waits for the strand
             strand.done = True
             strand.failure = error
+            if put_back is not None and isinstance(error, EnglishError) and error.recoverable:
+                put_back()
         finally:
             strand.handler_stacks = world.handler_stacks
             strand.actor_stack = world.actor_stack
