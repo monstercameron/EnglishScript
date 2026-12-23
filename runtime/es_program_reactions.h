@@ -22,7 +22,7 @@ size_t es_noting(esv focus);
 void es_react(size_t mark, int trigger_line);
 void es_settle(int turn_line);
 void es_keep_note(esv label);
-void es_keep_change(esv thing, int kind, int field, esv value, char type);
+void es_keep_change(esv thing, int field, esv value, char type);
 void es_keep_mark(esv thing, int mark, bool on, const char *adj_name);
 
 #endif

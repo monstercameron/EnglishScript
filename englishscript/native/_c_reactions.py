@@ -243,13 +243,13 @@ class Reactions:
                     self.put(f"if (es_thing_of({cur})->removed) continue;")
                     self.put(f"es_set(&{self_slot}, {cur});")
                     val = self.value(val_sym, line)
-                    self.put(f"es_keep_change({self_slot}, {kind_id}, {field_id}, {val}, '{shown}');")
+                    self.put(f"es_keep_change({self_slot}, {field_id}, {val}, '{shown}');")
                     self.put("es_tidy(f.pool);")
             else:
                 slot = self.world_slot(("thing", thing_slot))
                 with self.indented(f"if ({slot}.tag == ES_THING && !es_thing_of({slot})->removed) {{"):
                     val = self.value(val_sym, line)
-                    self.put(f"es_keep_change({slot}, {kind_id}, {field_id}, {val}, '{shown}');")
+                    self.put(f"es_keep_change({slot}, {field_id}, {val}, '{shown}');")
             self.functions += self.function_text(head, self.now, -1, False, "es_leave(&f);") + [""]
             self.declarations.append(head + ";")
         finally:

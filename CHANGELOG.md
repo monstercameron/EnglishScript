@@ -62,7 +62,7 @@ This branch contains development after the recorded 1.13.0 release. `python -m e
 - A constitution must pin every chapter it uses. Before, a law could be removed by editing such a chapter in place. An amendment can no longer make a field unforgettable or keep it for longer (#35).
 - `Mixture(... at 60%, ... at 40%)` combines distributions, and a discrete delay can be added to a Normal one (#44).
 - Fixed: `Find` said that no answer exists when a probability rule used a named distribution. It also did that for other rules it could not use over a range of numbers; it now refuses those (#44).
-- Fixed: a rule about a subkind was not kept when a thing was changed as one of its parent kind, such as `A knight's health is never less than 5.` and `Subtract 3 from the creature's health.` The change is now refused, and `--prove` no longer calls such a rule proved.
+- Fixed: a rule about a subkind was not kept when a thing was changed as one of its parent kind, such as `A knight's health is never less than 5.` and `Subtract 3 from the creature's health.` The change is now refused, and `--prove` no longer calls such a rule proved. Built programs already refused the change, except for a value kept with `Keep each creature's health as ...`, which they now check too.
 - Fixed: `--prove` said `Proved rule` for a `No two ... may have the same ...` rule that it could not settle. It now lists every rule it can't settle as `CAN'T TELL for every change`.
 - An action can be steps that are tried in every remaining reality, with `If no single action fits every reality:` (#85).
 - `Look 3 steps ahead, giving ...` can try ordinary steps on the world itself and leaves it as it was (#96).

@@ -576,6 +576,19 @@ There is a badge called B2 whose code is "X".
 No two badges may have the same code.
 """)
 
+    def test_a_kept_value_keeps_a_subkinds_rule(self):
+        for goal in (2, 7):
+            with self.subTest(goal=goal):
+                self.assertMatches(f"""
+A creature has a health (number) and a goal (number).
+A knight is a kind of creature.
+A knight's health is never less than 5.
+There is a knight called Ada whose goal is 9 and whose health is 9.
+Keep each creature's health as the creature's goal.
+Set Ada's goal to {goal}.
+Say Ada's health.
+""")
+
     def test_seeded_random_reactive_programs(self):
         for seed in range(1, 21):
             with self.subTest(seed=seed):

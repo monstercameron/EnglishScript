@@ -500,13 +500,13 @@ void es_keep_note(esv label) {
     keep_changes[keep_change_count++] = es_hold(label);
 }
 
-void es_keep_change(esv thing, int kind, int field, esv value, char type) {
+void es_keep_change(esv thing, int field, esv value, char type) {
     esv *place = es_field(thing, field);
     esv old = es_keep(es_pool_count, *place);
     if (es_equal(old, value)) return;
     es_alive(value);
     es_write(place, value);
-    int broken = es_kind_rules[kind](thing);
+    int broken = es_kind_rules[thing.u.object->kind](thing);
     if (broken >= 0) {
         esv hint_parts[] = {es_words("("), es_thing_of(thing)->name, es_words("'s "),
                             es_words(es_field_names[field]), es_words(" is kept as "),
