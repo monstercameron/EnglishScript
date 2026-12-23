@@ -758,6 +758,7 @@ class World:
         belief_clock = self.belief_clock
         allowance_stack = list(self.allowance_stack)
         find_certificates = list(self.find_certificates)
+        undo_steps = dict(getattr(self, "undo_steps", {}))
         from ._retention import expiry_state
         retention_expiry = expiry_state(self)
 
@@ -797,6 +798,11 @@ class World:
             self.belief_clock = belief_clock
             self.allowance_stack = list(allowance_stack)
             self.find_certificates[:] = find_certificates
+            cur_undo = getattr(self, "undo_steps", None)
+            if cur_undo is not None:
+                for k in list(cur_undo):
+                    if k not in undo_steps and not (cur_undo[k].calls or cur_undo[k].uncompensated_effects):
+                        del cur_undo[k]
             from ._retention import restore_expiry_state
             restore_expiry_state(self, retention_expiry)
             from ._retention import redact_forgotten

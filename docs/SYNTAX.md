@@ -2325,6 +2325,44 @@ Try:
 Say "Done."
 ```
 
+### 8.6 Undoing a named step
+
+`Do as a step called "...":` carries out its block and remembers exactly what it changed. `Undo the step called "...".` puts those things back, also when other things have changed in between.
+
+```englishscript-standalone
+A seat can be taken.
+A seat has a holder (text, if any).
+There is a seat called FrontRow.
+There is a seat called BackRow.
+Let bookings be 0.
+
+Whenever a seat becomes taken:
+  Add 1 to bookings.
+
+To book a seat for a guest (text):
+  Now the seat is taken.
+  Set the seat's holder to the guest.
+
+To compensate for booking a seat for a guest (text):
+  Say "Told {the guest} that the booking is cancelled.".
+
+Do as a step called "first booking":
+  Book FrontRow for "Ada".
+Set BackRow's holder to "Grace".
+Undo the step called "first booking".     #> Told Ada that the booking is cancelled.
+Say "{bookings}".                         #> 0
+Say FrontRow's holder.                    #> nothing
+Say BackRow's holder.                     #> Grace
+```
+
+- **What a reaction changed belongs to the step.** A `Whenever` that the step sets off is undone with it. Putting things back doesn't set reactions off again. `Keep` sentences are worked out again afterwards.
+- **What can't be taken back needs a compensation.** `To compensate for <verb>ing ...:` says what to do for one use of the verb. Its roles are those of the verb, with the values they had. Compensations run after the changes are put back, the last use first. A step that says, asks, waits or writes something without a compensation is refused before the program runs, also when a reaction does it.
+- **Nothing newer is overwritten.** If something the step changed has changed again since, `Undo` is a problem and changes nothing. A `Try` can recover from it. The same goes for undoing a step twice.
+- `Undo` can't be used inside a step or a reaction.
+- What a `Whenever everything has settled:` block does comes after the step, so it stays. It is refused when the block changes something that the step changes too.
+
+`causes FILE --event N --propose-repair` shows, without running anything again, which changes an undo would have to put back.
+
 ## 9. Verbs
 
 ### 9.1 Teaching a verb
@@ -4185,6 +4223,32 @@ Line 7: For each order:
 It suggests this only when running the reaction once gives the same result. A reaction that counts, says something, or needs to know which item changed has to stay as it is, and the report says why. The report has no timings.
 
 `python -m englishscript native my_program.english -o my_program --report-perf` adds which loops became machine code and what the C compiler said about them.
+
+### 15.5 Connect two programs
+
+```text
+python -m englishscript --connect shop.english courier.english --adapter link.english --choice "Convert pound to kilogram by 0.45359237."
+```
+
+This looks for a verb of the first program whose result meets what a verb of the second one needs, and writes a chapter that joins them:
+
+```text
+To bridge complete collect a sale (Source's sale):
+  This verb changes nothing.
+  This verb works only when the sale's weight is at least 1 pound and the sale's weight is at most 40 pounds.
+  By the end, the sale's weight is at most 40 pounds.
+  In Source, complete the sale.
+  Let the adapted mass (mass) be (the sale's weight * 45359237) / 100000000.
+  Let the adapted shipment (Target's shipment) be a Target's shipment whose mass is the adapted mass, fee is the sale's price, and recipient is the sale's buyer.
+  In Target, collect the adapted shipment.
+```
+
+- The file is written only when every promise in it is proved, and never over a file that exists. It pins both programs, so a change in either one stops it until you connect them again.
+- Nothing is guessed that could be read two ways. A missing unit factor, two properties that could both fit, or a value that may be nothing is refused, and the report shows the sentence that settles it. Give those with `--choice`, or one on each line in a file with `--choices FILE`: `Match subtotal to amount.`, `Omit tax.`, `When note is nothing, use "none" for note.`
+- When the names differ and only the types agree, the report says so. Read those lines: a proof can't tell whether `price` and `fee` mean the same.
+- Private properties, permissions, and verbs that use a model, a judge, the web or files are refused. Each chapter joins one verb to one other. Longer exchanges, in which the programs wait for each other, are not worked out.
+
+Without `--adapter`, `--connect` only reports.
 
 ## 16. Application-scale types, components, and browser async
 

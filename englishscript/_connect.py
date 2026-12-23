@@ -2,11 +2,25 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
+import re
 
 from . import compile_source
+from ._connect_adapter import (
+    ChoiceSet,
+    ConnectChoiceError,
+    _extract_private_literals,
+    _norm,
+    _scrub_private_text,
+    format_connect_report,
+    parse_choices,
+    plan_pair,
+    verify_and_write_adapter,
+)
+from .compiler import base
 
 
 SUPPORTED_TYPES = {"number", "money", "percent", "time", "yes or no"}
+_PRIVATE_DECL_RE = re.compile(r"\b(?:private|confidential|forgettable)\b", re.I)
 
 
 @dataclass(frozen=True)
@@ -24,19 +38,107 @@ class Endpoint:
         return self.operation.verb if self.kind == "verb" else self.operation.name
 
 
-def connect_sources(source_a: str, source_b: str, *, path_a="A.english", path_b="B.english",
-                    folder_a=None, folder_b=None, unit_adapters=None) -> dict:
-    """Compare exact compiled signatures and prove directional post-to-pre entailment."""
-    program_a = compile_source(source_a, folder_a, path_a)
-    program_b = compile_source(source_b, folder_b, path_b)
+def _needs_adapter_planner(left: Endpoint, right: Endpoint, adapter_mode: bool, choices: ChoiceSet) -> bool:
+    if adapter_mode or choices.connect_pairs or choices.matches or choices.omits or choices.optional_defaults or choices.missing_defaults or choices.conversions:
+        return True
+    if left.kind == "workout" and right.kind == "verb":
+        return True
+    for ep in (left, right):
+        comp = ep.compiler
+        for param in ep.params:
+            plain = base(param.type)
+            if plain in comp.kinds or plain in comp.refinements:
+                return True
+            if param.type not in SUPPORTED_TYPES and not param.type.startswith("\0measure:"):
+                return True
+    if len(left.params) == len(right.params):
+        for a, b in zip(left.params, right.params):
+            if a.type.startswith("\0measure:") and b.type.startswith("\0measure:") and a.type == b.type:
+                from ._dimensions import dimensions_for_type
+                from ._connect_adapter import _base_units_for_dim
+                dims = dimensions_for_type(a.type)
+                ba, ua = _base_units_for_dim(left.compiler, dims)
+                bb, ub = _base_units_for_dim(right.compiler, dims)
+                if ba and bb:
+                    if ba[0].name != bb[0].name:
+                        return True
+                    for uname in set(ua) & set(ub):
+                        if ua[uname].scale != ub[uname].scale:
+                            return True
+    return False
+
+
+def _program_has_private(compiler) -> bool:
+    for kind in compiler.kinds.values():
+        if getattr(kind, "private_fields", None):
+            return True
+        if compiler.forgettable_fields(kind.name):
+            return True
+    for cs in compiler.choice_sets.values():
+        if any(getattr(cs, "private_fields", {}).values()):
+            return True
+    return False
+
+
+def _compile_checked(source: str, folder, path):
+    try:
+        return compile_source(source, folder, path)
+    except Exception as error:
+        if _PRIVATE_DECL_RE.search(source):
+            from .lexer import EnglishError
+            if isinstance(error, EnglishError):
+                raise EnglishError(
+                    "The program with private declarations could not be compiled or proved.",
+                    stage=error.stage,
+                    teach=error.teach,
+                ) from None
+        raise
+
+
+def connect_sources(
+    source_a: str,
+    source_b: str,
+    *,
+    path_a="A.english",
+    path_b="B.english",
+    folder_a=None,
+    folder_b=None,
+    unit_adapters=None,
+    adapter_path=None,
+    choices=None,
+    choices_file=None,
+    generate_adapter=False,
+) -> dict:
+    """Compare compiled contracts, prove compatibility, and optionally emit a proved adapter chapter."""
+    adapter_mode = bool(adapter_path is not None or generate_adapter)
+    parsed_choices = (
+        choices
+        if isinstance(choices, ChoiceSet)
+        else parse_choices(choice_texts=choices, choices_file=choices_file)
+    )
+    program_a = _compile_checked(source_a, folder_a, path_a)
+    program_b = _compile_checked(source_b, folder_b, path_b)
     comp_a, comp_b = program_a.compiler, program_b.compiler
+    has_private = _program_has_private(comp_a) or _program_has_private(comp_b)
+    private_literals = _extract_private_literals(source_a, comp_a) | _extract_private_literals(source_b, comp_b)
+
     endpoints_a = _endpoints(comp_a)
     endpoints_b = _endpoints(comp_b)
     candidates = []
     compatible = []
+    compatible_plans = []
+
+    selected_pairs = set(parsed_choices.connect_pairs)
+    matched_selected_pairs = set()
 
     for left in endpoints_a:
         for right in endpoints_b:
+            pair_key = (_norm(left.name), _norm(right.name))
+            if selected_pairs and pair_key not in selected_pairs:
+                continue
+            if selected_pairs:
+                matched_selected_pairs.add(pair_key)
+
             signature_a = _signature(left)
             signature_b = _signature(right)
             entry = {
@@ -55,17 +157,55 @@ def connect_sources(source_a: str, source_b: str, *, path_a="A.english", path_b=
                 "authority_transfer": False,
                 "code_generated": False,
                 "adapter": None,
+                "choices_needed": [],
             }
-            if left.kind != right.kind:
-                entry["reason"] = "Operation kinds differ."
-            elif not _same_signature(left, right):
-                entry["reason"] = "Typed signatures do not match exactly."
+            use_planner = _needs_adapter_planner(left, right, adapter_mode, parsed_choices)
+
+            if not use_planner:
+                if left.kind != right.kind:
+                    entry["reason"] = "Operation kinds differ."
+                elif not _same_signature(left, right):
+                    entry["reason"] = "Typed signatures do not match exactly."
+                else:
+                    adapter, adapter_error = _unit_adapter(left, right, unit_adapters or {})
+                    if adapter_error:
+                        entry["reason"] = adapter_error
+                        candidates.append(entry)
+                        continue
+                    entry["privacy"] = {
+                        "source": _privacy_restriction(left),
+                        "target": _privacy_restriction(right),
+                    }
+                    entry["authority"] = {
+                        "source": _authority_restriction(left),
+                        "target": _authority_restriction(right),
+                    }
+                    privacy_blocked = bool(entry["privacy"]["source"] or entry["privacy"]["target"])
+                    guarantee_clauses = _clauses(left.operation, "post")
+                    assumption_clauses = _clauses(right.operation, "pre")
+                    if not privacy_blocked:
+                        entry["guarantees"] = [_clause_text(item) for item in guarantee_clauses]
+                        entry["assumptions"] = [_clause_text(item) for item in assumption_clauses]
+                    reason = (
+                        _endpoint_restriction(left)
+                        or _endpoint_restriction(right)
+                        or entry["privacy"]["source"]
+                        or entry["privacy"]["target"]
+                        or entry["authority"]["source"]
+                        or entry["authority"]["target"]
+                    )
+                    if reason:
+                        entry["reason"] = reason
+                    elif not guarantee_clauses:
+                        entry["reason"] = "The source operation has no explicit postcondition guarantee."
+                    elif not assumption_clauses:
+                        entry["reason"] = "The target operation has no explicit precondition assumption."
+                    else:
+                        result = _entails(left, right, guarantee_clauses, assumption_clauses)
+                        entry.update(result)
+                        if entry["status"] == "compatible":
+                            entry["adapter"] = adapter
             else:
-                adapter, adapter_error = _unit_adapter(left, right, unit_adapters or {})
-                if adapter_error:
-                    entry["reason"] = adapter_error
-                    candidates.append(entry)
-                    continue
                 entry["privacy"] = {
                     "source": _privacy_restriction(left),
                     "target": _privacy_restriction(right),
@@ -74,10 +214,12 @@ def connect_sources(source_a: str, source_b: str, *, path_a="A.english", path_b=
                     "source": _authority_restriction(left),
                     "target": _authority_restriction(right),
                 }
+                privacy_blocked = bool(entry["privacy"]["source"] or entry["privacy"]["target"])
                 guarantee_clauses = _clauses(left.operation, "post")
                 assumption_clauses = _clauses(right.operation, "pre")
-                entry["guarantees"] = [_clause_text(item) for item in guarantee_clauses]
-                entry["assumptions"] = [_clause_text(item) for item in assumption_clauses]
+                if not privacy_blocked:
+                    entry["guarantees"] = [_clause_text(item) for item in guarantee_clauses]
+                    entry["assumptions"] = [_clause_text(item) for item in assumption_clauses]
                 reason = (
                     _endpoint_restriction(left)
                     or _endpoint_restriction(right)
@@ -93,15 +235,55 @@ def connect_sources(source_a: str, source_b: str, *, path_a="A.english", path_b=
                 elif not assumption_clauses:
                     entry["reason"] = "The target operation has no explicit precondition assumption."
                 else:
-                    result = _entails(left, right, guarantee_clauses, assumption_clauses)
-                    entry.update(result)
-                    if entry["status"] == "compatible":
-                        entry["adapter"] = adapter
+                    plan, plan_error, needed = plan_pair(
+                        left, right, parsed_choices, strict_adapter=adapter_mode
+                    )
+                    if plan_error is not None:
+                        entry["reason"] = _scrub_private_text(plan_error, private_literals, has_private)
+                        entry["choices_needed"] = needed
+                    else:
+                        proof_check = verify_and_write_adapter(
+                            [plan],
+                            source_a,
+                            source_b,
+                            path_a=str(path_a),
+                            path_b=str(path_b),
+                            adapter_path=None,
+                            private_literals=private_literals,
+                            has_private=has_private,
+                        )
+                        if proof_check["status"] != "proved":
+                            entry["status"] = "incompatible" if any(
+                                p["status"] == "fails" for p in proof_check["proofs"]
+                            ) else "refused"
+                            entry["method"] = "adapter proof"
+                            entry["reason"] = proof_check["reason"]
+                            entry["proofs"] = proof_check["proofs"]
+                        else:
+                            entry["status"] = "compatible"
+                            entry["method"] = "adapter proof"
+                            entry["reason"] = proof_check["reason"]
+                            entry["proofs"] = proof_check["proofs"]
+                            entry["adapter"] = _plan_metadata(plan)
+                            compatible_plans.append((entry, plan))
+
             candidates.append(entry)
             if entry["status"] == "compatible":
                 compatible.append(entry)
 
-    if not endpoints_a or not endpoints_b:
+    missing_selected = sorted(selected_pairs - matched_selected_pairs)
+    report_choices_needed = []
+    adapter_written = None
+    adapter_sha256 = None
+    adapter_source = None
+    adapter_proofs = []
+    code_generated = False
+
+    if missing_selected:
+        pair_desc = ", ".join(f"{a} -> {b}" for a, b in missing_selected)
+        reason = f"Chosen connection pair(s) were not found in the exported operations: {pair_desc}."
+        status = "refused"
+    elif not endpoints_a or not endpoints_b:
         reason = "Each source must export at least one supported verb or workout."
         status = "refused"
     elif not candidates:
@@ -110,15 +292,62 @@ def connect_sources(source_a: str, source_b: str, *, path_a="A.english", path_b=
     elif not compatible:
         reason = "No candidate passed every typed and directional contract check."
         status = "refused"
+    elif adapter_mode:
+        if len(compatible_plans) > 1 and not selected_pairs:
+            options = [f"Connect {e['from']} to {e['to']}." for e, _ in compatible_plans]
+            report_choices_needed = options
+            names = ", ".join(f"{e['from']} -> {e['to']}" for e, _ in compatible_plans)
+            reason = (
+                f"Multiple operation pairs can be connected ({names}). "
+                f'State which pair to connect, for example: "{options[0]}"'
+            )
+            status = "refused"
+        else:
+            plans_to_emit = [plan for _, plan in compatible_plans]
+            if parsed_choices.conversions and not any(
+                t.unit_note is not None for p in plans_to_emit for t in p.transfers
+            ):
+                reason = "A unit or currency conversion choice was given, but no adapted property used it."
+                status = "refused"
+            else:
+                outcome = verify_and_write_adapter(
+                    plans_to_emit,
+                    source_a,
+                    source_b,
+                    path_a=str(path_a),
+                    path_b=str(path_b),
+                    adapter_path=adapter_path,
+                    private_literals=private_literals,
+                    has_private=has_private,
+                )
+                adapter_proofs = outcome["proofs"]
+                if outcome["status"] != "proved":
+                    status = "refused"
+                    reason = outcome["reason"]
+                else:
+                    status = "compatible"
+                    reason = None
+                    adapter_source = outcome["source"]
+                    adapter_sha256 = outcome["sha256"]
+                    adapter_written = outcome["written_path"]
+                    code_generated = adapter_written is not None
+                    for entry, _ in compatible_plans:
+                        entry["code_generated"] = code_generated
     else:
         reason = None
         status = "compatible"
+
     return {
         "protocol": "EnglishScript Connect Report 1",
         "status": status,
-        "read_only": True,
+        "read_only": not code_generated,
         "authority_transfer": False,
-        "code_generated": False,
+        "code_generated": code_generated,
+        "adapter_written": adapter_written,
+        "adapter_sha256": adapter_sha256,
+        "adapter_source": adapter_source if adapter_mode and status == "compatible" else None,
+        "adapter_proofs": adapter_proofs,
+        "choices_needed": report_choices_needed,
         "sources": [
             {"path": str(path_a), "sha256": _sha256(source_a)},
             {"path": str(path_b), "sha256": _sha256(source_b)},
@@ -126,13 +355,45 @@ def connect_sources(source_a: str, source_b: str, *, path_a="A.english", path_b=
         "reason": reason,
         "candidates": candidates,
         "limits": [
-            "Pairs are candidates based on exact compiled parameter shapes; names do not establish shared meaning.",
-            "A unit adapter is a report-only exact scale mapping for one explicitly selected linear measure parameter.",
-            "Only explicit, proved linear numeric and Boolean pre/post clauses are checked.",
-            "Unit adapter selections are explicit; parameter types do not declare a display unit, so units are never inferred from unrelated declarations or contract thresholds.",
-            "Role views, authority, privacy flow, lifecycle, protocol ordering, and runtime behavior are not transferred.",
-            "Adapter plans are report metadata only; no executable adapter code is generated and no input program is run.",
+            "Adapter synthesis is deterministic and offline, using only compiled contracts and explicit human choices.",
+            "Ambiguous field mappings, missing properties, optional-to-required defaults, undeclared unit scales, and lossy conversions are refused until an exact choice is supplied.",
+            "Every generated adapter chapter pins both source and target contracts and must pass the normal compiler and prover before any file is written.",
+            "Private fields, protected values, role views, authority policies, and runtime effects are refused and never transferred.",
+            "Lifecycle choreography and multi-step protocol ordering are not synthesized.",
         ],
+    }
+
+
+def _plan_metadata(plan) -> dict:
+    mappings = []
+    conversions = []
+    for transfer in plan.transfers:
+        item = {
+            "target": transfer.target_slot.name,
+            "source": transfer.source_slot.name if transfer.source_slot is not None else None,
+            "matched_by": transfer.matched_by,
+        }
+        if transfer.scale_factor != 1:
+            item["scale_factor"] = f"{transfer.scale_factor.numerator}/{transfer.scale_factor.denominator}"
+        if transfer.currency_rate is not None:
+            item["currency_rate"] = f"{transfer.currency_rate.numerator}/{transfer.currency_rate.denominator}"
+        if transfer.optional_default is not None:
+            item["optional_default"] = transfer.optional_default
+        if transfer.missing_default is not None:
+            item["missing_default"] = transfer.missing_default
+        mappings.append(item)
+        if transfer.unit_note is not None:
+            conversions.append({
+                "target": transfer.target_slot.name,
+                "source": transfer.source_slot.name if transfer.source_slot is not None else None,
+                **transfer.unit_note,
+            })
+    return {
+        "kind": "verified contract adapter",
+        "mode": plan.mode,
+        "mappings": mappings,
+        "conversions": conversions,
+        "omitted": [slot.name for slot in plan.omitted_sources],
     }
 
 
@@ -240,8 +501,9 @@ def _same_signature(left, right):
 
 
 def _endpoint_restriction(endpoint):
-    if (getattr(endpoint.operation, "actual_effects", None) or
-            getattr(endpoint.operation, "may_effects", None)):
+    effects = set(getattr(endpoint.operation, "actual_effects", None) or ())
+    effects |= set(getattr(endpoint.operation, "may_effects", None) or ())
+    if effects - {"user"}:
         return "Operations declaring runtime effects are outside this report."
     if getattr(endpoint.operation, "asks", None) or getattr(endpoint.operation, "returns_protected", False):
         return "Interactive or protected-result operations are outside this report."
@@ -263,7 +525,7 @@ def _privacy_restriction(endpoint):
     for param in endpoint.params:
         if compiler.type_contains_protected(param.type):
             return f'The "{param.name}" parameter contains protected data.'
-        kind = compiler.kinds.get(param.type)
+        kind = compiler.kinds.get(base(param.type))
         if kind is not None and getattr(kind, "private_fields", None):
             return f'The "{param.name}" parameter has private fields.'
     if endpoint.kind == "workout" and compiler.type_contains_protected(operation.type):

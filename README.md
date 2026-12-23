@@ -210,7 +210,7 @@ python -m englishscript examples/invoices.english
 | `--` | Passes the remaining command-line arguments to `the command line arguments` in `Use the system library.`. |
 | `--explain` | Shows how each sentence was read, and runs nothing. |
 | `--check` | Compiles only. |
-| `--connect SOURCE TARGET [--json]` | Compares pairs of operations with matching parameter types and positions. It checks whether the sender's guarantees meet the receiver's requirements and can show input values that fail. A match says nothing about shared intent or permission to act. |
+| `--connect SOURCE TARGET [--adapter FILE] [--choice SENTENCE] [--json]` | Compares pairs of operations with matching parameter types and positions. It checks whether the sender's guarantees meet the receiver's requirements and can show input values that fail. A match says nothing about shared intent or permission to act. With `--adapter`, writes a proved chapter that joins the two programs. |
 | `--simplify FILE [--json]` | Suggests shorter numeric expressions for self-contained files, and calculations or closed policies without unused `Let` values, repeated checks or unreachable branches. Each suggestion needs a symbolic equivalence check. The command leaves the file untouched. |
 | `--diff OLD NEW --baseline-pin sha256:…` | Checks the earlier program and its chapters against the supplied digest before comparing behavior. A changed or inconclusive result exits with a nonzero status. |
 | `--check-amendment CURRENT PROPOSED` | Checks whether the proposed constitution preserves supported rules, including those from imported chapters. |

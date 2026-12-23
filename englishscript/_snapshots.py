@@ -410,7 +410,7 @@ def capture(world):
     )
 
 
-def _validate(world, snapshot, authorize):
+def _validate(world, snapshot, authorize, *, allow_callbacks=False):
     from .runtime import Thing
     from ._retention import validate_restore
     token = _world_token(world)
@@ -430,7 +430,7 @@ def _validate(world, snapshot, authorize):
             _fail("Restoring this world snapshot is not authorized for the active actor.")
     elif authorize is not None and not authorize(world):
         _fail("Restoring this world snapshot is not authorized.")
-    if snapshot.has_callbacks or world.keepers or world.reactions or world.settlers:
+    if not allow_callbacks and (snapshot.has_callbacks or world.keepers or world.reactions or world.settlers):
         _fail("A world with Keep or Whenever callbacks cannot be restored from a snapshot.")
     current_entities = _registry_for(world)
     current_guard = _guard(world, current_entities)
@@ -557,8 +557,8 @@ def _check_rules(world, snapshot, prepared):
         rollback()
 
 
-def restore(world, snapshot, authorize=None):
-    prepared = _validate(world, snapshot, authorize)
+def restore(world, snapshot, authorize=None, *, allow_callbacks=False):
+    prepared = _validate(world, snapshot, authorize, allow_callbacks=allow_callbacks)
     _install(world, snapshot, prepared)
     world.remember_changes(())
     return None

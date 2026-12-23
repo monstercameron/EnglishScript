@@ -19,6 +19,7 @@ from ._patch_proof import (
     SSnapshotCapture, SSnapshotRead, SPatchValue, SSnapshotRestore, SPatchApply, SPatchWorldSame,
     begin_patch_apply, finish_patch_inverse,
 )
+from ._undo_syntax import SUndoStep
 
 
 MAX_PATHS = 1024
@@ -6610,6 +6611,14 @@ class Verifier:
             raise _CantTell("I can't follow a sentence here yet")
         if isinstance(step, (SSnapshotRestore, SPatchApply)):
             return self._exec_patch(step, states, fail_bucket)
+        if isinstance(step, SUndoStep):
+            if self.fail_record is not None and states:
+                self._record_failure("fails", states[0], step.line, "undoing a step")
+            for st in states:
+                if fail_bucket is not None:
+                    fail_bucket.append(st.copy())
+                self._patch_forget_world(st)
+            return states
         if not isinstance(step, (SSeq, SAtomic)):
             for st in states:
                 facts = st.patch_facts
@@ -8016,7 +8025,7 @@ class Verifier:
                     has_opaque = True
                     touches_global = True
                     beliefs_mod = True
-                elif isinstance(st, (SSnapshotRestore, SPatchApply)):
+                elif isinstance(st, (SSnapshotRestore, SPatchApply, SUndoStep)):
                     has_opaque = True
                     touches_global = True
                     beliefs_mod = True

@@ -155,7 +155,13 @@ def main(argv=None):
     parser.add_argument("--eval-results", metavar="FILE",
                         help="with --certificate or --describe: include a report written by --eval --json")
     parser.add_argument("--connect", nargs=2, metavar=("SOURCE", "TARGET"),
-                        help="compare two compiled interface contracts without running or generating code")
+                        help="compare two compiled interface contracts and optionally write a proved adapter chapter")
+    parser.add_argument("--adapter", metavar="FILE",
+                        help="with --connect: prove and write an ordinary-English adapter chapter to a new FILE")
+    parser.add_argument("--choice", action="append", default=[], metavar="SENTENCE",
+                        help="with --connect: state an explicit choice in an ordinary English sentence")
+    parser.add_argument("--choices", metavar="FILE",
+                        help="with --connect: read explicit choice sentences from FILE")
     parser.add_argument("--simplify", metavar="FILE",
                         help="suggest symbolically checked arithmetic simplifications without changing the source")
     parser.add_argument("--diff", nargs=2, metavar=("OLD", "NEW"),
@@ -239,10 +245,14 @@ def main(argv=None):
             parser.error("--translate-to is an output-only mode and cannot be combined with execution or proof options")
     if args.simplify is not None or args.connect is not None:
         command = "--simplify" if args.simplify is not None else "--connect"
-        allowed = {command, "--json"}
+        allowed = {command, "--json"} if args.simplify is not None else {"--connect", "--json", "--adapter", "--choice", "--choices"}
         if program_args or args.file or any(arg.startswith("-") and arg.partition("=")[0] not in allowed
                                             for arg in raw_argv):
-            parser.error(f"{command} accepts only its source paths and the optional --json flag")
+            if args.simplify is not None:
+                parser.error(f"{command} accepts only its source paths and the optional --json flag")
+            parser.error("--connect accepts only its two source paths and optional --json, --adapter, --choice, or --choices")
+    if (args.adapter or args.choice or args.choices) and args.connect is None:
+        parser.error("--adapter, --choice and --choices go with --connect")
     if args.simplify is not None:
         from ._compression import format_report, simplify_report
         path = os.path.abspath(args.simplify)
@@ -416,19 +426,25 @@ def main(argv=None):
         if args.file:
             parser.error("--connect takes its two source paths as arguments and does not take a positional file")
         left_path, right_path = (os.path.abspath(path) for path in args.connect)
+        from ._connect import ConnectChoiceError, connect_sources, format_connect_report
         try:
             left_source = _read_cli_source(left_path)
             right_source = _read_cli_source(right_path)
-            from ._connect import connect_sources
             report = connect_sources(
                 left_source, right_source,
                 path_a=left_path, path_b=right_path,
                 folder_a=os.path.dirname(left_path), folder_b=os.path.dirname(right_path),
+                adapter_path=os.path.abspath(args.adapter) if args.adapter else None,
+                choices=args.choice,
+                choices_file=args.choices,
             )
         except (OSError, UnicodeError) as error:
             path = getattr(error, "filename", None) or left_path
             detail = getattr(error, "strerror", None) or str(error)
             print(f"I couldn't open {path}: {detail}.", file=sys.stderr)
+            return 1
+        except ConnectChoiceError as error:
+            print(f"Choice refused: {error}", file=sys.stderr)
             return 1
         except EnglishError as error:
             print("\n" + error.render(right_path), file=sys.stderr)
@@ -436,18 +452,7 @@ def main(argv=None):
         if args.json:
             print(json.dumps(report, ensure_ascii=False, indent=2))
         else:
-            print("Read-only connection report")
-            print(f"Status: {report['status']}")
-            for side, source_info in zip(("Source", "Target"), report["sources"]):
-                print(f"{side}: {source_info['path']} (SHA-256 {source_info['sha256']})")
-            for candidate in report["candidates"]:
-                print(f"\n{candidate['from']} -> {candidate['to']}: {candidate['status']}")
-                print(f"  {candidate['reason']}")
-                if candidate["counterexample"]:
-                    print(f"  Counterexample: {candidate['counterexample']}")
-            if report["reason"]:
-                print(report["reason"])
-            print("No authority is transferred. No code was generated or run.")
+            print(format_connect_report(report))
         return 0 if report["status"] == "compatible" else 1
 
     if args.diff:

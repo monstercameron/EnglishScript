@@ -129,7 +129,7 @@ def _handoffs(event_ids, by_id):
     return tuple(result)
 
 
-def plan_repair(world, target_id, events, causal_edges=(), *, caller_asserts_complete=False):
+def plan_repair(world, target_id, events, causal_edges=(), *, caller_asserts_complete=False, allow_callbacks=False):
     events = _bounded_tuple(events, MAX_EVENTS, "events")
     causal_edges = _bounded_tuple(causal_edges, MAX_EDGES, "causal edges")
     if not isinstance(target_id, str) or not target_id.strip() or len(target_id) > 256:
@@ -162,7 +162,7 @@ def plan_repair(world, target_id, events, causal_edges=(), *, caller_asserts_com
 
     try:
         snapshot = _snapshots.capture(world)
-        if snapshot.has_callbacks:
+        if not allow_callbacks and snapshot.has_callbacks:
             return _refused(target_id, status="refused_world", caller_asserts_complete=True,
                             reason="World has reactive callbacks; inverse actions cannot be safely applied.")
         section_names = ("order", "named", "made", "globals", "provenance")
@@ -215,11 +215,11 @@ def plan_repair(world, target_id, events, causal_edges=(), *, caller_asserts_com
     causal_order = tuple(event_id for event_id in ordered if event_id in cone)
     reverse_order = tuple(reversed(causal_order))
     handoffs = _handoffs(reverse_order, by_id)
-    if handoffs:
+    if handoffs and any(handoff.compensator is None for handoff in handoffs):
         return RepairPlan(
             "needs_compensation", target_id, causal_order, (), handoffs,
             True, False, False, False,
-            "The causal cone contains irreversible effects. No internal inverse is offered until these explicit compensation handoffs are resolved.",
+            "The causal cone contains irreversible effects without a declared compensation. No internal inverse is offered until these explicit compensation handoffs are resolved.",
         )
 
     for index, left_id in enumerate(ids):
@@ -237,19 +237,29 @@ def plan_repair(world, target_id, events, causal_edges=(), *, caller_asserts_com
     simulated = snapshot
     for event_id in reverse_order:
         inverse = reverse_by_event[event_id]
+        if not inverse.changes:
+            continue
         try:
-            prepared = _patches._prepare_apply(world, inverse, current=simulated)
+            prepared = _patches._prepare_apply(world, inverse, current=simulated, allow_callbacks=allow_callbacks)
         except EnglishError as error:
             return _refused(target_id, status="refused_conflict", event_ids=causal_order,
                             caller_asserts_complete=True, reason=error.message)
         simulated = prepared.replacement
         actions.append(InverseAction(event_id, inverse, len(inverse.changes)))
 
+    if handoffs:
+        return RepairPlan(
+            "reverse_and_compensate", target_id, causal_order, tuple(actions), handoffs,
+            True, False, bool(actions) or bool(handoffs), bool(actions),
+            "Internal changes can be reversed in reverse causal order; outside effects cannot be undone and require their declared compensations under human approval.",
+        )
+
     return RepairPlan(
         "unverified_preview", target_id, causal_order, tuple(actions), (),
         True, False, bool(actions), bool(actions),
         "Caller-supplied causal edges are unauthenticated. Inverse patches were prepared against virtual snapshots only; explicit per-change authorization and live world-rule checks are still pending.",
     )
+
 
 @dataclass(frozen=True)
 class TraceObservation:
@@ -263,6 +273,8 @@ class TraceObservation:
     repairable: bool
     mark_changes: tuple[tuple[int, str, str, bool, bool], ...]
     state_changed: bool
+    emitted_output: int = 0
+    field_changes: tuple[tuple[int, str, str], ...] = ()
 
 
 class TraceObserver:
@@ -273,9 +285,13 @@ class TraceObserver:
         self.world = None
         self._before = None
         self._pending = None
+        self._pending_output = 0
         self._observations = []
         self._causal_edges = []
         self._cause_stack = []
+        self._cause_steps = {}
+        self._call_stack = []
+        self._call_steps = {}
         self._incoming_cause_signal = None
         self._closed = False
 
@@ -303,6 +319,10 @@ class TraceObserver:
     def observe_cause(self, signal):
         self._incoming_cause_signal = signal
 
+    def observe_output(self, _text=None):
+        if self._pending is not None and not self._closed:
+            self._pending_output += 1
+
     def __call__(self, depth, file, line, sentence, cause):
         if self.world is None or self._closed:
             raise ValueError("bind the trace observer to the running world before tracing")
@@ -314,39 +334,85 @@ class TraceObserver:
                 self._cause_stack.append((source_id, depth + 1))
             else:
                 self._cause_stack = [frame for frame in self._cause_stack if depth > frame[1]]
+            if completed.cause is None and cause is None and depth > completed.depth:
+                self._call_stack.append((completed.event_id, completed.depth))
+            else:
+                self._call_stack = [frame for frame in self._call_stack if depth > frame[1]]
         else:
             self._cause_stack = [frame for frame in self._cause_stack if depth > frame[1]]
+            self._call_stack = [frame for frame in self._call_stack if depth > frame[1]]
         self._incoming_cause_signal = None
         self._pending = (depth, file, line, sentence, cause)
+        self._pending_output = 0
         self._before = current
 
     def _record_pending(self, after):
         if len(self._observations) >= MAX_EVENTS:
             raise ValueError(f"trace observations exceed the limit of {MAX_EVENTS}")
         depth, file, line, sentence, cause = self._pending
+        emitted = self._pending_output
         event_id = f"trace-{len(self._observations) + 1}"
         try:
-            patch = _patches.differences(self._before, after)
+            patch = _patches.differences(self._before, after, allow_callbacks=True)
         except EnglishError:
             patch = None
         if patch is not None and len(patch.changes) > MAX_CHANGES:
             patch = None
         mark_changes = self._mark_changes(self._before, after)
+        field_changes = self._field_changes(self._before, after)
         state_changed = self._state_changed(self._before, after)
-        provisional = TraceObservation(event_id, depth, file, line, sentence, cause, patch, False,
-                                       mark_changes, state_changed)
+        provisional = TraceObservation(
+            event_id, depth, file, line, sentence, cause, patch, False,
+            mark_changes, state_changed, emitted, field_changes,
+        )
         repairable = bool(patch is not None and patch.changes and self.classify_internal
                           and self.classify_internal(provisional))
-        observation = TraceObservation(event_id, depth, file, line, sentence, cause, patch, repairable,
-                                       mark_changes, state_changed)
+        observation = TraceObservation(
+            event_id, depth, file, line, sentence, cause, patch, repairable,
+            mark_changes, state_changed, emitted, field_changes,
+        )
         self._observations.append(observation)
         active_cause = next((frame[0] for frame in reversed(self._cause_stack)
                              if depth > frame[1]), None)
-        if (active_cause is not None and state_changed and len(self._causal_edges) < MAX_EDGES):
-            self._causal_edges.append(CausalEdge(
-                active_cause, event_id,
-                "The runtime reaction was triggered by this exact mark transition; this nested sentence changed world state.",
-            ))
+        if (active_cause is not None and (state_changed or emitted > 0) and len(self._causal_edges) < MAX_EDGES):
+            evidence = (
+                "The runtime reaction was triggered by this exact mark transition; this nested sentence changed world state."
+                if state_changed
+                else "The runtime reaction was triggered by this exact transition; this nested sentence emitted output."
+            )
+            self._causal_edges.append(CausalEdge(active_cause, event_id, evidence))
+            if patch is not None and patch.changes:
+                prior_steps = self._cause_steps.setdefault(active_cause, [])
+                for prior in reversed(prior_steps):
+                    if (prior.patch is not None and prior.patch.changes
+                            and _patches.patches_overlap(prior.patch, patch)
+                            and len(self._causal_edges) < MAX_EDGES):
+                        self._causal_edges.append(CausalEdge(
+                            prior.event_id, event_id,
+                            "This sentence updated state modified earlier in the same reaction.",
+                        ))
+                        break
+                prior_steps.append(observation)
+        elif cause is None and (state_changed or emitted > 0):
+            active_call = next((frame[0] for frame in reversed(self._call_stack)
+                                if depth > frame[1]), None)
+            if active_call is not None and len(self._causal_edges) < MAX_EDGES:
+                self._causal_edges.append(CausalEdge(
+                    active_call, event_id,
+                    "This sentence ran inside the called verb.",
+                ))
+                if patch is not None and patch.changes:
+                    prior_steps = self._call_steps.setdefault(active_call, [])
+                    for prior in reversed(prior_steps):
+                        if (prior.patch is not None and prior.patch.changes
+                                and _patches.patches_overlap(prior.patch, patch)
+                                and len(self._causal_edges) < MAX_EDGES):
+                            self._causal_edges.append(CausalEdge(
+                                prior.event_id, event_id,
+                                "This sentence updated state modified earlier in the same called verb.",
+                            ))
+                            break
+                    prior_steps.append(observation)
         return observation
 
     @staticmethod
@@ -354,14 +420,35 @@ class TraceObserver:
         if observation is None or not isinstance(signal, tuple) or len(signal) != 3:
             return None
         serial, mark, desired = signal
-        if (not isinstance(serial, int) or isinstance(serial, bool)
-                or not isinstance(mark, str) or not mark or not isinstance(desired, bool)):
+        if not isinstance(serial, int) or isinstance(serial, bool) or not isinstance(mark, str) or not mark:
+            return None
+        if desired is None and mark == "changes":
+            matches = [change for change in observation.field_changes if change[0] == serial]
+            return observation.event_id if matches else None
+        if not isinstance(desired, bool):
             return None
         matches = [change for change in observation.mark_changes
                    if change[0] == serial and change[2] == mark and change[4] is desired]
         if len(matches) != 1:
             return None
         return observation.event_id
+
+    @staticmethod
+    def _field_changes(before, after):
+        before_things = {thing.serial: thing for thing in before.things}
+        after_things = {thing.serial: thing for thing in after.things}
+        result = []
+        for serial in sorted(before_things.keys() & after_things.keys()):
+            previous = before_things[serial]
+            current = after_things[serial]
+            if (previous.kind, previous.name) != (current.kind, current.name):
+                continue
+            prev_fields = dict(previous.fields)
+            curr_fields = dict(current.fields)
+            for name in sorted(prev_fields.keys() | curr_fields.keys()):
+                if prev_fields.get(name, _patches.MISSING) != curr_fields.get(name, _patches.MISSING):
+                    result.append((serial, current.name, name))
+        return tuple(result)
 
     @staticmethod
     def _mark_changes(before, after):
@@ -393,35 +480,66 @@ class TraceObserver:
         if self._pending is not None:
             self._record_pending(after)
         self._pending = None
+        self._pending_output = 0
         self._before = after
         self._closed = True
         return self.observations
 
-    def plan_repair(self, target_id, *, caller_asserts_complete=False):
+    def plan_repair(self, target_id, *, caller_asserts_complete=False, compensators=None):
         if not self._closed:
             raise ValueError("finish the trace observer before planning a repair")
-        events = self.repair_events
-        event_ids = {event.event_id for event in events}
         observed_ids = {item.event_id for item in self._observations}
-        if target_id in observed_ids:
-            outgoing = {event_id: set() for event_id in observed_ids}
-            for edge in self.causal_edges:
-                outgoing[edge.cause_id].add(edge.consequence_id)
-            cone = {target_id}
-            pending = [target_id]
-            while pending:
-                current = pending.pop()
-                for next_id in outgoing[current]:
-                    if next_id not in cone:
-                        cone.add(next_id)
-                        pending.append(next_id)
-            excluded = cone - event_ids
-            if caller_asserts_complete and excluded:
-                return _refused(target_id, status="provenance_incomplete",
-                                reason="The target's recorded causal path crosses observations without a safe reversible patch.",
-                                event_ids=tuple(item.event_id for item in self._observations if item.event_id in cone),
-                                caller_asserts_complete=True)
+        if target_id not in observed_ids:
+            raise ValueError("target event is absent")
+        if not caller_asserts_complete:
+            return _refused(
+                target_id,
+                status="provenance_incomplete",
+                reason="No repair actions were planned because the observed causal edges were not confirmed as complete; pass --assume-complete to preview a repair.",
+            )
+        comp_map = compensators or {}
+        target_index = next((index for index, item in enumerate(self._observations)
+                             if item.event_id == target_id), 0)
+        scope_observations = self._observations[target_index:]
+        callers = {edge.cause_id for edge in self.causal_edges}
+        events = []
+        for item in scope_observations:
+            if item.patch is None:
+                continue
+            effects = ()
+            if item.emitted_output > 0:
+                effects = (IrreversibleEffect(
+                    f"output-{item.event_id}",
+                    f"Emitted visible output at line {item.line} (cannot be undone)",
+                    comp_map.get(item.line),
+                ),)
+            include = (
+                item.event_id == target_id
+                or (item.repairable and bool(item.patch.changes))
+                or bool(effects)
+                or (item.event_id in callers and bool(item.patch.changes))
+            )
+            if include:
+                events.append(RepairEvent(item.event_id, item.patch, effects))
+        event_ids = {event.event_id for event in events}
+        outgoing = {event_id: set() for event_id in observed_ids}
+        for edge in self.causal_edges:
+            outgoing[edge.cause_id].add(edge.consequence_id)
+        cone = {target_id}
+        pending = [target_id]
+        while pending:
+            current = pending.pop()
+            for next_id in outgoing[current]:
+                if next_id not in cone:
+                    cone.add(next_id)
+                    pending.append(next_id)
+        excluded = cone - event_ids
+        if excluded:
+            return _refused(target_id, status="provenance_incomplete",
+                            reason="The target's recorded causal path crosses observations without a safe reversible patch.",
+                            event_ids=tuple(item.event_id for item in self._observations if item.event_id in cone),
+                            caller_asserts_complete=True)
         edges = tuple(edge for edge in self.causal_edges
                       if edge.cause_id in event_ids and edge.consequence_id in event_ids)
         return plan_repair(self.world, target_id, events, edges,
-                           caller_asserts_complete=caller_asserts_complete)
+                           caller_asserts_complete=caller_asserts_complete, allow_callbacks=True)

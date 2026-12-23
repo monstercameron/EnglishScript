@@ -92,7 +92,7 @@ def _check_restricted(changes, identities, snapshots):
                 _conflict('Patches cannot change internal entity names.')
 
 
-def differences(before, after):
+def differences(before, after, *, allow_callbacks=False):
     from . import _snapshots
 
     if (not isinstance(before, _snapshots.WorldSnapshot) or not isinstance(after, _snapshots.WorldSnapshot)
@@ -107,7 +107,7 @@ def differences(before, after):
         _conflict('A patch cannot span a change to recorded history.')
     if before.forgettable_fields or after.forgettable_fields:
         _conflict('Patches cannot be made from worlds with forgettable fields.')
-    if before.has_callbacks or after.has_callbacks:
+    if not allow_callbacks and (before.has_callbacks or after.has_callbacks):
         _conflict('Patches cannot yet be made from snapshots with reactive callbacks.')
     for name in ('thing_parts', 'kept_owners', 'kept_order', 'kept_lists', 'beliefs_present', 'beliefs'):
         if getattr(before, name) != getattr(after, name):
@@ -214,20 +214,20 @@ def patches_overlap(left, right):
     return any(changes_overlap(a, b) for a in left.changes for b in right.changes)
 
 
-def _prepare_apply(world, patch, *, current=None):
+def _prepare_apply(world, patch, *, current=None, allow_callbacks=False):
     from . import _retention, _snapshots
 
     if not isinstance(patch, Patch) or patch._seal is not _PATCH_SEAL:
         _conflict('This is not a trusted patch.')
     if world is None and current is None:
         _conflict('Preparing a patch needs a world or a current trusted snapshot.')
-    if world is not None and (world.keepers or world.reactions or world.settlers):
+    if not allow_callbacks and world is not None and (world.keepers or world.reactions or world.settlers):
         _conflict('Patches cannot yet be applied while reactive callbacks are active.')
     if current is None:
         current = _snapshots.capture(world)
     if not isinstance(current, _snapshots.WorldSnapshot) or current._seal is not _snapshots._SEAL:
         _conflict('Patch preparation requires a trusted current world snapshot.')
-    if current.has_callbacks:
+    if not allow_callbacks and current.has_callbacks:
         _conflict('Patches cannot yet be applied while reactive callbacks are active.')
     if world is not None and current._owner_ref is not None and current._owner_ref() is not world:
         _conflict('This snapshot belongs to another world.')
@@ -334,7 +334,7 @@ def _prepare_apply(world, patch, *, current=None):
     return PreparedPatch(current, replacement, tuple(sorted(registry.items())), tuple(operations))
 
 
-def _validate_replacement(world, replacement, registry, *, keep_applied):
+def _validate_replacement(world, replacement, registry, *, keep_applied, allow_callbacks=False):
     from . import _snapshots
 
     restore, _ = world._snapshot(world.globals, extra_things=tuple(registry.values()))
@@ -342,7 +342,7 @@ def _validate_replacement(world, replacement, registry, *, keep_applied):
     saved_beliefs = dict(original_beliefs) if original_beliefs is not MISSING else None
     failed = False
     try:
-        _snapshots.restore(world, replacement, authorize=lambda _: True)
+        _snapshots.restore(world, replacement, authorize=lambda _: True, allow_callbacks=allow_callbacks)
         if original_beliefs is MISSING:
             if hasattr(world, 'beliefs'):
                 delattr(world, 'beliefs')
@@ -373,10 +373,10 @@ def _validate_replacement(world, replacement, registry, *, keep_applied):
                 world.beliefs = original_beliefs
 
 
-def apply(world, patch, *, authorize=None):
+def apply(world, patch, *, authorize=None, allow_callbacks=False):
     from . import _snapshots
 
-    prepared = _prepare_apply(world, patch)
+    prepared = _prepare_apply(world, patch, allow_callbacks=allow_callbacks)
     if authorize is None:
         _conflict('Applying a patch requires explicit authorization for each change.')
     if not patch.changes:
@@ -386,11 +386,12 @@ def apply(world, patch, *, authorize=None):
             _conflict('A patch change is not authorized.')
     if _snapshots.capture(world) != prepared.current:
         _conflict('The world changed during patch authorization.')
-    _validate_replacement(world, prepared.replacement, dict(prepared.registry), keep_applied=True)
+    _validate_replacement(world, prepared.replacement, dict(prepared.registry),
+                          keep_applied=True, allow_callbacks=allow_callbacks)
 
 
-def apply_to_snapshot(world, snapshot, patch, *, authorize=None):
-    prepared = _prepare_apply(world, patch, current=snapshot)
+def apply_to_snapshot(world, snapshot, patch, *, authorize=None, allow_callbacks=False):
+    prepared = _prepare_apply(world, patch, current=snapshot, allow_callbacks=allow_callbacks)
     if authorize is None:
         _conflict('Applying a patch requires explicit authorization for each change.')
     if not patch.changes:
@@ -398,5 +399,6 @@ def apply_to_snapshot(world, snapshot, patch, *, authorize=None):
     for operation in prepared.operations:
         if authorize(world, operation.target, operation.key, operation.action, operation.change) is not True:
             _conflict('A patch change is not authorized.')
-    _validate_replacement(world, prepared.replacement, dict(prepared.registry), keep_applied=False)
+    _validate_replacement(world, prepared.replacement, dict(prepared.registry),
+                          keep_applied=False, allow_callbacks=allow_callbacks)
     return prepared.replacement

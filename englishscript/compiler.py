@@ -61,6 +61,7 @@ from ._decision_resume import DecisionSuspended
 from . import _information as information_syntax
 from . import _horizon as horizon_syntax
 from . import _cash_horizon as cash_horizon_syntax
+from . import _undo_syntax as undo_syntax
 from . import _scales as scales_syntax
 from . import _comparison as comparison_syntax
 from . import _semantic_comparison as semantic_comparison_syntax
@@ -6543,6 +6544,8 @@ class Compiler:
         from . import _grammar as grammar_syntax
         if grammar_syntax.parse_ahead(self, s):
             return grammar_syntax.parse_expression(self, s)
+        if undo_syntax.report_ahead(s):
+            return undo_syntax.compile_report_expr(self, s)
         if s.at_words("current", "value", "of"):
             for _ in range(3):
                 s.next()
@@ -7591,17 +7594,28 @@ class Compiler:
                 expr.sym = SRecord(K.name, tuple((f, syms.get(f, SConst(None, "nothing")), K.fields[f]) for f in K.fields))
                 self.propagate_privacy(expr, *self._last_record_exprs)
                 return self.stamp(s, expr, start)
-        nm = self.match_noun(s, offset=1, singular_only=True)
-        if nm is None or not s.peek(1 + nm[1]).is_word("whose"):
+        alias_skip = 0
+        alias_unit = None
+        if s.peek(1).kind == "WORD" and s.peek(1).low in self.unit.aliases and s.peek(2).kind == "POS":
+            alias_unit = self.unit.aliases[s.peek(1).low]
+            alias_skip = 2
+        saved_qual = self.qual_unit
+        if alias_unit is not None:
+            self.qual_unit = alias_unit
+        try:
+            nm = self.match_noun(s, offset=1 + alias_skip, singular_only=True)
+        finally:
+            self.qual_unit = saved_qual
+        if nm is None or not s.peek(1 + alias_skip + nm[1]).is_word("whose"):
             return None
         K = self.kinds.get(nm[2])
         if K is None or not K.is_record:
             return None
-        rtok = s.peek(1)
+        rtok = s.peek(1 + alias_skip)
         if K._prescanned:
             s.fail(f'"{K.word}" is described later in this file, so it can\'t be made here.', rtok, teach="taken")
         start = s.next().col
-        for _ in range(nm[1]):
+        for _ in range(alias_skip + nm[1]):
             s.next()
         K.made = K.made or s.line
         given, syms = self.read_record_whose(s, K, require_all=True)
@@ -11825,6 +11839,12 @@ class Compiler:
         if reality_syntax.actions_ahead(line):
             i, step = reality_syntax.compile_actions(self, lines, i)
             return i, self.located(line, step)
+        if undo_syntax.step_line_ahead(line):
+            self.line = line
+            return i + 1, self.located(line, undo_syntax.compile_step(self, Sentence(line)))
+        if undo_syntax.undo_line_ahead(line):
+            self.line = line
+            return i + 1, self.located(line, undo_syntax.compile_undo(self, Sentence(line)))
         if line.question:
             self.line = line
             raise self.question(line)
@@ -12139,6 +12159,8 @@ class Compiler:
         for line in lines:
             toks = line.tokens
             if len(toks) < 3 or not toks[0].is_word("to") or line.terminator != ":" or self.done_by_library(line):
+                continue
+            if undo_syntax.compensator_line_ahead(line):
                 continue
             saved_line = self.line
             saved_notes = len(self.notes)
@@ -19143,6 +19165,8 @@ class Compiler:
         s.next()
         if s.at_words("work", "out", "the"):
             return self.define_workout(s, outside)
+        if undo_syntax.compensator_ahead(s):
+            return undo_syntax.define_compensator(self, s)
         vtoks = self.verb_words(s)
         vtok = vtoks[0]
         verb = " ".join(t.low for t in vtoks)
@@ -26405,6 +26429,7 @@ class Compiler:
             answered = False
             answer_val = None
             answer_reason = answer_origin = None
+            undo_token = undo_syntax.enter_verb(world, proc, frame.vars)
             try:
                 if world.depth > CALL_LIMIT:
                     raise EnglishError(
@@ -26419,6 +26444,7 @@ class Compiler:
                     for inner in proc.body:
                         world.consume_revision_step()
                         inner(frame)
+                undo_syntax.finish_verb(world, undo_token)
             except _Answer as ans:
                 if not has_return:
                     raise
@@ -26426,13 +26452,15 @@ class Compiler:
                 answer_val = ans.value
                 answer_reason = ans.reason
                 answer_origin = ans.origin
+                undo_syntax.finish_verb(world, undo_token)
             except _StopVerb:
-                pass
+                undo_syntax.finish_verb(world, undo_token)
             except EnglishError as error:
                 if error.line is not None and error.line is not line and len(error.trace) < 5:
                     error.trace.append(line)
                 raise
             finally:
+                undo_syntax.exit_verb(world, undo_token)
                 world.depth -= 1
                 if tf is not None:
                     explain_syntax.end_trace(world, tf, answer_val if answered else None, answer_reason if answered else None)
@@ -26469,6 +26497,7 @@ class Compiler:
                 answered = False
                 answer_val = None
                 answer_reason = None
+                undo_token = undo_syntax.enter_verb(world, proc, frame.vars)
                 try:
                     if world.depth > CALL_LIMIT:
                         step(env)
@@ -26478,19 +26507,22 @@ class Compiler:
                         answered = True
                     else:
                         await carry_out(proc.body, frame)
+                    undo_syntax.finish_verb(world, undo_token)
                 except _Answer as ans:
                     if not has_return:
                         raise
                     answered = True
                     answer_val = ans.value
                     answer_reason = ans.reason
+                    undo_syntax.finish_verb(world, undo_token)
                 except _StopVerb:
-                    pass
+                    undo_syntax.finish_verb(world, undo_token)
                 except EnglishError as error:
                     if error.line is not None and error.line is not line and len(error.trace) < 5:
                         error.trace.append(line)
                     raise
                 finally:
+                    undo_syntax.exit_verb(world, undo_token)
                     world.depth -= 1
                     if tf is not None:
                         explain_syntax.end_trace(world, tf, answer_val if answered else None, answer_reason if answered else None)
@@ -27174,6 +27206,7 @@ class Compiler:
                         changed = True
         self._rx_transitive = rx_effects
         self._rx_extra = rx_extra
+        undo_syntax.check_steps(self)
 
     def _format_effect_chain(self, action_desc, origin_line, chain):
         loc = f" on line {origin_line.number}" if origin_line is not None else ""
