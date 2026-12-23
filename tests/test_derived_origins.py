@@ -1,6 +1,6 @@
 import unittest
 
-from englishscript import compile_source, _fallbacks
+from englishscript import _policy_syntax, compile_source
 from englishscript.compiler import Expr
 
 
@@ -34,7 +34,7 @@ If inferred is not nothing:
         verified = Expr("number", lambda _env: 3)
         result = Expr("number", lambda _env: 5)
 
-        self.assertIs(_fallbacks.propagate_derived(result, opinion, verified), result)
+        self.assertIs(_policy_syntax.propagate_integrity(result, opinion, verified), result)
         self.assertEqual(result.integrity, "opinion")
         self.assertEqual(result.integrity_from, "a recognized estimate")
 

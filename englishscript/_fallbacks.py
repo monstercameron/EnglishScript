@@ -13,8 +13,16 @@ _INTERPRET_HINT = re.compile(
     r"^interpret\b.*\bas\s+(?:a|an)\b.*\busing\s+a\s+model\b.*\b(?:let|set)\b.*\bthe\s+result\.?$",
     re.IGNORECASE,
 )
+_READ = re.compile(
+    r"^First,\s+read\s+(.+?)\s+as\s+(?:a|an)\s+(.+?)(?:\s+and\s+let\s+(?:the\s+)?(.+?)\s+be\s+the\s+result)?\.?$",
+    re.IGNORECASE,
+)
+_ASK_USER = re.compile(
+    r"^Ask\s+the\s+user\s+(.+?)\s+and\s+let\s+(?:the\s+)?(.+?)\s+\((.+?)\)\s+be\s+the\s+reply\.?$", re.IGNORECASE,
+)
 _ORIGINS = (
     ("was read directly", "exact_read"),
+    ("was parsed", "exact_read"),
     ("was inferred", "model_inferred"),
     ("was confirmed", "user_confirmed"),
     ("was derived", "rule_derived"),
@@ -23,6 +31,7 @@ _ORIGINS = (
 
 def init_fallback_state(compiler):
     compiler.fallbacks_enabled = True
+    compiler.readings = []
 
 
 def _origin_owner(env, slot):
@@ -48,34 +57,109 @@ def lookup_origin(env, slot):
 
 
 def origin_of(env, expr, value=...):
-    direct = getattr(expr, "method_origin", None)
-    if callable(direct):
-        return direct(env)
-    if direct is not None:
-        if direct != "exact_read" or value is ... or value is not None:
-            return direct
-    slot = getattr(expr, "method_origin_slot", None)
-    if slot is not None:
-        return lookup_origin(env, slot)
-    return None
+    """How the value of `expr` was obtained: one of _ORIGINS, or None when nothing is known of it."""
+    if value is None:
+        return None
+    if expr.method_origin_slot is not None:
+        return lookup_origin(env, expr.method_origin_slot)
+    found = {_part_origin(env, part) for part in expr.origin_parts}
+    if "model_inferred" in found:
+        return "model_inferred"
+    if expr.method_origin is not None:
+        return expr.method_origin
+    return "rule_derived" if found - {None} else None
 
 
-def _compile_line(compiler, text):
-    line = read_source(text, unit=compiler.unit)[0]
+def _part_origin(env, part):
+    if part == "exact_read":
+        return part
+    if isinstance(part, str):
+        return lookup_origin(env, part[1:])
+    if part.asks_kind is not None:
+        return "model_inferred"
+    root = env.world.globals
+    read = {lookup_origin(root, key[1].slot) for key, _ in part.effects.reads
+            if key[0] == "var" and key[1].slot in root.vars} if part.effects is not None else set()
+    return "model_inferred" if "model_inferred" in read else "rule_derived" if read - {None} else None
+
+
+def propagate_origins(target, *sources):
+    parts = target.origin_parts
+    for source in sources:
+        if source is None:
+            continue
+        own = source.origin_parts
+        if source.method_origin_slot is not None:
+            own += ("$" + source.method_origin_slot,)
+        if source.method_origin is not None:
+            own += (source.method_origin,)
+        parts += tuple(part for part in own if part not in parts)
+    target.origin_parts = parts
+
+
+def _traced(expr):
+    return expr.method_origin_slot is not None or expr.method_origin is not None or bool(expr.origin_parts)
+
+
+def traced_args(args):
+    return tuple((name, value) for name, value in args.items() if _traced(value))
+
+
+def pass_origins(env, frame, args):
+    for name, value in args:
+        origin = origin_of(env, value, frame.vars[name])
+        if origin is not None:
+            store_origin(frame, name, origin)
+
+
+def mark_inferred(env, slot):
+    store_origin(env, slot, None if env.vars[slot] is None else "model_inferred")
+
+
+def inferred_sym(optional):
+    from .prover import SMethodOrigin
+
+    return SMethodOrigin(frozenset(("model_inferred", None) if optional else ("model_inferred",)))
+
+
+def untraced_sym():
+    from .prover import SMethodOrigin
+
+    return SMethodOrigin(frozenset((None,)))
+
+
+def origin_sym(expr):
+    """What the prover may assume about the origin of `expr`, or None for any origin."""
+    from .compiler import is_opt
+    from .prover import SMethodOrigin
+
+    if expr.method_origin_slot is not None:
+        return SMethodOrigin(copied=expr.method_origin_slot)
+    if any(not isinstance(part, str) for part in expr.origin_parts):
+        return None
+    parts = tuple(SMethodOrigin(frozenset((part,))) if part == "exact_read" else SMethodOrigin(copied=part[1:])
+                  for part in expr.origin_parts)
+    if expr.method_origin is not None:
+        if parts:
+            return None
+        return SMethodOrigin(frozenset((expr.method_origin, None)))
+    return SMethodOrigin(parts=parts, optional=is_opt(expr.type)) if parts else untraced_sym()
+
+
+def _compile_line(compiler, text, original=None):
+    """Compile `text` in the place of the `original` sentence, with the block under it."""
+    line = read_source(text, unit=compiler.unit)[0] if original is None else _in_place(compiler, text, original)
+    if line.terminator == ":":
+        return line, compiler.if_chain([line], 0)[1]
     return line, compiler.statement(line)
 
 
-def _tagged(step, slot, origin):
-    from .compiler import asking
-
-    def run(env):
-        step(env)
-        value = env.get(slot)
-        store_origin(env, slot, None if value is None else origin)
-
-    run.sym = getattr(step, "sym", None)
-    run.changes = getattr(step, "changes", False)
-    return asking(run)
+def _in_place(compiler, text, original):
+    opens = text.endswith(":")
+    line = read_source(f"{text}\n  Stop." if opens else text, unit=compiler.unit)[0]
+    line.number, line.end_number, line.indent = original.number, original.end_number, original.indent
+    line.children = original.children
+    return line
 
 
 def _parse_target_type(compiler, text, line):
@@ -91,12 +175,94 @@ def _parse_target_type(compiler, text, line):
                            error.col, error.width, hint=error.hint, teach="conversion") from error
 
 
-def interpret_ahead(sentence):
-    return sentence.at_word("interpret") and _INTERPRET_HINT.fullmatch(sentence.line.text.strip()) is not None
+def interpret_ahead(compiler, sentence):
+    return sentence.at_word("interpret") and _INTERPRET_HINT.fullmatch(_whole(compiler, sentence)) is not None
+
+
+def _whole(compiler, sentence):
+    """The sentence, with the value it fills in when it stands after "First, read ..."."""
+    text = sentence.line.text.strip()
+    if compiler.readings and re.search(r"\busing\s+a\s+model\.?$", text, re.I):
+        return f"{text.rstrip('.')} and set {compiler.readings[-1][0]} to the result."
+    return text
+
+
+def reading_ahead(line):
+    return line.tokens[0].is_word("first") and _READ.fullmatch(line.text.strip()) is not None
+
+
+def reading_chain(compiler, lines, i):
+    """First, read <value> as a <type>. If that fails: ... If the <type> remains unknown: ..."""
+    from .compiler import Sentence, carry_out, may_wait
+    from .prover import SNoop, SSeq
+
+    line = lines[i]
+    source_text, target_text, name = _READ.fullmatch(line.text.strip()).groups()
+    name = " ".join((name or target_text).lower().split())
+    compiler.line = line
+    compiler.needs_block(Sentence(line), False)
+    steps = [_compile_line(compiler, f"Let {name} ({target_text}, if any) be {source_text} as a {target_text}.", line)[1]]
+    i += 1
+    unknown = ["if", *name.split(), "remains", "unknown"]
+    while i < len(lines):
+        words = [tok.low for tok in lines[i].tokens if tok.kind == "WORD" and not tok.is_word("the")]
+        if not compiler.is_if_fails(lines[i]) and words != unknown:
+            break
+        if compiler.is_if_fails(lines[i]) and (len(steps) > 1 or len(words) != 3):
+            break
+        compiler.line = lines[i]
+        compiler.needs_block(Sentence(lines[i]), True)
+        compiler.readings.append((name, target_text))
+        try:
+            steps.append(_compile_line(compiler, f"If {name} is nothing:", lines[i])[1])
+        finally:
+            compiler.readings.pop()
+        i += 1
+
+    def step(env):
+        for each in steps:
+            each(env)
+
+    step.sym = SSeq(tuple(getattr(each, "sym", None) or SNoop(line=line) for each in steps))
+    step.changes = any(getattr(each, "changes", False) for each in steps)
+    if may_wait(steps):
+        step.waits = lambda env: carry_out(steps, env)
+    return i, step
+
+
+def ask_user_ahead(compiler, sentence):
+    return bool(compiler.readings) and _ASK_USER.fullmatch(sentence.line.text.strip()) is not None
+
+
+def ask_user(compiler, sentence):
+    """Ask the user <text> and let the <name> (<type>) be the reply, for the value being read."""
+    question, name, type_text = _ASK_USER.fullmatch(sentence.line.text.strip()).groups()
+    wanted = compiler.readings[-1][0]
+    if " ".join(name.lower().split()) != wanted:
+        sentence.fail(f'This reply fills in "{wanted}", so write "let the {wanted} ({type_text}) be the reply".',
+                      teach="ask_form")
+    line = sentence.line
+    temporary = f"fallbackreply{compiler.uid()}"
+    _, ask_step = _compile_line(compiler, f"Ask {question} and let {temporary} ({type_text}) be the reply.", line)
+    _, set_step = _compile_line(compiler, f"Set {wanted} to {temporary}.", line)
+    return _both(ask_step, set_step)
+
+
+def _both(first, second):
+    from .compiler import asking
+    from .prover import SNoop, SSeq
+
+    def run(env):
+        first(env)
+        second(env)
+
+    run.sym = SSeq(tuple(getattr(each, "sym", None) or SNoop() for each in (first, second)))
+    run.changes = getattr(second, "changes", False)
+    return asking(run)
 
 
 def interpret(compiler, sentence):
-    match = _INTERPRET.fullmatch(sentence.line.text.strip())
+    match = _INTERPRET.fullmatch(_whole(compiler, sentence))
     if not match:
         sentence.fail(
             'Write "Interpret <value> as a date using a model and let <name> be the result."',
@@ -136,14 +302,10 @@ def interpret(compiler, sentence):
         set_line, set_step = _compile_line(compiler, f"Set {target_name} to {temporary}.")
         compiler.line = old_line
 
-        def combined(env):
-            ask_step(env)
-            set_step(env)
+        return _both(ask_step, set_step)
+    from .compiler import asking
 
-        combined.sym = getattr(ask_step, "sym", None)
-        combined.changes = getattr(set_step, "changes", False)
-        return _tagged(combined, binding.slot, "model_inferred")
-    return _tagged(ask_step, compiler.scope.find(target_name).slot, "model_inferred")
+    return asking(ask_step)
 
 
 def confirm_ahead(sentence):
@@ -185,6 +347,8 @@ def confirm(compiler, sentence):
     if is_opt(binding.type) and not binding.fixed:
         _, clear_step = _compile_line(compiler, f"Set {name} to nothing.")
         compiler.line = old_line
+    if not binding.fixed:
+        compiler.affects("set", ("var", binding), binding)
     confirmation_slot = compiler.scope.find(confirmation_name).slot
     slot = binding.slot
 
@@ -208,32 +372,21 @@ def confirm(compiler, sentence):
 
     run.sym = getattr(step, "sym", None)
     if run.sym is not None:
-        from .prover import SIf, SIsNone, SNot, SSeq, SVar
+        from .prover import SAssign, SCmp, SConst, SIf, SIsNone, SMethodOrigin, SNot, SSeq, SVar
 
-        actions = [run.sym]
-        if clear_step is not None and clear_step.sym is not None:
-            not_confirmed = SNot(SVar(confirmation_slot, confirmation_name, "yes or no"))
-            actions.append(SIf(((not_confirmed, (clear_step.sym,)),), (), sentence.line))
+        def keeping(origins):
+            return SAssign("var", slot, None, SVar(slot, name, binding.type), sentence.line, name=name,
+                           val_type=binding.type, expr_text=name, origin=origins)
+
+        confirmed = SCmp("==", SVar(confirmation_slot, confirmation_name, "yes or no"), SConst(True, "yes or no"))
+        refused = keeping(None) if clear_step is None or clear_step.sym is None else clear_step.sym
+        actions = [run.sym, SIf(((SNot(confirmed), (refused,)),),
+                                (keeping(SMethodOrigin(frozenset(("user_confirmed",)))),), sentence.line)]
         present = SNot(SIsNone(SVar(slot, name, binding.type)))
         run.sym = SIf(((present, tuple(actions)),), (), sentence.line)
     from .compiler import asking
 
     return asking(run)
-
-
-def propagate_derived(result, *inputs):
-    def derived(env):
-        origins = tuple(origin_of(env, item) for item in inputs)
-        origins = tuple(origin for origin in origins if origin is not None)
-        if not origins:
-            return None
-        if "model_inferred" in origins:
-            return "model_inferred"
-        return "rule_derived"
-
-    result.method_origin = derived
-    from ._policy_syntax import propagate_integrity
-    return propagate_integrity(result, *inputs)
 
 
 def origin_condition(compiler, sentence):
@@ -245,16 +398,21 @@ def origin_condition(compiler, sentence):
     for name in names:
         words = name.split()
         for suffix, origin in _ORIGINS:
-            tail = suffix.split()
-            expected = words + tail
-            if all(sentence.peek(start - sentence.i + offset).is_word(word) for offset, word in enumerate(expected)):
+            verb, *tail = suffix.split()
+            expected = next((form for form in (words + [verb] + tail, words + [verb, "not"] + tail)
+                             if all(sentence.peek(start - sentence.i + offset).is_word(word)
+                                    for offset, word in enumerate(form))), None)
+            if expected is not None:
                 binding = visible[name]
                 start_token = sentence.peek(start - sentence.i)
                 sentence.i = start + len(expected)
                 from .compiler import Expr
+                from .prover import SHasOrigin
 
                 slot = binding.slot
                 out = Expr("truth", lambda env: lookup_origin(env, slot) == origin)
+                if not (binding.fixed and slot in compiler.globals.names):
+                    out.sym = SHasOrigin(slot, origin)
                 out.protected = binding.protected
                 out.protected_from = binding.protected_from
                 out.integrity = binding.integrity
@@ -265,5 +423,7 @@ def origin_condition(compiler, sentence):
                 out.role_deps = binding.role_deps
                 out.global_deps = binding.global_deps
                 out.source_deps = binding.source_deps
+                if "not" in expected[len(words):]:
+                    out = compiler.negate(out)
                 return compiler.stamp(sentence, out, start_token.col)
     return None

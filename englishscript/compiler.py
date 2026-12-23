@@ -498,9 +498,10 @@ class _SkipRound(_Signal):
 
 
 class _Answer(_Signal):
-    def __init__(self, value, reason=None):
+    def __init__(self, value, reason=None, origin=None):
         self.value = value
         self.reason = reason
+        self.origin = origin
 
 
 # ---------------------------------------------------------------- libraries
@@ -2232,7 +2233,7 @@ class Expr:
                  "protected", "protected_from", "role_deps", "global_deps", "source_deps", "call_deps",
                  "verb_targets", "verb_opaque", "verb_binding",
                  "integrity", "integrity_from", "field_deps", "user_confirmed", "nonempty", "selected",
-                 "reason_expr", "provenance_origins", "imagined", "method_origin", "method_origin_slot", "counts",
+                 "reason_expr", "provenance_origins", "imagined", "method_origin", "method_origin_slot", "origin_parts", "counts",
                  "one_at_a_time", "length_sym")
 
     def __init__(self, type_, fn, literal=False):
@@ -2276,6 +2277,7 @@ class Expr:
         self.imagined = False
         self.method_origin = None
         self.method_origin_slot = None
+        self.origin_parts = ()
 
 
 class Sentence:
@@ -4074,6 +4076,7 @@ class Compiler:
         target.source_deps = sdeps
         target.call_deps = cdeps
         policy_syntax.propagate_integrity(target, *sources)
+        fallbacks_syntax.propagate_origins(target, *sources)
         if prot and self.trying > 0:
             policy_syntax.mark_try_protected(self, pfrom or target.text, self.line.number if self.line else 0)
         if target.integrity == "opinion" and self.trying > 0:
@@ -5805,7 +5808,6 @@ class Compiler:
                                        hint=check)
                 return lf(env) / divisor
         out = Expr(result, fn)
-        fallbacks_syntax.propagate_derived(out, left, right)
         self.propagate_privacy(out, left, right)
         if op in ("/", "%"):
             self.record_oracle_dep(right)
@@ -6886,6 +6888,7 @@ class Compiler:
             for p in w.params
         }
         compiler_ref = self
+        origin_args = fallbacks_syntax.traced_args(raw_args)
 
         def _invoke_workout(world, arg_vals):
             frame = Env(world.globals)
@@ -6912,6 +6915,7 @@ class Compiler:
             frame = Env(world.globals)
             for arg_name, arg_fn in fns:
                 frame.vars[arg_name] = arg_fn(env)
+            fallbacks_syntax.pass_origins(env, frame, origin_args)
             tf = None
             if w.traced_for_explain:
                 arg_disp = {
@@ -6946,6 +6950,8 @@ class Compiler:
                 explain_syntax.end_trace(world, tf, None, None)
             raise EnglishError(f'"The {w.name}" finished without an answer.', stage="run", teach="answer_paths")
         expr = Expr(w.type, fn)
+        expr.origin_parts = (w,)
+        fallbacks_syntax.propagate_origins(expr, *raw_args.values())
         expr.nonempty = getattr(w, "_answer_multiplicity", None) == "nonempty"
         expr.provenance_origins = ((w, wo_explain_args),)
         expr.call_deps = frozenset((id(w),)) | frozenset(w.result_call_deps)
@@ -11723,6 +11729,9 @@ class Compiler:
         if counterfactual_syntax.consider_chain_ahead(self, line):
             i, step = counterfactual_syntax.consider_chain(self, lines, i)
             return i, self.located(line, step)
+        if fallbacks_syntax.reading_ahead(line):
+            i, step = fallbacks_syntax.reading_chain(self, lines, i)
+            return i, self.located(line, step)
         if line.tokens[0].is_word("try"):
             i, step = self.try_chain(lines, i)
             return i, self.located(line, step)
@@ -13344,8 +13353,10 @@ class Compiler:
         if s.at_words("whenever", "an", "obligation"):
             _obligations.ensure(self)
 
-        if fallbacks_syntax.interpret_ahead(s):
+        if fallbacks_syntax.interpret_ahead(self, s):
             return fallbacks_syntax.interpret(self, s)
+        if fallbacks_syntax.ask_user_ahead(self, s):
+            return fallbacks_syntax.ask_user(self, s)
         if fallbacks_syntax.confirm_ahead(s):
             return fallbacks_syntax.confirm(self, s)
 
@@ -21840,7 +21851,8 @@ class Compiler:
         else:
             if fixed and self.scope is self.globals and value.sym is not None and self._is_pure_const_sym(value.sym):
                 self.fixed_syms[slot] = value.sym
-            assign_sym = SAssign("var", slot, None, value.sym, s.line, name=name, val_type=declared, expr_text=value.text)
+            assign_sym = SAssign("var", slot, None, value.sym, s.line, name=name, val_type=declared, expr_text=value.text,
+                                 origin=fallbacks_syntax.origin_sym(value))
             step.sym = SSeq((ref_check, assign_sym)) if ref_check is not None else assign_sym
         return step
 
@@ -22531,7 +22543,8 @@ class Compiler:
             step.focus = target.target[1].fn
         shown_text = expr_text or new.text or value.text
         if target.target[0] == "var":
-            assign_sym = SAssign("var", target.target[1], None, new.sym, s.line, val_type=want, expr_text=shown_text)
+            assign_sym = SAssign("var", target.target[1], None, new.sym, s.line, val_type=want, expr_text=shown_text,
+                                 origin=fallbacks_syntax.origin_sym(new))
         elif target.target[0] == "field":
             assign_sym = SAssign("field", target.target[1].sym, target.target[2], new.sym, s.line,
                                  thing_kind=target.target[3].name, val_type=want, expr_text=shown_text,
@@ -22639,7 +22652,9 @@ class Compiler:
         def step(env):
             if is_suppose_ret:
                 raise counterfactual_syntax._SupposeAnswer(fn(env))
-            raise _Answer(fn(env), reason_fn(env) if reason_fn is not None else None)
+            result = fn(env)
+            raise _Answer(result, reason_fn(env) if reason_fn is not None else None,
+                          fallbacks_syntax.origin_of(env, value, result))
         step.answers = step.leaves = True
         ret_sym = SReturn(value.sym, s.line)
         step.sym = SSeq((ref_check, ret_sym)) if ref_check is not None else ret_sym
@@ -23963,9 +23978,10 @@ class Compiler:
         plain_type = unwrap_self_reported(type_) if is_self_reported_type(type_) else type_
         ref = self.refinements.get(plain_type)
         base_ask_t = ref.base_type if ref is not None else plain_type
-        if not json_reply and base_ask_t not in ASKABLE and base_ask_t not in self.currencies and plain_type not in self.match_kinds:
+        if not json_reply and base_ask_t not in (*ASKABLE, "date") and base_ask_t not in self.currencies \
+                and plain_type not in self.match_kinds:
             s.fail(f"I can't ask for {self.describe(type_)}.", type_tok,
-                   hint="A reply can be text, a number, money, a percentage, yes or no, or a pattern.",
+                   hint="A reply can be text, a number, money, a percentage, a date, yes or no, or a pattern.",
                    teach="ask_form")
         if not short:
             for word in ("be", "the", "reply"):
@@ -23982,6 +23998,7 @@ class Compiler:
             "number": "Please answer with a number, such as 7 or 2.5.",
             "money": "Please answer with an amount of money, such as $5 or $2.50.",
             "percent": "Please answer with a percentage, such as 10%.",
+            "date": "Please answer with a date, such as 2026-05-14.",
             YES_NO: "Please answer yes or no.",
             "text": "Please enter text that fits.",
         }
@@ -24017,7 +24034,7 @@ class Compiler:
                     continue
                 world.out(again[base_ask_t] if ref is not None else again[plain_type])
             env.vars[slot] = value
-        step.sym = SAsk(slot, name, "ask", type_, s.line)
+        step.sym = SAsk(slot, name, "ask", type_, s.line, origin=fallbacks_syntax.untraced_sym())
         return step
 
     # asking a model, and judging (section 7.8) ---------------------------
@@ -24289,10 +24306,11 @@ class Compiler:
                     self, env, qf(env), sf(env) if sf is not None else None, shape, tool_cfg,
                     where_check=wc, where_text=where_text, line=ask_line,
                 )
+                fallbacks_syntax.mark_inferred(env, slot)
             step.sym = SAsk(
                 slot, name, "model", base(type_), s.line,
                 optional=is_opt(type_), where_sym=where_sym,
-                tool_procs=tool_procs,
+                tool_procs=tool_procs, origin=fallbacks_syntax.inferred_sym(is_opt(type_)),
             )
             step.waits = lambda env, step=step: awaited(step, env)
             return step
@@ -24309,7 +24327,9 @@ class Compiler:
                     return bool(cf(sub))
             env.vars[slot] = ask_model(env.world, qf(env), sf(env) if sf is not None else None, shape,
                                        where_check=wc, where_text=where_text)
-        step.sym = SAsk(slot, name, "model", base(type_), s.line, optional=is_opt(type_), where_sym=where_sym)
+            fallbacks_syntax.mark_inferred(env, slot)
+        step.sym = SAsk(slot, name, "model", base(type_), s.line, optional=is_opt(type_), where_sym=where_sym,
+                        origin=fallbacks_syntax.inferred_sym(is_opt(type_)))
         return step
 
     def judge_ahead(self, s):
@@ -26003,6 +26023,8 @@ class Compiler:
             else (ret_target.target[1] if (ret_mode == "set" and ret_target is not None and ret_target.target[0] == "var") else None)
         )
 
+        origin_args = fallbacks_syntax.traced_args(raw_args)
+
         def _invoke_proc(world, arg_vals):
             frame = Env(world.globals)
             for k_a, v_a in arg_vals.items():
@@ -26056,6 +26078,7 @@ class Compiler:
             frame = Env(world.globals)
             for name, fn in fns:
                 frame.vars[name] = fn(env)
+            fallbacks_syntax.pass_origins(env, frame, origin_args)
             auth_rules = self.authority_rules.get(proc.verb)
             if auth_rules:
                 policy_syntax.evaluate_authority_for_call(world, proc, frame.vars, auth_rules, line)
@@ -26071,7 +26094,7 @@ class Compiler:
             world.depth += 1
             answered = False
             answer_val = None
-            answer_reason = None
+            answer_reason = answer_origin = None
             try:
                 if world.depth > CALL_LIMIT:
                     raise EnglishError(
@@ -26092,6 +26115,7 @@ class Compiler:
                 answered = True
                 answer_val = ans.value
                 answer_reason = ans.reason
+                answer_origin = ans.origin
             except _StopVerb:
                 pass
             except EnglishError as error:
@@ -26107,6 +26131,8 @@ class Compiler:
                     raise EnglishError(f'"{proc.verb.capitalize()}" finished without an answer.', stage="run",
                                        teach="answer_paths")
                 deliver(env, answer_val, tf)
+                if prov_target_slot is not None:
+                    fallbacks_syntax.store_origin(env, prov_target_slot, answer_origin)
 
         if proc.body is None or may_wait(proc.body):
             async def waiting(env):

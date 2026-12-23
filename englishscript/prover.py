@@ -164,6 +164,25 @@ class SymMeta:
     is_likelihood: bool = False
 
 
+METHOD_ORIGINS = frozenset((None, "exact_read", "model_inferred", "user_confirmed", "rule_derived"))
+
+
+class Variables(dict):
+    """The values of the variables, and how each may have been obtained. A new value forgets the old origin."""
+
+    def __init__(self, values=()):
+        super().__init__(values)
+        self.origins = dict(getattr(values, "origins", ()))
+
+    def __setitem__(self, slot, value):
+        super().__setitem__(slot, value)
+        self.origins.pop(slot, None)
+
+    def update(self, values):
+        for slot, value in values.items():
+            self[slot] = value
+
+
 class PathState:
     def __init__(self, metas=None, lin=None, eqs=None, neqs=None, domains=None,
                  env=None, fields=None, adjs=None, old_env=None, old_fields=None,
@@ -181,7 +200,7 @@ class PathState:
         self.eqs = list(eqs) if eqs is not None else []
         self.neqs = list(neqs) if neqs is not None else []
         self.domains = {k: set(v) for k, v in (domains or {}).items()}
-        self.env = dict(env) if env is not None else {}
+        self.env = Variables(env) if env is not None else Variables()
         self.fields = dict(fields) if fields is not None else {}
         self.adjs = dict(adjs) if adjs is not None else {}
         self.old_env = dict(old_env) if old_env is not None else {}
@@ -815,6 +834,21 @@ class SJudgeScope(SSeq):
 
 
 @dataclass(frozen=True)
+class SMethodOrigin:
+    """How a value was obtained: a fixed set of origins, one variable's own, or worked out from several."""
+    origins: frozenset = frozenset()
+    copied: object = None
+    parts: tuple = ()
+    optional: bool = False
+
+
+@dataclass(frozen=True)
+class SHasOrigin:
+    slot: object
+    origin: str
+
+
+@dataclass(frozen=True)
 class SAssign:
     target_kind: str
     target: object
@@ -826,6 +860,7 @@ class SAssign:
     val_type: str = ""
     expr_text: str = ""
     lifecycle_spec: object = None
+    origin: object = None
 
 
 @dataclass(frozen=True)
@@ -954,6 +989,7 @@ class SAsk:
     optional: bool = False
     where_sym: object = None
     tool_procs: tuple = ()
+    origin: object = None
 
 
 @dataclass(frozen=True)
@@ -4375,7 +4411,46 @@ class Verifier:
                 else:
                     state.env[owner_slot] = saved
 
+    @staticmethod
+    def _origins_of(state, slot):
+        return getattr(state.env, "origins", {}).get(slot, METHOD_ORIGINS)
+
+    @staticmethod
+    def _set_origins(state, slot, origins):
+        if not isinstance(state.env, Variables):
+            state.env = Variables(state.env)
+        state.env.origins[slot] = frozenset(origins)
+
+    def _method_origins(self, state, spec):
+        """Every origin the value described by an SMethodOrigin may have."""
+        if spec is None:
+            return METHOD_ORIGINS
+        if spec.copied is not None:
+            return self._origins_of(state, spec.copied)
+        if not spec.parts:
+            return spec.origins
+        parts = [self._method_origins(state, part) for part in spec.parts]
+        found = set()
+        if any("model_inferred" in part for part in parts):
+            found.add("model_inferred")
+        if not any(part == {"model_inferred"} for part in parts):
+            if any(part - {None, "model_inferred"} for part in parts):
+                found.add("rule_derived")
+            if all(None in part for part in parts):
+                found.add(None)
+        if spec.optional:
+            found.add(None)
+        return frozenset(found)
+
     def _split_cond(self, cond, truth, state, answer_val=None):
+        if isinstance(cond, SHasOrigin):
+            origins = self._origins_of(state, cond.slot)
+            left = origins & {cond.origin} if truth else origins - {cond.origin}
+            if not left:
+                return []
+            narrowed = state.copy()
+            self._set_origins(narrowed, cond.slot, left)
+            return [narrowed]
         if isinstance(cond, SPatchWorldSame):
             witness = state.patch_facts["roundtrips"].get((cond.world_id, cond.snapshot_slot))
             ref = state.patch_facts["snapshots"].get(cond.snapshot_slot)
@@ -6020,7 +6095,8 @@ class Verifier:
                     })
         return ce, transcript
 
-    def _check_call_precondition(self, name, params, arg_vals, pre_sym, pre_line, state, call_line, pre_clauses=()):
+    def _check_call_precondition(self, name, params, arg_vals, pre_sym, pre_line, state, call_line, pre_clauses=(),
+                                 args=()):
         check_key = (name, id(pre_line))
         if check_key in self.active_pre_checks:
             raise _CantTell(f'checking "{name}" leads back to its own "works only when" condition', call_line)
@@ -6028,8 +6104,11 @@ class Verifier:
         sub = state.copy()
         saved = {p.name: sub.env.get(p.name, _MISSING) for p in params}
         try:
+            origins = [self._origins_of(state, arg.slot) if isinstance(arg, SVar) else METHOD_ORIGINS for arg in args]
             for param, aval in zip(params, arg_vals):
                 sub.env[param.name] = aval
+            for param, known in zip(params, origins):
+                self._set_origins(sub, param.name, known)
             cap_name = name[0].upper() + name[1:] if name else name
             if self.active_proc is None:
                 hint = 'Check it first with an "If" sentence.'
@@ -6631,7 +6710,9 @@ class Verifier:
                             patch_value = replace(val[1], slot=step.target, patch_id=step.target, before_snapshot_id=val[2])
                             nst.patch_facts["patches"][step.target] = patch_value
                             val = ("patch", step.target)
+                        origins = self._method_origins(nst, step.origin)
                         nst.env[step.target] = val
+                        self._set_origins(nst, step.target, origins)
                         if step.name and step.val_type:
                             nst.note_var(step.target, nice_label(step.name), step.val_type)
                         if step.target in self.compiler.globals.names:
@@ -7022,6 +7103,8 @@ class Verifier:
                     nst.env[step.slot] = self._make_unknown_for_type(nst, t, nice_label(step.name), source=step.source)
                 except _CantTell as cant:
                     nst.env[step.slot] = ("unknown", cant.reason)
+                if step.origin is not None:
+                    self._set_origins(nst, step.slot, step.origin.origins)
                 if step.where_sym is not None:
                     wcond = SBool("or", (SIsNone(SVar(step.slot, step.name, t)), step.where_sym)) if step.optional else step.where_sym
                     try:
@@ -8548,7 +8631,8 @@ class Verifier:
                 arg_map = {param.name: aval for param, aval in zip(proc.params, arg_vals)}
                 if proc.pre_line is not None:
                     self._check_call_precondition(proc.verb, proc.params, arg_vals, proc.pre_sym, proc.pre_line,
-                                                  cst, step.line, pre_clauses=getattr(proc, "pre_clauses", ()))
+                                                  cst, step.line, pre_clauses=getattr(proc, "pre_clauses", ()),
+                                                  args=step.args)
                 if proc.post_line is not None and proc.post_sym is not None:
                     self._materialize_for_post(cst, proc.post_sym, arg_map)
                 if getattr(proc, "fail_line", None) is not None and getattr(proc, "fail_sym", None) is not None:

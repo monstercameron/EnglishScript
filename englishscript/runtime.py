@@ -2107,6 +2107,8 @@ def read_reply(text, type_):
     if type_ == "text":
         return text.rstrip("\r\n")
     text = text.strip()
+    if type_ == "date":
+        return parse_date(text)
     if type_ == "yes or no":
         low = text.lower()
         if low in ("yes", "y"):

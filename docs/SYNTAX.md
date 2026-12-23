@@ -5564,6 +5564,37 @@ If chosen was inferred:
 
 With the test model returning `"2026-05-28"`, the output is `inferred`, and the model is called once with the original wording. If the model cannot return a date, `chosen` remains nothing and is not marked inferred. This tests tagging and optional-value behavior. It does not verify that the model interpreted the phrase correctly. Confirm the date with a person when the decision requires it.
 
+The whole order can be written as one chain. The exact reader comes first, the model runs only when it fails, and a person is asked last:
+
+```englishscript-dev
+Let the description be "next Thursday".
+First, read the description as a date.
+If that fails:
+  Interpret the description as a date using a model.
+If the date remains unknown:
+  Ask the user "Which date did you mean?" and let the date (date) be the reply.
+If the date was inferred:
+  Confirm the date with the user.
+```
+
+The value is named after its type. Add `and let the day be the result` to choose another name. Both blocks are optional.
+
+Ask how a value was obtained with `was parsed` (or `was read directly`), `was inferred`, `was confirmed`, `was derived`, and their `was not` forms. A reply to `Ask the model` was inferred. The origin follows a value into a verb, out of its answer, into text and through a worked-out value. Anything made from an inferred value was inferred. A reply typed by a person has no origin of its own. A property of a thing, and an item of a list, do not keep one.
+
+`--prove` follows origins, so a verb can refuse a guess:
+
+```englishscript-dev
+To book a day (text):
+  This verb works only when the day was not inferred.
+  Say "booked {the day}".
+Ask the model "Which day?" and let chosen (text) be the reply.
+Confirm chosen with the user.
+If chosen was confirmed:
+  Book chosen.
+```
+
+Without the last `If`, the program is refused, because the person may say no.
+
 #### Compare two candidates and rank a list
 
 `Compare` asks a judge to assess two values against a stated criterion. The system sends both candidate orders and combines the returned preference scores for the original first value. An exact tie abstains, even when no margin was requested. `Rank` asks for a separate score for each item against the criterion, then sorts by those scores and returns the original values. It does not compare every pair. Both need a judge connected at run time. A declared allowance can refuse a call before it reaches the provider.
