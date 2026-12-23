@@ -53,7 +53,7 @@ class RuntimeThreadStatusTests(unittest.TestCase):
         self.assertEqual(json.loads(json.dumps(status)), status)
 
     def test_host_report_does_not_claim_native_parallelism(self):
-        module = SimpleNamespace(functions=[SimpleNamespace(blocks=[])])
+        module = SimpleNamespace(functions=[SimpleNamespace(blocks=[], params=[])])
         status = runtime_thread_status(gil_query=lambda: True, free_threaded_build=False)
         with patch("englishscript._thread_status.runtime_thread_status", return_value=status):
             report = render_performance_report(module, backend="c11", optimize="O0")
