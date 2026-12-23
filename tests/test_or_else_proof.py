@@ -22,9 +22,9 @@ A box has a size (quantity, if any).
 
     def test_a_default_is_a_case_of_its_own(self):
         self.assertEqual(self.statuses('''To ship a box:
-  Let amount be the box's size or else 0.
-  In every case, amount is at least 0.
+  Let amount be the box's size or else 50.
   In every case, amount is at least 1.
+  In every case, amount is 50.
 '''), ["holds", "fails"])
 
     def test_a_missing_value_can_still_fail(self):
