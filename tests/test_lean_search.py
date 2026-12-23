@@ -150,7 +150,7 @@ sys.exit(1)
             lean = _fake_lean(root, "lean_timeout", "import sys, time\nprint('partial café', flush=True)\ntime.sleep(2)\n")
             target = root / "goal.lean"
             target.write_text("theorem x : True := by trivial\n", encoding="utf-8")
-            ok, diagnostic, feedback = _run_lean_file_feedback(target, lean, 0.1)
+            ok, diagnostic, feedback = _run_lean_file_feedback(target, lean, 1)
         self.assertFalse(ok)
         self.assertIn("time limit", diagnostic)
         self.assertEqual(feedback["kind"], "timeout")

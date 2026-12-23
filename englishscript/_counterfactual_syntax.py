@@ -636,12 +636,25 @@ def stmt_suppose(c, s):
 
 def adapt_ahead(c, s):
     toks = s.line.tokens
-    if not toks or not toks[0].is_word("adapt") or s.line.terminator != ".":
+    if not toks or not toks[0].is_word("adapt"):
         return False
-    if not any(
-        toks[i].is_word("to") and toks[i + 1].is_word("reality") and toks[i + 2].is_word("using")
-        for i in range(1, len(toks) - 2)
-    ):
+    is_using = (
+        s.line.terminator == "."
+        and any(
+            toks[i].is_word("to") and toks[i + 1].is_word("reality") and toks[i + 2].is_word("using")
+            for i in range(1, len(toks) - 2)
+        )
+    )
+    is_where = (
+        s.line.terminator == ":"
+        and any(
+            toks[i].is_word("to") and toks[i + 1].is_word("reality")
+            for i in range(1, len(toks) - 1)
+        )
+        and len(toks) >= 2
+        and (toks[-1].is_word("where") or (toks[-1].kind == "END" and toks[-2].is_word("where")))
+    )
+    if not (is_using or is_where):
         return False
     if "adapt" in c.procs:
         s.fail(
@@ -651,9 +664,380 @@ def adapt_ahead(c, s):
     return True
 
 
+def _numeric_domain(c, type_):
+    from fractions import Fraction
+    import math
+    from .compiler import base, is_opt
+
+    if is_opt(type_):
+        return None
+    plain = base(type_)
+    ref = c.refinements.get(plain)
+    inner = ref.base_type if ref is not None else plain
+    prim = c.base_prim(inner)
+    if prim not in ("number", "money", "percent", "time") and inner not in c.currencies:
+        return None
+    whole = bool(ref.whole) if ref is not None else False
+    low = None
+    high = None
+    if ref is not None and ref.bounds is not None:
+        lo, lo_closed, hi, hi_closed = ref.bounds
+        if lo is not None:
+            if not lo_closed:
+                if whole:
+                    low = Fraction(math.floor(lo) + 1)
+                else:
+                    return ("open_continuous", inner, ref)
+            else:
+                low = Fraction(lo)
+        if hi is not None:
+            if not hi_closed:
+                if whole:
+                    high = Fraction(math.ceil(hi) - 1)
+                else:
+                    return ("open_continuous", inner, ref)
+            else:
+                high = Fraction(hi)
+    return (whole, low, high, inner, ref)
+
+
+def _rewrite_adapt_sym(node, result_slot, field_slots, field_types):
+    from dataclasses import replace
+    from .prover import SBetween, SBin, SBool, SCmp, SField, SNeg, SNot, SVar
+
+    if node is None:
+        return None
+    if isinstance(node, SField) and isinstance(node.target, SVar) and node.target.slot == result_slot:
+        if node.prop in field_slots:
+            return SVar(field_slots[node.prop], node.prop, field_types[node.prop])
+        return node
+    if isinstance(node, (SNeg, SNot)):
+        return replace(node, inner=_rewrite_adapt_sym(node.inner, result_slot, field_slots, field_types))
+    if isinstance(node, (SBin, SCmp)):
+        return replace(
+            node,
+            left=_rewrite_adapt_sym(node.left, result_slot, field_slots, field_types),
+            right=_rewrite_adapt_sym(node.right, result_slot, field_slots, field_types),
+        )
+    if isinstance(node, SBetween):
+        return replace(
+            node,
+            val=_rewrite_adapt_sym(node.val, result_slot, field_slots, field_types),
+            lo=_rewrite_adapt_sym(node.lo, result_slot, field_slots, field_types),
+            hi=_rewrite_adapt_sym(node.hi, result_slot, field_slots, field_types),
+        )
+    if isinstance(node, SBool):
+        return replace(
+            node,
+            parts=tuple(_rewrite_adapt_sym(part, result_slot, field_slots, field_types) for part in node.parts),
+        )
+    return node
+
+
+def _adapt_affine(node):
+    from .prover import SBin, SConst, SField, SNeg, SVar
+
+    if isinstance(node, (SVar, SConst, SField)):
+        return True
+    if isinstance(node, SNeg):
+        return _adapt_affine(node.inner)
+    if isinstance(node, SBin):
+        return node.op in ("+", "-", "*", "/") and _adapt_affine(node.left) and _adapt_affine(node.right)
+    return False
+
+
+def _adapt_condition_allowed(node):
+    from .prover import SBetween, SBool, SCmp
+
+    if isinstance(node, SCmp):
+        return node.op in ("==", "=", "<=", ">=") and _adapt_affine(node.left) and _adapt_affine(node.right)
+    if isinstance(node, SBetween):
+        return _adapt_affine(node.val) and _adapt_affine(node.lo) and _adapt_affine(node.hi)
+    if isinstance(node, SBool) and node.op == "and":
+        return all(_adapt_condition_allowed(part) for part in node.parts)
+    return False
+
+
+def _project_numeric(knobs, constraints):
+    from fractions import Fraction
+    from .solver import LinearConstraint, Objective, VarSpec, solve_lp_mip
+
+    specs, rules, cost = [], [], {}
+    for index, (slot, target_val, whole, low, high) in enumerate(knobs):
+        plus = f"\0adapt:{index}:plus"
+        minus = f"\0adapt:{index}:minus"
+        specs.extend((
+            VarSpec(slot, "int" if whole else "rat", lo=low, hi=high),
+            VarSpec(plus, "rat", lo=Fraction(0)),
+            VarSpec(minus, "rat", lo=Fraction(0)),
+        ))
+        rules.append(LinearConstraint({slot: Fraction(1), plus: Fraction(-1), minus: Fraction(1)}, "=", target_val))
+        cost[plus] = cost[minus] = Fraction(1)
+    rules.extend(constraints)
+    result = solve_lp_mip(specs, rules, Objective("min", cost), max_bb_nodes=10000, max_pivots=50000)
+    if result.status != "optimal":
+        return None, result.status
+    return {slot: result.assignment[slot] for slot, *_ in knobs}, "optimal"
+
+
+def _adapt_value_for_type(value, whole):
+    if whole and value.denominator == 1:
+        return int(value)
+    return value
+
+
+def _compile_adapt_where(c, s, imagined):
+    from fractions import Fraction
+    from . import _find_syntax
+    from .compiler import Binding, Expr, Scope, Sentence, base, fmt
+    from .prover import SAssign, SConst, SFind, SMayFail, SSeq, SUnknown
+    from .runtime import RecordValue
+
+    explicit_type = None
+    if s.eat_word("as"):
+        type_start = s.peek().col
+        s.expect_punct("(")
+        explicit_type = c.bracket_type(s)
+        type_end = s.prev_end(type_start)
+        if not is_inert_value_type(c, explicit_type):
+            s.fail_span(
+                'Only inert values (numbers, money, text, records, choices, or collections of them without live things) may leave an imaginary world.',
+                (type_start, type_end), teach="counterfactual",
+            )
+    target_type = explicit_type or imagined.type
+    if not is_inert_value_type(c, target_type):
+        s.fail_span(
+            'Only inert values (numbers, money, text, records, choices, or collections of them without live things) may leave an imaginary world.',
+            imagined.span, teach="counterfactual",
+        )
+    s.expect_word("and", teach="sentence_form")
+    s.expect_word("let", teach="sentence_form")
+    s.eat_word("the")
+    out_toks = []
+    while s.peek().kind == "WORD" and not s.at_word("be"):
+        out_toks.append(s.next())
+    if not out_toks:
+        s.fail('After "and let" comes a name for the adapted result.', teach="let_form")
+    c.check_new_name(s, out_toks, "a variable")
+    out_name = " ".join(tok.low for tok in out_toks)
+    c.name_is_new(s, out_name, out_toks[0], local=c.scope is not c.globals)
+    s.expect_word("be", teach="sentence_form")
+    s.expect_word("the", teach="sentence_form")
+    s.expect_word("result", teach="sentence_form")
+    s.expect_word("where", teach="sentence_form")
+    c.needs_block(s, True)
+    c.end(s)
+    if not s.line.children:
+        s.fail('List at least one real numeric constraint indented under "where:".', teach="sentence_form")
+
+    plain_target = base(target_type)
+    is_record = plain_target in c.kinds and c.kinds[plain_target].is_record
+    knob_specs = []
+    field_slots = {}
+    field_types = {}
+    all_fields = ()
+    result_slot = c.slot(out_name, c.unit) if c.scope is c.globals else out_name
+    if is_record:
+        if base(imagined.type) != plain_target:
+            s.fail_span(
+                f'Cannot project {c.describe(imagined.type)} onto {c.describe(target_type)}.',
+                imagined.span, teach="fit",
+            )
+        kind = c.kinds[plain_target]
+        all_fields = tuple(kind.fields.items())
+        for fname, ftype in all_fields:
+            dom = _numeric_domain(c, ftype)
+            if dom is None:
+                if base(ftype) != "text":
+                    s.fail_span(f'"{fname}" can\'t be checked by numeric constraints, so it would stay imagined.',
+                                imagined.span, teach="evidence",
+                                hint='Say how to make it real with "Adapt ... to reality using ...".')
+                continue
+            if dom[0] == "open_continuous":
+                s.fail_span(f'"{fname}" uses open continuous bounds that cannot be projected exactly.',
+                            imagined.span, teach="arith")
+            fslot = f"\0adapt:{c.uid()}:{fname}"
+            field_slots[fname] = fslot
+            field_types[fname] = ftype
+            knob_specs.append((fname, fslot, ftype, dom))
+        if not knob_specs:
+            s.fail_span('Adapt projection needs at least one numeric field on the record.',
+                        imagined.span, teach="fit")
+    else:
+        dom = _numeric_domain(c, target_type)
+        if dom is None:
+            s.fail_span(
+                f'Automatic adaptation needs an exact number, money, percent, time or numeric record, not {c.describe(target_type)}.',
+                imagined.span, teach="fit",
+            )
+        if dom[0] == "open_continuous":
+            s.fail_span('Automatic adaptation needs closed bounds for continuous numeric refinements.',
+                        imagined.span, teach="arith")
+        src_dom = _numeric_domain(c, imagined.type)
+        if src_dom is None or src_dom[3] != dom[3]:
+            s.fail_span(
+                f'Cannot project {c.describe(imagined.type)} onto {c.describe(target_type)}.',
+                imagined.span, teach="fit",
+            )
+        knob_specs.append((None, result_slot, target_type, dom))
+
+    saved_scope = c.scope
+    saved_line = c.line
+    cond_scope = Scope(saved_scope)
+    temp_binding = Binding(out_name, target_type, let=True, slot=result_slot)
+    temp_binding.imagined = False
+    cond_scope.names[out_name] = temp_binding
+    conditions = []
+    rewritten_syms = []
+    raw_syms = []
+    rule_lines = []
+    knob_slot_set = {entry[1] for entry in knob_specs}
+    try:
+        c.scope = cond_scope
+        for child in s.line.children:
+            c.line = child
+            if c.linting(child):
+                c.lint.capital(child)
+            cs = Sentence(child)
+            c.needs_block(cs, False)
+            cond = c.condition(cs)
+            c.end(cs)
+            if getattr(cond, "imagined", False):
+                cs.fail_span("An adaptation constraint cannot depend on an imagined value.", cond.span, teach="evidence")
+            if cond.sym is None:
+                cs.fail_span("An adaptation constraint must be an exact condition.", cond.span, teach="arith")
+            rewritten = _rewrite_adapt_sym(cond.sym, result_slot, field_slots, field_types)
+            if not _adapt_condition_allowed(rewritten):
+                cs.fail_span("Automatic adaptation needs closed linear numeric constraints.", cond.span, teach="arith")
+            _find_syntax._check_nonlinear_sym(rewritten, knob_slot_set, cs, cond.span)
+            conditions.append(cond)
+            rewritten_syms.append(rewritten)
+            raw_syms.append(cond.sym)
+            rule_lines.append(child)
+    finally:
+        c.scope = saved_scope
+        c.line = saved_line
+
+    meta = Expr(target_type, lambda env: None)
+    c.propagate_privacy(meta, imagined, *conditions)
+    c.record_oracle_dep(imagined, *conditions)
+    out_slot = c.bind_reply(
+        s, out_name, out_toks, target_type, "the adapted result",
+        integrity=meta.integrity, integrity_from=meta.integrity_from,
+    )
+    binding = c.scope.names[out_name]
+    binding.imagined = False
+    binding.protected = meta.protected
+    binding.protected_from = meta.protected_from
+    binding.role_deps = meta.role_deps
+    binding.global_deps = meta.global_deps
+    binding.field_deps = meta.field_deps
+    binding.call_deps = meta.call_deps
+    binding.source_deps = meta.source_deps
+    policy_syntax.mark_binding_from_pc(c, binding)
+    policy_syntax.mark_binding_integrity_from_pc(c, binding)
+
+    c.adaptations.append({
+        "file": c.unit.file if c.unit else None,
+        "line": s.line.number,
+        "source": imagined.text,
+        "projection": "numeric projection (" + "; ".join(rl.text.strip() for rl in rule_lines) + ")",
+        "result": out_name,
+    })
+
+    imagined_fn = imagined.fn
+    scalar_slots = {entry[1]: entry[1] for entry in knob_specs}
+    line = s.line
+
+    def step(env):
+        source_val = imagined_fn(env)
+        knobs = []
+        for fname, slot, ftype, dom in knob_specs:
+            whole, low, high, _, _ = dom
+            raw = source_val.field(fname) if is_record else source_val
+            if isinstance(raw, bool) or not isinstance(raw, (int, Fraction)):
+                raise EnglishError("Automatic adaptation needs exact numeric values.", line,
+                                   stage="run", recoverable=True, teach="fit")
+            knobs.append((slot, Fraction(raw), whole, low, high))
+        constraints = []
+        for rewritten, rline in zip(rewritten_syms, rule_lines):
+            label = f"line {rline.number}: {rline.text.strip()}"
+            extracted = _find_syntax._extract_linear_constraints(rewritten, scalar_slots, env, label=label, c=c)
+            if extracted is None:
+                raise EnglishError("An adaptation constraint could not be evaluated as a linear rule.", rline,
+                                   stage="run", recoverable=True, teach="arith")
+            constraints.extend(extracted)
+        assignment, status = _project_numeric(knobs, constraints)
+        if assignment is None:
+            raise EnglishError(
+                f"No real value satisfies the adaptation constraints ({status}).",
+                line, stage="run", recoverable=True, teach="missing_solution",
+            )
+        if is_record:
+            new_fields = []
+            knob_by_field = {fname: (slot, ftype, dom) for fname, slot, ftype, dom in knob_specs}
+            for fname, ftype in all_fields:
+                if fname in knob_by_field:
+                    slot, _, dom = knob_by_field[fname]
+                    val = _adapt_value_for_type(assignment[slot], dom[0])
+                    ref = dom[4]
+                    if ref is not None and ref.check is not None and not ref.check(val):
+                        raise EnglishError(
+                            f"{fmt(val, dom[3])} does not fit {c.describe(ftype)}: {ref.rule_text}.",
+                            line, stage="run", recoverable=True, teach="rule_broken",
+                        )
+                    new_fields.append((fname, val))
+                else:
+                    new_fields.append((fname, source_val.field(fname)))
+            adapted = RecordValue(plain_target, tuple(new_fields))
+        else:
+            _, slot, ftype, dom = knob_specs[0]
+            adapted = _adapt_value_for_type(assignment[slot], dom[0])
+            ref = dom[4]
+            if ref is not None and ref.check is not None and not ref.check(adapted):
+                raise EnglishError(
+                    f"{fmt(adapted, dom[3])} does not fit {c.describe(ftype)}: {ref.rule_text}.",
+                    line, stage="run", recoverable=True, teach="rule_broken",
+                )
+        check_env = Env(env)
+        check_env.vars[result_slot] = adapted
+        for cond, rline in zip(conditions, rule_lines):
+            if not cond.fn(check_env):
+                raise EnglishError(
+                    f'The adapted value failed "{rline.text.strip()}".',
+                    rline, stage="run", recoverable=True, teach="rule_broken",
+                )
+        env.vars[out_slot] = adapted
+
+    if not is_record:
+        _, _, _, dom = knob_specs[0]
+        lo_sym = SConst(dom[1], dom[3]) if dom[1] is not None else None
+        hi_sym = SConst(dom[2], dom[3]) if dom[2] is not None else None
+        step.sym = SFind(
+            vars=((out_slot, out_name, target_type, dom[0], lo_sym, hi_sym, "int" if dom[0] else "rat"),),
+            constraints=tuple(raw_syms),
+            none_body=(),
+            has_none=False,
+            line=line,
+            certain=False,
+        )
+    else:
+        step.sym = SSeq((
+            SMayFail("adaptation constraints may have no real solution", line),
+            SAssign("var", out_slot, None, SUnknown(target_type, "adapted real record"), line,
+                    name=out_name, val_type=target_type, expr_text=out_name),
+        ))
+    return step
+
+
 def stmt_adapt(c, s):
     from .prover import SAssign
 
+    if any(getattr(cb, "is_imagined", False) for cb in c.counterfactual_stack):
+        s.fail("Cannot adapt an imagined value to reality inside an imaginary world.", s.toks[0],
+               teach="counterfactual")
+    if getattr(c, "pc_imagined_stack", None):
+        s.fail("Cannot adapt an imagined value under an imagined condition.", s.toks[0], teach="evidence")
     s.next()
     imagined = c.expr(s)
     c.need(s, imagined)
@@ -662,7 +1046,8 @@ def stmt_adapt(c, s):
                     teach="evidence")
     s.expect_word("to", teach="sentence_form")
     s.expect_word("reality", teach="sentence_form")
-    s.expect_word("using", teach="sentence_form")
+    if not s.eat_word("using"):
+        return _compile_adapt_where(c, s, imagined)
     projection = c.expr(s)
     c.need(s, projection)
     if not is_inert_value_type(c, projection.type):

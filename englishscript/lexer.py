@@ -390,7 +390,7 @@ PROBLEM_NAMES = ("broken rule", "division by zero", "missing file", "refused rem
                  "unauthorized action", "ungrounded extraction", "exhausted allowance", "missing solution",
                  "search limit", "broken assumption", "forbidden policy action", "unmet quality goal",
                  "ambiguous obligation", "missing obligation", "scan limit", "model budget",
-                 "unbounded optimization")
+                 "unbounded optimization", "patch conflict")
 PROBLEMS_SET_ASIDE = ()
 
 

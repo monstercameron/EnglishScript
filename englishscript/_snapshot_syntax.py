@@ -18,6 +18,10 @@ def expression_ahead(compiler, sentence):
     return bool(_expression_form(compiler, sentence))
 
 
+def condition_ahead(compiler, sentence):
+    return _expression_form(compiler, sentence) in ("same", "same_snapshots")
+
+
 def expression(compiler, sentence):
     form = _expression_form(compiler, sentence)
     if form is None:
@@ -40,14 +44,21 @@ def expression(compiler, sentence):
         if before.type != SNAPSHOT:
             sentence.fail(f"The differences start from a {SNAPSHOT}, not {compiler.describe(before.type)}.")
         sentence.expect_word("to")
-        sentence.expect_word("the")
-        sentence.expect_word("world")
-        before_fn = before.fn
-        expr = Expr(PATCH, lambda env, before_fn=before_fn: _differences(before_fn(env), _capture(env.world)))
+        if sentence.at_words("the", "world"):
+            sentence.expect_word("the")
+            sentence.expect_word("world")
+            before_fn = before.fn
+            expr = Expr(PATCH, lambda env, before_fn=before_fn: _differences(before_fn(env), _capture(env.world)))
+            expr.text = "the differences from " + before.text + " to the world"
+        else:
+            after = compiler.primary(sentence)
+            _need_type(compiler, sentence, after, SNAPSHOT)
+            before_fn, after_fn = before.fn, after.fn
+            expr = Expr(PATCH, lambda env, before_fn=before_fn, after_fn=after_fn: _differences(before_fn(env), after_fn(env)))
+            expr.text = "the differences from " + before.text + " to " + after.text
         expr.key = ("patch", _patch_slot(compiler, line))
         expr.sym = SPatchValue(expr.key[1], expr.key[1], world_id, None, True, line,
                                before.key[1] if before.key and before.key[0] == "var" else None)
-        expr.text = "the differences from " + before.text + " to the world"
         return expr
     if form == "summary":
         _reject_protected_world(compiler, sentence)
@@ -72,6 +83,21 @@ def expression(compiler, sentence):
         expr.sym = SPatchWorldSame(world_id, slot, line)
         expr.text = "the world is the same as " + snapshot.text
         return expr
+    if form == "same_snapshots":
+        _reject_protected_world(compiler, sentence)
+        left = compiler.primary(sentence)
+        _need_type(compiler, sentence, left, SNAPSHOT)
+        for word in ("is", "the", "same", "as"):
+            sentence.expect_word(word)
+        right = compiler.primary(sentence)
+        _need_type(compiler, sentence, right, SNAPSHOT)
+        left_fn, right_fn = left.fn, right.fn
+        expr = Expr("yes or no", lambda env, left_fn=left_fn, right_fn=right_fn: left_fn(env) == right_fn(env))
+        left_slot = left.key[1] if left.key and left.key[0] == "var" else None
+        right_slot = right.key[1] if right.key and right.key[0] == "var" else None
+        expr.sym = SPatchWorldSame(("held-world", left_slot), right_slot, line) if left_slot and right_slot else SUnknown("yes or no", "held world comparison")
+        expr.text = left.text + " is the same as " + right.text
+        return expr
     if form == "field":
         return _field_read(compiler, sentence)
     return None
@@ -83,10 +109,26 @@ def statement_ahead(compiler, sentence):
         return binding is not None and _ends_after(sentence, 4 + binding[1], ())
     if sentence.at_word("apply"):
         binding = _matching_binding(compiler, sentence, 1, PATCH)
-        return binding is not None and _ends_after(sentence, 1 + binding[1], ("to", "the", "world"))
+        if binding is None:
+            return False
+        after_patch = 1 + binding[1]
+        if _ends_after(sentence, after_patch, ("to", "the", "world")):
+            return True
+        if sentence.peek(after_patch).is_word("to"):
+            target = _matching_binding(compiler, sentence, after_patch + 1, SNAPSHOT)
+            return target is not None and _ends_after(sentence, after_patch + 1 + target[1], ())
+        return False
     if sentence.at_word("reverse"):
         binding = _matching_binding(compiler, sentence, 1, PATCH)
-        return binding is not None and _ends_after(sentence, 1 + binding[1], ("on", "the", "world"))
+        if binding is None:
+            return False
+        after_patch = 1 + binding[1]
+        if _ends_after(sentence, after_patch, ("on", "the", "world")):
+            return True
+        if sentence.peek(after_patch).is_word("on"):
+            target = _matching_binding(compiler, sentence, after_patch + 1, SNAPSHOT)
+            return target is not None and _ends_after(sentence, after_patch + 1 + target[1], ())
+        return False
     return False
 
 def statement(compiler, sentence):
@@ -113,12 +155,15 @@ def statement(compiler, sentence):
             current = _snapshots.capture(env.world)
             changes = _patches.differences(snap, current)
             registry = dict(current._entity_refs)
+            for serial, thing in snap._entity_refs:
+                registry.setdefault(serial, thing)
             for change in changes.changes:
-                if change.section != "field":
-                    return _restore_refused()
                 reverse = _patches.Change(change.section, change.owner, change.key, change.after, change.before)
                 action = "create" if reverse.before is _patches.MISSING else "remove" if reverse.after is _patches.MISSING else "set"
-                if not authorize_atom(env.world, registry.get(change.owner), (change.section, change.key), action, reverse):
+                if reverse.section == "removed":
+                    action = "remove" if reverse.after else "create"
+                target = registry.get(change.owner) if change.section in ("thing", "field", "mark", "removed") else env.world
+                if not authorize_atom(env.world, target, (change.section, change.key), action, reverse):
                     return _restore_refused()
             _snapshots.restore(env.world, snap, authorize=lambda world: bool(_retention.validate_restore(world, snap.retention_guard) is None))
 
@@ -131,21 +176,33 @@ def statement(compiler, sentence):
         patch = compiler.primary(sentence)
         _need_type(compiler, sentence, patch, PATCH)
         sentence.expect_word("to")
-        sentence.expect_word("the")
-        sentence.expect_word("world")
+        if sentence.at_words("the", "world"):
+            sentence.expect_word("the")
+            sentence.expect_word("world")
+            compiler.end(sentence)
+            _require_authority(compiler, sentence)
+            return _patch_step(compiler, line, patch, inverse=False)
+        target = compiler.primary(sentence)
+        _need_type(compiler, sentence, target, SNAPSHOT)
         compiler.end(sentence)
         _require_authority(compiler, sentence)
-        return _patch_step(compiler, line, patch, inverse=False)
+        return _patch_step(compiler, line, patch, inverse=False, target_snapshot=target, sentence=sentence)
     if sentence.at_words("reverse"):
         sentence.next()
         patch = compiler.primary(sentence)
         _need_type(compiler, sentence, patch, PATCH)
         sentence.expect_word("on")
-        sentence.expect_word("the")
-        sentence.expect_word("world")
+        if sentence.at_words("the", "world"):
+            sentence.expect_word("the")
+            sentence.expect_word("world")
+            compiler.end(sentence)
+            _require_authority(compiler, sentence)
+            return _patch_step(compiler, line, patch, inverse=True)
+        target = compiler.primary(sentence)
+        _need_type(compiler, sentence, target, SNAPSHOT)
         compiler.end(sentence)
         _require_authority(compiler, sentence)
-        return _patch_step(compiler, line, patch, inverse=True)
+        return _patch_step(compiler, line, patch, inverse=True, target_snapshot=target, sentence=sentence)
     return None
 
 
@@ -156,12 +213,26 @@ def _expression_form(compiler, sentence):
             sentence.at_words("the", "changes", "from")):
         offset = 3
         binding = _matching_binding(compiler, sentence, offset, SNAPSHOT)
-        if binding is not None and _ends_after(sentence, offset + binding[1], ("to", "the", "world")):
-            return "diff"
+        if binding is not None:
+            after_first = offset + binding[1]
+            if _ends_after(sentence, after_first, ("to", "the", "world")):
+                return "diff"
+            if sentence.peek(after_first).is_word("to"):
+                second = _matching_binding(compiler, sentence, after_first + 1, SNAPSHOT)
+                if second is not None and _ends_after(sentence, after_first + 1 + second[1], ()):
+                    return "diff"
     if sentence.at_words("the", "summary", "of") and _matching_binding(compiler, sentence, 3, PATCH):
         return "summary"
     if sentence.at_words("the", "world", "is", "the", "same", "as") and _matching_binding(compiler, sentence, 6, SNAPSHOT):
         return "same"
+    first_snap = _matching_binding(compiler, sentence, 0, SNAPSHOT)
+    if first_snap is not None:
+        after_left = first_snap[1]
+        if all(sentence.peek(after_left + offset).is_word(word)
+               for offset, word in enumerate(("is", "the", "same", "as"))):
+            right_snap = _matching_binding(compiler, sentence, after_left + 4, SNAPSHOT)
+            if right_snap is not None and _ends_after(sentence, after_left + 4 + right_snap[1], ()):
+                return "same_snapshots"
     if sentence.at_word("the") and _field_phrase_ahead(compiler, sentence):
         return "field"
     return None
@@ -309,6 +380,14 @@ def _record_world_effects(compiler):
         if target[0] == "field":
             compiler.affects("set", ("field", target[1], target[2], target[3]))
 
+def _kind_has_private_fields(compiler, kind_name):
+    for ancestor in compiler.ancestors(kind_name):
+        kind = compiler.kinds.get(ancestor)
+        if kind is not None and kind.private_fields:
+            return True
+    return bool(compiler.forgettable_fields(kind_name))
+
+
 def _authorizer(compiler):
     structured = compiler.structured
     guard = getattr(structured, "writer_guard", None)
@@ -318,24 +397,52 @@ def _authorizer(compiler):
     def authorize(world, target, key, action, change):
         if world.model_tainted or world.actor_stack:
             return False
-        if target is None or action not in ("set", "create", "remove") or not isinstance(key, tuple) or len(key) != 2 or key[0] != "field":
+        if target is None or action not in ("set", "create", "remove") or not isinstance(key, tuple) or len(key) != 2:
             return False
+        section, item_key = key
         from .runtime import Thing
-        if not isinstance(target, Thing):
-            return False
-        kind = compiler.kinds.get(target.kind)
-        if kind is None or key[1] not in kind.fields or key[1] in kind.private_fields:
-            return False
-        if guard is not None:
-            writer_kinds = tuple(compiler.kinds[name] for name in compiler.ancestors(kind.name)
-                                if name in compiler.kinds)
-            if guard.check(writer_kinds, key[1], unit, verb) is not None:
+        if section == "field":
+            if not isinstance(target, Thing):
                 return False
-        if verb is None:
-            return True
-        if verb.changes_only is None:
+            kind = compiler.kinds.get(target.kind)
+            if kind is None or item_key not in kind.fields or item_key in kind.private_fields:
+                return False
+            if guard is not None:
+                writer_kinds = tuple(compiler.kinds[name] for name in compiler.ancestors(kind.name)
+                                    if name in compiler.kinds)
+                if guard.check(writer_kinds, item_key, unit, verb) is not None:
+                    return False
+            if verb is None:
+                return True
+            if verb.changes_only is None:
+                return False
+            return compiler._target_covers(verb.changes_only, ("field", target.kind, item_key, None))
+        if verb is not None:
             return False
-        return compiler._target_covers(verb.changes_only, ("field", target.kind, key[1], None))
+        if section in ("thing", "removed", "mark"):
+            if not isinstance(target, Thing):
+                return False
+            if target.kind.startswith("\0") or target.kind not in compiler.kinds:
+                return False
+            if _kind_has_private_fields(compiler, target.kind):
+                return False
+            return True
+        if section in ("order", "made"):
+            if target is not world or not isinstance(item_key, str):
+                return False
+            if item_key.startswith("\0") or item_key not in compiler.kinds:
+                return False
+            return not _kind_has_private_fields(compiler, item_key)
+        if section == "named":
+            return target is world and isinstance(item_key, str) and not item_key.startswith("\0")
+        if section == "globals":
+            if target is not world or not isinstance(item_key, str) or item_key.startswith("\0"):
+                return False
+            binding = compiler.globals.names.get(item_key)
+            if binding is not None and (binding.protected or compiler.type_contains_protected(binding.type)):
+                return False
+            return True
+        return False
 
     return authorize
 
@@ -346,10 +453,33 @@ def _restore_refused():
                        stage="run", recoverable=True, teach=None)
 
 
-def _patch_step(compiler, line, patch, inverse):
+def _patch_step(compiler, line, patch, inverse, target_snapshot=None, sentence=None):
     from . import _patches
     patch_fn = patch.fn
     authorize = _authorizer(compiler)
+    patch_slot = patch.key[1] if patch.key and patch.key[0] == "var" else patch.sym
+
+    if target_snapshot is not None:
+        if not (target_snapshot.key and target_snapshot.key[0] == "var"):
+            sentence.fail("Name a held world snapshot variable to patch.", teach="names")
+        target_slot = target_snapshot.key[1]
+        target_binding = compiler.scope.find(target_snapshot.text) or compiler.scope.names.get(target_slot)
+        if target_binding is not None and target_binding.fixed:
+            sentence.fail(f'"{target_binding.name}" is fixed and cannot be patched in place.', teach="fixed")
+        target_fn = target_snapshot.fn
+
+        def run(env):
+            value = patch_fn(env)
+            selected = _patches.reverse(value) if inverse else value
+            updated = _patches.apply_to_snapshot(env.world, target_fn(env), selected, authorize=authorize)
+            env.set(target_slot, updated)
+
+        step = compiler.changing(run)
+        if target_binding is not None:
+            compiler.affects("set", ("var", target_binding), target_binding)
+        step.sym = SPatchApply(patch_slot, ("held-world", target_slot), None, inverse, True, True,
+                               _authority_key(compiler), "patch conflict", line)
+        return step
 
     def run(env):
         value = patch_fn(env)
@@ -357,7 +487,6 @@ def _patch_step(compiler, line, patch, inverse):
         _patches.apply(env.world, selected, authorize=authorize)
 
     step = compiler.changing(run)
-    patch_slot = patch.key[1] if patch.key and patch.key[0] == "var" else patch.sym
     step.sym = SPatchApply(patch_slot, _world_id(compiler), None, inverse, True, True,
                            _authority_key(compiler), "patch conflict", line)
     _record_world_effects(compiler)

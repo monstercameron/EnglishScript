@@ -21,6 +21,8 @@ This branch contains development after the recorded 1.13.0 release. `python -m e
 - Corrected a false proof: after `Interpret ... and set <name> to the result`, the prover still believed the old value.
 - `It is understood from a message (text), ...` gives a record its reading rules (#118). A `must` rule can be any exact condition, a broken rule sends the model back to try again, and the prover knows the rules. Records read from JSON or a model can hold patterns. Certificates list `Understand`, `Extract`, `Interpret`, `Summarize`, `Rewrite` and `Translate` as empirical.
 - A file can say `A successful <verb> requires:` and `<Verb> must never:`. Exact lines become promises that are proved, and the rest are listed as review notes for a person. `Implement this to satisfy its purpose.` stands in for steps that are not written yet, and `--synthesize` can retry a model with the reasons a body was rejected and `--write` the one that passes (#73).
+- `Adapt <imagined> to reality and let <name> be the result where:` finds the closest numbers that meet real constraints. An imagined value can no longer slip into real state through a calculation or a loop (#26).
+- Patches cover things, marks and variables, can be applied to and reversed on a held snapshot, and raise `a patch conflict` (#64).
 - `Let renovation be $8,000 to $12,000.` makes a range, two ranges can be multiplied or divided, and a model can reply with a range (#34).
 - Page proofs accept `The Checkout button is provably ...` and `mounted only when`, and cover values that reactions change. Confidential text is refused in a public element also when a verb writes it (#18).
 - A view shown only by guarded routes is left out of the page unless a guard holds, and this can be proved (#30).

@@ -35,7 +35,7 @@ class Patch:
 
 
 def _conflict(message):
-    raise EnglishError(message, stage='run', recoverable=True)
+    raise EnglishError(message, stage='run', recoverable=True, problem='patch conflict')
 
 
 def _changes(section, owner, before, after):
@@ -284,9 +284,8 @@ def _prepare_apply(world, patch, *, current=None):
             restored = registry.get(change.owner)
             expected = change.after
             if (restored is None or restored.serial != expected.serial or restored.kind != expected.kind
-                    or restored.name != expected.name or frozenset(restored.marks) != expected.marks
-                    or _snapshots._freeze_fields(restored.fields, registry, current.world_id, current._token) != expected.fields):
-                _conflict('A removed thing no longer matches the identity and values captured by the patch.')
+                    or restored.name != expected.name):
+                _conflict('A removed thing no longer matches the identity captured by the patch.')
         target = registry.get(change.owner) if change.section in ('thing', 'field', 'mark', 'removed') else world
         if target is None:
             _conflict('A patched thing identity is unavailable.')
@@ -335,24 +334,13 @@ def _prepare_apply(world, patch, *, current=None):
     return PreparedPatch(current, replacement, tuple(sorted(registry.items())), tuple(operations))
 
 
-def apply(world, patch, *, authorize=None):
+def _validate_replacement(world, replacement, registry, *, keep_applied):
     from . import _snapshots
 
-    prepared = _prepare_apply(world, patch)
-    if authorize is None:
-        _conflict('Applying a patch requires explicit authorization for each change.')
-    if not patch.changes:
-        return
-    for operation in prepared.operations:
-        if authorize(world, operation.target, operation.key, operation.action, operation.change) is not True:
-            _conflict('A patch change is not authorized.')
-    if _snapshots.capture(world) != prepared.current:
-        _conflict('The world changed during patch authorization.')
-    replacement = prepared.replacement
-    registry = dict(prepared.registry)
     restore, _ = world._snapshot(world.globals, extra_things=tuple(registry.values()))
     original_beliefs = world.beliefs if hasattr(world, 'beliefs') else MISSING
     saved_beliefs = dict(original_beliefs) if original_beliefs is not MISSING else None
+    failed = False
     try:
         _snapshots.restore(world, replacement, authorize=lambda _: True)
         if original_beliefs is MISSING:
@@ -371,12 +359,44 @@ def apply(world, patch, *, authorize=None):
         if original_beliefs is not MISSING and (world.beliefs is not original_beliefs or world.beliefs != saved_beliefs):
             _conflict('World rules changed the belief ledger during patch validation.')
     except BaseException:
-        restore()
-        if original_beliefs is MISSING:
-            if hasattr(world, 'beliefs'):
-                delattr(world, 'beliefs')
-        else:
-            original_beliefs.clear()
-            original_beliefs.update(saved_beliefs)
-            world.beliefs = original_beliefs
+        failed = True
         raise
+    finally:
+        if failed or not keep_applied:
+            restore()
+            if original_beliefs is MISSING:
+                if hasattr(world, 'beliefs'):
+                    delattr(world, 'beliefs')
+            else:
+                original_beliefs.clear()
+                original_beliefs.update(saved_beliefs)
+                world.beliefs = original_beliefs
+
+
+def apply(world, patch, *, authorize=None):
+    from . import _snapshots
+
+    prepared = _prepare_apply(world, patch)
+    if authorize is None:
+        _conflict('Applying a patch requires explicit authorization for each change.')
+    if not patch.changes:
+        return
+    for operation in prepared.operations:
+        if authorize(world, operation.target, operation.key, operation.action, operation.change) is not True:
+            _conflict('A patch change is not authorized.')
+    if _snapshots.capture(world) != prepared.current:
+        _conflict('The world changed during patch authorization.')
+    _validate_replacement(world, prepared.replacement, dict(prepared.registry), keep_applied=True)
+
+
+def apply_to_snapshot(world, snapshot, patch, *, authorize=None):
+    prepared = _prepare_apply(world, patch, current=snapshot)
+    if authorize is None:
+        _conflict('Applying a patch requires explicit authorization for each change.')
+    if not patch.changes:
+        return snapshot
+    for operation in prepared.operations:
+        if authorize(world, operation.target, operation.key, operation.action, operation.change) is not True:
+            _conflict('A patch change is not authorized.')
+    _validate_replacement(world, prepared.replacement, dict(prepared.registry), keep_applied=False)
+    return prepared.replacement

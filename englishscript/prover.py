@@ -5596,6 +5596,7 @@ class Verifier:
                             old_fv = state.old_fields.get((tid, label)) if tid is not None else None
                             same_as_input = (
                                 fv[0] == "rat" and len(fv[1].coeffs) == 1 and fv[1].const == 0
+                                and next(iter(fv[1].coeffs)) < len(state.metas)
                                 and state.metas[next(iter(fv[1].coeffs))].label == flabel
                                 and (old_fv is None or fv == old_fv)
                             )
@@ -6539,6 +6540,10 @@ class Verifier:
         finally:
             self.active_fail_bucket = saved_fb
 
+    def _patch_owners(self, fields):
+        """The things that have been made, told by a stored property other than the name."""
+        return {owner for owner, prop in fields if prop != "name"}
+
     def _patch_projection(self, state):
         return dict(state.fields)
 
@@ -6558,6 +6563,39 @@ class Verifier:
         state.recognition_thresholds.clear()
         state.absent_unique.clear()
 
+    def _patch_forget_world(self, state):
+        """Forget everything a patch could change: fields, variables, marks and which things exist."""
+        self._patch_update_fields(state)
+        unknown = ("unknown", "the patch may change this")
+        globals_, marks, _, _ = self._patch_context(state)
+        state.env.update(dict.fromkeys(globals_, unknown))
+        state.adjs.update(dict.fromkeys(marks, unknown))
+        state.exact_things.clear()
+        state.open_world = True
+
+    def _patch_return_to(self, state, before):
+        """Put back what was known before a patch that has just been reversed."""
+        self._patch_update_fields(state, before.fields)
+        globals_, marks, _, exact = self._patch_context(before)
+        state.env.update(globals_)
+        state.adjs.update(marks)
+        state.exact_things.update(exact)
+        state.open_world = before.open_world
+
+    def _exec_held_patch(self, step, states, fail_bucket):
+        """A patch on a held snapshot changes the snapshot and leaves the world alone."""
+        slot = step.world_id[1]
+        for state in states:
+            if fail_bucket is not None:
+                fail_bucket.append(state.copy())
+            facts = state.patch_facts
+            facts["snapshots"].pop(slot, None)
+            facts["snapshot_states"].pop(slot, None)
+            facts["pending"].clear()
+            facts["roundtrips"].clear()
+            facts["current"] = {world: ref for world, ref in facts["current"].items() if ref[0] != slot}
+        return states
+
     def _patch_step_mutates_world(self, step):
         if isinstance(step, (SAssign, SAugAssign)):
             return step.target_kind == "field" or step.target in self.compiler.globals.names
@@ -6566,6 +6604,10 @@ class Verifier:
     def _exec_patch(self, step, states, fail_bucket):
         if self.compiler.reaction_effects or self.has_settled_or_keeps:
             raise _CantTell("a world with reactive callbacks cannot be restored or patched", step.line)
+        if self.fail_record is not None and states:
+            self._record_failure("fails", states[0], step.line, getattr(step, "failure_kind", "snapshot restoration"))
+        if isinstance(step.world_id, tuple) and step.world_id[0] == "held-world":
+            return self._exec_held_patch(step, states, fail_bucket)
         for state in states:
             if fail_bucket is not None:
                 failed = state.copy()
@@ -6577,28 +6619,33 @@ class Verifier:
             current = facts["current"].pop(world, None)
             prior = facts["pending"].pop(world, None)
             facts["roundtrips"].clear()
-            restored = None
+            before = None
             if isinstance(step, SSnapshotRestore):
                 ref = facts["snapshots"].get(step.slot)
                 saved = facts["snapshot_states"].get(step.slot)
                 if (ref is None or saved is None or ref != (world, saved[0]) or step.authority_key is None
-                        or saved[2] != self._patch_context(state)):
+                        or saved[2] != self._patch_context(state)
+                        or self._patch_owners(saved[1]) != self._patch_owners(state.fields)):
                     raise _CantTell("I can verify restoration only for changes to stored fields in the same world",
                                     step.line)
-                restored = saved[1]
                 facts["current"][world] = (step.slot, ref[1], step.authority_key)
+                self._patch_update_fields(state, saved[1])
+                continue
             elif step.inverse:
                 witness = finish_patch_inverse(prior[0], step) if prior is not None else None
                 if witness is not None:
-                    restored = prior[1]
+                    before = prior[1]
                     facts["roundtrips"][(world, witness.snapshot_slot)] = witness
                     facts["current"][world] = (witness.snapshot_slot, witness.snapshot_id, step.authority_key)
             elif current is not None and (len(current) == 2 or current[2] == step.authority_key):
                 value = facts["patches"].get(step.patch_id)
                 pending = begin_patch_apply(value, step, current[:2])
                 if pending is not None:
-                    facts["pending"][world] = (pending, self._patch_projection(state))
-            self._patch_update_fields(state, restored)
+                    facts["pending"][world] = (pending, state.copy())
+            if before is None:
+                self._patch_forget_world(state)
+            else:
+                self._patch_return_to(state, before)
         return states
 
     def _exec_one(self, step, states, return_bucket, loop_stack, fail_bucket=None):

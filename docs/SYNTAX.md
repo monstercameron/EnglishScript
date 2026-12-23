@@ -5393,6 +5393,22 @@ Say "Preview {ideal's spend}; allowed plan {actual's spend}; live balance {Alice
 
 The values are `$60`, `$30`, and `$100`. Imagined values cannot be stored into real state. Counterfactual blocks refuse unmocked external effects. An adaptation records the chosen projection. It is not a proof that the real world now has that value.
 
+With `where:`, the program finds the closest numbers that meet the real constraints:
+
+```englishscript-standalone
+EnglishScript 1.41.
+A shop has a budget (USD).
+There is a shop called Main whose budget is $100.
+Imagine ideal (USD):
+  The answer is $130.
+Adapt ideal to reality and let actual be the result where:
+  actual is at most Main's budget.
+Say actual.
+#> $100
+```
+
+This works for a number, or for a record of numbers and text, with linear constraints. Text is copied as it is. A record with a choice or a yes-or-no field needs `using`, because numbers can't show that an imagined approval is real. If nothing fits, the program raises a recoverable problem.
+
 #### Challenge actions with repeatable attacks
 
 The challenge tool checks promises, runs seeded action sequences, and reports counterexamples that it actually executed. It distinguishes a proved-immune promise from one that merely survived the sampled sequences.
@@ -6608,7 +6624,7 @@ To calibrate a dial:
 Calibrate Gauge.
 ```
 
-An edit to a field the patch expects to change can cause a recoverable conflict. An unrelated edit survives a reversal. The source operations here change public stored fields under the same writer rules as an ordinary assignment, including rules inherited from a parent kind. Whole-world comparisons and summaries are unavailable if they could reveal protected data. A program with forgettable fields cannot capture a snapshot. See [the proof example](PROOFS.md#what-does-reversing-a-patch-prove) for the conditions under which a reversal can be checked before running.
+An edit to a field the patch expects to change can cause a recoverable conflict. `If that fails because of a patch conflict:` handles it. An unrelated edit survives a reversal. At the top level a patch can also cover public variables, marks, and things that were made or removed. `Apply patch to held.` and `Reverse patch on held.` change a held snapshot and leave the world alone. `the differences from <snapshot> to <snapshot>` compares two of them. The source operations here change public stored fields under the same writer rules as an ordinary assignment, including rules inherited from a parent kind. Whole-world comparisons and summaries are unavailable if they could reveal protected data. A program with forgettable fields cannot capture a snapshot. See [the proof example](PROOFS.md#what-does-reversing-a-patch-prove) for the conditions under which a reversal can be checked before running.
 
 #### Forget an optional field
 

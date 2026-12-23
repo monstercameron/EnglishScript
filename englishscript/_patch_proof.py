@@ -92,7 +92,14 @@ def begin_patch_apply(value, forward, current_snapshot_slot):
         if current_snapshot_slot[2] != forward.authority_key:
             return None
         current_snapshot_slot = current_snapshot_slot[:2]
-    if current_snapshot_slot != (value.before_snapshot_slot, value.before_snapshot_id):
+    if not isinstance(current_snapshot_slot, tuple) or len(current_snapshot_slot) != 2:
+        return None
+    target_slot, target_id = current_snapshot_slot
+    if target_slot is None or target_id is None:
+        return None
+    same_origin = (target_slot == value.before_snapshot_slot and target_id == value.before_snapshot_id)
+    distinct_target = (target_slot != value.before_snapshot_slot and target_id != value.before_snapshot_id)
+    if not same_origin and not distinct_target:
         return None
     if forward.inverse or not forward.conflict_checked or not forward.atomic:
         return None
@@ -102,7 +109,7 @@ def begin_patch_apply(value, forward, current_snapshot_slot):
         return None
     if not _supported_changes(value.changes) or forward.changes != value.changes:
         return None
-    return PendingPatchApply(value, forward, value.before_snapshot_slot, value.before_snapshot_id)
+    return PendingPatchApply(value, forward, target_slot, target_id)
 
 
 def finish_patch_inverse(pending, inverse):

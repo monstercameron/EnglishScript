@@ -67,14 +67,14 @@ class WorldSnapshot:
     order: tuple[tuple[str, tuple[int, ...]], ...]
     named: tuple[tuple[str, int], ...]
     made: tuple[tuple[str, int], ...]
-    serials: int
+    serials: int = field(compare=False)
     globals: tuple[tuple[str, Any], ...]
     provenance: tuple[tuple[str, Any], ...]
     thing_parts: tuple[tuple[Any, Any], ...]
     kept_owners: tuple[tuple[Any, Any], ...]
     kept_order: tuple[tuple[Any, Any], ...]
     kept_lists: tuple[tuple[Any, Any], ...]
-    changed: bool
+    changed: bool = field(compare=False)
     has_callbacks: bool
     beliefs_present: bool
     beliefs: Any

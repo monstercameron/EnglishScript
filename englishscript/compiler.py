@@ -6981,6 +6981,7 @@ class Compiler:
         expr = Expr(w.type, fn)
         expr.origin_parts = (w,)
         fallbacks_syntax.propagate_origins(expr, *raw_args.values())
+        expr.imagined = any(getattr(arg, "imagined", False) for arg in raw_args.values())
         expr.nonempty = getattr(w, "_answer_multiplicity", None) == "nonempty"
         expr.provenance_origins = ((w, wo_explain_args),)
         expr.call_deps = frozenset((id(w),)) | frozenset(w.result_call_deps)
@@ -9481,7 +9482,7 @@ class Compiler:
         return None
 
     def cond_atom(self, s):
-        if s.at_words("the", "world", "is", "the", "same", "as") and snapshot_syntax.expression_ahead(self, s):
+        if snapshot_syntax.condition_ahead(self, s):
             condition = snapshot_syntax.expression(self, s)
             condition.type = "truth"
             return condition
@@ -22331,7 +22332,7 @@ class Compiler:
         if ((getattr(new, "imagined", False) or self.pc_imagined_stack) and real_target
                 and not any(getattr(cb, "is_imagined", False) for cb in self.counterfactual_stack)):
             s.fail_span(
-                f"An imagined {self.describe(new.type)} cannot be stored in real state or used to grant real authority. Adapt it to reality first.",
+                f"An imagined {self.describe(new.type).removeprefix('a ').removeprefix('an ')} cannot be stored in real state or used to grant real authority. Adapt it to reality first.",
                 value.span, teach="evidence",
             )
         if not allow_verified_establish and is_verified_type(want):
@@ -25366,6 +25367,10 @@ class Compiler:
         binding.integrity = src_obj.integrity
         binding.integrity_from = src_obj.integrity_from
         binding.field_deps = src_obj.field_deps
+        src_imagined = getattr(src_obj, "imagined", False)
+        if src_imagined:
+            binding.imagined = True
+            self.pc_imagined_stack.append(s.line.number)
         if src_obj.protected:
             policy_syntax.push_pc_protected(self, src_obj.protected_from or getattr(src_obj, "text", self.kinds[binding.type].plural), s.line.number)
         if src_obj.integrity == "opinion":
@@ -25382,6 +25387,8 @@ class Compiler:
             return self.each_loop(s, name, get, binding, group=items is None, pos_binding=pos_binding,
                                   source=src_obj)
         finally:
+            if src_imagined:
+                self.pc_imagined_stack.pop()
             if src_obj.protected:
                 policy_syntax.pop_pc_protected(self)
             if src_obj.integrity == "opinion":
@@ -25503,9 +25510,14 @@ class Compiler:
             self.pc_dep_stack.append((count.global_deps, count.role_deps, count.call_deps))
         if count_has_ideps:
             self.pc_integrity_deps_stack.append((count.global_deps, count.role_deps, count.call_deps, count.field_deps))
+        count_imagined = getattr(count, "imagined", False)
+        if count_imagined:
+            self.pc_imagined_stack.append(s.line.number)
         try:
             loop, body = self.loop_body(s.line.children)
         finally:
+            if count_imagined:
+                self.pc_imagined_stack.pop()
             if count.protected:
                 policy_syntax.pop_pc_protected(self)
             if count.integrity == "opinion":
@@ -25558,6 +25570,8 @@ class Compiler:
         def head():  # checked before every round, so compiled with what is known then
             s.i = mark
             found = self.condition(s)
+            if getattr(found, "imagined", False):
+                s.fail_span("A While condition cannot depend on an imagined value.", found.span, teach="evidence")
             self.end(s)
             return found
         outer, self.asking = self.asking, False
