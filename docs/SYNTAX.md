@@ -6732,6 +6732,8 @@ The shape obligation holds for this example. Tensor calculations use approximate
 
 A Python host can request `tensors.relu(vector, backend="xdsl")` from `englishscript.libraries.tensors`. This optional backend accepts a vector of up to 4,096 elements. It builds and verifies a concrete xDSL module, runs it in the xDSL interpreter and preserves the vector's declared shape. The default backend does not load xDSL. Other tensor operations and higher ranks are outside this backend's scope.
 
+To give a matrix its numbers, write `Let X be a matrix of size 2 by 2 with values 1, 2, 3, 4.` The library also has `sigmoid`, `tanh`, `gelu`, `silu`, `leaky relu of`, `layer norm of`, `row sum of`, `row mean of`, `row max of` and `elementwise product of A and B`. `In every case, the shape of X is 2 by 2.` is the same promise as `shape(X) is 2 by 2`.
+
 ### 18.13 Measured calculations and text grammars
 
 #### Work out a rate of change
@@ -6811,7 +6813,7 @@ For example, too far is no.
 
 The search looks inside each step, so a path that crosses and comes back between two samples counts. If it cannot tell, it stops with an error that asks for a smaller step. The answer is about the simulated path. That path drifts from the true motion by the solver's error, so a boundary that the motion only just reaches needs a small step and a margin.
 
-For probability calculations, `independent sum of` combines two sources with matching units. Normal distributions add their means and variances and need an exactly rational combined standard deviation. Discrete and uniform distributions can be mixed. Reusing a source or mixing a Normal distribution with another family is refused.
+For probability calculations, `independent sum of` combines two sources with matching units. Normal distributions add their means and variances and need an exactly rational combined standard deviation. Discrete and uniform distributions can be mixed. A discrete delay plus a Normal one is also accepted. Reusing a source or adding Normal and Uniform distributions is refused.
 
 ```englishscript-dev
 EnglishScript 1.25.
@@ -6829,6 +6831,22 @@ Say P(independent sum of delay and Uniform(0 minutes, 2 minutes), 3 minutes).
 ```
 
 The answer is exactly `5/8`. Handling always fits if collection is immediate. After a two-minute wait, only half of the handling times fit. The weights in `Discrete` must be literal percentages that total 100%.
+
+`Mixture` is for one amount that follows different patterns on different days. This commute usually takes half an hour, but on two days in five it is longer and less certain. When is the latest safe departure?
+
+```englishscript-standalone
+EnglishScript 1.25.
+Let commute be Mixture(Normal(30 minutes, 5 minutes) at 60%, Normal(50 minutes, 10 minutes) at 40%).
+Find a departure (time between 0 minutes and 120 minutes) where:
+  P(commute, 120 minutes - departure) >= 95%.
+Maximize the departure.
+If none exists:
+  Fail because "No departure is early enough.".
+For example, the departure is at least 58 minutes.
+For example, the departure is at most 59 minutes.
+```
+
+The answer rounds towards safety, by less than a millionth of a unit. A chance that a judge gave can't be used as a weight, an outcome or a distribution. `Find` refuses a rule about a range of numbers that it can't turn into a linear one.
 
 #### Group a list by a shared value
 
@@ -7004,6 +7022,36 @@ For example, Order's status is "returned".
 
 The result here contains only "Close the order". The live order still says "returned". If evidence rules out every possibility, `Try` can handle the problem. A set accepts at most 16 snapshots from the same world. Printing, exporting or comparing sets uses only the surviving labels in order. An action check reads public stored fields. It neither performs the action nor turns a report into verified evidence.
 
+An action can also be a few steps. Each one is tried in every remaining reality, and the live world stays as it was. It fits if nothing fails, no rule about the things is broken, and every `Safe when` condition holds afterwards. Say what to do when nothing fits everywhere:
+
+```englishscript-standalone
+Use structured English.
+A shop has a cash (USD).
+A shop's cash is never less than $0.
+There is a shop called Corner whose cash is $40.
+Let the low count be a snapshot of the world.
+Set Corner's cash to $120.
+Let the high count be a snapshot of the world.
+Let counts be these realities:
+  "Till count" uses the low count.
+  "Bank record" uses the high count.
+Let choices be the actions appropriate in every reality in counts:
+  "Refund in full":
+    Subtract $60 from Corner's cash.
+  "Refund half":
+    Subtract $30 from Corner's cash.
+  Safe when Corner's cash is at least $5.
+If no single action fits every reality:
+  Say "Count the till again.".
+For each choice in choices:
+  Say choice.
+Say Corner's cash.
+#> Refund half
+#> $120
+```
+
+The steps can't ask anyone, reach the web or files, or read private or forgettable fields, and nothing they say is shown. The answer is a list of names, as uncertain as the snapshots. Carrying one out is up to the program.
+
 #### Decide whether a question is worth asking
 
 An investigation plan takes the probabilities, costs and possible earnings you declare. It recommends the first question and reports the expected gain over acting immediately, after costs.
@@ -7053,6 +7101,35 @@ For example, the score is 4.
 At one step the program would choose to publish immediately. At two steps it sees the benefit of review. The search stops at a terminal state or at the stated depth. It skips unsafe states and rejects routes that get stuck before either stopping point. A route can still run into trouble beyond the search depth. Equal scores use action names in alphabetical order to break ties.
 
 The program only recommends a first action. It does not carry it out. Both variables are `nothing` when no safe route reaches a stopping point. Running out of search space raises a recoverable problem before either variable is set. The host result records each step, its stated reason and where the search stopped. The prover treats these decisions as unknown.
+
+Instead of a table, the options can be ordinary steps that are tried on the world itself. Leave out the starting state:
+
+```englishscript-standalone
+Use structured English.
+A company has a cash (USD) and a debt (USD).
+There is a company called Acme whose cash is $60 and whose debt is $0.
+Look 3 steps ahead, giving the first action (text, if any) and the outcome (money, if any):
+  Each step:
+    Subtract $50 from Acme's cash.
+  Stay safe when Acme's cash is at least $0.
+  Option "wait" does nothing.
+  Option "borrow early":
+    If Acme's cash is less than $50:
+      Fail because "The bank lends only to a company with $50 in hand.".
+    Add $100 to Acme's cash.
+    Add $110 to Acme's debt.
+  Option "borrow late":
+    Add $100 to Acme's cash.
+    Add $140 to Acme's debt.
+  Score by Acme's cash - Acme's debt.
+  Search at most 120 states.
+Say "{the first action}, ending at {the outcome}".
+Say Acme's cash.
+#> borrow early, ending at -$100
+#> $60
+```
+
+Waiting costs nothing today, but the cheap loan is gone tomorrow. An option is dropped where it fails, breaks a rule about the things or leaves a `Stay safe when` condition. `Reward by` adds an amount at every step, `Stop when` ends a path early, and `Use "borrow late" at most 1 time.` limits an option. There can be 8 options, 10 steps and 2,000 states. The plan is only as good as the steps that describe the future, and the real world stays as it was.
 
 #### Check a proposed transfer
 

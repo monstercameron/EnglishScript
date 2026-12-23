@@ -445,7 +445,7 @@ def _negate_op(op):
 def _extract_linear_constraints(node, scalar_slots, env, label="", c=None):
     from .prover import SBetween, SBool, SCmp, SNot
     from ._distributions import normal_find_comparison
-    lowered_probability = normal_find_comparison(node)
+    lowered_probability = normal_find_comparison(node, env)
     if lowered_probability is not None:
         return _extract_linear_constraints(lowered_probability, scalar_slots, env, label, c)
     if node is None:
@@ -1271,8 +1271,26 @@ def _check_strict_on_rat_objective(entries, rat_slots, var_defs, all_diff_groups
             _check_strict_on_rat_objective(entry[3], rat_slots, (), (), find_line, c)
 
 
-def _bind_decision_env(base_env, var_defs, asg):
+class _LinearOnly(dict):
+    """The values of one attempt, for a rule that was not turned into a linear one."""
+
+    def __init__(self, continuous, line):
+        super().__init__()
+        self.continuous, self.line = continuous, line
+
+    def __contains__(self, slot):
+        if slot in self.continuous:
+            raise EnglishError(
+                '"Find ... where:" supports only linear rules over continuous ranges.',
+                self.line, stage="run", recoverable=True, teach="arith",
+            )
+        return super().__contains__(slot)
+
+
+def _bind_decision_env(base_env, var_defs, asg, continuous=(), line=None):
     inner = Env(base_env)
+    if continuous:
+        inner.vars = _LinearOnly(continuous, line)
     for vd in var_defs:
         raw = asg[vd.name]
         if vd.solver_kind == "assign":
@@ -1713,8 +1731,8 @@ def find_chain(c, lines, i):
                             )
                     captured = cur_env
 
-                    def dyn_pred(asg, entry=entry, captured=captured):
-                        ev = _bind_decision_env(captured, var_defs, asg)
+                    def dyn_pred(asg, entry=entry, captured=captured, fline=fline):
+                        ev = _bind_decision_env(captured, var_defs, asg, rat_slots, fline)
                         return _eval_dyn_entries([entry], ev)
 
                     preds.append(dyn_pred)
@@ -1733,8 +1751,8 @@ def find_chain(c, lines, i):
                         cfn = cond.fn
                         captured = cur_env
 
-                        def pred(asg, cfn=cfn, captured=captured):
-                            ev = _bind_decision_env(captured, var_defs, asg)
+                        def pred(asg, cfn=cfn, captured=captured, cline=cline):
+                            ev = _bind_decision_env(captured, var_defs, asg, rat_slots, cline)
                             return bool(cfn(ev))
 
                         preds.append(pred)
@@ -1754,8 +1772,8 @@ def find_chain(c, lines, i):
                     )
                 ofn = oexpr.fn
 
-                def oeval(asg, ofn=ofn, env=env):
-                    ev = _bind_decision_env(env, var_defs, asg)
+                def oeval(asg, ofn=ofn, env=env, oline=oline):
+                    ev = _bind_decision_env(env, var_defs, asg, rat_slots, oline)
                     return Fraction(ofn(ev))
 
                 objs.append(solver_mod.Objective(odir, {}, Fraction(0), eval_fn=oeval))

@@ -215,6 +215,63 @@ def softmax_type(value):
     return _as_type(value)
 
 
+def sigmoid_type(value):
+    return _as_type(value)
+
+
+def tanh_type(value):
+    return _as_type(value)
+
+
+def gelu_type(value):
+    return _as_type(value)
+
+
+def silu_type(value):
+    return _as_type(value)
+
+
+def leaky_relu_type(value):
+    return _as_type(value)
+
+
+def layer_norm_type(value):
+    return _as_type(value)
+
+
+def scale_type(value):
+    return _as_type(value)
+
+
+def _reduce_last_type(value):
+    tensor_type = _as_type(value)
+    if tensor_type.rank == 1:
+        raise ShapeError("reduction over a vector needs a rank-zero result, which tensors do not support")
+    return TensorType((tensor_type.shape[0],))
+
+
+def row_sum_type(value):
+    return _reduce_last_type(value)
+
+
+def row_mean_type(value):
+    return _reduce_last_type(value)
+
+
+def row_max_type(value):
+    return _reduce_last_type(value)
+
+
+_EVERY_BACKEND = ("auto", "python", "numpy", "compute", "webgpu", "wgpu", "xdsl")
+BACKEND_SUPPORT = {
+    **dict.fromkeys(("matmul", "add", "subtract", "multiply", "scale", "transpose", "relu", "leaky_relu",
+                     "row_sum", "row_mean"), _EVERY_BACKEND),
+    **dict.fromkeys(("softmax", "relu_gradient"), ("auto", "python", "numpy", "compute", "xdsl")),
+    **dict.fromkeys(("sigmoid", "tanh", "gelu", "silu", "layer_norm", "row_max", "sigmoid_gradient",
+                     "tanh_gradient"), ("auto", "python", "numpy", "compute")),
+}
+
+
 def infer(operation, *inputs, context=None):
     name = operation.lower()
     if name in {"matmul", "@", "multiplied by"}:
@@ -229,7 +286,7 @@ def infer(operation, *inputs, context=None):
         if len(inputs) != 2:
             raise ShapeError("subtraction takes two tensors")
         return broadcast_type(inputs[0], inputs[1], context)
-    if name in {"multiply", "*"}:
+    if name in {"multiply", "*", "hadamard"}:
         if len(inputs) != 2:
             raise ShapeError("elementwise multiplication takes two tensors")
         return multiply_type(inputs[0], inputs[1], context)
@@ -245,6 +302,46 @@ def infer(operation, *inputs, context=None):
         if len(inputs) != 1:
             raise ShapeError("softmax takes one tensor")
         return softmax_type(inputs[0])
+    if name == "sigmoid":
+        if len(inputs) != 1:
+            raise ShapeError("sigmoid takes one tensor")
+        return sigmoid_type(inputs[0])
+    if name == "tanh":
+        if len(inputs) != 1:
+            raise ShapeError("tanh takes one tensor")
+        return tanh_type(inputs[0])
+    if name == "gelu":
+        if len(inputs) != 1:
+            raise ShapeError("GELU takes one tensor")
+        return gelu_type(inputs[0])
+    if name == "silu":
+        if len(inputs) != 1:
+            raise ShapeError("SiLU takes one tensor")
+        return silu_type(inputs[0])
+    if name in {"leaky_relu", "leaky relu"}:
+        if len(inputs) != 1:
+            raise ShapeError("leaky ReLU takes one tensor")
+        return leaky_relu_type(inputs[0])
+    if name in {"layer_norm", "layernorm", "layer norm"}:
+        if len(inputs) != 1:
+            raise ShapeError("layer normalization takes one tensor")
+        return layer_norm_type(inputs[0])
+    if name == "scale":
+        if len(inputs) != 1:
+            raise ShapeError("scaling takes one tensor")
+        return scale_type(inputs[0])
+    if name in {"row_sum", "row sum"}:
+        if len(inputs) != 1:
+            raise ShapeError("row sum takes one matrix")
+        return row_sum_type(inputs[0])
+    if name in {"row_mean", "row mean"}:
+        if len(inputs) != 1:
+            raise ShapeError("row mean takes one matrix")
+        return row_mean_type(inputs[0])
+    if name in {"row_max", "row max"}:
+        if len(inputs) != 1:
+            raise ShapeError("row max takes one matrix")
+        return row_max_type(inputs[0])
     raise ShapeError(f"unknown tensor operation: {operation}")
 
 
@@ -371,6 +468,36 @@ def _compute_backend(backend, capabilities=None, compute_backend=None):
     return capabilities, selected
 
 
+def _scalar_tensor(value, rank):
+    scalar = _to_float(value)
+    return Tensor([scalar]) if rank == 1 else Tensor([[scalar]])
+
+
+def _compute_real_eval(tensor, fn, expected_type):
+    from .._real import RealValue
+
+    real_inputs = _compute_values(tensor)
+    if tensor.type.rank == 1:
+        raw = [item.value for item in real_inputs]
+    else:
+        raw = [[item.value for item in row] for row in real_inputs]
+    output = fn(raw)
+    if expected_type.rank == 1:
+        wrapped = tuple(RealValue(item) for item in output)
+    else:
+        wrapped = tuple(tuple(RealValue(item) for item in row) for row in output)
+    return _compute_tensor(wrapped, expected_type)
+
+
+def _check_supported_backend(operation, backend, capabilities=None):
+    if backend not in _EVERY_BACKEND:
+        raise ValueError("backend must be 'auto', 'python', 'numpy', 'compute', 'webgpu', 'wgpu', or 'xdsl'")
+    if backend in {"webgpu", "wgpu"} and capabilities is None:
+        raise ShapeError("the WebGPU backend requires explicit measured device capabilities")
+    if backend not in BACKEND_SUPPORT[operation]:
+        raise ShapeError(f"{operation} is not supported by the {backend} backend")
+
+
 def _python_matmul(a, b):
     if a.type.rank == 1:
         return [sum(x * b.data[k][j] for k, x in enumerate(a.data)) for j in range(len(b.data[0]))]
@@ -388,12 +515,16 @@ def matmul(left, right, backend="auto", capabilities=None, compute_backend=None)
     compute_options = _compute_backend(backend, capabilities, compute_backend)
     if compute_options is not None:
         from ..native import compute as native_compute
-        if a.type.rank != 2 or b.type.rank != 2:
-            raise ShapeError("the compute backend supports matrix-by-matrix multiplication only")
+        left_matrix = Tensor([list(a.data)]) if a.type.rank == 1 else a
+        right_matrix = Tensor([[value] for value in b.data]) if b.type.rank == 1 else b
         try:
-            result = native_compute.matmul(_compute_values(a), _compute_values(b), *compute_options)
+            result = native_compute.matmul(_compute_values(left_matrix), _compute_values(right_matrix), *compute_options)
         except native_compute.ComputeError as error:
             raise ShapeError(str(error)) from error
+        if a.type.rank == 1:
+            return _compute_tensor(result.values[0], expected)
+        if b.type.rank == 1:
+            return _compute_tensor(tuple(row[0] for row in result.values), expected)
         return _compute_tensor(result.values, expected)
     numpy = _use_numpy(backend)
     if numpy is None:
@@ -407,19 +538,18 @@ def matmul(left, right, backend="auto", capabilities=None, compute_backend=None)
 
 def _broadcast_python_data(data, source_type, output_shape):
     if source_type.rank == 1:
-        vector = data
+        vector = list(data)
         if len(output_shape) == 1:
-            return vector
+            return vector * output_shape[0] if len(vector) == 1 else vector
         rows, cols = output_shape
         if len(vector) == 1:
             vector = vector * cols
         return [list(vector) for _ in range(rows)]
     rows, cols = output_shape
-    if source_type.shape[0] == Dimension(1):
-        return [list(data[0]) for _ in range(rows)]
+    result = [list(data[0]) for _ in range(rows)] if source_type.shape[0] == Dimension(1) else [list(row) for row in data]
     if source_type.shape[1] == Dimension(1):
-        return [[row[0]] * cols for row in data]
-    return [list(row) for row in data]
+        result = [[row[0]] * cols for row in result]
+    return result
 
 
 def _python_add(a, b, expected):
@@ -468,7 +598,8 @@ def subtract(left, right, backend="auto", capabilities=None, compute_backend=Non
     a, b = _coerce_tensor(left), _coerce_tensor(right)
     expected = broadcast_type(a.type, b.type)
     if backend in {"xdsl", "compute", "webgpu", "wgpu"}:
-        raise ShapeError(f"subtraction is not supported by the {backend} backend")
+        negated = multiply(b, _scalar_tensor(-1.0, b.type.rank), backend, capabilities, compute_backend)
+        return add(a, negated, backend, capabilities, compute_backend)
     if expected.shape.element_count is None:
         raise ShapeError("runtime tensor operations require resolved dimensions")
     numpy = _use_numpy(backend)
@@ -477,6 +608,12 @@ def subtract(left, right, backend="auto", capabilities=None, compute_backend=Non
     else:
         data = (numpy.asarray(a.data, dtype=numpy.float64) - numpy.asarray(b.data, dtype=numpy.float64)).tolist()
     return _wrap_result(data, expected)
+
+
+def scale(value, factor, backend="auto", capabilities=None, compute_backend=None):
+    tensor = _coerce_tensor(value)
+    scalar = _to_float(factor)
+    return multiply(tensor, _scalar_tensor(scalar, tensor.type.rank), backend, capabilities, compute_backend)
 
 
 def multiply(left, right, backend="auto", capabilities=None, compute_backend=None):
@@ -555,13 +692,26 @@ def relu(value, backend="auto", capabilities=None, compute_backend=None):
     return _wrap_result(data, expected)
 
 
-def relu_gradient(value, upstream, backend="auto"):
+def relu_gradient(value, upstream, backend="auto", capabilities=None, compute_backend=None):
     tensor, gradient = _coerce_tensor(value), _coerce_tensor(upstream)
     if tensor.shape != gradient.shape:
         raise ShapeError("ReLU gradient and input shapes must match")
+    _check_supported_backend("relu_gradient", backend, capabilities)
     if backend == "xdsl":
         from ..native.tensor_mlir import execute_relu_gradient
         return execute_relu_gradient(tensor, gradient)
+    if backend == "compute":
+        from .._real import RealValue
+        t_vals = _compute_values(tensor)
+        g_vals = _compute_values(gradient)
+        if tensor.type.rank == 1:
+            out = tuple(g if x.value > 0.0 else RealValue(0.0) for x, g in zip(t_vals, g_vals))
+        else:
+            out = tuple(
+                tuple(g if x.value > 0.0 else RealValue(0.0) for x, g in zip(tr, gr))
+                for tr, gr in zip(t_vals, g_vals)
+            )
+        return _compute_tensor(out, tensor.type)
     numpy = _use_numpy(backend)
     if numpy is None:
         if tensor.type.rank == 1:
@@ -576,13 +726,213 @@ def relu_gradient(value, upstream, backend="auto"):
     return _wrap_result(data, tensor.type)
 
 
-def softmax(value, backend="auto"):
+def _scalar_sigmoid(item):
+    if item >= 0.0:
+        return 1.0 / (1.0 + math.exp(-item))
+    factor = math.exp(item)
+    return factor / (1.0 + factor)
+
+
+def _scalar_gelu(item):
+    return 0.5 * item * (1.0 + math.erf(item / math.sqrt(2.0)))
+
+
+def _scalar_silu(item):
+    return item * _scalar_sigmoid(item)
+
+
+def _map_scalar(tensor, fn):
+    if tensor.type.rank == 1:
+        return [fn(item) for item in tensor.data]
+    return [[fn(item) for item in row] for row in tensor.data]
+
+
+def sigmoid(value, backend="auto", capabilities=None, compute_backend=None):
+    tensor = _coerce_tensor(value)
+    expected = sigmoid_type(tensor.type)
+    _check_supported_backend("sigmoid", backend, capabilities)
+    if backend == "compute":
+        return _compute_real_eval(tensor, lambda raw: ([_scalar_sigmoid(x) for x in raw] if tensor.type.rank == 1 else [[_scalar_sigmoid(x) for x in row] for row in raw]), expected)
+    numpy = _use_numpy(backend)
+    if numpy is not None:
+        values = numpy.asarray(tensor.data, dtype=numpy.float64)
+        positive = values >= 0.0
+        result = numpy.empty_like(values)
+        result[positive] = 1.0 / (1.0 + numpy.exp(-values[positive]))
+        exp_neg = numpy.exp(values[~positive])
+        result[~positive] = exp_neg / (1.0 + exp_neg)
+        data = result.tolist()
+    else:
+        data = _map_scalar(tensor, _scalar_sigmoid)
+    return _wrap_result(data, expected)
+
+
+def sigmoid_gradient(value, upstream, backend="auto", capabilities=None, compute_backend=None):
+    tensor, gradient = _coerce_tensor(value), _coerce_tensor(upstream)
+    if tensor.shape != gradient.shape:
+        raise ShapeError("sigmoid gradient and input shapes must match")
+    _check_supported_backend("sigmoid_gradient", backend, capabilities)
+    activated = sigmoid(tensor, backend, capabilities, compute_backend)
+    one_minus = subtract(_scalar_tensor(1.0, activated.type.rank), activated, backend, capabilities, compute_backend)
+    local = multiply(activated, one_minus, backend, capabilities, compute_backend)
+    return multiply(local, gradient, backend, capabilities, compute_backend)
+
+
+def tanh(value, backend="auto", capabilities=None, compute_backend=None):
+    tensor = _coerce_tensor(value)
+    expected = tanh_type(tensor.type)
+    _check_supported_backend("tanh", backend, capabilities)
+    if backend == "compute":
+        return _compute_real_eval(tensor, lambda raw: ([math.tanh(x) for x in raw] if tensor.type.rank == 1 else [[math.tanh(x) for x in row] for row in raw]), expected)
+    numpy = _use_numpy(backend)
+    if numpy is not None:
+        data = numpy.tanh(numpy.asarray(tensor.data, dtype=numpy.float64)).tolist()
+    else:
+        data = _map_scalar(tensor, math.tanh)
+    return _wrap_result(data, expected)
+
+
+def tanh_gradient(value, upstream, backend="auto", capabilities=None, compute_backend=None):
+    tensor, gradient = _coerce_tensor(value), _coerce_tensor(upstream)
+    if tensor.shape != gradient.shape:
+        raise ShapeError("tanh gradient and input shapes must match")
+    _check_supported_backend("tanh_gradient", backend, capabilities)
+    activated = tanh(tensor, backend, capabilities, compute_backend)
+    squared = multiply(activated, activated, backend, capabilities, compute_backend)
+    local = subtract(_scalar_tensor(1.0, activated.type.rank), squared, backend, capabilities, compute_backend)
+    return multiply(local, gradient, backend, capabilities, compute_backend)
+
+
+def gelu(value, backend="auto", capabilities=None, compute_backend=None):
+    tensor = _coerce_tensor(value)
+    expected = gelu_type(tensor.type)
+    _check_supported_backend("gelu", backend, capabilities)
+    if backend == "compute":
+        return _compute_real_eval(tensor, lambda raw: ([_scalar_gelu(x) for x in raw] if tensor.type.rank == 1 else [[_scalar_gelu(x) for x in row] for row in raw]), expected)
+    _use_numpy(backend)
+    data = _map_scalar(tensor, _scalar_gelu)
+    return _wrap_result(data, expected)
+
+
+def silu(value, backend="auto", capabilities=None, compute_backend=None):
+    tensor = _coerce_tensor(value)
+    expected = silu_type(tensor.type)
+    _check_supported_backend("silu", backend, capabilities)
+    if backend == "compute":
+        return _compute_real_eval(tensor, lambda raw: ([_scalar_silu(x) for x in raw] if tensor.type.rank == 1 else [[_scalar_silu(x) for x in row] for row in raw]), expected)
+    numpy = _use_numpy(backend)
+    if numpy is not None:
+        values = numpy.asarray(tensor.data, dtype=numpy.float64)
+        sig = numpy.asarray(sigmoid(tensor, "numpy").data, dtype=numpy.float64)
+        data = (values * sig).tolist()
+    else:
+        data = _map_scalar(tensor, _scalar_silu)
+    return _wrap_result(data, expected)
+
+
+def leaky_relu(value, alpha=0.01, backend="auto", capabilities=None, compute_backend=None):
+    tensor = _coerce_tensor(value)
+    slope = _to_float(alpha)
+    if slope < 0.0:
+        raise ShapeError("leaky ReLU slope must be non-negative")
+    expected = leaky_relu_type(tensor.type)
+    _check_supported_backend("leaky_relu", backend, capabilities)
+    if backend in {"xdsl", "compute", "webgpu", "wgpu"}:
+        positive = relu(tensor, backend, capabilities, compute_backend)
+        negated = multiply(tensor, _scalar_tensor(-1.0, tensor.type.rank), backend, capabilities, compute_backend)
+        negative_part = relu(negated, backend, capabilities, compute_backend)
+        scaled_negative = multiply(negative_part, _scalar_tensor(-slope, tensor.type.rank), backend, capabilities, compute_backend)
+        return add(positive, scaled_negative, backend, capabilities, compute_backend)
+    numpy = _use_numpy(backend)
+    if numpy is not None:
+        values = numpy.asarray(tensor.data, dtype=numpy.float64)
+        data = numpy.where(values >= 0.0, values, slope * values).tolist()
+    else:
+        data = _map_scalar(tensor, lambda x: x if x >= 0.0 else slope * x)
+    return _wrap_result(data, expected)
+
+
+def _normalize_row(values, eps):
+    mean = sum(values) / len(values)
+    variance = sum((item - mean) ** 2 for item in values) / len(values)
+    scale_inv = 1.0 / math.sqrt(variance + eps)
+    return [(item - mean) * scale_inv for item in values]
+
+
+def layer_norm(value, eps=1e-5, backend="auto", capabilities=None, compute_backend=None):
+    tensor = _coerce_tensor(value)
+    epsilon = _to_float(eps)
+    if epsilon <= 0.0:
+        raise ShapeError("layer normalization epsilon must be positive")
+    expected = layer_norm_type(tensor.type)
+    _check_supported_backend("layer_norm", backend, capabilities)
+    if backend == "compute":
+        return _compute_real_eval(tensor, lambda raw: (_normalize_row(raw, epsilon) if tensor.type.rank == 1 else [_normalize_row(row, epsilon) for row in raw]), expected)
+    numpy = _use_numpy(backend)
+    if numpy is not None:
+        values = numpy.asarray(tensor.data, dtype=numpy.float64)
+        mean = numpy.mean(values, axis=-1, keepdims=True)
+        variance = numpy.mean((values - mean) ** 2, axis=-1, keepdims=True)
+        data = ((values - mean) / numpy.sqrt(variance + epsilon)).tolist()
+    elif tensor.type.rank == 1:
+        data = _normalize_row(tensor.data, epsilon)
+    else:
+        data = [_normalize_row(row, epsilon) for row in tensor.data]
+    return _wrap_result(data, expected)
+
+
+def row_sum(value, backend="auto", capabilities=None, compute_backend=None):
+    tensor = _coerce_tensor(value)
+    expected = row_sum_type(tensor.type)
+    _check_supported_backend("row_sum", backend, capabilities)
+    if backend in {"xdsl", "compute", "webgpu", "wgpu"}:
+        ones = Tensor([1.0] * len(tensor.data[0]))
+        return matmul(tensor, ones, backend, capabilities, compute_backend)
+    numpy = _use_numpy(backend)
+    if numpy is not None:
+        data = numpy.sum(numpy.asarray(tensor.data, dtype=numpy.float64), axis=1).tolist()
+    else:
+        data = [sum(row) for row in tensor.data]
+    return _wrap_result(data, expected)
+
+
+def row_mean(value, backend="auto", capabilities=None, compute_backend=None):
+    tensor = _coerce_tensor(value)
+    expected = row_mean_type(tensor.type)
+    _check_supported_backend("row_mean", backend, capabilities)
+    cols = len(tensor.data[0])
+    if backend in {"xdsl", "compute", "webgpu", "wgpu"}:
+        weights = Tensor([1.0 / cols] * cols)
+        return matmul(tensor, weights, backend, capabilities, compute_backend)
+    numpy = _use_numpy(backend)
+    if numpy is not None:
+        data = numpy.mean(numpy.asarray(tensor.data, dtype=numpy.float64), axis=1).tolist()
+    else:
+        data = [sum(row) / cols for row in tensor.data]
+    return _wrap_result(data, expected)
+
+
+def row_max(value, backend="auto", capabilities=None, compute_backend=None):
+    tensor = _coerce_tensor(value)
+    expected = row_max_type(tensor.type)
+    _check_supported_backend("row_max", backend, capabilities)
+    if backend == "compute":
+        return _compute_real_eval(tensor, lambda raw: [max(row) for row in raw], expected)
+    numpy = _use_numpy(backend)
+    if numpy is not None:
+        data = numpy.max(numpy.asarray(tensor.data, dtype=numpy.float64), axis=1).tolist()
+    else:
+        data = [max(row) for row in tensor.data]
+    return _wrap_result(data, expected)
+
+
+def softmax(value, backend="auto", capabilities=None, compute_backend=None):
     tensor = _coerce_tensor(value)
     expected = softmax_type(tensor.type)
+    _check_supported_backend("softmax", backend, capabilities)
     if backend == "xdsl":
         from ..native.tensor_mlir import execute_softmax
         return execute_softmax(tensor)
-    numpy = _use_numpy(backend)
 
     def normalize(values):
         peak = max(values)
@@ -590,6 +940,9 @@ def softmax(value, backend="auto"):
         total = sum(weights)
         return [weight / total for weight in weights]
 
+    if backend == "compute":
+        return _compute_real_eval(tensor, lambda raw: (normalize(raw) if tensor.type.rank == 1 else [normalize(row) for row in raw]), expected)
+    numpy = _use_numpy(backend)
     if numpy is not None:
         values = numpy.asarray(tensor.data, dtype=numpy.float64)
         shifted = values - numpy.max(values, axis=-1, keepdims=True)
@@ -603,7 +956,11 @@ def softmax(value, backend="auto"):
 
 
 __all__ = [
-    "MAX_TENSOR_ELEMENTS", "Dimension", "SymbolicShape", "TensorType", "ShapeError",
+    "MAX_TENSOR_ELEMENTS", "BACKEND_SUPPORT", "Dimension", "SymbolicShape", "TensorType", "ShapeError",
     "ShapeContext", "Tensor", "matmul_type", "broadcast_type", "transpose_type",
-    "multiply_type", "relu_type", "softmax_type", "infer", "matmul", "add", "subtract", "multiply", "transpose", "relu", "relu_gradient", "softmax",
+    "multiply_type", "relu_type", "softmax_type", "sigmoid_type", "tanh_type", "gelu_type", "silu_type",
+    "leaky_relu_type", "layer_norm_type", "scale_type", "row_sum_type", "row_mean_type", "row_max_type",
+    "infer", "matmul", "add", "subtract", "multiply", "scale", "transpose",
+    "relu", "relu_gradient", "leaky_relu", "softmax", "sigmoid", "sigmoid_gradient", "tanh", "tanh_gradient",
+    "gelu", "silu", "layer_norm", "row_sum", "row_mean", "row_max",
 ]

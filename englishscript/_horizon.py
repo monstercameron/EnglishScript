@@ -2,11 +2,13 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from decimal import Decimal
 from fractions import Fraction
 import re
 
 from ._information import InformationError, _exact
-from .lexer import EnglishError
+from .lexer import EnglishError, Token
 
 
 MAX_ACTIONS = 8
@@ -303,6 +305,9 @@ def _path_key(path):
 _PLAN_HEADER = re.compile(
     r'^Look ([0-9]+) steps? ahead from "([^"\n]+)", giving the ([\w ]+?) \(text, if any\) and the ([\w ]+?) \(number, if any\):$', re.I
 )
+_STATEFUL_PLAN_HEADER = re.compile(
+    r'^Look ([0-9]+) steps? ahead, giving the ([\w ]+?) \(text, if any\) and the ([\w ]+?) \(([^()\n]+?), if any\):$', re.I
+)
 _STATE_ROW = re.compile(r'^State "([^"\n]+)" is (safe|unsafe)(?: and (terminal))?\.$', re.I)
 _TERMINAL_REWARD = re.compile(r'^State "([^"\n]+)" has terminal reward (-?[0-9]+(?:\.[0-9]+)?)\.$', re.I)
 _ACTION_ROW = re.compile(
@@ -311,12 +316,502 @@ _ACTION_ROW = re.compile(
 _NODE_LIMIT = re.compile(r'^Search at most ([0-9]+) states?\.$', re.I)
 _ACTION_LIMIT = re.compile(r'^Use "([^"\n]+)" at most ([0-9]+) times?\.$', re.I)
 _ALREADY_USED = re.compile(r'^Already used "([^"\n]+)" ([0-9]+) times?\.$', re.I)
+_OPTION_BLOCK = re.compile(r'^Option "([^"\n]+)":$', re.I)
+_OPTION_NOOP = re.compile(r'^Option "([^"\n]+)" does nothing\.$', re.I)
+_EACH_STEP = re.compile(r'^Each step:$', re.I)
+_STAY_SAFE = re.compile(r'^Stay safe when (.+)\.$', re.I)
+_STOP_WHEN = re.compile(r'^Stop when (.+)\.$', re.I)
+_SCORE_BY = re.compile(r'^Score by (.+)\.$', re.I)
+_REWARD_BY = re.compile(r'^Reward by (.+)\.$', re.I)
+
 
 def plan_ahead(s):
-    return _PLAN_HEADER.fullmatch(s.line.text.strip()) is not None
+    text = s.line.text.strip()
+    return _PLAN_HEADER.fullmatch(text) is not None or _STATEFUL_PLAN_HEADER.fullmatch(text) is not None
+
+
+def _freeze_state_value(value, depth=0):
+    from .runtime import ESMap, ESSet, RecordValue, TaggedValue, Thing
+    if depth > 12:
+        return None
+    if value is None or type(value) in (bool, int, str, bytes, Fraction, Decimal, date, datetime, timedelta):
+        return (type(value).__name__, value)
+    if isinstance(value, Thing):
+        return ("thing", value.serial)
+    if isinstance(value, RecordValue):
+        parts = []
+        for name, item in value.fields:
+            frozen = _freeze_state_value(item, depth + 1)
+            if frozen is None:
+                return None
+            parts.append((name, frozen))
+        return ("record", value.kind, tuple(parts))
+    if isinstance(value, TaggedValue):
+        parts = []
+        for name, item in value.fields:
+            frozen = _freeze_state_value(item, depth + 1)
+            if frozen is None:
+                return None
+            parts.append((name, frozen))
+        return ("tagged", value.tag, tuple(parts))
+    if isinstance(value, (list, tuple, ESSet)):
+        items = value.items if isinstance(value, ESSet) else value
+        parts = []
+        for item in items:
+            frozen = _freeze_state_value(item, depth + 1)
+            if frozen is None:
+                return None
+            parts.append(frozen)
+        return (type(value).__name__, tuple(parts))
+    if isinstance(value, (set, frozenset)):
+        parts = []
+        for item in value:
+            frozen = _freeze_state_value(item, depth + 1)
+            if frozen is None:
+                return None
+            parts.append(frozen)
+        return ("set", tuple(sorted(parts, key=repr)))
+    if isinstance(value, (dict, ESMap)):
+        pairs = value.pairs if isinstance(value, ESMap) else sorted(value.items(), key=lambda pair: repr(pair[0]))
+        parts = []
+        for key, item in pairs:
+            fk = _freeze_state_value(key, depth + 1)
+            fv = _freeze_state_value(item, depth + 1)
+            if fk is None or fv is None:
+                return None
+            parts.append((fk, fv))
+        return ("map", tuple(parts))
+    return None
+
+
+def _world_state_key(world, env):
+    from ._snapshots import WorldSnapshot
+    thing_rows = []
+    seen = set()
+    for items in world.things.values():
+        for thing in items:
+            if thing.serial in seen:
+                continue
+            seen.add(thing.serial)
+            fields = []
+            for fname, fval in sorted(thing.fields.items()):
+                frozen = _freeze_state_value(fval)
+                if frozen is None:
+                    return None
+                fields.append((fname, frozen))
+            thing_rows.append((
+                thing.serial, thing.kind, thing.name, tuple(fields),
+                tuple(sorted(thing.marks)), bool(thing.removed),
+            ))
+    thing_rows.sort(key=lambda row: row[0])
+    var_frames = []
+    cur = env
+    while cur is not None:
+        frame_rows = []
+        for slot, val in sorted(cur.vars.items()):
+            if isinstance(slot, str) and slot.startswith("\0"):
+                continue
+            if isinstance(val, WorldSnapshot):
+                continue
+            frozen = _freeze_state_value(val)
+            if frozen is None:
+                return None
+            frame_rows.append((slot, frozen))
+        var_frames.append(tuple(frame_rows))
+        cur = cur.parent
+    return (tuple(thing_rows), tuple(var_frames))
+
+
+def _remembered(world):
+    """What a path leaves behind besides fields and names, such as what a rule remembers."""
+    return tuple(dict(getattr(world, name)) for name in
+                 ("past", "made", "beliefs", "thing_parts", "component_slots", "kept_order", "assumptions"))
+
+
+def _exact_score_type(c, line, type_text):
+    from .compiler import Sentence
+    from .lexer import read_source
+    probe = read_source(f"Let x ({type_text}, if any) be nothing.")[0]
+    ps = Sentence(probe)
+    ps.next()
+    ps.next()
+    ps.expect_punct("(")
+    try:
+        full_type = c.bracket_type(ps)
+    except EnglishError:
+        raise EnglishError(f'Unsupported horizon value type "{type_text}".', line, teach="fit") from None
+    base_type = full_type[:-1] if full_type.endswith("?") else full_type
+    if base_type not in ("number", "money", "percent", "time") and base_type not in c.currencies:
+        raise EnglishError(
+            f'A horizon value must be an exact number, money, percent, or time, not "{type_text}".',
+            line, teach="fit",
+        )
+    return base_type, full_type
+
+
+def _sub_sentence(line, prefix_words):
+    from .compiler import Sentence
+    toks = line.tokens
+    trimmed = toks[prefix_words:]
+    return Sentence(line, list(trimmed))
+
+
+def _reject_external_effects(eff, line):
+    for cat in ("model", "judge", "web", "files"):
+        if cat in getattr(eff, "direct_effects", {}):
+            raise EnglishError(
+                'Inside "Look ahead:", options and rules must be pure deterministic state transitions without model, judge, web, or file calls.',
+                line, teach="counterfactual",
+            )
+    if getattr(eff, "direct_asks_user", None) is not None:
+        raise EnglishError('Inside "Look ahead:", a program cannot ask the user.', line, teach="counterfactual")
+    if getattr(eff, "direct_reads_external", None) is not None:
+        raise EnglishError('Inside "Look ahead:", a program cannot read external sources.', line, teach="counterfactual")
+
+
+def _plan_stateful(c, s, header):
+    from ._counterfactual_syntax import asks_a_model, dry_run, imagined_block
+    from ._information import bind_result_outputs
+    from .compiler import Effects, Scope
+    from .prover import SOpaque
+    from .runtime import Env
+
+    line = s.line
+    horizon = int(header[1])
+    if not 1 <= horizon <= MAX_HORIZON:
+        raise EnglishError(f"The horizon must be from 1 to {MAX_HORIZON} steps.", line, teach="fit")
+    score_base, score_opt_type = _exact_score_type(c, line, header[4].strip())
+    c.needs_block(s, True)
+    while not s.at_end():
+        s.next()
+    c.end(s)
+
+    saved_present = c.present
+    options = {}
+    each_step_body = None
+    safety_conds = []
+    stop_conds = []
+    score_expr = None
+    reward_expr = None
+    action_limits = {}
+    already_used = {}
+    max_nodes = None
+    saw_protected = None
+    saw_opinion = None
+
+    with imagined_block(c, "Look ahead:", line) as cb:
+        for child in line.children:
+            c.line = child
+            raw = child.text.strip()
+            opt_block = _OPTION_BLOCK.fullmatch(raw)
+            opt_noop = _OPTION_NOOP.fullmatch(raw)
+            each_row = _EACH_STEP.fullmatch(raw)
+            safe_row = _STAY_SAFE.fullmatch(raw)
+            stop_row = _STOP_WHEN.fullmatch(raw)
+            score_row = _SCORE_BY.fullmatch(raw)
+            reward_row = _REWARD_BY.fullmatch(raw)
+            node_row = _NODE_LIMIT.fullmatch(raw)
+            limit_row = _ACTION_LIMIT.fullmatch(raw)
+            used_row = _ALREADY_USED.fullmatch(raw)
+
+            if opt_block or opt_noop:
+                name = (opt_block or opt_noop).group(1)
+                if not name.strip():
+                    raise EnglishError("Every option needs a nonempty text name.", child, teach="sentence_form")
+                if name in options:
+                    raise EnglishError(f'Option "{name}" is declared more than once.', child, teach="taken")
+                if len(options) >= MAX_ACTIONS:
+                    raise EnglishError(f"Horizon planning supports at most {MAX_ACTIONS} options.", child, teach="fit")
+                if opt_noop:
+                    if child.children:
+                        raise EnglishError("A no-op option cannot contain nested steps.", child, teach="sentence_form")
+                    options[name] = ()
+                else:
+                    if not child.children:
+                        raise EnglishError(f'Option "{name}" needs at least one step, or write Option "{name}" does nothing.', child, teach="sentence_form")
+                    scratch = Effects()
+                    c.effects = scratch
+                    c.recorders = [scratch]
+                    c.present = saved_present
+                    c.trying += 1
+                    c.try_saw_protected_stack.append(None)
+                    c.try_saw_opinion_stack.append(None)
+                    try:
+                        body = c.block(child.children, Scope(c.scope))
+                    finally:
+                        c.trying -= 1
+                        bp = c.try_saw_protected_stack.pop()
+                        bo = c.try_saw_opinion_stack.pop()
+                    _reject_external_effects(scratch, child)
+                    if bp is not None and saw_protected is None:
+                        saw_protected = bp
+                    if bo is not None and saw_opinion is None:
+                        saw_opinion = bo
+                    options[name] = tuple(body)
+            elif each_row:
+                if each_step_body is not None:
+                    raise EnglishError('Write "Each step:" only once in a horizon block.', child, teach="taken")
+                if not child.children:
+                    raise EnglishError('"Each step:" needs at least one indented step.', child, teach="sentence_form")
+                scratch = Effects()
+                c.effects = scratch
+                c.recorders = [scratch]
+                c.present = saved_present
+                c.trying += 1
+                c.try_saw_protected_stack.append(None)
+                c.try_saw_opinion_stack.append(None)
+                try:
+                    each_step_body = tuple(c.block(child.children, Scope(c.scope)))
+                finally:
+                    c.trying -= 1
+                    bp = c.try_saw_protected_stack.pop()
+                    bo = c.try_saw_opinion_stack.pop()
+                _reject_external_effects(scratch, child)
+                if bp is not None and saw_protected is None:
+                    saw_protected = bp
+                if bo is not None and saw_opinion is None:
+                    saw_opinion = bo
+            elif safe_row or stop_row:
+                if child.children:
+                    raise EnglishError("Horizon condition rows cannot contain nested steps.", child, teach="sentence_form")
+                prefix_len = 3 if safe_row else 2
+                scratch = Effects()
+                c.effects = scratch
+                c.recorders = [scratch]
+                c.present = saved_present
+                cs = _sub_sentence(child, prefix_len)
+                cond = c.condition(cs)
+                c.end(cs)
+                _reject_external_effects(scratch, child)
+                if getattr(cond, "protected", False) and saw_protected is None:
+                    saw_protected = getattr(cond, "protected_from", None) or "a horizon condition"
+                if getattr(cond, "integrity", None) == "opinion" and saw_opinion is None:
+                    saw_opinion = getattr(cond, "integrity_from", None) or "a model opinion"
+                if safe_row:
+                    safety_conds.append(cond.fn)
+                else:
+                    stop_conds.append(cond.fn)
+            elif score_row or reward_row:
+                if child.children:
+                    raise EnglishError("Horizon score rows cannot contain nested steps.", child, teach="sentence_form")
+                if score_row and score_expr is not None:
+                    raise EnglishError('Write "Score by" only once.', child, teach="taken")
+                if reward_row and reward_expr is not None:
+                    raise EnglishError('Write "Reward by" only once.', child, teach="taken")
+                scratch = Effects()
+                c.effects = scratch
+                c.recorders = [scratch]
+                c.present = saved_present
+                es = _sub_sentence(child, 2)
+                expr = c.expr(es)
+                c.need(es, expr)
+                c.end(es)
+                _reject_external_effects(scratch, child)
+                if expr.type != score_base:
+                    raise EnglishError(
+                        f'Horizon {"score" if score_row else "reward"} must be {c.describe(score_base)}, not {c.describe(expr.type)}.',
+                        child, teach="fit",
+                    )
+                if getattr(expr, "protected", False) and saw_protected is None:
+                    saw_protected = getattr(expr, "protected_from", None) or "a horizon score"
+                if getattr(expr, "integrity", None) == "opinion" and saw_opinion is None:
+                    saw_opinion = getattr(expr, "integrity_from", None) or "a model opinion"
+                if score_row:
+                    score_expr = expr.fn
+                else:
+                    reward_expr = expr.fn
+            elif node_row:
+                if child.children:
+                    raise EnglishError("Horizon rows cannot contain nested steps.", child, teach="sentence_form")
+                if max_nodes is not None:
+                    raise EnglishError("State the search limit only once.", child, teach="taken")
+                max_nodes = int(node_row[1])
+                if not 1 <= max_nodes <= MAX_NODES:
+                    raise EnglishError(f"The search node limit must be from 1 to {MAX_NODES}.", child, teach="fit")
+            elif limit_row:
+                if child.children:
+                    raise EnglishError("Horizon rows cannot contain nested steps.", child, teach="sentence_form")
+                name, limit = limit_row.groups()
+                if name in action_limits:
+                    raise EnglishError(f'Action "{name}" repeats its use limit.', child, teach="taken")
+                action_limits[name] = (int(limit), child)
+            elif used_row:
+                if child.children:
+                    raise EnglishError("Horizon rows cannot contain nested steps.", child, teach="sentence_form")
+                name, count = used_row.groups()
+                if name in already_used:
+                    raise EnglishError(f'Action "{name}" repeats its already-used count.', child, teach="taken")
+                already_used[name] = (int(count), child)
+            else:
+                raise EnglishError(
+                    'Use Option, Each step, Stay safe when, Stop when, Score by, Reward by, action-use, or Search at most clauses.',
+                    child, teach="sentence_form",
+                )
+
+    _reject_external_effects(cb.effects, line)
+    if asks_a_model(cb):
+        raise EnglishError(
+            'Inside "Look ahead:", options and rules cannot call a verb or workout that asks a model or judge.',
+            line, teach="counterfactual",
+        )
+
+    if not options:
+        raise EnglishError('A stateful horizon needs at least one Option "<name>": block.', line, teach="fit")
+    if score_expr is None and reward_expr is None:
+        raise EnglishError('A stateful horizon needs "Score by <value>." or "Reward by <value>.".', line, teach="fit")
+    if max_nodes is None:
+        raise EnglishError("State the finite search limit with: Search at most <number> states.", line, teach="fit")
+
+    action_names = tuple(sorted(options.keys(), key=lambda item: (item.casefold(), item)))
+    limits_map = {}
+    for name, (limit, origin_line) in action_limits.items():
+        if name not in options:
+            raise EnglishError(f"Action-use limit names undeclared option {name!r}.", origin_line, teach="fit")
+        if not 0 <= limit <= horizon:
+            raise EnglishError(f"Action-use limits must be from 0 to the horizon ({horizon}).", origin_line, teach="fit")
+        limits_map[name] = limit
+    uses_map = {}
+    for name, (count, origin_line) in already_used.items():
+        if name not in limits_map:
+            raise EnglishError(f"Already-used count for {name!r} needs an action-use limit.", origin_line, teach="fit")
+        if not 0 <= count <= limits_map[name]:
+            raise EnglishError(f"Already-used count for {name!r} must be from 0 to its action-use limit.", origin_line, teach="fit")
+        uses_map[name] = count
+
+    limit_vector = tuple(limits_map.get(name, horizon) for name in action_names)
+    constrained_indices = tuple(i for i, name in enumerate(action_names) if name in limits_map)
+    constrained_index_map = {action_idx: pos for pos, action_idx in enumerate(constrained_indices)}
+    use_vector = tuple(uses_map.get(action_names[i], 0) for i in constrained_indices)
+    option_bodies = tuple(options[name] for name in action_names)
+    each_steps = each_step_body or ()
+    safe_fns = tuple(safety_conds)
+    stop_fns = tuple(stop_conds)
+    run_block = c.run_block
+
+    names = (" ".join(header[2].casefold().split()), " ".join(header[3].casefold().split()))
+    leading = len(line.text) - len(line.text.lstrip())
+    bindings = bind_result_outputs(
+        c, s, line,
+        tuple((name, type_, leading + header.start(index + 2), leading + header.end(index + 2))
+              for index, (name, type_) in enumerate(((names[0], "text?"), (names[1], score_opt_type))))
+    )
+    for binding in bindings:
+        if saw_protected is not None:
+            binding.protected = True
+            binding.protected_from = saw_protected
+        if saw_opinion is not None:
+            binding.integrity = "opinion"
+            binding.integrity_from = saw_opinion
+
+    def _eval_exact_val(fn, env):
+        try:
+            return _exact(fn(env), "Horizon score")
+        except InformationError as error:
+            raise EnglishError(str(error), line, stage="run", recoverable=True, teach="fit") from None
+
+    def _is_safe(env):
+        for cond in safe_fns:
+            if not bool(cond(env)):
+                return False
+        return True
+
+    def _is_terminal(env):
+        return any(bool(cond(env)) for cond in stop_fns)
+
+    def execute(env):
+        world = env.world
+        expanded = 0
+        memo = {}
+        remembered = _remembered(world)
+
+        class _Limit(Exception):
+            pass
+
+        def solve(remaining, uses):
+            nonlocal expanded
+            state_key = _world_state_key(world, env) if _remembered(world) == remembered else None
+            memo_key = (state_key, remaining, uses) if state_key is not None else None
+            if memo_key is not None and memo_key in memo:
+                return memo[memo_key]
+            if expanded >= max_nodes:
+                raise _Limit
+            expanded += 1
+            if _is_terminal(env) or remaining == 0:
+                val = _eval_exact_val(score_expr, env) if score_expr is not None else Fraction(0)
+                result = (val, ())
+                if memo_key is not None:
+                    memo[memo_key] = result
+                return result
+            best = None
+            for index, name in enumerate(action_names):
+                cpos = constrained_index_map.get(index)
+                if cpos is not None and uses[cpos] >= limit_vector[index]:
+                    continue
+                restore_step = world.snapshot(env)
+                try:
+                    try:
+                        if option_bodies[index]:
+                            run_block(option_bodies[index], Env(env))
+                        if each_steps:
+                            run_block(each_steps, Env(env))
+                    except EnglishError as error:
+                        if error.key == "no_model":
+                            raise EnglishError(
+                                'Inside "Look ahead:", options and rules cannot call a model or judge.',
+                                line, stage="run", recoverable=False, teach="counterfactual",
+                            ) from None
+                        if error.recoverable:
+                            continue
+                        raise
+                    if not _is_safe(env):
+                        continue
+                    step_reward = _eval_exact_val(reward_expr, env) if reward_expr is not None else Fraction(0)
+                    if cpos is not None:
+                        next_uses = uses[:cpos] + (uses[cpos] + 1,) + uses[cpos + 1:]
+                    else:
+                        next_uses = uses
+                    future = solve(remaining - 1, next_uses)
+                    if future is None:
+                        continue
+                    total = step_reward + future[0]
+                    path = (name,) + future[1]
+                    key_pair = tuple((item.casefold(), item) for item in path)
+                    if best is None or total > best[0] or (total == best[0] and key_pair < best[2]):
+                        best = (total, path, key_pair)
+                finally:
+                    restore_step()
+            result = None if best is None else (best[0], best[1])
+            if memo_key is not None:
+                memo[memo_key] = result
+            return result
+
+        with dry_run(world, env):
+            if not _is_safe(env):
+                choice = None
+            else:
+                try:
+                    choice = solve(horizon, use_vector)
+                except _Limit:
+                    raise EnglishError(
+                        "The horizon search reached its state limit; optimality is not proved and no result was stored.",
+                        line, stage="run", recoverable=True, problem="bounded search", teach="search_limit",
+                    ) from None
+
+        if choice is None or not choice[1]:
+            env.vars[bindings[0].slot] = None
+            env.vars[bindings[1].slot] = choice[0] if choice is not None else None
+        else:
+            env.vars[bindings[0].slot] = choice[1][0]
+            env.vars[bindings[1].slot] = choice[0]
+
+    execute.sym = SOpaque("the bounded stateful horizon plan is not expanded into prover decisions", line)
+    return execute
 
 
 def plan(c, s):
+    stateful_header = _STATEFUL_PLAN_HEADER.fullmatch(s.line.text.strip())
+    if stateful_header is not None:
+        return _plan_stateful(c, s, stateful_header)
     from ._information import bind_result_outputs
     from .prover import SOpaque
 

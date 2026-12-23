@@ -1,6 +1,17 @@
-from ._realities import MAX_ACTIONS, MAX_REALITIES, CandidateAction, Evidence, FieldIs, create, prune, appropriate_in_all
+from ._realities import (
+    MAX_ACTIONS,
+    MAX_REALITIES,
+    CandidateAction,
+    Evidence,
+    ExecutableAction,
+    FieldIs,
+    appropriate_in_all,
+    create,
+    evaluate_executable_actions,
+    prune,
+)
 from ._snapshot_syntax import SNAPSHOT
-from .lexer import Token
+from .lexer import EnglishError, Token
 from .prover import SOpaque
 
 
@@ -207,6 +218,178 @@ def _parse_action_row(compiler, line):
     return label.value, owner.fn, field_name, expected, integrity, integrity_from, field_deps
 
 
+def _is_fallback_line(line):
+    toks = [tok for tok in line.tokens if tok.kind != "END"]
+    if line.terminator != ":":
+        return False
+    words = tuple(tok.low for tok in toks if tok.kind == "WORD")
+    if len(words) != len(toks):
+        return False
+    return words in (
+        ("if", "no", "single", "action", "fits", "every", "reality"),
+        ("if", "none", "fits"),
+    )
+
+
+def _is_safe_when_line(line):
+    toks = [tok for tok in line.tokens if tok.kind != "END"]
+    return (
+        line.terminator == "."
+        and len(toks) >= 3
+        and toks[0].is_word("safe")
+        and toks[1].is_word("when")
+    )
+
+
+def _reject_reality_action_effects(compiler, eff, line, saw_protected):
+    for cat in ("model", "judge", "web", "files"):
+        if cat in getattr(eff, "direct_effects", {}):
+            raise EnglishError(
+                'A reality action cannot contact the web, write files, or call a model or judge.',
+                line, teach="counterfactual",
+            )
+    if getattr(eff, "direct_asks_user", None) is not None:
+        raise EnglishError("A reality action cannot ask the user.", line, teach="counterfactual")
+    if getattr(eff, "direct_reads_external", None) is not None:
+        raise EnglishError("A reality action cannot read external sources.", line, teach="counterfactual")
+    if saw_protected is not None or getattr(eff, "protected_oracle", False):
+        raise EnglishError("Reality actions cannot inspect private or forgettable fields.", line, teach="privacy")
+    for key, _ in getattr(eff, "reads", ()):
+        if key[0] == "field":
+            kind_name, field_name = key[1], key[2]
+            ancestors = compiler.ancestors(kind_name) if kind_name in compiler.kinds else ()
+            if (any(field_name in compiler.kinds[anc].private_fields for anc in ancestors if anc in compiler.kinds)
+                    or field_name in compiler.forgettable_fields(kind_name)):
+                raise EnglishError("Reality actions cannot inspect private or forgettable fields.", line, teach="privacy")
+
+
+def _compile_executable_actions(compiler, lines, index, line, sentence, name, names, reality_binding):
+    from ._counterfactual_syntax import asks_a_model, imagined_block
+    from .compiler import Effects, LIST, Scope, Sentence
+
+    fallback_line = lines[index + 1] if index + 1 < len(lines) and _is_fallback_line(lines[index + 1]) else None
+    if fallback_line is None:
+        sentence.fail(
+            'Executable reality actions need an explicit fallback block: "If no single action fits every reality:".',
+            sentence.toks[0], teach="sentence_form",
+        )
+
+    saved_present = compiler.present
+    action_defs = []
+    block_safe_checks = []
+    labels = set()
+    query_integrity = reality_binding.integrity
+    query_integrity_from = reality_binding.integrity_from
+
+    with imagined_block(compiler, "Realities:", line) as cb:
+        for child in line.children:
+            compiler.line = child
+            if compiler.linting(child):
+                compiler.lint.capital(child)
+            if _is_safe_when_line(child):
+                if child.children:
+                    Sentence(child).fail('"Safe when" cannot contain nested steps.')
+                scratch = Effects()
+                compiler.effects = scratch
+                compiler.recorders = [scratch]
+                compiler.present = saved_present
+                cs = Sentence(child, list(child.tokens[2:]))
+                cond = compiler.condition(cs)
+                compiler.end(cs)
+                _reject_reality_action_effects(
+                    compiler, scratch, child,
+                    getattr(cond, "protected_from", None) if getattr(cond, "protected", False) else None,
+                )
+                if getattr(cond, "integrity", None) == "opinion":
+                    query_integrity = "opinion"
+                    query_integrity_from = getattr(cond, "integrity_from", None) or "a model opinion"
+                block_safe_checks.append(cond.fn)
+                continue
+
+            row = Sentence(child)
+            label_tok = row.next()
+            if label_tok.kind != "STRING" or type(label_tok.value) is not str or not label_tok.value.strip():
+                row.fail('An action label is plain quoted text, such as "Issue refund":.')
+            if child.terminator != ":" or not child.children:
+                row.fail('Write each executable action as "<label>:" followed by indented steps.')
+            compiler.end(row)
+            label = label_tok.value
+            if label in labels:
+                row.fail("Candidate action labels must be unique.")
+            if len(action_defs) >= MAX_ACTIONS:
+                row.fail(f"An action catalog can list at most {MAX_ACTIONS} candidates.")
+            labels.add(label)
+
+            scratch = Effects()
+            compiler.effects = scratch
+            compiler.recorders = [scratch]
+            compiler.present = saved_present
+            compiler.trying += 1
+            compiler.try_saw_protected_stack.append(None)
+            compiler.try_saw_opinion_stack.append(None)
+            try:
+                body = tuple(compiler.block(child.children, Scope(compiler.scope)))
+            finally:
+                compiler.trying -= 1
+                bp = compiler.try_saw_protected_stack.pop()
+                bo = compiler.try_saw_opinion_stack.pop()
+            _reject_reality_action_effects(compiler, scratch, child, bp)
+            if bo is not None:
+                query_integrity = "opinion"
+                query_integrity_from = bo
+            action_defs.append((label, body))
+
+    _reject_reality_action_effects(compiler, cb.effects, line, None)
+    if asks_a_model(cb):
+        raise EnglishError(
+            "A reality action cannot call a verb or workout that asks a model or judge.",
+            line, teach="counterfactual",
+        )
+
+    if not action_defs:
+        sentence.fail("List at least one executable candidate action underneath the heading.")
+
+    from . import _policy_syntax
+    query_integrity, query_integrity_from = _policy_syntax.min_integrity(
+        query_integrity, query_integrity_from, "unverified", "a saved reality",
+    )
+
+    compiler.line = fallback_line
+    if compiler.linting(fallback_line):
+        compiler.lint.capital(fallback_line)
+    fs = Sentence(fallback_line)
+    compiler.needs_block(fs, True)
+    fallback_steps = tuple(compiler.block(fallback_line.children))
+
+    run_block = compiler.run_block
+    safe_tuple = tuple(block_safe_checks)
+    executable = tuple(
+        ExecutableAction(label, (lambda sim_env, body=body: run_block(body, sim_env)), safe_tuple)
+        for label, body in action_defs
+    )
+    reality_slot = reality_binding.slot
+
+    def value_fn(env):
+        accepted = evaluate_executable_actions(env.world, env, env.get(reality_slot), executable)
+        return [action.label for action in accepted]
+
+    bind_step = _bind(
+        compiler, sentence, name, names, LIST + "text", line, value_fn,
+        "the executable actions safe in every remaining reality",
+        integrity=query_integrity, integrity_from=query_integrity_from,
+        field_deps=reality_binding.field_deps,
+    )
+    out_slot = compiler.slot(name, compiler.unit) if compiler.scope is compiler.globals else name
+
+    def combined(env):
+        bind_step(env)
+        if not env.vars[out_slot]:
+            run_block(fallback_steps, env)
+
+    combined.sym = SOpaque("executable reality actions with explicit fallback", line)
+    return index + 2, combined
+
+
 def compile_actions(compiler, lines, index):
     from .compiler import LIST, Sentence
     line = lines[index]
@@ -243,6 +426,11 @@ def compile_actions(compiler, lines, index):
     compiler.needs_block(sentence, True)
     if not line.children:
         sentence.fail("List at least one candidate action underneath the heading.")
+
+    has_executable = any(child.terminator == ":" or _is_safe_when_line(child) for child in line.children)
+    if has_executable:
+        return _compile_executable_actions(compiler, lines, index, line, sentence, name, names, reality_binding)
+
     if len(line.children) > MAX_ACTIONS:
         sentence.fail(f"An action catalog can list at most {MAX_ACTIONS} candidates.")
     declarations = []
@@ -271,6 +459,23 @@ def compile_actions(compiler, lines, index):
                      [action.label for action in _safe_actions(env, slot, declarations)],
                  "the actions safe in every remaining reality", integrity=query_integrity,
                  integrity_from=query_integrity_from, field_deps=query_field_deps)
+    if index + 1 < len(lines) and _is_fallback_line(lines[index + 1]):
+        fallback_line = lines[index + 1]
+        compiler.line = fallback_line
+        if compiler.linting(fallback_line):
+            compiler.lint.capital(fallback_line)
+        compiler.needs_block(Sentence(fallback_line), True)
+        fallback_steps = tuple(compiler.block(fallback_line.children))
+        out_slot = compiler.slot(name, compiler.unit) if compiler.scope is compiler.globals else name
+        run_block = compiler.run_block
+
+        def combined(env):
+            step(env)
+            if not env.vars[out_slot]:
+                run_block(fallback_steps, env)
+
+        combined.sym = SOpaque("reality action checks with explicit fallback", line)
+        return index + 2, combined
     return index + 1, step
 
 

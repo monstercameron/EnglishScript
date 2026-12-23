@@ -6005,7 +6005,7 @@ class Compiler:
                 expr = Expr(kind, lambda env: value, literal=True)
                 expr.sym = SConst(value, kind)
         elif (getattr(s.line, "math_symbols", False) and tok.kind == "WORD"
-              and tok.low in ("normal", "uniform", "discrete", "p") and s.peek(1).is_punct("(")
+              and tok.low in ("normal", "uniform", "discrete", "mixture", "p") and s.peek(1).is_punct("(")
               and s.peek(1).col == tok.end):
             from ._distributions import read_primary
             expr = read_primary(self, s)

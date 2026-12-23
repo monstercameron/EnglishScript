@@ -77,6 +77,13 @@ class CandidateAction:
     requirements: tuple[object, ...]
 
 
+@dataclass(frozen=True)
+class ExecutableAction:
+    label: str
+    run_fn: object
+    safe_checks: tuple[object, ...] = ()
+
+
 class NoSurvivingReality(EnglishError):
     def __init__(self, source, decisions):
         super().__init__(f'No surviving reality after evidence from "{source}".', stage="run", recoverable=True)
@@ -257,3 +264,42 @@ def appropriate_in_all(reality_set, actions):
                for reality in reality_set.realities):
             accepted.append(action)
     return tuple(accepted)
+
+
+def evaluate_executable_actions(world, env, reality_set, actions):
+    """Simulate each executable action in every surviving reality without mutating the real world."""
+    _validate_set(reality_set)
+    candidates = _sequence(actions, MAX_ACTIONS, "An action catalog")
+    labels = set()
+    for action in candidates:
+        if type(action) is not ExecutableAction or not callable(action.run_fn):
+            _fail("Each executable candidate action needs a label and steps.")
+        label = _text(action.label, "action label")
+        if label in labels:
+            _fail("Action labels must be unique.")
+        labels.add(label)
+
+    return tuple(action for action in candidates
+                 if all(_fits(world, env, reality.snapshot, action) for reality in reality_set.realities))
+
+
+def _fits(world, env, snapshot, action):
+    """Whether the action works in one reality; the real world is left alone."""
+    from ._counterfactual_syntax import dry_run
+    from .runtime import Env
+
+    named, provenance = dict(world.globals.vars), dict(world.globals.provenance)
+    with dry_run(world, env, tuple(thing for _, thing in snapshot._entity_refs)):
+        _snapshots.restore(world, snapshot)
+        for slot in named.keys() - world.globals.vars.keys():
+            world.globals.vars[slot] = named[slot]
+            if slot in provenance:
+                world.globals.provenance[slot] = provenance[slot]
+        imagined = Env(env)
+        try:
+            action.run_fn(imagined)
+            return all(bool(check(imagined)) for check in action.safe_checks)
+        except EnglishError as error:
+            if not error.recoverable or error.key == "no_model":
+                raise
+            return False

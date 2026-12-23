@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 from . import _policy_syntax as policy_syntax
@@ -376,6 +377,63 @@ def check_imagined_effect_calls(c, linting=False):
                 c.lint.add(error, "error")
         else:
             raise errors[0]
+
+
+@contextmanager
+def dry_run(world, env, extra_things=()):
+    """Show nothing, ask nobody, and put every change back afterwards."""
+    restore = world.snapshot(env, extra_things=extra_things)
+    hosts = ("out", "err", "web", "ask", "model", "judge", "judges", "model_tainted")
+    kept = {name: getattr(world, name) for name in hosts}
+    names = [(thing, thing.name) for things in (*world.things.values(), extra_things) for thing in things]
+    answers, traces, actors = dict(world.answers), list(world.tool_traces), list(world.actor_stack)
+    handlers = {effect: list(stack) for effect, stack in world.handler_stacks.items()}
+    world.out = world.err = lambda _: None
+    world.web = world.ask = world.model = world.judge = world.judges = None
+    world.handler_stacks = {effect: list(stack) for effect, stack in handlers.items()
+                            if effect not in ("model", "judge", "web", "ask", "files")}
+    try:
+        yield
+    finally:
+        restore()
+        for thing, name in names:
+            thing.name = name
+        for name, value in kept.items():
+            setattr(world, name, value)
+        world.answers, world.tool_traces, world.actor_stack = answers, traces, actors
+        world.handler_stacks = handlers
+
+
+@contextmanager
+def imagined_block(c, label, line):
+    """Compile the sentences inside as imagined ones: their effects are checked apart from the program's."""
+    block = CounterfactualBlock(label, line, outer_binding_ids=_visible_binding_ids(c.scope))
+    c.counterfactual_blocks.append(block)
+    names = ("present", "effects", "recorders", "counterfactual_return", "loops", "current_find_effects")
+    kept = {name: getattr(c, name) for name in names}
+    block.effects = c._make_find_effects(c.scope)
+    c.counterfactual_stack.append(block)
+    c.counterfactual_return, c.loops, c.current_find_effects = None, [], block.effects
+    try:
+        yield block
+    finally:
+        c.counterfactual_stack.pop()
+        for name, value in kept.items():
+            setattr(c, name, value)
+
+
+def asks_a_model(block):
+    """Whether a verb or worked-out value the block uses asks a model or a judge, however deep."""
+    seen, waiting = set(), [block]
+    while waiting:
+        used = waiting.pop()
+        if id(used) in seen:
+            continue
+        seen.add(id(used))
+        if {"model", "judge"} & set(getattr(used, "direct_effects", ())):
+            return True
+        waiting.extend(entry[0] for name in ("called_procs", "called_workouts") for entry in getattr(used, name, ()))
+    return False
 
 
 def _visible_binding_ids(scope):

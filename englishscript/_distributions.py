@@ -26,6 +26,8 @@ def _independent_sum_expr(c, s, first, second):
     from .prover import SConst
 
     span = (first.span[0], second.span[1])
+    if _is_empirical_expr(c, first) or _is_empirical_expr(c, second):
+        s.fail_span("A Judge chance is empirical and cannot enter an independent sum.", span, teach="fit")
     if first.integrity != "verified" or second.integrity != "verified":
         s.fail_span("An analytical distribution needs verified input.", span, teach="evidence")
     if not first.type.startswith(_DISTRIBUTION_TYPE) or first.type != second.type:
@@ -54,59 +56,154 @@ def _independent_sum_expr(c, s, first, second):
     return result
 
 
+def _is_empirical_expr(c, expr):
+    direct = expr.key is not None and c.chance_key(expr.key) in c.present
+    judged = expr.integrity == "opinion"
+    target = getattr(expr, "target", None)
+    cached = (
+        isinstance(target, tuple)
+        and len(target) >= 4
+        and target[0] == "field"
+        and (target[3].name, target[2]) in c.opinion_fields
+    )
+    return direct or judged or cached
+
+
+def _require_verified_expr(s, expr, role):
+    if expr.integrity != "verified":
+        origin = expr.integrity_from or "an unknown source"
+        s.fail_span(
+            f"An analytical {role} needs verified input; {origin} is {expr.integrity}.",
+            expr.span,
+            teach="evidence",
+        )
+
+
+def _mixture_expr(c, s, start_tok):
+    from .compiler import Expr
+    from .prover import SConst
+
+    components = []
+    weights = []
+    inputs = []
+    unit = None
+    while True:
+        component = _read_dist_arg(c, s)
+        c.need(s, component)
+        if _is_empirical_expr(c, component):
+            s.fail_span("A Judge chance is empirical and cannot enter an analytical mixture.", component.span, teach="fit")
+        _require_verified_expr(s, component, "mixture component")
+        if not component.type.startswith(_DISTRIBUTION_TYPE):
+            s.fail_span("Every Mixture component must be a declared analytical distribution.", component.span, teach="fit")
+        comp_unit = component.type[len(_DISTRIBUTION_TYPE):]
+        if unit is None:
+            unit = comp_unit
+        elif comp_unit != unit:
+            s.fail_span(f"Every Mixture component must use the same {unit} unit.", component.span, teach="fit")
+        s.expect_word("at")
+        weight = c.expr(s)
+        c.need(s, weight)
+        if _is_empirical_expr(c, weight):
+            s.fail_span("A Judge chance is empirical and cannot weight an analytical mixture.", weight.span, teach="fit")
+        _require_verified_expr(s, weight, "mixture weight")
+        if c.base_prim(weight.type) != "percent":
+            s.fail_span("Every Mixture weight must be a literal percentage.", weight.span, teach="fit")
+        if not weight.literal:
+            s.fail_span("Every Mixture weight must be a verified literal percentage.", weight.span, teach="evidence")
+        probability = Fraction(weight.fn(None))
+        if probability < 0:
+            s.fail_span("A Mixture weight cannot be negative.", weight.span, teach="fit")
+        components.append(component)
+        weights.append(probability)
+        inputs.extend((component, weight))
+        if not s.eat_punct(","):
+            break
+    s.expect_punct(")")
+    span = (start_tok.col, s.prev_end(start_tok.end))
+    if sum(weights, Fraction(0)) != 1:
+        s.fail_span("Mixture weights must sum exactly to 100%.", span, teach="fit")
+    if len(components) > _MAX_DISTRIBUTION_OUTCOMES:
+        s.fail_span(f"A Mixture can contain at most {_MAX_DISTRIBUTION_OUTCOMES} components.", span, teach="fit")
+    comp_fns = tuple(comp.fn for comp in components)
+    weight_tuple = tuple(weights)
+    distribution_type = _DISTRIBUTION_TYPE + unit
+
+    def build_mixture(env):
+        try:
+            return mixture(tuple(fn(env) for fn in comp_fns), weight_tuple)
+        except (TypeError, ValueError) as error:
+            if env is None:
+                raise
+            from .lexer import EnglishError
+            raise EnglishError(str(error), stage="run", recoverable=True, teach="fit") from None
+
+    result = Expr(distribution_type, build_mixture, literal=all(comp.literal for comp in components))
+    c.propagate_privacy(result, *inputs)
+    if result.literal:
+        try:
+            distribution = build_mixture(None)
+        except (TypeError, ValueError) as error:
+            s.fail_span(str(error), span, teach="fit")
+        result.fn = lambda env, distribution=distribution: distribution
+        result.sym = SConst(distribution, distribution_type)
+    return result
+
+
+def _read_dist_arg(c, s):
+    if s.peek().is_punct("("):
+        after = s.peek(1)
+        if (
+            (after.kind == "WORD" and after.is_word("mixture")
+             and s.peek(2).is_punct("(") and s.peek(2).col == after.end)
+            or (after.is_word("independent") and s.peek(2).is_word("sum") and s.peek(3).is_word("of"))
+        ):
+            s.next()
+            inner = _read_dist_arg(c, s)
+            s.expect_punct(")")
+            return inner
+    tok = s.peek()
+    if tok.is_word("mixture") and s.peek(1).is_punct("(") and s.peek(1).col == tok.end:
+        return read_primary(c, s)
+    if s.at_words("independent", "sum", "of"):
+        s.next()
+        s.next()
+        s.next()
+        first = _read_dist_arg(c, s)
+        c.need(s, first)
+        s.expect_word("and")
+        second = _read_dist_arg(c, s)
+        c.need(s, second)
+        return _independent_sum_expr(c, s, first, second)
+    return c.expr(s)
+
+
 def read_primary(c, s):
     tok = s.peek()
     if tok.kind != "WORD" or not s.peek(1).is_punct("(") or s.peek(1).col != tok.end:
         return None
     name = tok.text.casefold()
-    if name not in ("normal", "uniform", "discrete", "p"):
+    if name not in ("normal", "uniform", "discrete", "mixture", "p"):
         return None
     from .compiler import Expr
-    from .prover import SConst
-
-    def is_empirical(expr):
-        direct = expr.key is not None and c.chance_key(expr.key) in c.present
-        judged = expr.integrity == "opinion"
-        target = getattr(expr, "target", None)
-        cached = (
-            isinstance(target, tuple)
-            and len(target) >= 4
-            and target[0] == "field"
-            and (target[3].name, target[2]) in c.opinion_fields
-        )
-        return direct or judged or cached
-
-    def require_verified(expr, role):
-        if expr.integrity != "verified":
-            origin = expr.integrity_from or "an unknown source"
-            s.fail_span(
-                f"An analytical {role} needs verified input; {origin} is {expr.integrity}.",
-                expr.span,
-                teach="evidence",
-            )
+    from .prover import SConst, SVar
 
     s.next()
     s.expect_punct("(")
-    if name == "p" and s.at_words("independent", "sum", "of"):
-        s.next()
-        s.next()
-        s.next()
-        first = c.expr(s)
-        c.need(s, first)
-        s.expect_word("and")
-        second = c.expr(s)
-        c.need(s, second)
-        first = _independent_sum_expr(c, s, first, second)
+    if name == "mixture":
+        return _mixture_expr(c, s, tok)
+    if name == "p":
+        first = _read_dist_arg(c, s)
     elif name == "discrete":
         probabilities = []
         outcome_fns = []
         inputs = []
         unit = None
-        origin = object()
         while True:
             outcome = c.expr(s)
             c.need(s, outcome)
-            require_verified(outcome, "discrete outcome")
+            if _is_empirical_expr(c, outcome):
+                s.fail_span("A Judge chance is empirical and cannot define a discrete distribution.", outcome.span, teach="fit")
+            _require_verified_expr(s, outcome, "discrete outcome")
             outcome_unit = c.base_prim(outcome.type)
             if unit is None:
                 unit = outcome_unit
@@ -118,7 +215,9 @@ def read_primary(c, s):
             s.expect_word("at")
             weight = c.expr(s)
             c.need(s, weight)
-            require_verified(weight, "discrete probability")
+            if _is_empirical_expr(c, weight):
+                s.fail_span("A Judge chance is empirical and cannot weight a discrete distribution.", weight.span, teach="fit")
+            _require_verified_expr(s, weight, "discrete probability")
             if c.base_prim(weight.type) != "percent":
                 s.fail_span("Every Discrete weight must be a literal percentage.", weight.span, teach="fit")
             if not weight.literal:
@@ -139,7 +238,7 @@ def read_primary(c, s):
         distribution_type = _DISTRIBUTION_TYPE + unit
 
         def build_discrete(env):
-            return DiscreteDistribution(tuple(fn(env) for fn in outcome_fns), tuple(probabilities), unit, (origin,))
+            return DiscreteDistribution(tuple(fn(env) for fn in outcome_fns), tuple(probabilities), unit)
 
         result = Expr(distribution_type, build_discrete, literal=all(value.literal for value in inputs[::2]))
         c.propagate_privacy(result, *inputs)
@@ -159,10 +258,10 @@ def read_primary(c, s):
     c.need(s, second)
     s.expect_punct(")")
     if name == "p":
-        if is_empirical(first) or is_empirical(second):
+        if _is_empirical_expr(c, first) or _is_empirical_expr(c, second):
             s.fail_span("A Judge chance is empirical and cannot enter an analytical probability calculation.", first.span, teach="fit")
-        require_verified(first, "probability")
-        require_verified(second, "probability threshold")
+        _require_verified_expr(s, first, "probability")
+        _require_verified_expr(s, second, "probability threshold")
         if not first.type.startswith(_DISTRIBUTION_TYPE):
             s.fail_span("P needs an explicitly declared analytical distribution; a Judge chance is empirical.", first.span, teach="fit")
         unit = first.type[len(_DISTRIBUTION_TYPE):]
@@ -175,15 +274,21 @@ def read_primary(c, s):
 
         result = Expr(_FORMAL_PROBABILITY_TYPE, probability)
         c.propagate_privacy(result, first, second)
-        if isinstance(first.sym, SConst) and isinstance(first.sym.value, (NormalDistribution, UniformDistribution, UniformSumDistribution, DiscreteDistribution)) and second.sym is not None:
+        supported_syms = (
+            NormalDistribution, UniformDistribution, UniformSumDistribution,
+            DiscreteDistribution, DiscreteUniformSumDistribution, MixtureDistribution,
+        )
+        if isinstance(first.sym, SConst) and isinstance(first.sym.value, supported_syms) and second.sym is not None:
             result.sym = AnalyticalProbabilitySym(first.sym.value, second.sym)
+        elif isinstance(first.sym, SVar) and second.sym is not None:
+            result.sym = AnalyticalProbabilitySym(first.sym, second.sym)
         return result
     left_unit = c.base_prim(first.type)
     right_unit = c.base_prim(second.type)
-    if is_empirical(first) or is_empirical(second):
+    if _is_empirical_expr(c, first) or _is_empirical_expr(c, second):
         s.fail_span("A Judge chance is empirical and cannot define an analytical distribution.", first.span, teach="fit")
-    require_verified(first, "distribution")
-    require_verified(second, "distribution")
+    _require_verified_expr(s, first, "distribution")
+    _require_verified_expr(s, second, "distribution")
     allowed = {"number", "time", "money", "percent"}
     if left_unit != right_unit or not (left_unit in allowed or c.is_measure_type(left_unit)):
         s.fail_span(f"{name.capitalize()} needs two values with the same numeric unit.", (first.span[0], second.span[1]), teach="fit")
@@ -207,36 +312,114 @@ def read_primary(c, s):
     return result
 
 
-def normal_find_comparison(node):
-    from .prover import SCmp, SConst
+def _support_bounds(distribution):
+    if isinstance(distribution, DiscreteDistribution):
+        return distribution.outcomes[0], distribution.outcomes[-1]
+    if isinstance(distribution, UniformDistribution):
+        return distribution.lower, distribution.upper
+    if isinstance(distribution, UniformSumDistribution):
+        return (
+            sum((lo for lo, _ in distribution.bounds), Fraction(0)),
+            sum((hi for _, hi in distribution.bounds), Fraction(0)),
+        )
+    if isinstance(distribution, DiscreteUniformSumDistribution):
+        return (
+            distribution.outcomes[0] + sum((lo for lo, _ in distribution.bounds), Fraction(0)),
+            distribution.outcomes[-1] + sum((hi for _, hi in distribution.bounds), Fraction(0)),
+        )
+    if isinstance(distribution, NormalDistribution):
+        return (distribution.mean, distribution.mean) if distribution.standard_deviation == 0 else None
+    if isinstance(distribution, MixtureDistribution):
+        parts = [_support_bounds(comp) for comp in distribution.components]
+        if any(part is None for part in parts):
+            return None
+        return min(part[0] for part in parts), max(part[1] for part in parts)
+    return None
+
+
+def distribution_quantile_upper(distribution, confidence):
+    confidence = Fraction(confidence)
+    if not 0 < confidence <= 1:
+        raise ValueError("confidence must be greater than 0 and at most 1")
+    if isinstance(distribution, DiscreteDistribution):
+        cumulative = Fraction(0)
+        for outcome, weight in zip(distribution.outcomes, distribution.probabilities):
+            cumulative += weight
+            if cumulative >= confidence:
+                return outcome
+        return distribution.outcomes[-1]
+    if isinstance(distribution, UniformDistribution):
+        return distribution.lower + confidence * (distribution.upper - distribution.lower)
+    if isinstance(distribution, NormalDistribution):
+        if distribution.standard_deviation == 0:
+            return distribution.mean
+        quantile = normal_quantile_upper(confidence)
+        return distribution.mean + distribution.standard_deviation * quantile
+    bounds = _support_bounds(distribution)
+    if bounds is not None:
+        low, high = bounds
+        if confidence == 1 or low == high:
+            return high
+        if probability_at_most(distribution, low).lower >= confidence:
+            return low
+    else:
+        if confidence == 1:
+            raise ValueError("an unbounded distribution cannot reach 100% at a finite threshold")
+        lows, highs = [], []
+        for comp in distribution.components:
+            comp_bounds = _support_bounds(comp)
+            if comp_bounds is not None:
+                lows.append(comp_bounds[0])
+                highs.append(comp_bounds[1])
+            else:
+                lows.append(comp.mean - comp.standard_deviation)
+                highs.append(comp.mean + comp.standard_deviation * normal_quantile_upper(confidence))
+        low = min(lows)
+        high = max(highs)
+        step = max(Fraction(1), high - low)
+        while probability_at_most(distribution, low).lower >= confidence:
+            low -= step
+            step *= 2
+            if step > Fraction(10 ** 9):
+                raise ValueError("distribution quantile search exceeded range")
+        step = max(Fraction(1), high - low)
+        while probability_at_most(distribution, high).lower < confidence:
+            high += step
+            step *= 2
+            if step > Fraction(10 ** 9):
+                raise ValueError("distribution quantile search exceeded range")
+    tolerance = Fraction(1, 10 ** 6)
+    while high - low > tolerance:
+        middle = (low + high) / 2
+        if probability_at_most(distribution, middle).lower >= confidence:
+            high = middle
+        else:
+            low = middle
+    if probability_at_most(distribution, high).lower < confidence:
+        raise ValueError("failed to certify outward quantile upper bound")
+    return high
+
+
+def normal_find_comparison(node, env=None):
+    from .prover import SCmp, SConst, SVar
     if not isinstance(node, SCmp) or node.op != ">=":
         return None
     probability = node.left
     threshold = node.right
-    if isinstance(probability, AnalyticalProbabilitySym) and isinstance(probability.distribution, DiscreteDistribution):
-        if not isinstance(threshold, SConst) or threshold.type_ != "percent":
-            return None
-        confidence = Fraction(threshold.value)
-        if not 0 < confidence <= 1:
-            return None
-        cumulative = Fraction(0)
-        for outcome, weight in zip(probability.distribution.outcomes, probability.distribution.probabilities):
-            cumulative += weight
-            if cumulative >= confidence:
-                return SCmp(">=", probability.threshold, SConst(outcome, probability.distribution.unit))
+    if not isinstance(probability, AnalyticalProbabilitySym):
         return None
-    if not isinstance(probability, AnalyticalProbabilitySym) or not isinstance(probability.distribution, NormalDistribution):
-        return None
+    distribution = probability.distribution
+    if isinstance(distribution, SVar):
+        if env is None:
+            return None
+        distribution = env.get(distribution.slot)
     if not isinstance(threshold, SConst) or threshold.type_ != "percent":
         return None
     try:
-        confidence = Fraction(threshold.value)
-        quantile = normal_quantile_upper(confidence)
+        bound = distribution_quantile_upper(distribution, Fraction(threshold.value))
     except (TypeError, ValueError, ZeroDivisionError):
         return None
-    bound = probability.distribution.mean + probability.distribution.standard_deviation * quantile
-    unit = probability.distribution.unit
-    return SCmp(">=", probability.threshold, SConst(bound, unit))
+    return SCmp(">=", probability.threshold, SConst(bound, distribution.unit))
 
 @dataclass(frozen=True)
 class ProbabilityInterval:
@@ -374,6 +557,72 @@ class DiscreteUniformSumDistribution:
 
 
 @dataclass(frozen=True)
+class MixtureDistribution:
+    components: tuple
+    weights: tuple
+    unit: str = "number"
+    sources: tuple = field(default=(), repr=False, compare=False)
+
+    def __post_init__(self):
+        base_types = (
+            NormalDistribution, UniformDistribution, UniformSumDistribution,
+            DiscreteDistribution, DiscreteUniformSumDistribution, MixtureDistribution,
+        )
+        raw_components = tuple(self.components)
+        raw_weights = tuple(Fraction(weight) for weight in self.weights)
+        if not raw_components or len(raw_components) != len(raw_weights):
+            raise ValueError("a mixture distribution needs matching, nonempty components and weights")
+        if any(weight < 0 for weight in raw_weights) or sum(raw_weights, Fraction(0)) != 1:
+            raise ValueError("mixture weights must be nonnegative and sum exactly to 1")
+        if not self.unit:
+            raise ValueError("a distribution needs an explicit unit")
+        flat_components = []
+        flat_weights = []
+        collected_sources = list(self.sources)
+        for component, weight in zip(raw_components, raw_weights):
+            if isinstance(component, EmpiricalChance):
+                raise TypeError("an empirical Judge chance cannot enter an analytical mixture")
+            if not isinstance(component, base_types):
+                raise TypeError("every mixture component must be a declared analytical distribution")
+            if component.unit != self.unit:
+                raise TypeError(f"mixture component unit {component.unit!r} does not match {self.unit!r}")
+            for source in component.sources:
+                if source not in collected_sources:
+                    collected_sources.append(source)
+            if weight == 0:
+                continue
+            if isinstance(component, MixtureDistribution):
+                for sub_comp, sub_weight in zip(component.components, component.weights):
+                    flat_components.append(sub_comp)
+                    flat_weights.append(weight * sub_weight)
+            else:
+                flat_components.append(component)
+                flat_weights.append(weight)
+        if not flat_components:
+            raise ValueError("a mixture distribution needs at least one positive-weight component")
+        if len(flat_components) > _MAX_DISTRIBUTION_OUTCOMES:
+            raise ValueError(f"a mixture can contain at most {_MAX_DISTRIBUTION_OUTCOMES} components")
+        object.__setattr__(self, "components", tuple(flat_components))
+        object.__setattr__(self, "weights", tuple(flat_weights))
+        object.__setattr__(self, "sources", tuple(collected_sources) or (object(),))
+
+    def __str__(self):
+        return f"a mixture of {len(self.components)} distributions in {self.unit}"
+
+
+def mixture(components, weights):
+    components = tuple(components)
+    if not components:
+        raise ValueError("a mixture distribution needs at least one component")
+    if isinstance(components[0], EmpiricalChance):
+        raise TypeError("an empirical Judge chance cannot enter an analytical mixture")
+    unit = getattr(components[0], "unit", None)
+    if not unit:
+        raise TypeError("every mixture component must be a declared analytical distribution")
+    return MixtureDistribution(components, weights, unit)
+
+
+@dataclass(frozen=True)
 class EmpiricalChance:
     value: Fraction
     source: str
@@ -392,21 +641,67 @@ class EmpiricalChance:
 def _threshold_for(distribution, threshold, unit):
     if isinstance(distribution, EmpiricalChance):
         raise TypeError("an empirical Judge chance is not an analytical distribution")
-    if not isinstance(distribution, (NormalDistribution, UniformDistribution, UniformSumDistribution, DiscreteDistribution, DiscreteUniformSumDistribution)):
+    if not isinstance(distribution, (NormalDistribution, UniformDistribution, UniformSumDistribution, DiscreteDistribution, DiscreteUniformSumDistribution, MixtureDistribution)):
         raise TypeError("probability needs an explicit analytical distribution")
     if unit is not None and unit != distribution.unit:
         raise TypeError(f"threshold unit {unit!r} does not match distribution unit {distribution.unit!r}")
     return Fraction(threshold)
 
 
+def _with_fresh_source(distribution):
+    origin = (object(),)
+    if isinstance(distribution, NormalDistribution):
+        return NormalDistribution(distribution.mean, distribution.standard_deviation, distribution.unit, origin)
+    if isinstance(distribution, UniformDistribution):
+        return UniformDistribution(distribution.lower, distribution.upper, distribution.unit, origin)
+    if isinstance(distribution, UniformSumDistribution):
+        return UniformSumDistribution(distribution.bounds, distribution.unit, origin)
+    if isinstance(distribution, DiscreteDistribution):
+        return DiscreteDistribution(distribution.outcomes, distribution.probabilities, distribution.unit, origin)
+    if isinstance(distribution, DiscreteUniformSumDistribution):
+        return DiscreteUniformSumDistribution(distribution.outcomes, distribution.probabilities, distribution.bounds, distribution.unit, origin)
+    return distribution
+
+
+def _mixture_parts(distribution):
+    if isinstance(distribution, MixtureDistribution):
+        return distribution.components, distribution.weights
+    return (distribution,), (Fraction(1),)
+
+
 def independent_sum(first, second):
-    supported = (NormalDistribution, UniformDistribution, UniformSumDistribution, DiscreteDistribution, DiscreteUniformSumDistribution)
+    supported = (NormalDistribution, UniformDistribution, UniformSumDistribution, DiscreteDistribution, DiscreteUniformSumDistribution, MixtureDistribution)
     if not isinstance(first, supported) or not isinstance(second, supported):
         raise TypeError("Independent sums need declared analytical distributions.")
     if first.unit != second.unit:
         raise TypeError("An independent sum needs distributions with the same unit.")
     if set(first.sources) & set(second.sources):
         raise ValueError("IndependentSum cannot combine distributions that share a source.")
+    if isinstance(first, MixtureDistribution) or isinstance(second, MixtureDistribution):
+        left_comps, left_weights = _mixture_parts(first)
+        right_comps, right_weights = _mixture_parts(second)
+        if len(left_comps) * len(right_comps) > _MAX_DISTRIBUTION_OUTCOMES:
+            raise ValueError(f"An independent sum can expand to at most {_MAX_DISTRIBUTION_OUTCOMES} mixture components.")
+        combined_comps = []
+        combined_weights = []
+        for lc, lw in zip(left_comps, left_weights):
+            for rc, rw in zip(right_comps, right_weights):
+                combined_comps.append(independent_sum(_with_fresh_source(lc), _with_fresh_source(rc)))
+                combined_weights.append(lw * rw)
+        return MixtureDistribution(tuple(combined_comps), tuple(combined_weights), first.unit, first.sources + second.sources)
+    if (isinstance(first, DiscreteDistribution) and isinstance(second, NormalDistribution)) or (
+        isinstance(first, NormalDistribution) and isinstance(second, DiscreteDistribution)
+    ):
+        discrete = first if isinstance(first, DiscreteDistribution) else second
+        normal = second if isinstance(second, NormalDistribution) else first
+        if len(discrete.outcomes) > _MAX_DISTRIBUTION_OUTCOMES:
+            raise ValueError(f"An independent sum can expand to at most {_MAX_DISTRIBUTION_OUTCOMES} mixture components.")
+        combined_sources = first.sources + second.sources
+        components = tuple(
+            NormalDistribution(normal.mean + outcome, normal.standard_deviation, first.unit, combined_sources)
+            for outcome in discrete.outcomes
+        )
+        return MixtureDistribution(components, discrete.probabilities, first.unit, combined_sources)
     if isinstance(first, (DiscreteDistribution, DiscreteUniformSumDistribution)) or isinstance(second, (DiscreteDistribution, DiscreteUniformSumDistribution)):
         if isinstance(first, NormalDistribution) or isinstance(second, NormalDistribution):
             raise TypeError("An independent sum cannot mix Normal distributions with discrete or Uniform distributions.")
@@ -433,8 +728,6 @@ def independent_sum(first, second):
         return UniformSumDistribution(first_bounds + second_bounds, first.unit, first.sources + second.sources)
     if not isinstance(first, NormalDistribution) or not isinstance(second, NormalDistribution):
         raise TypeError("An independent sum cannot mix Normal and Uniform distributions.")
-    if set(first.sources) & set(second.sources):
-        raise ValueError("IndependentSum cannot combine distributions that share a source.")
     variance = first.standard_deviation ** 2 + second.standard_deviation ** 2
     numerator_root = isqrt(variance.numerator)
     denominator_root = isqrt(variance.denominator)
@@ -509,6 +802,11 @@ def probability_at_most(distribution, threshold, unit=None):
             Fraction(0),
         )
         return ProbabilityInterval(probability, probability, "the declared independent discrete and uniform distributions")
+    if isinstance(distribution, MixtureDistribution):
+        intervals = [probability_at_most(component, threshold, unit) for component in distribution.components]
+        lower = sum((weight * interval.lower for weight, interval in zip(distribution.weights, intervals)), Fraction(0))
+        upper = sum((weight * interval.upper for weight, interval in zip(distribution.weights, intervals)), Fraction(0))
+        return ProbabilityInterval(lower, upper, "the declared finite mixture distribution")
     if isinstance(distribution, DiscreteDistribution):
         probability = sum(
             (weight for outcome, weight in zip(distribution.outcomes, distribution.probabilities) if outcome <= threshold),
@@ -557,6 +855,15 @@ def _positive_normal_cdf_bounds(z):
     z = Fraction(z)
     if z == 0:
         return Fraction(1, 2), Fraction(1, 2)
+    if z > 12:
+        half_square = z * z / 2
+        denom = Fraction(1)
+        term = Fraction(1)
+        for index in range(1, 51):
+            term = term * half_square / index
+            denom += term
+        tail_upper = Fraction(1, 2) / (z * denom)
+        return max(Fraction(0), Fraction(1) - tail_upper), Fraction(1)
     term = z
     total = Fraction(0)
     index = 0
