@@ -1843,7 +1843,7 @@ def _group_key_membership_claim(promise, items_name, key_name, item_kind, field,
 
 
 def sym_value(val, type_):
-    if type_ == "real":
+    if is_approximate(type_):
         from ._real import RealValue
         if isinstance(val, RealValue):
             return ("rat", LinTerm.num(Fraction.from_float(val.value)))
@@ -2866,12 +2866,12 @@ class Verifier:
             self._apply_refinement_to_val(state, ref, val, label)
             return val
         if (plain in ("number", "money", "percent", "time", "real") or plain in self.compiler.currencies
-                or isinstance(plain, str) and plain.startswith("\0measure:")):
+                or isinstance(plain, str) and (plain.startswith("\0measure:") or is_approximate(plain))):
             if opt:
                 raise _CantTell(f'"{label}" may be nothing')
             vid = state.fresh_var("rat", plain, label, source=source, question=question, subject=subject,
                                   choices=choices, scale=scale, is_likelihood=is_likelihood)
-            if plain == "real":
+            if is_approximate(plain):
                 largest = Fraction.from_float(float.fromhex("0x1.fffffffffffffp+1023"))
                 term = LinTerm.var(vid)
                 state.add_lin(term, ">=", -largest)
@@ -6711,6 +6711,9 @@ class Verifier:
                             nst.written_fields.add(fkey)
                             nst.fields[fkey] = ("unknown", "it was changed in a way I can't follow yet")
                             self._evict_thing_judges(nst, tid)
+                elif step.kind == "simulate":
+                    if self.fail_record is not None and not self._is_failure_caught(None):
+                        self._record_failure("unknown", nst, step.line, "I can't tell whether the simulation can fail")
                 self._after_mutation_reactions(nst, kind_key=step.thing_kind, is_global=True)
                 out.append(nst)
             return out

@@ -27,6 +27,7 @@ from .compiler import (
     prove_source,
 )
 from ._contracts import actor_may_call, authority_rule_metadata, authority_rules_for
+from . import _dynamics_syntax
 from ._role_views import confidential_shown
 from ._semantic_types import certificate_entries
 from ._teaching import (
@@ -864,6 +865,7 @@ def build_certificate(
     always, judged = certificate_entries(compiler, display_file)
     unconditional += always
     empirical += judged
+    empirical += _dynamics_syntax.certificate_entries(compiler, display_file)
 
     seen_adaptations = set()
     for adaptation in getattr(compiler, "adaptations", ()) or ():

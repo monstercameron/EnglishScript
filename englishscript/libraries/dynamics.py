@@ -196,13 +196,8 @@ def solve_ode(equations, initial, state_dimensions, duration, step, *, time_dime
     if span == 0:
         return ODESolution(tuple(times), tuple(states), tuple(estimates), method, ())
 
-    def rate(at, values):
-        environment = dict(values)
-        environment.update(normalized_parameters)
-        environment[time_variable] = at
-        return {name: _finite(calculus.evaluate_expression(node, environment, variables))
-                for name, node in parsed.items()}
-
+    groups = _independent_groups(parsed, second_parsed, names, variables, normalized_parameters, time_variable)
+    group_of = {name: group for group in groups for name in group.names}
     time = 0.0
     end = float(span)
     nominal = float(step_size)
@@ -211,7 +206,10 @@ def solve_ode(equations, initial, state_dimensions, duration, step, *, time_dime
         if h <= 0 or time + h == time:
             raise EnglishError("The ODE step is too small to advance finite time.", stage="run")
         try:
-            next_state = _rk4_step(rate, state, time, h, names)
+            moved = {}
+            for group in groups:
+                moved.update(_rk4_step(group.rate, {name: state[name] for name in group.names}, time, h, group.names))
+            next_state = {name: moved[name] for name in names}
         except EnglishError:
             raise
         except (ArithmeticError, OverflowError, TypeError, ValueError) as error:
@@ -219,9 +217,14 @@ def solve_ode(equations, initial, state_dimensions, duration, step, *, time_dime
         previous_time = time
         time = end if h == end - time else time + h
         for name, boundary in boundaries:
+            group = group_of[name]
+            before = {item: state[item] for item in group.names}
+            if name in _resting(group.rate(previous_time, before), group.depends_on):
+                continue
             found, uncertain = _detect_step_crossings(
-                rate, parsed, second_parsed, state, next_state, previous_time, time,
-                names, name, boundary, param_floats, time_variable,
+                group.rate, group.parsed, group.second_parsed, before,
+                {item: next_state[item] for item in group.names}, previous_time, time,
+                group.names, name, boundary, param_floats, time_variable,
             )
             estimates.extend(found)
             unresolved.extend(uncertain)
@@ -229,6 +232,53 @@ def solve_ode(equations, initial, state_dimensions, duration, step, *, time_dime
         times.append(RealValue(time))
         states.append(_frozen_state(state))
     return ODESolution(tuple(times), tuple(states), tuple(estimates), method, tuple(unresolved))
+
+
+@dataclass(frozen=True)
+class _Group:
+    """States whose equations depend on each other and on no other state."""
+    names: tuple[str, ...]
+    parsed: dict
+    second_parsed: dict | None
+    depends_on: dict
+    rate: object
+
+
+def _independent_groups(parsed, second_parsed, names, variables, parameters, time_variable):
+    used = {name: _expression_variables(node.expression) for name, node in parsed.items()}
+    depends_on = {name: used[name] & {*names, time_variable} for name in names}
+    members = {name: {name} for name in names}
+    for name in names:
+        for other in depends_on[name] - {time_variable}:
+            if members[other] is not members[name]:
+                members[name] |= members[other]
+                for item in members[other]:
+                    members[item] = members[name]
+
+    def group(of):
+        inside = tuple(name for name in names if members[name] is of)
+        equations = {name: parsed[name] for name in inside}
+        needed = {*inside, time_variable}.union(*(used[name] for name in inside))
+        known = {name: value for name, value in variables.items() if name in needed}
+        fixed = {name: value for name, value in parameters.items() if name in needed}
+
+        def rate(at, values):
+            environment = {**values, **fixed, time_variable: at}
+            return {name: _finite(calculus.evaluate_expression(node, environment, known))
+                    for name, node in equations.items()}
+
+        second = None if second_parsed is None else {name: second_parsed[name] for name in inside}
+        return _Group(inside, equations, second, {name: depends_on[name] for name in inside}, rate)
+
+    return tuple(group(of) for of in {id(item): item for item in members.values()}.values())
+
+
+def _resting(rates, depends_on):
+    """The states that cannot move, because their rates are zero and depend only on each other."""
+    resting = {name for name, value in rates.items() if value == 0}
+    while moving := {name for name in resting if not depends_on[name] <= resting}:
+        resting -= moving
+    return resting
 
 
 def _down(value):
@@ -580,8 +630,7 @@ def _search_crossings(rate, parsed, second_parsed, state_a, state_b, box_a, t_a,
             if bracketed:
                 estimate = _localize_crossing(rate, state_a, t_a, t_b - t_a, names, name, boundary, before, after)
                 return (CrossingEstimate(name, as_real(boundary), RealValue(t_a), RealValue(t_b), RealValue(estimate)),), (), box_end
-            if (box_a[name][1] < boundary and box_end[name][1] < boundary) or (box_a[name][0] > boundary and box_end[name][0] > boundary):
-                return (), (), box_end
+            return (), (), box_end
         if before == 0 and ((r_hi <= 0.0 and box_end[name][1] < boundary) or (r_lo >= 0.0 and box_end[name][0] > boundary)):
             return (), (), box_end
         if after == 0 and before != 0 and ((r_lo >= 0.0 and before < 0) or (r_hi <= 0.0 and before > 0)):

@@ -6910,6 +6910,34 @@ For example, too far is no.
 
 The search looks inside each step, so a path that crosses and comes back between two samples counts. If it cannot tell, it stops with an error that asks for a smaller step. The answer is about the simulated path. That path drifts from the true motion by the solver's error, so a boundary that the motion only just reaches needs a small step and a margin.
 
+#### Let things change continuously
+
+A car drives at 10 metres per second and brakes when it passes 20 metres. Say how fast each property changes, and react when one passes a limit:
+
+```englishscript-standalone
+Use the dynamics library.
+A car has a position (approximate length), a velocity (approximate speed) and a braking (acceleration).
+Continuously for each car:
+  Its position changes at its velocity.
+  Its velocity changes at its braking.
+Whenever a car's position becomes more than 20 metres:
+  Say "{the car} starts to brake".
+  Set the car's braking to -5 metres per second per second.
+Whenever a car's velocity becomes at most 0 metres per second:
+  Set the car's velocity to 0 metres per second.
+  Set the car's braking to 0 metres per second per second.
+There is a car called Red whose position is 0 metres, whose velocity is 10 metres per second and whose braking is 0 metres per second per second.
+Simulate every car for 6 seconds with a step of 0.01 seconds.
+If Red's position is at least 29.99 metres and Red's position is at most 30.01 metres:
+  Say "Red stopped after about 30 metres".
+#> Red starts to brake
+#> Red stopped after about 30 metres
+```
+
+The units are checked before anything runs, so `Its position changes at its braking.` is refused. Simulated values are rounded, so they are declared `approximate` and must be rounded before they become exact numbers. All things move on one clock. A limit passed between two steps is found, and its `Whenever` runs at that moment, in the order things were made if several happen together. The rules about things are checked at every step and every event, and a broken rule undoes the whole simulation. If the simulation can't tell whether a limit was passed, it stops with an error that asks for a smaller step.
+
+A rate can use the thing's own properties, variables and constants, but not other things. `Whenever ... changes`, `Keep` and historical properties can't follow a continuous property; use a limit instead. A simulation runs all at once: it doesn't wait in real time, and the prover assumes nothing about its result. It describes the stated rates only, so the safety of a real machine needs tests on the machine. A simulation of 100 things with about 100 events takes several seconds.
+
 For probability calculations, `independent sum of` combines two sources with matching units. Normal distributions add their means and variances and need an exactly rational combined standard deviation. Discrete and uniform distributions can be mixed. A discrete delay plus a Normal one is also accepted. Reusing a source or adding Normal and Uniform distributions is refused.
 
 ```englishscript-dev

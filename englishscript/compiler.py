@@ -85,6 +85,7 @@ from . import _verified_syntax as verified_syntax
 from . import _generators as generator_syntax
 from . import _snapshot_syntax as snapshot_syntax
 from . import _reality_syntax as reality_syntax
+from . import _dynamics_syntax as dynamics_syntax
 from . import _revision_prelude as revision_prelude
 from . import _proposals as proposals_syntax
 from . import _route_syntax as route_syntax
@@ -2631,12 +2632,14 @@ class Compiler:
         self.defined.append((what, name, of, line, col, width, more))
 
     def type_text(self, type_):
+        if is_opt(type_):
+            return self.type_text(base(type_)) + ", if any"
+        if approximate_amount(type_) is not None:
+            return "approximate " + self.type_text(approximate_amount(type_))
         if self.structured and type_ in self.structured.amounts:
             return self.structured.amounts[type_]
         if self.is_measure_type(type_):
             return self.measure_label(type_) or "measured value"
-        if is_opt(type_):
-            return self.type_text(base(type_)) + ", if any"
         if is_verified_type(type_):
             return "verified evidence of " + self.type_text(unwrap_verified(type_))
         if is_self_reported_type(type_):
@@ -2868,8 +2871,15 @@ class Compiler:
         return line
 
     def describe(self, type_):
+        if is_opt(type_):
+            return self.describe(base(type_)) + ", if any"
         if approximate_amount(type_) is not None:
-            return f"an approximate amount ({approximate_amount(type_)})"
+            inner = approximate_amount(type_)
+            if self.is_measure_type(inner):
+                return f"an approximate {self.measure_label(inner)}"
+            if inner == "time":
+                return "an approximate length of time"
+            return f"an approximate amount ({inner})"
         if self.structured and type_ in self.structured.amounts:
             return article(self.structured.amounts[type_])
         if self.is_measure_type(type_):
@@ -2878,8 +2888,6 @@ class Compiler:
             return "nothing"
         if type_ == SHARED:
             return "a choice of several sets"
-        if is_opt(type_):
-            return self.describe(base(type_)) + ", if any"
         if is_verified_type(type_):
             return "verified evidence of " + self.describe(unwrap_verified(type_))
         if is_self_reported_type(type_):
@@ -3036,7 +3044,7 @@ class Compiler:
         return None
 
     def is_hashable(self, type_, _seen=None):
-        if type_ == "real":
+        if type_ == "real" or approximate_amount(type_) is not None:
             return False
         if is_opt(type_):
             return self.is_hashable(base(type_), _seen)
@@ -3414,7 +3422,7 @@ class Compiler:
             s.next()
             key_t = self.read_type_spec(s, also, allow_opt=False)
             if not self.is_hashable(key_t):
-                if key_t == "real":
+                if key_t == "real" or approximate_amount(key_t) is not None:
                     s.fail("Approximate real numbers cannot be keys, set items, or matched by exact equality. Round to an exact number first.", teach="rounding")
                 s.fail(f"A map key cannot be {self.describe(key_t)}.", teach="types")
             s.expect_word("to", hint='For example: "(list of maps from text to number)".', teach="types")
@@ -3707,6 +3715,17 @@ class Compiler:
                                                            and not self.is_measure_type(inner) and inner not in self.currencies):
                 s.fail("An interval needs a number, money, percentage, time or currency type.", s.peek(), teach="types")
             type_ = interval_type(inner)
+        elif s.at_word("approximate"):
+            atok = s.next()
+            inner = self.read_type_spec(s, also, allow_opt=False)
+            if approximate_amount(inner) is not None or inner == "real":
+                s.fail('Do not write "approximate" twice on the same type.', atok, teach="types")
+            if inner == "number":
+                type_ = "real" if self.real_math_enabled() else approximate_type("number")
+            elif inner == "time" or self.is_measure_type(inner):
+                type_ = approximate_type(inner)
+            else:
+                s.fail("Only a number, time, or measured quantity can be declared approximate.", atok, teach="types")
         elif s.at_word("known"):
             s.next()
             inner = self.read_type_spec(s, also, allow_opt=False)
@@ -3752,7 +3771,7 @@ class Compiler:
             s.next()
             item = self.read_plural_item_type(s, "set of", also)
             if not self.is_hashable(item):
-                if item == "real":
+                if item == "real" or approximate_amount(item) is not None:
                     s.fail("Approximate real numbers cannot be keys, set items, or matched by exact equality. Round to an exact number first.", teach="rounding")
                 s.fail("A set can only hold plain values, dates, hashable choices or things.", teach="types")
             type_ = SET + item
@@ -3761,7 +3780,7 @@ class Compiler:
             s.next()
             key_t = self.read_type_spec(s, also, allow_opt=False)
             if not self.is_hashable(key_t):
-                if key_t == "real":
+                if key_t == "real" or approximate_amount(key_t) is not None:
                     s.fail("Approximate real numbers cannot be keys, set items, or matched by exact equality. Round to an exact number first.", teach="rounding")
                 s.fail(f"A map key cannot be {self.describe(key_t)}.", teach="types")
             s.expect_word("to", hint='For example: "(map from text to number)".', teach="types")
@@ -3833,6 +3852,8 @@ class Compiler:
                    for module, _ in self.libraries.values() for w in words)
 
     def fits(self, have, want):
+        if (want_amount := approximate_amount(base(want))) is not None and base(have) == want_amount:
+            return not is_opt(have) or is_opt(want)
         if self.real_math_enabled() and base(have) == "number" and base(want) == "real":
             return not is_opt(have) or is_opt(want)
         if (self.real_math_enabled() and is_list(have) and is_list(want)
@@ -3912,6 +3933,13 @@ class Compiler:
     def wrap_for_refinement(self, s, expr, want_type, line=None):
         plain_want = base(unwrap_self_reported(want_type) if is_self_reported_type(want_type) else unwrap_verified(want_type))
         have_type = base(unwrap_self_reported(expr.type) if is_self_reported_type(expr.type) else unwrap_verified(expr.type))
+        if (want_amount := approximate_amount(plain_want)) is not None and have_type == want_amount:
+            original = expr.fn
+            expr.fn = lambda env, original=original: (None if (v := original(env)) is None else as_real(v))
+            expr.type = want_type
+            expr.declared = want_type
+            expr.sym = SConst(expr.sym.value, want_type) if isinstance(expr.sym, SConst) else None
+            return expr, None
         if (self.real_math_enabled() and
                 (have_type == "number" and plain_want == "real"
                  or is_list(have_type) and is_list(plain_want)
@@ -4683,15 +4711,18 @@ class Compiler:
         value = self._with_boundary_disambiguation(s, lambda: self._expr_inner(s), is_expr=True)
         if any(getattr(cb, "is_imagined", False) for cb in self.counterfactual_stack):
             value.imagined = True
-        if approximate_amount(value.type) is not None and not s.peek().is_punct(")"):
+        if ((amount := approximate_amount(value.type)) is not None
+                and not self.is_measure_type(amount) and amount not in ("time", "number")
+                and not s.peek().is_punct(")")):
             self.refuse_approximate_amount(s, value)
         return value
 
     def refuse_approximate_amount(self, s, value):
         amount = approximate_amount(value.type)
+        label = self.measure_label(amount) if self.is_measure_type(amount) else amount
         step = {"money": "$0.01", "percent": "1%"}.get(amount, "0.01")
         written = value.text if value.text.startswith("(") else f"({value.text})"
-        s.fail_span(f"This value is an approximate amount, which cannot become {exact_words(amount)} "
+        s.fail_span(f"This value is an approximate amount, which cannot become {exact_words(label)} "
                     "without rounding.", value.span,
                     hint=f'Write: "{written} rounded to the nearest {step}".', teach="rounding")
 
@@ -4874,8 +4905,22 @@ class Compiler:
         plain = ("number", "real")
         amounts = [approximate_amount(kind) or kind for kind in (left, right)]
         approximate = "real" in (left, right) or amounts != [left, right]
-        if not approximate or any(kind not in (*plain, "money", "percent") and kind not in self.currencies
-                                  for kind in amounts):
+        if not approximate:
+            return None
+        if any(self.is_measure_type(kind) or kind == "time" for kind in amounts):
+            ld = self.rate_dimensions(amounts[0])
+            rd = self.rate_dimensions(amounts[1])
+            if ld is None or rd is None:
+                return None
+            if op in "+-":
+                if ld != rd or _dimensions.has_origin(ld):
+                    return None
+                return amounts[0]
+            if _dimensions.has_origin(ld) or _dimensions.has_origin(rd):
+                return None
+            return self.rate_type(_dimensions.combine_dimensions(ld, rd, 1 if op == "*" else -1))
+        if any(kind not in (*plain, "money", "percent") and kind not in self.currencies
+               for kind in amounts):
             return None
         if op in "+-":
             return amounts[0] if amounts[0] == amounts[1] else None
@@ -4992,7 +5037,8 @@ class Compiler:
             self.need(s, inner)
             ib = self.base_prim(inner.type)
             interval_inner = interval_value_type(ib)
-            if interval_inner is None and ib not in ("number", "real", "money", "percent", "time") and ib not in self.currencies:
+            ib_eff = approximate_amount(ib) or ib
+            if interval_inner is None and ib_eff not in ("number", "real", "money", "percent", "time") and ib_eff not in self.currencies and not self.is_amount(ib_eff):
                 s.fail_span(f"I can't make {self.describe(inner.type)} negative: only a number, money or a "
                             "percentage can be.", inner.span, teach="arith")
             fn = inner.fn
@@ -5049,7 +5095,9 @@ class Compiler:
                 if shown is None:
                     s.fail("After \"shown in\", name the unit to display.", s.peek(2), teach="arith")
                 dimensions, scale, count, label, offset = shown
-                value_dimensions = _dimensions.dimensions_for_type(self.base_prim(expr.type))
+                ep = self.base_prim(expr.type)
+                approx_inner = approximate_amount(ep)
+                value_dimensions = _dimensions.dimensions_for_type(approx_inner or ep)
                 if value_dimensions is None or not value_dimensions:
                     s.fail_span(f"Only a measured value can be shown in a unit, but {expr.text} is {self.describe(expr.type)}.",
                                 expr.span, teach="arith")
@@ -5059,15 +5107,20 @@ class Compiler:
                 for _ in range(2 + count):
                     s.next()
                 fn = expr.fn
-                new = Expr("text", lambda env, fn=fn, scale=scale, offset=offset, label=label:
-                           f"{fmt((Fraction(fn(env)) - offset) / scale, 'number')} {label}")
+                if approx_inner is not None:
+                    new = Expr("text", lambda env, fn=fn, scale=scale, offset=offset, label=label:
+                               f"{fmt(as_real((as_real(fn(env)).value - float(offset)) / float(scale)), 'real')} {label}")
+                else:
+                    new = Expr("text", lambda env, fn=fn, scale=scale, offset=offset, label=label:
+                               f"{fmt((Fraction(fn(env)) - offset) / scale, 'number')} {label}")
                 self.propagate_privacy(new, expr)
                 expr = self.stamp(s, new, expr.span[0])
                 continue
-            elif (s.at_word("in") and (self.is_measure_type(expr.type) or expr.type == "time")
+            elif (s.at_word("in") and (self.is_measure_type(approximate_amount(expr.type) or expr.type) or (approximate_amount(expr.type) or expr.type) == "time")
                   and (converted := self.measure_unit_expression_ahead(s, 1)) is not None):
                 dimensions, scale, count, label, offset = converted
-                value_dimensions = _dimensions.dimensions_for_type(expr.type)
+                approx_inner = approximate_amount(expr.type)
+                value_dimensions = _dimensions.dimensions_for_type(approx_inner or expr.type)
                 if value_dimensions is None or not value_dimensions:
                     s.fail_span(f"Only a measured value can be converted to a unit, but {expr.text} is {self.describe(expr.type)}.",
                                 expr.span, teach="arith")
@@ -5077,11 +5130,19 @@ class Compiler:
                 for _ in range(1 + count):
                     s.next()
                 fn = expr.fn
-                new = Expr("number", lambda env, fn=fn, scale=scale, offset=offset:
-                           (Fraction(fn(env)) - offset) / scale)
-                if expr.sym is not None:
-                    new.sym = SBin("/", SBin("-", expr.sym, SConst(offset, expr.type), expr.type),
-                                   SConst(scale, "number"), "number")
+                if approx_inner is not None:
+                    out_type = "real" if self.real_math_enabled() else approximate_type("number")
+                    new = Expr(out_type, lambda env, fn=fn, scale=scale, offset=offset:
+                               as_real((as_real(fn(env)).value - float(offset)) / float(scale)))
+                    if expr.sym is not None:
+                        new.sym = SBin("/", SBin("-", expr.sym, SConst(offset, expr.type), expr.type),
+                                       SConst(scale, "number"), out_type)
+                else:
+                    new = Expr("number", lambda env, fn=fn, scale=scale, offset=offset:
+                               (Fraction(fn(env)) - offset) / scale)
+                    if expr.sym is not None:
+                        new.sym = SBin("/", SBin("-", expr.sym, SConst(offset, expr.type), expr.type),
+                                       SConst(scale, "number"), "number")
                 self.propagate_privacy(new, expr)
                 expr = self.stamp(s, new, expr.span[0])
                 continue
@@ -5811,7 +5872,7 @@ class Compiler:
         elif self.real_math_enabled() and lt in ("number", "real") and rt in ("number", "real"):
             result = "real" if "real" in (lt, rt) else "number"
         elif (amount := self.approximate_result(op, lt, rt)) is not None:
-            result = approximate_type(amount)
+            result = ("real" if self.real_math_enabled() else approximate_type("number")) if amount == "number" else approximate_type(amount)
         elif op in "+-":
             if lt == rt and (lt in ("number", "money", "percent", "time") or lt in self.currencies):
                 result = lt
@@ -6080,7 +6141,8 @@ class Compiler:
             inner = self.primary(s)
             self.need(s, inner)
             ip = self.base_prim(inner.type)
-            if ip not in ("number", "money", "percent", "time") and not (ip == "real" and self.real_math_enabled()) and ip not in self.currencies:
+            ip_eff = approximate_amount(ip) or ip
+            if ip_eff not in ("number", "money", "percent", "time") and not (ip_eff == "real" and self.real_math_enabled()) and ip_eff not in self.currencies and not self.is_amount(ip_eff):
                 s.fail_span(f"I can't make {self.describe(inner.type)} negative: only a number, money or a "
                             "percentage can be.", inner.span, teach="arith")
             fn = inner.fn
@@ -8259,6 +8321,8 @@ class Compiler:
             s.next()
             s.next()
             val = self.primary(s)
+            if approximate_amount(self.base_prim(base(val.type))) is not None:
+                self.refuse_approximate_amount(s, val)
             self.check_disclosure_sink(s, val, "JSON")
             vf, vt = val.fn, self.runtime_type(val.type)
             defs = {}
@@ -11396,12 +11460,16 @@ class Compiler:
             s.fail_span("P must be on the left of >= and the threshold must be an explicit percentage.", (left.span[0], right.span[1]), teach="fit")
         if self.real_math_enabled() and op == "=" and (lprim == "real" or rprim == "real"):
             s.fail_span('Approximate real numbers may differ by tiny rounding differences; compare with "is at most" or "is at least".', (left.span[0], right.span[1]), teach="compare_kinds")
+        la, ra = approximate_amount(lprim), approximate_amount(rprim)
+        if op == "=" and (la is not None or ra is not None):
+            s.fail_span('Approximate values may differ by tiny rounding differences; compare with "is at most" or "is at least".', (left.span[0], right.span[1]), teach="compare_kinds")
         if (is_list(lt) or is_list(rt)) and not (self.structured and op == "=" and lt == rt):
             s.fail_span("Lists can't be compared yet.", (left.span[0], right.span[1]),
                         hint='Go through a list with "For each ... in ...:".', teach="list")
         ordered = ("number", "money", "percent", "time", "date", "real")
-        is_ord = lprim in ordered or lprim in self.currencies or self.is_measure_type(lprim)
-        same = (self.real_math_enabled() and {lprim, rprim} <= {"number", "real"}) or lprim == rprim or (op == "=" and (self.is_subkind(lt, rt) or self.is_subkind(rt, lt)))
+        l_eff, r_eff = la or lprim, ra or rprim
+        is_ord = l_eff in ordered or l_eff in self.currencies or self.is_measure_type(l_eff)
+        same = (self.real_math_enabled() and {l_eff, r_eff} <= {"number", "real"}) or l_eff == r_eff or (op == "=" and (self.is_subkind(lt, rt) or self.is_subkind(rt, lt)))
         if not same or (op != "=" and not is_ord):
             span = (left.span[0], right.span[1])
             if not same:
@@ -12314,6 +12382,7 @@ class Compiler:
         if self.worker_mentions:
             from . import _supervision_syntax
             _supervision_syntax.check_mentions(self)
+        dynamics_syntax.check_post(self, linting=linting)
         return steps
 
     def expects_reactions(self, lines, folder, seen):
@@ -13427,6 +13496,8 @@ class Compiler:
             return reality_syntax.statement(self, s)
         if snapshot_syntax.statement_ahead(self, s):
             return snapshot_syntax.statement(self, s)
+        if dynamics_syntax.statement_ahead(self, s):
+            return dynamics_syntax.statement(self, s)
         first = s.peek()
         if first.kind != "WORD":
             s.fail(f'A sentence starts with a word, not with "{first.text}".', hint="Most sentences start with "
@@ -19557,6 +19628,8 @@ class Compiler:
                 self.keep_formulas[(owner, fname)] = (*formula, line)
         if not bidirectional and part_slot is None and (self.language_version() is None or self.syntax_at_least(14)):
             self.keep_cycle_rules.append((K.name, fname, thing_slot, value.sym, line))
+        keep_eff.field_deps = value.field_deps
+        keep_eff.line = line
         keep_eff.changes.append((("field", K.name, fname, None), "set", line))
         self.keeper_effects.append(keep_eff)
         if part_slot is not None:
@@ -19695,6 +19768,8 @@ class Compiler:
             keep_eff.oracle_global_deps.update(cond.global_deps)
         if cond.call_deps:
             keep_eff.oracle_call_deps.update(cond.call_deps)
+        keep_eff.field_deps = cond.field_deps
+        keep_eff.line = line
         keep_eff.changes.append((("mark", K.name, adj.name, None), "set", line))
         self.keeper_effects.append(keep_eff)
         if part_slot is not None:
@@ -20155,6 +20230,8 @@ class Compiler:
                 s.next()
             if s.at_word("changes"):
                 return K, thing_key, self.change_watcher(K, fname, s.line), None, s.next(), is_part
+            if dynamics_syntax.threshold_trigger_ahead(self, s, K, fname):
+                return dynamics_syntax.parse_threshold_trigger(self, s, K, thing_key, fname, is_part, usage)
             ftype = base(K.fields[fname])
             if ftype not in self.choice_sets:
                 s.fail(f'"{fname}" is not a choice or lifecycle property of {article(K.word)}, so it has no states to become.',
@@ -21929,6 +22006,8 @@ class Compiler:
                 self.which_set(s, value, hint="Say which in brackets: " + join_words(mends, "or"))
             declared = value.type
         elif not self.fits(value.type, declared):
+            if approximate_amount(value.type) is not None and approximate_amount(value.type) == base(declared):
+                self.refuse_approximate_amount(s, value)
             if self.real_math_enabled() and value.type == "real" and declared in ("number", "money", "percent"):
                 s.fail_span(f"This value is an approximate real number, which cannot become {exact_words(declared)} without rounding.", value.span, teach="rounding")
             if base(value.type) == base(declared):
@@ -22377,6 +22456,8 @@ class Compiler:
     def assignment_fit(self, s, target, new, value):
         want = target.declared
         if not self.fits(new.type, want):
+            if approximate_amount(new.type) is not None and approximate_amount(new.type) == base(want):
+                self.refuse_approximate_amount(s, new)
             if base(new.type) == base(want):
                 self.need(s, value)
             s.fail_span(
