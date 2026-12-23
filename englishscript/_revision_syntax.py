@@ -66,7 +66,7 @@ def _top(compiler, s):
         s.fail('Revision and checked-rule actions belong at the top level of the entry program.', teach='top_level')
 
 
-def _target(compiler, s, words):
+def _target(compiler, s, words, *, for_rule=False):
     if not words or any(token.kind != 'WORD' for token in words):
         s.fail('Name one directly visible rewritable verb.', teach='unknown_verb')
     name = ' '.join(token.low for token in words)
@@ -74,7 +74,8 @@ def _target(compiler, s, words):
     if proc is None or proc.unit is not compiler.main:
         s.fail(f'No directly visible entry-program verb is named "{name}".', words[0], teach='unknown_verb')
     shapes = getattr(proc, 'shapes', ()) or (proc,)
-    if len(shapes) != 1 or not getattr(shapes[0], 'may_be_rewritten', False):
+    takes_rules = for_rule and getattr(shapes[0], 'may_use_checked_rules', False)
+    if len(shapes) != 1 or not (takes_rules or getattr(shapes[0], 'may_be_rewritten', False)):
         s.fail(f'"{name}" must have one rewritable verb shape.', words[0], teach='promise_broken')
     return name
 
@@ -125,7 +126,7 @@ def _checked_rule_action(compiler, s, operation):
         s.fail('Give the checked rule a non-empty quoted name without outside spaces.', name_token,
                teach='sentence_form')
     s.expect_word('for', teach='sentence_form')
-    target = _target(compiler, s, _words_until(s, ''))
+    target = _target(compiler, s, _words_until(s, ''), for_rule=True)
     compiler.end(s)
 
     def change(world):

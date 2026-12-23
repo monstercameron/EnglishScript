@@ -109,10 +109,12 @@ def _candidate(rule, support, observations, basis, form):
             "proof_check": "not checked: no program was supplied", "form": form}
 
 
-def mine_specs(path, *, min_support=3, against=None):
+def mine_specs(path, *, min_support=3, against=None, draft=None, model=None):
     """Mine fixed-template numeric and event-order patterns from strict JSONL."""
     if not isinstance(min_support, int) or isinstance(min_support, bool) or min_support < 1:
         raise MiningInputError("Minimum support must be a positive whole number.")
+    if draft is not None:
+        _check_draft_target(draft, forbidden_paths=(path, against))
     records = _read_records(path)
     fields = sorted({name for row in records for name in row["state"]})
     candidates = []
@@ -214,6 +216,12 @@ def mine_specs(path, *, min_support=3, against=None):
         report["evidence_limits"].append(
             "Without --against, proof checks are not run because trace fields have no declared binding to program variables."
         )
+    if draft is not None:
+        patterns = _recurring_cycle_patterns(records, min_support)
+        draft_text, draft_concepts = render_draft_proposal(report, patterns, model=model)
+        draft_path = write_draft_proposal(draft, draft_text, forbidden_paths=(path, against))
+        report["draft_file"] = str(draft_path)
+        report["draft_concepts"] = draft_concepts
     return report
 
 
@@ -517,6 +525,303 @@ def _number_text(value):
     return str(value)
 
 
+_ONES = (
+    "", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+    "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen",
+    "seventeen", "eighteen", "nineteen",
+)
+_TENS = ("", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety")
+
+
+def _english_words(number):
+    if number < 20:
+        return _ONES[number]
+    if number < 100:
+        head, tail = divmod(number, 10)
+        return _TENS[head] if not tail else f"{_TENS[head]} {_ONES[tail]}"
+    if number < 1000:
+        head, tail = divmod(number, 100)
+        base = f"{_ONES[head]} hundred"
+        return base if not tail else f"{base} {_english_words(tail)}"
+    digits = " ".join(_ONES[int(ch)] if ch != "0" else "zero" for ch in str(number))
+    return digits
+
+
+def _quote_english(text):
+    cleaned = re.sub(r"[\r\n\t]+", " ", str(text)).strip()
+    sanitized = cleaned.replace("\\", "/").replace('"', "'")
+    return f'"{sanitized}"'
+
+
+def _format_cycle_example(cycle_id, rows):
+    parts = []
+    for row in rows[:6]:
+        if row["state"]:
+            pairs = ", ".join(f"{key}={_number_text(row['state'][key])}"
+                              for key in sorted(row["state"])[:4])
+            parts.append(f"{row['event']} ({pairs})")
+        else:
+            parts.append(row["event"])
+    if len(rows) > 6:
+        parts.append("and more")
+    return f"Cycle {cycle_id}: " + " then ".join(parts) + "."
+
+
+def _recurring_cycle_patterns(records, min_support, max_patterns=8):
+    by_cycle = {}
+    for row in records:
+        by_cycle.setdefault(row["cycle"], []).append(row)
+    total_cycles = len(by_cycle)
+    by_sequence = {}
+    for (_, cycle_id), rows in by_cycle.items():
+        signature = tuple(row["event"] for row in rows)
+        entry = by_sequence.setdefault(signature, {"count": 0, "examples": []})
+        entry["count"] += 1
+        if len(entry["examples"]) < 3:
+            entry["examples"].append(_format_cycle_example(cycle_id, rows))
+    recurring = [
+        {
+            "events": list(signature),
+            "observed": info["count"],
+            "total_cycles": total_cycles,
+            "examples": info["examples"],
+        }
+        for signature, info in by_sequence.items()
+        if info["count"] >= min_support
+    ]
+    if not recurring:
+        by_event = {}
+        for (_, cycle_id), rows in by_cycle.items():
+            for event in dict.fromkeys(row["event"] for row in rows):
+                entry = by_event.setdefault(event, {"count": 0, "examples": []})
+                entry["count"] += 1
+                if len(entry["examples"]) < 3:
+                    entry["examples"].append(_format_cycle_example(cycle_id, rows))
+        recurring = [
+            {
+                "events": [event],
+                "observed": info["count"],
+                "total_cycles": total_cycles,
+                "examples": info["examples"],
+            }
+            for event, info in by_event.items()
+            if info["count"] >= min_support
+        ]
+    recurring.sort(key=lambda item: (-item["observed"], tuple(item["events"])))
+    return recurring[:max_patterns]
+
+
+def _already_guaranteed(item):
+    return str(item.get("proof_check", "")).startswith("established by the prover")
+
+
+def _candidate_promise_wording(item):
+    form = item["form"]
+    if form["kind"] == "bound":
+        direction = "at least" if form["operator"] == ">=" else "at most"
+        return f"In every case, {form['field']} is {direction} {form['value']}."
+    if form["kind"] == "comparison":
+        direction = "at least" if form["operator"] == ">=" else "at most"
+        return f"In every case, {form['left']} is {direction} {form['right']}."
+    if form["kind"] == "sum_equality":
+        return f"In every case, {form['left']} + {form['right']} is {form['total']}."
+    return f"In every cycle, {item['rule']}."
+
+
+def _is_valid_concept_name(name, used_names):
+    from . import EnglishError, compile_source
+    from .compiler import KEYWORDS
+
+    if not name or name in used_names:
+        return False
+    if any(word in KEYWORDS for word in name.split()):
+        return False
+    probe = (
+        "EnglishScript 1.22.\n"
+        "A trace cycle is a record with:\n"
+        "  a summary (text).\n"
+        f"A trace cycle is {name} according to a judge:\n"
+        '  It means "draft check".\n'
+    )
+    try:
+        compile_source(probe)
+        return True
+    except EnglishError:
+        return False
+
+
+def _suggest_concept_name(pattern, index, model, used_names):
+    fallback = f"draft pattern {_english_words(index)}"
+    if callable(model):
+        events_text = " then ".join(pattern["events"])
+        question = (
+            "Suggest a short plain-English concept name (one to three lowercase words, letters only) "
+            "for this recurring workflow pattern. Reply with only the name."
+        )
+        state = (
+            f"Observed in {pattern['observed']}/{pattern['total_cycles']} cycles: {events_text}. "
+            f"Examples: {' '.join(pattern['examples'][:2])}"
+        )
+        try:
+            reply = model(question, state, "text", None)
+        except Exception:
+            reply = None
+        if isinstance(reply, str) and reply.strip():
+            words = re.findall(r"[a-z]+", reply.lower())
+            if 1 <= len(words) <= 3:
+                proposed = " ".join(words)
+                if _is_valid_concept_name(proposed, used_names):
+                    used_names.add(proposed)
+                    return proposed, "model"
+    used_names.add(fallback)
+    return fallback, "placeholder"
+
+
+def _numeric_check_workout(label, item):
+    from . import EnglishError, compile_source
+
+    form = item["form"]
+    if form["kind"] == "lifecycle":
+        return ""
+
+    def build(param_names):
+        if form["kind"] == "bound":
+            direction = "at least" if form["operator"] == ">=" else "at most"
+            first = param_names[0]
+            return (
+                f"To work out the {label} check (yes or no) of a {first} (number):\n"
+                f"  The answer is whether the {first} is {direction} {form['value']}."
+            )
+        if form["kind"] == "comparison":
+            direction = "at least" if form["operator"] == ">=" else "at most"
+            first, second = param_names[0], param_names[1]
+            return (
+                f"To work out the {label} check (yes or no) of a {first} (number) with a {second} (number):\n"
+                f"  The answer is whether the {first} is {direction} the {second}."
+            )
+        first, second, third = param_names[0], param_names[1], param_names[2]
+        return (
+            f"To work out the {label} check (yes or no) of a {first} (number) with a {second} (number) from a {third} (number):\n"
+            f"  The answer is whether the {first} + the {second} is the {third}."
+        )
+
+    raw_names = _form_names(form)
+    if all(re.fullmatch(r"[a-z]+", name) for name in raw_names):
+        preferred = build(raw_names)
+        try:
+            compile_source("EnglishScript 1.22.\n" + preferred + "\n")
+            return preferred
+        except EnglishError:
+            pass
+    fallback_names = ("first amount", "second amount", "third amount")[:len(raw_names)]
+    return build(fallback_names)
+
+
+def render_draft_proposal(report, patterns, *, model=None):
+    """Render a compilable, unadopted draft .english proposal for human review."""
+    from . import EnglishError, compile_source
+
+    unguaranteed = [item for item in report["candidates"] if not _already_guaranteed(item)]
+    blocks = [
+        "EnglishScript 1.22.",
+        "A trace cycle is a record with:\n  a summary (text).",
+        "A candidate promise has a wording (text), an observed support (text), a proof status (text), and an adoption status (text).",
+    ]
+    if unguaranteed:
+        for index, item in enumerate(unguaranteed, 1):
+            label = f"draft promise {_english_words(index)}"
+            support = item["support"]
+            support_text = f"{support['observed']}/{support['eligible']} observed ({support['percent']}%)"
+            wording = _candidate_promise_wording(item)
+            blocks.append(
+                f"There is a candidate promise called {label} "
+                f"whose wording is {_quote_english(wording)}, "
+                f"whose observed support is {_quote_english(support_text)}, "
+                f"whose proof status is {_quote_english(item['proof_check'])}, "
+                f'and whose adoption status is "draft only; not adopted".'
+            )
+            workout = _numeric_check_workout(label, item)
+            if workout:
+                blocks.append(workout)
+    else:
+        blocks.append(
+            'There is a candidate promise called draft summary '
+            'whose wording is "No unguaranteed candidate promises were found.", '
+            'whose observed support is "0/0 observed", '
+            'whose proof status is "every checked numeric candidate was already guaranteed or none met support", '
+            'and whose adoption status is "draft only; not adopted".'
+        )
+
+    used_names = set()
+    draft_concepts = []
+    for index, pattern in enumerate(patterns, 1):
+        concept_name, naming_source = _suggest_concept_name(pattern, index, model, used_names)
+        events_text = " then ".join(pattern["events"])
+        meaning = (
+            f"draft only, not adopted; recurring cycle pattern observed in "
+            f"{pattern['observed']}/{pattern['total_cycles']} cycles: {events_text}"
+        )
+        concept_lines = [
+            f"A trace cycle is {concept_name} according to a judge:",
+            f"  It means {_quote_english(meaning)}.",
+        ]
+        if pattern["examples"]:
+            concept_lines.append("  Examples:")
+            for example in pattern["examples"]:
+                concept_lines.append(f"    {_quote_english(example)}.")
+        blocks.append("\n".join(concept_lines))
+        draft_concepts.append({
+            "name": concept_name,
+            "naming_source": naming_source,
+            "observed": pattern["observed"],
+            "total_cycles": pattern["total_cycles"],
+            "events": list(pattern["events"]),
+            "status": "draft only; not adopted",
+        })
+
+    draft_text = "\n\n".join(blocks) + "\n"
+    try:
+        compile_source(draft_text)
+    except EnglishError as error:
+        raise MiningInputError(f"Generated draft did not compile: {error.message}") from None
+    return draft_text, draft_concepts
+
+
+def _check_draft_target(draft_path, *, forbidden_paths=()):
+    target = Path(draft_path)
+    if not str(draft_path).strip():
+        raise MiningInputError("Draft file path cannot be empty.")
+    try:
+        resolved = target.resolve()
+    except OSError as error:
+        raise MiningInputError(f"Invalid draft file path {target}: {error}.") from None
+    for other in forbidden_paths:
+        if other is None:
+            continue
+        try:
+            if Path(other).resolve() == resolved:
+                raise MiningInputError(f"Draft file {target} cannot overwrite an input or checked program file.")
+        except OSError:
+            pass
+    if target.exists():
+        raise MiningInputError(f"Draft file {target} already exists; refusing to overwrite an existing file.")
+    if not target.parent.exists() or not target.parent.is_dir():
+        raise MiningInputError(f"Draft folder {target.parent} does not exist.")
+    return target
+
+
+def write_draft_proposal(draft_path, draft_text, *, forbidden_paths=()):
+    target = _check_draft_target(draft_path, forbidden_paths=forbidden_paths)
+    try:
+        with target.open("x", encoding="utf-8", newline="\n") as handle:
+            handle.write(draft_text)
+    except FileExistsError:
+        raise MiningInputError(f"Draft file {target} already exists; refusing to overwrite an existing file.") from None
+    except OSError as error:
+        raise MiningInputError(f"Couldn't write draft file {target}: {error}.") from None
+    return target
+
+
 def format_report(report):
     lines = [f"Observed {report['records']} records in {report['cycles']} cycles.",
              f"Minimum support: {report['minimum_support']} observations."]
@@ -525,5 +830,7 @@ def format_report(report):
     for item in report["candidates"]:
         lines.append(f"Candidate only ({item['observations']}/{item['observations']} observed): {item['rule']}")
         lines.append(f"  Proof check: {item['proof_check']}")
+    if report.get("draft_file"):
+        lines.append(f"Draft proposal written (not adopted, not installed): {report['draft_file']}")
     lines.extend(("Evidence limits:", *(f"- {limit}" for limit in report["evidence_limits"])))
     return "\n".join(lines)

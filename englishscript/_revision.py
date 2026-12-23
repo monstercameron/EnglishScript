@@ -609,7 +609,7 @@ def _contract_for_proc(proc) -> SealedContract:
             contract_lines.add(id(line))
     body_lines = [line.text for line in _line_texts(proc.line) if id(line) not in contract_lines]
     proc.revision_source = "\n".join(body_lines)
-    params = tuple((param.prep, param.name, param.type) for param in proc.params)
+    params = tuple((param.prep or "", param.name, param.type) for param in proc.params)
     pre_texts = tuple(line.text.strip() for _, line in getattr(proc, "pre_clauses", ()))
     post_texts = tuple(line.text.strip() for _, line in getattr(proc, "post_clauses", ()))
     return seal_contract(

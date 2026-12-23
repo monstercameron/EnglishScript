@@ -1790,6 +1790,8 @@ class Proc:
     forbid_effects: set = field(default_factory=set)
     forbid_lines: dict = field(default_factory=dict)
     no_external_line: object = None
+    may_use_checked_rules: bool = False
+    checked_rules_line: object = None
     may_be_rewritten: bool = False
     rewritable_line: object = None
     revision_source: str | None = None
@@ -19146,6 +19148,9 @@ class Compiler:
                 s.line, s.toks[0].col, len(s.line.text.strip()),
                 hint='Finish every path with "The answer is ...".', teach="answer_paths",
             )
+        if proc.may_use_checked_rules:
+            from ._checked_rules import routed_body
+            proc.body = routed_body(proc, proc.body)
 
     def verb_words(self, s):
         """The words of a verb being taught: every word after "To" up to the first "a", "an",
@@ -26430,13 +26435,14 @@ class Compiler:
                 is_changes_nothing = s.at_words("this", "verb", "changes", "nothing")
                 is_changes = s.at_words("this", "verb", "changes", "only") or is_changes_nothing
                 is_rewritable = s.at_words("this", "verb", "may", "be", "rewritten")
+                is_checked = s.at_words("this", "verb", "may", "use", "checked", "rules")
                 is_cap = (
                     s.at_words("this", "verb", "may")
                     or s.at_words("this", "verb", "uses", "no", "network")
                     or s.at_words("this", "verb", "asks", "no")
                     or s.at_words("this", "verb", "writes", "no", "files")
                     or s.at_words("this", "verb", "produces", "no", "external", "effects")
-                ) and not is_rewritable
+                ) and not is_rewritable and not is_checked
                 if is_workout and (
                     s.at_words("this", "value", "may")
                     or s.at_words("this", "value", "uses", "no", "network")
@@ -26465,9 +26471,9 @@ class Compiler:
                 if is_wrong_never_fails:
                     want = '"This value never fails."' if is_workout else '"This verb never fails."'
                     s.fail(f"Write {want} here.", s.toks[1], teach="promise_form")
-                if not (is_pre or is_changes or is_cap or is_post or is_on_failure or is_never_fails or is_decreases or is_needs or is_spends or is_provides_evidence or is_depends or is_rewritable):
+                if not (is_pre or is_changes or is_cap or is_post or is_on_failure or is_never_fails or is_decreases or is_needs or is_spends or is_provides_evidence or is_depends or is_rewritable or is_checked):
                     break
-                if (is_pre or is_changes or is_cap or is_never_fails or is_needs or is_spends or is_provides_evidence or is_rewritable) and "this" in self.procs:
+                if (is_pre or is_changes or is_cap or is_never_fails or is_needs or is_spends or is_provides_evidence or is_rewritable or is_checked) and "this" in self.procs:
                     s.fail('This could be your verb "this" or a promise starting with "This".', s.toks[0],
                            hint='Rename your verb "this" so each sentence reads one way.', teach="ambiguous_name")
                 self.needs_block(s, False)
@@ -26483,6 +26489,19 @@ class Compiler:
                     owner.result_depends_on_roles.update(p.name for p in owner.params)
                     self.has_revisions = True
                     owner.rewritable_line = line
+                    self.has_promises = True
+                elif is_checked:
+                    for _ in range(6):
+                        s.next()
+                    self.end(s)
+                    if not isinstance(owner, Proc) or owner.return_type is None:
+                        s.fail("A verb that uses checked rules has to give a value back.", s.toks[0], teach="promise_form")
+                    if owner.may_use_checked_rules:
+                        s.fail('"This verb may use checked rules." is already stated above.', s.toks[0], teach="promise_form")
+                    owner.may_use_checked_rules = True
+                    owner.checked_rules_line = line
+                    owner.result_depends_on_roles.update(p.name for p in owner.params)
+                    self.has_checked_rule_verbs = True
                     self.has_promises = True
                 elif is_provides_evidence:
                     for _ in range(5):
@@ -28275,6 +28294,9 @@ class Compiler:
         if getattr(self, "has_revisions", False):
             from ._revision import validate_compiled_program
             validate_compiled_program(self)
+        if getattr(self, "has_checked_rule_verbs", False):
+            from ._checked_rules import validate_compiled_program
+            validate_compiled_program(self)
         from . import _revision_syntax
         _revision_syntax.finalize(self)
         return final_results
@@ -28355,6 +28377,9 @@ class Program:
             raise EnglishError("Save verb changes either in a ledger or in a recording in this run.", stage="run")
         if getattr(self.compiler, "has_revisions", False):
             from ._revision import prepare_compiled_program
+            prepare_compiled_program(world, self.compiler)
+        if getattr(self.compiler, "has_checked_rule_verbs", False):
+            from ._checked_rules import prepare_compiled_program
             prepare_compiled_program(world, self.compiler)
         if ledger is not None:
             world.revision_ledger = ledger

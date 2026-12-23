@@ -16,6 +16,9 @@ from .lexer import EnglishError
 from ._revision import _contract_is_intact, _verified_for_contract
 
 
+_FALLBACK_EFFECTS = frozenset({"model", "judge"})
+
+
 @dataclass(frozen=True)
 class ConfirmedExample:
     example_id: str
@@ -186,6 +189,8 @@ class DistilledRule:
             if state["samples"] >= admitted.drift_policy.maximum_samples:
                 _deactivate(admitted, world, "bounded drift-sampling budget was exhausted", state["samples"], canonical)
                 return fallback(canonical)
+        elif admitted.fallback_mode and world is not None:
+            return _answer_now(_fallback_steps(admitted, canonical, world), fallback)
         else:
             if world is not None:
                 _deactivate(admitted, world, "no admitted active revision is available for drift checks", 0, canonical)
@@ -237,6 +242,91 @@ class DistilledRule:
             _deactivate(admitted, world, "bounded drift-sampling budget was exhausted", state["samples"], inputs)
         return answer
 
+    async def run_async(self, inputs: Mapping[str, object], fallback: Callable[[Mapping[str, object]], object], *, world):
+        """Run a rule in front of a fallback that may wait for a judge or a model."""
+        admitted = _admission_for(self)
+        canonical = _canonical_inputs(inputs)
+        if (admitted is None or not admitted.active or canonical is None
+                or not _guard_matches(admitted.guard, canonical)):
+            return await fallback(inputs)
+        if not (_contract_is_intact(admitted.slot.sealed_contract)
+                and _verified_for_contract(admitted.slot, admitted.implementation)
+                and _rule_fields_intact(self, admitted)):
+            _deactivate(admitted, world, "admitted rule or sealed contract changed", 0, canonical)
+            return await fallback(canonical)
+        steps = _fallback_steps(admitted, canonical, world)
+        try:
+            asked = next(steps)
+            while True:
+                try:
+                    answer = await fallback(asked)
+                except Exception as error:
+                    asked = steps.throw(error)
+                else:
+                    asked = steps.send(answer)
+        except StopIteration as done:
+            return done.value
+
+
+def _answer_now(steps, fallback):
+    try:
+        asked = next(steps)
+        while True:
+            try:
+                answer = fallback(asked)
+            except Exception as error:
+                asked = steps.throw(error)
+            else:
+                asked = steps.send(answer)
+    except StopIteration as done:
+        return done.value
+
+
+def _fallback_steps(admitted, inputs, world):
+    """The answer of a rule in front of a judge or model, yielding the inputs whenever the fallback is asked."""
+    if not _fallback_route_matches(admitted, world):
+        _deactivate(admitted, world, "fallback verb contract is unavailable or changed", 0, inputs)
+        return (yield inputs)
+    policy, state = admitted.drift_policy, _monitor_state(world, admitted)
+    if state["samples"] >= policy.maximum_samples:
+        _deactivate(admitted, world, "bounded drift-sampling budget was exhausted", state["samples"], inputs)
+        return (yield inputs)
+    state["eligible"] += 1
+    try:
+        answer = admitted.candidate_invoke(world, inputs, nested=False)
+    except Exception as error:
+        if getattr(error, "key", None) != "promise_precondition":
+            state["failures"] += 1
+            _audit(world, admitted, "candidate_failure", type(error).__name__, state["samples"], inputs, None, None)
+            if state["failures"] > policy.maximum_failures:
+                _deactivate(admitted, world, "the distilled fast path failed", state["samples"], inputs)
+        return (yield inputs)
+    if state["eligible"] % policy.sample_every:
+        return answer
+    state["samples"] += 1
+    expected, fault = None, None
+    try:
+        expected = yield inputs
+    except Exception as error:
+        state["failures"] += 1
+        decision, reason = "teacher_failure", type(error).__name__
+        if state["failures"] > policy.maximum_failures:
+            fault = "the fallback failed during a drift sample"
+    else:
+        if _typed_equal(answer, expected):
+            decision, reason = "sample_matched", "the fast path matched the fallback"
+        else:
+            state["disagreements"] += 1
+            decision, reason = "disagreement", "the fast path disagreed with the fallback"
+            if state["disagreements"] > policy.maximum_disagreements:
+                fault = reason
+    _audit(world, admitted, decision, reason, state["samples"], inputs, answer, expected)
+    if fault is None and state["samples"] >= policy.maximum_samples:
+        fault = "bounded drift-sampling budget was exhausted"
+    if fault is not None:
+        _deactivate(admitted, world, fault, state["samples"], inputs)
+    return expected if decision == "disagreement" else answer
+
 
 @dataclass
 class _Admission:
@@ -253,6 +343,7 @@ class _Admission:
     revision_record: object
     teacher_implementation: VerifiedImpl | None
     teacher_invoke: Callable | None
+    fallback_mode: bool = False
     active: bool = True
     monitor_key: object = field(default_factory=object)
 
@@ -279,11 +370,13 @@ def _register_admission(rule, slot, implementation, guard, provenance, evaluate,
         record = None
         teacher_implementation = None
         teacher_invoke = None
+    fallback_mode = (revision is None and bool(slot.sealed_contract.allowed_effects & _FALLBACK_EFFECTS))
     identity = id(rule)
     reference = weakref.ref(rule, lambda ref: _forget_admission(identity, ref))
     admitted = _Admission(
         reference, slot, implementation, guard, _guard_fingerprint(guard), provenance, evaluate,
         candidate_invoke, drift_policy, revision, record, teacher_implementation, teacher_invoke,
+        fallback_mode=fallback_mode,
     )
     with _ADMISSIONS_LOCK:
         _ADMISSIONS[identity] = admitted
@@ -327,6 +420,12 @@ def _runtime_route_matches(admitted, world):
         and record.get("invoke") is admitted.teacher_invoke
         and _verified_for_contract(slot, admitted.teacher_implementation)
     )
+
+
+def _fallback_route_matches(admitted, world):
+    slots = getattr(world, "_checked_rule_fallback_slots", None)
+    slot = admitted.slot
+    return type(slots) is dict and slots.get(slot.verb_id) is slot and _contract_is_intact(slot.sealed_contract)
 
 
 def _monitor_state(world, admitted):
@@ -546,6 +645,8 @@ def _valid_guard(guard, depth=0):
             return False
         if guard.operator == "contains":
             return type(guard.value) is str
+        if guard.operator == "equals" and type(guard.value) is bool:
+            return True
         if type(guard.value) is Decimal:
             return guard.value.is_finite()
         return type(guard.value) in (int, str, Fraction) or (
@@ -592,9 +693,13 @@ def _guard_fits_contract(guard, contract):
         if condition.operator in ("greater_than", "at_least") and param_type not in numeric_types:
             return False
         if condition.operator == "equals":
-            if param_type in numeric_types and type(condition.value) not in (int, float, Fraction, Decimal):
-                return False
-            if param_type not in numeric_types and type(condition.value) is not str:
+            if param_type == "yes or no":
+                if type(condition.value) is not bool:
+                    return False
+            elif param_type in numeric_types:
+                if type(condition.value) not in (int, float, Fraction, Decimal):
+                    return False
+            elif type(condition.value) is not str:
                 return False
     return True
 
@@ -713,21 +818,24 @@ def distill_rule(
     policy: DistillationPolicy = DistillationPolicy(),
     drift_policy: DistillationDriftPolicy = DistillationDriftPolicy(),
     trusted_confirmers: Mapping[str, bytes],
+    type_prelude: str = "",
 ) -> tuple[DistilledRule | None, DistillationDecision]:
     """Admit a pure fast path only after sealed-contract and disjoint parity gates."""
     if type(slot) is not VerbSlot or type(slot.sealed_contract) is not SealedContract:
         return None, _reject("A real sealed verb contract is required.")
-    from ._revision import _contract_is_intact
+    from ._revision import _contract_is_intact, seal_contract
     if not _contract_is_intact(slot.sealed_contract):
         return None, _reject("The sealed verb contract is not intact.")
+    if type(type_prelude) is not str:
+        return None, _reject("Type declarations must be text.")
     if type(proposal) is not RuleProposal or not isinstance(proposal.source, str) or not proposal.source.strip():
         return None, _reject("A non-empty rule proposal is required.")
     if not _valid_guard(proposal.guard):
         return None, _reject("The proposal guard must use supported immutable field conditions.")
     if not _guard_fits_contract(proposal.guard, slot.sealed_contract):
         return None, _reject("The proposal guard refers to a field or value type outside the sealed inputs.")
-    if slot.sealed_contract.changes_only or slot.sealed_contract.allowed_effects:
-        return None, _reject("Distilled rules require a no-mutation, no-effect sealed contract.")
+    if slot.sealed_contract.changes_only or not (slot.sealed_contract.allowed_effects <= _FALLBACK_EFFECTS):
+        return None, _reject("Distilled rules require a no-mutation contract with at most model or judge fallback effects.")
     if type(policy) is not DistillationPolicy:
         return None, _reject("A valid distillation policy is required.")
     if (type(policy.minimum_support) is not int or type(policy.minimum_held_out_matches) is not int
@@ -768,10 +876,39 @@ def distill_rule(
     if train_inputs & test_inputs:
         return None, _reject("Training and held-out examples must be disjoint by input.")
 
-    implementation, proof_error = verify_candidate_rewrite(slot, proposal.source)
+    if slot.sealed_contract.allowed_effects:
+        pure_contract = seal_contract(
+            slot.sealed_contract.verb_id,
+            slot.sealed_contract.params,
+            slot.sealed_contract.return_type,
+            pre_texts=slot.sealed_contract.pre_texts,
+            post_texts=slot.sealed_contract.post_texts,
+            changes_only=(),
+            never_fails=slot.sealed_contract.never_fails,
+            allowed_effects=frozenset(),
+            depends_only_on=slot.sealed_contract.depends_only_on,
+        )
+        proof_slot = VerbSlot(slot.verb_id, pure_contract, {}, 1)
+    else:
+        pure_contract = slot.sealed_contract
+        proof_slot = slot
+    if type_prelude:
+        implementation, proof_error = verify_candidate_rewrite(proof_slot, proposal.source, type_prelude=type_prelude)
+    else:
+        implementation, proof_error = verify_candidate_rewrite(proof_slot, proposal.source)
     if implementation is None:
         detail = proof_error or "the proof result was unknown"
         return None, _reject(f"The sealed-contract proof gate refused the rule: {detail}")
+    if slot.sealed_contract.allowed_effects:
+        implementation = VerifiedImpl(
+            implementation.verb_id,
+            slot.sealed_contract.contract_sha256,
+            implementation.candidate_sha256,
+            implementation.source,
+            implementation.compiled_body,
+            implementation.proof_summary,
+            implementation.backend,
+        )
     from ._revision import _valid_implementation
     if not _valid_implementation(slot, implementation):
         return None, _reject("The proved rule exceeds the static revision execution allowance.")
@@ -779,7 +916,7 @@ def distill_rule(
     try:
         from ._revision import _runner_for
         from .runtime import World
-        invoke = _runner_for(slot.sealed_contract, implementation)
+        invoke = _runner_for(pure_contract, implementation, type_prelude=type_prelude)
     except Exception as error:
         return None, _reject(f"The proved implementation could not be prepared: {type(error).__name__}.")
 

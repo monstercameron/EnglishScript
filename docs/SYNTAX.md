@@ -6057,6 +6057,25 @@ Withdraw the checked rule "weekday rate" for calculate discount.
 
 The name selects a host-supplied `CheckedRuleEvidence` entry for a rewritable verb. Admission checks the signatures, the separate training and holdout sets, the candidate guard, the verb's contract and agreement with its active revision on applicable examples. A proof covers the contract. Agreement on examples only covers those examples. Calls outside the guard use the ordinary verb. Withdrawal removes the route for this world. The host cannot combine this binding with a revision ledger or a recording transcript. See the [checked rule program tests](../tests/test_checked_rule_program.py) for the trusted host setup.
 
+A verb that asks a judge or a model can use checked rules too, so that the clear cases no longer need asking. It says `This verb may use checked rules.` and has to promise that it changes nothing.
+
+```englishscript-dev
+A department is one of billing, engineering or support.
+To classify a subject (text), giving (department):
+  This verb may use checked rules.
+  This verb changes nothing.
+  This verb may ask a judge.
+  Try:
+    Judge "Which department?" about the subject and let verdict (department) be the verdict.
+    The answer is verdict.
+  If that fails:
+    The answer is support.
+Classify "Invoice 7" and let first department be the result.
+Say first department.
+```
+
+An admitted rule such as "when the subject contains `invoice`, the answer is billing" then answers the subjects it fits, and the judge answers the rest. Several rules can be admitted for one verb; the first one that fits answers. The rule itself may not ask anything, and it has to keep every promise of the verb. Now and then, as often as the host's evidence says, the judge is asked as well. If it disagrees, its answer is used, and once it has disagreed more often than the evidence allows, the rule is withdrawn and can't be admitted again in that run. A guard compares the verb's own inputs, not the fields of a thing. `tests/test_checked_rule_judge.py` shows the whole setup.
+
 An install or restore is an explicit program action, not a host approval at `world.settle()`. It must be a top-level sentence; putting it inside a conditional, loop, reaction, `Try` or `Suppose` is refused. A failed `Try` cannot roll back the action. Installation can happen after an asynchronous wait, and subsequent calls use the installed body. Without `--revision-ledger`, revisions live only in memory for the current run; the CLI ledger can persist them across runs, subject to the trust limits below.
 
 ```python

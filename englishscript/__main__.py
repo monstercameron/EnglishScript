@@ -58,16 +58,28 @@ def main(argv=None):
         mining_parser.add_argument("--min-support", type=int, default=3, metavar="N")
         mining_parser.add_argument("--json", action="store_true")
         mining_parser.add_argument("--against", metavar="FILE", help="check exact top-level numeric bindings against the program end state with the existing prover")
+        mining_parser.add_argument("--draft", metavar="FILE", help="write the proposals to a new .english file for a person to review")
+        mining_parser.add_argument("--model", metavar="SPEC", help="with --draft: ask a model to name the recurring patterns")
         mining_args = mining_parser.parse_args(cli_input)
         if "--" in raw_input and raw_input[raw_input.index("--") + 1:]:
             mining_parser.error("--mine-specs cannot be combined with program arguments after --")
         if mining_args.min_support < 1:
             mining_parser.error("--min-support must be a positive whole number")
+        if mining_args.model and not mining_args.draft:
+            mining_parser.error("--model names the patterns of a draft, so it needs --draft FILE")
         try:
             from ._mine_specs import MiningInputError, mine_specs, format_report
-            report = mine_specs(mining_args.mine_specs, min_support=mining_args.min_support, against=mining_args.against)
+            namer = None
+            if mining_args.model:
+                from . import models
+                namer = models.connect(mining_args.model)[0]
+            report = mine_specs(mining_args.mine_specs, min_support=mining_args.min_support, against=mining_args.against,
+                                draft=mining_args.draft, model=namer)
         except MiningInputError as error:
             print(f"Spec mining refused the input: {error}", file=sys.stderr)
+            return 1
+        except EnglishError as error:
+            print(error.message, file=sys.stderr)
             return 1
         if mining_args.json:
             print(json.dumps(report, ensure_ascii=False, indent=2))
@@ -77,7 +89,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="python -m englishscript",
         description="Run a program written in EnglishScript. With no file, takes you on a tour.",
-        epilog="Project commands: run, check, test, prove, outline, install, update, add, build, build-hybrid, decision, describe, diff, questions, why, causes, check-upgrade, what-if-removed, eval, challenge, lint. Native compilation: python -m englishscript native --help.\nOffline trace analysis: python -m englishscript --mine-specs TRACE.jsonl [--min-support N] [--json] [--against FILE.english].",
+        epilog="Project commands: run, check, test, prove, outline, install, update, add, build, build-hybrid, decision, describe, diff, questions, why, causes, check-upgrade, what-if-removed, eval, challenge, lint. Native compilation: python -m englishscript native --help.\nOffline trace analysis: python -m englishscript --mine-specs TRACE.jsonl [--min-support N] [--json] [--against FILE.english] [--draft FILE.english [--model SPEC]].",
     )
     parser.add_argument("--version", action="version", version=f"EnglishScript {__version__}")
     parser.add_argument("file", nargs="?", help="a .english file")
