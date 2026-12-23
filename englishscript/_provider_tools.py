@@ -195,6 +195,8 @@ def _reply_instructions(shape):
         wanted = "JSON matching " + json.dumps(shape.get("schema") or {}, ensure_ascii=False)
     elif kind == "yes or no":
         wanted = "yes or no"
+    elif str(kind).startswith("interval of "):
+        wanted = "a range from lowest to highest, written like 5 to 8"
     else:
         wanted = str(kind or "text")
     if shape.get("pattern"):

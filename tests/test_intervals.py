@@ -209,13 +209,14 @@ In every case, square is always more than 0.
 ''')
         self.assertEqual(results[0].status, "unknown")
 
-        results, _, _ = prove_source('''
+        for claim in ("could be more than 9", "is always more than 9", "could be more than 8"):
+            with self.subTest(claim=claim):
+                results, _, _ = prove_source(f'''
 Let estimate be from -2 to 3.
 Let square be estimate * estimate.
-In every case, square could be more than 9.
-In every case, square is always more than 9.
+In every case, square {claim}.
 ''')
-        self.assertEqual([result.status for result in results], ["unknown", "unknown"])
+                self.assertEqual([result.status for result in results], ["unknown"])
 
     def test_public_source_keeps_non_interval_inputs_fixed_in_interval_proofs(self):
         results, _, _ = prove_source('''

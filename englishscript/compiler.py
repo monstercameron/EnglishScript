@@ -4844,10 +4844,18 @@ class Compiler:
         first = s.next()
         low = self.term(s)
         s.expect_word("to", hint='Write "from <low> to <high>" for an interval.', teach="types")
+        return self.interval_up_to(s, low, first.col)
+
+    def has_interval_ends(self, type_):
+        plain = self.base_prim(type_)
+        return (plain in ("number", "money", "percent", "time") or self.is_measure_type(plain)
+                or plain in self.currencies)
+
+    def interval_up_to(self, s, low, start):
+        """The interval from a value already read to the one that follows "to"."""
         high = self.term(s)
         inner, high_inner = self.base_prim(low.type), self.base_prim(high.type)
-        if ((inner not in ("number", "money", "percent", "time") and not self.is_measure_type(inner)
-             and inner not in self.currencies) or inner != high_inner):
+        if not self.has_interval_ends(inner) or inner != high_inner:
             s.fail_span(f"An interval needs two matching numbers, but {low.text} is {self.describe(low.type)} and {high.text} is {self.describe(high.type)}.",
                         (low.span[0], high.span[1]), teach="types")
         if low.literal and high.literal and low.fn(None) > high.fn(None):
@@ -4865,7 +4873,7 @@ class Compiler:
             out.sym = SIntervalRange(low.sym, high.sym, interval_type(inner), s.line)
         else:
             out.sym = self._opaque_sym(interval_type(inner), "these interval ends cannot be followed yet", low.sym, high.sym)
-        return self.stamp(s, out, first.col, high.span[1])
+        return self.stamp(s, out, start, high.span[1])
 
     def sum(self, s):
         left = self.term(s)
@@ -5751,8 +5759,10 @@ class Compiler:
             elif op == "*" and ((left_interval is not None and right_value_type in ("number", "percent")) or
                                   (right_interval is not None and left_value_type in ("number", "percent"))):
                 result = interval_type(left_value_type if left_interval is not None else right_value_type)
-            elif op == "/" and left_interval is not None and right_interval is None and rt == "number":
+            elif op == "/" and right_value_type == "number":
                 result = interval_type(left_value_type)
+            elif op == "/" and left_value_type == right_value_type:
+                result = interval_type("number")
         elif self.real_math_enabled() and lt in ("number", "real") and rt in ("number", "real"):
             result = "real" if "real" in (lt, rt) else "number"
         elif op in "+-":
@@ -19567,7 +19577,9 @@ class Compiler:
 
     def keep_adjective(self, s, K, line, thing_slot=None, part_slot=None):
         atok = s.next()
-        adj = K.adjectives.get(atok.low) if atok.kind == "WORD" else None
+        mounted = (atok.is_word("mounted") and "mounted" not in K.adjectives
+                   and _omission.is_page_kind(K, self.kinds) and "omitted" in K.adjectives)
+        adj = K.adjectives.get("omitted" if mounted else atok.low) if atok.kind == "WORD" else None
         if adj is None:
             self.unknown_adjective(s, atok, K.name)
         if not adj.stored:
@@ -19582,7 +19594,11 @@ class Compiler:
             )
         if earlier is not None:
             s.fail(f'"{atok.text}" is already kept ({where(earlier)}).', atok, teach="kept")
-        unless = bool(s.eat_word("unless"))
+        if mounted:
+            usage = f'For example: "Keep each {K.word} mounted only when ...".'
+            s.expect_word("only", hint=usage, teach="keep_form")
+            s.expect_word("when", hint=usage, teach="keep_form")
+        unless = mounted or bool(s.eat_word("unless"))
         if not unless:
             s.expect_word("when", hint=f'For example: "Keep each {K.word} {atok.text} when ...".', teach="keep_form")
         saved = self.scope
@@ -21183,8 +21199,10 @@ class Compiler:
             panel, panel_known = _omission.UNKNOWN_PANEL, False
         self.page_privacy.register(key, K, panel, panel_known)
         if key is None:
+            in_confidential = panel_known and self.page_privacy.is_confidential_panel_ref(panel)
             for field_name, value in exprs.items():
-                message = _omission.public_sink_error(K, field_name, value, "a new page element", kinds=self.kinds)
+                message = _omission.public_sink_error(K, field_name, value, "a new page element",
+                                                      in_confidential_panel=in_confidential, kinds=self.kinds)
                 if message:
                     s.fail_span(message, value.span, teach="privacy")
             return
@@ -21401,13 +21419,14 @@ class Compiler:
         self.end(s)
         slot = f"\0inside:{self.uid()}"
         hf = holder.fn
-        self.inside_stack.append((lambda env, slot=slot: env.get(slot), holder.type, holder.text, s.line,
-                                  SVar(slot, holder.text, holder.type)))
+        instance_key = (holder.key[1] if isinstance(holder.key, tuple) and len(holder.key) == 2
+                        and holder.key[0] == "thing" else None)
+        holder_sym = (SConst(instance_key, holder.type) if instance_key is not None
+                      else SVar(slot, holder.text, holder.type))
+        self.inside_stack.append((lambda env, slot=slot: env.get(slot), holder.type, holder.text, s.line, holder_sym))
         saved_top = self.inside_top
         self.inside_top = top or saved_top
         in_comp = bool(self.comp_stack)
-        instance_key = (holder.key[1] if isinstance(holder.key, tuple) and len(holder.key) == 2
-                        and holder.key[0] == "thing" else None)
         requirement = (self.component_slot_instances.get(instance_key)
                        if instance_key is not None and not in_comp else None)
         if getattr(self.kinds[holder.type], "component_slots", ()) and not in_comp and requirement is None:
@@ -21817,6 +21836,8 @@ class Compiler:
             self.failing = self.keep_match = (s, s.i)
             value = self.must_succeed(s, self.whole_value(s, declared))
             self.keep_match = None
+            if self.has_interval_ends(value.type) and s.eat_word("to"):
+                value = self.interval_up_to(s, value, value.span[0])
         self.end(s)
         if (value.protected_from or "").startswith("forgettable field "):
             s.fail_span("Forgettable data cannot be copied into local storage.", value.span, teach="privacy")
@@ -22362,6 +22383,8 @@ class Compiler:
                 policy_syntax.check_pc_mutation(self, s, new.protected or self.type_contains_protected(want),
                                                 f"{article(K.word)}'s {fname}", span=value.span)
                 if not new.protected:
+                    if not self.page_privacy.is_confidential_element(owner_key):
+                        self.check_disclosure_sink(s, new, f"{owner_t.text}'s {fname}", span=value.span)
                     self.check_store_privacy(s, new, fname in K.private_fields, want,
                                               f"{article(K.word)}'s {fname}", span=value.span)
             else:
@@ -24240,7 +24263,8 @@ class Compiler:
                 return None
             inner[REFINER] = (R.check, R.rule_text)
             return inner
-        if plain in ASKABLE or plain in self.currencies:
+        ends = interval_value_type(plain)
+        if plain in ASKABLE or plain in self.currencies or ends in ASKABLE or ends in self.currencies:
             return shape
         if plain in self.match_kinds:
             pattern = self.match_kinds[plain]

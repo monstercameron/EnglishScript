@@ -227,6 +227,9 @@ def _one(kind):
         "money": "an amount of money written with a dollar sign, such as $1,250.50",
         "percent": "a percentage written with a percent sign, such as 12.5%",
         "yes or no": "the word yes or the word no",
+        "interval of number": "a range of numbers from lowest to highest, such as 5 to 8",
+        "interval of percent": "a range of percentages from lowest to highest, such as 5% to 8%",
+        "interval of money": "a range of money from lowest to highest, such as $5 to $8",
     }.get(kind, "plain text")
 
 

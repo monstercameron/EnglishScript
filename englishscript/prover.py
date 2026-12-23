@@ -2191,6 +2191,26 @@ class Verifier:
         if self.active_fail_bucket is not None:
             self.active_fail_bucket.append(state.copy())
 
+    def _split_open_interval(self, state, value, cond, threshold, opposite, truth):
+        """The states where a claim about an interval with unknown ends is true, or false."""
+        always = cond.mode == "always"
+        all_meet = state.copy()
+        all_meet.add_lin(value, cond.op, threshold)
+        none_meet = state.copy()
+        none_meet.add_lin(value, opposite, threshold)
+        some_can, some_cannot = all_meet.check_sat()[0], none_meet.check_sat()[0]
+        if not some_can or not some_cannot:
+            return [state] if some_can == truth else []
+        if state.approx_used or not all(
+                state.metas[vid].source == "interval" or state.metas[vid].type_.startswith("interval of ")
+                for vid in value.coeffs):
+            raise _CantTell("this interval depends on something that isn't known exactly", cond.line)
+        if truth == always:
+            return [all_meet if always else none_meet]
+        undecided = state.copy()
+        undecided.approx_used = True
+        return [undecided]
+
     def _assume_every_item(self, cond, body, cid, state, answer_val):
         """The states where every item of a list that can't be written out meets a condition."""
         known = state.copy()
@@ -2873,6 +2893,10 @@ class Verifier:
                 state.add_lin(term, ">=", -largest)
                 state.add_lin(term, "<=", largest)
             return ("rat", LinTerm.var(vid))
+        if plain.startswith("interval of "):
+            if opt:
+                raise _CantTell(f'"{label}" may be nothing')
+            return ("rat", LinTerm.var(state.fresh_var("rat", plain, label, source=source)))
         if plain == "date":
             if opt:
                 raise _CantTell(f'"{label}" may be nothing')
@@ -4603,22 +4627,21 @@ class Verifier:
                     break
             return out
         if isinstance(cond, SIntervalCondition):
-            if state.approx_used:
-                raise _CantTell("an earlier approximate arithmetic result is part of this interval fact", cond.line)
             out = []
             opposite = {"<": ">=", "<=": ">", ">": "<=", ">=": "<"}
             for st1, value in self._eval_expr_branches(cond.value, state, answer_val):
                 for st2, threshold in self._eval_expr_branches(cond.threshold, st1, answer_val):
-                    if st2.approx_used:
-                        raise _CantTell("an earlier approximate arithmetic result is part of this interval fact", cond.line)
                     if value[0] != "rat" or threshold[0] != "rat":
                         raise _CantTell("this interval comparison is not numeric", cond.line)
                     symbolic_vids = set(value[1].coeffs) | set(threshold[1].coeffs)
-                    if any(vid >= len(st2.metas) or st2.metas[vid].source != "interval"
-                           for vid in symbolic_vids):
-                        raise _CantTell("this interval comparison depends on a value that is not an interval choice", cond.line)
+                    sources = [st2.metas[vid].source if vid < len(st2.metas) else "" for vid in symbolic_vids]
+                    known_ends = not st2.approx_used and all(source == "interval" for source in sources)
                     if not threshold[1].is_const():
                         raise _CantTell("the interval comparison threshold is not known exactly", cond.line)
+                    if not known_ends:
+                        out.extend(self._split_open_interval(st2, value[1], cond, threshold[1].const,
+                                                             opposite[cond.op], truth))
+                        continue
                     if cond.mode == "could":
                         probe = st2.copy()
                         probe.add_lin(value[1], cond.op, threshold[1].const)
@@ -10771,6 +10794,7 @@ class Verifier:
         return False
 
     def _settle_ui_keeps(self, states, current_line, promises, created):
+        from ._ui_proof import relax_reaction_unknowns
         rules = getattr(self.compiler, "ui_keep_rules", ())
         if not rules:
             return states
@@ -10802,9 +10826,10 @@ class Verifier:
                         ))
                     return None
                 try:
+                    known = relax_reaction_unknowns(self, state)
                     branches = (
-                        (True, self._split_cond(condition, True, state.copy())),
-                        (False, self._split_cond(condition, False, state.copy())),
+                        (True, self._split_cond(condition, True, known.copy())),
+                        (False, self._split_cond(condition, False, known.copy())),
                     )
                 except _CantTell as cant:
                     for promise in promises:

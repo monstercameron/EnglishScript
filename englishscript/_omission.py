@@ -71,6 +71,12 @@ class PagePrivacyGraph:
         self._pending_copies = []
         self.aliases = {}
 
+    def is_confidential_element(self, key):
+        return self._inside_confidential(key)
+
+    def is_confidential_panel_ref(self, panel):
+        return panel is not UNKNOWN_PANEL and self._confidential(panel)
+
     @property
     def potentially_sensitive(self):
         return self._potentially_sensitive

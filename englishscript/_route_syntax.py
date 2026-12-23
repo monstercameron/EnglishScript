@@ -29,6 +29,45 @@ def init_compiler_state(compiler):
     compiler.web_route_router_slot = None
     compiler.web_route_init_step = None
     compiler.web_route_views = ()
+    compiler.web_route_view_guards = {}
+    compiler.web_route_kept_views = set()
+
+
+def _extract_at_guard(line):
+    tokens = line.tokens
+    if len(tokens) >= 4 and tokens[1].kind == "STRING" and tokens[2].is_punct(",") and tokens[3].is_word("when"):
+        start = tokens[4].col if len(tokens) > 4 else tokens[3].end
+        end = tokens[-2].end if len(tokens) >= 2 else len(line.text)
+        guard = line.text[start:end].strip()
+        return guard or None
+    return None
+
+
+def _route_param_names(line):
+    tokens = line.tokens
+    if len(tokens) < 2 or tokens[1].kind != "STRING":
+        return ()
+    try:
+        route = _routes.parse(tokens[1].value, line.number)
+    except ValueError:
+        return ()
+    return tuple(segment.name for segment in route.segments if segment.name is not None)
+
+
+def _guard_uses_params(guard_text, param_names):
+    if not guard_text or not param_names:
+        return False
+    low = guard_text.lower()
+    return any(re.search(r"\b" + re.escape(name.lower()) + r"\b", low) for name in param_names)
+
+
+def _walk_show_views(lines):
+    for child in lines:
+        match = re.fullmatch(r"\s*Show\s+(.+?)\s*\.\s*", child.text, re.I)
+        if match:
+            yield match.group(1)
+        if getattr(child, "children", ()):
+            yield from _walk_show_views(child.children)
 
 
 def prescan_views(compiler, lines):
@@ -36,14 +75,19 @@ def prescan_views(compiler, lines):
                for line in lines):
         return
     found = []
+    guards = {}
     for line in lines:
         if not is_at_line(line):
             continue
-        for child in line.children:
-            match = re.fullmatch(r"\s*Show\s+(.+?)\s*\.\s*", child.text, re.I)
-            if match and match.group(1).lower() not in {name.lower() for name in found}:
-                found.append(match.group(1))
+        guard_text = _extract_at_guard(line)
+        uses_param = _guard_uses_params(guard_text, _route_param_names(line))
+        for view in _walk_show_views(line.children):
+            low = view.lower()
+            if low not in {name.lower() for name in found}:
+                found.append(view)
+            guards.setdefault(low, []).append((guard_text, uses_param))
     compiler.web_route_views = tuple(found)
+    compiler.web_route_view_guards = guards
 
 
 def is_at_line(line):
@@ -102,13 +146,17 @@ def _ensure_router(compiler, line):
     def initialize(env):
         router = env.world.named[slot]
         path = page.value_current_route(env.world)
+        env.world.globals.vars["\0page:route"] = path
         old = router.fields.get("path")
         router.fields["path"] = path
         if old != path and env.world.indexes:
             env.world.changed_field(router, "path", old)
         router.marks.add("changed")
 
+    from .prover import SConst, SSetAdj
     compiler.web_route_init_step = compiler.watched(initialize, line)
+    compiler.web_route_init_step.line = line
+    compiler.web_route_init_step.sym = SSetAdj(SConst(slot, "router"), "changed", True, line)
     return step
 
 
@@ -170,21 +218,53 @@ def compile_at(compiler, s):
 
     make_router = _ensure_router(compiler, s.line)
     block.router_slot = compiler.web_route_router_slot
+    if compiler.web_route_init_step is not None:
+        from .prover import SConst, SSetAdj
+        compiler.web_route_init_step.line = s.line
+        compiler.web_route_init_step.sym = SSetAdj(
+            SConst(compiler.web_route_router_slot, "router"), "changed", True, s.line
+        )
     header = read_source(f'Whenever {compiler.web_route_router_name} becomes changed:\n  Say "".\n', unit=s.line.unit)[0]
     header.number = s.line.number
     header.text = s.line.text
     header.route_block = block
-    route_preamble = [
-        generated
-        for view in compiler.web_route_views
-        for generated in read_source(f"Now {view} is hidden.\n", unit=s.line.unit)
-    ]
+    def _strict_top_guards(view_name):
+        entries = compiler.web_route_view_guards.get(view_name.lower(), ())
+        if not entries or not all(guard and not uses_param for guard, uses_param in entries):
+            return None
+        return tuple(dict.fromkeys(guard for guard, _ in entries))
+
+    def _param_guarded_only(view_name):
+        entries = compiler.web_route_view_guards.get(view_name.lower(), ())
+        return bool(entries) and all(guard is not None for guard, _ in entries) and any(uses_param for _, uses_param in entries)
+
+    route_preamble = []
+    for view in compiler.web_route_views:
+        route_preamble.extend(read_source(f"Now {view} is hidden.\n", unit=s.line.unit))
+        if _param_guarded_only(view):
+            route_preamble.extend(read_source(f"Now {view} is omitted.\n", unit=s.line.unit))
     route_body = []
+    guard_keep_steps = []
     for child in s.line.children:
         match = re.fullmatch(r"\s*Show\s+(.+?)\s*\.\s*", child.text, re.I)
         if match:
             shown = match.group(1)
             route_body.extend(read_source(f"Now {shown} is not hidden.\n", unit=child.unit))
+            if _param_guarded_only(shown):
+                route_body.extend(read_source(f"Now {shown} is not omitted.\n", unit=child.unit))
+            strict_guards = _strict_top_guards(shown)
+            if strict_guards is not None and shown.lower() not in compiler.web_route_kept_views:
+                named = compiler.names.get(shown.lower())
+                if named is not None:
+                    view_kind = compiler.kinds.get(named[1])
+                    if (view_kind is not None and "omitted" in view_kind.adjectives
+                            and (named.slot, ("adjective", "omitted")) not in compiler.kept_things):
+                        combined_guard = (strict_guards[0] if len(strict_guards) == 1
+                                          else " or ".join(f"({item})" for item in strict_guards))
+                        keep_line = read_source(f"Keep {shown} omitted unless {combined_guard}.\n", unit=s.line.unit)[0]
+                        keep_line.number = s.line.number
+                        guard_keep_steps.append(compiler.define_keep(Sentence(keep_line)))
+                        compiler.web_route_kept_views.add(shown.lower())
         else:
             text = child.text
             for name, _, _ in parameters:
@@ -207,11 +287,14 @@ def compile_at(compiler, s):
     reaction = compiler.define_reaction(Sentence(header))
     if guard_text:
         _compile_guard(compiler, block)
-    out = [step for step in (make_router, reaction) if step is not None]
+    out = [step for step in (make_router, *guard_keep_steps, reaction) if step is not None]
     if not out:
         return None
     if len(out) == 1:
-        return out[0]
+        step = out[0]
+        if getattr(step, "line", None) is None:
+            step.line = s.line
+        return step
     from .prover import SSeq, SNoop
 
     def combined(env):
@@ -220,6 +303,7 @@ def compile_at(compiler, s):
 
     combined.sym = SSeq(tuple(getattr(step, "sym", SNoop()) for step in out))
     combined.changes = any(getattr(step, "changes", False) for step in out)
+    combined.line = s.line
     return combined
 
 
@@ -252,9 +336,9 @@ def mount_scope(world, route_block, frame):
 def dead_links(compiler, steps):
     if not compiler.web_route_blocks:
         return ()
-    from .prover import SConst, SCreate
+    from .prover import SAssign, SConst, SCreate, SOpaque
 
-    creates = []
+    candidates = []
     seen = set()
 
     def walk(node):
@@ -269,25 +353,48 @@ def dead_links(compiler, steps):
             return
         if not hasattr(node, "__dataclass_fields__"):
             return
+        if id(node) in seen:
+            return
+        seen.add(id(node))
         if isinstance(node, SCreate):
-            if id(node) not in seen:
-                seen.add(id(node))
-                creates.append(node)
+            if compiler.is_subkind(node.kind, "link"):
+                target_sym = next((entry[1] for entry in node.fields if len(entry) >= 2 and entry[0] == "target"), None)
+                if isinstance(target_sym, SConst) and isinstance(target_sym.value, str):
+                    candidates.append((node.line, target_sym.value, node.display or "link"))
+            return
+        if isinstance(node, SAssign):
+            if (node.target_kind == "field" and node.prop == "target"
+                    and node.thing_kind is not None and compiler.is_subkind(node.thing_kind, "link")
+                    and isinstance(node.expr, SConst) and isinstance(node.expr.value, str)):
+                name = "link"
+                if isinstance(node.target, SConst):
+                    named = compiler.names.get(str(node.target.value).lower())
+                    name = named[0] if named is not None else str(node.target.value)
+                candidates.append((node.line, node.expr.value, name))
+            return
+        if isinstance(node, SOpaque):
+            line = getattr(node, "line", None)
+            toks = getattr(line, "tokens", ()) if line is not None else ()
+            if (len(toks) == 4 and toks[0].is_word("go") and toks[1].is_word("to")
+                    and toks[2].kind == "STRING" and toks[3].kind == "END"):
+                candidates.append((line, toks[2].value, "navigation"))
             return
         for name in node.__dataclass_fields__:
             if name not in {"line", "proc", "workout"}:
                 walk(getattr(node, name, None))
 
     walk(steps)
+    for _, sym_body, _ in getattr(compiler, "reactions_sym", ()):
+        walk(sym_body)
+    for _, proc in compiler.procs.every():
+        for shape in proc.shapes:
+            if shape.unit is not None and not getattr(shape.line, "library", False):
+                walk(getattr(shape, "sym_body", ()))
+
     problems = []
     seen_targets = set()
-    for node in creates:
-        if node.kind != "link":
-            continue
-        target_sym = next((entry[1] for entry in node.fields if len(entry) >= 2 and entry[0] == "target"), None)
-        if not isinstance(target_sym, SConst) or not isinstance(target_sym.value, str):
-            continue
-        target = target_sym.value.strip()
+    for line, raw_target, name in candidates:
+        target = raw_target.strip()
         if target.startswith("#/"):
             path = target[1:]
         elif target.startswith("/"):
@@ -295,13 +402,13 @@ def dead_links(compiler, steps):
         else:
             continue
         normalized = page._normalize_route(path)
-        if normalized == "/" or compiler.web_routes.match(normalized) is not None:
+        if compiler.web_routes.match(normalized) is not None:
             continue
-        identity = (normalized, getattr(node.line, "number", None))
+        identity = (normalized, getattr(line, "number", None))
         if identity in seen_targets:
             continue
         seen_targets.add(identity)
-        problems.append((node.line, target, normalized, node.display or "link"))
+        problems.append((line, target, normalized, name))
     return tuple(problems)
 
 

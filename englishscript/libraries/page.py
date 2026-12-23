@@ -1868,7 +1868,7 @@ def _show(world, binding, backend, state):
         current_route = world.globals.vars.get("\0page:route")
         is_current = "chosen" in marks or (
             current_route is not None
-            and safe_target.startswith("#/")
+            and safe_target.startswith(("#/", "/")) and not safe_target.startswith("//")
             and _normalize_route(safe_target) == current_route
         )
         if is_current or binding.shown.get("current"):

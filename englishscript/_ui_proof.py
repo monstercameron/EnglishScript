@@ -49,7 +49,23 @@ def register_invariant(compiler, target, kind, adjective, condition, line, text,
     compiler.has_promises = True
 
 
+_PRIVACY_DECLARATION = ("no", "confidential", "value", "may", "be", "shown", "in", "any", "public", "panel")
+
+
+def _privacy_declaration_ahead(sentence):
+    tokens = sentence.toks
+    start = sentence.i
+    if len(tokens) - start < len(_PRIVACY_DECLARATION) + 1:
+        return False
+    return (
+        all(tokens[start + offset].is_word(word) for offset, word in enumerate(_PRIVACY_DECLARATION))
+        and tokens[start + len(_PRIVACY_DECLARATION)].kind == "END"
+    )
+
+
 def invariant_ahead(sentence):
+    if _privacy_declaration_ahead(sentence):
+        return True
     tokens = sentence.toks
     for index in range(sentence.i, len(tokens) - 2):
         if not (tokens[index].is_word("is") and tokens[index + 1].is_word("provably")):
@@ -63,23 +79,93 @@ def invariant_ahead(sentence):
     return False
 
 
+def _parse_target(compiler, sentence, marker):
+    from ._omission import is_page_kind
+
+    tokens = sentence.toks
+    source_tokens = list(tokens[sentence.i:marker])
+    end_token = type(tokens[-1])("END", "", tokens[marker].col)
+    if len(source_tokens) >= 3 and source_tokens[0].is_word("the"):
+        for kind_start in range(2, len(source_tokens)):
+            tail_sentence = type(sentence)(sentence.line, source_tokens[kind_start:] + [end_token])
+            noun = compiler.match_noun(tail_sentence, singular_only=True)
+            if noun is None or noun[1] != len(source_tokens) - kind_start:
+                continue
+            kind_word, _, kind_key, _ = noun
+            noun_kind = compiler.kinds.get(kind_key)
+            if noun_kind is None or not is_page_kind(noun_kind, compiler.kinds):
+                continue
+            inner_sentence = type(sentence)(sentence.line, source_tokens[1:kind_start] + [end_token])
+            target = compiler.expr(inner_sentence)
+            compiler.end(inner_sentence)
+            if target.type not in compiler.kinds or target.sym is None:
+                sentence.fail_span("A UI promise needs the name of one page element.", target.span, teach="promise_form")
+            if not compiler.is_subkind(target.type, kind_key):
+                actual = compiler.kinds[target.type].word
+                sentence.fail_span(f'"{target.text}" is a {actual}, not a {kind_word}.', target.span, teach="promise_form")
+            return target
+    target_sentence = type(sentence)(sentence.line, source_tokens + [end_token])
+    target = compiler.expr(target_sentence)
+    compiler.end(target_sentence)
+    return target
+
+
+def relax_reaction_unknowns(verifier, state):
+    """The state with every value a reaction may change free to be anything of its type."""
+    from .prover import _CantTell
+
+    relaxed = state.copy()
+    for slot, value in list(relaxed.env.items()):
+        if isinstance(value, tuple) and value == ("unknown", "a reaction may change it"):
+            var_type = relaxed.var_types.get(slot)
+            if var_type is None:
+                binding = verifier.compiler.globals.names.get(slot)
+                var_type = binding.type if binding is not None else None
+            if var_type is not None:
+                try:
+                    relaxed.env[slot] = verifier._make_unknown_for_type(relaxed, var_type, str(slot), source="var")
+                except _CantTell:
+                    pass
+    for (tid, prop), value in list(relaxed.fields.items()):
+        if isinstance(value, tuple) and value == ("unknown", "a reaction may change it"):
+            kind_key = relaxed.thing_kinds.get(tid)
+            kind = verifier.compiler.kinds.get(kind_key) if kind_key is not None else None
+            field_type = kind.fields.get(prop) if kind is not None else None
+            if field_type is not None:
+                try:
+                    relaxed.fields[(tid, prop)] = verifier._make_unknown_for_type(
+                        relaxed, field_type, f"{verifier._thing_label(relaxed, tid)}'s {prop}", source="field"
+                    )
+                except _CantTell:
+                    pass
+    return relaxed
+
+
 def parse_invariant(compiler, sentence):
-    """Parse an element-level W4 promise from a compiler Sentence cursor."""
+    """Read a promise about one page element, or the rule about public panels."""
+    from .prover import SNoop
+
+    if _privacy_declaration_ahead(sentence):
+        for word in _PRIVACY_DECLARATION:
+            sentence.expect_word(word, teach="promise_form")
+        compiler.end(sentence)
+        def step(env):
+            return None
+        step.sym = SNoop((), sentence.line)
+        step.line = sentence.line
+        return step
+
     tokens = sentence.toks
     marker = next((i for i in range(sentence.i, len(tokens) - 2)
                    if tokens[i].is_word("is") and tokens[i + 1].is_word("provably")), None)
     if marker is None:
         return None
-    source_tokens = list(tokens[sentence.i:marker])
-    source_tokens.append(type(tokens[-1])("END", "", tokens[marker].col))
-    target_sentence = type(sentence)(sentence.line, source_tokens)
-    target = compiler.expr(target_sentence)
-    compiler.end(target_sentence)
+    target = _parse_target(compiler, sentence, marker)
     if target.type not in compiler.kinds or target.sym is None:
         sentence.fail_span("A UI promise needs the name of one page element.", target.span, teach="promise_form")
     kind = compiler.kinds[target.type]
     from ._omission import is_page_kind
-    if not is_page_kind(kind):
+    if not is_page_kind(kind, compiler.kinds):
         sentence.fail_span("A UI promise needs the name of one page element.", target.span, teach="promise_form")
 
     sentence.i = marker + 2
@@ -113,7 +199,6 @@ def parse_invariant(compiler, sentence):
         compiler, target.sym, target.type, adjective.name, condition.sym, sentence.line,
         sentence.line.text.strip(), failure,
     )
-    from .prover import SNoop
     def step(env):
         return None
     step.sym = SNoop((), sentence.line)

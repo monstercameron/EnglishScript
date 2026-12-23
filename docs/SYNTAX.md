@@ -1782,7 +1782,7 @@ Both `Ask the model` and `Judge` accept `about the image in the file <text>`. Th
 - `the model` is recognised by its place, straight after `Ask`; `model` is not reserved. While a name in view starts with the word `model` (a variable, a role, a thing, a worked-out value or a kind), `Ask the model ...` is refused, because it could also ask a person about what that name holds. Rename it.
 - The question is text, with fill-ins as in any text.
 - `about <value>` hands over what the question is about: a text, or a thing. A thing is handed over written out, in this layout: a first line `<kind> called <name>`, then one line `<property>: <value>` for each stored property, in the order the kind lists them. Each value is said as `Say` says it; a property that is a thing is given by its name; a missing value is `nothing`; a list is written as a list is written in a program, `a list of 3, 8 and 5`, or `an empty list`. Its adjectives and worked-out properties are not handed over: to hand one over, fill it into the question.
-- The type may be `text`, `number`, `money`, `percent`, `yes or no`, a set of choices (section 4.6), a pattern (section 5.8), or a list of text, numbers, money or percentages. It may not be a kind: ask for a name as text, and find the thing with `the <kind> called` (section 5.7). With `, if any`, the model may answer `nothing`, and the variable is then nothing.
+- The type may be `text`, `number`, `money`, `percent`, `yes or no`, a set of choices (section 4.6), a pattern (section 5.8), a range such as `interval of money` (section 18.9), or a list of text, numbers, money or percentages. It may not be a kind: ask for a name as text, and find the thing with `the <kind> called` (section 5.7). With `, if any`, the model may answer `nothing`, and the variable is then nothing.
 - **A reply typed by a pattern** must match the whole pattern, once spaces and line breaks at either end are taken away; the value is a match, whose parts are reached with `'s`. A reply that doesn't match is asked for again, and the model is told, in the pattern's own words: `It should look like "#" and 6 digits.` After the third try it is `a bad reply`. With `, if any`, a reply of `nothing` gives nothing, even where the pattern could match it. Whoever listens is told what the reply should look like: the question's shape still says `text`, with one more entry, `pattern`, holding the pattern's pieces as the program writes them. Every other question is sent and recorded as before, so recorded transcripts still replay.
 - A long question is written with `these lines:` (section 5.6) in a `Let`, and asked by its name.
 - The reply is read as a person's reply is (section 7.6): a number as section 2 writes them, money with or without `$`, a percentage with `%`, `yes`, `no`, `y` or `n`. A choice is one of the choices as they were written, whatever its capitals. A list is one item to a line; blank lines are passed over. Text is kept as it came.
@@ -5552,6 +5552,8 @@ At any other path:
   Title the page "Page not found".
 ```
 
+A view shown only by guarded routes is left out of the page unless a guard holds, so `The Admin View panel is provably omitted unless admin is yes.` can be proved. A link to the current path is marked as current. `--lint` reports links, `Go to` sentences and changed targets whose path matches no route.
+
 The page shows `Order 42` at `/orders/42` and `Missing` at `/orders/not-a-number`. To restrict a route, write `At "/admin", when administrator is yes:`. A delayed mount checks both the original path and the current permission. The next page synchronization removes mounted content if permission has been revoked, even if the URL stayed the same. A server must check access independently.
 
 #### Constrain values with exact domains and intervals
@@ -5924,7 +5926,7 @@ With `pricing_v1.english` defining a 10% discount for every nonnegative order, t
 
 #### Keep exact ranges and shared dependencies (1.38)
 
-`from <low> to <high>` creates an exact interval. An `always` comparison makes a universal claim; `could` asks whether a supported possibility exists. If two expressions share the same interval source, affine reasoning can preserve that dependency.
+`Let renovation be $8,000 to $12,000.` creates an exact interval; anywhere else, write `from <low> to <high>`. An `always` comparison makes a universal claim; `could` asks whether a supported possibility exists. If two expressions share the same interval source, affine reasoning can preserve that dependency.
 
 ```englishscript-dev
 EnglishScript 1.38.
@@ -5938,7 +5940,9 @@ If remaining could be less than $2,000:
   Say "Request firmer quotes.".
 ```
 
-The exact enclosure is `$1,000` to `$6,000`; the positivity claim holds and the branch runs. Subtracting one interval variable from itself gives exactly zero, while two independently declared intervals with identical endpoints are not assumed to be the same value. Reversed bounds and division by a range containing zero are refused. Nonlinear or otherwise unsupported possibility claims remain `unknown`, rather than being inferred from a conservative enclosure. `tests/test_intervals.py` covers these cases.
+The exact enclosure is `$1,000` to `$6,000`; the positivity claim holds and the branch runs. Subtracting one interval variable from itself gives exactly zero, while two independently declared intervals with identical endpoints are not assumed to be the same value. Reversed bounds and division by a range containing zero are refused. Two ranges can be multiplied or divided, and a claim is proved when the ends settle it. Other nonlinear claims remain `unknown`, rather than being inferred from a conservative enclosure.
+
+A model can reply with a range: `Ask the model "What will the roof cost?" and let estimate (interval of money) be the reply.` It is asked for two amounts with `to` between them. Nothing is known about the ends until the program checks them, as in `If estimate is always at most $15,000:`. Inside that `If`, the prover relies on the check. `tests/test_intervals.py` and `tests/test_uncertain_ranges.py` cover these cases.
 
 #### Let a judge order search, while exact search decides (1.39)
 
@@ -6263,6 +6267,8 @@ Keep Wipe omitted unless admin access is yes.
 Checkout is provably disabled when item count is 0.
 Wipe is provably omitted unless admin access is yes.
 ```
+
+`The Checkout button is provably ...` names the element with its kind. `Keep Wipe mounted only when admin access is yes.` means the same as `omitted unless`. A proof covers values that reactions change. `No confidential value may be shown in any public panel.` states a rule that always applies: confidential text is refused in the text of any element outside a `confidential panel`, also when it arrives through a verb. A page proof is not a server check, so the server must still decide who may delete.
 
 The two matching proof results hold. Removing a corresponding `Keep` or changing its condition causes the compiler to reject the promise with a counterexample; an unsupported condition fails closed as unknown. The public proof tests `tests/test_ui_proof.py` exercise these relationships. Separate W4 tests exercise DOM omission, detach/remount behavior, and privacy; they do not establish every certificate claim described in the broader proposal.
 

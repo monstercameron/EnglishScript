@@ -2105,11 +2105,22 @@ def read_number(text):
         return None
 
 
+def read_interval(text, type_):
+    """A reply such as "$8,000 to $12,000" as an interval, or None."""
+    from ._intervals import Interval
+    ends = [read_reply(end, type_) for end in text.removeprefix("from ").split(" to ")]
+    if len(ends) != 2 or None in ends or ends[0] > ends[1]:
+        return None
+    return Interval(*ends)
+
+
 def read_reply(text, type_):
     """A reply read as `type_`, or None if it can't be. Text is kept as typed."""
     if type_ == "text":
         return text.rstrip("\r\n")
     text = text.strip()
+    if type_.startswith("interval of "):
+        return read_interval(text, type_[len("interval of "):])
     if type_ == "date":
         return parse_date(text)
     if type_ == "yes or no":
@@ -2202,7 +2213,9 @@ def expected(shape):
             "text": "text", "number": "a number, such as 7 or 2.5",
             "money": "an amount of money, such as $5 or $2.50", "percent": "a percentage, such as 10%",
             "yes or no": "yes or no",
-        }[kind]
+            "interval of number": "a range of numbers, such as 5 to 8",
+            "interval of percent": "a range of percentages, such as 5% to 8%",
+        }.get(kind, "a range of amounts, such as $5 to $8")
     if shape["optional"]:
         said_as += ', or "nothing"'
     return said_as
@@ -2353,6 +2366,9 @@ def fmt(value, type_):
     type_ = type_.rstrip("?")  # "money?" is money that turned out to be there
     if isinstance(value, RealValue):
         return repr(value.value)
+    if type_.startswith("interval of "):
+        ends = type_[len("interval of "):]
+        return f"{fmt(value.lo, ends)} to {fmt(value.hi, ends)}"
     if type_ == "money":
         cents = scaled(value, 2)
         sign = "-" if cents < 0 else ""
