@@ -262,16 +262,21 @@ class _Evaluator:
         if (workout.body is None or workout.asks or not workout.sym_body
                 or workout.pre_clauses or workout.post_clauses or workout.fail_clauses
                 or workout.never_fails_line or workout.decreases_sym
-                or workout.type in self.refinements
-                or any(param.type in self.refinements for param in workout.params)
                 or len(node.args) != len(workout.params)):
             raise EvaluationError('This worked-out value cannot be evaluated before running.')
-        scope = {param.name: self.visit(arg, local) for param, arg in zip(workout.params, node.args)}
+        scope = {param.name: self.fitting(self.visit(arg, local), param.type)
+                 for param, arg in zip(workout.params, node.args)}
         try:
             self.run(workout.sym_body, scope)
         except _Answer as answer:
-            return answer.args[0]
+            return self.fitting(answer.args[0], workout.type)
         raise EvaluationError('This worked-out value has no answer before running.')
+
+    def fitting(self, value, type_):
+        refinement = self.refinements.get(type_)
+        if refinement is not None and not refinement.check(value):
+            raise EvaluationError(f'This value does not fit {type_}: {refinement.rule_text}.')
+        return value
 
     def run(self, steps, local):
         for step in steps:

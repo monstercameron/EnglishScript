@@ -629,7 +629,7 @@ def _plan_stateful(c, s, header):
                 c.need(es, expr)
                 c.end(es)
                 _reject_external_effects(scratch, child)
-                if expr.type != score_base:
+                if not c.fits(expr.type, score_base):
                     raise EnglishError(
                         f'Horizon {"score" if score_row else "reward"} must be {c.describe(score_base)}, not {c.describe(expr.type)}.',
                         child, teach="fit",

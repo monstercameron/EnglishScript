@@ -339,7 +339,7 @@ def extract(c, s):
 def extract_parsed(c, s, kind, source, *, capture_source=False, broken=None):
     usage = 'Write: Extract a record from source text and let the result (grounded record) be the result.'
     c.need(s, source)
-    if source.type != "text":
+    if not c.fits(source.type, "text"):
         s.fail_span('"Extract ... from ..." expects text to read from.', source.span, teach="types")
     c.check_disclosure_sink(s, source, "a model")
     outer_type, request_type, provenance_type = _derived_types(c, kind.name, kind.fields, s.line)

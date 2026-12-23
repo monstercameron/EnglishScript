@@ -6,6 +6,13 @@ All notable changes to EnglishScript are documented in this file.
 
 These changes came after the recorded 1.13.0 release. They are in `main` and have no release number yet. `python -m englishscript --version` prints 1.41.0, the newest syntax header that the compiler accepts.
 
+- A named restricted type, such as `A tally is a whole number between 0 and 1000.`, works in the places where only the plain type did: `Repeat <tally> times`, ordering, `one of "calm" or "happy"`, fact tables, relations, revisions, `Look ahead` scores, snapshots, step names and questions to a model or a judge.
+- `Undo the step called "...".` can be used in an answer to something a person does, so a page can have an undo button. It works in programs with pages, accounts, random numbers and providers, and a step can be done again once it is undone.
+- `Undo` never brings back forgotten data. A step that records an event or makes an obligation is refused, because neither can be taken back.
+- A verb with `This verb works only when` can be used in a loop without `Each time round`. The prover checks the loop's sentences from any state that a round could start in.
+- `While` inside `Imagine` can go by a value that the block changes.
+- Corrected a false proof: a verb with `Repeat 1.5 times` was proved never to fail.
+- Fixed: a value changed inside `Imagine` still counted as imagined after the block, so real sentences refused it. In the other direction, a change inside `Suppose` could make an imagined value or an opinion count as real.
 - The [Pokémon Red demo](https://monstercameron.github.io/EnglishScript/red/) has Field notes beside the game: a Pokédex that fills in as you play, your moves ranked by usual damage, and a coach that looks three turns ahead with the game's own battle rules. Types, move effects and stat stages are closed types, the story can only go forward one milestone at a time, and a badge can't be taken back. The recorded playthroughs give the same results as before.
 - The item of `the total of ... for each <item> in ...` can have a name of several words.
 - `Keep` sentences are worked out again after `Whenever everything has settled:` if that block changed something. A page could show an old value until the next event.

@@ -116,14 +116,14 @@ def _stmt_is_safe(node, outer_slots, outer_add_slots, own_slots, allowed_procs, 
     if name not in _ALLOWED_THREAD_STMTS:
         return False
     if name == "SSeq":
-        if detail_of(node, "turns"):
+        if detail_of(node).get("turns"):
             return False
         return all(
             _stmt_is_safe(st, outer_slots, outer_add_slots, own_slots, allowed_procs, allowed_workouts, in_callable)
             for st in node.steps
         )
     if name == "SNoop":
-        if detail_of(node, "sentence") == "blank line":
+        if detail_of(node).get("sentence") == "blank line":
             return True
         return False
     if name == "SFail":

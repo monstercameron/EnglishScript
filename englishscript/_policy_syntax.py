@@ -569,7 +569,7 @@ def stmt_using(c, s):
             s.next()
         dt_expr = c.expr(s)
         c.need(s, dt_expr)
-        if dt_expr.type != "text":
+        if not c.fits(dt_expr.type, "text"):
             s.fail_span('Write a quoted date after "Using the fixed date", such as "2026-06-15".', dt_expr.span, teach="fit")
         s.expect_word("as", teach="sentence_form")
         s.expect_word("the", teach="sentence_form")
@@ -623,7 +623,7 @@ def stmt_using(c, s):
         s.next()
         path_expr = c.expr(s)
         c.need(s, path_expr)
-        if path_expr.type != "text":
+        if not c.fits(path_expr.type, "text"):
             s.fail_span('Write a quoted replay file path after "Using the replay".', path_expr.span, teach="fit")
         s.expect_word("as", teach="sentence_form")
         s.expect_word("the", teach="sentence_form")
@@ -1099,7 +1099,7 @@ def stmt_authorize(c, s):
     if s.eat_word("until"):
         until_expr = c.expr(s)
         c.need(s, until_expr)
-        if until_expr.type != "date":
+        if not c.fits(until_expr.type, "date"):
             s.fail_span('Write a date after "until" (such as "until tomorrow").', until_expr.span, teach="fit")
         if until_expr.protected:
             s.fail_span(

@@ -73,7 +73,7 @@ def reconsider(compiler, sentence):
     evidence = compiler.expr(evidence_sentence)
     compiler.need(evidence_sentence, evidence)
     compiler.end(evidence_sentence)
-    if evidence.type != "text":
+    if not compiler.fits(evidence.type, "text"):
         sentence.fail_span('The evidence after "about" must be text, so the judge receives a stable, reviewable input.',
                            evidence.span, teach="types")
     if subject.type not in compiler.kinds or compiler.kinds[subject.type].is_record:

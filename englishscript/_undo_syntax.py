@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import inspect
 
-from . import _patches, _snapshot_syntax, _snapshots
+from . import _retention, _snapshot_syntax, _step_changes
 from .lexer import EnglishError
 from .runtime import Env, Thing
 
@@ -37,7 +37,6 @@ class _StepEffectTracker:
 @dataclass
 class _ActiveStep:
     name: str
-    before_snap: object
     calls: list = field(default_factory=list)
     uncompensated_effects: list = field(default_factory=list)
     compensated_depth: int = 0
@@ -47,10 +46,11 @@ class _ActiveStep:
 @dataclass
 class _StepRecord:
     name: str
-    patch: object
+    changes: object
     calls: tuple
     uncompensated_effects: tuple
     reversed_done: bool = False
+    forgotten: bool = False
     compensated_count: int = 0
     reversed_log: tuple = ()
     compensated_log: list = field(default_factory=list)
@@ -215,28 +215,18 @@ def exit_verb(world, token):
     active.compensated_depth = 0
 
 
-def _reject_forgettable_program(c, line):
-    if any(c.forgettable_fields(kind_name) for kind_name in c.kinds):
-        raise EnglishError(
-            "Reversible steps are unavailable while the program declares forgettable fields.",
-            line,
-            teach="privacy",
-        )
-
-
 def compile_step(c, s):
     from .compiler import Effects, may_wait
     from .prover import SConst, SSeq
 
     line = s.line
-    _reject_forgettable_program(c, line)
     c.needs_block(s, True)
     for _ in range(5):
         s.next()
     name_expr = c.expr(s)
     c.need(s, name_expr)
     c.end(s)
-    if name_expr.type != "text":
+    if not c.fits(name_expr.type, "text"):
         s.fail(f'A step name must be text, not {c.describe(name_expr.type)}.', line, teach="types")
     if isinstance(name_expr.sym, SConst) and isinstance(name_expr.sym.value, str):
         literal_name = name_expr.sym.value
@@ -297,12 +287,14 @@ def compile_step(c, s):
         if not isinstance(step_name, str) or not step_name.strip():
             raise EnglishError("A step name must be non-empty text.", line, stage="run", recoverable=True)
         steps = _bucket(world, "undo_steps", dict)
-        if step_name in steps:
+        earlier = steps.get(step_name)
+        if earlier is not None and not _fully_undone(earlier):
             raise EnglishError(f'A step called "{step_name}" has already been recorded.', line, stage="run", recoverable=True)
         if getattr(world, "undo_active", None) is not None:
-            raise EnglishError("Reversible steps cannot be nested inside another active step.", line, stage="run", recoverable=True)
-        before_snap = _snapshots.capture(world)
-        active = _ActiveStep(step_name, before_snap)
+            raise EnglishError("A step can't be done inside another step.", line, stage="run", recoverable=True)
+        restore = world.snapshot(env)
+        before, epoch = _step_changes.picture(world), _retention.epoch(world)
+        active = _ActiveStep(step_name)
         saved_out = world.out
 
         def tracked_out(text):
@@ -321,15 +313,20 @@ def compile_step(c, s):
         finally:
             world.undo_active = None
             world.out = saved_out
-            after_snap = _snapshots.capture(world)
-            patch = _patches.differences(before_snap, after_snap, allow_callbacks=True)
+            changes = _step_changes.between(world, before, _step_changes.picture(world))
+            if _step_changes.ledger_change(world, changes) is not None:
+                restore()
+                raise EnglishError("This step records an event or makes an obligation, and that can't be undone.", line,
+                                   stage="run", recoverable=True, hint="Write that sentence after the step.")
             steps[step_name] = _StepRecord(
                 name=step_name,
-                patch=patch,
+                changes=changes,
                 calls=tuple(active.calls),
                 uncompensated_effects=tuple(active.uncompensated_effects),
                 left_log=tuple(active.uncompensated_effects),
             )
+            if _retention.epoch(world) != epoch:
+                _forget(steps[step_name])
 
     execute.sym = SSeq(tuple(getattr(st, "sym", None) for st in body))
     return execute
@@ -416,7 +413,7 @@ def check_steps(c):
     if undo_verbs:
         seen_check = set()
         for eff in [e for _, e in getattr(c, "reaction_effects", ())] + list(getattr(c, "settled_effects", ())):
-            if id(eff) in seen_check:
+            if id(eff) in seen_check or getattr(eff, "answers_outside", False):
                 continue
             seen_check.add(id(eff))
             for proc in _reachable_procs([p for p, _ in getattr(eff, "called_procs", ())], call_graph):
@@ -594,84 +591,72 @@ def check_steps(c):
                 )
 
 
-def _undo_authorizer(compiler, line):
-    base_authorize = _snapshot_syntax._authorizer(compiler)
-
-    def authorize(world, target, key, action, change):
-        if not base_authorize(world, target, key, action, change):
-            return False
-        section, item_key = key
-        if section == "field":
-            kind = compiler.kinds.get(target.kind)
-            if kind is None or item_key in kind.permanent_fields:
-                return False
-            ftype = kind.fields.get(item_key, "")
-            base_type = ftype[:-1] if ftype.endswith("?") else ftype
-            life_spec = compiler.lifecycles.get(base_type)
-            if life_spec is None:
-                klife = compiler.kind_lifecycles.get(kind.name)
-                if klife is not None and klife.field == item_key:
-                    life_spec = compiler.lifecycles.get(klife.choice_set)
-                    base_type = klife.choice_set
-            if life_spec is not None:
-                from . import _policy_syntax as policy_syntax
-                cs = compiler.choice_sets.get(base_type)
-                try:
-                    policy_syntax.verify_lifecycle_transition_runtime(
-                        life_spec, cs.word if cs else base_type, change.before, change.after, line
-                    )
-                except EnglishError:
-                    return False
-        return True
-
-    return authorize
+def _fully_undone(record):
+    return record.reversed_done and record.compensated_count >= len(record.calls)
 
 
-def _describe_patch_reversals(patch) -> tuple[str, ...]:
-    if not patch.changes:
-        return ()
-    identities = {serial: (kind, name) for serial, kind, name in patch._identities}
-    entries = []
-    for change in reversed(patch.changes):
-        if change.section == "field":
-            _, name = identities.get(change.owner, ("", "thing"))
-            entries.append(f"restored {name}'s {change.key}")
-        elif change.section == "mark":
-            _, name = identities.get(change.owner, ("", "thing"))
-            verb = "removed" if change.after else "restored"
-            entries.append(f"{verb} {change.key} on {name}")
-        elif change.section == "globals":
-            entries.append(f"restored {change.key}")
-        elif change.section == "thing":
-            _, name = identities.get(change.owner, ("", "thing"))
-            verb = "removed" if change.before is _patches.MISSING else "restored"
-            entries.append(f"{verb} {name}")
-    return tuple(entries) if entries else (_patches.summary(patch),)
+def _forget(record):
+    record.changes = _step_changes.StepChanges()
+    record.calls = ()
+    record.reversed_log = ()
+    record.left_log = ()
+    record.compensated_log = []
+    record.forgotten = True
 
 
-def _patch_matches(world, rev_patch, attr: str) -> bool:
-    if not rev_patch.changes:
-        return True
-    current = _snapshots.capture(world)
-    things = {thing.serial: thing for thing in current.things}
-    sections = {name: dict(getattr(current, name)) for name in ("order", "named", "made", "globals", "provenance")}
-    for change in rev_patch.changes:
-        if change.section == "thing":
-            actual = things.get(change.owner, _patches.MISSING)
-        elif change.section in ("field", "mark", "removed"):
-            thing = things.get(change.owner)
-            if thing is None:
-                return False
-            actual = (dict(thing.fields).get(change.key, _patches.MISSING) if change.section == "field"
-                      else (change.key in thing.marks) if change.section == "mark"
-                      else thing.removed)
-        elif change.section in sections:
-            actual = sections[change.section].get(change.key, _patches.MISSING)
-        else:
-            return False
-        if actual != getattr(change, attr):
-            return False
-    return True
+def forget_steps(world):
+    """After data is forgotten, no earlier step may keep a copy of it."""
+    for record in getattr(world, "undo_steps", {}).values():
+        _forget(record)
+
+
+def _lifecycle_refusal(compiler, change):
+    kind = compiler.kinds.get(change.owner.kind)
+    ftype = (kind.fields.get(change.key) or "").removesuffix("?") if kind is not None else ""
+    spec = compiler.lifecycles.get(ftype)
+    if spec is None:
+        return None
+    from . import _policy_syntax
+    choices = compiler.choice_sets.get(ftype)
+    try:
+        _policy_syntax.verify_lifecycle_transition_runtime(spec, choices.word if choices else ftype, change.after,
+                                                           change.before, None)
+    except EnglishError as error:
+        return error.message
+    return None
+
+
+def _change_key(change, compiler):
+    if change.section in ("field", "mark"):
+        return change.section, change.owner.kind, change.key, None
+    if change.section == "variable":
+        return "var", compiler.globals.names.get(change.key)
+    return "things", change.owner.kind
+
+
+def _refusal(compiler, guard, unit, verb, change):
+    """Why this sentence may not put back `change`, or None."""
+    if change.section == "variable" and change.key.startswith("\0"):
+        return None
+    if verb is not None and verb.changes_only is not None:
+        if not compiler._target_covers(verb.changes_only, _change_key(change, compiler)):
+            return f'this verb may not change {_changed_words(change)}'
+    if change.section != "field":
+        return None
+    if guard is not None:
+        kind = compiler.kinds[change.owner.kind]
+        writers = tuple(compiler.kinds[name] for name in compiler.ancestors(kind.name) if name in compiler.kinds)
+        if guard.check(writers, change.key, unit, verb) is not None:
+            return f"only some verbs may change {_changed_words(change)}"
+    return _lifecycle_refusal(compiler, change)
+
+
+def _changed_words(change):
+    if change.section == "variable":
+        return change.key
+    if change.section == "field":
+        return f"{change.owner.name}'s {change.key}"
+    return change.owner.name if change.section != "mark" else f"whether {change.owner.name} is {change.key}"
 
 
 def _bind_compensator_frame(world, comp: Compensator, saved_args: dict):
@@ -697,13 +682,32 @@ def _pending_compensations(world, record: _StepRecord):
     return items
 
 
+def _record_effects(c):
+    if c.verb is not None and c.verb.changes_only is not None:
+        _snapshot_syntax._record_world_effects(c)
+        return
+    for name, kind in list(c.kinds.items()):
+        if name.startswith("\0") or kind.is_record:
+            continue
+        c.affects("set", ("things", name))
+        for field_name in kind.fields:
+            c.affects("set", ("field", name, field_name, None))
+        for adjective in kind.adjectives.values():
+            if adjective.stored:
+                c.affects("set", ("mark", name, adjective.mark, None))
+    for binding in list(c.globals.names.values()):
+        if not binding.fixed:
+            c.affects("set", ("var", binding), binding)
+
+
 def compile_undo(c, s):
     from .compiler import carry_out, may_wait
 
     line = s.line
-    _reject_forgettable_program(c, line)
-    if getattr(c, "current_reaction_effects", None) is not None:
-        raise EnglishError('A step cannot be undone inside a "Whenever" reaction.', line, teach="capability")
+    reaction = getattr(c, "current_reaction_effects", None)
+    if reaction is not None and not reaction.answers_outside:
+        raise EnglishError('A step cannot be undone inside this "Whenever".', line, teach="capability",
+                           hint="Undo it in the answer to something a person does, such as pressing a button.")
     if any(isinstance(entry, _StepEffectTracker) for entry in c.atomic_stack):
         raise EnglishError("A step cannot be undone while another step is running.", line, teach="capability")
     c.needs_block(s, False)
@@ -712,18 +716,33 @@ def compile_undo(c, s):
     name_expr = c.expr(s)
     c.need(s, name_expr)
     c.end(s)
-    if name_expr.type != "text":
+    if not c.fits(name_expr.type, "text"):
         s.fail(f'A step name must be text, not {c.describe(name_expr.type)}.', line, teach="types")
-    _snapshot_syntax._require_authority(c, s)
     if c.verb is not None:
         _bucket(c, "undo_verbs", dict).setdefault(id(c.verb), line)
 
     name_fn = name_expr.fn
-    authorize = _undo_authorizer(c, line)
+    guard = getattr(c.structured, "writer_guard", None)
+    unit, verb = c.unit, c.verb if reaction is None or c.verb.changes_only is not None else None
+
+    def refuse(step_name, reason):
+        raise EnglishError(f'I can\'t undo the step called "{step_name}", because {reason}', line, stage="run",
+                           recoverable=True)
+
+    def put_back(world, record):
+        changes = record.changes
+        if world.model_tainted or world.actor_stack:
+            refuse(record.name, "someone else is acting now.")
+        for change in changes.changes:
+            reason = _refusal(c, guard, unit, verb, change)
+            if reason is not None:
+                refuse(record.name, reason[0].lower() + reason[1:].rstrip(".") + ".")
+        _step_changes.put_back(world, changes, lambda *made: c.remove_thing(*made[:2], c.kinds, made[2]))
+        record.reversed_log = _step_changes.describe(changes)
 
     def reverse_if_needed(env):
         world = env.world
-        if world.reacting > 0 or world.settling:
+        if world.reacting > 1 or world.settling:
             raise EnglishError(
                 "A step cannot be undone while a reaction is running.",
                 line, stage="run", recoverable=True,
@@ -737,19 +756,16 @@ def compile_undo(c, s):
         record = _bucket(world, "undo_steps", dict).get(step_name)
         if record is None:
             raise EnglishError(f'No step called "{step_name}" has been recorded.', line, stage="run", recoverable=True)
-        if record.reversed_done and record.compensated_count >= len(record.calls):
+        if record.forgotten:
+            refuse(step_name, "something was forgotten in it or after it.")
+        if _fully_undone(record):
             raise EnglishError(f'The step called "{step_name}" was already undone.', line, stage="run", recoverable=True)
-        rev_patch = _patches.reverse(record.patch)
-        if rev_patch.changes:
-            if not _patch_matches(world, rev_patch, "after"):
-                if not _patch_matches(world, rev_patch, "before"):
-                    raise EnglishError(
-                        f'I can\'t undo the step called "{step_name}", because something it changed has changed again since.',
-                        line, stage="run", recoverable=True,
-                    )
-                _patches.apply(world, rev_patch, authorize=authorize, allow_callbacks=True)
-                record.reversed_log = _describe_patch_reversals(record.patch)
-            world.changed = True
+        if record.reversed_done or not _step_changes.still_stands(world, record.changes):
+            if not _step_changes.stands_undone(world, record.changes):
+                refuse(step_name, "something it changed has changed again since.")
+        else:
+            put_back(world, record)
+        world.changed = True
         record.reversed_done = True
         return world, record
 
@@ -777,7 +793,7 @@ def compile_undo(c, s):
         execute.waits = waiting
     execute.sym = SUndoStep(line)
     c.forget_after_verb()
-    _snapshot_syntax._record_world_effects(c)
+    _record_effects(c)
     return execute
 
 
@@ -797,7 +813,7 @@ def compile_report_expr(c, s):
         s.next()
 
     name_expr = c.primary(s)
-    if name_expr.type != "text":
+    if not c.fits(name_expr.type, "text"):
         s.fail(f'A step name must be text, not {c.describe(name_expr.type)}.', line, teach="types")
     name_fn = name_expr.fn
 

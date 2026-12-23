@@ -3229,7 +3229,7 @@ class Verifier:
         if isinstance(expr, SConst):
             if expr.type_ in self.compiler.kinds and isinstance(expr.value, str):
                 return [(state, ("thing", expr.value))]
-            return [(state, sym_value(expr.value, expr.type_))]
+            return [(state, sym_value(expr.value, self.compiler.base_prim(expr.type_)))]
         if isinstance(expr, STagged):
             combos = [(state, ())]
             for fname, fsym, ftype in expr.fields:
@@ -7531,27 +7531,7 @@ class Verifier:
             return out
         if isinstance(step, STry):
             if step.retry_count_sym is not None:
-                for st in states:
-                    try:
-                        cval = self._eval_one_val(step.retry_count_sym, st)
-                    except _CantTell:
-                        if fail_bucket is not None:
-                            fail_bucket.append(st.copy())
-                        self._record_failure("unknown", st, step.line, "retry count could not be checked", kind="bad count")
-                        continue
-                    ok_whole = self._is_guaranteed_whole(st, cval)
-                    bad_lt = st.copy()
-                    lt_t = self._to_lin(cval)
-                    if lt_t is not None:
-                        bad_lt.add_lin(lt_t, "<", Fraction(1))
-                        can_lt = bad_lt.check_sat()[0]
-                    else:
-                        can_lt = True
-                    if not ok_whole or can_lt:
-                        if fail_bucket is not None:
-                            fail_bucket.append(bad_lt if can_lt else st.copy())
-                        self._record_failure("fails", bad_lt if can_lt else st, step.line,
-                                             'retry count may be less than 1 or not a whole number', kind="bad count")
+                self._check_count(step.retry_count_sym, states, step.line, 1, "retry", fail_bucket)
             if step.retry_wait_sym is not None:
                 for st in states:
                     try:
@@ -8602,10 +8582,61 @@ class Verifier:
                     rule_text=rule.text, teach="promise_rule", is_top_level=self.in_top_level,
                 ))
 
+    def _check_count(self, count, states, line, least, what, fail_bucket):
+        """Record a failure when `count` might be less than `least` or not a whole number."""
+        for st in states:
+            try:
+                value = self._eval_one_val(count, st)
+            except _CantTell:
+                if fail_bucket is not None:
+                    fail_bucket.append(st.copy())
+                self._record_failure("unknown", st, line, f"{what} count could not be checked", kind="bad count")
+                continue
+            low, term = st.copy(), self._to_lin(value)
+            if term is not None:
+                low.add_lin(term, "<", Fraction(least))
+            too_low = term is None or low.check_sat()[0]
+            if too_low or not self._is_guaranteed_whole(st, value):
+                failing = low if too_low else st
+                if fail_bucket is not None:
+                    fail_bucket.append(failing.copy())
+                self._record_failure("fails", low if too_low else None, line, kind="bad count",
+                                     reason=f"the {what} count may {f'be less than {least}' if too_low else 'not be a whole number'}")
+
+    def _check_unpromised_loop(self, step, states, return_bucket, loop_stack, fail_bucket):
+        """Check the body of a loop that has no "Each time round", from any state a round could start in."""
+        results, failures = self.results, self.fail_record
+        self.results, self.fail_record = [], None if failures is None else []
+        returned = None if return_bucket is None else []
+        failed = None if fail_bucket is None else []
+        contexts = tuple({**ctx, "skips": [], "stops": []} for ctx in loop_stack)
+        try:
+            self._exec_checked_loop(step, [st.copy() for st in states], returned, contexts, failed)
+            found, new_failures = self.results, self.fail_record
+        except _CantTell:
+            return False
+        finally:
+            self.results, self.fail_record = results, failures
+        missing = f'the loop on line {step.line.number} has no "Each time round" promise'
+        results.extend(result if result.status != "fails" else replace(
+            result, status="unknown", counterexample=None, teach="promise_unknown",
+            message=f"I can't tell whether this holds on every round: {missing}.",
+            hint='Start the loop with "Each time round, <condition>." to state what stays true on every round.',
+        ) for result in found)
+        if new_failures:
+            failures.extend(("unknown", None, line, missing, cond) for _, _, line, _, cond in new_failures)
+        if returned:
+            return_bucket.extend(returned)
+        if failed:
+            fail_bucket.extend(failed)
+        return True
+
     def _exec_loop(self, step, states, return_bucket, loop_stack, fail_bucket=None):
         if step.count_expr is not None:
             for st in states:
                 self._check_nested_workouts(step.count_expr, st)
+            if step.kind == "repeat":
+                self._check_count(step.count_expr, states, step.line, 0, "repeat", fail_bucket)
         vars_mod, fields_mod, adjs_mod, has_opaque, beliefs_mod = self._modified_in(step.body)
         dec_list = getattr(step, "decreases_exprs", ())
         if step.inv_line is None and not dec_list:
@@ -8619,7 +8650,11 @@ class Verifier:
             reason = f'it is changed by the loop on line {step.line.number}, which has no "Each time round" promise'
             outer_ids = [ctx["id"] for ctx in loop_stack]
             has_promise, has_return, has_pre_call, has_rule_mut, outer_ctrls = self._scan_unproved_loop(step.body, outer_ids)
-            if self.check_rules:
+            unsettled = ((has_promise and not group_claims_checked) or has_pre_call or outer_ctrls
+                         or (has_return and return_bucket is not None and self.exits_are_checked))
+            checked = (unsettled or self.check_rules and has_rule_mut or self.fail_record is not None and states
+                       ) and self._check_unpromised_loop(step, states, return_bucket, loop_stack, fail_bucket)
+            if self.check_rules and not checked:
                 if has_rule_mut:
                     if has_opaque:
                         self._mark_rules_unknown_for_prop(None, "*")
@@ -8627,14 +8662,13 @@ class Verifier:
                         for prop in fields_mod:
                             self._mark_rules_unknown_for_prop(None, prop)
                 self._mark_unique_unknown_for_loop(step.line, step.body, fields_mod, has_opaque)
-            if self.fail_record is not None and states:
+            if self.fail_record is not None and states and not checked:
                 self._record_failure(
                     "unknown", states[0], step.line,
                     'a loop without an "Each time round" promise was not checked for failures',
                 )
             group_count_values = [self._group_size_conservation_value(step, state) for state in states]
-            if ((has_promise and not group_claims_checked) or has_pre_call or outer_ctrls
-                    or (has_return and return_bucket is not None and self.exits_are_checked)):
+            if unsettled and not checked:
                 self.results.append(ProofResult(
                     "unknown", step.line,
                     'I can\'t tell what holds inside or after this loop without an "Each time round" promise.',
@@ -8664,7 +8698,7 @@ class Verifier:
                         elif ctrl_kind == "stop":
                             ctx["stops"].extend(st.copy() for st in out)
                         break
-            if has_return and return_bucket is not None:
+            if has_return and return_bucket is not None and not checked:
                 for st in out:
                     return_bucket.append((st, ("unknown", reason)))
             return out

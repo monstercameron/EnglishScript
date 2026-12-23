@@ -47,7 +47,7 @@ class GroupKeyProofTests(unittest.TestCase):
             result.status == "holds" and result.line and "for every visit" in result.line.text
             for result in results
         ))
-        with self.assertRaisesRegex(EnglishError, "can't tell what holds inside or after this loop"):
+        with self.assertRaisesRegex(EnglishError, "can't follow every item in that collection"):
             compile_source(source)
 
     def test_changed_lowering_field_cannot_reuse_group_key_proof(self):

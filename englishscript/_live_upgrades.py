@@ -57,6 +57,7 @@ class ShapeOp:
     field_name: str
     new_name: str = ""
     field_type: str = ""
+    plain_type: str = ""
     default_expr: str = ""
     cond_expr: str = ""
     else_expr: str = ""
@@ -1008,6 +1009,17 @@ def _parse_shape_type(compiler, raw_type: str, line) -> tuple[str, bool]:
     return (f"{base_t}?" if optional else base_t), optional
 
 
+def _fitting_literal(compiler, text: str, ftype: str, line):
+    value = _parse_literal_value(text, compiler.base_prim(ftype), line)
+    refinement = compiler.refinements.get(ftype.rstrip("?"))
+    if refinement is not None and value is not None and not refinement.check(value):
+        raise EnglishError(
+            f"{text.strip()} does not fit {compiler.describe(ftype.rstrip('?'))}: {refinement.rule_text}.",
+            line, stage="compile", teach="refinement",
+        )
+    return value
+
+
 def _parse_literal_value(text: str, ftype: str, line):
     raw = text.strip()
     base_t = ftype.rstrip("?")
@@ -1129,14 +1141,15 @@ def declare_shape_revision(compiler, s, name: str, kind_name: str, children):
                     default_raw = m_when.group(1).strip()
                     cond_expr = m_when.group(2).strip()
                     else_expr = m_when.group(3).strip()
-                    _parse_literal_value(default_raw, ftype, child)
-                    _parse_literal_value(else_expr, ftype, child)
+                    _fitting_literal(compiler, default_raw, ftype, child)
+                    _fitting_literal(compiler, else_expr, ftype, child)
                 else:
-                    _parse_literal_value(default_raw, ftype, child)
+                    _fitting_literal(compiler, default_raw, ftype, child)
             op = ShapeOp(
                 op="add",
                 field_name=fname,
                 field_type=ftype,
+                plain_type=compiler.base_prim(ftype),
                 default_expr=default_raw,
                 cond_expr=cond_expr,
                 else_expr=else_expr,
@@ -1157,7 +1170,7 @@ def declare_shape_revision(compiler, s, name: str, kind_name: str, children):
                     from .structured import FrontEnd
                     compiler.structured = FrontEnd(compiler)
                 compiler.structured.forgettable_fields.add((K.word.casefold(), fname))
-            K.starts[fname] = None if optional else _parse_literal_value(default_raw, ftype, child)
+            K.starts[fname] = None if optional else _fitting_literal(compiler, default_raw, ftype, child)
             prospective[(kind_name, fname)] = op
             live_kinds.add(kind_name)
             continue
@@ -1191,6 +1204,7 @@ def declare_shape_revision(compiler, s, name: str, kind_name: str, children):
                 field_name=old_name,
                 new_name=new_name,
                 field_type=ftype,
+                plain_type=compiler.base_prim(ftype),
                 is_private=old_name in K.private_fields,
                 is_permanent=old_name in K.permanent_fields,
                 is_forgettable=old_name in compiler.forgettable_fields(kind_name),
@@ -1302,11 +1316,12 @@ def declare_shape_revision(compiler, s, name: str, kind_name: str, children):
                     hint=f'Write: Make {fname} required, starting as <value> when nothing.',
                 )
             target_type = K.fields[fname].rstrip("?")
-            _parse_literal_value(default_raw, target_type, child)
+            _fitting_literal(compiler, default_raw, target_type, child)
             ops.append(ShapeOp(
                 op="narrow_required",
                 field_name=fname,
                 field_type=target_type,
+                plain_type=compiler.base_prim(target_type),
                 default_expr=default_raw,
                 line=child,
             ))
@@ -1602,8 +1617,8 @@ def _apply_shape_spec(world, slot: ShapeSlot, next_rev: int, spec: ShapeRevision
                     f'"{op.field_name}" is already on {spec.kind_name}.',
                     op.line, stage="run", recoverable=True, teach="taken",
                 )
-            default_val = None if op.optional else _parse_literal_value(op.default_expr, op.field_type, op.line)
-            else_val = _parse_literal_value(op.else_expr, op.field_type, op.line) if op.else_expr else default_val
+            default_val = None if op.optional else _parse_literal_value(op.default_expr, op.plain_type, op.line)
+            else_val = _parse_literal_value(op.else_expr, op.plain_type, op.line) if op.else_expr else default_val
             for thing in things:
                 if op.cond_expr:
                     val = default_val if _eval_default_cond(world, thing, op.cond_expr) else else_val
@@ -1684,7 +1699,7 @@ def _apply_shape_spec(world, slot: ShapeSlot, next_rev: int, spec: ShapeRevision
                     f'"{op.field_name}" is not currently on {spec.kind_name}.',
                     op.line, stage="run", recoverable=True, teach="unknown_property",
                 )
-            fill = _parse_literal_value(op.default_expr, op.field_type, op.line)
+            fill = _parse_literal_value(op.default_expr, op.plain_type, op.line)
             for thing in things:
                 if thing.fields.get(op.field_name) is None:
                     thing.fields[op.field_name] = fill

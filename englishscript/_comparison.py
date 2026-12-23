@@ -60,7 +60,7 @@ def compare(c, s):
     criterion_start = by_index + 1
     clause_end = _clause_end(s.toks, criterion_start, ("with", "a", "margin"), ("and", "let"))
     criterion = _expression(c, s.line, s.toks[criterion_start:clause_end])
-    if criterion.type != "text":
+    if not c.fits(criterion.type, "text"):
         s.fail_span("A comparison criterion is text.", criterion.span, teach="judge_form")
     margin = None
     cursor = clause_end
@@ -155,7 +155,7 @@ def rank(c, s):
     c.check_disclosure_sink(s, values, "a judge")
     element_type = item_type(values.type)
     criterion = _expression(c, s.line, s.toks[by_index + 1:_clause_end(s.toks, by_index + 1, ("and", "let"))])
-    if criterion.type != "text":
+    if not c.fits(criterion.type, "text"):
         s.fail_span("A ranking criterion is text.", criterion.span, teach="judge_form")
     cursor = _clause_end(s.toks, by_index + 1, ("and", "let"))
     s.i = cursor

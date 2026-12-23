@@ -781,7 +781,7 @@ class World:
         belief_clock = self.belief_clock
         allowance_stack = list(self.allowance_stack)
         find_certificates = list(self.find_certificates)
-        undo_steps = dict(getattr(self, "undo_steps", {}))
+        undo_steps = {name: (step, step.reversed_done) for name, step in getattr(self, "undo_steps", {}).items()}
         from ._retention import expiry_state
         retention_expiry = expiry_state(self)
 
@@ -826,6 +826,10 @@ class World:
                 for k in list(cur_undo):
                     if k not in undo_steps and not (cur_undo[k].calls or cur_undo[k].uncompensated_effects):
                         del cur_undo[k]
+                for k, (step, reversed_done) in undo_steps.items():
+                    step.reversed_done = reversed_done
+                    if cur_undo.get(k) is None or not cur_undo[k].calls:
+                        cur_undo[k] = step
             from ._retention import restore_expiry_state
             restore_expiry_state(self, retention_expiry)
             from ._retention import redact_forgotten
@@ -891,6 +895,9 @@ class World:
 
     def add_unique_rule(self, kind, prop, rule_text, val_type):
         self.unique_rules.append((kind, prop, rule_text, val_type))
+        self.index_unique_rule(kind, prop, rule_text, val_type)
+
+    def index_unique_rule(self, kind, prop, rule_text, val_type):
         idx = {}
         seen = set()
         for thing in self.things.get(kind, ()):

@@ -73,13 +73,13 @@ class GroupProofTests(unittest.TestCase):
             "    Remove the first item from group's items.\n"
         )
 
-        with self.assertRaisesRegex(EnglishError, 'I can.t tell what holds inside or after this loop'):
+        with self.assertRaisesRegex(EnglishError, 'I can.t tell whether this holds on every round'):
             compile_source(source)
 
     def test_group_name_imitation_without_a_group_spec_is_not_proved(self):
         source = '''Use structured English.
 Let esgroup1items be an empty list of numbers.
-Let keys be an empty list of numbers.
+Let keys be a list of 1.
 For each esgroup1key in keys:
   In every case, the number of items in esgroup1items is at least 1.
 '''

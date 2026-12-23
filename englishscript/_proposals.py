@@ -224,7 +224,7 @@ def _revise(compiler, sentence, usage):
     sentence.eat_word("the")
     original = compiler.expr(sentence)
     compiler.need(sentence, original)
-    if original.type != "text":
+    if not compiler.fits(original.type, "text"):
         sentence.fail_span("Revise starts with text.", original.span, teach="types")
     sentence.expect_word("using", hint=usage, teach="model_form")
     if sentence.peek().kind != "STRING":
@@ -255,7 +255,7 @@ def _revise(compiler, sentence, usage):
             else:
                 term = compiler.primary(sentence)
                 compiler.need(sentence, term)
-                if term.type != "text":
+                if not compiler.fits(term.type, "text"):
                     sentence.fail_span("A preserved value must be required text.", term.span, teach="model_form")
                 compiler.check_disclosure_sink(sentence, term, "a model")
                 term_fns.append(term.fn)

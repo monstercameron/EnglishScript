@@ -478,7 +478,7 @@ def parse_expression(compiler, sentence):
     sentence.expect_word("of")
     text = compiler.expr(sentence)
     compiler.need(sentence, text)
-    if text.type != "text":
+    if not compiler.fits(text.type, "text"):
         sentence.fail_span(f"A grammar needs text, but {text.text} is {compiler.describe(text.type)}.", text.span,
                            teach="pattern_use")
     sentence.expect_word("with", teach="pattern_use")

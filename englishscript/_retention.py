@@ -401,6 +401,8 @@ def mark_forgotten(world, thing, field):
             elif newly_forgotten and target_field in target_thing.fields:
                 target_thing.fields[target_field] = None
 
+    from ._undo_syntax import forget_steps
+    forget_steps(world)
     store_counts = _sweep_stores(world, cleared_things)
     counts = {'field': field_count, **store_counts}
     ordered_counts = tuple((kind, counts[kind]) for kind in _REPORT_KINDS if counts[kind] > 0)

@@ -177,9 +177,10 @@ def _parse_field_test(compiler, line, tokens, relation):
     if (any(field_name in compiler.kinds[ancestor].private_fields for ancestor in ancestors if ancestor in compiler.kinds)
             or field_name in compiler.forgettable_fields(owner.type)):
         sentence.fail(f"Reality tests cannot inspect private or forgettable {kind.word} fields.")
-    if field_type not in ("number", "money", "text", "percent", "yes or no", "date", "time") and field_type not in compiler.choice_sets:
+    plain = compiler.base_prim(field_type)
+    if plain not in ("number", "money", "text", "percent", "yes or no", "date", "time") and field_type not in compiler.choice_sets:
         sentence.fail(f"Reality tests cannot inspect {compiler.describe(field_type)} values.")
-    if value.type != field_type or not value.literal:
+    if value.type != plain or not value.literal:
         sentence.fail(f"The compared value must be a literal of the field's exact type, {compiler.describe(field_type)}.")
     if value.protected or value.protected_from or value.integrity == "opinion":
         sentence.fail("A reality condition cannot use protected or opinion data.")

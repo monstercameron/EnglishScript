@@ -2366,7 +2366,10 @@ Say BackRow's holder.                     #> Grace
 - **What a reaction changed belongs to the step.** A `Whenever` that the step sets off is undone with it. Putting things back doesn't set reactions off again. `Keep` sentences are worked out again afterwards.
 - **What can't be taken back needs a compensation.** `To compensate for <verb>ing ...:` says what to do for one use of the verb. Its roles are those of the verb, with the values they had. Compensations run after the changes are put back, the last use first. A step that says, asks, waits or writes something without a compensation is refused before the program runs, also when a reaction does it.
 - **Nothing newer is overwritten.** If something the step changed has changed again since, `Undo` is a problem and changes nothing. A `Try` can recover from it. The same goes for undoing a step twice.
-- `Undo` can't be used inside a step or a reaction.
+- `Undo` can't be used inside a step. A `Whenever` can use it when it answers something a person does, such as `Whenever Take Back is pressed:`, so a page can have an undo button. Other reactions can't.
+- **A step can be done again** once it has been undone, for example when a person presses the same button twice. The name still belongs to one sentence of the program.
+- **Forgotten data stays forgotten.** After `Forget`, the steps done before it can no longer be undone, because their records would hold what was forgotten.
+- A step that records an event or makes an obligation is refused, because neither can be taken back.
 - What a `Whenever everything has settled:` block does comes after the step, so it stays. It is refused when the block changes something that the step changes too.
 
 `causes FILE --event N --propose-repair` shows, without running anything again, which changes an undo would have to put back.
@@ -4182,6 +4185,7 @@ Each time round, <condition>.
 Zero or more `Each time round` sentences may open a `While`, `Repeat` or `For each` block.
 
 - Each sentence must hold when the loop starts, and at every point a round can finish (the end of the block, `Skip this round` and `Stop repeating`).
+- A loop without `Each time round` is checked from any state that a round could start in. The prover knows only what the loop doesn't change and what the sentences inside check. If that isn't enough, it says that the loop has no `Each time round` promise.
 - After a `While`, the prover relies on every `Each time round` promise together with the loop's condition being false.
 - A `By the end` or `In every case` promise is proved assuming loops end (`While` still stops at 1,000,000 rounds while running, section 8.3).
 

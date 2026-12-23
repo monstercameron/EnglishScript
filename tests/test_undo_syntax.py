@@ -194,7 +194,7 @@ Undo the step called "close".
 '''
         with self.assertRaises(EnglishError) as ctx:
             compile_source(lifecycle_src).run(out=lambda *_: None)
-        self.assertIn("not authorized", ctx.exception.message)
+        self.assertIn("because a status may not move from closed to open", ctx.exception.message)
 
         permanent_src = '''An order has a permanent code (text).
 There is an order called First whose code is "A1".
@@ -231,7 +231,7 @@ Undo the step called "s".
 '''
         with self.assertRaises(EnglishError) as ctx:
             compile_source(authority_src).run(out=lambda *_: None)
-        self.assertIn("not authorized", ctx.exception.message)
+        self.assertIn("only some verbs may change First's status", ctx.exception.message)
 
         forgettable_src = '''Use structured English.
 An account has a forgettable secret (text, if any).
@@ -239,9 +239,14 @@ There is an account called Ada whose secret is "x".
 Do as a step called "s":
   Set Ada's secret to "y".
 '''
+        world = compile_source(forgettable_src + 'Undo the step called "s".\n').run(out=lambda *_: None)
+        self.assertEqual(world.named["ada"].fields["secret"], "x")
         with self.assertRaises(EnglishError) as ctx:
-            compile_source(forgettable_src)
-        self.assertIn("forgettable", ctx.exception.message)
+            compile_source(forgettable_src + 'Forget Ada\'s secret.\nUndo the step called "s".\n').run(out=lambda *_: None)
+        self.assertIn("something was forgotten in it or after it", ctx.exception.message)
+        with self.assertRaises(EnglishError) as ctx:
+            compile_source(forgettable_src + '  Forget Ada\'s secret.\nUndo the step called "s".\n').run(out=lambda *_: None)
+        self.assertIn("something was forgotten in it or after it", ctx.exception.message)
 
         reaction_src = '''An order is a kind of thing.
 An order can be flagged.
@@ -270,16 +275,19 @@ For each item in the reversed changes of the step called "pay":
         self.assertIn("protected", ctx.exception.message.lower())
 
     def test_undo_inside_verb_respects_changes_only_contract(self):
-        missing_contract = '''An order has a note (text).
+        no_contract = '''An order has a note (text).
 There is an order called First whose note is "a".
 Do as a step called "s":
   Set First's note to "b".
 To clean up:
   Undo the step called "s".
+Clean up.
 '''
+        world = compile_source(no_contract).run(out=lambda *_: None)
+        self.assertEqual(world.named["first"].fields["note"], "a")
         with self.assertRaises(EnglishError) as ctx:
-            compile_source(missing_contract)
-        self.assertIn("This verb changes only", ctx.exception.message)
+            compile_source(no_contract.replace("Clean up.\n", "To tidy:\n  This verb changes nothing.\n  Clean up.\n"))
+        self.assertIn("promises to change nothing", ctx.exception.message)
 
         narrow_contract = '''An order has an amount (number) and a note (text).
 There is an order called First whose amount is 50 and whose note is "a".
@@ -292,7 +300,7 @@ Touch amount.
 '''
         with self.assertRaises(EnglishError) as ctx:
             compile_source(narrow_contract).run(out=lambda *_: None)
-        self.assertIn("not authorized", ctx.exception.message)
+        self.assertIn("this verb may not change First's note", ctx.exception.message)
 
     def test_waiting_inside_step_and_duplicate_literal_names_refused_at_compile_time(self):
         waiting_src = '''An order has an amount (number).

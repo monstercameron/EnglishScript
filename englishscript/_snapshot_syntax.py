@@ -296,7 +296,8 @@ def _field_read(compiler, sentence):
     if field_name in kind.private_fields:
         sentence.fail(f'Snapshot reads of private {kind.word}\'s {field_name} are not allowed.')
     value_type = kind.fields[field_name]
-    if value_type not in ("number", "money", "text", "percent", "yes or no", "date", "time") and value_type not in compiler.choice_sets:
+    if (compiler.base_prim(value_type) not in ("number", "money", "text", "percent", "yes or no", "date", "time")
+            and value_type not in compiler.choice_sets):
         sentence.fail(f'Snapshot reads of {compiler.describe(value_type)} are not supported yet.')
     expr = compiler.member_expr(owner, field_name)
     snapshot_fn, owner_fn = snapshot.fn, owner.fn

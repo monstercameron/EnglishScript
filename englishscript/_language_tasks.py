@@ -328,7 +328,7 @@ def _read_source(c, s, start, usage):
         sub.fail("Give one piece of text to work with.", sub.peek(), hint=usage, teach="model_form")
     s.i = start + sub.i
     c.need(s, source)
-    if source.type != "text":
+    if not c.fits(source.type, "text"):
         s.fail_span(f"The source is text, but {source.text} is {c.describe(source.type)}.", source.span, teach="types")
     return source
 

@@ -7,6 +7,8 @@ from .runtime import Env, _Signal
 
 
 SAFE_COUNTERFACTUAL_LIBRARIES = frozenset({"random", "time", "math"})
+_MARKS = ("protected", "protected_from", "role_deps", "global_deps", "source_deps", "call_deps", "field_deps",
+          "integrity", "integrity_from", "user_confirmed", "provenance_origins", "imagined")
 
 
 class _SupposeAnswer(_Signal):
@@ -405,6 +407,21 @@ def dry_run(world, env, extra_things=()):
 
 
 @contextmanager
+def marks_put_back(scope):
+    """What a block learns about the names outside it goes when its changes are undone."""
+    kept = []
+    while scope is not None:
+        kept.extend((binding, {mark: getattr(binding, mark) for mark in _MARKS}) for binding in scope.names.values())
+        scope = scope.parent
+    try:
+        yield
+    finally:
+        for binding, marks in kept:
+            for mark, value in marks.items():
+                setattr(binding, mark, value)
+
+
+@contextmanager
 def imagined_block(c, label, line):
     """Compile the sentences inside as imagined ones: their effects are checked apart from the program's."""
     block = CounterfactualBlock(label, line, outer_binding_ids=_visible_binding_ids(c.scope))
@@ -415,7 +432,8 @@ def imagined_block(c, label, line):
     c.counterfactual_stack.append(block)
     c.counterfactual_return, c.loops, c.current_find_effects = None, [], block.effects
     try:
-        yield block
+        with marks_put_back(c.scope):
+            yield block
     finally:
         c.counterfactual_stack.pop()
         for name, value in kept.items():
@@ -571,7 +589,8 @@ def stmt_suppose(c, s):
     if ret_owner is not None:
         c.counterfactual_return = ret_owner
     try:
-        body = c.block(s.line.children)
+        with marks_put_back(c.scope):
+            body = c.block(s.line.children)
     finally:
         c.counterfactual_stack.pop()
         c.effects = saved_effects
@@ -1274,7 +1293,8 @@ def consider_chain(c, lines, i):
             c.try_saw_protected_stack.append(None)
             c.try_saw_opinion_stack.append(None)
             try:
-                bsteps = c.block(child.children, bscope)
+                with marks_put_back(c.scope):
+                    bsteps = c.block(child.children, bscope)
             finally:
                 c.trying -= 1
                 bp = c.try_saw_protected_stack.pop()

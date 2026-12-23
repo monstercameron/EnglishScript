@@ -2185,6 +2185,7 @@ class Effects:
         self.direct_waits = None
         self.direct_ends = None
         self.debounced = False
+        self.answers_outside = False
         self.called_procs = []
         self.called_workouts = []
         self.protected_oracle = False
@@ -5435,7 +5436,7 @@ class Compiler:
                     self.need(s, side)
                     if measured and side is expr:
                         continue
-                    if side.type != "number" and not (side.type == "real" and self.real_math_enabled()):
+                    if not self.fits(side.type, "number") and not (side.type == "real" and self.real_math_enabled()):
                         s.fail_span(f"A power is taken of plain numbers, but {side.text} is "
                                     f"{self.describe(side.type)}.", side.span, teach="arith")
                 if self.in_find_where > 0 and (
@@ -5508,7 +5509,7 @@ class Compiler:
                 base_date = self.primary(s)
                 self.need(s, expr)
                 self.need(s, base_date)
-                if expr.type != "number" or base_date.type != "date":
+                if not self.fits(expr.type, "number") or not self.fits(base_date.type, "date"):
                     s.fail_span("Shifting a date needs a whole number of days and a date.", (expr.span[0], base_date.span[1]), teach="types")
                 df, nf = base_date.fn, expr.fn
                 new = Expr("date", lambda env, df=df, nf=nf, sign=sign: date_add_days(df(env), sign * nf(env)))
@@ -5898,7 +5899,7 @@ class Compiler:
         finally:
             self.scope = saved
         self.need(s, value)
-        if value.type != "text":
+        if not self.fits(value.type, "text"):
             s.fail_span(f"What replaces a match is text, but {value.text} is {self.describe(value.type)}.", value.span,
                         hint="Bracket a longer replacement: replaced by (the filling for the placeholder).",
                         teach="pattern_use")
@@ -6759,7 +6760,7 @@ class Compiler:
                 return self.keyed_lookup(s, self.fact_tables[name])
             key = self.primary(s)
             self.need(s, key)
-            if key.type != "text":
+            if not self.fits(key.type, "text"):
                 s.fail_span(f"A fact table key must be text, but {key.text} is {self.describe(key.type)}.", key.span)
             lookup = self.fact_tables[name]
             kf = key.fn
@@ -6767,7 +6768,7 @@ class Compiler:
                 s.expect_word("at", 'A threshold fact table lookup needs "at" and a number.')
                 level = self.primary(s)
                 self.need(s, level)
-                if level.type != "number":
+                if not self.fits(level.type, "number"):
                     s.fail_span(f"A fact table threshold must be a number, but {level.text} is {self.describe(level.type)}.", level.span)
                 lf = level.fn
                 def find_row(env):
@@ -7267,7 +7268,7 @@ class Compiler:
                 s.expect_word(prep, hint=usage, teach="keyed_table")
             value = self.settled(s, self.primary(s), type_)
             self.need(s, value)
-            if value.type != type_:
+            if not self.fits(value.type, self.base_prim(type_)):
                 s.fail_span(f'Here "the {table.name}" needs {article(key)}, which is {self.describe(type_)}, but '
                             f"{value.text} is {self.describe(value.type)}.", value.span, hint=usage, teach="fit")
             fns.append(value.fn)
@@ -11069,7 +11070,7 @@ class Compiler:
         if s.at_words("one", "of"):
             s.next()
             s.next()
-            values = self.grouped_options(s, left.type)
+            values = self.grouped_options(s, self.base_prim(left.type))
             lf = left.fn
             if left.type in self.choice_sets and self.choice_sets[left.type].payloads:
                 def in_choices(env, lf=lf, values=values):
@@ -14941,7 +14942,8 @@ class Compiler:
             s.fail(f'The {what} "{name}" needs its type in brackets, as in "{article(name)} (number)".', toks[-1],
                    teach="keyed_table")
         type_ = self.bracket_type(s)
-        if type_ not in ("number", "money", "percent", "text") and not self.is_currency(type_) and type_ not in self.choice_sets:
+        plain = self.base_prim(type_)
+        if plain not in ("number", "money", "percent", "text") and not self.is_currency(plain) and type_ not in self.choice_sets:
             s.fail(f'A fact table holds numbers, money, percentages, text and choices, but "{name}" is '
                    f"{self.describe(type_)}.", toks[0], teach="keyed_table")
         return name, type_, toks
@@ -14949,10 +14951,17 @@ class Compiler:
     def key_literal(self, row, name, type_):
         start = row.peek()
         value, have = self.fact_literal(row, type_ if type_ in self.choice_sets else None)
-        if have != type_:
-            row.fail(f"The {name} is {self.describe(type_)}, but {row.line.text[start.col:row.toks[row.i - 1].end]} "
-                     f"is {self.describe(have)}.", start, teach="keyed_table")
+        written = row.line.text[start.col:row.toks[row.i - 1].end]
+        if have != self.base_prim(type_):
+            row.fail(f"The {name} is {self.describe(type_)}, but {written} is {self.describe(have)}.", start,
+                     teach="keyed_table")
+        self.fact_fits(row, written, value, type_, start)
         return value
+
+    def fact_fits(self, row, what, value, type_, tok):
+        refinement = self.refinements.get(type_)
+        if refinement is not None and not refinement.check(value):
+            row.fail(f"{what} does not fit {self.describe(type_)}: {refinement.rule_text}.", tok, teach="refinement")
 
     def define_keyed_table(self, s):
         if self.scope is not self.globals:
@@ -15011,10 +15020,11 @@ class Compiler:
             written = line.text[first.col:row.prev_end(first.col)]
             row.expect_word("gives", hint=usage, teach="keyed_table")
             values, row_types, _ = self.row_values(row, line, first, columns, sets, "gives")
-            for column, type_, have in zip(columns, types, row_types):
-                if have != type_:
+            for column, type_, have, value in zip(columns, types, row_types, values):
+                if have != self.base_prim(type_):
                     row.fail(f'The "{column}" column holds {self.describe(type_)}, but this row has '
                              f"{self.describe(have)}.", first, teach="keyed_table")
+                self.fact_fits(row, f'The "{column}" value in this row', value, type_, first)
             if tuple(parts) in seen:
                 row.fail(f"These keys are listed twice: {written}, first on line {seen[tuple(parts)].number}.", first,
                          teach="keyed_table")
@@ -20157,11 +20167,11 @@ class Compiler:
                         order_fn = lambda world, th: alive(th).name.casefold()
                     elif prop_name in IK.fields:
                         pt = IK.fields[prop_name]
-                        if base(pt) not in ("number", "text", "money", "percent", "date", "time") or is_opt(pt):
+                        if self.base_prim(base(pt)) not in ("number", "text", "money", "percent", "date", "time") or is_opt(pt):
                             s.fail(f'"{prop_name}" is {self.describe(pt)}, which can\'t be ordered.', ptok, teach="types")
                         if prop_name in IK.private_fields:
                             keep_list_eff.protected_oracle = True
-                        if base(pt) == "text":
+                        if self.base_prim(base(pt)) == "text":
                             order_fn = lambda world, th, fn=prop_name: alive(th).fields[fn].casefold()
                         else:
                             order_fn = lambda world, th, fn=prop_name: alive(th).fields[fn]
@@ -20175,9 +20185,9 @@ class Compiler:
                             keep_list_eff.oracle_global_deps.update(prop.global_deps)
                         if prop.call_deps:
                             keep_list_eff.oracle_call_deps.update(prop.call_deps)
-                        if base(prop.type) not in ("number", "text", "money", "percent", "date", "time") or is_opt(prop.type):
+                        if self.base_prim(base(prop.type)) not in ("number", "text", "money", "percent", "date", "time") or is_opt(prop.type):
                             s.fail(f'"{prop_name}" is {self.describe(prop.type)}, which can\'t be ordered.', ptok, teach="types")
-                        if base(prop.type) == "text":
+                        if self.base_prim(base(prop.type)) == "text":
                             order_fn = lambda world, th, p=prop: p.fn(world, alive(th)).casefold()
                         else:
                             order_fn = lambda world, th, p=prop: p.fn(world, alive(th))
@@ -20613,6 +20623,8 @@ class Compiler:
         effects.line = s.line
         effects.debounced = stillness_fn is not None or stopping
         effects.watched_fields = self.watched_fields(triggers)
+        effects.answers_outside = not effects.debounced and all(
+            not negated and self.is_momentary(K.name, tok.low) for K, _, _, negated, tok, _ in triggers)
         for K, _, adj, _, _, _ in triggers:
             if K.is_record:
                 s.fail(f'"{K.word}" is a record, and records never change, so "Whenever" can\'t watch them.', start, teach="reaction_form")
@@ -21766,7 +21778,7 @@ class Compiler:
         if s.eat_word("called"):
             name = self.expr(s)
             self.need(s, name)
-            if name.type != "text":
+            if not self.fits(name.type, "text"):
                 s.fail_span(f"A name is text, but {name.text} is {self.describe(name.type)}.", name.span,
                             hint='Put a name in quotes: called "Puff".', teach="fit")
             name_fn = name.fn
@@ -23973,7 +23985,7 @@ class Compiler:
             s.next()
             status_expr = self.expr(s)
             self.need(s, status_expr)
-            if status_expr.type != "number":
+            if not self.fits(status_expr.type, "number"):
                 s.fail_span(f"An exit status is a whole number from 0 to 255, not {self.describe(status_expr.type)}.",
                             status_expr.span, teach="fit")
         self.end(s)
@@ -24208,7 +24220,7 @@ class Compiler:
                     s.fail_span(f'"Remove item ... from ..." needs a list, not {self.describe(target.type)}.',
                                 target.span, teach="list")
                 self.need(s, idx_expr)
-                if idx_expr.type != "number":
+                if not self.fits(idx_expr.type, "number"):
                     s.fail_span(f"An item position is a number, not {self.describe(idx_expr.type)}.",
                                 idx_expr.span, teach="fit")
                 lf, nf, shown = target.fn, idx_expr.fn, target.text
@@ -24523,7 +24535,7 @@ class Compiler:
         """The question of "Ask", "Ask the model" or "Judge": a text."""
         question = self.expr(s)
         self.need(s, question)
-        if question.type != "text":
+        if not self.fits(question.type, "text"):
             s.fail_span(f"The question is text, but {question.text} is {self.describe(question.type)}.",
                         question.span, hint=usage, teach=teach)
         return question
@@ -25246,7 +25258,7 @@ class Compiler:
             return expr
         expr = self.expr(s)
         self.need(s, expr)
-        if expr.type != "text":
+        if not self.fits(expr.type, "text"):
             if ambiguous_send:
                 s.fail_span(f'This could be your verb "send" or the web library\'s "Send": {expr.text} is '
                             f"{self.describe(expr.type)}, not a web address.", expr.span,
@@ -26074,7 +26086,7 @@ class Compiler:
         s.next()
         count = self.expr(s)
         self.need(s, count)
-        if count.type != "number":
+        if not self.fits(count.type, "number"):
             s.fail_span(f"I need a plain number of times, but {count.text} is {self.describe(count.type)}.", count.span,
                         teach="fit")
         s.expect_word("times", hint='For example: "Repeat 3 times:"', teach="loop_form")
@@ -26155,7 +26167,7 @@ class Compiler:
         def head():  # checked before every round, so compiled with what is known then
             s.i = mark
             found = self.condition(s)
-            if getattr(found, "imagined", False):
+            if getattr(found, "imagined", False) and not any(cb.is_imagined for cb in self.counterfactual_stack):
                 s.fail_span("A While condition cannot depend on an imagined value.", found.span, teach="evidence")
             self.end(s)
             return found

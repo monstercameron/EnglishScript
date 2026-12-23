@@ -445,9 +445,10 @@ def condition(c, s, left):
         s.next()
     right = c.expr(s)
     c.need(s, right)
-    if not c.is_subkind(right.type, relation.right):
+    if not c.is_subkind(right.type, relation.right) and right.type != c.base_prim(relation.right):
         s.fail_span(f'"{relation.text}" needs {c.describe(relation.right)} here, and {right.text} is '
                     f"{c.describe(right.type)}.", right.span, teach="relation")
+    right, _ = c.wrap_for_refinement(s, right, relation.right, s.line)
     lf, rf = left.fn, right.fn
     out = Expr("truth", lambda env: holds(env, relation, lf(env), rf(env)) != negative)
     c.propagate_privacy(out, left, right)

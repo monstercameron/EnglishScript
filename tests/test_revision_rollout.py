@@ -448,7 +448,8 @@ Say out.
         compile_source(good_fixed).run(out=out.append)
         self.assertEqual(out, ["25"])
 
-        good_param_bound = '''To step count for a start (number) with a steps (number), giving (number):
+        good_param_bound = '''A step tally is a whole number.
+To step count for a start (number) with a steps (step tally), giving (number):
   This verb may be rewritten.
   This verb works only when the start is at least 0 and the steps is at least 0 and the steps is at most 20.
   This verb changes nothing.
