@@ -367,6 +367,12 @@ def _coerce_runtime_value(value, type_name: str, currencies: dict, compiler=None
         if isinstance(value, date) and not isinstance(value, datetime):
             return value
         raise ValueError("A date value must be a calendar date (datetime.date).")
+    if base_type in getattr(compiler, "kinds", {}):
+        from .runtime import Thing
+
+        if isinstance(value, Thing) and value.kind == base_type and not value.removed:
+            return value
+        raise ValueError(f'A value of type "{base_type}" must be one that is still there.')
     choice_set = getattr(compiler, "choice_sets", {}).get(base_type) if compiler is not None else None
     if choice_set is not None:
         if not isinstance(value, str):

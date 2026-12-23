@@ -84,6 +84,7 @@ from . import _verified_syntax as verified_syntax
 from . import _generators as generator_syntax
 from . import _snapshot_syntax as snapshot_syntax
 from . import _reality_syntax as reality_syntax
+from . import _revision_prelude as revision_prelude
 from . import _proposals as proposals_syntax
 from . import _route_syntax as route_syntax
 from . import _tensor_syntax as tensor_syntax
@@ -26494,8 +26495,6 @@ class Compiler:
                     for _ in range(5):
                         s.next()
                     self.end(s)
-                    if owner.return_type is None:
-                        s.fail('A rewritable verb has to give a value back.', s.toks[0], teach="promise_form")
                     if owner.may_be_rewritten:
                         s.fail('"This verb may be rewritten." is already stated above.', s.toks[0], teach="promise_form")
                     owner.may_be_rewritten = True
@@ -26503,6 +26502,7 @@ class Compiler:
                     self.has_revisions = True
                     owner.rewritable_line = line
                     self.has_promises = True
+                    revision_prelude.disclose_stored_roles(owner)
                 elif is_checked:
                     for _ in range(6):
                         s.next()
@@ -26613,6 +26613,7 @@ class Compiler:
                     owner.changes_only = targets
                     owner.changes_line = line
                     self.change_promises.append((owner, targets, line))
+                    revision_prelude.disclose_stored_roles(owner)
                     if not self.structured:
                         self.has_promises = True
                 elif is_never_fails:

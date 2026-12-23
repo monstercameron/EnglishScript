@@ -7,6 +7,7 @@ import textwrap
 from dataclasses import fields, is_dataclass
 from typing import Mapping
 
+from ._revision_prelude import prelude_for
 from .pgre import (
     SealedContract,
     VerbSlot,
@@ -138,7 +139,7 @@ def _verified_for_contract(slot: VerbSlot, implementation: VerifiedImpl) -> bool
 
 
 def _runner_for(contract: SealedContract, implementation: VerifiedImpl, type_prelude: str = ""):
-    from .compiler import CALL_LIMIT, _Answer, compile_source
+    from .compiler import CALL_LIMIT, _Answer, _StopVerb, compile_source
     from .lexer import EnglishError
     from .runtime import Env, no_digit_limit, using_currencies
 
@@ -243,9 +244,13 @@ def _runner_for(contract: SealedContract, implementation: VerifiedImpl, type_pre
                     step(frame)
             except _Answer as answer:
                 return answer.value
+            except _StopVerb:
+                pass
             finally:
                 if not nested:
                     world.depth -= 1
+        if contract.return_type is None:
+            return None
         raise EnglishError(
             f'"{contract.verb_id}" finished without producing an answer.',
             stage="run",
@@ -449,8 +454,11 @@ def validate_compiled_program(compiler) -> None:
             seen.add(id(shape))
             try:
                 contract = _contract_for_proc(shape)
+                shape.revision_prelude = prelude_for(compiler, shape)
                 slot = VerbSlot(contract.verb_id, contract, {}, 1)
-                implementation, error = _verify_revision_candidate(slot, shape.revision_source)
+                implementation, error = _verify_revision_candidate(
+                    slot, shape.revision_source, type_prelude=shape.revision_prelude
+                )
                 if error is not None or implementation is None or not _valid_implementation(slot, implementation):
                     raise ValueError(error or "The original verb could not be proved.")
                 shape.revision_contract = contract
@@ -591,10 +599,12 @@ def _line_texts(line):
 
 
 def _contract_for_proc(proc) -> SealedContract:
-    if proc.return_type is None or len(getattr(proc, "shapes", ()) or ()) > 1:
-        raise ValueError("A rewritable verb needs one fixed shape that gives a value back.")
-    if proc.changes_only != () or not proc.no_external_line:
-        raise ValueError('A rewritable verb must promise to change nothing and produce no external effects.')
+    if len(getattr(proc, "shapes", ()) or ()) > 1:
+        raise ValueError("A rewritable verb needs one fixed shape.")
+    if proc.changes_only is None or not proc.no_external_line:
+        raise ValueError('A rewritable verb must promise what it changes and that it produces no external effects.')
+    if proc.return_type is None and not proc.changes_only:
+        raise ValueError("A rewritable verb must give a value back or change a stored value.")
     if proc.never_fails_line is None:
         raise ValueError('A rewritable verb must promise that it never fails.')
     if not proc.post_clauses:
@@ -618,7 +628,7 @@ def _contract_for_proc(proc) -> SealedContract:
         proc.return_type,
         pre_texts=pre_texts,
         post_texts=post_texts,
-        changes_only=(),
+        changes_only=(_clean_clause(proc.changes_line.text, ("this verb changes only ",)),) if proc.changes_only else (),
         never_fails=True,
         allowed_effects=frozenset(),
         depends_only_on=None,
@@ -642,9 +652,10 @@ def prepare_compiled_program(world, compiler) -> None:
                     raise ValueError("The rewritable verb has no complete compile-time proof.")
                 if contract.verb_id in world.revisions:
                     raise ValueError(f'A revision slot for "{contract.verb_id}" already exists.')
-                invoke = _runner_for(contract, candidate)
-                slot.revisions[1] = {"implementation": candidate, "invoke": invoke, "type_prelude": ""}
-                if not register_verified_revision(slot, 1, candidate, invoke):
+                prelude = shape.revision_prelude
+                invoke = _runner_for(contract, candidate, prelude)
+                slot.revisions[1] = {"implementation": candidate, "invoke": invoke, "type_prelude": prelude}
+                if not register_verified_revision(slot, 1, candidate, invoke, type_prelude=prelude):
                     raise ValueError("The original revision could not be certified for dispatch.")
                 world.revisions[contract.verb_id] = slot
                 if not bind_revision_slot(world, slot):

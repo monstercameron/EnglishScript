@@ -191,7 +191,8 @@ def statement(compiler, s):
                     if not revision_record_is_intact(slot, revision, record):
                         return f'Revision {revision} is not certified for "{candidate.target}".'
                     return restore_revision(world, candidate.target, revision)
-            result = offer_revision(world, candidate.target, candidate.source)
+            prelude = next(iter(slot.revisions.values()))['type_prelude'] if slot is not None else ''
+            result = offer_revision(world, candidate.target, candidate.source, type_prelude=prelude)
             return result.error
         return _mutating_step(compiler, s, candidate.target, None, install)
     if s.eat_word('restore'):
@@ -260,7 +261,8 @@ def finalize(compiler):
             raise EnglishError('This candidate has no sealed rewritable verb.', candidate.line,
                                stage='compile', teach='promise_broken')
         slot = VerbSlot(contract.verb_id, contract, {}, 1)
-        implementation, error = verify_candidate_rewrite(slot, candidate.source)
+        implementation, error = verify_candidate_rewrite(
+            slot, candidate.source, type_prelude=shapes[0].revision_prelude)
         if error or implementation is None or not _valid_implementation(slot, implementation):
             raise EnglishError(str(error or 'The revision could not be proved.'), candidate.line,
                                stage='compile', teach='promise_broken')

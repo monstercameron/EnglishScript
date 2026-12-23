@@ -6044,7 +6044,7 @@ The new one is accepted only if it keeps every old law: who may do what, permitt
 
 #### Verify and install a procedure revision (1.41)
 
-`This verb may be rewritten.` opts a pure, total workout into in-language revision. State the input conditions, effects, failure behavior and result bounds as the contract. `A revision called <name> for <verb>:` declares a candidate body, which is checked against that contract at compile time. `Verify a revision called <name> for <verb>:` is also accepted for the same declaration. Either form makes the checked candidate available; neither installs it.
+`This verb may be rewritten.` lets a verb that never fails be replaced while the program runs. State the input conditions, effects, failure behavior and result bounds as the contract. `A revision called <name> for <verb>:` declares a candidate body, which is checked against that contract at compile time. `Verify a revision called <name> for <verb>:` is also accepted for the same declaration. Either form makes the checked candidate available; neither installs it.
 
 ```englishscript-dev
 EnglishScript 1.41.
@@ -6070,6 +6070,34 @@ Say second.
 ```
 
 This says `$5`, `2`, then `$10`. Revision 1 is the original body. `Install` makes the named revision active. `Restore <verb> to the original.` selects revision 1; `Restore <verb> to revision <number>.` can select any existing revision by number. The active revision can be read as a number. Calls through a first-class verb value use the active body too. If the same verified body is declared and installed again after restoring another revision, it reuses its existing revision ID instead of adding a duplicate. Verification checks the declared contract and is not a claim that the contract captures every business requirement.
+
+A verb that changes stored properties can be rewritten too. Its contract lists what it may change.
+
+```englishscript-standalone
+An account has a balance (money).
+An account's balance is never less than $0.
+There is an account called Main whose balance is $100.
+To charge an account (account) with a fee (money):
+  This verb may be rewritten.
+  This verb works only when the fee is at least $0 and the account's balance is at least the fee.
+  This verb changes only the account's balance.
+  This verb produces no external effects.
+  This verb never fails.
+  By the end, the account's balance is at least $0.
+  Subtract the fee from the account's balance.
+A revision called gentle fees for charge:
+  If the fee is at most $5:
+    Subtract the fee from the account's balance.
+  Otherwise:
+    Subtract $5 from the account's balance.
+Install gentle fees.
+If Main's balance is at least $10:
+  Charge Main with $10.
+Say Main's balance.
+#> $95
+```
+
+Each body is proved alone, against the contract and the program's own description of the kinds it uses, including rules written further down. A body that breaks a rule for a moment is refused even if it repairs the value afterwards. Callers may rely only on the contract, which is why this one checks the balance first. Nothing private may be passed in, because a rewrite could store it. A verb like this can't yet change kinds that have subkinds, private or permanent properties, a lifecycle or a rule about unique values, or properties that a `Whenever` or `Keep` sentence follows.
 
 Suppose a strand calculates a 10% discount on `$600` and waits for confirmation. While it waits, the host installs a new rule that gives 5% below `$500` and 20% from `$500` upward. The waiting strand still calculates `$60` when it resumes. A new strand calculates `$120`. Each strand keeps the revision it first used for each verb until it finishes or is cancelled. Calls outside a strand use the current revision.
 
