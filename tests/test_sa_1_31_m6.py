@@ -196,8 +196,9 @@ class TestM6OptimizationAsMathematicalProgramming(unittest.TestCase):
     def test_multi_variable_search_requires_an_exhaustive_none_branch(self):
         src = "\n".join([
             "EnglishScript 1.31.",
+            "Let goal be 3.",
             "Find x, y ∈ ℕ₀ where:",
-            "  x + y is 3.",
+            "  x + y is goal.",
             "Maximize x + y.",
             "Say x.",
         ])

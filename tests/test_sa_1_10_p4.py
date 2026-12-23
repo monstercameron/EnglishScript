@@ -136,8 +136,9 @@ class TestP4DeclarativeConstraintSolving(unittest.TestCase):
     def test_multi_var_without_if_none_exists_refused(self):
         src = "\n".join([
             "EnglishScript 1.10.",
+            "Let goal be 6.",
             "Find an x (whole number between 1 and 5) and a y (whole number between 1 and 5) where:",
-            "  x + y is 6.",
+            "  x + y is goal.",
             "Say x.",
         ])
         with self.assertRaises(EnglishError) as ctx:
