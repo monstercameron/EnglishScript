@@ -332,6 +332,7 @@ Types are `number`, `money`, `text`, `percent`, `yes or no`, `date`, any kind or
 |---|---|
 | `examples/helloworld.english` | One sentence. |
 | `examples/fizzbuzz.english` | Loops, branches and `is divisible by`. |
+| `examples/civilization.english` | Two settlements over 50 generations: proved conservation of food, votes tried out before they are adopted, and a spending limit on model advice. |
 | `examples/dragons.english` | Kinds, adjectives, worked-out properties, verbs and rules. The tour uses it. |
 | `examples/invoices.english` | The same structures in a business setting. |
 | `examples/tournament.english` | Values that may be missing, worked-out values, and leaving early. |

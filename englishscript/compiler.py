@@ -38,7 +38,7 @@ import sys
 from collections.abc import Mapping
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 
 from . import libraries
@@ -25665,6 +25665,9 @@ class Compiler:
         limit = getattr(s, "concurrency_limit", None)
         step = self.together_step(name, items, loop, body, group, pos_name=pos_binding.name if pos_binding else None,
                                   concurrency_limit=limit)
+        step.sym = replace(step.sym, line=s.line, loop=SLoop(
+            "each", None, None, None, step.sym.exprs, s.line, loop, item_slot=binding.slot,
+            source=getattr(source, "sym", None)))
         step.native_parallel_safety = safety
         self.note_loop(s.line, "for_each", effects, body, source_kind=src_kind, item_type=binding.type,
                        together=True, limit=limit)

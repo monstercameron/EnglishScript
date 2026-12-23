@@ -1,0 +1,165 @@
+EnglishScript 1.41.
+Use the random library.
+
+A settlement has a soil (number), a granary (number), a field limit (number), an eaten (number), a release limit (number), a growth (number), a news (number), and a majority (number).
+A settlement's soil is provably never less than 0.
+A settlement's granary is provably never less than 0.
+A settlement's release limit is provably never less than 2.
+A settlement's release limit is provably never more than 12.
+A person (plural people) has a home (settlement), a pantry (number), a heard stock (number), a wish (number), a portion (number), and a missed meals (number).
+A person's pantry is provably never less than 0.
+A person's wish is provably never less than 0.
+A person's wish is provably never more than 6.
+An allowance called Counsel has a limit of $1.
+
+A private view of a person shows:
+  Its pantry.
+  Its heard stock.
+  Its missed meals.
+
+The members of a settlement is the number of people whose home is the settlement.
+The needy of a settlement is the number of people whose home is the settlement and whose pantry is less than 2.
+The stock of a settlement is the settlement's soil + the settlement's granary + the settlement's eaten + the total of the person's pantry for each person in all people whose home is the settlement.
+The missed total of a settlement is the total of the person's missed meals for each person in all people whose home is the settlement.
+
+To harvest a settlement:
+  This verb changes only the settlement's soil and the settlement's granary.
+  By the end, the settlement's soil + the settlement's granary is the settlement's soil as it was + the settlement's granary as it was.
+  Let crop be the smaller of the settlement's growth and the settlement's soil.
+  If crop is more than 0:
+    Subtract crop from the settlement's soil.
+    Add crop to the settlement's granary.
+
+To give an amount (number) from a settlement to a person:
+  This verb works only when the amount is at least 0 and the amount is at most the settlement's granary.
+  This verb changes only the settlement's granary and the person's pantry.
+  By the end, the settlement's granary + the person's pantry is the settlement's granary as it was + the person's pantry as it was.
+  By the end, the settlement's granary is the settlement's granary as it was - the amount.
+  Subtract the amount from the settlement's granary.
+  Add the amount to the person's pantry.
+
+To feed a person at a settlement:
+  This verb changes only the person's pantry, the person's missed meals and the settlement's eaten.
+  By the end, the person's pantry + the settlement's eaten is the person's pantry as it was + the settlement's eaten as it was.
+  If the person's pantry is at least 2:
+    Subtract 2 from the person's pantry.
+    Add 2 to the settlement's eaten.
+    Set the person's missed meals to 0.
+  Otherwise:
+    Add 1 to the person's missed meals.
+
+To send an amount (number) from a sender (settlement) to a taker (settlement):
+  This verb works only when the amount is at least 0 and the amount is at most the sender's granary and the sender is not the taker.
+  This verb changes only the sender's granary and the taker's granary.
+  By the end, the sender's granary + the taker's granary is the sender's granary as it was + the taker's granary as it was.
+  Subtract the amount from the sender's granary.
+  Add the amount to the taker's granary.
+
+To look around as a person:
+  This verb changes only the person's heard stock.
+  Set the person's heard stock to the person's home's granary.
+
+To consult a person:
+  This verb may ask a model.
+  This verb changes only the person's wish.
+  Set the person's wish to 2.
+  If the person's missed meals is more than 0:
+    Try:
+      Within an allowance of $0.01 from Counsel:
+        Ask the model "You missed a meal. How much grain do you ask for, from 0 to 6?" about the private view of the person and let plea (number) be the reply.
+        If plea is between 0 and 6:
+          Set the person's wish to plea.
+    If that fails:
+      Set the person's wish to 4.
+
+To plan the ration at a settlement:
+  Let wanted be the total of the person's wish for each person in all people whose home is the settlement.
+  Let supply be the smaller of the settlement's release limit and the settlement's granary.
+  For each person whose home is the settlement:
+    Set the person's portion to the person's wish.
+    If wanted is more than supply:
+      Set the person's portion to the person's wish * supply / wanted.
+
+To share out food at a settlement:
+  This verb changes only the settlement's granary and each person's pantry.
+  For each person whose home is the settlement:
+    Each time round, the settlement's granary is at least 0.
+    If the person's portion is at least 0 and the person's portion is at most the settlement's granary:
+      Give the person's portion from the settlement to the person.
+
+To settle everything:
+  For each settlement:
+    Harvest the settlement.
+    Plan the ration at the settlement.
+    Share out food at the settlement.
+  For each person:
+    Feed the person at the person's home.
+
+To live one season:
+  For each settlement:
+    Draw a whole number from 50 to 100 and let sky be the result.
+    Set the settlement's growth to the settlement's field limit * sky / 100.
+  For each person at the same time:
+    Look around as the person.
+    Consult the person.
+  Settle everything.
+
+To trade from a sender (settlement) to a taker (settlement):
+  If the sender is not the taker and the sender's granary is at least 60:
+    Send 10 from the sender to the taker.
+
+To carry news from a sender (settlement) to a taker (settlement):
+  This verb changes only the taker's news.
+  Set the taker's news to the sender's granary.
+
+To count the votes at a settlement:
+  Set the settlement's majority to the settlement's needy * 2 - the settlement's members.
+
+To weigh a change (number) at a settlement:
+  Let current be the settlement's release limit.
+  Let proposed be current + the change.
+  If the settlement's majority is more than 0 and proposed is at least 2 and proposed is at most 12:
+    Suppose, giving (number) and let before be the result:
+      Repeat 4 times:
+        Settle everything.
+      The answer is the settlement's missed total.
+    Suppose, giving (number) and let after be the result:
+      Set the settlement's release limit to proposed.
+      Repeat 4 times:
+        Settle everything.
+      The answer is the settlement's missed total.
+    Let gain be before - after.
+    Adapt gain to reality using (the larger of gain and 0) and let saved meals be the result.
+    If saved meals is more than 0:
+      Set the settlement's release limit to proposed.
+      Say "{the settlement} votes to release {proposed} a season, not {current}: {saved meals} fewer missed meals in the trial.".
+
+There is a settlement called Ashford whose soil is 1,500 and whose granary is 20 and whose field limit is 9 and whose eaten is 0 and whose release limit is 4 and whose growth is 0 and whose news is 0 and whose majority is 0.
+There is a settlement called Brook whose soil is 200 and whose granary is 10 and whose field limit is 5 and whose eaten is 0 and whose release limit is 4 and whose growth is 0 and whose news is 0 and whose majority is 0.
+There is a person called Ada whose home is Ashford and whose pantry is 1 and whose heard stock is 0 and whose wish is 2 and whose portion is 0 and whose missed meals is 0.
+There is a person called Bo whose home is Ashford and whose pantry is 0 and whose heard stock is 0 and whose wish is 2 and whose portion is 0 and whose missed meals is 0.
+There is a person called Cy whose home is Ashford and whose pantry is 0 and whose heard stock is 0 and whose wish is 2 and whose portion is 0 and whose missed meals is 0.
+There is a person called Dee whose home is Brook and whose pantry is 3 and whose heard stock is 0 and whose wish is 2 and whose portion is 0 and whose missed meals is 0.
+There is a person called Eli whose home is Brook and whose pantry is 0 and whose heard stock is 0 and whose wish is 2 and whose portion is 0 and whose missed meals is 0.
+
+To live one generation:
+  Repeat 4 times:
+    Live one season.
+  Trade from Ashford to Brook.
+  Trade from Brook to Ashford.
+  Carry news from Ashford to Brook.
+  Carry news from Brook to Ashford.
+  For each settlement:
+    Count the votes at the settlement.
+    Weigh 2 at the settlement.
+
+Let founding stock be the total of the settlement's stock for each settlement in all settlements.
+Seed randomness with 7.
+Repeat 50 times:
+  Live one generation.
+  Let present stock be the total of the settlement's stock for each settlement in all settlements.
+  If present stock is not founding stock:
+    Fail because "food appeared or vanished".
+For each settlement:
+  Say "{the settlement} after 50 generations: soil {the settlement's soil}, granary {the settlement's granary}, eaten {the settlement's eaten}, missed meals {the settlement's missed total}.".
+Say "Food at the start and now: {founding stock}.".

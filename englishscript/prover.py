@@ -1327,6 +1327,7 @@ class SOpaque:
     reason: str
     line: object
     exprs: tuple = ()
+    loop: object = None
 
 
 @dataclass(frozen=True)
@@ -1712,6 +1713,9 @@ def rename_sym_roles(node, role_map):
         return SReturn(rename_sym_roles(node.expr, role_map), node.line, node.is_stop)
     if isinstance(node, SNoop):
         return SNoop(tuple(rename_sym_roles(e, role_map) for e in node.exprs), node.line)
+    if type(node) is SOpaque and node.loop is not None:
+        return replace(node, exprs=tuple(rename_sym_roles(e, role_map) for e in node.exprs),
+                       loop=rename_sym_roles(node.loop, role_map))
     if isinstance(node, SRank):
         return SRank(
             node.reason, node.line,
@@ -1752,6 +1756,12 @@ class ProofResult:
     declassifications: frozenset = frozenset()
     uses_real: bool = False
     proof_condition: object = None
+
+
+def _followable(step):
+    """The rounds of "For each ... at the same time" can't clash, so they do what an ordinary loop does."""
+    loop = getattr(step, "loop", None)
+    return loop if loop is not None and isinstance(step, SOpaque) else step
 
 
 def _group_loop_steps(steps):
@@ -2412,6 +2422,7 @@ class Verifier:
             self.active_fail_bucket.append(state.copy())
 
     def _change_reach(self, step):
+        step = _followable(step)
         if isinstance(step, (SSeq, SAtomic, SIf, SNoop, SPromise, SLoopCtrl, SReturn, SFail)):
             return "nothing"
         if isinstance(step, SLoop):
@@ -6446,6 +6457,7 @@ class Verifier:
 
     def _record_unreachable_promises(self, steps):
         for st in steps:
+            st = _followable(st)
             if isinstance(st, SPromise):
                 if not any(r.line is st.line for r in self.results):
                     self.results.append(ProofResult(
@@ -6607,6 +6619,7 @@ class Verifier:
         return after
 
     def _exec_step(self, step, states, return_bucket, loop_stack, fail_bucket=None):
+        step = _followable(step)
         if step is None:
             raise _CantTell("I can't follow a sentence here yet")
         if isinstance(step, (SSnapshotRestore, SPatchApply)):
@@ -8021,6 +8034,7 @@ class Verifier:
         def walk(seq):
             nonlocal has_opaque, touches_global, beliefs_mod
             for st in seq:
+                st = _followable(st)
                 if st is None or isinstance(st, SOpaque):
                     has_opaque = True
                     touches_global = True
@@ -8343,6 +8357,7 @@ class Verifier:
         def walk(seq):
             nonlocal has_promise, has_return, has_pre_call, has_rule_mut
             for st in seq:
+                st = _followable(st)
                 if isinstance(st, SPromise):
                     has_promise = True
                 elif isinstance(st, SReturn):
@@ -8509,6 +8524,7 @@ class Verifier:
         def walk(seq):
             nonlocal has_call
             for st in seq:
+                st = _followable(st)
                 if isinstance(st, SCreate):
                     created_kinds.add(st.kind)
                 elif isinstance(st, SCall):
@@ -8802,6 +8818,7 @@ class Verifier:
 
     def _contains_obligation(self, steps):
         for st in steps:
+            st = _followable(st)
             if isinstance(st, SPromise):
                 return True
             if isinstance(st, SReturn) and self._expr_has_pre_workout(st.expr):
@@ -9405,6 +9422,7 @@ class Verifier:
 
         def walk_steps(steps):
             for st in steps:
+                st = _followable(st)
                 if st is None:
                     continue
                 if isinstance(st, SSeq):

@@ -4204,6 +4204,7 @@ While n is more than 0:
 
 - If every change keeps the rule, `--prove` and `--explain` report the rule as proved.
 - If a change can break it, `--prove` and `--lint` report a suggestion with a counterexample and, when a guard over a verb's inputs prevents it, the exact condition to add to `This verb works only when`.
+- `For each ... at the same time` is checked as an ordinary loop is, because its rounds can't clash. `At the same time:`, `Meanwhile:`, `Every` and `Whichever finishes first:` are not followed, so what comes after them can't be told.
 
 ### 15.4 See how loops run
 
