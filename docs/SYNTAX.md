@@ -5463,6 +5463,21 @@ If Run AI's remaining allowance is $0.0498:
 
 With a test listener that reports 10 input tokens and 10 output tokens under its declared metering profile, the reply is `ok` and the remaining allowance is `$0.0498`. The recorded external spend survives a later `Try` rollback. The allowance enforces the declared ceiling against reported usage. It does not prove that the provider's billing statement matches its report.
 
+State the ceiling as a claim, and `--prove` checks it. Handle the case where a call does not fit with `Try`.
+
+```englishscript-dev
+An allowance called Monthly AI has a limit of $500.
+Try:
+  Within an allowance of $0.02 from Monthly AI:
+    Ask the model "Review" and let response (text) be the reply.
+    Say response.
+If that fails because of an exhausted allowance:
+  Say "This one needs a person.".
+In every case, total spending from Monthly AI never exceeds $500.
+```
+
+The claim holds under one named assumption, `provider limits`: every model provider stays within its declared token limits and prices. The report and the certificate list it, and `--strict-guarantees` refuses it. `Monthly AI's remaining allowance` is always between $0 and the limit, with no assumption. `never exceeds` belongs to `In every case`; in a condition write `is at most`.
+
 #### What the integrated checks establish
 
 | Milestone | Checked result | Limit of the result |

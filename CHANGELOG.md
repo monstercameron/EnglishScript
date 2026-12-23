@@ -16,6 +16,7 @@ This branch contains development after the recorded 1.13.0 release. `python -m e
 - `Whenever a <kind>'s <property> changes:` watches any stored property. A stored assessment now sets off reactions, and a loop of reactions that would ask a judge about the same evidence again is refused (#66).
 - The prover counts the words of a text, and knows the word limit of `Summarize ... in at most 20 words` (#49).
 - A role view may show a private property, or one worked out from it. It stays private inside the view, so it still can't go to a model, a file or the web (#15).
+- `In every case, total spending from Monthly AI never exceeds $500.` can be proved, under the named assumption that model providers stay within their declared limits (#29).
 - `--pin` prints the content pin of a chapter, and the message about a changed chapter gives the new pin (#79).
 - `Find agreement for price from $700 through $1,200 in steps of $10:` accepts money and values worked out by the program, and can stand inside a verb (#67).
 - `A premium plan behaves like a standard plan, except that:` describes a kind by its differences, and every rule is checked again for the new kind (#78).

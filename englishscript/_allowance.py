@@ -7,11 +7,15 @@ from fractions import Fraction
 from .lexer import EnglishError
 
 
+PROVIDER_LIMITS = "provider limits"
+
+
 @dataclass(frozen=True)
 class Allowance:
     name: str
     limit: Fraction
     line: object = None
+    title: str = ""
 
 
 @dataclass(frozen=True)
@@ -181,7 +185,7 @@ def define_allowance(c, s):
     if value < 0:
         s.fail_span("An allowance limit cannot be less than $0.", limit.span, teach="fit")
     c.end(s)
-    c.allowances[name] = Allowance(name, Fraction(value), s.line)
+    c.allowances[name] = Allowance(name, Fraction(value), s.line, " ".join(tok.text for tok in name_tokens))
     from .prover import SNoop
     step = lambda env: None
     step.sym = SNoop()
@@ -319,13 +323,54 @@ def remaining_allowance(c, s, name):
     s.expect_word("allowance", teach="sentence_form")
     allowance = c.allowances[name]
     expr = Expr("money", lambda env, a=allowance: remaining(env.world, a))
-    expr.text = f'"{allowance.name}" remaining allowance'
+    expr.text = f"{allowance.title}'s remaining allowance"
+    from .prover import SAllowanceAmount
+    expr.sym = SAllowanceAmount(expr.text, allowance.limit)
     return c.stamp(s, expr, start)
 
 
+def total_spending_ahead(c, s):
+    at = 1 if s.at_word("the") else 0
+    if not c.allowances or not s.peek(at).is_word("total") or not s.peek(at + 1).is_word("spending") \
+            or not s.peek(at + 2).is_word("from"):
+        return None
+    found = c.match_words(s, c.allowances, at + 3)
+    return None if found is None else (found[0], at + 3 + found[1])
+
+
+def total_spending(c, s, found):
+    from .compiler import Expr
+    from .prover import SAllowanceAmount
+
+    name, count = found
+    start = s.peek().col
+    for _ in range(count):
+        s.next()
+    allowance = c.allowances[name]
+    expr = Expr("money", lambda env: spent_from(env.world, allowance))
+    expr.text = f"the total spending from {allowance.title}"
+    expr.sym = SAllowanceAmount(expr.text, allowance.limit, PROVIDER_LIMITS)
+    return c.stamp(s, expr, start)
+
+
+def assumptions_of(c, sym):
+    """The assumptions a promise about spending depends on, declared so that reports can name them."""
+    from ._policy_syntax import AssumptionDef
+    from .prover import SAllowanceAmount, _sym_nodes
+
+    if not any(isinstance(node, SAllowanceAmount) and node.capped_by for node in _sym_nodes(sym)):
+        return frozenset()
+    c.assumptions.setdefault(PROVIDER_LIMITS, AssumptionDef(
+        PROVIDER_LIMITS, None, prose="every model provider stays within its declared token limits and prices"))
+    return frozenset((PROVIDER_LIMITS,))
+
+
+def spent_from(world, allowance):
+    return world.external_spend.get(("named-allowance", allowance.name), Fraction(0))
+
+
 def remaining(world, allowance):
-    spent = world.external_spend.get(("named-allowance", allowance.name), Fraction(0))
-    return max(Fraction(0), allowance.limit - spent)
+    return max(Fraction(0), allowance.limit - spent_from(world, allowance))
 
 
 def reserve_cost(world, cost, *, line=None, require_active=False, message=None, missing_message=None, frames=None):

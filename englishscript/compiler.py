@@ -2493,6 +2493,7 @@ class Compiler:
         self.in_whichever = 0
         self.has_promises = False
         self.in_by_the_end = False
+        self.in_every = False
         self.qual_unit = None
         self.in_works_only_when = False
         self.change_promises = []
@@ -5865,6 +5866,9 @@ class Compiler:
         allowance_name = allowance_syntax.remaining_allowance_ahead(self, s)
         if allowance_name is not None:
             return allowance_syntax.remaining_allowance(self, s, allowance_name)
+        spending = allowance_syntax.total_spending_ahead(self, s)
+        if spending is not None:
+            return allowance_syntax.total_spending(self, s, spending)
         knowledge_literal = (tok.is_word("known", "unknown", "disputed")
                              and not self.match_words(s, self.scope.visible())
                              and not any(tok.low in c.choices for c in self.choice_sets.values()))
@@ -9584,6 +9588,10 @@ class Compiler:
         if tok.is_punct("<", ">", "<=", ">=", "="):
             s.next()
             return self.compare(s, tok.text, left, self.expr(s))
+        if self.in_every and s.at_words("never", "exceeds"):
+            s.next()
+            s.next()
+            return self.compare(s, "<=", left, self.expr(s))
         if tok.is_word("matches"):
             s.next()
             return self.pattern_test(s, left, "matches", "whole")
@@ -26188,7 +26196,11 @@ class Compiler:
         for _ in range(3):
             s.next()
         s.eat_punct(",")
-        cond = self.promise_condition(s)
+        self.in_every = True
+        try:
+            cond = self.promise_condition(s)
+        finally:
+            self.in_every = False
         self.end(s)
         self.has_promises = True
         fn, line = cond.fn, s.line
@@ -26200,7 +26212,8 @@ class Compiler:
         cond_sym = cond.sym if cond.sym is not None else SUnknown(
             "truth", "this condition is not followed by the prover yet"
         )
-        step.sym = SPromise(cond_sym, line, line.text.strip(), assumptions=self.active_assumptions)
+        step.sym = SPromise(cond_sym, line, line.text.strip(),
+                            assumptions=self.active_assumptions | allowance_syntax.assumptions_of(self, cond_sym))
         return step
 
     def parse_contracts(self, lines, scope, owner, is_workout=False):

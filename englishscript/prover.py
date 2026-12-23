@@ -1170,6 +1170,14 @@ class SWordCount(SStrLen):
 
 
 @dataclass(frozen=True)
+class SAllowanceAmount:
+    """Money spent from a named allowance, or left in it."""
+    label: str
+    limit: Fraction
+    capped_by: str = ""
+
+
+@dataclass(frozen=True)
 class SStrTrim:
     expr: object
 
@@ -1863,6 +1871,7 @@ class Verifier:
         self.path_budget = MAX_PATHS
         self.active_proc = None
         self.in_top_level = False
+        self.promise_assumptions = frozenset()
         self.has_settled_or_keeps = bool(getattr(compiler, "has_keeps_or_settled", False))
         self.active_pre_checks = set()
         self.fail_record = None
@@ -3233,6 +3242,13 @@ class Verifier:
                 term = self._word_count_term if isinstance(expr, SWordCount) else self._str_len_term
                 out.append((nst, ("rat", term(nst, val))))
             return out
+        if isinstance(expr, SAllowanceAmount):
+            nst = state.copy()
+            amount = LinTerm.var(nst.fresh_var("rat", "money", expr.label, source="var"))
+            nst.add_lin(amount, ">=", Fraction(0))
+            if not expr.capped_by or expr.capped_by in self.promise_assumptions:
+                nst.add_lin(amount, "<=", expr.limit)
+            return [(nst, ("rat", amount))]
         if isinstance(expr, SStrTrim):
             out = []
             for st, val in self._eval_expr_branches(expr.expr, state, answer_val):
@@ -6552,11 +6568,15 @@ class Verifier:
                     assumptions=frozenset(step.assumptions),
                 )
             else:
-                res = self._check_cond_holds(
-                    step.cond, check_states, step.line,
-                    lambda st, m, ce, ans, ec, ev: self._describe_failure(st, m, step.cond),
-                    teach="promise_broken",
-                )
+                self.promise_assumptions = step.assumptions
+                try:
+                    res = self._check_cond_holds(
+                        step.cond, check_states, step.line,
+                        lambda st, m, ce, ans, ec, ev: self._describe_failure(st, m, step.cond),
+                        teach="promise_broken",
+                    )
+                finally:
+                    self.promise_assumptions = frozenset()
                 if step.assumptions:
                     res.assumptions = frozenset(step.assumptions)
             self.results.append(res)
