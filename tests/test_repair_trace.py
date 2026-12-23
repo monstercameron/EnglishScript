@@ -44,10 +44,17 @@ class TraceRepairTests(unittest.TestCase):
         self.assertIn('runtime reaction', edge.evidence)
         self.assertTrue(consequence.state_changed)
         self.assertIsNone(observer._matching_mark_cause(trigger, 'Torch became lit'))
-        refused = observer.plan_repair(trigger.event_id, caller_asserts_complete=True)
+        refused = observer.plan_repair(trigger.event_id)
         self.assertEqual(refused.status, 'provenance_incomplete')
         self.assertEqual(refused.inverse_actions, ())
-        self.assertIn('crosses observations', refused.reason)
+        preview = observer.plan_repair(trigger.event_id, caller_asserts_complete=True)
+        self.assertEqual(preview.status, 'unverified_preview')
+        self.assertEqual([action.event_id for action in preview.inverse_actions],
+                         [consequence.event_id, trigger.event_id])
+        for action in preview.inverse_actions:
+            _patches.apply(world, action.patch, authorize=allow, allow_callbacks=True)
+        self.assertNotIn('lit', world.named['torch'].marks)
+        self.assertEqual(world.named['bell'].fields['power'], 0)
 
     def test_trace_order_alone_does_not_create_edges_or_enable_repair(self):
         world, observer, observations = self.run_with_observer(
