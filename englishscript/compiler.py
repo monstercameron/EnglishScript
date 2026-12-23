@@ -4194,8 +4194,8 @@ class Compiler:
                 for vt in vts:
                     pt.referenced_callables.append((vt, pt_ab))
 
-    def check_store_privacy(self, s, expr, is_private, target_type, target_desc, span=None):
-        if expr is not None and (expr.protected_from or "").startswith("forgettable field "):
+    def check_store_privacy(self, s, expr, is_private, target_type, target_desc, span=None, allow_forgettable=False):
+        if not allow_forgettable and expr is not None and (expr.protected_from or "").startswith("forgettable field "):
             s.fail_span(
                 "Forgettable data cannot be copied into another stored field.",
                 span or expr.span,
@@ -5995,6 +5995,11 @@ class Compiler:
             return verified_syntax.parse_call(self, s, verified_call)
         if tok.is_word("the") and role_views.view_expr_ahead(self, s):
             return self.stamp(s, role_views.view_expr(self, s), tok.col)
+        if tok.is_word("the") and (s.at_words("the", "last", "erasure", "report") or s.at_words("the", "erasure", "report", "for")):
+            from ._retention import read_erasure_report_expr
+            report_expr = read_erasure_report_expr(self, s)
+            if report_expr is not None:
+                return self.stamp(s, report_expr, tok.col)
         project_match = self.match_words(s, self.project_values) if self.project_values and tok.is_word("the") else None
         if project_match:
             key, size = project_match
@@ -22142,7 +22147,8 @@ class Compiler:
                 from ._retention import mark_forgotten
                 mark_forgotten(env.world, thing, fname)
             elif forgettable:
-                from ._retention import schedule_expiration
+                from ._retention import clear_derivation, schedule_expiration
+                clear_derivation(env.world, thing, fname)
                 schedule_expiration(env.world, thing, fname)
         return put
 
@@ -22411,12 +22417,33 @@ class Compiler:
             )
         self.assignment_fit(s, target, new, value)
         from ._multiplicity import proves_nonempty
+        forgettable_copy = None
         if (new.protected_from or "").startswith("forgettable field "):
-            s.fail_span(
-                "Forgettable data cannot be copied into another field or variable.",
-                value.span,
-                teach="privacy",
-            )
+            if (target.target[0] == "field"
+                    and target.target[2] in self.forgettable_fields(target.target[3].name)
+                    and isinstance(value.target, tuple) and value.target[:1] == ("field",)):
+                src_owner, src_fname, src_K = value.target[1], value.target[2], value.target[3]
+                src_private = any(
+                    src_fname in self.kinds[parent].private_fields
+                    for parent in self.ancestors(src_K.name) if parent in self.kinds
+                )
+                dst_private = any(
+                    target.target[2] in self.kinds[parent].private_fields
+                    for parent in self.ancestors(target.target[3].name) if parent in self.kinds
+                )
+                if src_private and not dst_private:
+                    s.fail_span(
+                        "Private forgettable data cannot be copied into a non-private forgettable field.",
+                        value.span,
+                        teach="privacy",
+                    )
+                forgettable_copy = (src_owner.fn, src_fname, target.target[1].fn, target.target[2])
+            else:
+                s.fail_span(
+                    "Forgettable data cannot be copied into another field or variable.",
+                    value.span,
+                    teach="privacy",
+                )
         pre_checks = []
         if isinstance(new.bound, SRefinementCheck):
             pre_checks.append(new.bound)
@@ -22458,7 +22485,11 @@ class Compiler:
                     self.check_store_privacy(s, new, fname in K.private_fields, want,
                                               f"{article(K.word)}'s {fname}", span=value.span)
             else:
-                self.check_store_privacy(s, new, fname in K.private_fields, want, f"{article(K.word)}'s {fname}", span=value.span)
+                self.check_store_privacy(
+                    s, new, fname in K.private_fields or forgettable_copy is not None,
+                    want, f"{article(K.word)}'s {fname}", span=value.span,
+                    allow_forgettable=forgettable_copy is not None,
+                )
             pc_act, pc_src, pc_ln = policy_syntax.current_pc_protected(self)
             if pc_act and fname in K.private_fields:
                 self.pc_protected_priv_mutations.append((K.name, pc_src, pc_ln, s.line, target.span))
@@ -22633,6 +22664,15 @@ class Compiler:
                 proves_nonempty(new) or isinstance(new.sym, SCollUpdate) and new.sym.op in ("list_add", "set_add", "list_set_at")):
             self.present = self.present | {("some", target.key)}
         put, fn = self.store(target), new.fn
+        if forgettable_copy is not None:
+            base_put = put
+            src_ofn, src_fname, dst_ofn, dst_fname = forgettable_copy
+
+            def put(env, val, base_put=base_put, src_ofn=src_ofn, src_fname=src_fname, dst_ofn=dst_ofn, dst_fname=dst_fname):
+                base_put(env, val)
+                if val is not None:
+                    from ._retention import record_copy
+                    record_copy(env.world, alive(src_ofn(env)), src_fname, alive(dst_ofn(env)), dst_fname)
         life_spec = None
         if target.target[0] == "field" and base(want) in self.lifecycles:
             life_spec = self.lifecycles[base(want)]
@@ -22997,9 +23037,9 @@ class Compiler:
             old = now(env)
             step(env)
             hold.added(key(env), now(env) - old)
-        for name in ("changes", "focus"):
-            if hasattr(step, name):
-                setattr(held, name, getattr(step, name))
+        for attribute in ("changes", "focus"):
+            if hasattr(step, attribute):
+                setattr(held, attribute, getattr(step, attribute))
         return held
 
     def with_reactions(self, effects):

@@ -131,6 +131,24 @@ At the same time:
 Say "{Gawain's purse} and {Robin's purse}".
 '''), ["$10 and $20"])
 
+    def test_an_add_held_by_a_waiting_try_keeps_the_other_adds(self):
+        self.assertEqual(run('''A jar has a coins (number).
+There is a jar called Big whose coins is 0.
+To save slowly:
+  Try:
+    Add 1 to Big's coins.
+    Wait 2 seconds.
+  If that fails:
+    Say "failed".
+To save fast:
+  Wait 1 second.
+  Add 5 to Big's coins.
+At the same time:
+  Save slowly.
+  Save fast.
+Say Big's coins.
+'''), ["6"])
+
     def test_for_each_at_the_same_time(self):
         self.assertEqual(run('''A runner has a pace (number) and a finish (text).
 There is a runner called Slow whose pace is 2 and whose finish is "".

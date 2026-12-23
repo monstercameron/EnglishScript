@@ -6786,7 +6786,24 @@ There is a person called Alice whose note is "private".
 Forget Alice's note.
 ```
 
-The field becomes `nothing`. Once forgotten, the field cannot be filled again, even if a surrounding `Try` rolls back. The compiler restricts copies and disclosures. This guarantee concerns live, controlled program storage. It says nothing about external systems or earlier exports.
+The field becomes `nothing`. Once forgotten, the field cannot be filled again, even if a surrounding `Try` rolls back. A forgettable field can only be copied straight into another forgettable field, and it can't be shown, sent or made historical. This guarantee concerns live, controlled program storage. It says nothing about external systems or earlier exports.
+
+Forgetting a field also forgets every copy made from it, including copies of copies and copies of an earlier value:
+
+```englishscript-standalone
+Use structured English.
+A patient has a forgettable history (text, if any).
+There is a patient called Alice whose history is "asthma".
+There is a patient called Bob whose history is nothing.
+Set Bob's history to Alice's history.
+Forget Alice's history.
+Say the erasure report for Alice's history.
+#> Erasure report for patient's history (retention epoch 2):
+#> Erased in program storage (2 total): field: 2.
+#> Not checked (outside program reach): files already written, replies already sent, external services, and backups.
+```
+
+`the last erasure report` gives the newest one. The report counts what was erased without repeating it, and names what the program can't check. A copy given a new value of its own is kept. A copy expires no later than the value it came from. `Forget Alice's history, preserving only anonymous aggregate counts.` does the same thing and says in words that the counts in the report stay.
 
 For automatic expiry, write `A code has a forgettable digest (text, if any), expiring after 5 minutes.` Replacing a live value starts a new five-minute interval on the program clock. If an ordinary `Try` rolls that change back at minute four, the original value still expires at minute five. A `Try` that holds changes across a wait cannot write an expiring field or create an entity with a nonempty expiring field.
 
