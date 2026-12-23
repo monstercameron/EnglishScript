@@ -230,7 +230,7 @@ def define(c, s):
             if s.line.terminator == ":":
                 c.end(s)
                 if not s.line.children:
-                    s.fail("Write each way the relation can hold on its own line below.", teach="layout")
+                    s.fail("Write each way the relation can hold on its own line below.", teach="empty_block")
                 for index, child in enumerate(s.line.children):
                     line = Sentence(child)
                     c.needs_block(line, False)

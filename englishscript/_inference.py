@@ -261,7 +261,7 @@ def compile_declarations(compiler, lines):
         name = tokens[4].low
         types = (tokens[6].low, tokens[8].low)
         if any(type_ not in {"text", "number"} for type_ in types):
-            raise EnglishError("A finite relation column needs a supported literal type: text or number.", line, stage="compile", teach="type")
+            raise EnglishError("A finite relation column needs a supported literal type: text or number.", line, stage="compile", teach="fit")
         facts = []
         for child in line.children:
             try:
@@ -283,7 +283,7 @@ def compile_declarations(compiler, lines):
         try:
             specs.append(RelationSpec.create(name, types, facts))
         except RelationError as error:
-            raise EnglishError(str(error), line, stage="compile", teach="type") from None
+            raise EnglishError(str(error), line, stage="compile", teach="fit") from None
         declarations.append(line)
     if not declarations:
         return lines

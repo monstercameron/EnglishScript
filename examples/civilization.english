@@ -118,7 +118,7 @@ To count the votes at a settlement:
 To weigh a change (number) at a settlement:
   Let current be the settlement's release limit.
   Let proposed be current + the change.
-  If the settlement's majority is more than 0 and proposed is at least 2 and proposed is at most 12:
+  If the settlement's majority is more than 0 and proposed is between 2 and 12:
     Suppose, giving (number) and let before be the result:
       Repeat 4 times:
         Settle everything.

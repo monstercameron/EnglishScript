@@ -215,7 +215,7 @@ def rank(c, s):
     step.line = s.line
     step.sym = SRank("the order returned by Rank", s.line,
                      (values.sym,) if values.sym is not None else (),
-                     values.sym, result_slot, values.type)
+                     source=values.sym, target_slot=result_slot, target_type=values.type)
     return step
 
 

@@ -263,11 +263,11 @@ def compile_approval_scope(compiler, lines, index):
     for name in names:
         binding = compiler.scope.find(name)
         if binding is None:
-            sentence.fail(f'There is no value called "{name}" whose confirmation can be shared.', teach="unknown_name")
+            sentence.fail(f'There is no value called "{name}" whose confirmation can be shared.', teach="unknown_variable")
         if binding.protected or compiler.type_contains_protected(binding.type):
             sentence.fail("Cannot share confirmation of protected information.", teach="privacy")
         if binding.imagined:
-            sentence.fail("Cannot share confirmation of an imagined value.", teach="imagined")
+            sentence.fail("Cannot share confirmation of an imagined value.", teach="counterfactual")
         bindings.append((binding.slot, binding.name, binding.type))
     body = compiler.block(line.children)
 
@@ -335,11 +335,11 @@ def compile_reuse_confirmation(compiler, lines, index):
     name = " ".join(match.group(1).casefold().split())
     binding = compiler.scope.find(name)
     if binding is None:
-        sentence.fail(f'There is no value called "{name}" to reuse confirmation for.', teach="unknown_name")
+        sentence.fail(f'There is no value called "{name}" to reuse confirmation for.', teach="unknown_variable")
     if binding.protected or compiler.type_contains_protected(binding.type):
         sentence.fail("Cannot reuse confirmation for protected information.", teach="privacy")
     if binding.imagined:
-        sentence.fail("Cannot reuse confirmation for an imagined value.", teach="imagined")
+        sentence.fail("Cannot reuse confirmation for an imagined value.", teach="counterfactual")
     slot = binding.slot
     expected_type = binding.type
 
@@ -407,7 +407,7 @@ def compile_map(compiler, lines, index):
     if items_expr.protected or compiler.type_contains_protected(items_expr.type):
         sentence.fail("A confirmed cache cannot map protected information.", teach="privacy")
     if items_expr.imagined:
-        sentence.fail("An imagined list cannot be mapped through a confirmed cache.", teach="imagined")
+        sentence.fail("An imagined list cannot be mapped through a confirmed cache.", teach="counterfactual")
     if is_list(items_expr.type):
         element_type = item_type(items_expr.type)
     elif is_set(items_expr.type):

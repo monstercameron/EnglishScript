@@ -50,7 +50,7 @@ def statement(c, s):
         lines = lines[:-1]
     if not lines:
         s.fail('A supervised group needs at least one worker.' if several
-               else 'A supervised worker needs an indented body.', s.toks[0], teach='block')
+               else 'A supervised worker needs an indented body.', s.toks[0], teach='empty_block')
     c.timed = True
     c.record_wait(line)
     if several:
@@ -91,7 +91,7 @@ def limits(c, s):
         s.expect_word(word)
     count = s.peek()
     if count.kind != 'NUMBER' or int(count.value) != count.value or count.value < 1:
-        s.fail('The restart allowance needs a whole number of at least 1.', count, teach='number')
+        s.fail('The restart allowance needs a whole number of at least 1.', count, teach='count')
     s.next()
     if not s.eat_word('restart', 'restarts'):
         s.fail('After the restart allowance, write "restart" or "restarts".', teach='sentence_form')
@@ -137,7 +137,7 @@ def worker_header(c, s):
             needs.append(worker_name(s, 'each dependency'))
     c.end(s)
     if not s.line.children:
-        s.fail('A supervised worker needs an indented body.', s.toks[0], teach='block')
+        s.fail('A supervised worker needs an indented body.', s.toks[0], teach='empty_block')
     return key, tuple(needs), s.line.children
 
 

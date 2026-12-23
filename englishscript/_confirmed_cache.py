@@ -75,7 +75,7 @@ def _definition(compiler, sentence):
     if caches is None:
         caches = compiler.confirmed_cache_types = {}
     if name in caches:
-        sentence.fail(f'The confirmed cache "{name}" is already declared.', teach="duplicate")
+        sentence.fail(f'The confirmed cache "{name}" is already declared.', teach="described_once")
     unit = compiler.unit
     runtime_name = (getattr(unit, "number", 0), name)
     caches[runtime_name] = CacheType(key_type, value_type, unit, runtime_name)
@@ -271,7 +271,7 @@ def _get_cache(compiler, sentence, name):
     if cache is None:
         if any(key[1] == name for key in caches):
             sentence.fail(f'The confirmed cache "{name}" belongs to another chapter.', teach="shared")
-        sentence.fail(f'There is no confirmed cache called "{name}".', teach="unknown_name")
+        sentence.fail(f'There is no confirmed cache called "{name}".', teach="unknown_variable")
     return cache
 
 

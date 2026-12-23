@@ -78,7 +78,7 @@ def statement(compiler, sentence):
     request_id = compiler.expr(sentence)
     compiler.need(sentence, request_id)
     if compiler.base_prim(request_id.type) != "text":
-        sentence.fail("Name an approval request id, which is text.", teach="type")
+        sentence.fail("Name an approval request id, which is text.", teach="fit")
     named = _outcome_name(compiler, sentence) if sentence.at_word("and") else None
     compiler.end(sentence)
     compiler.check_disclosure_sink(sentence, request_id, "the decision store")

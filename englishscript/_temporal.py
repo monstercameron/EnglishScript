@@ -146,7 +146,7 @@ def parse_check(c, s):
     c.end(s)
     children = s.line.children
     if len(children) != 2:
-        s.fail('Write exactly two lines: "Start from <state>." and "Reach <state> or <state>.".', teach="layout")
+        s.fail('Write exactly two lines: "Start from <state>." and "Reach <state> or <state>.".', teach="empty_block")
     start_line, goal_line = (Sentence(child) for child in children)
     start_line.expect_word("start", teach="promise_form")
     start_line.expect_word("from", teach="promise_form")

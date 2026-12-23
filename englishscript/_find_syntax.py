@@ -339,7 +339,7 @@ def _eval_const_sym(node, env, c=None):
                     if not pre_fn(frame):
                         raise EnglishError(
                             f'"the {w.name}" works only when {pre_text}.',
-                            stage="run", recoverable=True, teach="works_only_when",
+                            stage="run", recoverable=True, teach="promise_precondition",
                         )
                 for st in w.body:
                     st(frame)

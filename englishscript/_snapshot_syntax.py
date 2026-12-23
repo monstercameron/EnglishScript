@@ -465,7 +465,7 @@ def _patch_step(compiler, line, patch, inverse, target_snapshot=None, sentence=N
         target_slot = target_snapshot.key[1]
         target_binding = compiler.scope.find(target_snapshot.text) or compiler.scope.names.get(target_slot)
         if target_binding is not None and target_binding.fixed:
-            sentence.fail(f'"{target_binding.name}" is fixed and cannot be patched in place.', teach="fixed")
+            sentence.fail(f'"{target_binding.name}" is fixed and cannot be patched in place.', teach="changeable")
         target_fn = target_snapshot.fn
 
         def run(env):

@@ -1181,7 +1181,7 @@ def keep_answers(world, results, requests, keys, lines):
 def ask_judge_distribution(world, asked, about, cset, scale=False):
     if cset is None:
         raise EnglishError("A distribution needs a set of choices.", stage="run", recoverable=True,
-                           teach="bad_judgement")
+                           teach="bad_reply")
     answer = ask_judge(world, asked, about, cset, scale)
     distribution = getattr(answer, "distribution", None)
     if distribution is None:

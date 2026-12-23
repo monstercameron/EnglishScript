@@ -292,7 +292,7 @@ def interpret(compiler, sentence):
     if action.lower() == "set":
         binding = compiler.scope.find(target_name)
         if binding is None:
-            sentence.fail(f'There is no value called "{target_name}" to set.', teach="unknown_name")
+            sentence.fail(f'There is no value called "{target_name}" to set.', teach="unknown_variable")
         if not compiler.fits(optional_type, binding.type):
             sentence.fail(
                 f'Interpreting this as {compiler.describe(target_type)} may give nothing, but "{target_name}" '
@@ -336,7 +336,7 @@ def confirm(compiler, sentence):
     name = " ".join(token.low for token in tokens)
     binding = compiler.scope.find(name)
     if binding is None:
-        sentence.fail(f'There is no value called "{name}" to confirm.', tokens[0], teach="unknown_name")
+        sentence.fail(f'There is no value called "{name}" to confirm.', tokens[0], teach="unknown_variable")
     sentence.expect_word("with")
     sentence.expect_word("the")
     sentence.expect_word("user")

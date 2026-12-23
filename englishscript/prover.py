@@ -1720,9 +1720,9 @@ def rename_sym_roles(node, role_map):
         return SRank(
             node.reason, node.line,
             tuple(rename_sym_roles(expr, role_map) for expr in node.exprs),
-            rename_sym_roles(node.source, role_map),
-            role_map.get(node.target_slot, node.target_slot),
-            node.target_type,
+            source=rename_sym_roles(node.source, role_map),
+            target_slot=role_map.get(node.target_slot, node.target_slot),
+            target_type=node.target_type,
         )
     if isinstance(node, SAttributedClaim):
         return SAttributedClaim(rename_sym_roles(node.speaker, role_map),
