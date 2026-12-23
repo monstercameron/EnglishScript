@@ -27,6 +27,9 @@ def main(argv=None):
     if raw_input and raw_input[0] == "check-upgrade":
         from ._upgrade_cli import main as upgrade_main
         return upgrade_main(raw_input[1:])
+    if raw_input and raw_input[0] == "migrate":
+        from ._migrate_cli import main as migrate_main
+        return migrate_main(raw_input[1:])
     if raw_input and raw_input[0] == "native":
         from .native.cli import main as native_main
         return native_main(raw_input[1:])

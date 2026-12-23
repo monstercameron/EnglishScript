@@ -60,6 +60,7 @@ from . import _profiles as profile_syntax
 from ._decision_resume import DecisionSuspended
 from . import _information as information_syntax
 from . import _horizon as horizon_syntax
+from . import _cash_horizon as cash_horizon_syntax
 from . import _scales as scales_syntax
 from . import _comparison as comparison_syntax
 from . import _semantic_comparison as semantic_comparison_syntax
@@ -13525,6 +13526,8 @@ class Compiler:
         if word == "judge" and judged_adjectives_syntax.judge_ahead(self, s):
             return judged_adjectives_syntax.judge(self, s)
 
+        if cash_horizon_syntax.plan_ahead(s):
+            return cash_horizon_syntax.plan(self, s)
         if horizon_syntax.plan_ahead(s):
             return horizon_syntax.plan(self, s)
 

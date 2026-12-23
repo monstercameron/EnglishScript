@@ -21,6 +21,8 @@ This branch contains development after the recorded 1.13.0 release. `python -m e
 - Corrected a false proof: after `Interpret ... and set <name> to the result`, the prover still believed the old value.
 - `It is understood from a message (text), ...` gives a record its reading rules (#118). A `must` rule can be any exact condition, a broken rule sends the model back to try again, and the prover knows the rules. Records read from JSON or a model can hold patterns. Certificates list `Understand`, `Extract`, `Interpret`, `Summarize`, `Rewrite` and `Translate` as empirical.
 - A file can say `A successful <verb> requires:` and `<Verb> must never:`. Exact lines become promises that are proved, and the rest are listed as review notes for a person. `Implement this to satisfy its purpose.` stands in for steps that are not written yet, and `--synthesize` can retry a model with the reasons a body was rejected and `--write` the one that passes (#73).
+- `Look 90 days ahead for cash, giving ...:` plans exact daily draws for up to 365 days, or names the first day that cannot work. `for stock` plans orders in the same way.
+- `python -m englishscript migrate UPGRADES DATA --to VERSION --output FILE` applies proved upgrades to a JSON file of records and writes a new file.
 - `Correct` records a retroactive change to a historical property, and `Whenever a worker's salary is retroactively changed:` reacts to it.
 - `--decision` shows checks in the order they run, how earlier steps affect them, and the rules, reactions and failures involved. It withholds copies of private values and rules about private properties.
 - A verb that changes stored properties can be rewritten while the program runs, once the new body is proved against its contract and the program's rules.

@@ -6693,7 +6693,7 @@ Upgrade customer from version 1.0 to version 2.0 pinned "sha256:d7d05fa1db665bee
   By the end, the migrated "location" is the previous "address".
 ```
 
-The pin above is `schema_pin("Previously, a customer had permanent id (text) and address (text).")`. Upgrade declarations are metadata for the host migration API; running the EnglishScript program does not migrate a dataset. For a matching `Dataset`, `program.migrate(dataset, to_version="2.0")` returns a new dataset and leaves the input unchanged. Entity, source version, schema pin, record shape, and types must match exactly. If any record fails validation, the batch is refused without changing the original dataset. A numeric field can also be calculated from old numeric fields. State the expected mapping as an invariant so System 3 checks the formula before the host applies it:
+The pin above is `schema_pin("Previously, a customer had permanent id (text) and address (text).")`. Running the EnglishScript program does not migrate a dataset; the `migrate` command below or the host does. For a matching `Dataset`, `program.migrate(dataset, to_version="2.0")` returns a new dataset and leaves the input unchanged. Entity, source version, schema pin, record shape, and types must match exactly. If any record fails validation, the batch is refused without changing the original dataset. A numeric field can also be calculated from old numeric fields. State the expected mapping as an invariant so System 3 checks the formula before the host applies it:
 
 ```englishscript-dev
 Upgrade bill from version 1.0 to version 2.0 pinned "sha256:43a3532c61bea8b0555e8c59ab467409dbdf6fff5660e0d0443155f500268865":
@@ -6708,6 +6708,21 @@ Upgrade bill from version 1.0 to version 2.0 pinned "sha256:43a3532c61bea8b0555e
 ```
 
 The pin is for the exact old schema shown. The expression uses exact arithmetic, so an old amount of `1.25` becomes `125`; the input dataset remains unchanged and a new record set is returned. Every new required field must be supplied, and every mapping or calculation must satisfy its `By the end` condition. Calculations are limited to supported, pure numeric expressions over declared previous fields. Unknown names, unproved expressions, missing invariants or a division that may divide by zero are refused. `tests/test_migration_calculations.py` checks exact calculations, source-data preservation and these refusal cases. See `tests/test_migrations.py` for supported types and optional-to-list handling.
+
+To upgrade a file of records without writing any Python, put the upgrades in `upgrades.english`:
+
+```englishscript-dev
+Upgrade customer from version 1.0 to version 2.0 pinned "sha256:b120caef5de11463e7eb9f78014ddf609be668564af9db508cf541f1f0b481a5":
+  Previously, a customer had permanent id (text) and address (text, if any).
+  Now, a customer has permanent id (text) and addresses (list of text).
+  Copy the previous "permanent id" to the migrated "permanent id".
+  Copy the previous "address" to the migrated "addresses".
+  By the end, the migrated "permanent id" is the previous "permanent id".
+  By the end, if the previous "address" is not nothing, the migrated "addresses" has at least 1 item.
+  By the end, if the previous "address" is nothing, the migrated "addresses" has 0 items.
+```
+
+Then run `python -m englishscript migrate upgrades.english customers.json --to 2.0 --output new-customers.json`. The input is a JSON object with `entity`, `version`, `schema_pin` and a list of `records`. The command proves the upgrades, checks every record and writes a new file. It never changes the input or replaces a file that already exists, and it writes nothing if a proof or a record fails. Decimal numbers are read and written exactly. Several upgrades run one after another when `--to` names a later version. `tests/test_migrate_cli.py` covers the command.
 
 The host can also review a change before applying it. In `englishscript._staged_migration`, put a versioned `make_record_set` in one ordinary global and call `stage_migration(program, world, slot, dataset)`. The proposal shows the old and new rows. `activate_migration(proposal)` rechecks the world snapshot, the original records and the proof, then replaces that global once. A failed installation rolls back. This path only copies or renames scalar fields in an idle, isolated world. It rejects shared records, active rules and callbacks. It does not reload code or update a database.
 
@@ -7190,6 +7205,26 @@ Say Acme's cash.
 ```
 
 Waiting costs nothing today, but the cheap loan is gone tomorrow. An option is dropped where it fails, breaks a rule about the things or leaves a `Stay safe when` condition. `Reward by` adds an amount at every step, `Stop when` ends a path early, and `Use "borrow late" at most 1 time.` limits an option. There can be 8 options, 10 steps and 2,000 states. The plan is only as good as the steps that describe the future, and the real world stays as it was.
+
+#### Plan cash or stock over a year
+
+When everything but the borrowing is known in advance, a plan can cover up to 365 days:
+
+```englishscript-standalone
+Use structured English.
+Look 90 days ahead for cash, giving the outcome (text), the first draw (money, if any), the draws (list of money), the price (money, if any), and the first bad day (number, if any):
+  Start with $1,000.
+  Keep at least $0.
+  Every day, spend $20.
+  On day 60, receive $500.
+  Credit line up to $100 per day, at most $2,000 in total, costing 5%.
+Say "{outcome}: borrow {the first draw} today, at a price of {the price}".
+#> planned: borrow $0 today, at a price of $15
+```
+
+The plan borrows as little and as late as the limits allow, which is also the cheapest way to stay above the floor. `costing 5% per day` charges for every day the money is owed. `Keep at most` sets a ceiling, and `With daily flows <list>.` takes one amount for each day. If no plan works, the outcome is `nothing works` and `the first bad day` says when it goes wrong. Write `for stock` to plan orders in numbers instead of money.
+
+Amounts are exact, and a cash plan works in whole cents. There is one source to draw from, and the plan never pays it back. It believes the flows it is given, so plan again when they change. Results made from private amounts stay private. The prover treats a plan as unknown.
 
 #### Check a proposed transfer
 
