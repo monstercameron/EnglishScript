@@ -33,8 +33,8 @@ from ._questions import (
     web_mutation_questions,
 )
 from ._intent import goal_questions, review_notes
-from ._memory import (compare_pinned_examples, replay_safety_reason,
-                      resolve_recorded_transcript, separate_rule_metadata)
+from ._memory import (compare_pinned_examples, incident_changes, original_behavior, replay, replay_incident,
+                      replay_safety_reason, separate_rule_metadata)
 from .imports import import_parts
 from .lexer import EnglishError, chapter_of, read_source
 from ._semantic_proof import SSemanticFilter
@@ -1766,6 +1766,30 @@ def _remap_sym_val(val, shared_count, offset):
     return val
 
 
+def _outside_values(state):
+    """What a value read outside its roles: properties by thing, and the program's own variables by name."""
+    variables = {("variable", meta.label): state.env.get(name) for meta in state.metas if meta.source == "var"
+                 for name in (meta.label.removeprefix("the "),)}
+    return {**state.fields, **{key: value for key, value in variables.items() if value is not None}}
+
+
+def _share_outside_values(merged, old_st, new_st, base_count):
+    """Both versions are asked about one world, so what both of them read there is the same."""
+    offset = len(old_st.metas) - base_count
+    old, new = _outside_values(old_st), _outside_values(new_st)
+    for key in old.keys() & new.keys():
+        ours, theirs = old[key], _remap_sym_val(new[key], base_count, offset)
+        if ours == theirs:
+            continue
+        tags = {ours[0] if isinstance(ours, tuple) else None, theirs[0] if isinstance(theirs, tuple) else None}
+        if tags == {"rat"}:
+            merged.add_lin(ours[1] - theirs[1], "==", Fraction(0))
+        elif tags <= {"lit", "sym"}:
+            merged.add_eq(ours, theirs)
+        else:
+            raise _CantTell("two versions read a value that can't be compared here")
+
+
 def _merge_path_states(base_count, old_st, old_ans, new_st, new_ans):
     merged = old_st.copy()
     offset = len(old_st.metas) - base_count
@@ -1806,6 +1830,7 @@ def _merge_path_states(base_count, old_st, old_ans, new_st, new_ans):
         merged.whole_vids.add(_remap_vid(wv, base_count, offset))
     for nwt in new_st.not_whole_terms:
         merged.not_whole_terms.append(_remap_term(nwt, base_count, offset))
+    _share_outside_values(merged, old_st, new_st, base_count)
     remapped_new_ans = _remap_sym_val(new_ans, base_count, offset)
     return merged, old_ans, remapped_new_ans
 
@@ -1829,6 +1854,12 @@ def _extract_witness(merged, model, params, old_ans, new_ans, ret_type):
         concrete = _eval_sym_val_in_model(val, model)
         if concrete is not None:
             inputs[p.name] = _format_val(concrete, p.type)
+    for meta in merged.metas:
+        if meta.source in ("field", "var") and meta.label not in inputs:
+            term = ("rat", LinTerm(0, {meta.vid: Fraction(1)})) if meta.kind == "rat" else ("sym", meta.vid)
+            concrete = _eval_sym_val_in_model(term, model)
+            if concrete is not None:
+                inputs[meta.label] = _format_val(concrete, meta.type_)
     old_c = _eval_sym_val_in_model(old_ans, model)
     new_c = _eval_sym_val_in_model(new_ans, model)
     return {
@@ -2888,11 +2919,14 @@ def _query_git_history(file_path, line, repo_root=None):
         return None
     author = ""
     summary = ""
+    previous = None
     for ln in lines[1:]:
         if ln.startswith("author "):
             author = ln[len("author "):].strip()
         elif ln.startswith("summary "):
             summary = ln[len("summary "):].strip()
+        elif ln.startswith("previous "):
+            previous = tuple(ln[len("previous "):].strip().split(" ", 1))
     date_str = ""
     try:
         log_proc = subprocess.run(
@@ -2911,78 +2945,8 @@ def _query_git_history(file_path, line, repo_root=None):
         "author": author,
         "date": date_str,
         "summary": summary,
+        "previous": previous,
     }
-
-
-def _replay_incident_transcript(source, folder, name, verified_by):
-    if not verified_by or folder is None:
-        return None
-    record = resolve_recorded_transcript(folder, verified_by)
-    resolved = record.pop("resolved", None)
-    if record["status"] != "recorded":
-        record["verified"] = False
-        return record
-    try:
-        clean_source, _ = separate_rule_metadata(source)
-        program = compile_source(clean_source, folder=folder, name=name)
-        safety = replay_safety_reason(program, transcript=True)
-        if safety:
-            record["status"] = "unchecked"
-            record["verified"] = False
-            record["detail"] = safety
-            return record
-        from .models import Transcript
-        transcript = Transcript(resolved)
-        total_entries = len(transcript.kept)
-        if not total_entries:
-            record["status"] = "unchecked"
-            record["verified"] = False
-            record["entries"] = 0
-            record["detail"] = "The transcript has no recorded model or judge answers to replay."
-            return record
-        program.run(
-            out=lambda _text: None,
-            ask=lambda _question: None,
-            model=transcript.model,
-            judge=transcript.judge,
-            judges=transcript.judges,
-            testing=True,
-            simulated=True,
-        )
-    except EnglishError as error:
-        record.update({
-            "status": "failed",
-            "verified": False,
-            "entries": total_entries if "total_entries" in locals() else None,
-            "detail": error.message,
-        })
-        return record
-    except Exception as error:
-        record.update({
-            "status": "failed",
-            "verified": False,
-            "entries": total_entries if "total_entries" in locals() else None,
-            "detail": str(error),
-        })
-        return record
-    consumed = total_entries - len(transcript.kept)
-    if transcript.kept:
-        record.update({
-            "status": "unchecked",
-            "verified": False,
-            "entries": consumed,
-            "unused_entries": len(transcript.kept),
-            "detail": "The program finished without using every recorded answer.",
-        })
-        return record
-    record.update({
-        "status": "replayed",
-        "verified": False,
-        "completed": True,
-        "entries": consumed,
-        "detail": "The program completed with the recorded answers. The transcript contains no expected outcome to verify.",
-    })
-    return record
 
 
 def explain_why(source, line, *, folder=None, name=None, repo_root=None) -> dict:
@@ -3015,7 +2979,7 @@ def explain_why(source, line, *, folder=None, name=None, repo_root=None) -> dict
         historical_program = getattr(meta, "historical_program", None)
         historical_sha256 = getattr(meta, "historical_sha256", None)
 
-    replay_info = _replay_incident_transcript(source, folder, name, verified_by) if verified_by else None
+    replay_info = replay_incident(source, folder, name, verified_by) if verified_by and folder is not None else None
     historical_info = (
         compare_pinned_examples(folder, historical_program, historical_sha256, clean_source, candidate_name=name)
         if historical_program and historical_sha256 and folder is not None else None
@@ -3028,6 +2992,8 @@ def explain_why(source, line, *, folder=None, name=None, repo_root=None) -> dict
             candidate_path = Path(folder) / candidate_path
         if candidate_path.is_file():
             git_info = _query_git_history(candidate_path, line, repo_root=repo_root)
+
+    original = original_behavior(source, folder, name, git_info, verified_by) if git_info and folder is not None else None
 
     found = bool(reason or verified_by or historical_program or git_info)
     if not found:
@@ -3058,20 +3024,81 @@ def explain_why(source, line, *, folder=None, name=None, repo_root=None) -> dict
         "historical_sha256": historical_sha256,
         "historical_comparison": historical_info,
         "git": git_info,
+        "original": original,
         "summary": summary,
     }
 
 
 def _run_examples_safely(source, folder=None, name=None):
     try:
-        prog = compile_source(source, folder=folder, name=name)
-        safety = replay_safety_reason(prog)
-        if safety:
-            return None, [], safety
-        examples = prog.test()
-        return True, examples, None
+        program = compile_source(source, folder=folder, name=name, prove=False)
     except EnglishError as err:
         return False, [], err.message
+    unsafe = replay_safety_reason(program)
+    if unsafe:
+        return None, [], unsafe
+    run = replay(program)
+    return (True, run["examples"], None) if run["status"] == "finished" else (False, [], run["detail"])
+
+
+def _own_shapes(compiler):
+    return {
+        (shape.verb, shape.prepositions()): shape
+        for _, proc in compiler.procs.every() for shape in proc.shapes
+        if shape.unit is not None and not getattr(shape.line, "library", None)
+    }
+
+
+def _limits_of(compiler, shape):
+    """Every sentence that narrows who may use a verb, with what, and what it may do."""
+    limits = [("accepts calls it used to refuse", text) for text in _extract_clause_texts(shape.pre_clauses, shape.pre_line)]
+    limits += [("may be used by more actors", rule["rule"])
+               for rule in map(authority_rule_metadata, compiler.authority_rules.get(shape.verb, ()))]
+    if shape.needs_actor:
+        limits.append(("may be used without an actor", "This verb needs an actor."))
+    limits += [("may reach further outside the program", phrase) for _, phrase in shape.forbid_lines.values()]
+    if shape.changes_line is not None:
+        limits.append(("may change more", _line_text(shape.changes_line)))
+    return limits
+
+
+def _loosened(old_compiler, new_compiler):
+    """What the program allows without the removed lines that it refused with them."""
+    new_shapes = _own_shapes(new_compiler)
+    found = []
+    for key, old in _own_shapes(old_compiler).items():
+        if key not in new_shapes:
+            continue
+        kept = _limits_of(new_compiler, new_shapes[key])
+        found += [{"verb": old.verb, "line": _line_number(old.line), "effect": effect, "limit": text}
+                  for effect, text in dict.fromkeys(_limits_of(old_compiler, old)) if (effect, text) not in kept]
+    kept = {rule.text for kind in new_compiler.kinds.values() for rule in [*kind.rules, *kind.history_rules]}
+    found += [{"verb": None, "line": _line_number(rule.line), "effect": "is no longer refused", "limit": rule.text}
+              for kind in old_compiler.kinds.values() for rule in [*kind.rules, *kind.history_rules]
+              if rule.text not in kept]
+    return found
+
+
+def _incidents_without(source, modified_source, metadata, folder, name):
+    """Replay every recorded incident with and without the removed lines."""
+    if folder is None:
+        return []
+    incidents = []
+    paths = dict.fromkeys(record["verified_by"] for record in metadata.values() if record["verified_by"])
+    for path in paths:
+        before = replay_incident(source, folder, name, path)
+        after = replay_incident(modified_source, folder, name, path)
+        change = incident_changes(before, after)
+        incidents.append({
+            "path": path, "before": before, "after": after, "change": change,
+            "returns": before["status"] == "replayed" and change is not None,
+        })
+    return incidents
+
+
+def _changed_values(old_source, new_source, folder):
+    report = semantic_diff(old_source, new_source, old_folder=folder, new_folder=folder)
+    return [item for item in report["compared"] if item["status"] == "changed"]
 
 
 def simulate_removal(source, line, *, folder=None, name=None) -> dict:
@@ -3082,7 +3109,7 @@ def simulate_removal(source, line, *, folder=None, name=None) -> dict:
             f'File "{display_file}" has only {len(raw_lines)} lines (asked for line {line}).',
             teach="sentence_form",
         )
-    clean_source, _ = separate_rule_metadata(source)
+    clean_source, metadata = separate_rule_metadata(source)
     old_results, old_proved_rules, old_compiler = prove_source(clean_source, folder=folder, name=name)
     parsed_lines = read_source(clean_source, unit=old_compiler.main)
     target_node = _find_line_node(parsed_lines, line)
@@ -3105,7 +3132,7 @@ def simulate_removal(source, line, *, folder=None, name=None) -> dict:
     } if old_test_status is True else set()
 
     try:
-        new_results, new_proved_rules, _ = prove_source(modified_source, folder=folder, name=name)
+        new_results, new_proved_rules, new_compiler = prove_source(modified_source, folder=folder, name=name)
     except EnglishError as err:
         err_line = err.line.number if err.line is not None else None
         summary = f"Removing line {line} stops the program from compiling: {err.message}"
@@ -3120,6 +3147,9 @@ def simulate_removal(source, line, *, folder=None, name=None) -> dict:
             "flipped_rules": [],
             "broken_tests": [],
             "examples_status": "unchecked",
+            "loosened": [],
+            "changed_values": [],
+            "incidents": [],
             "summary": summary,
         }
 
@@ -3127,7 +3157,7 @@ def simulate_removal(source, line, *, folder=None, name=None) -> dict:
     for res in new_results:
         lnum = _line_number(res.line)
         if lnum is not None:
-            new_by_line[lnum] = res
+            new_by_line.setdefault(lnum, {})[_line_text(res.line)] = res
 
     flipped_promises = []
     for res in old_results:
@@ -3136,7 +3166,7 @@ def simulate_removal(source, line, *, folder=None, name=None) -> dict:
         lnum = _line_number(res.line)
         if lnum is not None and start_line <= lnum <= end_line:
             continue
-        nxt = new_by_line.get(lnum) if lnum is not None else None
+        nxt = new_by_line.get(lnum, {}).get(_line_text(res.line)) if lnum is not None else None
         if nxt is not None and nxt.status != "holds":
             flipped_promises.append({
                 "line": lnum,
@@ -3177,7 +3207,12 @@ def simulate_removal(source, line, *, folder=None, name=None) -> dict:
         else "unchecked"
     )
 
-    if not flipped_promises and not flipped_rules and not broken_tests and examples_status == "checked":
+    loosened = _loosened(old_compiler, new_compiler)
+    changed_values = _changed_values(clean_source, modified_source, folder)
+    incidents = _incidents_without(clean_source, modified_source, metadata, folder, name)
+    different = [incident for incident in incidents if incident["change"]]
+
+    if not (flipped_promises or flipped_rules or broken_tests or loosened or changed_values or different) and examples_status == "checked":
         summary = f"Removing lines {start_line}..{end_line} keeps compilation, proved promises, and example checks intact."
     else:
         parts = []
@@ -3187,7 +3222,13 @@ def simulate_removal(source, line, *, folder=None, name=None) -> dict:
             parts.append(f"{len(flipped_rules)} rule(s) stopped being proved")
         if broken_tests:
             parts.append(f"{len(broken_tests)} example check(s) failed")
-        if examples_status == "unchecked" and (flipped_promises or flipped_rules or broken_tests):
+        if loosened:
+            parts.append(f"{len(loosened)} limit(s) were lifted")
+        if changed_values:
+            parts.append(f"{len(changed_values)} worked-out value(s) changed")
+        if different:
+            parts.append(f"{len(different)} recorded incident(s) went differently")
+        if examples_status == "unchecked" and parts:
             parts.append("example checks were not run because the compiled operations are outside the inert replay subset")
         elif examples_status == "failed" and not broken_tests:
             parts.append("example checks could not complete")
@@ -3212,5 +3253,8 @@ def simulate_removal(source, line, *, folder=None, name=None) -> dict:
         "flipped_rules": flipped_rules,
         "broken_tests": broken_tests,
         "examples_status": examples_status,
+        "loosened": loosened,
+        "changed_values": changed_values,
+        "incidents": incidents,
         "summary": summary,
     }

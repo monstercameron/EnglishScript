@@ -346,12 +346,13 @@ def finish(compiler):
                 raise EnglishError(f'This file does not teach a verb called "{verb}".', goals.requires or goals.never,
                                    teach="intent")
     for key, intent in compiler.intents.items():
-        proc = compiler.procs.get(key)
-        if proc is None:
+        found = [proc for proc in _shapes(compiler) if proc.verb == key]
+        own = [proc for proc in found if proc.unit is intent.line.unit]
+        if not own and key not in compiler.procs:
             raise EnglishError(f'"The purpose of {key}" needs a verb called "{key}".', intent.line, teach="intent")
         compiler.intents[key] = replace(intent, success_conditions=tuple(
             IntentSuccessCondition(key, condition, line)
-            for shape in getattr(proc, "shapes", None) or [proc] for condition, line in shape.post_clauses))
+            for shape in own or found for condition, line in shape.post_clauses))
     for proc in compiler.unfinished:
         if proc.verb not in compiler.intents and not proc.post_clauses:
             raise EnglishError(f'"{proc.verb.capitalize()}" has no purpose to satisfy.', proc.unfinished_line,

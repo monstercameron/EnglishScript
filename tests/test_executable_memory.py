@@ -93,7 +93,7 @@ class TestExecutableMemory(unittest.TestCase):
                 code = main([str(path), "--why", "3", "--json"])
         self.assertEqual(code, 0)
         self.assertIn('"status": "unchecked"', output.getvalue())
-        self.assertIn("compiled operation outside the inert replay subset", output.getvalue())
+        self.assertIn("outside the inert replay subset", output.getvalue())
 
     def test_cli_why_reports_failed_when_a_safe_replay_cannot_match_the_transcript(self):
         source = (
@@ -193,19 +193,19 @@ class TestExecutableMemory(unittest.TestCase):
             'EnglishScript 1.19.\n'
             'Ask the model "What is the status?" and let status (text) be the reply.\n'
         )
-        self.assertIsNone(replay_safety_reason(program, transcript=True))
+        self.assertIsNone(replay_safety_reason(program))
 
     def test_replay_safety_allows_recorded_judgements(self):
         program = compile_source(
             'EnglishScript 1.19.\n'
             'Judge "Is this correct?" about "a claim" and let confidence (percent) be the chance.\n'
         )
-        self.assertIsNone(replay_safety_reason(program, transcript=True))
+        self.assertIsNone(replay_safety_reason(program))
 
     def test_replay_safety_refuses_file_effects(self):
         program = compile_source('EnglishScript 1.19.\nWrite "x" to the file "safe.txt".\n')
         reason = replay_safety_reason(program)
-        self.assertIn("compiled operation", reason)
+        self.assertIn("reads or writes files", reason)
 
     def test_replay_safety_uses_compiled_operations_not_identifier_spelling(self):
         program = compile_source(

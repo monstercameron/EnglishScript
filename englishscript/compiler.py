@@ -28519,7 +28519,8 @@ class Program:
         return failures
 
 
-def compile_source(source, folder=None, name=None, read=None, *, unfinished=False):
+def compile_source(source, folder=None, name=None, read=None, *, unfinished=False, prove=True):
+    """`prove=False` skips the proofs, to see what a program that breaks its promises would do."""
     try:
         with no_digit_limit():
             compiler = Compiler(folder, name, read)
@@ -28528,7 +28529,8 @@ def compile_source(source, folder=None, name=None, read=None, *, unfinished=Fals
             steps = compiler.program(lines)
         compiler.check_conflicts()
         if not compiler.unfinished:
-            compiler.check_promises(steps)
+            if prove:
+                compiler.check_promises(steps)
         elif not unfinished:
             from ._intent import unfinished_error
             raise unfinished_error(compiler.unfinished[0])

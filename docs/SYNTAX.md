@@ -5702,6 +5702,27 @@ In every case, the number of items in results is 2.
 In every case, results is in order of cost.
 ```
 
+#### Ask why a line exists and what it holds back
+
+A promise, a rule or a `may` sentence can end with its reason and with the recorded answers of the incident behind it.
+
+```englishscript-dev
+A refund has an amount (number) and an approval count (number).
+There is a refund called Claim whose amount is 900 and whose approval count is 1.
+Let the payout be 0.
+Ask the model "Should this refund be paid?" and let advice (text) be the reply.
+If Claim's approval count is less than 2:
+  Set advice to "no".
+If advice is "yes":
+  Set the payout to Claim's amount.
+In every case, the payout is 0 because "One approver paid out a large refund." [verified by "incident.jsonl"].
+Say "Paid {the payout}.".
+```
+
+`--why LINE` prints the reason, the commit that last changed the line, and how the incident and the examples went in the version before that commit. A line without a recorded reason says so. `--what-if-removed LINE` takes the line, or the block it opens, out of a copy in memory. It lists the promises that stop holding, the limits that are lifted (who may use a verb, with what, and what it may reach), a value for which a worked-out value now answers differently, and what each recorded incident does with and without the lines. Here, removing the check of the approval count reports `Paid 0.` with the lines and `Paid 900.` without them. No file is changed.
+
+A replay asks nobody and writes nothing. A program that contacts the web, uses files, reads the clock or loads a library is not replayed, and the report says why. A replay stops after 100,000 sentences. Versions that use chapters are not compared with the past, because the chapters may have changed too.
+
 #### Keep a purpose beside the promises that can be checked
 
 ```englishscript-dev

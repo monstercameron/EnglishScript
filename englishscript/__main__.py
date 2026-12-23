@@ -1004,6 +1004,31 @@ def _print_why_report(report):
     if replay:
         print(f"Replay: {replay.get('status', 'unknown')}" +
               (f" — {replay['detail']}" if replay.get("detail") else ""))
+    original = report.get("original")
+    if original:
+        _print_original_behavior(original)
+
+
+def _print_original_behavior(original):
+    print(f"Before this line was last changed (commit {original['commit'][:8]}):")
+    if original["status"] == "unchecked":
+        print(f"  Not compared: {original['detail']}")
+        return
+    examples = original["examples"]
+    if examples["status"] == "unchecked":
+        print(f"  Examples were not compared: {examples['historical_detail'] or examples['candidate_detail']}")
+    else:
+        for item in examples["examples"]["repairs"]:
+            print(f"  This example did not hold, and holds now: {item['example']}")
+        for item in examples["examples"]["regressions"]:
+            print(f"  This example held, and does not hold now: {item['example']}")
+    incident = original.get("incident")
+    if incident and incident["change"]:
+        print(f"  The recorded incident then {incident['change']['before']}")
+        print(f"  The recorded incident now {incident['change']['after']}")
+    elif incident:
+        print(f"  The recorded incident showed no difference (then {incident['before']['status']}, "
+              f"now {incident['after']['status']}).")
 
 
 def _print_removal_report(report):
@@ -1015,6 +1040,23 @@ def _print_removal_report(report):
     for test in report.get("broken_tests", []):
         where = f"line {test['line']}" if test.get("line") is not None else "program"
         print(f"Example no longer holds at {where}: {test.get('sentence') or test.get('detail', '')}")
+    for item in report.get("loosened", []):
+        what = f'"{item["verb"]}"' if item["verb"] else "Rule at line " + str(item["line"])
+        print(f"{what} {item['effect']}: {item['limit']}")
+    for item in report.get("changed_values", []):
+        witness = item["witness"]
+        given = " and ".join(f"{role} is {value}" for role, value in witness["inputs"].items())
+        print(f'"{item["name"]}" gives a different answer' + (f" when {given}" if given else "") +
+              f": {witness['old_value']} became {witness['new_value']}")
+    for incident in report.get("incidents", []):
+        change = incident["change"]
+        if change:
+            print(f"Incident {incident['path']} with the lines {change['before']}")
+            print(f"Incident {incident['path']} without them {change['after']}")
+        elif "output" not in incident["before"]:
+            print(f"Incident {incident['path']} was not replayed: {incident['before'].get('detail')}")
+        else:
+            print(f"Incident {incident['path']} goes the same way without them.")
     if report.get("compile_error"):
         print(f"Compilation after removal: {report['compile_error']}")
 

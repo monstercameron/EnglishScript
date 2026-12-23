@@ -4,15 +4,19 @@ from pathlib import Path
 import hashlib
 import re
 
-_REPLAY_ALLOWED_OPERATIONS = frozenset({
-    "Compiler.ask_model.<locals>.step",
-    "Compiler.create_thing.<locals>.step",
-    "Compiler.define_rule.<locals>.step",
-    "Compiler.example.<locals>.step",
-    "Compiler.finish_assignment.<locals>.step",
-    "Compiler.let.<locals>.step",
-    "Compiler.say.<locals>.<lambda>",
-})
+from .lexer import EnglishError, read_source
+
+REPLAY_REFUSALS = {
+    "web": "contacts the web",
+    "files": "reads or writes files",
+    "outside information": "reads the clock, chance or other outside information",
+}
+REPLAY_SENTENCES = 100_000
+
+
+class _ReplayTooLong(Exception):
+    pass
+
 
 def _read_string(text, start):
     if start >= len(text) or text[start] != '"':
@@ -210,26 +214,32 @@ def compare_pinned_examples(folder, relative_path, sha256, candidate_source, *, 
         return {"status": pin["status"], "historical": pin, "examples": None,
                 "detail": pin.get("detail")}
 
+    compared = compare_examples(source, candidate_source, folder, str(pin["path"]), candidate_name)
+    return {**compared, "historical": pin}
+
+
+def _example_outcomes(text, folder, name):
     from .compiler import compile_source
-    from .lexer import EnglishError
 
-    def outcomes(text, name):
-        try:
-            program = compile_source(text, folder=folder, name=name)
-            safety = replay_safety_reason(program)
-            if safety:
-                return None, safety
-            examples = program.test(seed=0)
-            return [(example.sentence, bool(example.held), example.fact) for example in examples], None
-        except EnglishError as error:
-            return None, error.message
-        except Exception as error:
-            return None, f"Example run stopped: {type(error).__name__}: {error}"
+    try:
+        program = compile_source(text, folder=folder, name=name)
+    except EnglishError as error:
+        return None, error.message
+    unsafe = replay_safety_reason(program)
+    if unsafe:
+        return None, unsafe
+    run = replay(program)
+    if run["status"] != "finished":
+        return None, run["detail"]
+    return [(example.sentence, bool(example.held), example.fact) for example in run["examples"]], None
 
-    old, old_error = outcomes(source, str(pin["path"]))
-    new, new_error = outcomes(candidate_source, candidate_name)
+
+def compare_examples(source, candidate_source, folder, name=None, candidate_name=None):
+    """Compare the outcome of every explicit example in two versions of a program."""
+    old, old_error = _example_outcomes(source, folder, name)
+    new, new_error = _example_outcomes(candidate_source, folder, candidate_name)
     if old_error or new_error:
-        return {"status": "unchecked", "historical": pin,
+        return {"status": "unchecked",
                 "historical_detail": old_error, "candidate_detail": new_error,
                 "examples": None,
                 "detail": "The comparison needs both programs to compile and run inside the inert deterministic subset."}
@@ -258,39 +268,142 @@ def compare_pinned_examples(folder, relative_path, sha256, candidate_source, *, 
                 unchanged.append(item)
         removed.extend({"example": sentence, "historical_held": result[0]} for result in before)
         added.extend({"example": sentence, "candidate_held": result[0], "candidate_fact": result[1]} for result in after)
-    return {"status": "compared", "historical": pin,
+    return {"status": "compared",
             "examples": {"historical_count": len(old), "candidate_count": len(new),
                          "regressions": regressions, "repairs": repairs, "unchanged": unchanged,
                          "removed": removed, "added": added},
             "detail": "Compared explicit examples with seed 0; this does not establish an unrecorded incident outcome."}
 
 
-def replay_safety_reason(program, *, transcript=False):
-    compiler = getattr(program, "compiler", None)
-    if compiler is None:
-        return "The compiled operation list is unavailable for a safety check."
-    if getattr(compiler, "libraries", None):
+def replay_safety_reason(program):
+    """Why running the program again could reach outside it, or None when it is closed."""
+    compiler = program.compiler
+    if compiler.libraries:
         return "The program loads a library, whose runtime effects are not isolated."
-    main = getattr(compiler, "main", None)
-    if getattr(main, "uses", None):
-        return "The program imports a chapter, whose runtime effects are not isolated."
     if getattr(compiler, "project", None) is not None:
         return "The program uses project configuration whose runtime effects are not isolated."
-    if any(getattr(compiler, label, None) for label in ("reaction_effects", "settled_effects", "keeper_effects")):
-        return "The program has reactions or ongoing work outside the inert replay subset."
-    for label in ("procs", "workouts"):
-        view = getattr(compiler, label, None)
-        if view is not None and list(view.every()):
-            return "The program defines callable code whose complete runtime effects are not isolated."
-    for step in program.steps:
-        closure = getattr(step, "__closure__", None) or ()
-        operations = [cell.cell_contents for cell in closure if callable(cell.cell_contents)]
-        allowed = _REPLAY_ALLOWED_OPERATIONS
-        if transcript:
-            allowed = allowed | {
-                "Compiler.ask_model.<locals>.step",
-                "Compiler.judge.<locals>.step",
-            }
-        if len(operations) != 1 or operations[0].__qualname__ not in allowed:
-            return "The program has a compiled operation outside the inert replay subset."
+    for barrier, does in REPLAY_REFUSALS.items():
+        line = compiler.replay_barriers.get(barrier)
+        if line is not None:
+            return f"The program {does} (line {line.number}), which is outside the inert replay subset."
     return None
+
+
+def replay(program, transcript=None, seed=0):
+    """Run a closed program with nobody asked and nothing written, and report what it did."""
+    output, sentences = [], 0
+    examples = []
+
+    def count(*_):
+        nonlocal sentences
+        sentences += 1
+        if sentences > REPLAY_SENTENCES:
+            raise _ReplayTooLong
+
+    listeners = {} if transcript is None else {
+        "model": transcript.model, "judge": transcript.judge, "judges": transcript.judges}
+    report = {"status": "finished", "detail": None, "line": None}
+    try:
+        world = program.run(out=output.append, ask=lambda _question: None, trace=count, testing=True,
+                            simulated=True, seed=seed, **listeners)
+        examples = world.testing
+    except _ReplayTooLong:
+        report.update(status="unfinished", detail=f"The program did not finish within {REPLAY_SENTENCES:,} sentences.")
+    except EnglishError as error:
+        report.update(status="stopped", detail=error.message, line=error.line.number if error.line is not None else None)
+    except Exception as error:
+        report.update(status="stopped", detail=f"{type(error).__name__}: {error}")
+    return {**report, "output": output, "examples": examples}
+
+
+def replay_incident(source, folder, name, path):
+    """Replay the answers recorded for an incident against one version of a program."""
+    from .compiler import compile_source
+    from .models import Transcript
+
+    record = resolve_recorded_transcript(folder, path)
+    resolved = record.pop("resolved", None)
+    record["verified"] = False
+    if record["status"] != "recorded":
+        return record
+    try:
+        program = compile_source(separate_rule_metadata(source)[0], folder=folder, name=name, prove=False)
+    except EnglishError as error:
+        return {**record, "status": "failed", "detail": error.message}
+    unsafe = replay_safety_reason(program)
+    if unsafe:
+        return {**record, "status": "unchecked", "detail": unsafe}
+    transcript = Transcript(resolved)
+    recorded = len(transcript.kept)
+    if not recorded:
+        return {**record, "status": "unchecked", "entries": 0,
+                "detail": "The transcript has no recorded model or judge answers to replay."}
+    run = replay(program, transcript)
+    record.update(entries=recorded - len(transcript.kept), output=run["output"],
+                  broken_examples=[example.sentence for example in run["examples"] if not example.held])
+    if run["status"] != "finished":
+        return {**record, "status": "failed", "detail": run["detail"], "stopped_at": run["line"]}
+    if transcript.kept:
+        return {**record, "status": "unchecked", "unused_entries": len(transcript.kept),
+                "detail": "The program finished without using every recorded answer."}
+    return {**record, "status": "replayed", "completed": True,
+            "detail": "The program completed with the recorded answers. The transcript contains no expected outcome to verify."}
+
+
+def incident_changes(before, after):
+    """What differs between two replays of one incident, in words, or None when they agree."""
+    def told(record):
+        if record["status"] == "failed":
+            return f"stops: {record['detail']}"
+        said = "; ".join(record["output"])
+        broken = "".join(f' This does not hold: "{sentence}"' for sentence in record["broken_examples"])
+        return (f"finishes and says: {said}" if said else "finishes without saying anything") + broken
+
+    ran = ("replayed", "failed", "unchecked")
+    if before["status"] not in ran or after["status"] not in ran or "output" not in before or "output" not in after:
+        return None
+    was, now = told(before), told(after)
+    return None if was == now else {"before": was, "after": now}
+
+
+def previous_version(folder, blamed):
+    """The file as it was before the commit that last changed a line, or None."""
+    import subprocess
+
+    if not blamed.get("previous"):
+        return None
+    commit, path = blamed["previous"]
+    shown = subprocess.run(["git", "-C", str(folder), "show", f"{commit}:{path}"],
+                           capture_output=True, timeout=5, check=False)
+    if shown.returncode != 0:
+        return None
+    try:
+        return shown.stdout.decode("utf-8").replace("\r\n", "\n")
+    except UnicodeDecodeError:
+        return None
+
+
+def _uses_chapters(source):
+    from .imports import import_parts
+
+    imports = (import_parts(line.tokens[2:]) for line in read_source(separate_rule_metadata(source)[0])
+               if len(line.tokens) > 2 and line.tokens[0].is_word("use") and line.tokens[1].is_word("the"))
+    return any(found is not None and found[0].startswith("chapter") for found in imports)
+
+
+def original_behavior(source, folder, name, blamed, transcript_path=None):
+    """Compare the program with the version before a line was written: its examples and its incident."""
+    old_source = previous_version(folder, blamed)
+    if old_source is None:
+        return None
+    commit = blamed["previous"][0]
+    if _uses_chapters(old_source) or _uses_chapters(source):
+        return {"commit": commit, "status": "unchecked",
+                "detail": "The program uses chapters, which may have changed since."}
+    found = {"commit": commit, "status": "compared", "examples": compare_examples(
+        separate_rule_metadata(old_source)[0], separate_rule_metadata(source)[0], folder, name, name)}
+    if transcript_path:
+        before = replay_incident(old_source, folder, name, transcript_path)
+        after = replay_incident(source, folder, name, transcript_path)
+        found["incident"] = {"before": before, "after": after, "change": incident_changes(before, after)}
+    return found

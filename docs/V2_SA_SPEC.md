@@ -431,7 +431,7 @@ The version labels below preserve the intended feature order and module plan. Th
 | `1.49.0` (`M5`) | Selected finite quantified proof forms | `tests/test_quantified.py` covers bounded finite domains and fail-closed cases; it does not establish every proposed Lean, Skolemization, or ratio-bound claim |
 | `1.50.0` (`M9`) | Analytical distribution values and selected probability calculations | `tests/test_distributions.py` covers the implemented forms; analytical probability is separate from judge confidence and not a general statistical inference system |
 | `1.51.0` (`G11`) | `--concept-package` export and `--eval --replace-model` comparison are present | `tests/test_concept_package.py` covers screening and empirical gates. Public-synthetic attestation plus pattern screening is not proof of anonymity; configured costs are estimates, latency is measured, and no model is installed or swapped by this command |
-| `1.52.0` (`G12`) | `--why` and `--what-if-removed` development queries | `tests/test_executable_memory.py` and `tests/test_cli_integration.py` cover selected paths. Removal checks compilation, proofs, and safe `For example` tests; it does not run `--diff` or linked incident transcripts |
+| `1.52.0` (`G12`) | `--why` and `--what-if-removed` development queries | `tests/test_executable_memory.py` and `tests/test_cli_integration.py` cover selected paths. `tests/test_removal_memory.py` covers incident replay, lifted limits and history. Removal checks compilation, proofs, limits, worked-out values, safe `For example` tests and linked incident transcripts |
 | `1.53.0` (`I13`) | Bounded proposals, acceptance checks, explicit fallback and chapter-local typed caches work on the development branch. | Cache reads may return `nothing`. An unconfirmed model reply cannot be saved. Confirmation is local to the current value and run. |
 
 For a verb with a stated purpose, `--synthesize` checks a proposed body against the original signature and contracts. `--candidate` reads an indented body from a local file. `--model` requests a body from a configured provider using the target declaration and contracts. Neither command executes the proposal, and only `--write` puts it into the file. Lists of what success requires and what must never happen become promises of the verb. See `tests/test_intent.py`, `tests/test_intent_cli.py` and `tests/test_intent_goals.py`.
@@ -3111,7 +3111,7 @@ The implemented `--eval --replace-model replay:old.jsonl replay:new.jsonl --publ
 **Modules:** `englishscript/describe.py`, `englishscript/compiler.py`, `englishscript/__main__.py`
 **Depends on:** `1.6.0` (`E15`), `1.30.0` (`G5`), `1.37.0` (`E12`).
 
-**Status in this checkout (2026-12-12):** `--why` and `--what-if-removed` are present in CLI help and have focused coverage in `tests/test_executable_memory.py` and `tests/test_cli_integration.py`. Removal analysis recompiles the edited in-memory source, compares proved promises/rules, and runs `For example` checks only when compiled operations pass its inert replay-safety check. It does not run semantic `--diff` or linked incident transcripts.
+**Status in this checkout (2026-12-12):** `--why` and `--what-if-removed` are present in CLI help and have focused coverage in `tests/test_executable_memory.py` and `tests/test_cli_integration.py`. Removal analysis recompiles the edited in-memory source, compares proved promises/rules, compares limits and worked-out values, and runs `For example` checks and linked incident transcripts only when the program passes its replay-safety check.
 
 #### Canonical Syntax & CLI Interface (Zero New `KEYWORDS`; Zero Line-Number Mismatch!)
 1. **Optional Trailing Rule/Contract Provenance Metadata** (directly on any `In every case`, `provably`, `E9` `may`/`Nobody may`, `works only when`, or `By the end` sentence!):
@@ -3132,7 +3132,7 @@ An account's balance is provably never less than $0
   because "Prevent negative balances after double-refund bug (Incident #412)".
 ```
 - `--why 3` prints the linked `because` rationale, optional `verified by` replay result, and Git blame commit summary (when in a Git repo) — or honestly prints `"No recorded reason or incident explains why this rule was added."` (never fabricates history!).
-- `--what-if-removed 3` deletes the sentence or opened block from an in-memory copy, recompiles it, compares promise/rule results, and checks prior passing `For example` cases when safe. It does not execute linked incident transcripts or invoke the `E12` behavioral diff.
+- `--what-if-removed 3` deletes the sentence or opened block from an in-memory copy, recompiles it, compares promise/rule results, checks prior passing `For example` cases when safe, compares worked-out values with the `E12` behavioral diff, and replays linked incident transcripts with and without the lines.
 
 #### Exact Refusal & Error Cases (Zero Banned Jargon)
 - **Line out of range:** `File "app.english" has only 18 lines (asked for line 42).`
