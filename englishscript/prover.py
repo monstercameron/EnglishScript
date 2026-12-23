@@ -9,7 +9,8 @@ from .runtime import active_currencies, using_currencies
 from .solver import InfVal, ZERO_INF, LinTerm, SimplexSolver
 from .lexer import EnglishError
 from ._semantic_proof import SSemanticFilter, constrain_semantic_length
-from ._quantified import MAX_FINITE_QUANTIFIER_ITEMS, SQuantifiedPair, split_double_universal
+from ._quantified import MAX_FINITE_QUANTIFIER_ITEMS, SQuantifiedPair, split_double_universal, use_pair_rules
+from ._positions import POSITION_NODES, SIsPermutation, SItemAt, SPositions, eval_item, split_permutation, split_positions
 from ._temporal import (
     STemporalCheck, STemporalOnce, check_lifecycle_eventually, check_once_never,
 )
@@ -194,7 +195,8 @@ class PathState:
                  structural_parents=None, absent_unique=None, open_world=False,
                  recognition_thresholds=None, grounded_evidence=None, nonnull_vids=None, patch_facts=None,
                  quantifier_witnesses=None, perspective_beliefs=None,
-                 perspective_complete=False, text_facts=None):
+                 perspective_complete=False, text_facts=None, list_origins=None, list_items=None,
+                 position_rules=(), pair_rules=()):
         self.metas = list(metas) if metas is not None else []
         self.lin = list(lin) if lin is not None else []
         self.eqs = list(eqs) if eqs is not None else []
@@ -218,6 +220,10 @@ class PathState:
         self.var_types = dict(var_types) if var_types is not None else {}
         self.colls = dict(colls) if colls is not None else {}
         self.text_facts = dict(text_facts or {})
+        self.list_origins = dict(list_origins or {})
+        self.list_items = dict(list_items or {})
+        self.position_rules = position_rules
+        self.pair_rules = pair_rules
         self.str_lens = dict(str_lens) if str_lens is not None else {}
         self.word_counts = dict(word_counts) if word_counts is not None else {}
         self.whole_vids = set(whole_vids) if whole_vids is not None else set()
@@ -261,6 +267,10 @@ class PathState:
             perspective_beliefs=self.perspective_beliefs,
             perspective_complete=self.perspective_complete,
             text_facts=self.text_facts,
+            list_origins=self.list_origins,
+            list_items=self.list_items,
+            position_rules=self.position_rules,
+            pair_rules=self.pair_rules,
         )
 
     def _copy_from(self, other):
@@ -287,6 +297,10 @@ class PathState:
         self.var_types = other.var_types
         self.colls = other.colls
         self.text_facts = other.text_facts
+        self.list_origins = other.list_origins
+        self.list_items = other.list_items
+        self.position_rules = other.position_rules
+        self.pair_rules = other.pair_rules
         self.str_lens = other.str_lens
         self.word_counts = other.word_counts
         self.whole_vids = other.whole_vids
@@ -649,6 +663,9 @@ class PathState:
             tuple(sorted(((str(k), frozenset(v)) for k, v in self.domains.items()), key=lambda x: x[0])),
             frozenset(self.nonnull_vids),
             frozenset(self.text_facts.items()),
+            tuple(sorted((cid, tuple((_term_key(place), _val_key(value)) for place, value in items))
+                         for cid, items in self.list_items.items())),
+            tuple(id(rule) for rule in (*self.position_rules, *self.pair_rules)),
             tuple(sorted(((k, _val_key(v)) for k, v in self.perspective_beliefs.items()), key=repr)),
             self.perspective_complete,
             tuple((id(d[0]), _val_key(d[5]), d[6]) for d in self.deferred),
@@ -1464,6 +1481,7 @@ def _sym_nodes(node):
 LASTING_NODES = (
     SConst, SVar, SCmp, STextTest, SBool, SNot, SBetween, SIn, SInColl, SIsNone, SIsWhole, SBin, SNeg, SAbs,
     SMinMax, SWhether, SCond, SCollLen, SStrLen, SStrTrim, SListLit, SSetLit,
+    *POSITION_NODES,
 )
 TOTAL_NODES = (*LASTING_NODES, SField, SIsKind, SOldVar, SOldField, SQuant, SQuantifiedPair)
 
@@ -1578,6 +1596,8 @@ def rename_sym_roles(node, role_map):
         return type(node)(rename_sym_roles(node.expr, role_map))
     if isinstance(node, SIn):
         return SIn(rename_sym_roles(node.val, role_map), tuple(rename_sym_roles(o, role_map) for o in node.options))
+    if isinstance(node, POSITION_NODES):
+        return node.map(lambda part: rename_sym_roles(part, role_map))
     if isinstance(node, SInColl):
         return SInColl(rename_sym_roles(node.needle, role_map), rename_sym_roles(node.container, role_map))
     if isinstance(node, SSemanticFilter):
@@ -1950,6 +1970,7 @@ class Verifier:
         self.rule_checked = {}
         self.rule_broken = {}
         self.path_budget = MAX_PATHS
+        self.placing_items = False
         self.active_proc = None
         self.in_top_level = False
         self.promise_assumptions = frozenset()
@@ -2169,6 +2190,24 @@ class Verifier:
         self._record_failure("unknown", state, None, "I can't tell whether working out what to order by can fail")
         if self.active_fail_bucket is not None:
             self.active_fail_bucket.append(state.copy())
+
+    def _assume_every_item(self, cond, body, cid, state, answer_val):
+        """The states where every item of a list that can't be written out meets a condition."""
+        known = state.copy()
+        fact = self._item_fact(known, cond.var_slot, body)
+        if fact.reads_world:
+            raise _CantTell("I can't follow every item in that collection yet")
+        known.approx_used = True
+        members = []
+        for peer in known.colls[cid].permutation_group or (cid,):
+            if peer in known.colls:
+                info = known.colls[peer]
+                members.extend(info.known_in)
+                known.colls[peer] = replace(info, item_facts=(*info.item_facts, fact))
+        states = [known]
+        for value in members:
+            states = self._assume_item_facts(states, (fact,), value, answer_val)
+        return states
 
     def _split_is_ordered(self, cond, truth, state, answer_val):
         out = []
@@ -2400,6 +2439,8 @@ class Verifier:
         if reach == "nothing":
             return
         for state in states:
+            if reach == "everything":
+                state.pair_rules = tuple(rule for rule in state.pair_rules if not rule.reads_fields)
             for cid, info in state.colls.items():
                 kept = tuple(f for f in info.item_facts
                              if not (f.reads_world or f.reads_fields and reach == "everything"))
@@ -2968,6 +3009,9 @@ class Verifier:
         elif isinstance(expr, (SListLit, SSetLit)):
             for it in expr.items:
                 self._check_nested_workouts(it, state)
+        elif isinstance(expr, POSITION_NODES):
+            for part in expr.parts():
+                self._check_nested_workouts(part, state)
         elif isinstance(expr, SInColl):
             self._check_nested_workouts(expr.needle, state)
             self._check_nested_workouts(expr.container, state)
@@ -3008,6 +3052,8 @@ class Verifier:
         return val
 
     def _eval_expr_branches(self, expr, state, answer_val=None):
+        if isinstance(expr, SItemAt):
+            return eval_item(self, expr, state, answer_val)
         if isinstance(expr, SCollFirst):
             if expr.target is None:
                 raise _CantTell("the source list of the first item is not represented", expr.line)
@@ -3274,7 +3320,9 @@ class Verifier:
                 known_in = tuple(v for v in vals if not (isinstance(v, tuple) and v[0] == "unknown"))
                 exact = len(known_in) == len(vals)
                 info = CollInfo("list", expr.type_, LinTerm.num(len(vals)), known_in, (), (), exact_members=exact)
-                out.append((nst, self._alloc_coll(nst, info)))
+                written = self._alloc_coll(nst, info)
+                nst.list_origins[written[1]] = ("written", vals)
+                out.append((nst, written))
             return out
         if isinstance(expr, SSetLit):
             if not expr.items:
@@ -4028,7 +4076,9 @@ class Verifier:
                         new_in = info.known_in + (() if a1_unk or a1 is None else (a1,))
                         new_out = () if a1_unk else tuple(v for v in info.known_out if not self._could_equal_vals(nst, v, a1))
                         new_info = CollInfo("list", expr.type_, new_len, new_in, new_out, (), exact_members=info.exact_members and not a1_unk)
-                        out.append((nst, self._alloc_coll(nst, new_info)))
+                        longer = self._alloc_coll(nst, new_info)
+                        nst.list_origins[longer[1]] = ("added", cval[1], a1 or ("unknown", "the added item can't be followed"))
+                        out.append((nst, longer))
                     elif expr.op == "list_remove_end":
                         if self.fail_record is not None:
                             emp = nst.copy()
@@ -4080,7 +4130,11 @@ class Verifier:
                         new_in = () if a2_unk or a2 is None else (a2,)
                         new_out = () if a2_unk else tuple(v for v in info.known_out if not self._could_equal_vals(nst, v, a2))
                         new_info = CollInfo("list", expr.type_, info.len_term, new_in, new_out, ())
-                        out.append((nst, self._alloc_coll(nst, new_info)))
+                        changed = self._alloc_coll(nst, new_info)
+                        if not a1_unk and a1 is not None and a1[0] == "rat" and self._is_whole_term(nst, a1[1]):
+                            nst.list_origins[changed[1]] = (
+                                "set", cval[1], a1[1], a2 or ("unknown", "the new item can't be followed"))
+                        out.append((nst, changed))
                     elif expr.op == "list_remove_val":
                         definitely_in = (not a1_unk and a1 is not None
                                          and any(self._provably_eq_vals(nst, a1, m) for m in info.known_in))
@@ -4672,6 +4726,10 @@ class Verifier:
                     if nst.check_sat()[0]:
                         out.append(nst)
             return out
+        if isinstance(cond, SPositions):
+            return split_positions(self, cond, truth, state, answer_val)
+        if isinstance(cond, SIsPermutation):
+            return split_permutation(self, cond, truth, state, answer_val)
         if isinstance(cond, SInColl):
             return self._split_in_coll(cond, truth, state, answer_val)
         if isinstance(cond, SQuantifiedPair):
@@ -4919,6 +4977,7 @@ class Verifier:
                             held = probe.colls[same]
                             probe.colls[same] = replace(held, known_in=(*held.known_in, fv))
                         probe_states = self._assume_item_facts([probe], info.item_facts, fv, answer_val)
+                        probe_states = use_pair_rules(self, cv[1], probe_states, (fv,))
                         target_c = cond.body_cond if cond.quant == "every" else SNot(cond.body_cond)
                         all_hold = True
                         for ps in probe_states:
@@ -4929,6 +4988,9 @@ class Verifier:
                         if all_hold:
                             if truth:
                                 out.append(st)
+                            continue
+                        if truth:
+                            out.extend(self._assume_every_item(cond, target_c, cv[1], st, answer_val))
                             continue
                     except _CantTell:
                         pass
@@ -5406,6 +5468,9 @@ class Verifier:
                     walk(p)
             elif isinstance(node, SIn):
                 walk(node.val)
+            elif isinstance(node, POSITION_NODES):
+                for part in node.parts():
+                    walk(part)
             elif isinstance(node, SInColl):
                 walk(node.needle)
                 walk(node.container)
@@ -5776,6 +5841,9 @@ class Verifier:
                     walk(p)
             elif isinstance(node, SIn):
                 walk(node.val)
+            elif isinstance(node, POSITION_NODES):
+                for part in node.parts():
+                    walk(part)
             elif isinstance(node, SInColl):
                 walk(node.needle)
                 walk(node.container)
@@ -8380,6 +8448,8 @@ class Verifier:
             return any(self._expr_has_pre_workout(f) for _, f, _ in expr.fields)
         if isinstance(expr, (SListLit, SSetLit)):
             return any(self._expr_has_pre_workout(it) for it in expr.items)
+        if isinstance(expr, POSITION_NODES):
+            return any(self._expr_has_pre_workout(part) for part in expr.parts())
         if isinstance(expr, SInColl):
             return self._expr_has_pre_workout(expr.needle) or self._expr_has_pre_workout(expr.container)
         if isinstance(expr, SMapGet):
@@ -9266,6 +9336,9 @@ class Verifier:
             elif isinstance(node, (SListLit, SSetLit)):
                 for it in node.items:
                     walk_expr(it)
+            elif isinstance(node, POSITION_NODES):
+                for part in node.parts():
+                    walk_expr(part)
             elif isinstance(node, SInColl):
                 walk_expr(node.needle)
                 walk_expr(node.container)

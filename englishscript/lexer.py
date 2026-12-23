@@ -755,6 +755,23 @@ def _looks_like_body_sentence(text):
     return False
 
 
+_QUANTIFIER_START = re.compile(r"(?:∀|∃|\\forall\b|\\exists\b|\b(?:forall|exists)\b)(?P<domain>[^.:]*):$")
+
+
+def _quantifier_opens(text):
+    """Whether a line ends with a quantifier and its range, whose condition is on the next line."""
+    found = _QUANTIFIER_START.search(text)
+    if found is None:
+        return False
+    depth, seen = 0, False
+    for token in re.findall(r"∈|\bin\b|\\in\b|[\[\](),]|[^\s\[\](),∈]+", found["domain"]):
+        depth += (token in "[(") - (token in "])")
+        seen = seen or token in ("∈", "in", "\\in")
+        if seen and depth == 0 and token == ",":
+            return False
+    return seen
+
+
 def _can_continue_onto(joined, base_indent, nxt_text, nxt_blank, nxt_tab):
     if nxt_blank or nxt_tab:
         return False
@@ -1083,7 +1100,9 @@ def read_source(source, library=None, problems=None, unit=None, source_map=None,
                     joined_any = True
                     k += 1
                     continue
-                if not _can_continue_onto(text, indent, nxt_text, nxt_blank, nxt_tab):
+                if math_symbols and not nxt_blank and not nxt_tab and nxt_indent > indent and _quantifier_opens(text):
+                    text = text[:-1] + ","
+                elif not _can_continue_onto(text, indent, nxt_text, nxt_blank, nxt_tab):
                     break
                 j_start = len(text) + 1
                 piece = nxt_text.lstrip()

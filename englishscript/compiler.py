@@ -44,6 +44,7 @@ from fractions import Fraction
 from . import libraries
 from ._intervals import Interval, IntervalError, always_compare, could_compare
 from . import _omission
+from . import _positions
 from . import _form_validation
 from . import _closed_policy as closed_policy
 from . import _constitution as constitution
@@ -5039,6 +5040,9 @@ class Compiler:
                 self.propagate_privacy(new, expr)
                 expr = self.stamp(s, new, expr.span[0])
                 continue
+            elif _positions.index_ahead(s, expr):
+                expr = self.stamp(s, _positions.parse_index(self, s, expr), expr.span[0])
+                continue
             elif getattr(s.line, "math_symbols", False) and s.peek().is_punct("."):
                 dot = s.peek()
                 after = s.peek(1)
@@ -9247,6 +9251,8 @@ class Compiler:
                     s.next()
                 vtok = s.next()
                 self._check_quant_var(s, vtok)
+                if _positions.eat_range_start(s):
+                    return _positions.parse_range(self, s, q, vtok, f"\0q{self.uid()}_{vtok.low}")
                 s.expect_word("in", hint='Write: "for every item in the list, ...".', teach="list")
                 coll = self.expr(s)
                 self.need(s, coll)
@@ -10631,6 +10637,8 @@ class Compiler:
         """What follows "is": nothing, a comparison, an adjective, or a value."""
         if left.key == ("var", PROBLEM) and (s.at_word("a", "an") or s.at_words("no", "model") or s.at_words("no", "web")):
             return self.problem_kind(s)
+        if _positions.permutation_ahead(s, left):
+            return _positions.parse_permutation(self, s, left)
         if s.at_word("nothing"):
             s.next()
             if not is_opt(left.type) and not self.needless(left):

@@ -4519,6 +4519,21 @@ EnglishScript 1.0.0 expands System 3 (`--prove`) with six prover upgrades and fo
 - **Outcome-specific contracts and bilinear bounds:** `On success, <condition>.` (equivalent to `By the end, <condition>.`) and `On failure, <condition>.` verify normal and failure exits separately, compose modularly across callers, and model `Together as one change:` rollbacks. System 3 also proves sound sign, interval-corner, and percentage-scaling products (such as `base - (cut of base)`).
 - **Recursive termination:** At the head of a verb or `To work out`, `Each recursive call uses a smaller <expression>.` proves termination for numeric measures (`M >= 0` and `M_call <= M - 1`) or structural sub-parts of immutable recursive records and choice sets, and enables inductive `By the end` reasoning at recursive call sites.
 - **Quantification and world uniqueness:** Quantified conditions (`every`, `no`, `at least one`, `the <prop> of every/no/at least one ...`, `there is a/no ...`, `for every/no/at least one <word> in <list-or-set>, <cond>`) work everywhere a condition is allowed. Top-level uniqueness rules (`No two <plural> may have the same <property>.` and compile-time mandatory `Provably, no two <plural> may have the same <property>.`) enforce uniqueness across live instances and subkinds (ignoring `nothing` for `if any` properties).
+- **Positions in a list:** `marks[2]` is the second item, and a position with no item is a recoverable problem. A quantifier can run over positions: `∀ i ∈ [1, |marks|), marks[i] ≤ marks[i + 1]`, or `for every i from 1 to 3, ...` in words. `is a permutation of` compares two lists without regard to order. System 3 follows positions through written lists, `in order`, `Add` and `Set item`, and keeps `Each time round` conditions about every position. A pair condition such as `∀ x, y ∈ the batch, x + y ≤ 10` can be required and then relied on, except between records in a list that isn't written out, where System 3 can't tell. A quantifier may end with `:` and put its condition on the next line.
+
+```englishscript-standalone
+EnglishScript 1.41.
+To work out the sorted version (list of numbers) of a collection (list of numbers):
+  By the end, ∀ i ∈ [1, |the answer|):
+    the answer[i] ≤ the answer[i + 1].
+  By the end, the answer is a permutation of the collection.
+  The answer is the collection in order.
+
+Let marks be a list of 3, 1 and 2.
+Let ranked be the sorted version of marks.
+Say ranked[1].
+#> 1
+```
 
 ```englishscript
 A quantity is a whole number that is never negative.

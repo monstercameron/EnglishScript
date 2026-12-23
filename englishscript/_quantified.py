@@ -142,7 +142,9 @@ def split_double_universal(verifier, cond, truth, state, answer_val=None):
             raise _CantTell("the quantified collection cannot be followed")
         info = initial.colls[collection[1]]
         if not info.exact_members:
-            raise _CantTell("I can't tell whether every pair in this collection meets the condition")
+            follow = _assume_every_pair if truth else _find_pair
+            out.extend(follow(verifier, cond, collection[1], initial, answer_val))
+            continue
         items = info.known_in
         if len(items) > 64:
             raise _CantTell("the finite collection has more than 64 items to check in pairs")
@@ -179,6 +181,100 @@ def split_double_universal(verifier, cond, truth, state, answer_val=None):
                     if len(out) > verifier.path_budget:
                         raise _CantTell("finding a counterexample pair exceeds the proof path limit")
     return verifier._dedup_states(out)
+
+
+@dataclass(frozen=True)
+class PairRule:
+    """A condition known to hold for every two items of a list or set."""
+    collections: tuple
+    cond: SQuantifiedPair
+    bindings: tuple
+    reads_fields: bool
+    answer: object
+
+
+def _assume_every_pair(verifier, cond, cid, state, answer_val):
+    from .prover import _CantTell
+
+    known = state.copy()
+    fact = verifier._item_fact(known, cond.left_slot, cond.body_cond)
+    if fact.reads_world:
+        raise _CantTell("I can't follow every pair in this collection yet")
+    known.approx_used = True
+    bindings = tuple((slot, value) for slot, value in fact.bindings if slot != cond.right_slot)
+    same = known.colls[cid].permutation_group or (cid,)
+    known.pair_rules = (*known.pair_rules, PairRule(same, cond, bindings, fact.reads_fields, answer_val))
+    return [known]
+
+
+def _find_pair(verifier, cond, cid, state, answer_val):
+    """The states where two items of the collection break the condition."""
+    origin = state.list_origins.get(cid)
+    if origin is not None and origin[0] == "added":
+        _, before, added = origin
+        out = _find_pair(verifier, cond, before, state, answer_val)
+        out.extend(_breaking(verifier, cond, state, added, added, answer_val))
+        for branch, member in _members(verifier, before, state):
+            out.extend(_breaking(verifier, cond, branch, added, member, answer_val))
+            out.extend(_breaking(verifier, cond, branch, member, added, answer_val))
+        return out
+    out = []
+    for first, left in _members(verifier, cid, state):
+        first = use_pair_rules(verifier, cid, [first], (left,))
+        out.extend(found for branch in first for found in _breaking(verifier, cond, branch, left, left, answer_val))
+        for branch in first:
+            for second, right in _members(verifier, cid, branch):
+                for ruled in use_pair_rules(verifier, cid, [second], (left, right)):
+                    out.extend(_breaking(verifier, cond, ruled, left, right, answer_val))
+    return out
+
+
+def _members(verifier, cid, state):
+    """An item of the collection that could be any of them."""
+    origin = state.list_origins.get(cid)
+    if origin is not None and origin[0] == "added":
+        return [*_members(verifier, origin[1], state), (state.copy(), origin[2])]
+    info = state.colls[cid]
+    branch = state.copy()
+    branch.add_lin(info.len_term, ">=", 1)
+    if not branch.check_sat()[0]:
+        return []
+    if info.known_in or info.known_out or info.exact_members:
+        branch.approx_used = True
+    value = verifier._unknown_item(branch, info.type_.split(" of ", 1)[1])
+    return [(found, value) for found in verifier._assume_item_facts([branch], info.item_facts, value)]
+
+
+def use_pair_rules(verifier, cid, states, members):
+    """The states where the known pair conditions hold between these members."""
+    out = []
+    for state in states:
+        ruled = [state]
+        for rule in state.pair_rules:
+            if cid not in rule.collections:
+                continue
+            for left in members:
+                for right in members:
+                    bindings = dict(rule.bindings) | {rule.cond.left_slot: left, rule.cond.right_slot: right}
+                    ruled = [after for branch in ruled for after in
+                             verifier._split_with_bindings(rule.cond.body_cond, branch, bindings, rule.answer)]
+        out.extend(ruled)
+    return out
+
+
+def _breaking(verifier, cond, state, left, right, answer_val):
+    from .prover import _CantTell
+
+    for value in (left, right):
+        if value[0] == "unknown":
+            raise _CantTell(value[1])
+    branch = state.copy()
+    old_left = branch.env.get(cond.left_slot, _MISSING)
+    old_right = branch.env.get(cond.right_slot, _MISSING)
+    branch.env[cond.left_slot], branch.env[cond.right_slot] = left, right
+    states = verifier._split_cond(cond.body_cond, False, branch, answer_val)
+    _restore_slots(states, cond, old_left, old_right)
+    return states
 
 
 _MISSING = object()
