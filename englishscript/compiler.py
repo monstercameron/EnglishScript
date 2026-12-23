@@ -4932,14 +4932,14 @@ class Compiler:
             self.need(s, inner)
             ib = self.base_prim(inner.type)
             interval_inner = interval_value_type(ib)
-            if interval_inner is None and ib not in ("number", "money", "percent", "time") and ib not in self.currencies:
+            if interval_inner is None and ib not in ("number", "real", "money", "percent", "time") and ib not in self.currencies:
                 s.fail_span(f"I can't make {self.describe(inner.type)} negative: only a number, money or a "
                             "percentage can be.", inner.span, teach="arith")
             fn = inner.fn
             out_type = inner.type if interval_inner is not None else ib
             out = Expr(out_type, lambda env: -fn(env), literal=inner.literal)
             self.propagate_privacy(out, inner)
-            if inner.sym is not None:
+            if inner.sym is not None and ib != "real":
                 out.sym = SNeg(inner.sym, ib)
             return self.stamp(s, out, tok.col)
         expr = self.postfix(s, self.primary(s))
@@ -8448,12 +8448,12 @@ class Compiler:
         if name == "absolute value":
             interval_inner = interval_value_type(first.type)
             value_type = interval_inner or bf
-            if value_type not in ("number", "money", "percent") and value_type not in self.currencies and not self.is_amount(value_type):
+            if value_type not in ("number", "real", "money", "percent") and value_type not in self.currencies and not self.is_amount(value_type):
                 s.fail_span(f"Only a number, money or a percentage has an absolute value, but {first.text} is "
                             f"{self.describe(first.type)}.", first.span, teach="arith")
             out = Expr(first.type if interval_inner is not None else bf, lambda env: abs(ff(env)))
             self.propagate_privacy(out, first)
-            if first.sym is not None and interval_inner is None:
+            if first.sym is not None and interval_inner is None and bf != "real":
                 out.sym = SAbs(first.sym, bf)
             return out
         if name == "square root" and self.is_measure_type(bf):

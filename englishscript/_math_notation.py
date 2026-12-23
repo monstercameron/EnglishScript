@@ -8,19 +8,23 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from .lexer import SUPERSCRIPTS
+
 
 _WORDS = {
     "≠": ("is", "not"), "!=": ("is", "not"),
     "∧": ("and",), "∨": ("or",), "¬": ("not",),
     "∈": ("is", "in"), "∉": ("is", "not", "in"),
     "⊆": ("is", "a", "subset", "of"),
+    "√": ("the", "square", "root", "of"),
     "∀": ("For", "every"), "∃": ("For", "at", "least", "one"),
     "forall": ("For", "every"), "exists": ("For", "at", "least", "one"),
 }
 _PUNCT = {"≤": ("is", "at", "most"), "≥": ("is", "at", "least"), "·": ("*",)}
-_UNICODE = frozenset("≠∧∨¬∈∉⊆⇒⇔∀∃≤≥·")
+_UNICODE = frozenset("≠∧∨¬∈∉⊆⇒⇔∀∃≤≥·√")
 MATH_GLOSSES = {
     "·": ("·", "times"),
+    "√": ("√", "the square root of"),
     "∀": ("∀", "for every"), r"\forall": ("∀", "for every"),
     "forall": ("∀", "for every"),
     "∃": ("∃", "for at least one"), r"\exists": ("∃", "for at least one"),
@@ -128,7 +132,7 @@ def style_findings(tokens, style="mixed"):
             if replacement is not None:
                 found.append(StyleFinding(token.col, token.end, spelling, replacement,
                                           f'Use English words in place of "{spelling}".'))
-        elif spelling in _UNICODE:
+        elif spelling in _UNICODE or spelling[0] in SUPERSCRIPTS:
             replacement = _ascii_spelling(spelling)
             found.append(StyleFinding(token.col, token.end, spelling, replacement,
                                       f'Use ASCII notation in place of "{spelling}".'))
@@ -136,6 +140,8 @@ def style_findings(tokens, style="mixed"):
 
 
 def _english_spelling(symbol):
+    if symbol[0] in SUPERSCRIPTS:
+        return " raised to the power of " + "".join(SUPERSCRIPTS[ch] for ch in symbol)
     return MATH_GLOSSES.get(symbol, (None, None))[1]
 
 
@@ -144,4 +150,4 @@ def _ascii_spelling(symbol):
         "≤": "<=", "≥": ">=", "≠": "!=", "∧": "and", "∨": "or", "¬": "not",
         "∈": "in", "∉": "not in", "⊆": "is a subset of", "⇒": "=>", "⇔": "<=>",
         "∀": "forall", "∃": "exists", "·": "*",
-    }.get(symbol)
+    }.get(symbol, _english_spelling(symbol))

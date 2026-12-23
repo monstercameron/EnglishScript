@@ -5,16 +5,21 @@ import math
 import re
 from fractions import Fraction
 
-from .lexer import EnglishError, _strip_comment
+from .lexer import SUPERSCRIPTS, EnglishError, _strip_comment
 from ._source_map import SourceMap
 
 
-_SIGNATURE = re.compile(r"^([a-zA-Z]\w*):\s*(ℚ|ℝ|number|real)\s*→\s*(ℚ|ℝ|number|real)\.$")
-_EQUATION = re.compile(r"^([a-zA-Z]\w*)\(([a-zA-Z]\w*)\)\s*=\s*(.+)\.$")
+_SIGNATURE = re.compile(r"^([a-zA-Z]\w*):\s*(.+?)\s*→\s*(.+)\.$")
+_EQUATION = re.compile(r"^([a-zA-Z]\w*)\(\s*([a-zA-Z]\w*(?:\s*,\s*[a-zA-Z]\w*)*)\s*\)\s*=\s*(.+)\.$")
+_INTERVAL = re.compile(r"([\[(])\s*([^,]+?)\s*,\s*([^,]+?)\s*([\])])")
 _PIECEWISE = re.compile(r"^(?:The )?([\w ]+?) of (?:an? )([\w ]+) is:$", re.I)
 _WHEN = re.compile(r"^(.+?)\s+when\s+(.+?)\.$", re.I)
 _OTHERWISE = re.compile(r"^(.+?)\s+otherwise\.$", re.I)
-_TYPE = {"ℚ": "number", "ℝ": "real", "number": "number", "real": "real"}
+_TYPE = {"ℚ": "number", "ℝ": "real", "number": "number", "real": "real", "ℤ": "ℤ", "ℕ": "ℕ", "ℕ₀": "ℕ₀"}
+_LINKS = ("of", "with", "for", "from")
+_REAL_FUNCTIONS = {"exp": "exponential", "ln": "natural logarithm", "sin": "sine", "cos": "cosine",
+                   "tan": "tangent", "sigmoid": "sigmoid"}
+_NAME = re.compile(r"[a-zA-Z][a-zA-Z0-9_]*")
 _GUARD = re.compile(
     r"^(?P<subject>.+?)\s*(?P<op>is at least|is no less than|is greater than or equal to|≥|>=|"
     r"is more than|is greater than|>|is at most|is no more than|is less than or equal to|≤|<=|"
@@ -178,59 +183,200 @@ def _has_whole_number_field(source: str, argument: str, subject: str) -> bool:
     return False
 
 
-def _expression(text: str, variable: str) -> str:
-    if '"' in text or "'" in text or "(" in text or ")" in text:
-        raise EnglishError("Quoted text or extra parentheses are not supported here; write the calculation as an EnglishScript workout.",
-                           stage="compile", teach="working_out")
-    text = text.strip().replace("²", "^2").replace("³", "^3")
-    text = text.replace("×", "*").replace("÷", "/")
-    text = re.sub(r"(?<![\w.])(\d+(?:\.\d+)?)([a-zA-Z]\w*)\^(-?\d+)",
-                  r"\1 * (the \2 raised to the power of \3)", text)
-    text = re.sub(r"\b([a-zA-Z]\w*)\s*\^\s*(-?\d+)\b", r"(the \1 raised to the power of \2)", text)
-    text = re.sub(r"(?<![\w.])(?P<n>\d+(?:\.\d+)?)\s*(?P<v>[a-zA-Z]\w*)\b",
-                  r"\g<n> * the \g<v>", text)
-    text = re.sub(rf"(?<!the )\b{re.escape(variable)}\b", f"the {variable}", text)
-    if re.search(r"\b[a-zA-Z_]\w*\s*\(", text):
-        raise EnglishError("Parenthesized function calls are not supported in equations; write an EnglishScript workout call.",
-                           stage="compile", teach="working_out")
-    return text
+def _refuse(message, hint=None):
+    raise EnglishError(message, stage="compile", hint=hint, teach="working_out")
 
 
-def _calls(text: str, names: set[str]) -> str:
+def _type_of(domain: str) -> str:
+    domain = domain.strip()
+    if domain in _TYPE:
+        return _TYPE[domain]
+    if _INTERVAL.fullmatch(domain):
+        return domain
+    _refuse(f'"{domain}" is not a set of numbers that an equation can use.',
+            "Use ℚ, ℝ, ℤ, ℕ, ℕ₀ or an interval such as [0, 1].")
+
+
+def _signature(match):
+    return [_type_of(part) for part in match[2].split("×")], _type_of(match[3])
+
+
+def _closing(text: str, start: int) -> int:
+    """Where the bracket that opens at `start` closes, or -1."""
+    depth = 0
+    for i in range(start, len(text)):
+        depth += (text[i] == "(") - (text[i] == ")")
+        if depth == 0:
+            return i
+    return -1
+
+
+def _arguments(text: str) -> list[str]:
+    parts, depth = [""], 0
+    for ch in text:
+        depth += (ch == "(") - (ch == ")")
+        if ch == "," and depth == 0:
+            parts.append("")
+        else:
+            parts[-1] += ch
+    return [part.strip() for part in parts]
+
+
+def _spoken_name(name: str) -> str:
+    """The worked-out value that an equation defines. EnglishScript has its own "the sigmoid of"."""
+    return f"{name} function" if name.casefold() in _REAL_FUNCTIONS.values() else name
+
+
+class _Expression:
+    """The right side of an equation, as an EnglishScript value."""
+
+    def __init__(self, variables, functions, real_functions):
+        self.variables = variables
+        self.functions = functions
+        self.real = False
+        self.real_functions = real_functions
+
+    def read(self, text: str) -> str:
+        if '"' in text or "'" in text:
+            _refuse("An equation works on numbers, not on quoted text.")
+        text = text.replace("×", "*").replace("÷", "/")
+        out, i = [], 0
+        while i < len(text):
+            name = _NAME.match(text, i)
+            if name and (i == 0 or not text[i - 1] == "_"):
+                piece, i = self.name(text, name)
+            elif text[i] == "^":
+                exponent, i = self.exponent(text, i)
+                piece = f" raised to the power of ({exponent})"
+            else:
+                if text[i] in SUPERSCRIPTS:
+                    _, end = self.exponent(text, i)
+                    piece, i = text[i:end], end
+                else:
+                    self.real = self.real or text[i] == "√"
+                    piece, i = text[i], i + 1
+            out.append(piece)
+        return "".join(out).strip()
+
+    def name(self, text, match):
+        name, end = match[0], match.end()
+        if text[end:end + 1] == "(" and name not in self.variables:
+            close = _closing(text, end)
+            low = name.casefold()
+            if close < 0 or low not in self.functions and low not in _REAL_FUNCTIONS:
+                _refuse(f'"{name}" is not a function that this file defines.',
+                        f'Define it first, as in "{name}(x) = x + 1.".')
+            values = [self.read(part) for part in _arguments(text[end + 1:close])]
+            if low not in self.functions:
+                self.real = True
+                return f"(the {_REAL_FUNCTIONS[low]} of ({values[0]}))", close + 1
+            self.real = self.real or low in self.real_functions
+            return f"({_call(self.functions[low], values)})", close + 1
+        if text[end:end + 1] == "(":
+            _refuse(f'{name} is a number, not a function.', f"Write {name} * (...) to multiply.")
+        if name == "e" and name not in self.variables:
+            self.real = True
+            exponent, end = self.exponent(text, end)
+            return f"(the exponential of ({exponent}))", end
+        return name, end
+
+    def exponent(self, text, start):
+        """The exponent written at `start`, raised or after "^", and where it ends. No exponent is 1."""
+        end = start
+        while end < len(text) and text[end] in SUPERSCRIPTS:
+            end += 1
+        written = "".join(SUPERSCRIPTS[ch] for ch in text[start:end])
+        if not written:
+            if text[start:start + 1] != "^":
+                return "1", start
+            start += 1
+            end = _closing(text, start) + 1 if text[start:start + 1] == "(" else 0
+            plain = re.compile(r"\s*-?\s*(?:\d+(?:\.\d+)?|[a-zA-Z][a-zA-Z0-9_]*)").match(text, start)
+            if not end and plain is None:
+                _refuse('After "^" comes a number, a name or brackets.')
+            end = end or plain.end()
+            written = text[start:end].strip()
+        self.real = self.real or re.fullmatch(r"\(?\s*[+-]?\s*\d+\s*\)?", written) is None
+        return self.read(written), end
+
+
+def _call(name: str, values: list[str]) -> str:
+    if len(values) > len(_LINKS):
+        _refuse(f"An equation takes at most {len(_LINKS)} values.")
+    given = (value if re.fullmatch(r"[\w.]+", value) else f"({value})" for value in values)
+    return f"the {_spoken_name(name)} " + " ".join(f"{link} {value}" for link, value in zip(_LINKS, given))
+
+
+def _calls(text: str, names: dict[str, str]) -> str:
+    """Turn f(10) into "the f of 10", outside quoted text and in its fill-ins."""
     if not names:
         return text
-    pattern = re.compile(r"\b(" + "|".join(map(re.escape, sorted(names, key=len, reverse=True)))
-                         + r")\s*\(\s*([\w.+-]+)\s*\)", re.I)
-    output = []
-    i = 0
-    quote = None
+    pattern = re.compile(r"\b(" + "|".join(map(re.escape, sorted(names, key=len, reverse=True))) + r")\(", re.I)
+    output, i, quoted = [], 0, False
     while i < len(text):
-        if quote:
-            if text[i] == "\\":
-                output.append(text[i:i + 2])
-                i += 2
-                continue
-            if text[i] == quote:
-                quote = None
-            output.append(text[i])
-            i += 1
-            continue
         if text[i] == '"':
-            quote = text[i]
-            output.append(text[i])
-            i += 1
+            quoted = not quoted
+        elif quoted and text[i] == "{" and text[i:i + 2] != "{{" and "}" in text[i:]:
+            close = text.index("}", i)
+            output.append("{" + _calls(text[i + 1:close], names) + "}")
+            i = close + 1
             continue
-        if text[i] == "#":
+        elif quoted and text[i:i + 2] == "{{":
+            output.append("{{")
+            i += 2
+            continue
+        elif not quoted and text[i] == "#":
             output.append(text[i:])
             break
-        match = pattern.match(text, i)
-        if match:
-            output.append(f"the {match[1]} of {match[2]}")
-            i = match.end()
-        else:
+        match = None if quoted else pattern.match(text, i)
+        close = _closing(text, match.end() - 1) if match and (i == 0 or not text[i - 1].isalnum()) else -1
+        if close < 0:
             output.append(text[i])
             i += 1
+            continue
+        call = _call(names[match[1].casefold()], [_calls(part, names)
+                                                  for part in _arguments(text[match.end():close])])
+        followed = text[close + 1:].lstrip()[:1]
+        output.append(f"({call})" if followed and followed in "*/+-^" or text[close + 1:close + 2] in SUPERSCRIPTS
+                      else call)
+        i = close + 1
     return "".join(output)
+
+
+def _worked_out(equation, signature, names, real_functions) -> str:
+    name, variables, expression = equation[1], _arguments(equation[2]), equation[3]
+    reader = _Expression(variables, names, real_functions)
+    value = reader.read(expression)
+    given, result = signature or (["number"] * len(variables), "real" if reader.real else "number")
+    if len(given) != len(variables):
+        _refuse(f"The signature of {name} takes {len(given)} values, but its equation takes {len(variables)}.")
+    if result == "real" or reader.real or "real" in given:
+        real_functions.add(name.casefold())
+    interval = _INTERVAL.fullmatch(result)
+    checked = interval if name.casefold() in real_functions else None
+    parameters = " ".join(f"{link} {'an' if variable[0].lower() in 'aeioux' else 'a'} {variable} ({kind})"
+                          for link, variable, kind in zip(_LINKS, variables, given))
+    lines = [f"To work out the {_spoken_name(name)} ({'real' if checked else result}) {parameters}:"]
+    if checked:
+        lines += [f"  Let the outcome (real) be {value}."]
+        outside = _outside(checked)
+        if outside:
+            lines += [f"  If {outside}:",
+                      f'    Fail because "{name} gave a value outside {result}.".']
+        lines += ["  The answer is the outcome."]
+    else:
+        lines += [f"  The answer is {value}."]
+    return "\n".join(lines)
+
+
+def _outside(interval) -> str:
+    opening, low, high, closing = interval.groups()
+    parts = []
+    if "∞" not in low:
+        parts.append(f"the outcome is {'less than' if opening == '[' else 'at most'} {low}")
+    if "∞" not in high:
+        parts.append(f"the outcome is {'more than' if closing == ']' else 'at least'} {high}")
+    return " or ".join(parts)
 
 
 def _replace(mapped: SourceMap, start: int, end: int, replacement: str, origins: list[int]) -> SourceMap:
@@ -294,10 +440,12 @@ def lower_with_map(source: str | SourceMap, math_symbols: bool = False) -> Sourc
             continue
         match = _SIGNATURE.fullmatch(line.rstrip("\r\n"))
         if match:
-            signatures[match[1].casefold()] = (_TYPE[match[3]], _TYPE[match[2]])
-    equations = {match[1].casefold() for line in lines
+            signatures[match[1].casefold()] = match
+    equations = {match[1].casefold(): match[1] for line in lines
                  if not line[:1].isspace()
                  and (match := _EQUATION.fullmatch(line.rstrip("\r\n")))}
+    signatures = {name: _signature(match) for name, match in signatures.items() if name in equations}
+    real_functions = {name for name, (_, result) in signatures.items() if result == "real"}
 
     replacements = []
     index = 0
@@ -305,6 +453,9 @@ def lower_with_map(source: str | SourceMap, math_symbols: bool = False) -> Sourc
         raw = lines[index]
         content = raw.rstrip("\r\n")
         if content[:1].isspace():
+            changed = content if _EQUATION.fullmatch(content.strip()) else _calls(content, equations)
+            if changed != content:
+                replacements.append((offsets[index], offsets[index] + len(content), changed, [index + 1]))
             index += 1
             continue
         signature = _SIGNATURE.fullmatch(content)
@@ -314,12 +465,7 @@ def lower_with_map(source: str | SourceMap, math_symbols: bool = False) -> Sourc
             continue
         equation = _EQUATION.fullmatch(content)
         if equation:
-            name, variable, expression = equation.groups()
-            result, argument = signatures.get(name.casefold(), ("number", "number"))
-            body = _expression(expression, variable)
-            article = "an" if variable[:1].lower() in "aeiou" else "a"
-            replacement = (f"To work out the {name} ({result}) of {article} {variable} ({argument}):\n"
-                           f"  The answer is {body}.")
+            replacement = _worked_out(equation, signatures.get(equation[1].casefold()), equations, real_functions)
             replacements.append((offsets[index], offsets[index] + len(content), replacement,
                                  [index + 1] * len(replacement.splitlines(keepends=True))))
             index += 1

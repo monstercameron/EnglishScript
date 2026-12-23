@@ -125,7 +125,7 @@ Let b (ℝ≥0) be $1.
             source = f"EnglishScript 1.35.\nLet x ({spelling}) be 0 as a real.\n"
             compile_source(source).run(lambda _: None)
             with self.subTest(spelling=spelling), self.assertRaises(EnglishError):
-                compile_source(f"EnglishScript 1.35.\nLet x ({spelling}) be -1 as a real.\n")
+                compile_source(f"EnglishScript 1.35.\nLet x ({spelling}) be -1 as a real.\n").run(lambda _: None)
 
     def test_currency_intervals_remain_exact_money(self):
         world = compile_source("""EnglishScript 1.35.

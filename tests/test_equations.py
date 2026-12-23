@@ -26,8 +26,8 @@ f(x) = x² + 3x - 5.
 Say f(10).
 """
         mapped = lower_with_map(source)
-        self.assertIn("To work out the f (number) of a x (number):", mapped.text)
-        self.assertIn("The answer is (the x raised to the power of 2) + 3 * the x - 5.", mapped.text)
+        self.assertIn("To work out the f (number) of an x (number):", mapped.text)
+        self.assertIn("The answer is x² + 3x - 5.", mapped.text)
         self.assertIn("Say the f of 10.", mapped.text)
         problems = []
         self.assertTrue(read_source(mapped.text, problems=problems))
@@ -116,14 +116,64 @@ To keep a value:
         self.assertIn("# f(x) = x².", lowered)
         self.assertIn("  f(x) = x².", lowered)
 
-    def test_parenthesized_grouping_is_rejected_clearly(self):
-        with self.assertRaisesRegex(EnglishError, "extra parentheses"):
-            lower_with_map("EnglishScript 1.25.\nf(x) = (x + 1)².\n")
+    def said(self, body):
+        output = []
+        compile_source("EnglishScript 1.41.\n" + body).run(output.append)
+        return output
+
+    def refused(self, body):
+        with self.assertRaises(EnglishError) as caught:
+            self.said(body)
+        return caught.exception.message
+
+    def test_brackets_group_and_calls_can_nest(self):
+        self.assertEqual(self.said("""f(x) = (x + 1)².
+g(x) = 2f(x) - f(x - 1).
+Say g(2).
+To show a size (number):
+  Say f(f(the size)) / 2.
+Show 1.
+"""), ["14", "12.5"])
+
+    def test_a_call_in_a_fill_in_is_worked_out(self):
+        self.assertEqual(self.said('area(w, h) = w * h.\nSay "area(2, 3) is {area(1 + 1, 3)}".\n'),
+                         ["area(2, 3) is 6"])
+
+    def test_a_signature_checks_what_an_approximate_equation_gives(self):
+        self.assertEqual(self.said("""sigmoid: ℝ → (0, 1).
+sigmoid(x) = 1 / (1 + e⁻ˣ).
+Say sigmoid(0).
+"""), ["0.5"])
+        self.assertEqual(self.refused("""grow: ℝ → (0, 1).
+grow(x) = 2 / (1 + e^(-x)).
+Say grow(3).
+"""), "grow gave a value outside (0, 1).")
+
+    def test_a_signature_checks_exact_values(self):
+        self.assertEqual(self.said("half: ℕ → [0, 2].\nhalf(x) = x / 2.\nSay half(3).\n"), ["1.5"])
+        self.assertIn("does not fit", self.refused("half: ℕ → [0, 2].\nhalf(x) = x / 2.\nSay half(1.5).\n"))
+        self.assertIn("does not fit a [0, 2]", self.refused("half: ℕ → [0, 2].\nhalf(x) = x / 2.\nSay half(5).\n"))
+
+    def test_roots_and_powers_work_in_ordinary_sentences(self):
+        self.assertEqual(self.said("""Let p be 1.
+Let q be -3.
+Let r be 2.
+Let the discriminant be q² - 4 * p * r.
+If the discriminant ≥ 0 and p ≠ 0:
+  Say (-q + √the discriminant) / (2p).
+  Say (-q - √the discriminant) / (2p).
+Say (q + 1)³ + 10² + p⁻¹.
+"""), ["2.0", "1.0", "93"])
+
+    def test_a_number_is_not_called_and_unknown_functions_are_named(self):
+        self.assertEqual(self.refused("f(x, y) = x(y + 1).\n"), "x is a number, not a function.")
+        self.assertIn('"zed" is not a function', self.refused("f(x) = zed(x).\n"))
+        self.assertIn('"people" is not a set of numbers', self.refused("f: people → ℚ.\nf(x) = x.\n"))
 
     def test_generated_lines_map_back_to_surface_equation(self):
         source = "EnglishScript 1.25.\nf(x) = x².\n"
         mapped = lower_with_map(source)
-        generated = "To work out the f (number) of a x (number):"
+        generated = "To work out the f (number) of an x (number):"
         offset = mapped.text.index(generated)
         origin = mapped.locate(offset, len(generated))
         self.assertEqual(origin.line, 2)
@@ -139,7 +189,9 @@ Say "f(10)".
 
     def test_superscript_implicit_product_becomes_explicit(self):
         mapped = lower_with_map("EnglishScript 1.25.\nf(x) = 3x².\n")
-        self.assertIn("The answer is 3 * (the x raised to the power of 2).", mapped.text)
+        output = []
+        compile_source(mapped.text + "Say the f of 2.\n").run(output.append)
+        self.assertEqual(output, ["12"])
 
 
 if __name__ == "__main__":

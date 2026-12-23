@@ -149,7 +149,8 @@ def _endpoint(c, s):
 def read_interval_type(c, s, name=None):
     if not s.peek().is_punct("[", "("):
         return None
-    opening = s.next().text
+    first = s.next()
+    opening = first.text
     lo, lo_type, lo_inf = _endpoint(c, s)
     s.expect_punct(",")
     hi, hi_type, hi_inf = _endpoint(c, s)
@@ -176,7 +177,7 @@ def read_interval_type(c, s, name=None):
     interval = (lo, opening == "[", hi, closing.text == "]")
     if c._interval_empty(interval):
         s.fail("This interval contains no values.", closing, teach="refinement")
-    label = s.line.text[s.toks[max(0, s.i - 4)].col:closing.end]
+    label = s.line.text[first.col:closing.end]
     return _add_refinement(c, label, base_type, interval, name=name)
 
 

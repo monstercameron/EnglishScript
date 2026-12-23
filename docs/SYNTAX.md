@@ -5204,6 +5204,40 @@ For example, the number of items in eligible is 1.
 
 Curly brackets make a set and square brackets make a list. `sum (...)` and `product (...)` can replace `Σ` and `∏`. The prover knows that a filtered result is no longer than its source, and that every item in it met the condition. It stops relying on a condition when a property that the condition read may have changed. `tests/test_comprehensions.py` and `tests/test_each_value.py` check both forms.
 
+An equation is a short way to write a worked-out value. It needs header 1.25 or later and starts at the left margin.
+
+```englishscript-standalone
+EnglishScript 1.25.
+f: ℚ → ℚ.
+f(x) = x² + 3x - 5.
+area(w, h) = w * h.
+
+sigmoid: ℝ → (0, 1).
+sigmoid(x) = 1 / (1 + e⁻ˣ).
+
+Say f(10).                                   #> 125
+Say "A 3 by 4 room has {area(3, 4)} tiles."  #> A 3 by 4 room has 12 tiles.
+Say sigmoid(0).                              #> 0.5
+```
+
+- `f(x) = x² + 3x - 5.` means `To work out the f (number) of an x (number):` with that answer. An equation takes up to four values. `f(10)` can stand wherever a value can, and `the f of 10` means the same.
+- Powers are raised characters or `^`, as in `x³`, `e⁻ˣ` and `2^(n + 1)`. `√` is the square root. A number touching a name or a bracket multiplies it, as in `3x` and `2(x + 1)`. Raised powers and `√` also work in ordinary sentences.
+- `e`, `exp`, `ln`, `sin`, `cos`, `tan`, `sigmoid`, `√` and any power that is not written as a whole number give an approximate `real`. Everything else stays exact.
+- The line with `→` is optional. It names the numbers that go in and come out: `ℚ`, `ℝ`, `ℤ`, `ℕ`, `ℕ₀`, or an interval such as `[0, 1]` or `(0, 1)`. A value outside them is an error when the program runs. Two inputs are written `ℚ × ℚ → ℚ`.
+- `x(y + 1)` is refused when `x` is a number, because it looks like a call. Write `x * (y + 1)`.
+
+A value that depends on cases is written as a table, one row for each case. "Guard a numeric calculation with ordered cases" below describes how the rows are checked.
+
+```englishscript-standalone
+EnglishScript 1.25.
+An order has a total (money).
+The shipping cost of an order is:
+  $0 when its total ≥ $50.
+  $5 otherwise.
+There is an order called First whose total is $60.
+Say the shipping cost of First.   #> $0
+```
+
 Physical units keep unlike quantities separate. Compound units use exact scale factors and simplify to base units.
 
 ```englishscript-dev

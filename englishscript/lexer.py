@@ -873,6 +873,30 @@ def _symbol_advice(text, pos, line):
             ". , : ( ) + - * / $ %.", "marks", pos, 1, None)
 
 
+SUPERSCRIPTS = dict(zip("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁽⁾ᵃᵇᵏᵐⁿᵖᵗˣʸᶻ", "0123456789+-()abkmnptxyz"))
+
+
+def first_superscript(text, start, end):
+    """Where the word that starts here is cut short by a raised character."""
+    if not text[start].isalpha():
+        return end
+    return next((i for i in range(start, end) if text[i] in SUPERSCRIPTS), end)
+
+
+def superscript_at(text, start, end):
+    """Where the raised characters that start here end, or None."""
+    if start == 0 or text[start] not in SUPERSCRIPTS or text[start - 1].isspace():
+        return None
+    return next((i for i in range(start, end) if text[i] not in SUPERSCRIPTS), end)
+
+
+def power_tokens(raised, col, line):
+    plain = "(" + "".join(SUPERSCRIPTS[ch] for ch in raised) + ")"
+    words = "raised to the power of " + (plain[1:-1] if raised.isdigit() else plain)
+    return [Token(token.kind, token.text, col, token.value, col + len(raised), raised)
+            for token in tokenize(words, line, 0, len(words))]
+
+
 def tokenize(text, line, start, end, partial=None, *, math_symbols=False):
     """Tokens for text[start:end]. Columns are positions in the whole line.
 
@@ -881,7 +905,13 @@ def tokenize(text, line, start, end, partial=None, *, math_symbols=False):
     tokens = [] if partial is None else partial
     pos = start
     while pos < end:
-        m = TOKEN_RE.match(text, pos, end)
+        if math_symbols:
+            power = superscript_at(text, pos, end)
+            if power is not None:
+                tokens.extend(power_tokens(text[pos:power], pos, line))
+                pos = power
+                continue
+        m = TOKEN_RE.match(text, pos, end if not math_symbols else first_superscript(text, pos, end))
         if not m:
             if (text[pos] == "'" and tokens and tokens[-1].kind == "WORD"
                     and tokens[-1].end == pos and tokens[-1].low.endswith("s")
