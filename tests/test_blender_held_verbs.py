@@ -306,6 +306,35 @@ Say the score or else 0.
         self.refused(look.format("query"), "model or judge")
         self.refused(look.format("pause"), "wait")
 
+    def test_an_open_question_after_a_verb_that_was_given(self):
+        question = '''A file has a first count (number) and a second count (number).
+A file can be parked.
+There is a file called F whose first count is 1 and whose second count is 1.
+It is undecided how to work out the age (number) of a file:
+  By first days, use the file's first count.
+  By second days, use the file's second count.
+Until decided, if they disagree:
+  Now the file is parked.
+To rest:
+  Set F's first count to 1.
+To store:
+  Add "x" to the file "a.txt".
+To wonder:
+  Set F's second count to the age of F.
+To hand a job (verb taking nothing):
+  Perform the job.
+'''
+        carry = question + "To carry a job (verb taking nothing):\n  Perform the job.\n  Set F's second count to the age of F.\n"
+        block = question + "If 2 is more than 1:\n  Hand the verb {}.\n  Set F's second count to the age of F.\n"
+        early = "reads or writes files before an open question"
+        self.assertEqual(run(block.format("rest") + "Say F's second count.\n"), ["1"])
+        self.assertEqual(run(carry + "Carry the verb rest.\nSay F's second count.\n"), ["1"])
+        self.refused(block.format("store"), early)
+        self.refused(carry + "Carry the verb rest.\nCarry the verb store.\n", early)
+        self.refused(carry, "runs a verb that isn't known here before an open question")
+        first = question + 'To save a job (verb taking nothing):\n  Add "x" to the file "a.txt".\n  Perform the job.\n'
+        self.refused(first + "Save the verb wonder.\n", early)
+
     def test_undoing_a_step(self):
         step = 'Do as a step called "one":\n  Perform D\'s job with Front.\n'
         self.assertEqual(run(DESK + step + 'Undo the step called "one".\n' + CHECK), ["no"])

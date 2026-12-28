@@ -7,13 +7,15 @@ verb or name the program declares keeps its own sentences.
 import re
 
 from . import (
-    _amount_forms, _effect_bounds, _expect_forms, _finish_with, _giving_forms, _outline, _position_forms, _queue_forms,
-    _return_checks, _structured, _tally_forms,
+    _amount_forms, _bounded_forms, _effect_bounds, _expect_forms, _finish_with, _giving_forms, _grouped_rows, _history, _outline, _position_forms,
+    _project_inputs, _question_forms, _queue_forms, _range_rows, _relationships, _resource_tables, _return_checks, _secondary_index, _structured,
+    _tally_forms, _total_tables,
 )
 from .lexer import EnglishError, read_source
 
 
 _QUEUE = re.compile(r"\bqueue of\b|\bto the back of\b|^\s*Take the first of\b", re.IGNORECASE)
+_BOUNDED = re.compile(r"\blist of at most \d+ |\bappend-only list of |\bhas its own identity\.")
 _UNGUARDED = ("to", "a", "an", "while", "otherwise", "whenever")
 _BLOCK = ("Finish with:", "On return:", "Change only ", "Directly change only ")
 
@@ -40,6 +42,18 @@ def _verbs(compiler, lines):
     return frozenset(words)
 
 
+def _used(compiler):
+    """The sentences of the files this one uses, and of the files they use."""
+    found, waiting = [], [compiler.unit]
+    while waiting:
+        for unit in waiting.pop().uses:
+            if unit not in found:
+                found.append(unit)
+                waiting.append(unit)
+    lines = compiler.analogy_unit_lines
+    return [line for unit in sorted(found, key=lambda unit: unit.number) for line in lines.get(unit, ())]
+
+
 class Expansion:
     def __init__(self, compiler, lines):
         self.compiler = compiler
@@ -50,12 +64,45 @@ class Expansion:
         self.keep_back = "back (" in self.declarations
         self.tallies = "A tally of any " not in self.declarations
         self.names = _tally_forms.Names(self.declarations)
+        self.tables = _grouped_rows.declared(lines)
+        self.enums = _total_tables.enumerations(lines)
+        self.indexed = _secondary_index.Tables(lines, compiler.amounts)
+        used = _used(compiler)
+        self.all_declarations = "\n".join([*(_text(line) for line in used), self.declarations])
+        self.questions = _question_forms.Questions(lines, used)
+        try:
+            self.relations = _relationships.reader(self.all_declarations)
+        except EnglishError as error:
+            raise EnglishError(error.message, next(
+                (line for line in lines if " when the " in line.text), None)) from error
+        self.spans = _range_rows.Tables(lines)
+        self.history = self.ledger(lines)
+        self.history_made = False
+
+    def ledger(self, lines):
+        """The reader of this file's history sentences, if it has any."""
+        written = list(_walk(lines))
+        if not _history.uses_history(self.all_declarations, [line.text for line in written]):
+            return None
+        at = None
+        try:
+            ledger = _history.Ledger(self.all_declarations, [" " * line.indent + line.text.strip() for line in written])
+            for at in written:
+                ledger.check(" " * at.indent + at.text.strip())
+        except EnglishError as error:
+            error.line = at
+            raise
+        self.compiler.history_bindings.append((self.compiler.unit, ledger.name))
+        return ledger
 
     def parse(self, texts, trigger):
         """Lines for new sentences, standing where `trigger` stood."""
         unchanged = {}
         for line in _walk([trigger]):
             unchanged.setdefault((line.indent, line.text.strip()), []).append(line)
+        if trigger.children and texts[-1].endswith(":"):
+            body = " " * (len(texts[-1]) - len(texts[-1].lstrip()) + 2) + "Stop."
+            texts = [*texts, body]
         try:
             made = read_source("\n".join(texts), unit=trigger.unit, math_symbols=trigger.math_symbols)
         except EnglishError:
@@ -92,6 +139,52 @@ class Expansion:
             place(line, shift)
         return made
 
+    def standing(self, sentences):
+        """Lines for sentences that stand for what was written on their source lines."""
+        first = sentences[0][1]
+        made = read_source("\n".join(text for text, _ in sentences), unit=first.unit, math_symbols=first.math_symbols)
+        for line, (_, source) in zip(_walk(made), sentences, strict=True):
+            line.number, line.library, line.raw = source.number, source.library, None
+        return made
+
+    def table(self, line):
+        """The lines a table or an index of one stands for, if `line` is one."""
+        read = next((child for child in line.children if child.text.strip().startswith("Read from ")), None)
+        if read:
+            imported = self.imported(line, read)
+            made = self.table(imported[0])
+            return imported if made is None else made
+        sentences = self.indexed.declaration(line)
+        if sentences is None:
+            sentences = self.spans.declaration(line)
+        if sentences is not None:
+            return self.standing(sentences) if sentences else []
+        if not line.children:
+            return None
+        text = line.text.strip()
+        header = _grouped_rows.HEADER.fullmatch(text)
+        if header:
+            return self.standing(_grouped_rows.build(line, header))
+        header = _total_tables.HEADER.fullmatch(text)
+        if header:
+            return self.standing(_total_tables.build(line, header, self.enums))
+        return None
+
+    def imported(self, line, read):
+        """A table whose rows come from a resource of the project, with the rows written out."""
+        def load(name):
+            if not self.compiler.project:
+                raise EnglishError(f'Using "{name}" needs a project.english manifest.')
+            return _project_inputs.resource(self.compiler.project, name)
+
+        source = "\n".join([line.text.strip(), *("  " + child.text.strip() for child in line.children)])
+        types = self.all_declarations
+        try:
+            header, *rows = _resource_tables.expand_tables(source, load, types).splitlines()
+        except EnglishError as error:
+            raise EnglishError(error.message, read) from error
+        return self.standing([(header, line), *((row, read) for row in rows)])
+
     def block_forms(self, line):
         """Forms that rearrange a whole top-level block, such as a verb."""
         inner = [child.text.strip() for child in _walk(line.children)]
@@ -119,6 +212,35 @@ class Expansion:
 
     def sentence_forms(self, line):
         text = line.text.strip()
+        if self.questions.calls:
+            changed = self.questions.sentence(text)
+            if changed != text:
+                return [changed]
+        if self.history:
+            try:
+                written = self.history.sentences(text)
+            except EnglishError as error:
+                error.line = line
+                raise
+            if written is not None:
+                return written
+        if self.relations:
+            try:
+                changed = self.relations(text)
+            except EnglishError as error:
+                raise EnglishError(error.message, line) from error
+            if changed != text:
+                return [changed] if changed else []
+        changed = self.spans.sentence(text)
+        if changed != text:
+            return [changed]
+        changed = self.indexed.sentence(text)
+        if changed != text:
+            return [changed]
+        if self.tables:
+            found = _grouped_rows.sentence(text, self.tables)
+            if found:
+                return found
         if _QUEUE.search(text) and not self.generic_queue:
             changed = _queue_forms.lower(text, self.verbs, self.keep_back)
             if changed != text:
@@ -150,7 +272,23 @@ class Expansion:
             if ", giving the " in line.text:
                 line = _giving_forms.call(line)
             texts = None
+            if top and _BOUNDED.search(_text(line)):
+                source = _text(line)
+                lowered = _bounded_forms.lower(source, self.compiler.list_bounds)
+                if lowered != source:
+                    made = self.parse(lowered.splitlines(), line) if lowered.strip() else []
+                    if made is not None:
+                        result.extend(self.expand(made, top))
+                        continue
+            if top and self.history and not self.history_made:
+                if any(self.history.starts(each.text) for each in _walk([line])):
+                    result.extend(self.standing([(text, line) for text in self.history.preamble]))
+                    self.history_made = True
             if top:
+                made = self.table(line)
+                if made is not None:
+                    result.extend(self.expand(made, False))
+                    continue
                 texts = self.declaration_forms(line)
                 if texts is None:
                     texts = self.block_forms(line)
@@ -159,7 +297,20 @@ class Expansion:
                     if made is not None:
                         result.extend(self.expand(made, False))
                         continue
+            if top and _question_forms.asks(line):
+                made = self.parse([self.questions.header(line)], line)
+                made[-1].children = self.expand(line.children[1:], False)
+                result.extend(made)
+                continue
+            every = self.indexed.every(line.text.strip()) if line.children else None
+            if every:
+                made = self.parse(every, line)
+                made[-1].children += self.expand(line.children, False)
+                result.extend(made)
+                continue
             texts = self.sentence_forms(line)
+            if texts == []:
+                continue
             made = self.parse(texts, line) if texts else _tally_forms.change(line, self.names)
             if made is not None and line.children:
                 made[-1].children = line.children

@@ -11,7 +11,7 @@ class RefinedExamples(unittest.TestCase):
     def check_example(self, name, expected):
         path = ROOT / "examples" / name
         program = compile_source(path.read_text(encoding="utf-8"), name=str(path))
-        self.assertTrue(all(example.held for example in program.test_examples().values()))
+        self.assertTrue(all(example.held for outcomes in program.test_examples().values() for example in outcomes))
         output = []
         program.run(output.append)
         self.assertEqual(output, expected)

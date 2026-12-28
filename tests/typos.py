@@ -51,6 +51,7 @@ class Mistake:
     said: tuple
     right: str
     at_name: str | None = None
+    around: tuple = ()
 
 
 @dataclass
@@ -71,10 +72,13 @@ class Verdict:
 
 
 class _Digest:
-    """A digest of what a compiled program does: its steps, with everything they hold, but no places or wording."""
+    """A digest of what a compiled program does: its steps, with everything they hold, but no places or wording.
+
+    Whole numbers held by a step are places in its sentence: the numbers of a program are Fractions."""
 
     SKIPPED = {"line", "col", "width", "notes", "defined", "sentence", "lint", "loop_id"}
     PLACES = (Line, Compiler, types.ModuleType, type, Token, Unit, SourceMap)
+    WORKED_OUT = {"Marks", "Summary", "Cause"}
     MADE_UP = re.compile(r"\x00([\w ]*?):?\d+|\b\d{10,}\b")
 
     def __init__(self):
@@ -83,7 +87,8 @@ class _Digest:
         self.out = hashlib.sha256()
 
     def name(self, text):
-        return " ".join(self.MADE_UP.sub(lambda found: f"#{self.made_up.setdefault(found[0], len(self.made_up))}", text).split())
+        text = re.sub(r"\b(?:the|an?|and)\b|,|\s|\b[0-9a-f]{64}\b", "", text.lower())
+        return (self.MADE_UP.sub(lambda found: f"#{self.made_up.setdefault(found[0], len(self.made_up))}", text))
 
     def put(self, *parts):
         self.out.update(repr(parts).encode())
@@ -92,11 +97,15 @@ class _Digest:
         waiting = [root]
         while waiting:
             node = waiting.pop()
+            if type(node) is int:
+                continue
             if node is None or isinstance(node, (bool, int, float, str, Fraction, bytes)):
                 self.put(type(node).__name__, self.name(node) if isinstance(node, str) else node)
                 continue
             if isinstance(node, self.PLACES):
                 self.put(type(node).__name__)
+                continue
+            if type(node).__name__ in self.WORKED_OUT:
                 continue
             if id(node) in self.seen:
                 self.put("again", self.seen[id(node)])
@@ -127,7 +136,7 @@ class _Digest:
             self.put(type(node).__name__, len(node))
             return list(node)
         if isinstance(node, (set, frozenset)):
-            self.put("set", sorted(self.name(str(one)) for one in sorted(map(str, node)))
+            self.put("set", sorted(self.MADE_UP.sub("#", str(one)) for one in node)
                      if all(isinstance(one, (str, int)) for one in node) else len(node))
             return []
         self.put(type(node).__name__)
@@ -215,6 +224,11 @@ def swap(row, start, end, new):
     return row[:start] + new + row[end:]
 
 
+def used(program, word):
+    """How many times a program says a word."""
+    return len(re.findall(rf"(?<!\w){re.escape(word)}(?!\w)", program.source, re.I))
+
+
 def replaced(row, word, new):
     return swap(row, word.start(), word.end(), new), word.start(), word.start() + len(new), (new,), word[0]
 
@@ -270,7 +284,7 @@ def _(row, words, end, rng, program):
 @kind("wrong indent")
 def _(row, words, end, rng, program):
     indent = len(row) - len(row.lstrip())
-    said = ("indent", "space", "further", "level", "line up", "under")
+    said = ("indented", "spaces", "line up")
     yield " " + row, 0, indent + 1 + (len(words[0][0]) if words else 1), said, row.strip()
     if indent > 1:
         yield row[1:], 0, indent - 1 + (len(words[0][0]) if words else 1), said, row.strip()
@@ -289,7 +303,7 @@ def _(row, words, end, rng, program):
         low = word[0].lower()
         if low in known_words(program) or low.endswith("s"):
             for one in known_words(program):
-                if pluralize(one) == low and one != low:
+                if pluralize(one) == low and one != low and used(program, one) + used(program, low) > 1:
                     yield replaced(row, word, word[0][0] + one[1:])
                     break
 
@@ -297,7 +311,7 @@ def _(row, words, end, rng, program):
 @kind("plural for singular")
 def _(row, words, end, rng, program):
     for word in words[1:]:
-        if word[0] in known_words(program) and pluralize(word[0]) != word[0]:
+        if word[0] in known_words(program) and pluralize(word[0]) != word[0] and used(program, word[0]) > 1:
             yield replaced(row, word, pluralize(word[0]))
 
 
@@ -311,7 +325,8 @@ def misspelt(word, rng):
 @kind("misspelt name")
 def _(row, words, end, rng, program):
     for word in words:
-        if len(word[0]) > 3 and word[0].isalpha() and word[0].lower() in known_words(program):
+        if len(word[0]) > 3 and word[0].isalpha() and word[0].lower() in known_words(program) \
+                and used(program, word[0]) > 1:
             yield replaced(row, word, misspelt(word[0], rng))
 
 
@@ -346,7 +361,7 @@ def _(row, words, end, rng, program):
 
 @kind("brackets of other languages")
 def _(row, words, end, rng, program):
-    masked = row[:end]
+    masked = re.sub(r'"[^"]*"', lambda found: '"' * len(found[0]), row[:end])
     for found in re.finditer(r"\(([^()\"]+)\)", masked):
         left, right = rng.choice(("[]", "{}", "<>"))
         yield swap(row, found.start(), found.end(), f"{left}{found[1]}{right}"), found.start(), found.end(), \
@@ -358,7 +373,8 @@ def _(row, words, end, rng, program):
     marks = [at for at, char in enumerate(row[:end]) if char == '"']
     if len(marks) == 2:
         at = rng.choice(marks)
-        yield swap(row, at, at + 1, ""), marks[0], end, ("quote", "quotation"), row[marks[0]:marks[1] + 1]
+        yield swap(row, at, at + 1, ""), marks[0], end, ("quote", "quotation"), \
+            "opening quote" if at == marks[0] else "closing quote"
 
 
 @kind("smart quotes")
@@ -380,7 +396,7 @@ def _(row, words, end, rng, program):
 def _(row, words, end, rng, program):
     found = DECLARES.match(row)
     name = found and (found["name"] or found["thing"])
-    if name and row[end - 1:end] == ".":
+    if name and row[end - 1:end] == "." and used(program, name) > 1:
         yield "", 0, 0, (name,), name
 
 
@@ -388,6 +404,24 @@ def _(row, words, end, rng, program):
 def _(row, words, end, rng, program):
     if row[:1] == " " and BLOCK_ONLY.match(row.strip()) and row[end - 1:end] == ".":
         yield None, 0, len(row.strip()), (words[0][0], words[1][0] if len(words) > 1 else "block", "only", "inside"), row.strip()
+
+
+def headings(rows, at):
+    """The lines, from 1, of the blocks a line stands in."""
+    found, indent = [], len(rows[at]) - len(rows[at].lstrip())
+    for number in range(at, 0, -1):
+        row = rows[number - 1]
+        if row.strip() and len(row) - len(row.lstrip()) < indent:
+            indent = len(row) - len(row.lstrip())
+            found.append(number)
+    return tuple(found)
+
+
+GUIDANCE = {
+    "wrong indent": ("take away the spaces", "in the same column"),
+    "tab for spaces": ("with spaces instead",),
+    "in the wrong block": ('"the answer is', "belongs inside", "indent the sentences"),
+}
 
 
 def mistakes(name, program, rng):
@@ -410,7 +444,8 @@ def mistakes(name, program, rng):
                 changed[at] = new
                 if name == "nothing declared":
                     at_name = right
-            yield Mistake(name, program, "\n".join(changed), line, start, stop, said, right, at_name)
+            around = headings(rows, at) if new is None else ()
+            yield Mistake(name, program, "\n".join(changed), line, start, stop, said, right, at_name, around)
 
 
 def judge(mistake):
@@ -429,6 +464,8 @@ def judge(mistake):
     if mistake.at_name is not None:
         verdict.place = col is not None and mistake.at_name.split()[-1].lower() in problem.sentence[
             max(0, col - 4):col + problem.width + 1].lower()
+    elif problem.line in mistake.around and problem.file is None:
+        verdict.place = True
     else:
         verdict.place = problem.line == mistake.line and col is not None and problem.file is None \
             and col <= mistake.end and col + problem.width >= mistake.start \
@@ -444,7 +481,8 @@ def judge(mistake):
         verdict.wrong_fix = not verdict.mended and meaning(fixed, program.folder) is not None
     if not verdict.mended and not verdict.wrong_fix and mistake.at_name is None:
         verdict.mended = f'"{mistake.right.lower()}' in low or f'{mistake.right.lower()}"' in low \
-            or mistake.right in (".", ":") and mistake.said[0] in low
+            or mistake.right in (".", ":") and mistake.said[0] in low or mistake.kind == "missing quote" and mistake.right in low \
+            or any(words in low for words in GUIDANCE.get(mistake.kind, ()))
     return verdict
 
 

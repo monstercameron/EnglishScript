@@ -13,6 +13,23 @@ def lower(source, declarations=DECLARATIONS):
 
 
 class HistoryTests(unittest.TestCase):
+    def test_history_sentences_need_no_header_inside_a_verb(self):
+        source = DECLARATIONS + '''
+The cancellation history is complete.
+To note a label (text):
+  Record a cancellation with identity "c1", customer "Alice", subscription "Monthly", event time "2026-02-01T10:00:00Z", and sequence 2.
+  If cancellation ever occurred with customer "Alice":
+    Say the label.
+Note "seen".
+Say how many cancellation occurrences match customer "Alice".
+'''
+        output = []
+        run_source(source, out=output.append)
+        self.assertEqual(output, ['seen', '1'])
+        with self.assertRaisesRegex(EnglishError, 'not source-level names') as caught:
+            compile_source(source + 'Say the number of items in the cancellation history.\n')
+        self.assertIn('the cancellation history.', caught.exception.line.text)
+
     def test_identity_deduplication_and_typed_queries(self):
         source = '''The cancellation history is complete.
 Record a cancellation with identity "c1", customer "Alice", subscription "Monthly", event time "2026-02-01T10:00:00Z", and sequence 2.

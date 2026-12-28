@@ -13,6 +13,7 @@ DECIDED = ("it", "is", "decided", "that")
 KIND = "open question"
 OUTWARD = {"web": "contacts the web", "files": "reads or writes files"}
 LOOPS = ("repeat", "while", "as")
+REACTION_STAND_INS = ("whenever", "whenever_async")
 
 
 @dataclass(eq=False)
@@ -669,6 +670,21 @@ def put_back(world, env, restore, error):
     return until, inner
 
 
+async def carry_reaction(c, world, frame, body):
+    from .compiler import carry_out
+
+    state = getattr(c, "undecided", None)
+    if state is None or not state.questions:
+        await carry_out(body, frame)
+        return
+    restore = world.snapshot(frame)
+    try:
+        await carry_out(body, frame)
+    except EnglishError as error:
+        until, inner = put_back(world, frame, restore, error)
+        await carry_out(until.steps, inner)
+
+
 def boundary(c, state, unit, step, *, turn):
     unit.sym = sequence((step,))
     run = c.run_block
@@ -756,14 +772,21 @@ def loops_within(line, skip):
     return spans
 
 
-def check_order(c, state, key, asking_ids):
-    found = state.owners[key]
+def check_order(c, state, key, way, asking_ids):
+    """Refuse an outside effect that comes before an open question, for one way in which this verb is run."""
+    passed, found = c.passed_verbs, state.owners[key]
+    given = getattr(way, "given_verbs", {})
     asked = list(state.asks.get(key, ()))
-    done = list(state.effects.get(key, ()))
-    for number, callee, line in state.calls.get(key, ()):
+    calls = [(passed.version(callee, line, given), line) for _, callee, line in state.calls.get(key, ())]
+    performs = passed.performs(way)
+    unknown = {id(line) for line, verbs in performs if verbs is None}
+    known = {id(line) for line, _ in performs} - unknown
+    calls += [(verb, line) for line, verbs in performs for verb in verbs or () if id(line) not in state.tried]
+    done = [item for item in state.effects.get(key, ()) if id(item[-1]) not in known]
+    for callee, line in calls:
         if any(id(one) in asking_ids for one in targets(callee)):
-            asked.append((number, 0, None, line))
-        done.extend((number, 1, category, line) for category in outward(callee))
+            asked.append((line.number, 0, None, line))
+        done.extend((line.number, 1, category, line) for category in outward(callee))
     if not asked or not done:
         return
     spans = loops_within(getattr(found, "line", None), getattr(found, "round_of", False))
@@ -771,9 +794,28 @@ def check_order(c, state, key, asking_ids):
         for at, at_order, _, asked_line in asked:
             again = any(start <= number <= stop and start <= at <= stop for start, stop in spans)
             if (number, order) < (at, at_order) or again:
-                refuse(c, line, f"This {OUTWARD[category]} before an open question is met (line "
+                does = "runs a verb that isn't known here" if id(line) in unknown else OUTWARD[category]
+                refuse(c, line, f"This {does} before an open question is met (line "
                                 f"{asked_line.number}), and that could not be put back.",
                        "Ask the question first, and do this after it.")
+
+
+def may_set_off(c, state, unit):
+    """Whether carrying this sentence out could set off a reaction."""
+    if state.calls.get(id(unit)):
+        return True
+    quiet = {"SNoop", "SMayFail", "SOutput"} | (set() if c.nonlocal_reactions else {"SCreate"})
+    waiting = [unit.sym]
+    while waiting:
+        step = waiting.pop()
+        kind = type(step).__name__
+        if kind == "SSeq":
+            waiting.extend(step.steps)
+        elif kind == "SAssign" and step.target_kind == "var" and not c.nonlocal_reactions:
+            continue
+        elif kind not in quiet:
+            return True
+    return False
 
 
 def finish(c):
@@ -788,18 +830,30 @@ def finish(c):
     refuse_private(c, state, asking_ids)
     refuse_never_fails(c, state)
     reactions = [effects for _, effects in c.reaction_effects] + list(c.keeper_effects) + list(c.settled_effects)
-    reacting = any(id(effects) in asking_ids for effects in reactions)
+    asking_lines = {id(owner.line) for owner in state.owners.values()
+                    if getattr(owner, "verb", None) in REACTION_STAND_INS and id(owner) in asking_ids}
+
+    def asks(effects):
+        return id(effects) in asking_ids or id(getattr(effects, "line", None)) in asking_lines
+
+    reacting = bool(asking_lines) or any(map(asks, reactions))
+    for effects in reactions:
+        if asks(effects) and getattr(effects, "waiting_line", None) is not None:
+            refuse(c, effects.waiting_line, "This reaction waits and could meet an open question, and what others "
+                                            "did while it waited could not be told apart from what has to be put "
+                                            "back.", "Ask in a reaction that does not wait, then do the waiting.")
     for unit in state.units:
         if unit.until and id(unit) in asking_ids:
             refuse(c, unit.line, 'The steps under "Until decided:" may not ask an open question.')
     for key in list(state.owners):
-        if key in asking_ids:
-            check_order(c, state, key, asking_ids)
+        for way in c.passed_verbs.ways_run(c, state.owners[key]):
+            if key in asking_ids or id(way) in asking_ids:
+                check_order(c, state, key, way, asking_ids)
     if asking_ids:
         for effects in reactions:
             found = set(outward_direct(effects))
-            for proc, _ in getattr(effects, "called_procs", ()):
-                found.update(outward(proc))
+            for proc, line in getattr(effects, "called_procs", ()):
+                found.update(outward(c.passed_verbs.version(proc, line)))
             for workout, _ in getattr(effects, "called_workouts", ()):
                 found.update(outward(workout))
             if found:
@@ -812,7 +866,7 @@ def finish(c):
     from .prover import SIf, SSeq
 
     for at, unit in enumerate(state.units):
-        if unit.until or not (reacting or id(unit) in asking_ids):
+        if unit.until or not (id(unit) in asking_ids or reacting and may_set_off(c, state, unit)):
             continue
         if unit.names:
             name = sorted(unit.names)[0]
@@ -860,7 +914,7 @@ def at_event(world, error):
     if met is None:
         return False
     question, until, view = met
-    from .runtime import Env
+    from .runtime import Env, _EndProgram
 
     referred(world, error, question, view)
 
@@ -873,6 +927,8 @@ def at_event(world, error):
         if world.settlers or world.keepers:
             world.changed = True
             world.settle()
+    except _EndProgram:
+        world.ended = True
     except BaseException:
         restore()
         raise

@@ -41,7 +41,7 @@ def rule_edit(inventory, kind, action, sentence):
     line = inventory.compiler.kinds[kind].line
     if line is None or line.library:
         return Edit("before", sentence, action.path, action.line)
-    return Edit("after", sentence, inv.source_path(inventory.compiler, line), line.number)
+    return Edit("after", sentence, inv.source_path(inventory.compiler, line), inv.number_of(line))
 
 
 def _item(action, category, detail, question, answers):
@@ -334,13 +334,14 @@ def unestablished(inventory):
             status = inv.rule_status(inventory, rule)
             if status != "proved":
                 found.append({"claim": rule.text, "file": inv.location(inventory.name, rule.line),
-                              "line": rule.line.number, "status": status,
+                              "line": inv.number_of(rule.line), "status": status,
                               "evidence": "unestablished" if status == "broken" else "checked while running"})
     for result in inventory.results:
         if result.status == "holds" or result.rule_text is not None or result.line is None:
             continue
         found.append({"claim": result.line.text.strip(), "file": inv.location(inventory.name, result.line),
-                      "line": result.line.number, "status": "broken" if result.status == "fails" else "not proved",
+                      "line": inv.number_of(result.line),
+                      "status": "broken" if result.status == "fails" else "not proved",
                       "evidence": "unestablished", "detail": result.message})
     return sorted(found, key=lambda entry: (entry["file"], entry["line"], entry["claim"]))
 
@@ -482,6 +483,7 @@ def candidates(inventory):
 
 
 def suggest_invariants(source, *, folder=None, name=None, limit=CHECK_LIMIT):
+    from ._loop_suggestions import suggest_loop_promises
     inventory = inv.load(source, folder=folder, name=name)
     unfinished = any(getattr(a.shape, "unfinished_line", None) is not None for a in inventory.actions)
     holding, rejected, untried = [], [], []
@@ -498,4 +500,4 @@ def suggest_invariants(source, *, folder=None, name=None, limit=CHECK_LIMIT):
             reason = failure or ("Some bodies are unfinished." if unfinished else "The prover could not show it.")
             rejected.append({**where, "evidence": "unestablished", "reason": reason})
     return {"report": "suggest-invariants", "file": inventory.name, "proved": holding, "not_proved": rejected,
-            "not_tried": untried}
+            "not_tried": untried, "loops": suggest_loop_promises(source, folder, name, limit=limit)}

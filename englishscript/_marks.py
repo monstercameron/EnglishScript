@@ -19,10 +19,17 @@ class Marks:
     def __or__(self, other):
         if not other or other is self:
             return self
-        if not self:
+        if not self or self.within(other):
             return other
+        if other.within(self):
+            return self
         return Marks(self.imagined | other.imagined, self.via | other.via,
                      self.opinion | other.opinion, self.deps | other.deps, self.outside | other.outside)
+
+    def within(self, other):
+        """Does the other already say all of this?"""
+        return (self.deps <= other.deps and self.via <= other.via and self.opinion <= other.opinion
+                and self.imagined <= other.imagined and self.outside <= other.outside)
 
     def __bool__(self):
         return bool(self.imagined or self.via or self.opinion or self.deps)
@@ -80,23 +87,25 @@ def comes_from_imagined(marks, known):
     """Once every body is compiled: is any of this imagined? `known` keeps the answers of one check."""
     if marks.imagined:
         return True
-    new, users, waiting = [], {}, [summary for summary in marks.via if summary not in known]
+    new, waiting = set(), {summary for summary in marks.via if summary not in known}
     while waiting:
-        summary = waiting.pop()
-        if summary in known:
-            continue
-        known[summary] = False
-        new.append(summary)
-        for source in summary.marks.via:
-            users.setdefault(source, []).append(summary)
-            if source not in known:
-                waiting.append(source)
-    marked = [summary for summary in new if summary.marks.imagined]
-    marked += [summary for summary in users if known[summary]]
-    while marked:
-        summary = marked.pop()
-        known[summary] = True
-        marked.extend(user for user in users.get(summary, ()) if not known[user])
+        new |= waiting
+        found = frozenset().union(*(summary.marks.via for summary in waiting)) - new
+        waiting = {summary for summary in found if summary not in known}
+    if new:
+        imagined = {summary for summary, answer in known.items() if answer}
+        known.update(dict.fromkeys(new, False))
+        marked = [summary for summary in new
+                  if summary.marks.imagined or not imagined.isdisjoint(summary.marks.via)]
+        users = {}
+        if marked:
+            for summary in new:
+                for source in summary.marks.via:
+                    users.setdefault(source, []).append(summary)
+        while marked:
+            summary = marked.pop()
+            known[summary] = True
+            marked.extend(user for user in users.get(summary, ()) if not known[user])
     return any(known[summary] for summary in marks.via)
 
 
@@ -352,6 +361,9 @@ class MarkFlow:
 
     def check(self, lint=None):
         known = {}
+        everything = Marks(via=frozenset().union(*(marks.via for marks, _ in self.deferred)))
+        if not comes_from_imagined(everything, known):
+            return
         for marks, error in self.deferred:
             if comes_from_imagined(marks, known):
                 cause = imagined_cause(marks)

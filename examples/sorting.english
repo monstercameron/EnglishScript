@@ -63,3 +63,9 @@ Otherwise:
 Say "And 50? {the finding of 50}."
 For example, the finding of 61 is 6.
 For example, the finding of 50 is nothing.
+
+# The places a search is most likely to miss: both ends, and just beyond them.
+For example, the finding of 3 is 1.
+For example, the finding of 93 is 8.
+For example, the finding of 2 is nothing.
+For example, the finding of 94 is nothing.

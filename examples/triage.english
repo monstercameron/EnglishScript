@@ -76,3 +76,40 @@ For each letter:
   Say "{the letter} to {the destination}{the flags}: {the line}"
 
 Say "{the number of held letters} of {the number of letters} held for a person."
+
+# The edges of the three bands, and of the hurry.
+Example "sure enough at 85%, and in a hurry at 70%":
+  Now Ada is not held.
+  The judge replies:
+    85% returns, 10% billing and 5% shipping.
+    70%.
+  Sort Ada.
+  For example, Ada's team is returns.
+  For example, Ada is urgent and Ada is not held.
+
+Example "held at 84%, and in no hurry at 69%":
+  Now Ada is not held.
+  The judge replies:
+    84% returns, 10% billing and 6% shipping.
+    69%.
+  Sort Ada.
+  For example, Ada's team is returns.
+  For example, Ada is held and Ada is not urgent.
+
+Example "still sent to a team at 50%":
+  Now Ada is not held.
+  The judge replies:
+    50% returns, 30% billing and 20% shipping.
+    10%.
+  Sort Ada.
+  For example, Ada's team is returns.
+  For example, Ada is held.
+
+Example "left to a person at 49%":
+  Now Ada is not held.
+  The judge replies:
+    49% returns, 31% billing and 20% shipping.
+    10%.
+  Sort Ada.
+  For example, Ada's team is nothing.
+  For example, Ada is held.

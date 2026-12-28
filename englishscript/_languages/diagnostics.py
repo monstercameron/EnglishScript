@@ -682,18 +682,18 @@ def render_problem_es(problem, filename: str | None = None) -> str:
 
 
 def spanish_tally(problems) -> str:
-    errors = [p for p in problems if p.kind == "error"]
     cant_tell = [
         p for p in problems
-        if p.kind == "warning" and p.category == "promises" and (
+        if p.category == "promises" and (
             p.message.startswith("I can't tell") or p.message.startswith("No se pudo demostrar")
         )
     ]
-    suggestions = len(problems) - len(errors) - len(cant_tell)
+    errors = [p for p in problems if p.kind == "error" and p not in cant_tell]
+    suggestions = sum(1 for p in problems if p.kind == "warning" and p not in cant_tell)
     if not errors:
         if cant_tell:
             noun = "promesa" if len(cant_tell) == 1 else "promesas"
-            out = f"Sin errores, pero hay {len(cant_tell)} {noun} que no se pudieron demostrar."
+            out = f"Hay {len(cant_tell)} {noun} que no se pudieron demostrar."
         else:
             out = "Nada que corregir: todas las oraciones se leen de una sola manera."
     else:

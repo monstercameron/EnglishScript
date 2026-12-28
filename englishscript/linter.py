@@ -38,7 +38,7 @@ import re
 from dataclasses import asdict, dataclass
 
 from ._articles import article_for
-from .compiler import BORROWED, KEYWORDS, PREPOSITIONS, ROLE_WORDS, Compiler, pluralize
+from .compiler import BORROWED, KEYWORDS, PREPOSITIONS, ROLE_WORDS, Compiler, check_program, pluralize
 from .lexer import (
     CATEGORIES, NO_COLON, NO_PERIOD, RULES, EnglishError, _strip_comment, chapter_of, mark, read_source, swap,
 )
@@ -92,14 +92,14 @@ def tally(problems, language=None):
     if language == "es" or any(getattr(p, "_language", None) == "es" for p in problems):
         from ._languages import spanish_tally
         return spanish_tally(problems)
-    errors = [p for p in problems if p.kind == "error"]
-    cant_tell = [p for p in problems if p.kind == "warning" and p.category == "promises" and p.message.startswith("I can't tell")]
-    suggestions = len(problems) - len(errors) - len(cant_tell)
+    cant_tell = [p for p in problems if p.category == "promises" and p.message.startswith("I can't tell")]
+    errors = [p for p in problems if p.kind == "error" and p not in cant_tell]
+    suggestions = sum(1 for p in problems if p.kind == "warning" and p not in cant_tell)
     if not errors:
         if cant_tell:
             noun = "promise" if len(cant_tell) == 1 else "promises"
             it_they = "it" if len(cant_tell) == 1 else "they"
-            out = (f"No errors, but {len(cant_tell)} {noun} I can't tell about "
+            out = (f"{len(cant_tell)} {noun} I can't tell about "
                    f"(the program won't run until {it_they} can be proved).")
         else:
             out = "Nothing to mend: every sentence reads one way."
@@ -133,6 +133,10 @@ def lint(source, folder=None, name=None, notes=False, read=None):
     (line, text), how each sentence that could be read was read, as --explain
     shows them, for every line that has no error."""
     problems, compiler = examine(source, folder, name, read)
+    if any(p.kind == "error" for p in problems) and compiler is not None and compiler.lint.language is None:
+        from ._slips import explain
+        explain(source, problems, lambda text: [p for p in examine(text, folder, name, read)[0] if p.kind == "error"])
+        problems.sort(key=lambda p: (p.line, -1 if p.col is None else p.col, p.kind != "error"))
     if not notes:
         return problems
     wrong = {p.line for p in problems if p.kind == "error" and p.file is None}
@@ -236,10 +240,7 @@ def _lint(source, folder=None, name=None, read=None, compiler=None):
         collector.add(error, "error")
     compiler.lint = collector
     steps = compiler.program(lines)
-    if not any(p.kind == "error" for p in collector.problems):
-        compiler.check_conflicts(linting=True)
-    if not any(p.kind == "error" for p in collector.problems):
-        compiler.check_promises(steps, linting=True)
+    check_program(compiler, steps, source, folder, name, read)
     collector.never_used(compiler)
     problems = collector.result()
     collector.tell_causes()
@@ -279,6 +280,9 @@ class Collector:
 
     # Recording ------------------------------------------------------------
 
+    def failed(self):
+        return any(p.kind == "error" for p in self.problems)
+
     def add(self, error, kind, line=None, into=None):
         where = error.line if error.line is not None and not error.line.library else line
         if where is None:
@@ -286,10 +290,9 @@ class Collector:
         col = error.col if where is error.line else None
         fix = error.fix if where is error.line else None
         if where.source_map is not None:
-            origin = where.original_at(col, error.width)
+            origin = where.marked_at(col, error.width)
             if origin is not None:
                 phys_num, phys_col, phys_w = origin.line, origin.column, origin.width
-                fix = None
             else:
                 phys_num, _, phys_col, phys_w = where.physical_at(col, error.width)
         else:
@@ -389,6 +392,14 @@ class Collector:
             if line.children:
                 self.unchecked[id(problem)] = (line.children[0].number, self.last_number(line))
         self.remember_words(line)
+
+    def refused_inside(self, line):
+        """Was a sentence of this line's block refused? What the block does is then not known in full."""
+        if not line.children:
+            return False
+        first, last, file = line.children[0].number, self.last_number(line), chapter_file(line)
+        return any(p.kind == "error" and p.file == file and first <= p.line <= last
+                   for p in [*self.problems, *(left for left, _ in self.left_out)])
 
     def last_number(self, line):
         while line.children:

@@ -1123,7 +1123,7 @@ Say "12" as a number or else 0 + 1.
 - Remainders, powers and square roots work on plain numbers. **The remainder has the sign of the divisor** (it is what is left after taking away the divisor a whole number of times, rounding down): the remainder of `-7` divided by `2` is `1`, and of `7` divided by `-2` is `-1`. So the remainder of a number divided by a positive number is never negative. A remainder of a division by zero is a problem.
 - Rounding works on a number, money or a percentage, with a step of the same type that is more than nothing. Rounding "to the nearest" takes a value exactly halfway away from zero; `up` goes towards more, and `down` towards less. Without `to the nearest`, a plain number is rounded to a whole number; money and percentages always say their step, and are refused without one. The linter suggests leaving out `to the nearest 1` after a plain number.
 - A power with a whole exponent is exact. Any other power, and a square root that does not come out exactly, is worked out to twelve decimal places from the exact fraction (a half away from zero), never through an approximation. A negative number has no square root, and is raised only to a whole power; zero raised to a negative power would divide by zero. Each of these is a problem a `Try` can recover from (section 8.5).
-- `the larger of` and `the smaller of` take two numbers, two amounts of money or two percentages; `the absolute value of` takes one. In `the smaller of A and B + C`, C is added to whichever is smaller. The linter suggests brackets: `(the smaller of A and B) + C`.
+- `the larger of` and `the smaller of` take two numbers, two amounts of money or two percentages; `the absolute value of` takes one. In `the smaller of A and B + C`, C is added to whichever is smaller, and in `the square root of A + B`, B is added to the root. The linter suggests brackets for every phrase in the table that begins with `the`: `(the smaller of A and B) + C`.
 - The words `remainder`, `rounded`, `nearest`, `raised`, `power`, `square`, `root`, `larger`, `smaller` and `absolute` are recognised only in these phrases, and stay free for names. If a worked-out value of the program is called `the remainder`, `the square root`, `the larger`, `the smaller` or `the absolute value`, the phrase could be read two ways, and is refused.
 
 ```englishscript
@@ -2304,7 +2304,7 @@ the problem is [not] a | an <kind of problem>
 - **A program's own kinds.** `A missing move is a kind of problem.`, at the top level of a file, names a kind of problem of the program's own. Its name is words, with `a` or `an` before it, and it is used with the same article. `Fail because of a missing move, saying "..."` raises one, with that text as `the problem` (without `saying`, the text is the kind's name: `A missing move.`). Each such kind is a kind of `a failure`: `the problem is a failure` holds for it, and a clause for `a failure` catches it. Only a program's own kinds can be raised: the language's own kinds in the table below are raised only by the language. A kind of problem is shared between chapters like any other name (section 9.6).
 - These names are set aside for kinds of problem the language raises (section 9.4), so no program can name a kind of problem so: `no web`, `a missing page`, `a refused request` and `a failed request`. Nor can a program's own kind start with `no`, or take a name of the table below.
 - **A time limit.** `Try within 20 seconds:` is a `Try` whose block is abandoned, at the wait it has reached, once the time is up; the problem is `a timeout`. `Try while <condition>:` tests the condition when the block starts and each time its work comes back from a wait (section 12.2), and abandons the block there once the condition no longer holds; the problem is `an interruption`. The condition is not watched in between: a long `Wait`, or a person slow to answer, is not cut short. It reads the world as other strands see it. The two go together: `Try within 20 seconds while Talk's phase is waiting:`. If the time is up at the same wait at which the condition fails, the problem is `an interruption`. These two problems belong to the `Try` that raised them: a `Try` inside its block does not catch them, though its `Either way:` still runs. `within` is not reserved: it is read so only straight after `Try`.
-- **Held changes.** In a program that starts strands (section 12: `Meanwhile`, `At the same time`, `Whichever` or `Every`, or a library that keeps the program going, as a page does), a `Try` whose block may wait holds its changes: its own sentences see them, and no other strand does until the block ends well. They are then applied at once, as one step: the rules are checked, and the reactions run. If a rule would be broken, nothing is applied, and the `Try` has failed with `a broken rule`. If the block fails, or is abandoned, its held changes are dropped. A held `Add` is kept as the amount added, so another strand's change in between is not lost; a held `Set` writes its value. A `Try` inside a held block keeps its changes in the outer block's held set. A `Try` whose block can't wait, or in a program with no other strands, works as described above.
+- **Held changes.** In a program that starts strands (section 12: `Meanwhile`, `At the same time`, `Whichever` or `Every`, or a library that keeps the program going, as a page does), a `Try` whose block may wait holds its changes: its own sentences see them, and no other strand does until the block ends well. They are then applied at once, as one step: the rules are checked, and the reactions run. If a rule would be broken, nothing is applied, and the `Try` has failed with `a broken rule`. If the block fails, or is abandoned, its held changes are dropped. A held `Add` is kept as the amount added, so another strand's change in between is not lost; a held `Set` writes its value. A `Try` inside a held block keeps its changes in the outer block's held set, and so do the strands that block starts: they see what it has changed, a race's winner adds its changes to the block's, and all of them are applied or dropped with it. Anything said or done outside stays, and so does the charge of a verb that said or did it. A `Try` whose block can't wait, or in a program with no other strands, works as described above.
 - `Either way:` may follow the `If that fails:` block, at the same indent. Its block is carried out after the `Try` and its `If that fails:`, whether the `Try` failed or not, and however they end: normally, by a problem that goes on out of `If that fails:`, or by `Stop.`, `Skip`, `Stop repeating.` or `The answer is` leaving them. It is not carried out when the program is ending (`End the program.`, or a problem that always ends the program). A problem inside `Either way:` is an ordinary problem at that point. `either` is not reserved: it is read this way only at the start of a sentence followed by `way`.
 - **A failed `Try` leaves the world as it was.** Every change its block made is undone: to properties, to stored adjectives, to variables that existed before the `Try`, and to which things exist, including changes made by verbs it used and by reactions it set off (section 9.5). What was said, asked or written to a file stays. Putting things back does not set off reactions.
 - Inside `If that fails:`, `the problem` is text saying what went wrong. It means nothing anywhere else.
@@ -2524,6 +2524,7 @@ If late is referred and early is approved:
 - **The thing in view.** In `Until decided`, `the request` is the request in view where the question was asked. A sentence that asks with no such thing in view is refused.
 - **What can't be put back** comes after the question. A sentence that writes a file or contacts the web before it asks is refused, and so is a reaction that does either while a question is open. What `Say` has already printed stays printed.
 - **Names.** A sentence that may be put back can't be the one that makes a name with `Let`.
+- **Reactions.** A reaction may ask. The sentence or event that set it off is then put back with it, so proofs allow for that sentence's changes being undone. While some reaction asks, a `Let` that calls a verb or works something out may count as one that could set a reaction off. A reaction that waits, or that calls a verb that waits, can't ask.
 - **Privacy.** A question asked only when something private holds would reveal it through `Until decided`, so it is refused.
 - **Proofs.** A promise is proved only if it holds whichever way each question is answered, and while it is open. A failure says which answer breaks it. `This verb never fails.` can't be proved of a verb that asks an open question.
 - **`--questions`** shows, for each open question, a case on which the two answers lead to different results, or says that none was found and how far it looked. A case it does not find may still exist.
@@ -2833,7 +2834,13 @@ Use the <name> library.
 - Only the libraries that come with EnglishScript can be used, from the folder `englishscript/libraries`. Naming any other is refused, and the message lists the libraries there are.
 - These libraries come with EnglishScript: `vulkan`, which draws shaded triangles on the graphics card (its words are described in [VULKAN.md](VULKAN.md), and `examples/gpu_triangle.english` uses it), `page`, which shows a program as a web page of panels, fields and buttons that the person can click (its words are described in [PAGE.md](PAGE.md)), `web`, which reads from and sends to web addresses (below), `service`, which answers requests from a host program (section 7.6), `system`, for files, folders and the command line (section 17.6), `random`, for repeatable randomness (section 18.6), `calculus`, `dynamics` and `tensors`, for slopes, simulations and neural networks (sections 18.12 and 18.13), `decisions`, for waiting for a person's decision (section 18.8), and `sandbox`, which runs the compiler inside a page.
 
-**What the sandbox library isolates.** A program it runs cannot write or add to a file, make a folder, save a picture or ask anyone for a decision; each is refused with a problem. It is given no model, judge, web access or input, and what it remembers in a page is put back afterwards. It is not otherwise a security boundary: through the `system` library and `Use ... chapter` it can still read files and environment values of the machine it runs on, and nothing limits how long it runs or how much memory it takes. Don't run a stranger's text with it on a machine that holds secrets.
+**What the sandbox library isolates.** A program it runs is given its own text, and nothing else. It cannot read or write a file, make a folder, read an environment value or the command line, reach the web or another program, ask a model, a judge or a person, use a chapter, or see what the program around it remembers; each is refused with a problem. Only the library operations named in `englishscript/_sandbox.py` work inside it, so a new one is refused until it is added there. It is stopped after 1,000,000 steps, 200,000 characters of output, 20 seconds of work (or 60 seconds in all), a number, text or list that grows too large, or programs run more than 3 deep. It runs on a clock of its own, so `Wait` takes no real time.
+
+The program around it may lend it a folder of chapters with `Lend the shelf "examples".`. It can then use the chapters in that folder, and still reads nothing else there or elsewhere.
+
+`Mount <source> into <panel>.` runs a program on the page under the same refusals, the same lent shelf and the same limits. The limits apply afresh to its start and to each thing that then happens: a press, a key, a timer. It stays inside the panel it is mounted in. It has a memory and a route of its own, and hears keys only while the reader is in the panel. It cannot set the title, description, theme or styles of the page around it, copy to the clipboard or download a file, and it can focus or scroll only within the panel. A dialog opens in place without blocking the page, a link to another address opens in a new tab, a picture must be written into the program as `data:image/...`, and a style cannot name an address to fetch. What it remembers lasts while the page around it is open, and not after a reload.
+
+Memory is not limited in full: one step can ask for more than the machine has. The sandbox runs inside the same process as its host, so for text from strangers on a shared machine, run the host under the operating system's own limits too.
 
 #### Asking the web
 
@@ -3450,7 +3457,8 @@ python -m englishscript my_program.english --strict-a11y
   - cases on a judge's chance that leave a gap between 0% and 100%, naming it: `No case takes a chance of more than 70% and less than 71%.` (section 7.8).
 - A warning is never given for a sentence that is refused, nor for anything that comes from a library. A warning never stops a program compiling or running.
 - With `--json`, the problems are printed as a list of objects with the fields `line`, `col`, `width`, `kind` (`"error"` or `"warning"`), `message`, `hint`, `sentence`, `file` (the file of a chapter, or `null` for the file being linted), `category` (`"spelling"`, `"punctuation"`, `"capitals"`, `"grammar"`, `"vocabulary"`, `"meaning"`, `"kinds"`, `"layout"`, `"borrowed"`, `"style"`, `"promises"` or `"running"`), `rule` (the rule to remember), `see` (the section of this document, such as `"4.1"`) and `fix`. `fix` is `null`, or, when the correction is certain, `{"line": <number>, "text": <the whole line as it should be>}`; the line may be another one than the problem's, as when the sentence under an empty block should be indented. A fix is only ever offered, never applied.
-- It ends with a tally, such as `2 things to mend: 1 of vocabulary, 1 of kinds of value. 1 suggestion.`, or `Nothing to mend: every sentence reads one way.`, and with status 1 if there is an error, and 0 otherwise, warnings included. When the only warnings are promises the compiler could not tell about, the tally says so (`No errors, but 1 promise I can't tell about (the program won't run until it can be proved).`).
+- It ends with a tally, such as `2 things to mend: 1 of vocabulary, 1 of kinds of value. 1 suggestion.`, or `Nothing to mend: every sentence reads one way.`, and with status 1 if there is an error, and 0 otherwise, warnings included.
+- **Whatever would stop the program is an error.** A promise that is broken or that the compiler can't tell about, a verb or value with no steps yet, and a broken accessibility requirement the program states are errors here as they are in `--check`. When unprovable promises are all that is wrong, the tally says so (`1 promise I can't tell about (the program won't run until it can be proved).`). A program may still be refused by one check and have other errors that only show once it is mended.
 
 ### For tools
 
@@ -3776,7 +3784,7 @@ Nothing is handed back from a strand. A strand's results are the changes it made
 
 `Let` is refused directly inside `At the same time`, because the variable would belong to a strand that ends with that sentence.
 
-`Meanwhile:` starts its block as a strand and carries on with the next sentence immediately. The program waits for remaining `Meanwhile` work before it ends; `End the program.` stops that work at its wait. A reaction or verb may start it, but it cannot appear in a `To work out` or inside a `Try` block. Unlike `At the same time`, it makes no promise that order does not matter.
+`Meanwhile:` starts its block as a strand and carries on with the next sentence immediately. The program waits for remaining `Meanwhile` work before it ends; `End the program.` stops that work at its wait. A reaction or verb may start it, but it cannot appear in a `To work out`, inside a `Try` block or inside `Whichever finishes first`: its work goes on after those have ended, when its changes can no longer be kept or put back with theirs. `At the same time` can, because its work ends with the block. A `Try` block that doesn't wait may use a verb, or set off a reaction, that starts `Meanwhile` work. If the `Try` fails, that work never starts. A `Try` block that waits, and `Whichever finishes first`, may not. A reaction that waits for stillness is dropped in the same way when the change that set it off is put back, unless an earlier change had set it off too. Unlike `At the same time`, it makes no promise that order does not matter.
 
 `Whichever finishes first:` starts each sentence in its block as a strand. The first to finish without a problem wins, and the others are abandoned at their waits. Only the winner's held changes are applied; things said, asked or written by losing strands remain. If every strand fails, the last problem is raised. Strands may change the same things, but may not read what another strand changes. A strand that finishes without waiting wins before the next begins.
 
@@ -4308,7 +4316,7 @@ Every promise gets one of three answers:
 
 - **Holds**: proved for every case. A promise that is never reached on any path is marked as `(never reached)` by `--prove`, `--explain` and `--lint`.
 - **Doesn't hold**: refused with a concrete counterexample showing the values that break it. A counterexample about a judge is checked by replaying the program before it is shown.
-- **I can't tell**: refused when the program is run or tested, naming what stopped the proof (such as multiplying two unknowns, a loop without `Each time round`, or exceeding the limits of 256 ways through the sentences or 64 unknowns). In `--lint` and the playground, "I can't tell" is a warning so the rest of the file can still be checked while you write.
+- **I can't tell**: refused when the program is run or tested, naming what stopped the proof (such as dividing by an unknown, a loop without `Each time round`, or exceeding the limits of 1,024 ways through the sentences or 10,000 unknowns). `--lint` reports it as an error too, and still checks the rest of the file.
 
 To inspect every promise and every proved `never` or `always` rule without running the program:
 
@@ -4325,9 +4333,9 @@ python -m englishscript my_program.english --certificate --format markdown
 ```
 
 - `--write-case` saves the first failing case: a replayable transcript for `Judge` failures (usable with `--model replay:case.txt`) or plain-English case notes for verb and value failures.
-- `--write-cases` saves every promise that failed or couldn't be decided, in order. Each case has the promise, where it stands, the typed inputs and starting values that break it, any recorded judge or model answers, and what was seen when it was run. Fractions, currencies and missing values are kept exactly. `assumed` lists the inputs the proof left open, which are filled with plain values. The case's `status` is `reproduced` when running it broke the promise, `symbolic only` when it couldn't be run or didn't break it, `inconclusive` when the prover couldn't tell, and then no inputs are given, or `private` when it would show private data, which is left out.
-- `--recheck-cases` runs those cases against the program as it is now, with nothing asked, sent or written. A case `still fails`, `holds`, is `unmatched` because its promise, verb or roles are gone or different, is `skipped` with a reason, or is `inconclusive` because it didn't finish. A case that holds is one input, not a proof. The exit status is 0 when every case holds, 1 when any still fails or the program or the file of cases can't be read, and 3 when none fails but some couldn't be judged. Add `--json` for data.
-- `--recheck-cases FILE --as-examples` prints each reproduced case as an `Example` (section 7.4) to review and add to the program. A promise among the program's own sentences becomes one too, when verbs are called just before it: the example sets back what the program had changed by then, repeats those sentences and checks the promise. Otherwise the reason is printed. It changes no file. The exit status is 0 when it printed any.
+- `--write-cases` saves every promise that failed or couldn't be decided, in order. Each case has the promise, where it stands, the typed inputs and starting values that break it, the replies of the judge, the model or a person, and what was seen when it was run. A person's replies are not kept when the program holds private data. Fractions, currencies and missing values are kept exactly. `assumed` lists the inputs the proof left open, which are filled with plain values. The case's `status` is `reproduced` when running it broke the promise, `symbolic only` when it couldn't be run or didn't break it, `inconclusive` when the prover couldn't tell, and then no inputs are given, or `private` when it would show private data, which is left out.
+- `--recheck-cases` runs those cases against the program as it is now, with nothing asked, sent or written. A kept reply goes to the same question. A question the case has no reply for makes it `skipped`. When a case is about a verb, any questions the program's own sentences ask before it get plain replies, such as `0`. A case `still fails`, `holds`, is `unmatched` because its promise, verb or roles are gone or different, is `skipped` with a reason, or is `inconclusive` because it didn't finish. A case that holds is one input, not a proof. The exit status is 0 when every case holds, 1 when any still fails or the program or the file of cases can't be read, and 3 when none fails but some couldn't be judged. Add `--json` for data.
+- `--recheck-cases FILE --as-examples` prints each reproduced case as an `Example` (section 7.4) to review and add to the program. A promise among the program's own sentences becomes one too, when verbs are called just before it: the example sets back what the program had changed by then, repeats those sentences and checks the promise. Otherwise the reason is printed. An example can't list a person's reply, so a case that needs one is not written. It changes no file. The exit status is 0 when it printed any.
 - `--prover {simplex,lean,auto}` selects the built-in simplex prover (default), Lean 4, or automatic Lean 4 escalation for obligations the built-in prover cannot settle. `--emit-lean FILE` writes a self-contained core Lean 4 module for the program's definitions and promises. With `--prover lean` or `--prover auto`, `--model SPEC` lets a model suggest proof steps that Lean could not find; Lean checks every suggestion, and steps outside a fixed list of proof words never reach Lean.
 - `--certificate` emits a tiered Guarantee Certificate (with `--format markdown`, `json`, `openapi`, or `mcp-tools`). Add `--strict-guarantees` (with `--prove` or `--certificate`) to exit non-zero if any guarantee relies on an assumption or declassification, and `--allow-assumptions [FILE]` to allow all assumptions or only those listed in `FILE`.
 
@@ -4354,7 +4362,7 @@ python -m englishscript check-tests counter.english --limit 20 --json
 python -m englishscript check-tests counter.english --only 8f14350777ca
 ```
 
-- Every promise and example must pass first. The changes are to verbs, worked-out values, reactions, adjectives defined with `when`, and `never` and `always` rules, in the program and in every chapter it uses: an amount one larger, a comparison one step off or turned round, `and` for `or`, and a step or a rule left out. Promises, conditions for working, examples and test data are never changed. No file is written, nothing is sent and no model is asked.
+- Every promise and example must pass first. The changes are to verbs, worked-out values, reactions, adjectives defined with `when`, and `never` and `always` rules, in the program and in every chapter it uses: an amount one larger, a comparison one step off or turned round, `and` for `or`, and a step or a rule left out. Promises, conditions for working, examples and test data are never changed. In structured English, a sentence that the compiler rewrites before reading it is left as it is. No file is written, nothing is sent and no model is asked.
 - `caught by a promise`, `caught by a rule` and `caught by an example` name the line that noticed. `same behavior` means a proof shows the answer is the same for every input the verb accepts. `survived` means an example reached the line and nothing differed. `unreached` means no example reached it. An adjective or a rule that nothing noticed always says `survived`, because it isn't known which examples used it. A rule left out is noticed only by an example that expects a refusal. `invalid edit` was refused by the compiler. `timeout` and `unknown` say nothing either way.
 - Each change has an id made from the exact program and its chapters. `--only ID` tries it again, and says so when the program has changed. The same `--seed` chooses the same changes.
 - Work stops after `--max-seconds` (60 unless given). The exit status is 0 when every change tried was caught or harmless, 1 when one survived or was unreached or there is no passing program to start from, and 3 when none was missed but some were not settled, or none was caught.
@@ -4610,6 +4618,45 @@ To bridge complete collect a sale (Source's sale):
 - Private properties, permissions, and verbs that use a model, a judge, the web or files are refused. Each chapter joins one verb to one other. Longer exchanges, in which the programs wait for each other, are not worked out.
 
 Without `--adapter`, `--connect` only reports.
+
+### Changing one input may never change what is named
+
+A verb or a worked-out value may say, at its head, that changing one input makes no difference to what you name:
+
+```englishscript
+A customer has a nickname (text) and a total (number).
+
+To work out the price (number) of a customer:
+  Changing only the customer's nickname may never change the answer.
+  The answer is the customer's total.
+```
+
+After `Changing only` name one or more properties of what is given, or a plain value given to it, joined by `and`. After `may never change` name what must stay the same, joined by commas, `and` or `or`, on the same line or one to a line in a block:
+
+- `the answer`
+- a property of what is given, such as `the customer's total`
+- `whether the customer is approved`
+- a variable of the program, such as `the total`
+- `the number of notices`
+- `what is said`
+
+The claim is about two runs that differ in nothing but what you named: the same other inputs, the same state, the same draws. Whether the run goes through is always compared as well, so a failure on one side is a difference, and so is ending the program on one side.
+
+This is about what happens, not about what is read. A branch on the nickname that gives the same answer both ways is allowed here. `The answer may never depend on the customer's nickname.` is the stricter rule that refuses the reading itself, and a private property stays private whatever this rule finds.
+
+The result is one of three:
+
+- **Holds.** Nothing the program does can carry the change to what is named, or every path of a verb that only decides its answer was compared.
+- **Doesn't hold.** Two cases were run and differed. The message gives both, unless the program holds private data, when no value of either case is shown. `--write-cases` saves the pair and `--recheck-cases` runs both again.
+- **I can't tell.** For example, no two different inputs are allowed, the verb asks a model or a person, or it loops or changes things so that its paths can't all be compared. Trying many pairs and finding no difference is not taken as proof.
+
+The sentences are read first, and the program is run to look for two such cases only when reading can't settle the claim, or when it isn't plain that two different inputs are allowed. The search stops after 150 pairs or 100,000 sentences carried out, never after a length of time, so one program always gets one answer.
+
+A program that loads a library, `random` included, or that reaches outside itself is never run for this. If reading settles the claim but a rule or a condition might forbid two different inputs, the result is Holds, and the certificate says that it takes for granted that two exist.
+
+Comparing path by path works within one definition. A branch on the nickname that gives the same answer both ways is shown to hold when it is written in the verb or worked-out value that makes the claim. The same branch inside a helper gives I can't tell.
+
+Time taken and memory used are not compared.
 
 ## 16. Application-scale types, components, and browser async
 
@@ -4902,7 +4949,7 @@ Set Badge One's code to "B-2".
 - **Capability and effect declarations:** At the head of a verb block, declare an allow-list (`This verb may ask a judge.`, `This verb may ask a model.`, `This verb may contact the web.`, `This verb may write files.`, `This verb may talk to the user.`) and/or explicit denials (`This verb uses no network.`, `This verb asks no judge.`, `This verb asks no model.`, `This verb asks no judge or model.`, `This verb writes no files.`, `This verb produces no external effects.`). When any `This verb may ...` line is present, only the listed categories are permitted. Violations are caught statically across the full call graph and triggered `Whenever` reactions.
 - **Constrained model generation (`where`):** `Ask the model <question> [about <state>] and let [the] <name> (<type>) be the reply where <condition>.` checks `<condition>` deterministically in System 0 (retrying up to 2 more times with a plain-English complaint on mismatch, or raising `a bad reply`), refuses protected data inside `<condition>`, and assumes `<condition>` in System 3 immediately afterwards.
 - **Data disclosure boundaries (`private` / `confidential`):** Marking a stored property, record field, or tagged-union payload `private` or `confidential` (exact synonyms) tracks protected values statically through expressions, local variables, loops, verbs, and worked-out values. Non-private properties on the same thing remain readable (`customer's full title`), while protected values are statically refused at external disclosure sinks (`Judge`, `Ask the model`, `Ask the web`, `Send`, file writes, `the json of`, `Fail because`, and non-private storage).
-- **What happens only because of private data:** Whether something happens can tell as much as a value, so it counts as private too. A reaction to a private change, to an adjective worked out from private data, or to private knowledge expiring, may change only private data. `Keep` can't store a private condition in an adjective. A `never` or `always` rule about a private property, and `No two ... may have the same` private property, make it private whether a change succeeds. So does a step that can fail on private data, such as dividing by it, wherever it is written: in the block, or in a verb, a worked-out value, an adjective, a reaction or a `Continuously` sentence that the block uses. A `Try:` that could fail that way may not change public data or send anything, in its block or in `If that fails:`, and what `Look ahead` picks among options that could is private. Two things are still allowed, because every run does the same whatever the private data is. A change inside a `Suppose:` never lasts. A send written directly in the `Try:`, before anything that can fail on private data, is always made. This holds only when the `Try:` keeps its failure: `If that fails:` handles every kind of problem, and its handlers have no `Fail`, ending or stopping sentence, run no verb and use nothing that can fail on private data. It does not hold for a send inside a loop, or when the `Try:` is repeated, has a condition, or has a private time limit. One limit remains: a failure with no `Try:` stops the program, so the sends that would have followed do not happen. Someone who sees them missing can tell that it failed.
+- **What happens only because of private data:** Whether something happens can tell as much as a value, so it counts as private too. A reaction to a private change, to an adjective worked out from private data, or to private knowledge expiring, may change only private data. `Keep` can't store a private condition in an adjective. A `never` or `always` rule about a private property, and `No two ... may have the same` private property, make it private whether a change succeeds. So does a step that can fail on private data, such as dividing by it, wherever it is written: in the block, or in a verb, a worked-out value, an adjective, a reaction or a `Continuously` sentence that the block uses. A `Try:` that could fail that way may not change public data or send anything, in its block or in `If that fails:`, and what `Look ahead` picks among options that could is private. Two things are still allowed, because every run does the same whatever the private data is. A change inside a `Suppose:` never lasts. A send written directly in the `Try:`, before anything that can fail on private data, is always made. This holds only when the `Try:` keeps its failure: `If that fails:` handles every kind of problem, and its handlers have no `Fail`, ending or stopping sentence, run no verb and use nothing that can fail on private data. It does not hold for a send inside a loop, or when the `Try:` is repeated, has a condition, or has a private time limit. A failure with no `Try:` stops the program, so what would have been sent afterwards shows whether it happened. A send that comes after something that can fail on private data is therefore refused, as it is after `If Ann's code is 0: End the program.`. This counts a broken private rule, a verb or reaction that can fail, and an earlier round of a loop. Put the step in a `Try:` whose `If that fails:` carries on, so the same is sent either way. A step is not counted when what is known rules the failure out: a division or wait inside an `If` or after an `Otherwise` that excludes the failing value, after a `works only when`, or under a rule on the property, with nothing in between that could change it; a change that no rule can refuse, such as adding to an amount that is never less than $0; and a wait on a stored time that is only ever given lengths written out. A call under a private condition to a verb that can fail still counts. A `Whenever everything has settled:` block runs only at the end of a turn that changed something. When such a block changes public data or sends, private data may not decide whether, or when, anything changes in a turn. In a verb, first make a change that always happens, and the block runs either way.
 - **Which one private data picked:** Changing a thing tells which thing it was. So a thing picked by private data, such as the first of the members ordered by a private property, can't be changed, marked or removed (except for its private properties), and can't be stored in a property that isn't private, even a property that holds things with private properties. A thing you name, such as `Ann`, is as before. A simulation length or step that comes from private data is refused, since what changes shows it. A failed `Expect` or `For example` about private data shows no value in a test report. A property of a thing that may never leave its place may be worked out from itself.
 - **Atomic blocks (`Together as one change:`):** Snapshots mutable world state (things, properties, adjectives, collections, uniqueness indices, component parts, variables, and PRNG state) on entry and atomically rolls back every change if any recoverable problem arises inside the block, whether or not an enclosing `Try:` catches it. External effects, waiting, and concurrency are statically refused inside `Together as one change:` (directly or transitively).
 
@@ -5924,6 +5971,94 @@ Say actual.
 
 This works for a number, or for a record of numbers and text, with linear constraints. Text is copied as it is. A record with a choice or a yes-or-no field needs `using`, because numbers can't show that an imagined approval is real. If nothing fits, the program raises a recoverable problem.
 
+#### Weigh likely outcomes before choosing
+
+`Imagine <what> over <n> days:` states what a choice costs today, what each later event costs or contributes, and how likely each combination of events is. `Call the forecast <name>.` names the result.
+
+```englishscript-standalone
+Use structured English.
+Imagine declining the upgrade over 90 days:
+  Spend $0 today.
+  Within 7 days, each contact costs $5.
+  Within 90 days, a return contributes $50.
+  Consider these outcomes:
+    40% return without a contact.
+    20% return with one contact.
+    20% have one contact without a return.
+    20% have neither.
+  Call the forecast standard service.
+Imagine granting the upgrade over 90 days:
+  Spend $8 today.
+  Within 7 days, each contact costs $5.
+  Within 90 days, a return contributes $50.
+  Consider these outcomes:
+    70% return without a contact.
+    10% return with one contact.
+    10% have one contact without a return.
+    10% have neither.
+  Call the forecast express service.
+Say the expected contribution of standard service.
+Say the expected contribution of express service.
+Say the worst contribution of express service.
+Say the loss chance of express service.
+Compare standard service and express service over 90 days:
+  Spend at most $8 today.
+  Prefer the greatest expected contribution.
+  When tied, prefer the lower cost today.
+  If still tied, ask for review.
+  Call the recommendation the preferred service.
+Say the choice of the preferred service or else "review".
+#> $28
+#> $31
+#> -$13
+#> 20%
+#> express service
+```
+
+- A forecast has these properties: `expected contribution`, `worst contribution`, `best contribution`, `loss chance`, `cost today`, `later contribution`, `later cost`, `breakdown` (text), `gap` (text, if any) and `workings` (the same facts as JSON text). `Say <forecast>.` shows the breakdown.
+- A row of the table is a chance and what happens: `have`, then events with counts (`a`, `one`, `two`, `2`, `no`), joined by `with`, `and` or commas, `without a <event>`, or `neither` or `nothing`. `on day 60` places an event, which must fall inside its window. Every event needs its `Within` sentence; one that costs nothing still has one, such as `each refund costs $0`.
+- The chances total exactly 100%. Nothing is scaled up to fill a gap, and two marginal rates are never multiplied into a joint table: write the joint table.
+- A chance or an amount may be `if any`, such as an estimate's `chance` or `mean`. When one is missing the forecast is incomplete: `gap` says why and its totals are `nothing`.
+- A table has at most 64 rows. A total that comes to a fraction of a cent is a recoverable problem.
+- The result is imagined, so it takes `Adapt` to act on it. A forecast changes nothing, spends no allowance and reaches nothing outside.
+
+`Compare <forecast> and <forecast> over <n> days:` chooses between forecasts over the same days in the same currency. Its `choice` is the winner's name, or `nothing` when none may be chosen; `reason` shows each option and why any was left out.
+
+- `Require every outcome to have a <event>.` or `to have no <event>.` rules an option out if any outcome with a chance above 0 breaks it, however good its average.
+- `Spend at most <money> today.` rules out options that cost more, whatever they are expected to earn later.
+- An incomplete forecast makes the whole answer `nothing`, since its value isn't known.
+- What may not decide a remedy, such as a tone, is said with `A <kind>'s <property> may never depend on <thing>.`, which refuses the program before it runs.
+
+To see where the choice turns, write the chances with a percentage and vary it:
+
+```englishscript-standalone
+Use structured English.
+Let the express return rate be 80%.
+Imagine declining the upgrade over 90 days:
+  Spend $0 today.
+  Within 90 days, a return contributes $50.
+  Consider these outcomes:
+    60% have a return.
+    40% have nothing.
+  Call the forecast standard service.
+Imagine granting the upgrade over 90 days:
+  Spend $8 today.
+  Within 90 days, a return contributes $50.
+  Consider these outcomes:
+    the express return rate have a return.
+    (100% - the express return rate) have nothing.
+  Call the forecast express service.
+Compare standard service and express service over 90 days:
+  Prefer the greatest expected contribution.
+  When tied, prefer the lower cost today.
+  Call the recommendation the preferred service.
+Explain when the choice of the preferred service changes as the express return rate varies from 60% to 90%, and let the turning point (text) be the explanation.
+Say the turning point.
+#> The choice turns at 76% of the express return rate: standard service below it and express service above it. At exactly 76% the best are worth $30 and the choice is standard service; the lower side includes equality. Only the chances written with it vary; everything else is held as stated.
+```
+
+The turning point is exact: chances may use the varied percentage only with `+` and `-`, amounts may not use it, and the table must still total 100%. Anything else is reported as not worked out, apart from the recommendation itself.
+
 #### Challenge actions with repeatable attacks
 
 The challenge tool checks promises, runs seeded action sequences, and reports counterexamples that it actually executed. It distinguishes a proved-immune promise from one that merely survived the sampled sequences.
@@ -6053,7 +6188,7 @@ With a test listener that reports 10 input tokens and 10 output tokens under its
 `This verb spends <money>.` declares a charge. Each use takes it from the active allowance and from the delegated limit of an `Authorize ... up to` sentence.
 
 - A simulated run (`Suppose:`, `Imagine`, `Look ahead`, `Consider these possibilities:`, a replay, or the run a trial compares against) never touches the real allowance. It is still limited by what remains, so it can't afford what reality couldn't. The possibility that is carried out is charged.
-- A charge is given back when the work it paid for is put back, by `Undo` or by a failed `Try`.
+- A charge is given back when the work it paid for is put back, by `Undo` or by a failed `Try`, or thrown away: by a strand that loses or fails a race, a winner whose changes would break a rule, a worker given up, or a program that ends while the work is still held.
 - If the verb also does something outside the program that can't be undone, such as asking a model, a failed `Try` keeps its charge. `Undo` gives it back only after the verb's compensation has run.
 - Money really spent outside, such as reported model usage, is never given back.
 - Anyone can read what remains of an allowance, and can see which later charge fails. So a charge or a limit can't come from private data, a charging verb can't be called because of it, and a `Try:` whose failing depends on it can't charge. A private limit is allowed only on a block that calls no verb and asks nothing that costs money, since nothing then shows what the limit was.
@@ -7741,6 +7876,47 @@ Say the number of items in fixes.
 A rule about a historical property (`A worker's salary is never more than $60.`) is about the current value, and every dated `Set` or `Correct` that changes it is checked. Such a property can't be dated ahead of today, because nothing would check the rule when the date came.
 
 History is never rewound. `Restore the world` or a patch across a dated change is a patch conflict.
+
+#### Estimate how often something followed
+
+An estimate counts what happened after comparable cases, each over the same number of days:
+
+```text
+Let the return rate be an estimate, as known on the review date:
+  Follow each order whose remedy is "express" for 90 days from its sent day, entered on its entry day.
+  Look for purchases whose source is the order, dated by their day and entered on their entry day.
+  The records are complete through the covered date.
+  Require at least 30 cases.
+```
+
+- **A case** is one thing of the kind after `Follow each`. A record belongs to it through the property the `Look for` sentence names, such as `whose source is the order`.
+- **The window** starts the day after the case's own day and includes the last day. A case counts only when its whole window has passed, by the date it is known on and by the day the records are complete. Until then it is `waiting`, whether or not something has already happened.
+- **Each case counts once** for the chance, however many records it has.
+- **What is known** is what was entered by the date after `as known on`. A record entered later doesn't change an estimate made as known before it, and an estimate known later counts it. `purchases whose entry day is more than the review date` lists what arrived since.
+- **Too few cases** give no chance: it is `nothing`, never zero, and `the return rate's reason` says why. `the return rate's chance or else 25%` states your own assumption where you use it.
+
+The value has these properties: `chance` (percent, if any), `mean` (money, if any), `cases`, `matched` (cases with at least one record), `amount` (their total), `waiting`, `late` (counted cases whose entry day is after their own day, so what was written about them was written after they began), `days`, `known`, `horizon` (the last day any window was judged by), `reason`, `changes` and `assumption`.
+
+An estimate takes the records and their entry days as written, and its `assumption` says so. To check that against an earlier review made in the same run, add this sentence to the later one:
+
+```text
+  List what arrived since the first review as the arrivals.
+```
+
+`the arrivals` then lists the records entered after the first review was known, up to this one's date, that fall in a case's window. The later review's `changes` counts them and the cases that have been added, and says whether the first review would still come out the same. If it would not, a case or record dated before it was added, removed or given another date after it was made. Both reviews must follow the same cases for as long, and look for and average the same records.
+
+For money, add one of these sentences after `Look for`:
+
+```text
+  Average the value of those purchases for each order.
+  Average the value of those purchases for each order that has one.
+```
+
+The first is the mean over every case. The second is the mean over only the cases with a record, and needs at least the required number of those. The mean is rounded to the nearest cent, while `amount` and the counts stay exact.
+
+So that an estimate can be made again, the days, the link, the amount and the properties that choose the cases must be `permanent`. Cases are chosen by permanent properties compared with values written out, joined with `and whose`: a filter that rests on something learned later, such as an adjective or a list made from what happened, is refused. Correct a record by entering another: removing one changes what an earlier estimate would count. No sentence writes a permanent property after its thing is made, so only a record entered late (counted in `late`) can carry hindsight.
+
+An estimate is a rate seen in a group. It is not verified evidence, `--prove` doesn't treat it as known, and the difference between two groups doesn't show what a remedy causes. An estimate made from private properties is private. See [the two remedies](../examples/service_desk/late_delivery_remedies.english).
 
 #### Forget an optional field
 

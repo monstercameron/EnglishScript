@@ -451,7 +451,8 @@ def mark(category, where, sentence, col, width, message, hint, rule, see, fixed,
     out += ["", "  " + message]
     if hint:
         out.extend("  " + h for h in hint.split("\n"))
-    if fixed is not None and correction is None and fixed.strip() not in (hint or ""):
+    if fixed is not None and correction is None and fixed.strip() not in (hint or "") \
+            and fixed.strip() != (sentence or "").strip():
         out.append("  Write: " + fixed.strip())
     out.extend("  " + note for note in notes)
     if rule:
@@ -514,16 +515,7 @@ class EnglishError(Exception):
         if found is None:
             return None
         line, text = found if isinstance(found, tuple) else (self.line, found)
-        if line is None:
-            return None
-        if line.source_map is None:
-            number = line.number
-        else:
-            origin = line.original_at(0, len(line.text))
-            if origin is None or origin.synthetic:
-                return None
-            number = origin.line
-        return {"line": number, "text": text}
+        return line.corrected(text) if line is not None else None
 
     def render(self, filename=None, location=True):
         lang = (
@@ -541,7 +533,7 @@ class EnglishError(Exception):
             if self.line.source_map is None:
                 line_number, sentence, col, width = self.line.physical_at(self.col, self.width)
             else:
-                original = self.line.original_at(self.col, self.width)
+                original = self.line.marked_at(self.col, self.width)
                 if original is not None:
                     line_number = original.line
                     sentence = self.line.source_map.line_text(original.line)
@@ -562,7 +554,7 @@ class EnglishError(Exception):
             notes.append(f"({chapter.title[:1].upper() + chapter.title[1:]} is used at "
                          f"{place(used, filename)}: {used.text.strip()})")
         fix = self.fix
-        fixed = fix["text"] if fix is not None and self.line is not None and fix["line"] == self.line.number \
+        fixed = fix["text"] if fix is not None and self.line is not None and fix["line"] == line_number \
             and not isinstance(self.fix_text, tuple) else None
         return mark(self.category, where if location else None, sentence, col, width, self.message,
                     self.hint, self.rule, self.see, fixed, notes=notes)
@@ -646,6 +638,7 @@ class Line:
     after: object = field(default=None, repr=False)
     question: bool = False
     end_number: int = 0
+    depth: int = None  # how far in it stands when it was indented with tabs, in spaces
     segments: list = field(default_factory=list, repr=False)
     source_map: object = field(default=None, repr=False)
     source_offsets: list = field(default_factory=list, repr=False)
@@ -664,6 +657,38 @@ class Line:
         phys_col = min(len(phys_raw), phys_indent + max(0, col - j_start))
         return phys_num, phys_raw, phys_col, max(1, width or 1)
 
+    def corrected(self, new):
+        """{"line": number, "text": the line its author wrote with this correction made}, or None when a
+        front end rewrote the sentence and the words to change were not all written there."""
+        if self.source_map is None:
+            return {"line": self.number, "text": new}
+        if getattr(self.source_map, "language", None):
+            whole = self.original_at(0, len(self.text))
+            return {"line": whole.line, "text": new} if whole is not None and not whole.synthetic else None
+        old = self.raw if self.raw is not None else self.text
+        shared = min(len(old), len(new))
+        start = next((k for k in range(shared) if old[k] != new[k]), shared)
+        kept = next((k for k in range(shared - start) if old[-k - 1] != new[-k - 1]), shared - start)
+        end = len(old) - kept
+        if self.segments or end == start == 0:
+            return None
+        origin = self.original_at(start, end - start) if end > start else self.original_at(start - 1)
+        row = self.source_map.line_text(origin.line) if origin is not None and not origin.synthetic else None
+        if row is None:
+            return None
+        at = origin.column if end > start else origin.column + 1
+        return {"line": origin.line, "text": row[:at] + new[start:len(new) - kept] + row[at + end - start:]}
+
+    def marked_at(self, col, width=1):
+        """original_at for the mark of a problem: words that were not in the text as written are
+        marked at the nearest of their line that were."""
+        found = self.original_at(col, width)
+        if found is not None or self.source_map is None or col is None:
+            return found
+        places = [self.original_at(at) for at in range(len(self.source_offsets))]
+        written = [(abs(at - col), at) for at, place in enumerate(places) if place is not None and not place.synthetic]
+        return places[min(written)[1]] if written else self.original_at(None)
+
     def original_at(self, col, width=1):
         if self.source_map is None:
             return None
@@ -680,7 +705,10 @@ class Line:
         if col < 0:
             return None
         if col >= len(self.source_offsets):
-            return self.source_map.locate(len(self.source_map.text), 0)
+            last = self.original_at(len(self.source_offsets) - 1) if self.source_offsets else None
+            if last is None or last.synthetic:
+                return last
+            return type(last)(last.line, last.column + last.width, 0)
         offsets = self.source_offsets[col:min(len(self.source_offsets), col + max(1, width))]
         if not offsets or offsets[0] is None:
             return None
@@ -886,6 +914,40 @@ def _contraction(text, pos):
     return start, end, word, full
 
 
+def _lone_quote(text, pos, line, end):
+    """The problem of a quote with no partner: a text that never ends, or one that never began."""
+    if pos > 0 and not text[pos - 1].isspace() and text[pos - 1] != "(" and (
+            pos + 1 >= len(text) or not text[pos + 1].isalnum()):
+        return EnglishError("This quotation has no opening quote.", line, pos, 1,
+                            'A text starts with a " too, where its words begin.', teach="quotes")
+    body, fix = text.rstrip(), None
+    whole = len(text[:pos].split()) == 1
+    if end == len(text) and "#" not in body[pos:] and len(body) > pos + 1 and (body[-1] not in ".:," or whole):
+        fix = swap(line, 0, len(body), body + '"')
+    return EnglishError("This quotation has no closing quote.", line, pos, 1,
+                        'A text ends with a second ", where its words end.', teach="quotes", fix=fix)
+
+
+PAIRS = {"[": "]", "{": "}", "<": ">"}
+TYPE_IN_BRACKETS = re.compile(r"[\[{<]\s*((?:number|money|text|percent|date|time|yes or no|(?:list|set) of [a-z ]+)(?:, if any)?)\s*[\]}>]")
+
+
+def _other_brackets(text, pos):
+    """The hint for "[...]" or "{...}" written where round brackets belong, or None."""
+    close = text.find(PAIRS[text[pos]], pos + 1)
+    inside = text[pos + 1:close].strip() if close > pos else ""
+    if not inside or any(ch in inside for ch in '"[]{}<>()'):
+        return None
+    before = text[:pos].split()
+    if pos > 0 and text[pos - 1].isalnum():
+        return f'An item of a list is found by its place, from 1: "item 1 of {before[-1]}".'
+    if "," in inside or before and before[-1].lower() in ("be", "to", "is", "=") and text[close + 1:].strip() in ("", "."):
+        items = [item.strip() for item in inside.split(",") if item.strip()]
+        listed = " and ".join(filter(None, (", ".join(items[:-1]), items[-1])))
+        return f'A list is written out in words: "a list of {listed}".'
+    return f'EnglishScript has round brackets only: write "({inside})".'
+
+
 def _symbol_advice(text, pos, line):
     """(message, hint, rule, start, width, fix) for a character EnglishScript doesn't
     use, often borrowed from another programming language."""
@@ -917,6 +979,17 @@ def _symbol_advice(text, pos, line):
             'Write "EnglishScript 1.25." on the first line of the file.',
             "sentence_form", pos, 1, None,
         )
+    if ch in "[{" and text.count('"') % 2:
+        lone = _lone_quote(text, text.rindex('"'), line, len(text))
+        if "opening" in lone.message:
+            return lone.message, lone.hint, "quotes", lone.col, 1, None
+    if ch in PAIRS:
+        hint = _other_brackets(text, pos)
+        if hint:
+            typed = TYPE_IN_BRACKETS.match(text, pos)
+            fix = swap(line, pos, typed.end(), f"({typed[1]})") if typed else None
+            where = " outside quotes" if ch == "{" else " for brackets" if ch == "<" else ""
+            return f'EnglishScript doesn\'t use "{ch}"{where}.', hint, "marks", pos, typed.end() - pos if typed else 1, fix
     if ch in "{}":
         return (
             f'EnglishScript doesn\'t use "{ch}" outside quotes.',
@@ -989,16 +1062,14 @@ def tokenize(text, line, start, end, partial=None, *, math_symbols=False):
                 pos += 1
                 continue
             if text[pos] == '"':
-                body = text.rstrip()
-                fix = swap(line, 0, len(body), body + '"') if end == len(text) else None
-                raise EnglishError("This quotation has no closing quote.", line, pos, 1,
-                                   'A text ends with a second ", where its words end.', teach="quotes", fix=fix)
+                raise _lone_quote(text, pos, line, end)
             message, hint, rule, at, width, fix = _symbol_advice(text, pos, line)
             raise EnglishError(message, line, at, width, hint, teach=rule, fix=fix)
         kind, raw = m.lastgroup, m.group()
         if math_symbols and raw == "Σ" and re.match(r"\s*(?:\(|[^\W\d_]\w*\s+∈)", text[m.end():end]):
             kind = "MATH"
-        if not math_symbols and (kind in ("MATH", "MATH_DOMAIN", "DEGREE") or raw in ("[", "]")):
+        if not math_symbols and (kind in ("MATH", "MATH_DOMAIN", "DEGREE") or raw in ("[", "]")
+                                 or raw == "<" and TYPE_IN_BRACKETS.match(text, pos)):
             message, hint, rule, at, width, fix = _symbol_advice(text, pos, line)
             raise EnglishError(message, line, at, width, hint, teach=rule, fix=fix)
         if kind in ("NUMBER", "MONEY", "PERCENT") and "," in raw and raw.lstrip("$€£¥").startswith("0"):
@@ -1182,8 +1253,9 @@ def read_source(source, library=None, problems=None, unit=None, source_map=None,
             lines[-1].after = line
         lines.append(line)
         if "\t" in text[:indent]:
-            report(EnglishError("This line is indented with a tab.", line, 0, indent,
-                                "Indent it with spaces instead.", teach="tabs"))
+            line.depth = _tab_depth(line, written)
+            report(EnglishError("This line is indented with a tab.", line, 0, indent, "Indent it with spaces instead.",
+                                teach="tabs", fix=None if joined_any else swap(line, 0, indent, " " * line.depth)))
             line.broken = True
         words = text.split()
         if text.endswith("?") and words[0].lower() in QUESTION_WORDS:
@@ -1287,46 +1359,72 @@ def _raise(error):
     raise error
 
 
+def _tab_depth(line, written):
+    """The spaces that the tabs in front of a line stand for: each is one step of the file's own blocks."""
+    gap = line.text[:line.indent]
+    steps = [_indent_of(entry[2]) for entry in written if entry[2][:1] == " "]
+    return gap.count("\t") * min(steps, default=2) + gap.count(" ")
+
+
+def _depth(line):
+    return line.indent if line.depth is None else line.depth
+
+
+def _moved(line, depth):
+    """The line with its indent changed, or None for a sentence that goes on over several lines."""
+    return None if line.segments else swap(line, 0, line.indent, " " * depth)
+
+
 def _nest(lines, report=_raise):
     root = []
     stack = [(0, root)]  # (indent, the list sentences at that indent go into)
     prev = None
     for line in lines:
+        depth = _depth(line)
         if prev is None:
-            if line.indent:
+            if depth:
                 report(EnglishError("The first sentence of a file starts at the left edge, with no spaces "
-                                    "in front of it.", line, 0, line.indent, teach="indent"))
-                stack = [(line.indent, root)]
-        elif line.indent > prev.indent:
-            if prev.terminator != ":":
+                                    "in front of it.", line, 0, line.indent, teach="indent", fix=_moved(line, 0)))
+                stack = [(depth, root)]
+        elif depth > _depth(prev):
+            if prev.terminator != ":" and not _answers(prev, line):
+                alone = line.after is None or _depth(line.after) <= _depth(prev)
                 report(EnglishError(
                     "This line is indented, but the sentence above it does not open a block.",
                     line, 0, line.indent,
                     hint="If it belongs to the sentence above, end that sentence with a colon.\n"
                          "If not, take away the spaces in front of this line.",
-                    teach="stray_indent",
+                    teach="stray_indent", fix=_moved(line, _depth(prev)) if alone and not _line_is_opener(prev) else None,
                 ))
                 prev.stray = True  # its "block" is never compiled
-            stack.append((line.indent, prev.children))
+            stack.append((depth, prev.children))
         else:
-            while len(stack) > 1 and stack[-1][0] > line.indent:
+            levels = sorted({level for level, _ in stack}, key=lambda level: abs(level - depth))
+            while len(stack) > 1 and stack[-1][0] > depth:
                 stack.pop()
-            if stack[-1][0] != line.indent:
+            if stack[-1][0] != depth:
+                near = len(levels) < 2 or abs(levels[0] - depth) < abs(levels[1] - depth)
                 report(EnglishError(
                     "This line does not line up with any sentence above it.",
                     line, 0, max(1, line.indent),
                     "Start it in the same column as the sentences of the block it belongs to.",
-                    teach="indent",
+                    teach="indent", fix=_moved(line, levels[0]) if near else None,
                 ))
-                if line.indent < stack[0][0]:
-                    stack[0] = (line.indent, root)
+                if depth < stack[0][0]:
+                    stack[0] = (depth, root)
                 else:  # treat this indent as one more level of the same block
-                    stack.append((line.indent, stack[-1][1]))
+                    stack.append((depth, stack[-1][1]))
         stack[-1][1].append(line)
         prev = line
-    steps = [b.indent - a.indent for a, b in zip(lines, lines[1:]) if b.indent > a.indent]
+    steps = [_depth(b) - _depth(a) for a, b in zip(lines, lines[1:]) if _depth(b) > _depth(a)]
     _check_blocks(root, report, min(steps) if steps else 2)
     return root
+
+
+def _answers(question, line):
+    """Is `line` the "Answer with" that opens the block under a "Who ...?" question?"""
+    return (question.question and question.tokens[0].is_word("who") and len(line.tokens) > 1
+            and line.tokens[0].is_word("answer") and line.tokens[1].is_word("with"))
 
 
 def _line_is_opener(line):

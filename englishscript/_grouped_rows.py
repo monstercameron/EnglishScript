@@ -1,23 +1,46 @@
-from __future__ import annotations
+"""Grouped tables: rows under a key, in order, each read by one written pattern."""
 
 import re
+from dataclasses import dataclass
 
 from ._expect_forms import map_code
+from .lexer import EnglishError
 
 
-_HEADER = re.compile(
+HEADER = re.compile(
     r"^The (?P<table>[\w ]+?) give (?P<low>\d+) to (?P<high>\d+) "
     r"(?P<plural>[\w ]+?) in order for a (?P<key>[\w ]+?) \((?P<key_type>text|number)\):$",
     re.IGNORECASE,
 )
+_QUOTED = r'"(?:[^"\\]|\\.|"")*"'
+_ENTRY = re.compile(rf"Each entry reads ({_QUOTED})\.", re.IGNORECASE)
+_GROUP = re.compile(rf"For ({_QUOTED}|-?(?:\d+(?:\.\d+)?)):", re.IGNORECASE)
+_LOOKUP = re.compile(
+    rf"Let the (?P<name>.+?) be the (?P<table>[\w ]+?) for (?P<key_expr>.+?) "
+    rf"or else fail because (?P<reason>{_QUOTED})\.",
+    re.IGNORECASE,
+)
 _FIELD = re.compile(r"\{([a-zA-Z][\w ]*)\}")
+_VALUE = r'("(?:[^"\\]|\\.|"")*"|-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)'
 
 
-def _indent(line: str) -> int:
-    return len(line) - len(line.lstrip(" "))
+@dataclass(frozen=True)
+class Table:
+    name: str
+    plural: str
+    singular: str
+    key: str
+
+    @property
+    def row_kind(self):
+        return f"{self.singular} row"
 
 
-def _singular(plural: str) -> str:
+def _words(text):
+    return " ".join(text.lower().split())
+
+
+def _singular(plural):
     words = plural.split()
     word = words[-1]
     if word.endswith("ies") and len(word) > 3:
@@ -30,140 +53,94 @@ def _singular(plural: str) -> str:
     return " ".join(words)
 
 
-def _pattern_regex(pattern: str):
-    fields = []
-    out = []
-    pos = 0
+def _table(header):
+    plural = _words(header["plural"])
+    return Table(_words(header["table"]), plural, _singular(plural), _words(header["key"]))
+
+
+def declared(lines):
+    """The grouped tables of a file, by name."""
+    headers = (HEADER.fullmatch(line.text.strip()) for line in lines if line.children)
+    return {table.name: table for table in (_table(header) for header in headers if header)}
+
+
+def _pattern(line):
+    entry = _ENTRY.fullmatch(line.text.strip())
+    if not entry or line.children:
+        raise EnglishError('A grouped table starts with an indented "Each entry reads ..." pattern.', line)
+    pattern = entry[1][1:-1].replace('""', '"')
+    fields, out, position = [], [], 0
     for match in _FIELD.finditer(pattern):
-        literal = pattern[pos:match.start()]
-        out.append(re.escape(literal))
-        field = " ".join(match.group(1).lower().split())
+        field = _words(match[1])
         if field in fields:
-            raise ValueError(f'Grouped row pattern lists the "{field}" field more than once.')
+            raise EnglishError(f'Grouped row pattern lists the "{field}" field more than once.', line)
         fields.append(field)
-        out.append(r'(?P<F%d>"(?:[^"\\]|\\.|"")*"|-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)' % (len(fields) - 1))
-        pos = match.end()
-    out.append(re.escape(pattern[pos:]))
+        out.append(re.escape(pattern[position:match.start()]) + _VALUE)
+        position = match.end()
     if not fields:
-        raise ValueError('A grouped row pattern needs at least one field in braces.')
-    regex = re.compile("^" + "".join(out) + "$", re.IGNORECASE)
-    return fields, regex
+        raise EnglishError("A grouped row pattern needs at least one field in braces.", line)
+    return fields, re.compile("".join(out) + re.escape(pattern[position:]), re.IGNORECASE)
 
 
-def _grouped_block(lines: list[str], start: int, header: re.Match):
-    header_indent = _indent(lines[start])
-    block_end = start + 1
-    while block_end < len(lines):
-        line = lines[block_end]
-        if line.strip() and _indent(line) <= header_indent:
-            break
-        block_end += 1
-    children = [i for i in range(start + 1, block_end) if lines[i].strip()]
-    if not children:
-        raise ValueError(f'Grouped table "{header.group("table")}" has no row pattern or groups.')
-    pattern_line = children[0]
-    pattern_match = re.fullmatch(r'Each entry reads ("(?:[^"\\]|\\.|"")*")\.', lines[pattern_line].strip(), re.IGNORECASE)
-    if _indent(lines[pattern_line]) != header_indent + 2 or not pattern_match:
-        raise ValueError('A grouped table starts with an indented "Each entry reads ..." pattern.')
-    pattern_text = pattern_match.group(1)[1:-1].replace('""', '"')
-    fields, row_regex = _pattern_regex(pattern_text)
-    plural = " ".join(header.group("plural").lower().split())
-    singular = _singular(plural)
-    row_kind = f"{singular} row"
-    row_plural = f"{row_kind}s"
-    key = " ".join(header.group("key").lower().split())
-    table = " ".join(header.group("table").lower().split())
-    low, high = int(header.group("low")), int(header.group("high"))
+def build(line, header):
+    """The sentences a grouped table stands for, each with the line it comes from."""
+    table = _table(header)
+    low, high = int(header["low"]), int(header["high"])
     if low < 1 or high < low:
-        raise ValueError(f'Grouped table bounds must satisfy 1 <= minimum <= maximum; got {low} to {high}.')
-    field_types = {}
-    groups = []
-    seen_keys = set()
-    row_index = 0
-    i = 1
-    while i < len(children):
-        line_index = children[i]
-        group_line = lines[line_index].strip()
-        group_indent = _indent(lines[line_index])
-        match = re.fullmatch(r'For ("(?:[^"\\]|\\.|"")*"|-?(?:\d+(?:\.\d+)?)):', group_line, re.IGNORECASE)
-        if group_indent != header_indent + 2 or not match:
-            raise ValueError(f'Expected a "For <key>:" group in grouped table "{table}".')
-        raw_key = match.group(1)
-        if header.group("key_type").lower() == "text":
-            if not raw_key.startswith('"'):
-                raise ValueError(f'The key for grouped table "{table}" must be quoted text.')
-            key_value = raw_key[1:-1].replace('""', '"')
-            key_literal = raw_key
-        else:
-            if raw_key.startswith('"'):
-                raise ValueError(f'The key for grouped table "{table}" must be a number.')
-            key_value, key_literal = float(raw_key) if "." in raw_key else int(raw_key), raw_key
-        if key_value in seen_keys:
-            raise ValueError(f'Grouped table "{table}" lists key {raw_key} more than once.')
-        seen_keys.add(key_value)
-        i += 1
-        rows = []
-        while i < len(children) and _indent(lines[children[i]]) > group_indent:
-            row_line = lines[children[i]].strip()
-            if not row_line.endswith("."):
-                raise ValueError(f'Grouped row in "{table}" must end with a period: {row_line}')
-            row_text = row_line[:-1]
-            parsed = row_regex.fullmatch(row_text)
+        raise EnglishError(f"Grouped table bounds must satisfy 1 <= minimum <= maximum; got {low} to {high}.", line)
+    if not line.children:
+        raise EnglishError(f'Grouped table "{table.name}" has no row pattern or groups.', line)
+    fields, row = _pattern(line.children[0])
+    numbered = header["key_type"].lower() == "number"
+    types, keys, rows = {}, set(), []
+    for group in line.children[1:]:
+        found = _GROUP.fullmatch(group.text.strip())
+        if not found:
+            raise EnglishError(f'Expected a "For <key>:" group in grouped table "{table.name}".', group)
+        key = found[1]
+        if numbered == key.startswith('"'):
+            kind = "a number" if numbered else "quoted text"
+            raise EnglishError(f'The key for grouped table "{table.name}" must be {kind}.', group)
+        value = float(key) if numbered else key[1:-1].replace('""', '"')
+        if value in keys:
+            raise EnglishError(f'Grouped table "{table.name}" lists key {key} more than once.', group)
+        keys.add(value)
+        for entry in group.children:
+            written = entry.text.strip()
+            if not written.endswith(".") or entry.children:
+                raise EnglishError(f'Grouped row in "{table.name}" must end with a period: {written}', entry)
+            parsed = row.fullmatch(written[:-1])
             if not parsed:
-                raise ValueError(f'Grouped row does not match its declared pattern in "{table}": {row_line}')
-            vals = {field: parsed.group(f"F{n}") for n, field in enumerate(fields)}
-            for field, value in vals.items():
-                field_type = "text" if value.startswith('"') else "number"
-                if field in field_types and field_types[field] != field_type:
-                    raise ValueError(f'Grouped field "{field}" changes type in table "{table}".')
-                field_types[field] = field_type
-            row_index += 1
-            object_name = f'"{table} row {row_index}"'
-            props = [f'whose {key} is {key_literal}']
-            props.extend(f'whose {field} is {vals[field]}' for field in fields)
-            rows.append(f'There is a new {row_kind} called {object_name} ' + " and ".join(props) + ".")
-            i += 1
-        count = len(rows)
+                raise EnglishError(
+                    f'Grouped row does not match its declared pattern in "{table.name}": {written}', entry)
+            for field, part in zip(fields, parsed.groups()):
+                part_type = "text" if part.startswith('"') else "number"
+                if types.setdefault(field, part_type) != part_type:
+                    raise EnglishError(f'Grouped field "{field}" changes type in table "{table.name}".', entry)
+            properties = " and ".join(f"whose {name} is {part}"
+                                      for name, part in [(table.key, key), *zip(fields, parsed.groups())])
+            rows.append((f'There is a new {table.row_kind} called "{table.name} row {len(rows) + 1}" {properties}.',
+                         entry))
+        count = len(group.children)
         if not low <= count <= high:
-            raise ValueError(f'Grouped table "{table}" key {raw_key} has {count} rows; expected {low} to {high}.')
-        groups.extend(rows)
-    kind_fields = [f'a {key} ({header.group("key_type").lower()})']
-    kind_fields.extend(f'a {field} ({field_types[field]})' for field in fields)
-    declaration = f'A {row_kind} has ' + " and ".join(kind_fields) + "."
-    return block_end, [declaration, *groups], (table, row_plural, row_kind, key)
+            raise EnglishError(f'Grouped table "{table.name}" key {key} has {count} '
+                               f'{"row" if count == 1 else "rows"}; expected {low} to {high}.', group)
+    declarations = [f'a {table.key} ({header["key_type"].lower()})']
+    declarations += [f"a {field} ({types[field]})" for field in fields if field in types]
+    return [(f"A {table.row_kind} has {' and '.join(declarations)}.", line), *rows]
 
 
-def lower(source: str) -> str:
-    """Lower bounded, ordered grouped record tables to ordinary kind instances."""
-    lines = source.splitlines()
-    lowered = []
-    lookups = []
-    i = 0
-    while i < len(lines):
-        match = _HEADER.fullmatch(lines[i].strip())
-        if match:
-            end, replacement, lookup = _grouped_block(lines, i, match)
-            lowered.extend(replacement)
-            lookups.append(lookup)
-            i = end
-            continue
-        lowered.append(lines[i])
-        i += 1
-    text = "\n".join(lowered)
-    for table, plural, row_kind, key in lookups:
-        singular = row_kind.removesuffix(" row")
-        lookup_pattern = re.compile(
-            rf'(?im)^(?P<indent> *)Let the (?P<name>.+?) be the {re.escape(table)} for (?P<key_expr>.+?) '
-            rf'or else fail because (?P<reason>"(?:[^"\\]|\\.|"")*")\.$'
-        )
-        def expand(match):
-            indent = match.group("indent")
-            key_expr = match.group("key_expr")
-            query = f'all {plural} whose {key} is {key_expr}'
-            return (f'{indent}If there is no {row_kind} whose {key} is {key_expr}:\n'
-                    f'{indent}  Fail because {match.group("reason")}.\n'
-                    f'{indent}Let the {match.group("name")} be {query}.')
-        text = lookup_pattern.sub(expand, text)
-        text = map_code(text, lambda code: re.sub(
-            rf'(?i)\beach {re.escape(singular)}\b', f'each {row_kind}', code))
-    return text + ("\n" if source.endswith("\n") and text else "")
+def sentence(text, tables):
+    """The sentences that a lookup in a grouped table, or a loop over its rows, stands for."""
+    found = _LOOKUP.fullmatch(text)
+    table = tables.get(_words(found["table"])) if found else None
+    if table:
+        matching = f"whose {table.key} is {found['key_expr']}"
+        return [f"If there is no {table.row_kind} {matching}:",
+                f"  Fail because {found['reason']}.",
+                f"Let the {found['name']} be all {table.row_kind}s {matching}."]
+    changed = text
+    for table in tables.values():
+        changed = map_code(changed, lambda code: re.sub(
+            rf"(?i)\beach {re.escape(table.singular)}\b(?! row\b)", f"each {table.row_kind}", code))
+    return [changed] if changed != text else None

@@ -1,5 +1,7 @@
 import re
 
+from .lexer import EnglishError, read_source
+
 
 _QUESTION = re.compile(r"^(?P<indent>[ \t]*)Who (?P<phrase>.+)\?\s*$", re.IGNORECASE)
 _ANSWER = re.compile(
@@ -103,47 +105,66 @@ def _replace_call(text, old, new):
     return pattern.sub(lambda m: new, text)
 
 
-def lower(source: str, declarations="") -> str:
-    """Lower the proposed Who / Answer with form to existing worked-out values."""
-    lines = source.splitlines(keepends=True)
-    questions = []
-    for index, line in enumerate(lines):
-        content = line.rstrip("\r\n")
-        question = _QUESTION.match(content)
-        if not question:
-            continue
-        next_index = index + 1
-        if next_index >= len(lines):
-            raise ValueError("Who must be followed by an indented Answer with line.")
-        answer = _ANSWER.match(lines[next_index].rstrip("\r\n"))
-        if not answer or len(answer.group("indent")) <= len(question.group("indent")):
-            raise ValueError("Who must be followed by an indented Answer with line.")
-        answer_type, _ = _split_type(answer.group("type"))
-        signature_tail, call_old, call_new = _parse_question(question.group("phrase").strip())
-        indent = question.group("indent")
-        newline = "\r\n" if line.endswith("\r\n") else "\n" if line.endswith("\n") else ""
-        workout = f"{indent}To work out the {_result_name(call_old)} ({answer_type})"
-        if signature_tail:
-            workout += f" of {signature_tail}"
-        lines[index] = f"{workout}:{newline}"
-        lines[next_index] = ""
-        questions.append((call_old, call_new, _result_name(call_old)))
+def asks(line):
+    """Is this line a "Who ...?" question whose answer is described under it?"""
+    return (line.question and line.tokens[0].is_word("who") and bool(line.children)
+            and line.children[0].text.strip().lower().startswith("answer with "))
 
-    for index, (old, _, result_name) in enumerate(questions):
-        for prior_old, _, prior_name in questions[:index]:
-            if old.lower() == prior_old.lower() or result_name == prior_name:
-                raise ValueError(f"Ambiguous Who declaration for {old!r}.")
 
-    for line in declarations.splitlines():
-        question = _QUESTION.match(line)
-        if question:
-            _, old, new = _parse_question(question.group("phrase").strip())
-            if not any(o.casefold() == old.casefold() for o, _, _ in questions):
-                questions.append((old, new, _result_name(old)))
+def _phrase(line):
+    return line.text.strip()[len("who "):].rstrip(".").strip()
 
-    result = "".join(lines)
-    for old, new, name in sorted(questions, key=lambda q: -len(q[0])):
-        result = re.sub(r"(?im)^This chapter shares only .+$",
-                        lambda m: _replace_call(m[0], old, name), result)
-        result = _outside_quotes(result, lambda part, o=old, n=new: _replace_call(part, o, n))
-    return result
+
+class Questions:
+    """The questions a file may put with "whoever", its own and those of the files it uses."""
+
+    def __init__(self, own, used=()):
+        self.calls = {}
+        for line in (line for line in own if asks(line)):
+            try:
+                _, old, new = _parse_question(_phrase(line))
+            except ValueError as error:
+                raise EnglishError(str(error), line) from error
+            if any(old.casefold() == seen.casefold() or _result_name(old) == _result_name(seen) for seen in self.calls):
+                raise EnglishError(f"Ambiguous Who declaration for {old!r}.", line)
+            self.calls[old] = new
+        for line in (line for line in used if asks(line)):
+            _, old, new = _parse_question(_phrase(line))
+            if not any(old.casefold() == seen.casefold() for seen in self.calls):
+                self.calls[old] = new
+
+    def header(self, line):
+        """The "To work out" sentence that a question stands for."""
+        answer = _ANSWER.match("  " + line.children[0].text.strip())
+        try:
+            answer_type, _ = _split_type(answer["type"])
+            tail, old, _ = _parse_question(_phrase(line))
+        except ValueError as error:
+            raise EnglishError(str(error), line) from error
+        role = f" of {tail}" if tail else ""
+        return f"To work out the {_result_name(old)} ({answer_type}){role}:"
+
+    def _longest_first(self):
+        return sorted(self.calls.items(), key=lambda call: -len(call[0]))
+
+    def sentence(self, text):
+        for old, new in self._longest_first():
+            text = _outside_quotes(text, lambda part, old=old, new=new: _replace_call(part, old, new))
+        return text
+
+    def shared(self, text):
+        """A "This chapter shares only" sentence with its questions named."""
+        for old, _ in self._longest_first():
+            text = _replace_call(text, old, _result_name(old))
+        return text
+
+
+def shares_named(lines):
+    """`lines` with each question a "shares" sentence lists written by the name it is shared under."""
+    questions = Questions(lines)
+    for line in lines:
+        if questions.calls and line.text.strip().startswith("This chapter shares only "):
+            named = questions.shared(line.text)
+            if named != line.text:
+                line.text, line.tokens = named, read_source(named.strip(), unit=line.unit)[0].tokens
+    return lines

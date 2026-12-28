@@ -90,3 +90,37 @@ Say a blank line.
 Say "Ancient dragons: {the number of ancient dragons} of {the number of dragons}."
 Say "Treasures worth more than $1,000: {the number of treasures whose worth is more than $1,000}."
 Say "All the treasure in the world: {the total worth of all treasures}."
+
+# --- The edges of the words --------------------------------------------------
+
+Example "a dragon is ancient at 500":
+  Set Norbert's age to 499.
+  For example, Norbert is not ancient.
+  Add 1 to Norbert's age.
+  For example, Norbert is ancient.
+
+Example "a hoard of $1,000 is not poor":
+  Give Goblet to Smaug.
+  Set Teaspoon's worth to $999.99.
+  For example, Norbert is poor.
+  Set Teaspoon's worth to $1,000.
+  For example, Norbert is not poor.
+
+Example "a courage of 5 is not enough":
+  Set Robin's courage to 5.
+  For example, Robin is not brave.
+  Set Robin's courage to 6.
+  For example, Robin is brave.
+
+Example "a knight can leave the last coin, but no more":
+  Give Goblet to Smaug.
+  Set Robin's courage to 6.
+  Set Robin's purse to $1.
+  Send Robin against Norbert.
+  For example, Robin's purse is $0.
+  Let the outcome be "left a coin".
+  Try:
+    Send Robin against Norbert.
+  If that fails:
+    Set the outcome to "has no coin".
+  For example, the outcome is "has no coin".

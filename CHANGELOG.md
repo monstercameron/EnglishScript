@@ -6,10 +6,17 @@ All notable changes to EnglishScript are documented in this file.
 
 These changes came after the recorded 1.13.0 release. They are in `main` and have no release number yet. `python -m englishscript --version` prints 1.41.0, the newest syntax header that the compiler accepts.
 
+- Fixed: a change that only private data decided, or that came after a private wait, could set off `Whenever everything has settled:`, whose public changes then showed it. This is now refused.
+- Fixed: `Meanwhile` work, or a reaction waiting for stillness, still ran after the `Try` that set it off had failed and put everything back. A `Try` that waits, or `Whichever finishes first`, can no longer start `Meanwhile` work through a verb or a reaction, as it already couldn't directly in a `Try`.
+- `--suggest-invariants` now also finds the `Each time round` sentences that a loop is missing. It shows one only after the prover has checked it in a copy of the program and it settles the promise. Editors can offer it too (#146).
+- Fixed: a verb that could fail because of an imagined value could decide whether later real changes happened. This is now refused outside `Try`, as the same `Fail` written in place already was.
+- Fixed: asking an editor to explain a proof in a file that doesn't compile gave an internal error in place of the compiler's message.
 - Fixed: in Spanish and controlled English programs, messages pointed at a whole sentence or at the mark after the mistake, and one about `Si no:` or `Si eso falla:` at another line. Messages, colours and role help now point at the author's own words.
 - Added `extract FILE 5-6 price`, which previews moving selected calculations into a typed verb. It is refused unless the compiler reads the same steps on the same inputs and no promise is lost. Editors can offer it too.
 - Fixed: after a loop or a call, `--prove` could say that a promise "doesn't hold" when it did. It now runs the case first, then others near it, and says "I can't tell" unless the promise breaks. The same goes for rules and for `This verb never fails`.
 - Fixed: after a `Try` whose change broke a rule, a true promise was refused as if the change had been kept.
+- The prover now follows two unknown values multiplied together: the product's sign, bounds and wholeness, and that `A * B` is `B * A`. Dividing by an unknown is still "I can't tell". `docs/PROOFS.md` is rewritten as a guide, and a test runs its programs.
+- `--write-cases` now keeps what a person or the model replied, and `--recheck-cases` gives it back, so a program that uses `Ask` can be rechecked. No person's reply is kept when the program holds private data.
 - Added `--prove --explain-proof LINE`, which shows the branches that establish one promise, the facts each needs, and where a needed fact was lost. `--prove` now names the chapter of each line, and `Imagine the preview (USD):` is accepted.
 - `--help` is now short and grouped by task, and `help --all` lists every flag. Every report takes `--json`, a place is always `LINE[:COLUMN]`, and exit codes mean the same everywhere. `check`, `test`, `prove`, `lint`, `outline` and `describe` take the same options for a project as for a file.
 - Added `check-merge`, which finds a promise that two changes break only together, and shows a case with the answer of each version. Added `record-run` and `compare-runs`, which find the first thing two versions did differently, and the sentence and reaction it came from.
@@ -19,7 +26,7 @@ These changes came after the recorded 1.13.0 release. They are in `main` and hav
 - Fixed: `--diff` could call two versions equivalent when rules, conditions, promises, adjectives or permissions had changed places, and `--change` accepted conditions and promises in another order.
 - Fixed: a change file could name the changed value itself, or another changed value, and was then checked against the earlier version, so a wrong change could be accepted.
 - Fixed: `causes` could credit a change to a sentence in the verb or worked-out value whose answer it used.
-- A step that can be undone may set off a reaction that uses a verb with a compensation. `Repeat 1 time:` and `Try up to 1 time:` can be written, and the linter suggests brackets for `the smaller of A and B + C`.
+- A step that can be undone may set off a reaction that uses a verb with a compensation. `Repeat 1 time:` and `Try up to 1 time:` can be written, and the linter suggests brackets for `the smaller of A and B + C`, `the remainder of A divided by B + C` and `the square root of A + B`.
 - Added `debug`, which records one run and steps through it by sentence, forwards and back, showing what changed, what was put back and what was only imagined.
 - Added `reduce`, which finds a small program that still fails the same way as a large one, for a diagnostic, a failed example, a wrong line of output or a crash of the compiler.
 - Fixed: which private value, sentence or example a message named could change from one run to the next. The compiler now names the first in the program's own order. `--describe` also shows a variable's name in what a verb changes.

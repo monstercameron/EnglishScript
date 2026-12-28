@@ -40,9 +40,9 @@ To work out the double (number) of a x (number):
 To grow a b (box) by a n (number):
   This verb works only when n is at least 0.
   Set b's size to b's size + n.
-To work out the square (number) of a x (number):
+To work out the curve (number) of a x (number):
   By the end, the answer is at least 0.
-  The answer is x * x.
+  The answer is x * x * x * x - x * x + 1.
 '''
         report = challenge_program(source, runs=15, max_depth=3, seed=2)
         self.assertEqual(report.exploits, [])

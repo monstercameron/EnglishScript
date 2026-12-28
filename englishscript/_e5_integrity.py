@@ -144,6 +144,9 @@ def _propagate_failure_opinions(c, callables):
 
 
 def try_call_opinion(c, call_sites):
+    if not c.e5_failure_deps:
+        return next(((getattr(callee, "verb", "a helper"), line.number if line else 0)
+                     for _, callee, _, line, _ in call_sites if getattr(callee, "may_fail_from_opinion", False)), None)
     c.program_order = ProgramOrder(c)
     callables = c.callables_by_id()
     failure_roles = {}

@@ -214,7 +214,7 @@ def _check_resident_type(c, kind, source, destination, line, seen, inspect_subty
 def _residency_error(c, message, line):
     from .lexer import EnglishError
 
-    raise EnglishError(message, getattr(line, "number", line) or 0, teach="privacy")
+    raise EnglishError(message, line, teach="privacy")
 
 
 def _close_schema(schema):

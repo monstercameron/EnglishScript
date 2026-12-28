@@ -276,7 +276,7 @@ To work out the move picked (text) by a fighter with a roll (number):
   Let the count be the number of items in the fighter's moves.
   If the count is 0:
     The answer is "Struggle".
-  The answer is item (the remainder of the roll divided by the count + 1) of the fighter's moves or else "Struggle".
+  The answer is item ((the remainder of the roll divided by the count) + 1) of the fighter's moves or else "Struggle".
 
 To work out the move priority (number) of a move (text):
   Let the entry be the battle moves for the move.

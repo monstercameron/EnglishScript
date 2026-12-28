@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -149,20 +150,21 @@ def fields_of(compiler, kind):
     return found
 
 
-def case_for(inventory, action, item):
+def case_for(inventory, action, item, permitted=False):
+    """A small case for the question, or with permitted the same one without what the question doubts."""
     compiler = inventory.compiler
     category, detail = item["category"], item["key"].rsplit("|", 1)[1]
     if category not in SUPPORTED:
         return None, "No case can be written for this kind of question yet."
     parts = detail.split(".")
     target = next((p for p in action.params if category == "used_in_any_state" and p.name == parts[0]), None)
-    written = {(w.kind, w.name) for w in action.direct if w.scope == "field"}
+    written = {(w.kind, w.name) for w in action.writes if w.scope == "field"}
     setup, given, watched, facts, things = [], [], [], [], 0
     amount = AMOUNT if category == "may_go_below_zero" else -5 if category == "may_be_negative" else 5
     for param in action.params:
         kind = _kind_of(inventory, param.type)
         if inv.is_numeric(compiler, param.type):
-            value = amount if category != "may_be_negative" or param.name == detail else 5
+            value = amount if category != "may_be_negative" or param.name == detail and not permitted else 5
             given.append((param.prep, literal(compiler, param.type, value)))
             facts.append(f'"{action.name}" is given {given[-1][1]}.')
         elif kind is not None and not compiler.kinds[kind].is_record:
@@ -178,12 +180,13 @@ def case_for(inventory, action, item):
                         facts.append(f"The {record.word}'s {prop} is {values[prop]}.")
                 elif inv.base_type(type_) == "text":
                     values[prop] = f'"{prop} 1"'
-            if param is target and len(parts) == 3:
+            doubted = param is target and not permitted
+            if doubted and len(parts) == 3:
                 values[parts[1]] = parts[2]
                 facts.append(f"The {record.word}'s {parts[1]} is {parts[2]}.")
             whose = " and ".join(f"{prop} is {value}" for prop, value in values.items())
             setup.append(f"Let {name} be a new {record.word}" + (f" whose {whose}." if whose else "."))
-            if param is target and len(parts) == 2:
+            if doubted and len(parts) == 2:
                 setup.append(f"Now {name} is {parts[1]}.")
                 facts.append(f"The {record.word} is {parts[1]}.")
             given.append((param.prep, f"the {name}"))
@@ -213,13 +216,18 @@ def example_text(title, case, refused, values):
     return "\n".join(lines) + "\n"
 
 
-def appended(source, text):
-    return source.rstrip("\n") + "\n\n" + text
-
-
 def compiled(inventory, action, edits, tail):
+    """The program with these edits, and these lines at the end of the file that teaches the verb."""
     trial = Trial(inventory, action.path, action.line, edits)
-    return compile_source(appended(trial.source, tail), **trial.arguments())
+    trial.append(action.path, tail)
+    return compile_source(trial.source, **trial.arguments())
+
+
+def elsewhere(inventory, path):
+    """The file at this path, as named from the program's folder, when it is not the program itself."""
+    if not path or path == str(inventory.compiler.main.path or ""):
+        return None
+    return Path(os.path.relpath(path, inventory.folder or ".")).as_posix()
 
 
 def outcome(inventory, action, edits, case):
@@ -245,14 +253,15 @@ def outcome(inventory, action, edits, case):
 def holds(inventory, action, edits, example):
     from ._question_cases import OUTSIDE, self_contained
 
+    heading, _, body = example.partition("\n")
+    title = heading.split('"')[1] + ", run by review"
     try:
-        program = compiled(inventory, action, edits, example)
+        program = compiled(inventory, action, edits, f'Example "{title}":\n{body}')
         if not self_contained(program.compiler) or OUTSIDE & set(program.compiler.replay_barriers):
             return False, "it now reaches outside the program, so the example was not run"
         report = program.test_report()
     except EnglishError as error:
         return False, error.message
-    title = example.split('"')[1]
     run = next((run for run in report.runs if run.title == title), None)
     if run is None or run.problem is not None or not run.outcomes:
         return False, "the example did not run to its end"
@@ -260,20 +269,35 @@ def holds(inventory, action, edits, example):
     return not failed, failed[0] if failed else None
 
 
-def draft(inventory, action, identity, key, edits, case):
+def draft(inventory, action, identity, key, edits, case, permitted):
     found = outcome(inventory, action, edits, case)
+    made = {"outcome": found["says"]}
+    shown = found
     if found["result"] == "refused when compiled":
-        return {"outcome": found["says"], "check": {"call": case.call, "expect": "refused when compiled"}}
-    if found["result"] not in ("refused", "allowed"):
-        return {"outcome": found["says"], "unresolved": "No example could be run for this choice."}
-    refused = found["result"] == "refused"
-    values = [before for _, _, before in case.watched] if refused else found["values"]
+        made["check"] = {"setup": case.setup, "call": case.call, "expect": "refused when compiled"}
+        case, shown = permitted, outcome(inventory, action, edits, permitted)
+        if shown["result"] != "allowed":
+            return {**made, "unresolved": f"No permitted call could be shown. {shown['says']}"}
+    if shown["result"] not in ("refused", "allowed"):
+        return {**made, "unresolved": "No example could be run for this choice."}
+    refused = shown["result"] == "refused"
+    values = [before for _, _, before in case.watched] if refused else shown["values"]
     example = example_text(f"{identity} {key}", case, refused, values)
     held, why = holds(inventory, action, edits, example)
-    made = {"outcome": found["says"], "example": example, "candidate_meets_example": held}
+    made.update(example=example, candidate_meets_example=held)
     if not held:
         made["unresolved"] = why
     return made
+
+
+def still_refused(inventory, action, check):
+    """Whether an example that makes this call is still refused when the program is compiled."""
+    case = Case("", check["setup"], check["call"])
+    try:
+        compiled(inventory, action, [], "\n".join(['Example "still refused":', *attempt(case, "  ")]) + "\n")
+    except EnglishError as error:
+        return error.stage != "run"
+    return False
 
 
 def options_for(inventory, action, item, limit=None):
@@ -323,7 +347,7 @@ def about(inventory, action):
     kinds = sorted({inventory.compiler.kinds[kind].word for kind in
                     (_kind_of(inventory, p.type) for p in action.params) if kind is not None})
     return {"verbs": [action.name, *(name for name in called if name not in values and name != action.name)],
-            "values": [name for name in called if name in values], "kinds": kinds}
+            "values": [name for name in called if name in values], "kinds": kinds, "file": action.file}
 
 
 def questions_of(inventory):
@@ -373,12 +397,18 @@ def status_of(sources, decision, decisions):
 
 
 def current_check(inventory, decision, status):
-    if status != "accepted" or not decision.get("example"):
+    check = decision.get("check", {})
+    if status != "accepted" or not (decision.get("example") or "setup" in check):
         return status, None
     verb = decision["about"]["verbs"][0]
-    action = next((a for a in inventory.actions if a.name == verb), None)
-    if action is None:
+    named = [a for a in inventory.actions if a.name == verb]
+    if not named:
         return "reopened", f'"{verb}" is no longer taught.'
+    action = next((a for a in named if a.file == decision["about"].get("file")), named[0])
+    if "setup" in check and not still_refused(inventory, action, check):
+        return "reopened", f'The call it refused, "{check["call"]}", is no longer refused when compiled.'
+    if not decision.get("example"):
+        return status, None
     held, why = holds(inventory, action, [], decision["example"])
     return (status, None) if held else ("reopened", f"Its example no longer holds. {why}")
 
@@ -414,12 +444,16 @@ def review(source, *, folder=None, name=None, record=None):
         for option in options_for(inventory, action, item):
             shown = {"key": option["key"], "means": option["means"],
                      "add": [edit.sentence for edit in option["edits"]]}
+            where = [elsewhere(inventory, edit.path or action.path) for edit in option["edits"]]
+            if any(where):
+                shown["where"] = where
             if option.get("needs"):
                 shown["needs"] = option["needs"]
             if option.get("defers"):
                 shown["defers"] = True
             elif case and option["edits"]:
-                shown.update(draft(inventory, action, identity, option["key"], option["edits"], case))
+                permitted = case_for(inventory, action, item, permitted=True)[0]
+                shown.update(draft(inventory, action, identity, option["key"], option["edits"], case, permitted))
             entry["options"].append(shown)
         found.append(entry)
     for entry in fallbacks(sources, source, folder, name):
@@ -506,8 +540,14 @@ def answer(source, given, *, record, folder=None, name=None, because=None):
     case, unsupported = case_for(inventory, action, item)
     made = {}
     if added and case:
-        made = draft(inventory, action, identity, option["key"], option["edits"], case)
+        permitted = case_for(inventory, action, item, permitted=True)[0]
+        made = draft(inventory, action, identity, option["key"], option["edits"], case, permitted)
         decision.update({key: made[key] for key in ("example", "check") if key in made})
+        if "example" in made and elsewhere(inventory, action.path):
+            made["example_in"] = elsewhere(inventory, action.path)
+    where = [elsewhere(inventory, edit.path or action.path) for edit in option["edits"]]
+    if any(where):
+        made["where"] = where
     if unsupported and added:
         made["unresolved"] = unsupported
     return write_down(sources, record, kept, identity, decision, made)
@@ -553,16 +593,28 @@ def write_down(sources, record, kept, identity, decision, made):
             "add": decision["add"], "record": str(record), **made}
 
 
+def in_files(shown):
+    sentences = shown.get("add", ())
+    return zip(sentences, shown.get("where") or [None] * len(sentences))
+
+
+def placed(sentence, file):
+    return f"{sentence}    [in {file}]" if file else sentence
+
+
 def render(report):
     if report["report"] == "review-answer":
         lines = [f"{report['id']}: recorded {report['choice']} ({report['status']}) in {report['record']}."]
         if report["add"] and report["status"] == "draft":
             lines += ["This is a draft. The program is unchanged. To accept it, add:",
-                      *(f"  {sentence}" for sentence in report["add"])]
+                      *("  " + placed(sentence, file) for sentence, file in in_files(report))]
         if report.get("outcome"):
             lines.append(f"With it: {report['outcome']}")
+        if report.get("check"):
+            lines.append(f'"{report["check"]["call"]}" is then refused when the program is compiled.')
         if report.get("example"):
-            lines += ["Its example:", *("  " + line for line in report["example"].rstrip().split("\n"))]
+            title = f"Its example, for {report['example_in']}:" if report.get("example_in") else "Its example:"
+            lines += [title, *("  " + line for line in report["example"].rstrip().split("\n"))]
         if report.get("unresolved"):
             lines.append(f"Unresolved: {report['unresolved']}")
         return "\n".join(lines)
@@ -585,7 +637,7 @@ def render(report):
         for option in entry["options"]:
             lines.append(f"    {option['key']}. {option['means']}"
                          + (f" Answer {option['key']}:<limit>." if option.get("needs") else ""))
-            lines += [f"         add: {sentence}" for sentence in option.get("add", ())]
+            lines += ["         add: " + placed(sentence, file) for sentence, file in in_files(option)]
             if option.get("outcome"):
                 lines.append(f"         then: {option['outcome']}")
             if option.get("unresolved"):

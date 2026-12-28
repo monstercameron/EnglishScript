@@ -32,6 +32,26 @@ Say "After a refund: {preview}. Still: {Atlas's balance}.".
         section='18.8', limits='The answer is marked as imagined, so it cannot be stored in the real account. '
                              'Messages and files are refused inside the block.'),
     example(
+        'futures', 'Weigh likely outcomes',
+        'State what a choice costs, what may follow and how likely, and read what it is expected to contribute.',
+        '''Imagine granting the upgrade over 90 days:
+  Spend $8 today.
+  Within 7 days, each contact costs $5.
+  Within 90 days, a return contributes $50.
+  Consider these outcomes:
+    70% return without a contact.
+    10% return with one contact.
+    10% have one contact without a return.
+    10% have neither.
+  Call the forecast express service.
+Say the expected contribution of express service.
+''',
+        '$31\n',
+        'compare futures by probability and cost', 'expected cost of a decision', 'weigh likely outcomes',
+        'forecast a choice', 'break-even point between two choices', 'expected value of an upgrade',
+        section='18.8', limits='The answer holds only if the stated chances do. It is imagined, so acting on it '
+                             'takes "Adapt".', alternatives=('imagine',)),
+    example(
         'undo', 'Undo', 'Reverse a recorded step that already happened.',
         DESK + '''
 Do as a step called "refund":
@@ -251,12 +271,7 @@ COMMANDS = (
             file_note='FIRST-LAST are the line numbers of the sentences, such as 5-6. Nothing is written until you add --write.'),
 )
 
-PROPOSALS = (
-    {'id': 'proposal:futures', 'kind': 'proposal', 'title': 'Compare possible futures by cost and likelihood', 'issue': 159,
-     'summary': 'A proposal, not part of the language. No sentence for it is accepted today.',
-     'phrases': ('compare futures by probability and cost', 'expected cost of a decision', 'weigh likely outcomes'),
-     'alternatives': ('imagine',)},
-)
+PROPOSALS = ()
 
 SYNONYMS = (
     ('try', 'attempt', 'test out', 'experiment'),

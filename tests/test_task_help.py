@@ -171,11 +171,17 @@ class Searching(HelpCase):
         self.assertEqual(_task_help.search('imagine', path)['results'][0]['availability']['state'], 'unavailable')
 
     def test_a_proposal_is_never_shown_as_syntax(self):
-        found = _task_help.search('weigh likely outcomes')['results'][0]
-        self.assertEqual((found['kind'], found['availability']['state']), ('proposal', 'proposal'))
-        self.assertNotIn('source', found)
-        self.assertEqual(found['commands'], [])
-        self.assertIn('not supported', self.call('help', found['id'])[1])
+        proposed = {'id': 'proposal:tides', 'kind': 'proposal', 'title': 'Predict tides', 'issue': 1,
+                    'summary': 'A proposal, not part of the language.', 'phrases': ('predict tides',),
+                    'alternatives': ()}
+        with mock.patch.object(_task_help, 'ENTRIES', (*_task_help.ENTRIES, proposed)), \
+                mock.patch.dict(_task_help.BY_ID, {proposed['id']: proposed}), \
+                mock.patch.dict(_task_help.PHRASES, {proposed['id']: [_task_help.words('predict tides')]}):
+            found = _task_help.search('predict tides')['results'][0]
+            self.assertEqual((found['kind'], found['availability']['state']), ('proposal', 'proposal'))
+            self.assertNotIn('source', found)
+            self.assertEqual(found['commands'], [])
+            self.assertIn('not supported', self.call('help', found['id'])[1])
 
     def test_nothing_runs_connects_or_changes(self):
         desk = self.desk()

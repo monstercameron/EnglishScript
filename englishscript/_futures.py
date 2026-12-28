@@ -17,7 +17,7 @@ ROW_USAGE = 'An outcome is a chance and what happens, such as "20% return with o
 
 def _horizon_at(s):
     toks = s.toks
-    if len(toks) < 6 or s.line.terminator != ":":
+    if len(toks) < 5 or s.line.terminator != ":":
         return None
     over, number, period = toks[-4], toks[-3], toks[-2]
     if not (over.is_word("over") and number.kind == "NUMBER" and period.is_word(*PERIODS)):
@@ -45,10 +45,11 @@ def _sentence(line, tokens=None):
     return Sentence(line, line.tokens if tokens is None else [*tokens, line.tokens[-1]])
 
 
-def _value(c, line, tokens, sources):
+def _value(c, line, tokens, sources, maybe=False):
     s = _sentence(line, tokens)
     value = c.expr(s)
-    c.need(s, value)
+    if not (maybe and value.type.endswith("?")):
+        c.need(s, value)
     c.end(s)
     sources.append(value)
     return value
@@ -195,12 +196,13 @@ def _read_name(c, line, words):
     return " ".join(t.low for t in tokens), tokens
 
 
-def _bind(c, line, name, tokens, kind, sources, what):
+def _bind(c, line, name, tokens, kind, sources, what, fails=False):
     from .compiler import Expr
 
     meta = Expr(kind, None)
     c.propagate_privacy(meta, *sources)
-    c.record_oracle_dep(*sources)
+    if fails:
+        c.record_oracle_dep(*sources)
     integrity = "unverified" if meta.integrity == "verified" else meta.integrity
     slot = c.bind_reply(_sentence(line), name, tokens, kind, what, integrity=integrity,
                         integrity_from=meta.integrity_from or what)
@@ -213,13 +215,15 @@ def _bind(c, line, name, tokens, kind, sources, what):
     return slot
 
 
-def _may_fail(c, line, slot, name, kind, sources):
+def _worked_out(c, line, slot, name, kind, sources, fails=False):
     from ._private_flow import note_failable
     from .prover import SAssign, SMayFail, SSeq, SUnknown
 
+    made = SAssign("var", slot, None, SUnknown(kind, "the answer of a forecast"), line, name=name, val_type=kind)
+    if not fails:
+        return SSeq((made,))
     note_failable(c, tuple(sources))
-    return SSeq((SMayFail("a forecast can fail", line), SAssign(
-        "var", slot, None, SUnknown(kind, "the answer of a forecast"), line, name=name, val_type=kind)))
+    return SSeq((SMayFail("a forecast can fail", line), made))
 
 
 def _without_effects(c, line, effects, what):
@@ -246,7 +250,7 @@ def forecast(c, s):
 
     line = s.line
     horizon = _horizon_at(s)
-    if len(s.toks) == 6:
+    if len(s.toks) == 5:
         _fail(line, 'Say what is being imagined, as in "Imagine granting the upgrade over 90 days:".')
     c.needs_block(s, True)
     while not s.at_end():
@@ -271,7 +275,7 @@ def forecast(c, s):
             if first == "spend" and len(toks) > 2 and toks[-1].is_word("today"):
                 if spend is not None:
                     _fail(child, "What is spent today is already stated above.")
-                value = _value(c, child, toks[1:-1], sources)
+                value = _value(c, child, toks[1:-1], sources, maybe=True)
                 amount_types.add(_amount_type(c, child, value))
                 spend = value, _phrase(toks[1:-1])
             elif first == "within" and len(toks) > 6 and toks[1].kind == "NUMBER" and toks[2].is_word(*PERIODS):
@@ -285,7 +289,7 @@ def forecast(c, s):
                     _fail(child, f'What each "{name}" is worth is already stated above.')
                 if not 1 <= days <= horizon:
                     _fail(child, f"This window is {days} days, and the forecast covers {horizon}.")
-                value = _value(c, child, rest[verb + 1:], sources)
+                value = _value(c, child, rest[verb + 1:], sources, maybe=True)
                 amount_types.add(_amount_type(c, child, value))
                 events[name] = {"days": int(days), "sign": -1 if rest[verb].is_word("costs") else 1,
                                 "value": value, "words": _phrase(rest[verb + 1:])}
@@ -318,7 +322,7 @@ def forecast(c, s):
 
     name, tokens = _read_name(c, call, ("call", "the", "forecast"))
     kind = _forecast_kind(c, amount_type, optional, horizon)
-    slot = _bind(c, call, name, tokens, kind, sources, "a forecast")
+    slot = _bind(c, call, name, tokens, kind, sources, "a forecast", fails=True)
     scale = 10 ** _decimals(amount_type)
 
     def amount(env, value):
@@ -385,7 +389,7 @@ def forecast(c, s):
         fields.append(("workings", json.dumps(workings)))
         env.vars[slot] = _record(kind, fields)
 
-    execute.sym = _may_fail(c, line, slot, name, kind, sources)
+    execute.sym = _worked_out(c, line, slot, name, kind, sources, fails=True)
     return execute
 
 
@@ -410,7 +414,7 @@ def _rows(c, table, events, sources):
         if same in seen:
             _fail(child, "This outcome is already in the table. Add the two chances into one row.")
         seen[same] = child
-        weight = _value(c, child, toks[:split], sources)
+        weight = _value(c, child, toks[:split], sources, maybe=True)
         if weight.type.rstrip("?") != "percent":
             _fail(child, f'A chance is a percentage such as "20%", not {c.describe(weight.type)}.')
         terms = []
@@ -419,7 +423,7 @@ def _rows(c, table, events, sources):
             if len(parts) == 1:
                 terms.append((sign, _phrase(part), weight))
                 continue
-            value = _value(c, child, part, []) if _reads_alone(part) else None
+            value = _value(c, child, part, [], maybe=True) if _reads_alone(part) else None
             terms.append((sign, _phrase(part), value))
         says = " ".join(child.text.strip().rstrip(".").split())
         rows.append({"line": child, "weight": weight, "terms": terms, "counts": counts, "says": says})
@@ -522,6 +526,8 @@ def comparison(c, s):
         if len(currencies) > 1:
             _fail(line, f"These forecasts are in different currencies: {' and '.join(sorted(currencies))}.")
         currency = currencies.pop()
+        if len({" ".join(t.low for t in part) for part in parts}) != len(parts):
+            _fail(line, "Each forecast is compared once.")
         for child in line.children:
             if child.children:
                 _fail(child, "A rule of this comparison has no block of its own.")
@@ -571,8 +577,6 @@ def comparison(c, s):
 
     def execute(env):
         read = [json.loads(reader(env).field("workings")) for reader in readers]
-        if len({each["name"] for each in read}) != len(read):
-            raise _problem(line, "Each forecast compared needs a name of its own.")
         limit = None if budget_of is None else budget_of(env)
         data = {"currency": currency, "horizon": horizon, "required": required,
                 "budget": _text(limit), "lower cost": lower_cost is not None, "options": read}
@@ -581,7 +585,7 @@ def comparison(c, s):
             ("choice", choice), ("reason", reason),
             ("workings", json.dumps({**data, "choice": choice, "excluded": excluded}))))
 
-    execute.sym = _may_fail(c, line, slot, name, kind, sources)
+    execute.sym = _worked_out(c, line, slot, name, kind, sources)
     return execute
 
 
@@ -619,6 +623,9 @@ def _choose(data):
     currency = data["currency"]
     limit = None if data["budget"] is None else Fraction(data["budget"])
     said, excluded, eligible, unresolved = [], {}, [], []
+    names = [option["name"] for option in data["options"]]
+    if len(set(names)) != len(names):
+        return None, "Two of these forecasts have the same name, so there is no telling them apart.", {}
     for option in data["options"]:
         name = option["name"]
         if option["gaps"]:
@@ -708,16 +715,18 @@ def turning_point(c, s):
     c.check_new_name(s, tokens, "a variable")
     name = " ".join(t.low for t in tokens)
     slot = _bind(c, line, name, tokens, "text", sources, "a comparison")
+    if all(bound.literal for bound in bounds) and not 0 <= bounds[0].fn(None) < bounds[1].fn(None) <= 1:
+        _fail(line, "The range goes from a smaller percentage to a larger one, between 0% and 100%.")
     subject_of, low_of, high_of = subject.fn, bounds[0].fn, bounds[1].fn
 
     def execute(env):
         data = json.loads(subject_of(env).field("workings"))
         low, high = low_of(env), high_of(env)
-        if not 0 <= low < high <= 1:
-            raise _problem(line, "The range goes from a smaller percentage to a larger one, between 0% and 100%.")
-        env.vars[slot] = _turns(data, varied, low, high)
+        env.vars[slot] = (_turns(data, varied, low, high) if 0 <= low < high <= 1 else
+                          "This can't be worked out: the range goes from a smaller percentage to a larger one, "
+                          "between 0% and 100%.")
 
-    execute.sym = _may_fail(c, line, slot, name, "text", sources)
+    execute.sym = _worked_out(c, line, slot, name, "text", sources)
     return execute
 
 
@@ -801,7 +810,7 @@ def _turns(data, varied, low, high):
             eligible.append((name, line, Fraction(option["cost today"])))
     if not eligible:
         said.append("No option may be chosen at any value.")
-        return "\n".join(said)
+        return " ".join(said)
 
     def expected(line, p):
         return line["start"] + line["rise"] * p
@@ -839,4 +848,4 @@ def _turns(data, varied, low, high):
                     f"{said_of(above)} above it. At exactly {_percent(p)} the best are worth "
                     f"{_money(value, currency)} and the choice is {said_of(at)}; {side}.")
     said.append("Only the chances written with it vary; everything else is held as stated.")
-    return "\n".join(said)
+    return " ".join(said)

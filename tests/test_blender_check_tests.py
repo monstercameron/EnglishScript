@@ -133,6 +133,32 @@ class CheckEveryPart(unittest.TestCase):
         self.assertEqual(found["omission"], "caught by an example")
 
 
+STRUCTURED = '''Use structured English.
+Let the stock be 5.
+To sell a count (number):
+  This verb works only when the count is at least 1.
+  On return:
+    Expect the stock to be at most 5.
+  If the count is at least 3:
+    Subtract 1 from the stock.
+  Subtract the count from the stock.
+
+Example "one":
+  Sell 1.
+  Expect the stock to be 4.
+'''
+
+
+class CheckStructuredEnglish(unittest.TestCase):
+    def test_edits_and_catches_name_the_lines_of_the_file(self):
+        report = _check_tests.check(STRUCTURED, most=100)
+        self.assertEqual({one["line"] for one in report["trials"]}, {7, 8, 9})
+        self.assertEqual(trial(report, "boundary", 7)["outcome"], "survived")
+        self.assertEqual(trial(report, "omission", 8)["outcome"], "unreached")
+        caught = trial(report, "omission", 9)
+        self.assertEqual((caught["outcome"], caught["by"]["line"]), ("caught by an example", 13))
+
+
 class CheckTests(unittest.TestCase):
     def test_a_promise_catches_a_wrong_maximum_and_both_lines_are_named(self):
         found = trial(_check_tests.check(BUDGET), "amount", 6)

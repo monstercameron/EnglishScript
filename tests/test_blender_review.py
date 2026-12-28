@@ -204,6 +204,68 @@ class Review(unittest.TestCase):
         self.assertNotIn("example", made)
         self.assertIn("No case can be written", made["unresolved"])
 
+    def test_a_choice_refused_when_compiled_has_an_example_of_a_permitted_call(self):
+        made = self.answer(f"{SIGN}=A")
+        self.assertEqual(made["check"]["call"], "Withdraw -$5 from the sample.")
+        self.assertIn("Withdraw $5 from the sample.", made["example"])
+        self.assertIn("Expect sample's balance to be $25.", made["example"])
+        self.assertTrue(made["candidate_meets_example"])
+        accepted = BANK.replace("    Subtract", f"    {made['add'][0]}\n    Subtract")
+        self.write(accepted + made["example"])
+        self.assertEqual(self.statuses()[SIGN], "accepted")
+        report = compile_source(accepted + made["example"], folder=str(self.folder)).test_report()
+        self.assertEqual(report.failed, 0)
+
+    def test_a_state_choice_is_checked_again_at_each_review(self):
+        frozen = BANK.replace("(money).\n", "(money).\nAn account can be frozen.\n", 1)
+        self.write(frozen)
+        identity = "used_in_any_state:withdraw:account.frozen"
+        made = self.answer(f"{identity}=A")
+        self.assertNotIn("Now sample is frozen.", made["example"])
+        self.write(frozen.replace("    Subtract", f"    {made['add'][0]}\n    Subtract"))
+        self.assertEqual(self.statuses()[identity], "accepted")
+        kept = json.loads(self.record.read_text(encoding="utf-8"))
+        kept["decisions"][identity]["check"]["setup"].pop()
+        self.record.write_text(json.dumps(kept), encoding="utf-8")
+        found = self.questions()[1][identity]
+        self.assertEqual(found["status"], "reopened")
+        self.assertIn("is no longer refused when compiled", found["reason"])
+
+    def test_a_verb_a_chapter_keeps_to_itself_is_tried_in_that_chapter(self):
+        money = self.folder / "money.english"
+        chapter = ("This chapter shares only account and withdraw.\nAn account has a balance (money).\n"
+                   "To withdraw an amount (money) from an account:\n    Charge the amount to the account.\n"
+                   "To charge an amount (money) to an account:\n"
+                   "    Subtract the amount from the account's balance.\n")
+        money.write_text(chapter, encoding="utf-8")
+        self.write("Use the money chapter.\nLet mine be a new account whose balance is $30.\nWithdraw $2 from mine.\n")
+        identity = "may_go_below_zero:charge:account.balance"
+        entry = self.questions()[1][identity]
+        self.assertEqual(entry["as_written"], "It is allowed; the balance becomes -$5.")
+        self.assertEqual(entry["options"][0]["where"], ["money.english"])
+        self.assertEqual(self.questions()[1]["may_go_below_zero:charge:account.balance"]["options"][0]["outcome"],
+                         "It is refused; the balance stays $30.")
+        made = self.answer(f"{identity}=A")
+        self.assertEqual((made["where"], made["example_in"]), (["money.english"], "money.english"))
+        money.write_text(chapter + RULE + "\n" + made["example"], encoding="utf-8")
+        self.assertEqual(self.statuses()[identity], "accepted")
+        self.assertEqual(money.read_text(encoding="utf-8"), chapter + RULE + "\n" + made["example"])
+
+    def test_a_structured_chapter_gets_its_sentences_where_they_belong(self):
+        (self.folder / "billing.english").write_text(
+            "Use structured English.\n\nChapter Billing.\n\nSection Accounts.\nAn account has a balance (money).\n\n"
+            "Section Payments.\nTo settle an account with an amount (money):\n"
+            "    Subtract the amount from the account's balance.\n", encoding="utf-8")
+        self.write("Use structured English.\n\nChapter Bank.\nUse Billing.\n"
+                   "Let mine be a new account whose balance is $30.\nSettle mine with $2.\n")
+        found = self.questions()[1]
+        floor = found["may_go_below_zero:settle:account.balance"]
+        self.assertEqual((floor["file"], floor["line"]), ("billing.english", 9))
+        self.assertEqual(floor["options"][0]["outcome"], "It is refused; the balance stays $30.")
+        made = self.answer("may_be_negative:settle:amount=C")
+        self.assertEqual(made["outcome"], "It is allowed; the balance becomes $35.")
+        self.assertTrue(made["candidate_meets_example"])
+
     def test_the_record_is_read_back_by_a_later_person(self):
         self.answer(f"{FLOOR}=A", "--because", "No overdrafts.")
         code, out, _ = self.cli()

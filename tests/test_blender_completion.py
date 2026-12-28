@@ -5,8 +5,9 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from englishscript._completion import check, complete, with_sentence
+from englishscript._completion import _Position, check, complete, with_sentence
 from englishscript._trials import Checkpoint, Recompile
 from englishscript.compiler import compile_source
 from englishscript.lexer import EnglishError
@@ -220,6 +221,18 @@ class SavedState(unittest.TestCase):
             self.assertEqual({key: one[key] for key in ("ok", "col", "row", "message")},
                              {key: other[key] for key in ("ok", "col", "row", "message")}, sentence)
         self.assertEqual(saved.forked, len(sentences))
+
+
+class DroppedText(unittest.TestCase):
+    def test_lines_under_the_cursor_go_when_the_rest_of_the_file_is_dropped(self):
+        def trial(oracle, lines, probe=False):
+            ok = len(oracle.source.split("\n")) == 1
+            return {"ok": ok, "col": None, "row": None, "message": "broken further on", "hint": ""}
+
+        at = _Position("If yes is yes:\n  Say 1.\nSay 2.", 1, None)
+        with mock.patch.object(Recompile, "trial", trial):
+            self.assertIsNone(at.settle(None, None, None))
+        self.assertEqual(at.skipped, [])
 
 
 class CommandLine(unittest.TestCase):

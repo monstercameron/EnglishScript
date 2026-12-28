@@ -9,6 +9,8 @@ from types import SimpleNamespace
 from . import _policy_syntax as policy
 
 NOTHING = frozenset()
+MOST_PARTS = 200
+MOST_PATHS = 64
 
 
 @contextmanager
@@ -40,6 +42,7 @@ class Attempt:
         self.what = what
         self.question = question
         self.outcome = None
+        self.pauses = self.is_race = False
         self.key = f"\0try:{next(self.numbers)}"
         self.line = line
         self.tried = effects
@@ -67,7 +70,9 @@ def init_private_flow(c):
     c.guards = []
     c.rules_kept = set()
     c.times_may_be_negative = False
+    c.verifiers = {}
     c.failure_excluded = False
+    c.may_fail_on_private = False
 
 
 def related(c, one, other):
@@ -108,6 +113,7 @@ def note_failable(c, exprs, waiting=None):
         private, found, _ = policy.current_pc_protected(c)
         if not private:
             return
+    c.may_fail_on_private = True
     if waiting is None:
         note_step(c, "fail", found or "a private value")
     else:
@@ -309,9 +315,18 @@ def cause(c, attempt, tainted):
     return f"{question} depends on {source}"
 
 
+def _can_tell_anything(c, tainted):
+    """Is there any private data, rule or wait in the program that `cause` could name?"""
+    return (c.may_fail_on_private or any(True for _ in private_rules(c, tainted))
+            or any(rule.has_private_dep for rules in c.authority_rules.values() for rule in rules)
+            or any(attempt.outcome is not None and attempt.outcome.why is not None for attempt in c.attempts))
+
+
 def taint_attempts(c, tainted):
     """Mark the "Try:"s that can fail because of private data; True when one more was marked."""
     changed = False
+    if not _can_tell_anything(c, tainted):
+        return False
     for attempt in c.attempts:
         if attempt.key not in tainted:
             why = cause(c, attempt, tainted)
@@ -387,21 +402,29 @@ def round_starts(c):
 
 
 def round_repeats(c, start):
-    """A second round comes after whatever failed in the first."""
+    """A second round comes after whatever failed in the first. Twice is all a step needs to be listed."""
     steps = _body(c)
-    steps += steps[start:]
+    once = {(what, id(line), caught, item if isinstance(item, str) else id(item)): (what, line, caught, item)
+            for what, line, caught, item in steps[start:]}
+    steps[start:] = [*once.values(), *once.values()]
 
 
 def stops(c, tainted):
     """The sends that a failure on private data, caught by nothing, would keep from happening."""
     rules = tuple(private_rules(c, tainted))
-    failing, sending = {}, {}
+    if not rules and not any(what in ("fail", "wait") and not caught
+                             for _, steps in c.bodies.values() for what, _, caught, _ in steps):
+        return
+    failing, sending, reactions = {}, {}, {}
 
     def events(owner):
         return c.bodies.get(id(owner), (owner, ()))[1]
 
     def set_off(change):
-        return reached(c, (change,), ())[1]
+        key = change[0][:3]
+        if key not in reactions:
+            reactions[key] = reached(c, (change,), ())[1]
+        return reactions[key]
 
     def fails(step):
         what, line, caught, item = step
@@ -459,7 +482,8 @@ def _stopped(failed, send, sink):
     source, line = failed
     return (f'This sends to {sink}, but "{line.text.strip()}" on line {line.number} comes first, it can fail because of '
             f"{source}, and nothing catches that. When it fails the program ends, so whether this is sent would reveal it. "
-            f'Put line {line.number} in a "Try:" whose "If that fails:" carries on, so the same is sent either way.')
+            f'Guard a division or a wait with an "If" that rules the failing value out, or put line {line.number} in a "Try:" whose '
+            f'"If that fails:" carries on, so the same is sent either way.')
 
 
 @contextmanager
@@ -493,6 +517,25 @@ def _reads(sym):
     return found
 
 
+def _size(value):
+    """How many parts a value has written out in full, where the prover would read a shared part each time."""
+    sizes, waiting = {}, [value]
+    while waiting:
+        each = waiting[-1]
+        if id(each) in sizes:
+            waiting.pop()
+            continue
+        parts = ([getattr(each, field.name) for field in fields(each)] if is_dataclass(each)
+                 else list(each) if isinstance(each, (tuple, list)) else [])
+        unsized = [part for part in parts if id(part) not in sizes]
+        if unsized:
+            waiting += unsized
+        else:
+            sizes[id(each)] = 1 + sum(sizes[id(part)] for part in parts)
+            waiting.pop()
+    return sizes[id(value)]
+
+
 def _standing(c, facts, mark, depth):
     """Nothing since the check can have changed what it read."""
     if len(c.loops) != depth:
@@ -512,8 +555,13 @@ def never(c, bad, facts=()):
         return False
     try:
         facts = [*facts, *(fact for held, mark, depth in c.guards if _standing(c, held, mark, depth) for fact in held)]
-        verifier = p.Verifier(c, check_rules=True)
-        verifier.path_budget = 64
+        if _size((bad, *(sym for sym, _ in facts))) > MOST_PARTS:
+            return False
+        owner = id(c.workout or c.verb)
+        if owner not in c.verifiers:
+            c.verifiers[owner] = p.Verifier(c, check_rules=True)
+        verifier = c.verifiers[owner]
+        verifier.path_budget = MOST_PATHS
         states = [p.PathState()]
         read = set().union(_reads(bad), *(_reads(sym) for sym, _ in facts))
         owned = [item for item in read if not isinstance(item, str) and getattr(item.target, "type_", None) in c.kinds]
@@ -524,8 +572,12 @@ def never(c, bad, facts=()):
                     continue
                 stated = _about(rule, item.target)
                 states = [after for state in states for after in verifier._split_cond(stated, True, state)]
+                if len(states) > MOST_PATHS:
+                    return False
         for sym, truth in facts:
             states = [after for state in states for after in verifier._split_cond(sym, truth, state)]
+            if len(states) > MOST_PATHS:
+                return False
         return not any(after.can_hold() for state in states for after in verifier._split_cond(bad, True, state))
     except Exception:
         return False
@@ -556,20 +608,28 @@ def _about(rule, owner, changed=None, value=None):
 
 
 def note_kept(c, owner, prop, value, line):
-    """Note a change that the private rules on its property can't refuse."""
-    from .prover import SField, SNot
+    """Note the rules this change can't break. True when it can break none of them."""
+    from .prover import SNot
 
     kind = getattr(owner.sym, "type_", None)
     if owner.sym is None or value.sym is None or kind not in c.kinds:
-        return
-    for rule in c.kinds[kind].rules:
-        if prop not in rule.props or getattr(rule, "sym", None) is None:
-            continue
-        broken = SNot(_about(rule, owner.sym, prop, value.sym))
-        held = [(_about(each, owner.sym), True) for each in c.kinds[kind].rules
-                if prop in each.props and getattr(each, "sym", None) is not None]
-        if held and never(c, broken, held):
+        return False
+    if not (c.pc_protected_stack or any(getattr(rule, "reads_private", rule.has_private_dep)
+                                        for each in c.kinds.values() for rule in each.rules)):
+        return False
+    key = ("field", kind, prop)
+    affected = [rule for each in c.kinds.values() for rule in (*each.rules, *each.history_rules)
+                if can_break(c, key, each.name, rule.props, getattr(rule, "reads", NOTHING))]
+    own = c.kinds[kind].rules
+    held = [(_about(rule, owner.sym), True) for rule in own if prop in rule.props and getattr(rule, "sym", None) is not None]
+    safe = not any(unique.prop == prop and related(c, kind, unique.kind) for unique in c.unique_rules)
+    for rule in affected:
+        if (held and rule in own and prop in rule.props and getattr(rule, "sym", None) is not None
+                and never(c, SNot(_about(rule, owner.sym, prop, value.sym)), held)):
             c.rules_kept.add((line.number, rule.line.number))
+        else:
+            safe = False
+    return safe
 
 
 @contextmanager

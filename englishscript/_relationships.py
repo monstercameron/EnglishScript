@@ -272,18 +272,17 @@ def _direct_conditions(line, relationships, entity_kinds, visible_names, visible
     return f'{header["indent"]}If {"".join(pieces)}:'
 
 
-def expand(source: str, declarations: str) -> str:
+def reader(declarations: str):
+    """A function that writes one line's relationship phrases out as properties, or None if no file declares one."""
     relationships = _declarations(declarations)
     if not relationships:
-        return source
-    entity_kinds = _entity_kinds(declarations + "\n" + source)
-    visible_names, visible_verbs, workouts = _visible_names(declarations + "\n" + source)
+        return None
+    entity_kinds = _entity_kinds(declarations)
+    visible_names, visible_verbs, workouts = _visible_names(declarations)
 
-    output = []
-    for line in source.splitlines():
+    def rewrite(line):
         if _RELATION.fullmatch(line.strip()):
-            output.append("")
-            continue
+            return ""
         for (target, verb), (field, subject_kind) in relationships.items():
             loop = re.fullmatch(
                 rf"(?P<indent> *)For each (?P<item>{re.escape(target)}) (?:that )?(?P<subject>.+?) {re.escape(verb)}:",
@@ -310,7 +309,6 @@ def expand(source: str, declarations: str) -> str:
                 )
             return text
 
-        line = _map_english(line, replace_code)
-        output.append(line)
-    result = "\n".join(output)
-    return result + ("\n" if source.endswith(("\n", "\r")) else "")
+        return _map_english(line, replace_code)
+
+    return rewrite

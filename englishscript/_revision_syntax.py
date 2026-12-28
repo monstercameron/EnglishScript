@@ -409,7 +409,7 @@ def statement(compiler, s):
         s.expect_word('for', teach='sentence_form')
         target_kind, target = _target(compiler, s, _words_until(s, ''), allow_live=True)
         if target_kind == 'chapter':
-            s.fail('Use "Replace the <name> chapter with \"<file>\"." to replace a chapter.', s.line, teach='chapter')
+            s.fail('Use "Replace the <name> chapter with \"<file>\"." to replace a chapter.', teach='chapter')
         compiler.end(s)
         registry = getattr(compiler, '_authored_revisions', None)
         if registry is None:

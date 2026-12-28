@@ -308,7 +308,7 @@ def reserved_meaning(word):
 
 # A word to use instead of a reserved one in a name, when one comes to mind.
 INSTEAD = {
-    "number": "count", "money": "cash", "text": "wording", "percent": "rate", "name": "title",
+    "number": "count", "money": "cash", "text": "wording", "percent": "rate", "name": "title", "called": "summoned",
     "answer": "result", "problem": "trouble", "reply": "response", "list": "collection", "items": "pieces",
     "example": "sample", "new": "fresh", "end": "finish", "all": "whole", "each": "every", "nothing": "none",
 }
@@ -686,6 +686,8 @@ async def racer(world, race, step, env):
         if race.winner is not None:
             return
         hold = strand.hold
+        if hold is not None:
+            hold.take_charges()
         strand.hold = None
         if world.hold is hold:
             world.hold = None
@@ -694,6 +696,7 @@ async def racer(world, race, step, env):
                 hold.commit()
             except BaseException:
                 hold.drop_steps()
+                hold.refund_charges({})
                 raise
         committed = True
         race.winner = strand
@@ -705,9 +708,10 @@ async def racer(world, race, step, env):
             hold = strand.hold
             strand.hold = None
             hold.drop_steps()
+            hold.refund_charges({})
             if world.hold is hold:
                 world.hold = None
-                hold.put_outside()
+                hold.discard()
 
 
 async def round_of(body, env, loop):
@@ -970,6 +974,7 @@ def person_reply(world, prompt):
         if key in world.given:
             return world.given.pop(key)
         raise _NeedAnswer(lambda: person_answer(world, prompt, key))
+    world.asker = world.strands.current if world.strands is not None else None
     try:
         return world.ask(prompt)
     except EOFError:
@@ -977,8 +982,11 @@ def person_reply(world, prompt):
 
 
 async def person_answer(world, prompt, key):
+    def put(now):
+        world.asker = key[1]
+        return world.ask(prompt)
     try:
-        reply = await Pause(("ask", lambda now: world.ask(prompt)))
+        reply = await Pause(("ask", put))
     except EOFError:
         reply = None
     world.given[key] = reply
@@ -2541,6 +2549,8 @@ class Compiler:
         # to read the file from the disk (compile_source and lint pass it on).
         self.read = read
         self.structured = None
+        self.history_bindings = []  # (unit, the name of its event history)
+        self.list_bounds = {}  # (kind, property) -> what its list must keep to
         self.retention_sources = []
         self.examples = []
         self.example_block = None
@@ -3494,6 +3504,9 @@ class Compiler:
                 hint = None
                 if other and not self.defined_word(other):
                     hint = f'Choose another word, such as "{other}".'
+                if tok.low == "name" and len(toks) == 1 and what == "a property name":
+                    hint = ('A thing is named where it is made, as in "There is a dragon called Smaug ...", and '
+                            '"Smaug\'s name" says it. For another kind of name, choose another word, such as "title".')
                 s.fail(f'The word "{tok.text}" already has a meaning in EnglishScript ({reserved_meaning(tok.low)}), '
                        f"so it can't be part of {what}.", tok, hint=hint, teach="reserved")
         if self.uses_web() and toks and toks[0].low == "web":
@@ -4071,7 +4084,11 @@ class Compiler:
         if want == "\0thing" and have in self.kinds and not self.kinds[have].is_record and not have.startswith("\0facts:"):
             return True
         if have in self.kinds and want in self.kinds:
-            return want in self.ancestors(have)
+            while have != want:
+                have = self.kinds[have].parent
+                if have not in self.kinds:
+                    return False
+            return True
         if have in self.refinements:
             R = self.refinements[have]
             if want == R.base_type or want in self.refinement_ancestors(have):
@@ -4468,14 +4485,16 @@ class Compiler:
             return self.block(rest, scope)
 
     def note_call(self, callee, arguments, line):
-        """A call hands its roles to the callee, and what follows may depend on whether it failed."""
+        """A call hands its roles to the callee, and what follows may depend on whether it failed or ended."""
         caller = self.verb or self.workout
         self.dependencies.call(getattr(caller, "summary", None), callee.summary,
                                [(name, value.marks.deps) for name, value in arguments], self.flow.condition().deps,
                                line, self.flow.caught())
         self.timing.uses(callee)
         if self.flow.frame is not None:
-            self.flow.frame.left |= dependencies.depends_on(("fails", callee.summary))
+            ends = dependencies.depends_on(("ends", callee.summary))
+            self.flow.frame.left |= dependencies.depends_on(("fails", callee.summary)) | ends
+            self.flow.frame.stopped |= ends
 
     def checked_condition(self, s, owner):
         """A promise checked at run time: whether the call goes through, and keeps its changes, rests on it."""
@@ -4524,6 +4543,7 @@ class Compiler:
             self.dependencies.take(chosen.summary)
             self.note_call(chosen, [(p.name, a) for p, a in zip(chosen.params, args)], line or self.line)
         if not known:
+            self.timing.turns.performs()
             self.dependencies.perform([each.marks.deps for each in (vexpr, *args)], self.flow.condition().deps,
                                       line or self.line)
             self.flow.read(dependencies.depends_on(("indirect-answer",)))
@@ -6133,10 +6153,8 @@ class Compiler:
         if worked:
             prop_used = worked
             ftype = prop_used.type
-            if K.is_record:
-                getter = lambda env, thing, prop=prop_used: prop.fn(env.world, thing)
-            else:
-                getter = lambda env, thing, prop=prop_used: prop.fn(env.world, alive(thing))
+            value = self.worked_getter(K, worked)
+            getter = lambda env, thing: value(env.world, thing)
         elif K.is_record:
             if fname in K.fields:
                 ftype = K.fields[fname]
@@ -6178,6 +6196,12 @@ class Compiler:
                     sym=value.sym, owner_kind=K.name, protected=value.protected, protected_from=value.protected_from,
                     global_deps=value.global_deps, call_deps=value.call_deps, effects=effects,
                     integrity=value.integrity, integrity_from=value.integrity_from, field_deps=value.field_deps)
+
+    @staticmethod
+    def worked_getter(K, prop):
+        if K.is_record:
+            return prop.fn
+        return lambda world, thing: prop.fn(world, alive(thing))
 
     def trace_order_keys(self, out, K, keys):
         for fname, ftype, _, _, prop_used, _ in keys:
@@ -7143,6 +7167,10 @@ class Compiler:
             s.fail(f'"{tok.text}" is an adjective, so it comes after "is", as in "If Smaug is {tok.text}:".', tok,
                    teach="value_needed")
         known = some_of(things, tok.text) + [f"the {n}" for n in some_of(variables, tok.text)]
+        if tok.low == "there":
+            s.fail('"There is no ..." can\'t be asked as a condition.', tok,
+                   hint='Count them instead: "If the number of items in the list is 0:" for a list, or "If the '
+                        'number of waiting patients is 0:" for things of a kind.', teach="unknown")
         s.fail(
             f'I don\'t know what "{shown}" refers to.', tok,
             hint=("Names in view: " + ", ".join(known) + ".") if known else "Nothing has been given a name yet.",
@@ -7344,19 +7372,25 @@ class Compiler:
             words.append(s.toks[j].low)
             j += 1
         name = " ".join(words)
-        if words and s.toks[j].is_word("of") and name in self.member_names:
+        if words and s.toks[j].is_word("of") and (name in self.member_names or total and name in self.workouts):
             name_tok = s.toks[j - len(words)]
             s.i = j + 1
             if total:
                 coll = self.where_on_group(s, self.collection(s, plural=True, value_start=the.col), the.col)
-                found = self.getter(coll.kind, name)
+                found, worked = self.getter(coll.kind, name), None
+                workout = self.workouts.get(name)
+                if (not found and workout and [p.prep for p in workout.params] == ["of"]
+                        and self.fits(coll.kind, workout.params[0].type)):
+                    worked = self.worked_key(s, self.kinds[coll.kind], (name, 0))
+                    found = worked.type, self.worked_getter(self.kinds[coll.kind], worked)
                 if not found:
                     s.fail(f'{self.describe(coll.kind).capitalize()} has no "{name}" to add up.', name_tok,
                            hint=f"{self.describe(coll.kind).capitalize()} has: "
                                 + ", ".join(some_of(self.member_list(coll.kind), name)) + ".",
                            teach="unknown_property")
                 type_, get = found
-                self.flow.read(dependencies.key_read(self, coll.kind, name, self.kinds[coll.kind].props.get(name)))
+                self.flow.read(dependencies.key_read(
+                    self, coll.kind, name, worked or self.kinds[coll.kind].props.get(name)))
                 btype = self.base_prim(base(type_))
                 if btype not in ("number", "money") and btype not in self.currencies and not self.is_amount(btype):
                     s.fail(f'I can\'t add up "{name}": it is {self.describe(type_)}, and only numbers and money '
@@ -7380,8 +7414,8 @@ class Compiler:
                         out.integrity, out.integrity_from, "unverified", f"{K.word}'s {name}"
                     )
                     out.field_deps = out.field_deps | frozenset(((K.name, name),))
-                elif name in K.props:
-                    prop = K.props[name]
+                elif worked or name in K.props:
+                    prop = worked or K.props[name]
                     if prop.protected:
                         out.protected = True
                         out.protected_from = prop.protected_from
@@ -9329,6 +9363,14 @@ class Compiler:
         sides = [first] + ([second] if second is not None else [])
         for side in sides:
             self.need(s, side)
+        after, stop = s.peek(), s.prev_end(the.col)
+        if (after.is_punct("+", "-", "*", "/") or after.is_word("plus", "minus", "times", "divided")) \
+                and self.linting(s.line):
+            said = s.line.text[the.col:stop]
+            self.lint.warn(s.line, the.col, stop - the.col,
+                           f'"{after.text}" goes with the whole of "{said}", not with {sides[-1].text} alone.',
+                           "Put brackets round the part that belongs together.", "value_order",
+                           swap(s.line, the.col, stop, f"({said})"))
         ff = first.fn
         bf = self.base_prim(first.type)
         if name in ("larger", "smaller"):
@@ -9349,14 +9391,6 @@ class Compiler:
             self.propagate_privacy(out, first, second)
             if first.sym is not None and second.sym is not None:
                 out.sym = SMinMax("max" if name == "larger" else "min", first.sym, second.sym, bf)
-            after, stop = s.peek(), s.prev_end(the.col)
-            if (after.is_punct("+", "-", "*", "/") or after.is_word("plus", "minus", "times", "divided")) \
-                    and self.linting(s.line):
-                said = s.line.text[the.col:stop]
-                self.lint.warn(s.line, the.col, stop - the.col,
-                               f'"{after.text}" goes with the whole of "{said}", not with {second.text} alone.',
-                               "Put brackets round the part that belongs together.", "value_order",
-                               swap(s.line, the.col, stop, f"({said})"))
             return out
         if name == "absolute value":
             interval_inner = interval_value_type(first.type)
@@ -9922,8 +9956,10 @@ class Compiler:
         ways = len(links) if len(links) > 2 else "two"
         readings = "\n".join(f"  ({k}) {K.plural} whose {link} is {owner.text}" for k, link in enumerate(links, 1))
         named_hint = ""
-        if self.structured:
-            named = self.structured.inverse_phrases(self.unit, K.word, links, owner.type, owner.text)
+        if self.layer and self.layer.relations:
+            from . import _relationships
+            named = _relationships.named_inverse_phrases(
+                self.layer.all_declarations, K.word, links, owner.type, owner.text)
             if named:
                 named_hint = "\nYou can also say " + join_words([f'"{reading}"' for reading in named], "or") + "."
         s.fail(
@@ -12832,8 +12868,9 @@ class Compiler:
             return after, step
         finally:
             self.timing.end(timed, frame, done)
+            ended = getattr(step, "sym", None)
             self.flow.close_sentence(None if step is None else step.leaves,
-                                     isinstance(getattr(step, "sym", None), SFail))
+                                     isinstance(ended, SFail) and ended.kind != "end")
 
     def _sentence_step(self, lines, i):
         line = lines[i]
@@ -13318,10 +13355,10 @@ class Compiler:
         return rest
 
     def _compile_unit_lines(self, lines):
-        from . import _kind_analogy
+        from . import _kind_analogy, _question_forms
         lines = self.without_chapter_heading(_kind_analogy.expand(lines))
-        lines = _estimates.declare(self, lines, self._is_unit_header)
         lines = self.take_writer_rules(lines)
+        lines = _question_forms.shares_named(lines)
         undecided.prepare(self, lines)
         self.analogy_unit_lines = getattr(self, "analogy_unit_lines", {})
         self.analogy_unit_lines[self.unit] = tuple(lines)
@@ -13330,6 +13367,7 @@ class Compiler:
             split += 1
         prefix, rest = lines[:split], lines[split:]
         steps = self.block(prefix, self.globals) if prefix else []
+        rest = _estimates.declare(self, rest)
         from . import _layer_forms
         layer = self.layer = _layer_forms.Expansion(self, rest)
         rest = layer.expand(rest, True)
@@ -13453,6 +13491,7 @@ class Compiler:
         counterfactual_syntax.check_imagined_effect_calls(self, linting=self.lint is not None)
         self.flow.check(self.lint)
         self.timing.check_imagined_sends()
+        self.timing.check_strands_left_running()
         linting = self.lint is not None
         self.check_capability_promises(linting=linting)
         self.check_contract_effects(linting=linting)
@@ -13607,6 +13646,11 @@ class Compiler:
     def answers(steps):
         """Does carrying out these steps always reach "The answer is"?"""
         return any(getattr(step, "answers", False) for step in steps)
+
+    def lacks_answer(self, line, steps):
+        """Does the block under this line miss an answer, as far as it could be read? A refused
+        sentence in it is told on its own line: it may be the one that answers."""
+        return not self.answers(steps) and not (self.linting(line) and self.lint.refused_inside(line))
 
     @staticmethod
     def located(line, fn):
@@ -14175,6 +14219,8 @@ class Compiler:
                     self.present = start & end
                     if taint_grew and start <= end:
                         final = False
+                if attempt == 7:
+                    break
                 del self.notes[mark:]
                 if self.lint is not None:
                     del self.lint.problems[found:]
@@ -15190,8 +15236,11 @@ class Compiler:
             in_comp = bool(self.comp_stack) and definition in (self.create_thing, self.define_keep, self.define_reaction)
             in_list_keep = definition == self.define_keep_list
             if not top and not (definition == self.create_thing and self.inside_top) and not in_comp and not in_list_keep:
-                s.fail("This definition belongs at the top level, not inside a block.",
-                       hint="Move it out of the block, and start it at the left edge.", teach="top_level")
+                hint = "Move it out of the block, and start it at the left edge."
+                if definition == self.create_thing:
+                    kind = s.peek(3 if s.at_words("there", "is") else 0).text
+                    hint += f' To make one inside a block, write "Let ... be a new {kind} ...".'
+                s.fail("This definition belongs at the top level, not inside a block.", hint=hint, teach="top_level")
             if word == "to" and self.done_by_library(line):
                 return self.define_outside(s)
             self.needs_block(s, web_block_def or (word in ("to", "whenever") and not self.one_question(line)))
@@ -15763,7 +15812,7 @@ class Compiler:
     def start_advice(self, s, first):
         """(message, hint, rule, fix) for a sentence whose first word EnglishScript doesn't
         know, when it looks like a sentence from another language; or None."""
-        advice = self.assignment_advice(s, first)
+        advice = self.must_be_advice(s) or self.assignment_advice(s, first)
         if advice:
             return advice
         if s.peek(1).is_punct("(") and s.peek(1).col == first.end and not self.defined_word(first.low):
@@ -15771,6 +15820,23 @@ class Compiler:
                     'A verb is used as a sentence, such as "Greet Smaug.", and a worked-out value\n'
                     'as a phrase, such as "the bounty for Smaug".', "call", None)
         return None
+
+    def must_be_advice(self, s):
+        """'The doctor must be free.' written as a sentence."""
+        toks = s.toks
+        at = next((i for i in range(1, len(toks) - 2) if toks[i].is_word("must") and toks[i + 1].is_word("be")), None)
+        if at is None or toks[at + 2].kind == "END":
+            return None
+        subject = s.line.text.strip()[:toks[at].col - toks[0].col].strip()
+        subject = subject[:1].lower() + subject[1:] if toks[0].is_word("the", "a", "an", "it") else subject
+        wanted = s.line.text.strip()[toks[at + 2].col - toks[0].col:].rstrip(".")
+        if self.verb is None:
+            return ('"must be" is not a sentence of EnglishScript.',
+                    f"For a rule that always holds, write: A dragon's age is never less than 0.\n"
+                    f'For what a verb needs, write at its head: "This verb works only when {subject} is {wanted}."',
+                    "verb_first", None)
+        return ('What a verb needs is written "This verb works only when ...", as the first sentence of the verb.',
+                f"Write: This verb works only when {subject} is {wanted}.", "verb_first", None)
 
     def assignment_advice(self, s, first):
         """'x = 5', 'x is 5', 'the total is 5' written as a sentence."""
@@ -15785,6 +15851,10 @@ class Compiler:
         if not value_toks:
             return None
         variable = self.changeable(name_toks)
+        if variable and value_toks[0].is_word("never", "always"):
+            return ("A rule is about a property of a kind of thing, not about a variable.",
+                    "Keep it as a property, as in: A shop has a till (money). A shop's till is never less than $0.\n"
+                    'Or state what must stay true of the variable with "In every case, ...".', "rule_form", None)
         if variable:
             name, type_ = variable
             value = self.certain_value(value_toks, base(type_))
@@ -15802,6 +15872,10 @@ class Compiler:
             return ('A sentence starts with a verb, so a variable is made with "Let".',
                     "Write: " + sentence + f"\nTo change it later: Set {name} to ...", "variable",
                     self.whole(s, sentence) if certain else None)
+        if value_toks[0].is_word("now") and len(value_toks) > 1:
+            subject = " ".join(t.low if t.low in ("the", "it") else t.text for t in name_toks)
+            state = " ".join(t.text for t in value_toks[1:])
+            return ('To change a state, "Now" comes first.', f"Write: Now {subject} is {state}.", "verb_first", None)
         # "Smaug is 771 years old.", "x is 5.": a statement of fact isn't a sentence.
         return ("A sentence starts with a verb, so a fact can't be stated on its own.",
                 "To make a variable, write a sentence such as: Let the age be 771.\n"
@@ -18107,7 +18181,7 @@ class Compiler:
             rest = self.parse_contracts(s.line.children, scope, w, is_workout=True)
             w.body = self.body_of(w, w.name, scope, rest)
             w.sym_body = tuple(getattr(st, "sym", None) for st in w.body)
-        if not self.answers(w.body):
+        if self.lacks_answer(s.line, w.body):
             s.fail(f'Every path through "the {name}" must end with "The answer is ...".', toks[0], teach="answer_paths")
         self.provider_workouts.append(w)
         return w
@@ -20321,6 +20395,15 @@ class Compiler:
             s.fail(f'"{atok.text} {s.peek().text} ..." takes a role, so it is worked out each time and can\'t be '
                    "stored.", s.peek(), hint=f'Say when it holds: "{cap(article(K.word))} is {atok.text} '
                                              f'{s.peek().text} ... when ...".', teach="adjective_roles")
+        after = s.peek()
+        if after.text == "," or after.is_word("or", "and"):
+            s.fail('"can be" gives one yes-or-no fact, so each of these is a sentence of its own.', after,
+                   hint=f'Write "{cap(article(K.word))} can be {atok.text}." and a sentence like it '
+                        'for each other one. When a thing is always in exactly one of them, name a set of choices '
+                        'instead: "A stage is one of waiting, serving or finished."', teach="adjective_form")
+        if after.kind == "WORD":
+            s.fail(f'An adjective is one word, and "{atok.text} {after.text}" is two.', after,
+                   hint="Choose one word for it.", teach="adjective_form")
         self.end(s)
         name = atok.low
         source = f'stored for each {K.word}, set with "Now"'
@@ -20647,6 +20730,12 @@ class Compiler:
             self.hidden_word(s, toks[0])
             if len(toks) == 1:
                 self.misspelt(s, toks[0], self.visible_kinds(), "unknown_kind")
+            first = self.kind_word(toks[0].low)
+            if first is not None and len(toks) > 1 and s.line.tokens[0].is_word("to"):
+                s.fail(f'A verb\'s name ends where "{article(toks[0].low)}" begins, so "{toks[1].low}" can\'t follow '
+                       "it.", toks[1], hint=f'Give the verb a name that comes before "{article(toks[0].low)}", or '
+                                            f'give "{toks[1].low}" a role of its own after a linking word, such as '
+                                            '"with".', teach="unknown_kind")
             s.fail(
                 f"What is {article(name)}?", toks[0],
                 hint=f'Describe that kind first, or give this a type: "{article(name)} (money)".\n'
@@ -20872,7 +20961,7 @@ class Compiler:
                 self.in_verified_provider = saved_ivp
         if getattr(proc, "generator_type", None) is not None:
             generator_syntax.finish_check(self, s, proc)
-        elif proc.return_type is not None and not self.answers(proc.body):
+        elif proc.return_type is not None and self.lacks_answer(s.line, proc.body):
             raise EnglishError(
                 "Not every path through this verb reaches an answer.",
                 s.line, s.toks[0].col, len(s.line.text.strip()),
@@ -21098,7 +21187,7 @@ class Compiler:
                 w.body = self.body_of(w, w.name, scope, rest)
                 w.sym_body = tuple(getattr(st, "sym", None) for st in w.body)
         w.formula = name in self.unit.formulas
-        if not self.answers(w.body):
+        if self.lacks_answer(s.line, w.body):
             raise EnglishError(
                 "Not every path through this block reaches an answer.",
                 s.line, s.toks[0].col, len(s.line.text.strip()),
@@ -22080,6 +22169,7 @@ class Compiler:
         self.defines("reaction", text, line, start.col, len(text), of=self.kinds[shared].word if shared else None)
 
         async_mode = stillness_fn is not None or stopping or may_wait(body)
+        effects.waiting_line = line if may_wait(body) else None
         if async_mode:
             self.timed = self.strands_started = self.has_detached_work = True
         reaction_uid = self.uid()
@@ -22096,9 +22186,11 @@ class Compiler:
                 world.strands.shared = True
             strands = world.strands
             table = world.reaction_strands
-            prev = table.get(key)
+            prev, replaced = table.get(key), None
             if prev is not None:
                 if stopping or (stillness_fn is not None and not prev["running"]):
+                    if not prev["strand"].done:
+                        replaced = prev["strand"]
                     strands.abandon(prev["strand"])
                     table.pop(key, None)
             entry = {"strand": None, "running": False}
@@ -22113,14 +22205,14 @@ class Compiler:
                         return
                     entry["running"] = True
                     with reaction_scope(world, frame):
-                        await carry_out(body, frame)
+                        await undecided.carry_reaction(self, world, frame, body)
                 except _StopVerb:
                     pass
                 finally:
                     if table.get(key) is entry:
                         table.pop(key, None)
 
-            strand = strands.begin(detached(), alone=False, detached=True, owner_id=owner_id)
+            strand = strands.set_off(detached(), instead_of=replaced, alone=False, detached=True, owner_id=owner_id)
             entry["strand"] = strand
             table[key] = entry
             strands.wake_async()
@@ -22699,6 +22791,8 @@ class Compiler:
         return read_source(prepared, unit=self.main, source_map=self.main.source_map)
 
     def prepare_source(self, source, unit):
+        if unit is self.main:
+            unit.source = source
         from ._languages import prepare_multilingual
         lowered = prepare_multilingual(source, unit, read=self.read)
         if lowered is not None:
@@ -22726,7 +22820,12 @@ class Compiler:
         structured = is_structured(source)
         if unit is self.main and (unit.folder / "project.english").is_file():
             from ._project_inputs import configure
-            configure(self, structured)
+            configure(self, structured or "  Read from " in source)
+        if not structured and self.project and self.project.glossary and self.structured is None:
+            from ._structured import FrontEnd
+            structured = FrontEnd(self).reads(source, Path(unit.path) if unit.path else None)
+        elif not structured and self.structured is not None:
+            structured = self.structured.reads(source, Path(unit.path) if unit.path else None)
         if structured:
             if self.structured is None:
                 from ._structured import FrontEnd
@@ -23478,6 +23577,10 @@ class Compiler:
                 continue
             if web_syntax.parse_inline_dressed_as(self, s, K, values, syms):
                 continue
+            state = s.peek(2 if s.at_words("who", "is") or s.at_words("that", "is") else 0)
+            if state.kind == "WORD" and state.low in K.adjectives:
+                s.fail(f'A state is written before the kind, not after "{s.peek().text}".', s.peek(),
+                       hint=f'Write "There is {article(f"{state.low} {K.word}")} called ...".', teach="thing_form")
             s.expect_word("whose", teach="thing_form")
             match = self.match_words(s, K.fields)
             if not match:
@@ -23969,9 +24072,9 @@ class Compiler:
                 from ._retention import assert_expiration_write_allowed
                 assert_expiration_write_allowed(env.world, thing, fname)
             old = thing.fields[fname]
-            if self.structured and (K.word, fname) in self.structured.bounds:
+            if (K.word, fname) in self.list_bounds:
                 from ._bounded_forms import validate
-                validate(self.structured.bounds, K.word, fname, old, value)
+                validate(self.list_bounds, K.word, fname, old, value)
             env.world.check_and_update_unique(thing, fname, old, value)
             thing.fields[fname] = value
             for rule in () if env.world.pairing else env.world.rules_for(thing.kind):
@@ -24318,7 +24421,7 @@ class Compiler:
             pre_checks.append(ref_check)
         if target.target[0] == "field":
             _, owner_t, fname, K = target.target
-            private_flow.note_kept(self, owner_t, fname, new, s.line)
+            rules_kept = private_flow.note_kept(self, owner_t, fname, new, s.line)
             new = self.with_lifetime(new, K, fname)
             writer_kinds = tuple(self.kinds[k] for k in self.ancestors(K.name) if k in self.kinds)
             self.writer_guard.authorize(
@@ -24402,7 +24505,8 @@ class Compiler:
                     new.source_deps | policy_syntax.current_pc_source_deps(self)
                 )
             if self.may_be_ruled(K.name):
-                self.record_oracle_dep(new)
+                with private_flow.excluding(self, rules_kept):
+                    self.record_oracle_dep(new)
             self.record_atomic_mutation(kind=K.name)
         elif target.target[0] == "entry":
             inner = target.target[1]
@@ -24828,6 +24932,7 @@ class Compiler:
         if how is not None:
             self.note_change(key)
             private_flow.note_step(self, "change", (key, how, self.line))
+            self.timing.changes(key)
         elif (place := dependencies.place_of(key)) is not None:
             if place[0] != "var" or self.globals.names.get(place[1]) is key[1]:
                 self.flow.read(dependencies.depends_on(place))
@@ -25154,8 +25259,15 @@ class Compiler:
         self.has_detached_work = True
         self.strand_form(s, "Meanwhile")
         if self.trying:
-            s.fail('"Meanwhile" can\'t be used inside a "Try" block, whose held changes it could not share.',
-                   s.toks[0], hint='Start it before the "Try", or after it.', teach="strand_place")
+            s.fail('"Meanwhile" can\'t be used inside a "Try" block: its work would go on after the "Try" has ended, '
+                   'when what it changes can no longer be kept or put back with the rest.', s.toks[0],
+                   hint='Start it before the "Try", or after it. To do things together inside the "Try", write '
+                        '"At the same time:".', teach="strand_place")
+        if self.in_whichever:
+            s.fail('"Meanwhile" can\'t be used inside "Whichever finishes first": its work would go on even if this '
+                   "sentence isn't the first to finish.", s.toks[0], hint='Start it before the block, or after it.',
+                   teach="strand_place")
+        self.timing.starts_strand()
         scope = Scope(self.scope)
         saved = (self.loops, self.verb, self.strand_scope, self.present)
         self.loops, self.strand_scope = [], scope
@@ -25184,7 +25296,7 @@ class Compiler:
                 chain = chain.parent
             if world.strands is None:
                 cannot_wait(env)
-            world.strands.begin(strand(frame))
+            world.strands.set_off(strand(frame))
         body_syms = tuple(getattr(st, "sym", None) for st in body)
         step.sym = detailed(SOpaque('"Meanwhile"', s.line, body_syms, None if None in body_syms
                                     else SDetached(body_syms, s.line)), time_form="meanwhile", body=body_syms)
@@ -25377,6 +25489,7 @@ class Compiler:
         effects = Effects(Scope(self.scope))
         attempt = private_flow.Attempt(
             s.line, Effects(), question=f"which sentence of the block on line {s.line.number} finishes first")
+        attempt.is_race = True
         with self.recording(effects), self.timing.outcome(attempt, True, strands=True), self.timing.strands():
             self.in_whichever += 1
             try:
@@ -25393,7 +25506,7 @@ class Compiler:
             race = Race()
             for step in steps:
                 strand = strands.begin(racer(world, race, step, Env(env)), alone=False)
-                strand.hold = HeldChanges(world)
+                strand.hold = HeldChanges(world, strands.current.hold)
                 strand.limits = list(strands.current.limits)
                 race.strands.append(strand)
             await Pause(("race", race))
@@ -26216,6 +26329,11 @@ class Compiler:
         def step(env):
             world = env.world
             prompt = qf(env)
+
+            def turn_down(message):
+                world.out(message)
+                if "person" in world.scripts:
+                    world.scripts["person"].turned_down = reply, message
             while True:
                 reply = person_reply(world, prompt)
                 if reply is None:
@@ -26223,7 +26341,7 @@ class Compiler:
                 if json_reply:
                     value = from_json_text(reply, spec, defs)
                     if value is None:
-                        world.out("Please supply JSON matching the requested type.")
+                        turn_down("Please supply JSON matching the requested type.")
                         continue
                 elif pattern is not None:
                     read, found = read_match(reply, False, pattern.program, pattern.parts)
@@ -26233,9 +26351,9 @@ class Compiler:
                 if value is not None:
                     if ref_check is None or ref_check(value):
                         break
-                    world.out(ref_again)
+                    turn_down(ref_again)
                     continue
-                world.out(again[base_ask_t] if ref is not None else again[plain_type])
+                turn_down(again[base_ask_t] if ref is not None else again[plain_type])
             env.vars[slot] = value
         plain = not json_reply and ref is None and pattern is None and plain_type in ASKABLE and question.sym is not None
         ask_sym = SAsk(slot, name, "ask", type_, s.line, origin=fallbacks_syntax.untraced_sym())
@@ -30177,7 +30295,8 @@ class Compiler:
                     f'Calling "{proc.verb}" runs only when the private check ({pc_src}){where_s} holds, which would reveal private information.',
                     call_line, vtok.col, max(1, len(vtok.text)), teach="privacy",
                 ))
-        for line, message in (*private_flow.refusals(self, global_tainted), *self.timing.refusals(global_tainted)):
+        for line, message in (*private_flow.refusals(self, global_tainted), *self.timing.refusals(global_tainted, _callable_taint),
+                              *private_flow.stops(self, global_tainted)):
             errors.append(EnglishError(message, line, line.indent, max(1, len(line.text.strip())), teach="privacy"))
         for kname, pc_src, pc_ln, mline, mspan in self.pc_protected_priv_mutations:
             ancs = set(self.ancestors(kname))
@@ -30692,11 +30811,9 @@ class Compiler:
             teach = res.teach or ("promise_unknown" if res.status == "unknown" else "promise_broken")
             if linting:
                 if self.lint is not None:
-                    is_prov_rule = res.rule_text in self.provably_rule_texts
-                    kind = "error" if (res.status != "unknown" or is_prov_rule) else "warning"
                     lnum = line.number if line is not None else 1
                     cfile = chapter_of(line).file if line is not None and chapter_of(line) is not None else None
-                    self.lint.record(kind, lnum, col, width, res.message, res.hint, cfile, teach,
+                    self.lint.record("error", lnum, col, width, res.message, res.hint, cfile, teach,
                                      text=line.text if line is not None else None)
             else:
                 raise EnglishError(res.message, line, col, width, hint=res.hint, teach=teach)
@@ -30850,7 +30967,7 @@ class Program:
     def run(self, out=print, ask=None, trace=None, model=None, judge=None, testing=False, *, judges=None,
             panel_providers=None, simulated=False, web=None, err=None, cli_args=(), blocked_env=(), seed=None,
             session=None, revision_ledger=None, checked_rules=None, places=None, threads=None, reports=None,
-            offline=False, sandboxed=False):
+            offline=False, sandboxed=False, hosted=0):
         """Carry out the program. `ask` takes a question and returns the reply,
         or None (or raises EOFError) when input has ended; by default it reads
         a line from standard input.
@@ -30882,6 +30999,8 @@ class Program:
         world.sandboxed = sandboxed or _sandbox.active()
         if world.sandboxed:
             world.number_bits = _sandbox.MOST_BITS
+            world.sandbox_shelf = _sandbox.shelf()
+        world.hosted = hosted
         world.places = places
         world.max_threads = threads
         if reports is not None:
@@ -30916,14 +31035,14 @@ class Program:
                     world.busy = False
                     self.strands(world, simulated or testing)
                     world.strands.begin(self.sentences(world))
-                    world.strands.drive()
+                    world.strands.drive(idle=bool(hosted) and self.compiler.keeps_going)
                 else:
                     for step in self.steps:
                         world.changed = False
                         step(world.globals)
                         if world.settlers or world.keepers or world.pending_swaps:
                             world.settle(step.line)
-            to_the_end = True
+            to_the_end = not world.ended
         except DecisionSuspended as signal:
             self._suspend(world, session, signal)
         except _EndProgram as end_sig:
@@ -31089,6 +31208,37 @@ class Program:
         return failures
 
 
+def check_program(compiler, steps, source, folder, name, read, *, prove=True, unfinished=False):
+    """Every check of a whole program, once it is read. While linting, what would stop the program is recorded."""
+    lint = compiler.lint
+
+    def sound():
+        return lint is None or not lint.failed()
+
+    if sound():
+        compiler.check_conflicts(linting=lint is not None)
+    if prove and sound() and (lint is not None or not compiler.unfinished):
+        try:
+            compiler.check_promises(steps, linting=lint is not None)
+        except EnglishError as error:
+            if lint is None:
+                undecided.explain(error, compiler, source, folder, name, read)
+            raise
+        if sound() and not compiler.unfinished:
+            try:
+                choices.check_excluded(compiler, source, folder, name, read)
+            except EnglishError as error:
+                if lint is None:
+                    raise
+                lint.add(error, "error")
+    if compiler.unfinished and not unfinished:
+        from ._intent import unfinished_error
+        for proc in compiler.unfinished:
+            if lint is None:
+                raise unfinished_error(proc)
+            lint.add(unfinished_error(proc), "error")
+
+
 def compile_source(source, folder=None, name=None, read=None, *, unfinished=False, prove=True, keeping=None):
     """`prove=False` skips the proofs, to see what a program that breaks its promises would do.
     `keeping` compiles a replacement for a chapter in use, with that chapter's KeptPlaces."""
@@ -31101,18 +31251,7 @@ def compile_source(source, folder=None, name=None, read=None, *, unfinished=Fals
                 keeping.main = compiler.main
             lines = compiler.read_main(source)
             steps = compiler.program(lines)
-        compiler.check_conflicts()
-        if not compiler.unfinished:
-            if prove:
-                try:
-                    compiler.check_promises(steps)
-                except EnglishError as error:
-                    undecided.explain(error, compiler, source, folder, name, read)
-                    raise
-                choices.check_excluded(compiler, source, folder, name, read)
-        elif not unfinished:
-            from ._intent import unfinished_error
-            raise unfinished_error(compiler.unfinished[0])
+        check_program(compiler, steps, source, folder, name, read, prove=prove, unfinished=unfinished)
     except EnglishError as error:
         lang = getattr(getattr(compiler, "main", None), "source_language", None)
         if lang:

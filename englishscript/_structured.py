@@ -8,25 +8,25 @@ from difflib import SequenceMatcher
 from dataclasses import replace
 
 from . import (
-    _amount_forms, _bounded_forms, _continuations, _derived_forms, _effect_bounds,
-    _expect_forms, _finish_with, _group_loops, _grouped_rows,
-    _position_forms, _question_forms, _queue_forms, _range_rows, _return_checks,
-    _secondary_index, _total_tables,
+    _amount_forms, _continuations, _derived_forms, _effect_bounds,
+    _expect_forms, _finish_with, _group_loops,
+    _position_forms, _queue_forms, _return_checks,
 )
 from . import _retention
-from .lexer import EnglishError, Line, _strip_comment
-from ._book_imports import import_groups, lower_import
+from .lexer import EnglishError, Line, _can_continue_onto, _has_unclosed_quote, _paren_depth, _strip_comment
+from ._book_imports import FROM, import_groups, lower_import
 from ._outline import read_outline
 
 HEADER = "Use structured English."
 VERSION_HEADER = re.compile(r"^EnglishScript\s+[0-9]+\.[0-9]+\.$", re.I)
 GROUP = re.compile(r"^(An? (?:(?!called )[\w]+ )+?)(has|starts with|is a record with):$")
 START = "When the program starts:"
-SHORT_EXIT = re.compile(r'^( *)If ((?:"(?:\\.|[^"\\])*"|[^"])+?), (stop\.|answer (.+)\.|finish with:)$')
+SHORT_EXIT = re.compile(r'^( *)If ((?:"(?:\\.|[^"\\])*"|[^"])+?), (stop\.|answer (.+?)(?:\.|(?<="))|finish with:)$')
 
 
 def is_structured(source):
-    """Is the first sentence, after any notes, a version and what the file shares, the one that asks for structured English?"""
+    """Is the first sentence, after any notes, a version and what the file shares, the one that asks for structured
+    English, or does the file have a sentence only its front end reads?"""
     lines = filter(None, (_strip_comment(line).strip() for line in source.splitlines()))
     first = next(lines, "")
     if VERSION_HEADER.fullmatch(first):
@@ -35,23 +35,59 @@ def is_structured(source):
         while first and not first.endswith("."):
             first = next(lines, "")
         first = next(lines, "")
-    return first.startswith(HEADER)
+    return first.startswith(HEADER) or _needs_front_end(first, source)
+
+
+def _needs_front_end(first, source):
+    glossary = first == "Glossary."
+    imports = any(FROM.fullmatch(_strip_comment(line).rstrip()) for line in source.splitlines()
+                  if line.startswith("From "))
+    if not (glossary or imports):
+        return False
+    verbs = _expect_forms.declared_verbs(source)
+    return glossary and "glossary" not in verbs or imports and "from" not in verbs
+
+
+def names_glossary_term(source, glossary):
+    """Does the file write a kind or type the glossary describes, without describing it itself?"""
+    plain = "\n".join(_strip_comment(re.sub(r'"(?:\\.|[^"\\])*"', '""', line)) for line in source.splitlines())
+    for term in re.findall(r"(?m)^An? ([a-z][a-z ]*?) (?:is|has|can)\b", glossary):
+        written = rf"\((?:(?:a |an )?(?:list|set) of )?{term}s?\??\)|\b[Aa]n? (?:new )?{term}\b"
+        if re.search(written, plain) and not re.search(rf"(?m)^An? {term} (?:is|has|also has|can)\b", plain):
+            return True
+    return False
 
 
 def logical(source):
     result = []
     current = ""
+    indent, blank = 0, False
     for line in source.splitlines():
-        line = _strip_comment(line)
+        line = _strip_comment(line).rstrip()
         if not line.strip():
+            blank = True
             continue
-        current = (current + " " + line.strip()) if current else line.rstrip()
+        if current and not _goes_on(current, indent, line, blank):
+            result.append(current)
+            current = ""
+        if not current:
+            indent = len(line) - len(line.lstrip())
+        blank = False
+        current =(current + " " + line.strip()) if current else line.rstrip()
         if _logical_sentence_end(current):
             result.append(current)
             current = ""
     if current:
         result.append(current)
     return result
+
+
+def _goes_on(current, indent, line, blank):
+    """Does a sentence with no end yet go on at this line, or was its period left out? An open quote or
+    bracket goes on anywhere; otherwise the next line is indented further, as in ordinary EnglishScript."""
+    if _has_unclosed_quote(current) or _paren_depth(current) > 0:
+        return True
+    return _can_continue_onto(current, indent, line, blank, "\t" in line[:len(line) - len(line.lstrip())])
 
 
 def _logical_sentence_end(line):
@@ -154,32 +190,14 @@ def _locate_sentence(error, source, unit):
             return
 
 
-def lower(source, declarations, bounds=None, history_names=None, group_witnesses=None, group_namespace="", chapter="",
+def lower(source, declarations, history_names=None, group_witnesses=None, group_namespace="", chapter="",
           plain_verbs=frozenset()):
     source = _retention.lower(source, declarations)
-    from ._relationships import expand as expand_relationships
-    source = expand_relationships(source, declarations)
     from . import _bitemporal
     historical_properties, _ = _bitemporal._properties(source)
     source = _bitemporal.expand(source, declarations, chapter)
     if history_names is not None:
         history_names.extend(_bitemporal._record(item)['list'] for item in historical_properties)
-    has_event = re.search(r"(?mi)^An? [\w ]+ event is called [\w ]+ with ", declarations)
-    has_history_form = re.search(
-        r"(?mi)^\s*(?:Record an? .+ with |The .+ history is complete\."
-        r"|If .+ ever occurred with |Say whether .+ ever occurred with "
-        r"|Say how many .+ occurrences match |Say when .+ last occurred with "
-        r"|Let the last .+ date with .+ be )",
-        source,
-    )
-    if has_event and has_history_form:
-        from ._history import expand as expand_history
-        source = expand_history(source, declarations, history_names)
-    source = _grouped_rows.lower(source)
-    source = _secondary_index.lower(source, declarations)
-    source = _total_tables.lower(source)
-    source = _range_rows.lower(source)
-    source = _question_forms.lower(source, declarations)
     source = _effect_bounds.lower(source, declarations)
     verbs = _expect_forms.declared_verbs(declarations + "\n" + source) | plain_verbs
     source = _finish_with.lower(source)
@@ -188,18 +206,17 @@ def lower(source, declarations, bounds=None, history_names=None, group_witnesses
         source = _continuations.lower(source, declarations)
     source = _position_forms.lower(source, declarations)
     source = _group_loops.lower(source, declarations, group_witnesses, group_namespace)
-    source = _bounded_forms.lower(source, bounds)
     queues = _queue_forms.declares_queues(declarations)
     source = _queue_forms.lower(source, frozenset() if queues else verbs, not queues and "back (" in declarations)
     source = _derived_forms.lower(source, declarations)
     return examples(source)
 
 
-def lower_with_map(source, declarations, bounds=None, history_names=None, group_witnesses=None, group_namespace="",
+def lower_with_map(source, declarations, history_names=None, group_witnesses=None, group_namespace="",
                    chapter="", plain_verbs=frozenset()):
     from ._source_map import SourceMap
 
-    lowered, cases = lower(source, declarations, bounds, history_names, group_witnesses, group_namespace, chapter,
+    lowered, cases = lower(source, declarations, history_names, group_witnesses, group_namespace, chapter,
                            plain_verbs)
     original_map = SourceMap.identity(source)
     source_map = _align_source_map(source, lowered, original_map)
@@ -382,6 +399,17 @@ def _align_source_map(original, lowered, origin_map):
                 elif source_count == target_count:
                     for source_index, target_index in zip(range(source_start, source_end), range(target_start, target_end)):
                         map_line(source_index, target_index)
+                else:
+                    for target_index in range(target_start, target_end):
+                        likeness = SequenceMatcher(b=new_lines[target_index].strip())
+                        best, nearest = 0.6, None
+                        for source_index in range(source_start, source_end):
+                            likeness.set_seq1(old_lines[source_index].strip())
+                            if likeness.real_quick_ratio() > best and likeness.quick_ratio() > best \
+                                    and likeness.ratio() > best:
+                                best, nearest = likeness.ratio(), source_index
+                        if nearest is not None:
+                            map_line(nearest, target_index)
     return SourceMap(lowered, origin_map.original, positions)
 
 
@@ -391,23 +419,15 @@ def _rebase_source_map(source_map, original):
     intermediate = source_map.original
     original_map = SourceMap.identity(original)
     original_lines = original.splitlines(keepends=True)
-    intermediate_lines = intermediate.splitlines(keepends=True)
-    original_offsets = []
-    offset = 0
+    bare, bare_positions, offset = "", [], 0
     for line in original_lines:
-        original_offsets.append(offset)
+        text = _strip_comment(line).rstrip()
+        bare += text + "\n"
+        bare_positions += original_map.positions[offset:offset + len(text)]
+        bare_positions.append(original_map.locate(offset + len(text), 0))
         offset += len(line)
-    intermediate_offsets = []
-    offset = 0
-    for line in intermediate_lines:
-        intermediate_offsets.append(offset)
-        offset += len(line)
-    intermediate_positions = [None] * len(intermediate)
-    bare_lines = [_strip_comment(line).rstrip() + "\n" for line in original_lines]
-    for original_index, index in _same_lines(bare_lines, intermediate_lines):
-        start, end = intermediate_offsets[index], intermediate_offsets[index] + len(intermediate_lines[index])
-        old_start = original_offsets[original_index]
-        intermediate_positions[start:end] = original_map.positions[old_start:old_start + end - start]
+    intermediate_positions = _align_source_map(
+        bare, intermediate, SourceMap(bare, original, bare_positions)).positions
     starts = [0]
     for index, char in enumerate(intermediate):
         if char == "\n":
@@ -421,6 +441,8 @@ def _rebase_source_map(source_map, original):
         if not selected or selected[0] is None:
             return None
         first = selected[0]
+        if synthetic or first.synthetic:
+            return SourceSpan(first.line, 0, len(original_lines[first.line - 1].rstrip("\r\n")), True)
         if any(origin is None or origin.synthetic for origin in selected):
             return None
         if not all(origin.line == first.line and origin.column == first.column + index
@@ -509,10 +531,8 @@ class FrontEnd:
         self.scenarios = {}
         self.cache = {}
         self.source_maps = {}
-        self.bounds = {}
         self.forgettable_fields = set()
         self.expiring_fields = {}
-        self.history_bindings = []
         self.public_ledgers = set()
         self.group_loop_specs = []
         self.compiler.group_loop_specs = ()
@@ -549,6 +569,15 @@ class FrontEnd:
             self.resources[name] = resource(project, name)
         return self.resources[name]
 
+    def reads(self, source, path):
+        """Is this a file for this front end: structured English, or one in need of the project's glossary?"""
+        if is_structured(source):
+            return True
+        project = self.compiler.project
+        if not project or not project.glossary or path == project.glossary:
+            return False
+        return names_glossary_term(source, self.compiler.chapter_text(project.glossary))
+
     def take(self, source, key):
         from ._project_inputs import with_glossary
         self.outlines[key] = read_outline(source, key)
@@ -577,22 +606,13 @@ class FrontEnd:
                     text = self.compiler.chapter_text(path)
                 except OSError:
                     continue
-                if is_structured(text):
+                if self.reads(text, path):
                     self.gather(text, path.parent, path)
                 else:
                     self.plain_verbs |= _expect_forms.declared_verbs(text)
 
-    def inverse_phrases(self, unit, target, links, subject_kind, subject_text):
-        from ._relationships import named_inverse_phrases
-        path = Path(unit.path) if unit.path else None
-        if path not in self.units:
-            return ()
-        paths = [*self.dependencies[path], path]
-        declarations = "\n".join(self.units[p] for p in paths if p in self.units)
-        return named_inverse_phrases(declarations, target, links, subject_kind, subject_text)
-
     def prepare(self, source, unit):
-        if not is_structured(source):
+        if not self.reads(source, Path(unit.path) if unit.path else None):
             return source
         folder = unit.folder
         if not self.units:
@@ -613,9 +633,6 @@ class FrontEnd:
                     self.compiler.timed = True
                 self.compiler.amounts.update(_amount_forms.declared(declarations))
                 raw = self.units[path]
-                if "  Read from " in raw:
-                    from ._resource_tables import expand_tables
-                    raw = expand_tables(raw, self.load, declarations)
                 if "the list of numbers at " in raw:
                     from ._project_inputs import expand_lists
                     raw = expand_lists(raw, self.load)
@@ -626,12 +643,12 @@ class FrontEnd:
                 if unit_key not in self.group_unit_names:
                     self.group_unit_names[unit_key] = f"unit{len(self.group_unit_names) + 1}"
                 mapped, cases = lower_with_map(
-                    raw, declarations, self.bounds, history_names, group_specs,
+                    raw, declarations, history_names, group_specs,
                     self.group_unit_names[unit_key],
                     f"{unit.name} " if unit.kind == "chapter" else "",
                     self.plain_verbs,
                 )
-                self.history_bindings.extend((unit, name) for name in history_names)
+                self.compiler.history_bindings.extend((unit, name) for name in history_names)
                 self.public_ledgers.update(public_ledgers(declarations))
                 mapped = _rebase_source_map(mapped, source)
                 _remap_group_witnesses(mapped, group_specs, raw)

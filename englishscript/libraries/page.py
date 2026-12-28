@@ -63,6 +63,8 @@ import weakref
 from fractions import Fraction
 
 from ..lexer import EnglishError
+from ..runtime import NumberTooLong
+from .. import _sandbox
 from .. import _form_validation
 from .. import _accessibility
 from . import _web_style as web_style
@@ -671,6 +673,9 @@ class Backend:
         self.remote_canvas = remote_canvas
         self.remote_page = remote_page
         self.scoped = mount_node is not None
+        self.memory = None
+        self.route = "/"
+        self.go_to = None
         self.proxies = []
         self.listeners = []
         if self.remote_page is not None:
@@ -815,7 +820,52 @@ class Backend:
             self.listeners.append((node, name, handler))
             node.addEventListener(name, handler)
 
+    def keep_inside(self):
+        """A mounted program's elements stay inside the element it is mounted in."""
+        for prop, value in (("contain", "layout paint"), ("isolation", "isolate")):
+            if self.browser:
+                self.root.style.setProperty(prop, value)
+            else:
+                self.root.set_style(prop, value)
+        self.root.setAttribute("tabindex", "-1")
+
+    def holds_attention(self):
+        active = self.document.activeElement
+        if active is None:
+            return False
+        if self.browser:
+            return bool(self.root.contains(active))
+        while active is not None:
+            if active is self.root:
+                return True
+            active = active.parent
+        return False
+
+    def own_id(self, slug):
+        return f"mounted-{slug}" if self.scoped and slug else slug
+
+    def within(self, slug):
+        if self.browser:
+            return self.root.querySelector(f'[id="{self.own_id(slug)}"]')
+        waiting = [self.root]
+        while waiting:
+            node = waiting.pop()
+            if node.attributes.get("id") == self.own_id(slug):
+                return node
+            waiting.extend(node.children)
+        return None
+
+    def bring_into_view(self, node):
+        """Move the mounted element's own scrolling, never the page around it."""
+        if self.browser:
+            self.root.scrollTop += node.getBoundingClientRect().top - self.root.getBoundingClientRect().top
+        else:
+            self.document.scrolled_to = node
+
     def keep(self, key, line):
+        if self.memory is not None:
+            self.memory[key] = line
+            return
         if self.remote_page is not None:
             self.remote_page.keep(key, line)
             return
@@ -829,6 +879,8 @@ class Backend:
                                stage="run", recoverable=True) from None
 
     def kept(self, key):
+        if self.memory is not None:
+            return self.memory.get(key)
         if self.remote_page is not None:
             return self.remote_page.memory.get(key)
         if not self.browser:
@@ -840,6 +892,9 @@ class Backend:
         return None if line is None else str(line)
 
     def forget(self, key):
+        if self.memory is not None:
+            self.memory.pop(key, None)
+            return
         if self.remote_page is not None:
             self.remote_page.forget(key)
             return
@@ -915,6 +970,7 @@ class Backend:
 
     def set_route(self, path):
         if self.scoped:
+            self.route = path
             return
         if self.remote_page is not None:
             self.remote_page.route = path
@@ -931,6 +987,8 @@ class Backend:
                 self.document.history.append(path)
 
     def read_browser_route(self):
+        if self.scoped:
+            return self.route
         if self.browser:
             raw = str(self.js.window.location.hash or "")
             if raw.startswith("#"):
@@ -941,6 +999,8 @@ class Backend:
     def set_node_style(self, node, prop, value):
         if prop not in web_style.ALLOWED_INLINE_PROPS:
             return
+        if self.scoped and value is not None and _FETCHING_STYLE.search(str(value)):
+            value = ""
         if self.browser:
             if value is None or value == "":
                 node.style.removeProperty(prop)
@@ -950,6 +1010,8 @@ class Backend:
             node.set_style(prop, value)
 
     def focus_node(self, node):
+        if self.scoped and not self.holds_attention():
+            return
         if self.remote_page is not None:
             self.remote_page.note("focus", node.id)
             return
@@ -980,6 +1042,9 @@ class Backend:
                 self.document.font_urls.append(safe)
 
     def scroll_top(self):
+        if self.scoped:
+            self.root.scrollTop = 0
+            return
         if self.remote_page is not None:
             return
         if self.browser:
@@ -992,6 +1057,11 @@ class Backend:
 
     def scroll_anchor(self, anchor_id):
         slug = web_style.slugify(anchor_id)
+        if self.scoped:
+            target = self.within(slug)
+            if target is not None:
+                self.bring_into_view(target)
+            return
         if self.remote_page is not None:
             return
         if self.browser:
@@ -1005,6 +1075,9 @@ class Backend:
             self.document.scrolled_anchor = slug
 
     def scroll_node(self, node):
+        if self.scoped:
+            self.bring_into_view(node)
+            return
         if self.remote_page is not None:
             self.remote_page.note("scroll", node.id)
             return
@@ -1051,6 +1124,13 @@ class Backend:
             self.document.downloads.append((filename, content))
 
     def sync_dialog(self, node, opened):
+        if self.scoped:
+            if opened:
+                node.setAttribute("open", "")
+            else:
+                node.removeAttribute("open")
+            node.open = opened
+            return
         if self.remote_page is not None:
             node.open = opened
             self.remote_page.note("dialog", node.id, bool(opened))
@@ -1086,6 +1166,7 @@ def _normalize_route(path):
 
 
 _CTRL_RE = re.compile(r"[\x00-\x20]+")
+_FETCHING_STYLE = re.compile(r"url\s*\(|image\s*\(|image-set\s*\(|cross-fade\s*\(|\\|@", re.IGNORECASE)
 _SAFE_DATA_IMG_RE = re.compile(r"^data:image/(?:png|jpeg|jpg|gif|webp|avif);", re.IGNORECASE)
 
 
@@ -1106,9 +1187,17 @@ def _safe(address, pictures=False):
 def _state(world):
     state = world.libraries[NAME]
     if "backend" not in state:
-        mount = state.get("mount_node") if state.get("mount_node") is not None else (_MOUNT_STACK[-1] if _MOUNT_STACK else None)
-        headless = bool(state.get("headless") or _HEADLESS_DEPTH > 0)
-        state["backend"] = Backend(state.get("remote_canvas"), state.get("remote_page"), mount, headless=headless)
+        mounted_in, memory = _MOUNT_STACK[-1] if world.hosted and _MOUNT_STACK else (None, {})
+        mount = mounted_in if world.hosted else state.get("mount_node")
+        headless = bool(state.get("headless") or _HEADLESS_DEPTH > 0 or world.hosted and mount is None)
+        remote = (None, None) if world.hosted else (state.get("remote_canvas"), state.get("remote_page"))
+        state["backend"] = Backend(*remote, mount, headless=headless)
+        if world.hosted:
+            state["backend"].memory = memory
+            state["backend"].scoped = True
+            state["backend"].go_to = lambda path: navigate(world, path)
+            if mount is not None:
+                state["backend"].keep_inside()
         state["bound"] = {}
         state["order"] = {}
         state["choices"] = set()
@@ -1274,6 +1363,34 @@ def _watches_pressed(world, thing, kind):
         elif isinstance(reaction.thing, str) and world.named.get(reaction.thing) is thing:
             return True
     return False
+
+
+def _in_app(address):
+    return address.startswith(("#/", "/")) and not address.startswith("//")
+
+
+def _follow_inside(backend, node, address):
+    """A link in a mounted program moves within that program, or opens elsewhere."""
+    def followed(event=None):
+        target = address()
+        if not target or not (target.startswith("#") or _in_app(target)):
+            return
+        if event is not None and hasattr(event, "preventDefault"):
+            event.preventDefault()
+        if _in_app(target):
+            backend.go_to(target)
+        else:
+            found = backend.within(target[1:])
+            if found is not None:
+                backend.bring_into_view(found)
+
+    backend.listen(node, "click", followed)
+
+
+def _new_tab(node, address):
+    if address and not (address.startswith("#") or _in_app(address)):
+        node.setAttribute("target", "_blank")
+        node.setAttribute("rel", "noopener noreferrer")
 
 
 def _bind_pointer_press(world, backend, thing, target_node):
@@ -1561,6 +1678,8 @@ def _make(world, state, thing):
         binding = Binding(thing, element("img", "es-picture"), {})
     elif kind == "link":
         binding = Binding(thing, element("a", "es-link"), {})
+        if backend.scoped:
+            _follow_inside(backend, binding.node, lambda: _safe(thing.fields["target"]))
     elif kind == "table":
         node = element("table", "es-table")
         binding = Binding(thing, node, {
@@ -1716,7 +1835,7 @@ def _show(world, binding, backend, state):
     binding.tell("hidden", "hidden" in marks, lambda value: setattr(node, "hidden", value))
     if "anchor" in fields:
         anchor = fields.get("anchor")
-        slug = web_style.slugify(anchor) if anchor else ""
+        slug = backend.own_id(web_style.slugify(anchor)) if anchor else ""
         if slug or binding.shown.get("anchor"):
             binding.tell("anchor", slug, lambda value: (
                 node.setAttribute("id", value) if value else node.removeAttribute("id")))
@@ -1873,7 +1992,10 @@ def _show(world, binding, backend, state):
         binding.tell("caption", fields.get("caption") or "", lambda value: (
             node.setAttribute("aria-label", value) if value else node.removeAttribute("aria-label")))
     elif kind == "picture":
-        binding.tell("source", _safe(fields["source"], pictures=True), lambda value: node.setAttribute("src", value))
+        source = _safe(fields["source"], pictures=True)
+        if backend.scoped and not _SAFE_DATA_IMG_RE.match(_CTRL_RE.sub("", source)):
+            source = ""
+        binding.tell("source", source, lambda value: node.setAttribute("src", value))
         decorative = "decorative" in marks
         binding.tell("caption", fields.get("caption") or "", lambda value: (
             node.setAttribute("alt", "" if decorative else value)))
@@ -1891,6 +2013,8 @@ def _show(world, binding, backend, state):
             binding.tell("outbound", outbound, lambda value: (
                 (node.setAttribute("target", "_blank"), node.setAttribute("rel", "noopener noreferrer"))
                 if value else (node.removeAttribute("target"), node.removeAttribute("rel"))))
+        if backend.scoped:
+            _new_tab(node, safe_target)
         current_route = world.globals.vars.get("\0page:route")
         is_current = "chosen" in marks or (
             current_route is not None
@@ -2084,7 +2208,10 @@ def _append_inline_prose(backend, parent, text):
             safe_href = _rewrite_prose_href(link_url)
             if safe_href:
                 el.setAttribute("href", safe_href)
-                if safe_href.lower().startswith(("http://", "https://")):
+                if backend.scoped:
+                    _new_tab(el, safe_href)
+                    _follow_inside(backend, el, lambda target=safe_href: target)
+                elif safe_href.lower().startswith(("http://", "https://")):
                     el.setAttribute("target", "_blank")
                     el.setAttribute("rel", "noopener noreferrer")
                 elif safe_href.startswith("#") and not safe_href.startswith("#/"):
@@ -2159,7 +2286,7 @@ def _render_prose_snippet(backend, container, tag, code_text):
             backend.keep("playground-snippet", src)
         except Exception:
             pass
-        if backend.browser and getattr(backend, "js", None) is not None:
+        if backend.browser and not backend.scoped and getattr(backend, "js", None) is not None:
             backend.js.window.location.hash = "#/playground"
 
     if has_proof:
@@ -2270,7 +2397,7 @@ def _render_prose(backend, container, text):
             lvl = len(hm.group(1))
             title = hm.group(2).strip()
             h = new(f"h{lvl}")
-            h.setAttribute("id", web_style.slugify(title))
+            h.setAttribute("id", backend.own_id(web_style.slugify(title)))
             _append_inline_prose(backend, h, title)
             container.appendChild(h)
             i += 1
@@ -2447,8 +2574,7 @@ def _sync_keyboards(world, state, keyboards):
             prev[kb.serial] = spec
             if backend.remote_page is not None:
                 backend.remote_page.keys(kb.serial, spec[0], spec[1])
-    if backend.browser and keyboards and not state.get("browser_keys"):
-        import js
+    if (backend.browser or backend.scoped) and keyboards and not state.get("browser_keys"):
         state["browser_keys"] = True
 
         def typing_target(target):
@@ -2495,6 +2621,12 @@ def _sync_keyboards(world, state, keyboards):
         def on_blur(event):
             blur_keys(world)
 
+        if backend.scoped:
+            backend.listen(backend.root, "keydown", on_down)
+            backend.listen(backend.root, "keyup", on_up)
+            backend.listen(backend.root, "focusout", on_blur)
+            return
+        import js
         backend.listen(js.window, "keydown", on_down)
         backend.listen(js.window, "keyup", on_up)
         backend.listen(js.window, "blur", on_blur)
@@ -2722,19 +2854,29 @@ def sync(world):
         backend.remote_page.flush()
 
 
+def _could_not(world, state, error):
+    message = getattr(error, "message", None) or str(error)
+    state["problems"].append(message)
+    world.out(f"That could not be done: {message}")
+
+
 def _act(world, change):
     """Something a person did: change the world, let the program answer, show the result."""
     state = _state(world)
     try:
-        world.event(change)
+        with _sandbox.turn(world):
+            try:
+                world.event(change)
+            except EnglishError as error:
+                _could_not(world, state, error)
+            finally:
+                _settle(world)
+                if world.strands is not None and world.strands.strands:
+                    world.strands.wake_async()
     except EnglishError as error:
-        message = getattr(error, "message", None) or str(error)
-        state["problems"].append(message)
-        world.out(f"That could not be done: {message}")
-    finally:
-        _settle(world)
-        if world.strands is not None and world.strands.strands:
-            world.strands.wake_async()
+        if not world.sandboxed:
+            raise
+        _could_not(world, state, error)
 
 
 def _settle(world):
@@ -3017,14 +3159,14 @@ def _rehearsed_memory(world):
 
 
 def verb_remember(world, line, key):
-    if world.offline:
+    if world.offline and not world.hosted:
         _rehearsed_memory(world)[key] = line
     else:
         _state(world)["backend"].keep(key, line)
 
 
 def verb_forget(world, key):
-    if world.offline:
+    if world.offline and not world.hosted:
         _rehearsed_memory(world)[str(key)] = None
     else:
         _state(world)["backend"].forget(str(key))
@@ -3108,13 +3250,21 @@ def verb_download(world, content, filename):
     world.globals.vars["\0page:actions"] = actions + (("download", (str(content), str(filename))),)
 
 
-def _shelf_folder():
-    from pathlib import Path
-    cwd = Path.cwd()
-    for candidate in (cwd / "shelf", cwd / "examples", cwd):
-        if candidate.is_dir():
-            return candidate
-    return cwd
+@contextmanager
+def _refusals():
+    """What stops a mounted program from starting is a problem its host can handle."""
+    outermost = not _sandbox.active()
+    try:
+        yield
+    except _sandbox.Stopped as stop:
+        if not outermost:
+            raise
+        raise EnglishError(stop.message, stage="run", recoverable=True) from None
+    except EnglishError as error:
+        raise EnglishError(error.render(), stage="run", recoverable=True) from None
+    except (NumberTooLong, MemoryError, OverflowError):
+        raise EnglishError("The sandbox stopped this program: a value grew too large.",
+                           stage="run", recoverable=True) from None
 
 
 def _teardown_mount(state, serial):
@@ -3210,21 +3360,25 @@ def verb_mount(world, source, target):
         if allowed is not None and not allowed(world):
             return
     t = alive(target)
-    try:
-        program = compile_source(str(source), folder=_shelf_folder())
-    except EnglishError as error:
-        raise EnglishError(error.render(), stage="run", recoverable=True) from None
+    depth = world.hosted + 1
+    if depth > _sandbox.MOST_NESTING:
+        raise EnglishError(f"A program is mounted inside a mounted program only {_sandbox.MOST_NESTING} deep.",
+                           stage="run", recoverable=True)
     state = _state(world)
+    with _refusals():
+        with _sandbox.sealed(world.sandbox_shelf):
+            program = compile_source(str(source), folder=_sandbox.shelf())
     _teardown_mount(state, t.serial)
     mount = _mount_node_for(world, state, t)
-    _MOUNT_STACK.append(mount)
+    _MOUNT_STACK.append((mount, state.setdefault("mount_memory", {}).setdefault(t.serial, {})))
     try:
-        sub_world = program.run(out=lambda *_: None, ask=lambda *_: None, offline=world.offline,
-                                sandboxed=world.sandboxed)
-    except EnglishError as error:
-        raise EnglishError(error.render(), stage="run", recoverable=True) from None
+        with _refusals():
+            with _sandbox.sealed(world.sandbox_shelf):
+                sub_world = program.run(out=lambda *_: None, ask=lambda *_: None, sandboxed=True, hosted=depth)
     finally:
         _MOUNT_STACK.pop()
+    if sub_world.strands is not None and sub_world.strands.strands:
+        sub_world.strands.wake_async()
     state.setdefault("mounts", {})[t.serial] = sub_world
     if route_scope is not None and route_scope[0] is world:
         state.setdefault("guarded_route_mounts", {})[t.serial] = (route_scope[1], route_scope[2])

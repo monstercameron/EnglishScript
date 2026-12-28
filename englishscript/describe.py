@@ -1156,6 +1156,9 @@ def render_certificate(cert: GuaranteeCertificate, *, fmt: str = "markdown") -> 
         for item in cert.unconditional:
             loc = f"line {item['line']}" if item.get("line") is not None else "program"
             out.append(f"- [{item.get('kind', 'promise')}] ({loc}) {item.get('claim', '')}")
+            if item.get("varied"):
+                out.append(f"  - Changed: {', '.join(item['varied'])}. Compared: {', '.join(item['observed'])}.")
+                out.append(f"  - Over {item['domain']}; {item['method']}. Not compared: {item['not_compared']}.")
 
     conditional_guarantees = [item for item in cert.conditional if item.get("status") != "recorded"]
     recorded_adaptations = [item for item in cert.conditional if item.get("status") == "recorded"]
@@ -2084,7 +2087,7 @@ def _describe_model(source, folder=None, name=None, actor=None, eval_summary=Non
 
     kinds_info = []
     for k_key, K in compiler.kinds.items():
-        if k_key == "\0thing" or getattr(K.line, "library", None):
+        if k_key == "\0thing" or k_key.startswith(("\0forecast:", "\0recommendation:")) or getattr(K.line, "library", None):
             continue
         view = _role_view_for(compiler, actor_key, k_key) if actor_key is not None else None
         allowed_fields = set(getattr(view, "shows", ())) if view is not None and getattr(view, "shows", None) is not None else None

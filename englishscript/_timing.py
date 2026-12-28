@@ -7,6 +7,7 @@ from itertools import count
 from . import _marks
 from . import _policy_syntax as policy
 from . import _private_flow as private_flow
+from . import _turns as turns
 from .lexer import EnglishError
 
 NOTHING = frozenset()
@@ -64,9 +65,11 @@ def never_fails(line):
         return False
     if words[0].is_word("repeat"):
         return words[1].kind == "NUMBER"
+    if len(words) > 4 and words[-4].is_word("over") and words[0].is_word("imagine", "compare"):
+        return words[0].is_word("compare")
+    if [word.low for word in words[:5]] == ["explain", "when", "the", "choice", "of"]:
+        return True
     if not words[0].is_word(*NEVER_FAIL):
-        return False
-    if words[0].is_word("imagine") and len(words) > 4 and words[-4].is_word("over"):
         return False
     if words[0].is_word("let"):
         name = next((at for at, token in enumerate(words) if token.is_word("be")), len(words))
@@ -174,6 +177,8 @@ class Timing:
         self.trying = []
         self.made, self.bodies, self.failures = {}, {}, {}
         self.can_break, self.leads_to, self.maybe = set(), {}, []
+        self.turns = turns.Turns(c)
+        self.starters, self.pausing, self.done_by = {}, set(), {}
 
     @property
     def moments(self):
@@ -228,6 +233,10 @@ class Timing:
         if outer is not None and outer.parallel:
             outer.ends.append(self.now)
             self.now = outer.start
+        self.turns.ends(record.line)
+
+    def changes(self, key):
+        self.turns.changes(key, Cause(self.c))
 
     def leave(self, record, frame):
         """What decides whether this sentence fails decides whether everything after it in the same body happens."""
@@ -336,6 +345,9 @@ class Timing:
     def uses(self, callee):
         """A verb is used here, and may fail."""
         self.used.append((callee, self.c.line))
+        self.turns.uses(callee)
+        if self.c.strand_scope is None:
+            self.done_by.setdefault(id(self.c.verb), []).append(callee)
         failing = _marks.used(callee.summary.failing)
         for attempt in self.trying:
             attempt.failing |= failing
@@ -388,15 +400,24 @@ class Timing:
     def waiting(self):
         if self.records:
             self.records[-1].waits = True
+        if self.c.line.tokens and self.c.line.tokens[0].is_word("meanwhile"):
+            return
+        for attempt in self.trying:
+            attempt.pauses = True
+        if self.c.strand_scope is None:
+            self.pausing.add(id(self.c.verb))
 
     def called(self, proc, args):
         """`args` are those of a privacy call site: {role: (private, from, roles, span, names, calls)}."""
+        cause = Cause(self.c)
+        self.turns.calls(proc, cause)
         if self.records:
-            self.records[-1].calls.append((proc, args, Cause(self.c)))
+            self.records[-1].calls.append((proc, args, cause))
         if self.now is not None:
             self.called_after.append((proc, self.now, self.c.line))
 
     def enter_block(self):
+        self.turns.blocks.append([])
         record = self.records[-1] if self.records else None
         if record is None or not record.branches:
             return None
@@ -404,6 +425,7 @@ class Timing:
         return record
 
     def leave_block(self, record):
+        self.turns.blocks.pop()
         if record is not None:
             record.ends.append(self.now)
 
@@ -411,6 +433,7 @@ class Timing:
     def apart(self, verb=None):
         """A body with a timeline of its own: a detached strand's, or a verb's, which starts when it is called."""
         kept = self.now, self.watched, self.raced
+        blocks, self.turns.blocks = self.turns.blocks, []
         if verb is not None:
             self.now, self.watched, self.raced = None, 0, 0
         try:
@@ -419,6 +442,7 @@ class Timing:
             if verb is not None:
                 verb.timing_end = self.now
             self.now, self.watched, self.raced = kept
+            self.turns.blocks = blocks
 
     @contextmanager
     def strands(self, raced=True):
@@ -563,6 +587,52 @@ class Timing:
                 raise error
             self.c.lint.add(error, "error")
 
+    def starts_strand(self):
+        """This sentence of a verb or a reaction starts work that goes on after it."""
+        c = self.c
+        owner = c.current_reaction_effects or c.verb
+        if owner is not None:
+            self.starters.setdefault(id(owner), c.line)
+
+    def pauses_in(self, verbs):
+        """Does any of these verbs wait, other than by starting work that goes on by itself?"""
+        seen, waiting = set(), list(verbs)
+        while waiting:
+            verb = waiting.pop()
+            if id(verb) in self.pausing:
+                return True
+            if id(verb) not in seen:
+                seen.add(id(verb))
+                waiting += self.done_by.get(id(verb), ())
+        return False
+
+    def check_strands_left_running(self):
+        """Refuse work that would go on without the changes a "Try" that waits holds, or after losing a race."""
+        if not self.starters:
+            return
+        for attempt in self.c.attempts:
+            race = attempt.is_race
+            if not race and (attempt.question or not attempt.pauses and not self.pauses_in(attempt.tried_calls)):
+                continue
+            ran = private_flow.reached(self.c, attempt.tried.changes, attempt.tried_calls)[1]
+            found = next((item for item in ran if id(item) in self.starters), None)
+            if found is None:
+                continue
+            start = self.starters[id(found)]
+            verb = getattr(found, "verb", None)
+            who = f'"{verb}"' if verb else "a reaction to what it changes"
+            what = "The sentences here that don't finish first are given up" if race else \
+                'This "Try" waits, so its changes are held until it ends'
+            error = EnglishError(
+                f'{what}, but {who} starts work with "Meanwhile" on line {start.number}, '
+                "which would go on whatever happens here.", attempt.line, attempt.line.indent,
+                max(1, len(attempt.line.text.strip())), teach="strand_place",
+                hint=f'Move {who if verb else "that change"} before or after this block, or do its work with '
+                     '"At the same time:".')
+            if self.c.lint is None:
+                raise error
+            self.c.lint.add(error, "error")
+
     def settle(self, tainted, callable_taint):
         """Mark the moments private values decided; True when anything more was marked."""
         changed = False
@@ -597,7 +667,8 @@ class Timing:
             for key, applies in ((moment.key, shown), (moment.sent, shown or moment.holds_for("raced"))):
                 if why and applies and key not in tainted:
                     tainted[key], changed = why, True
-        return self.settle_roles() or changed
+        roles, turns = self.settle_roles(), self.turns.settle_roles()
+        return roles or turns or changed
 
     def settle_roles(self):
         """A verb that waits on what it is given shows it in all it does afterwards."""
@@ -639,8 +710,10 @@ class Timing:
         return any(getattr(item, "actual_effects", None) for item in ran) or (
             changes_show and any(private_flow.is_public(self.c, key) for key, _, _ in changes))
 
-    def refusals(self, tainted):
-        """Verbs called after a private moment that change public state or send, which no sentence there shows."""
+    def refusals(self, tainted, callable_taint):
+        """Verbs called after a private moment that change public state or send, which no sentence there shows,
+        and turns that private data decides."""
+        yield from self.turns.refusals(tainted, callable_taint)
         for proc, moment, line in self.called_after:
             why = tainted.get(moment.key) or tainted.get(moment.sent)
             if why is not None and self.reveals(proc, moment.key in tainted):

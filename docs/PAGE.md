@@ -111,6 +111,7 @@ A row may instead have `some words`, a list of text, which the page shows as its
 **Menus.** The option a person chooses becomes `picked`, and the one that was picked before becomes not picked. Until something is picked, the menu shows its hint.
 
 ```text
+There is a note called Verdict.
 There is a menu called Season whose hint is "Which season?".
 There is an option called Spring whose wording is "Spring" and whose menu is Season.
 There is an option called Autumn whose wording is "Autumn" and whose menu is Season.
@@ -248,11 +249,13 @@ There is a picture called Seal whose source is "https://example.com/seal.png" an
 
 The label requirement covers fields, editors and menus. The picture requirement accepts a caption or the `decorative` mark. Both check that the information is present. They cannot tell whether a label or caption is useful to a person.
 
-The contrast check evaluates declared text and background colors in the active palette, for light and dark modes and the declared base, hovered, focused and chosen states. It applies WCAG AA or AAA thresholds and skips colors it cannot resolve. It is a focused check of declared looks, not a complete accessibility audit. `--strict-a11y` makes accessibility warnings reported by lint stop the program command:
+The contrast check evaluates declared text and background colors in the active palette, for light and dark modes and the declared base, hovered, focused and chosen states. It applies WCAG AA or AAA thresholds and skips colors it cannot resolve. It is a focused check of declared looks, not a complete accessibility audit.
 
 A look that sets only a text color, or only a background, can be readable in one place and unreadable in another. `--lint` compares it with the page's own colors and gives a warning. When the page runs, each visible element is checked with the colors it inherits from its panels, and a failure is reported as an accessibility warning that names the element. Pictures behind text, filters and outside style sheets are not checked.
 
-```text
+With `--strict-a11y`, an accessibility warning from the linter stops the command:
+
+```bash
 python -m englishscript app.english --strict-a11y
 ```
 

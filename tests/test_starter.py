@@ -105,7 +105,7 @@ class Templates(StarterCase):
         done = subprocess.run([sys.executable, '-m', 'englishscript', 'test', '.'], cwd=project, capture_output=True,
                               text=True, env={**os.environ, 'PYTHONPATH': str(REPO)})
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertIn('2 held', done.stdout)
+        self.assertIn('3 held', done.stdout)
 
 
 class Safety(StarterCase):

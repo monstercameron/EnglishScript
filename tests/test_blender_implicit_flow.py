@@ -277,6 +277,64 @@ class ImplicitFlowTests(unittest.TestCase):
         self.refused(head + "To go with an n (number):\n" + body.replace("X", "the n") + "Go with 1.\nGo with 2.\n",
                      "model")
 
+    def test_nothing_is_sent_after_a_private_failure_that_nothing_catches(self):
+        head = 'A member has a private code (number).\nThere is a member called Ann whose code is 1.\n'
+        ask = 'Ask the model "hello" and let r (text) be the reply.\n'
+        risky = "Let q be 1 / Ann's code.\n"
+        check = "To check a member:\n  Let q be 1 / the member's code.\n"
+        for source in (risky + ask, "Repeat 2 times:\n  " + ask + "  " + risky, check + "Check Ann.\n" + ask,
+                       "To go:\n  " + ask + "  " + risky + "Go.\nGo.\n",
+                       "Try:\n  " + risky + 'If that fails because of a timeout:\n  Say "bad".\n' + ask):
+            self.refused(head + source, "nothing catches that")
+        compile_source(head + ask + risky)
+        compile_source(head + "Try:\n  " + risky + 'If that fails:\n  Say "bad".\n' + ask)
+        compile_source(head + check + ask)
+        rule = ('A member has a private code (number) and a private mark (number).\n'
+                "A member's mark is never more than its code.\n"
+                "There is a member called Ann whose code is 1 and whose mark is 0.\n")
+        self.refused(rule + "Set Ann's mark to 1.\n" + ask, "the private rule on line 2")
+
+    def test_what_is_known_to_rule_the_failure_out_lets_the_send_go(self):
+        ask = 'Ask the model "hello" and let r (text) be the reply.\n'
+        member = ('A member has a private code (number).\n'
+                  'There is a member called Ann whose code is {}.\n')
+        ruled = 'A member has a private code (number).\nA member\'s code is never 0.\nThere is a member called Ann whose code is {}.\n'
+        bank = ('A member has a private balance (money).\nA member\'s balance is never less than $0.\n'
+                'There is a member called Ann whose balance is ${}.\n')
+        stay = 'A patient has a private stay (time).\nThere is a patient called Ann whose stay is {} seconds.\n'
+        divide = "Let q be 1 / Ann's code.\n"
+        for head, body, one, other in (
+                (member, "If Ann's code is not 0:\n  " + divide, 0, 4),
+                (member, "If Ann's code is more than 0:\n  " + divide, 0, 4),
+                (member, "If Ann's code is 0:\n  Say \"none\".\nOtherwise:\n  " + divide, 0, 4),
+                (ruled, divide, 1, 4),
+                (bank, "Add $1 to Ann's balance.\n", 0, 5),
+                (bank, "If Ann's balance is at least $2:\n  Subtract $2 from Ann's balance.\n", 0, 5),
+                (stay, "Wait Ann's stay.\n", 0, 7),
+                (stay, "Set Ann's stay to Ann's stay - 1 second.\n"
+                       "If Ann's stay is at least 0 seconds:\n  Wait Ann's stay.\n", 0, 7)):
+            with self.subTest(body, head=head):
+                seen = []
+                for value in (one, other):
+                    asked = []
+                    compile_source(head.format(value) + body + ask).run(
+                        out=lambda text: None, model=lambda *a, **k: asked.append(a[0]) or "ok", simulated=True)
+                    seen.append(asked)
+                self.assertEqual(seen[0], seen[1])
+                self.assertEqual(len(seen[0]), 1)
+        head = member.format(1) + "There is a member called Bob whose code is 0.\n"
+        for body in ("If Ann's code is not 1:\n  " + divide, "If Ann's code is not 0:\n  Let q be 1 / Bob's code.\n",
+                     "If Ann's code is not 0:\n  Set Ann's code to 0.\n  " + divide,
+                     "If Ann's code is not 0:\n  Repeat 2 times:\n    " + divide + "    Set Ann's code to 0.\n",
+                     "If Ann's code is not 0:\n  Say \"x\".\n" + divide,
+                     "If Ann's code is not 0:\n  Say \"x\".\nOtherwise:\n  " + divide):
+            self.refused(head + body + ask, "nothing catches that")
+        for head, body in ((bank, "Subtract $2 from Ann's balance.\n"),
+                           (bank, "If Ann's balance is at least $1:\n  Subtract $2 from Ann's balance.\n"),
+                           (stay, "Set Ann's stay to Ann's stay - 5 seconds.\nWait Ann's stay.\n"),
+                           (stay, "Wait Ann's stay - 5 seconds.\n")):
+            self.refused(head.format(5) + body + ask, "nothing catches that")
+
     def test_a_thing_that_private_data_picked_is_not_changed_or_stored_in_public(self):
         head = ('A member has a private code (number) and a wins (number).\nA team has a lead (member).\n'
                 'A member can be champion.\n'

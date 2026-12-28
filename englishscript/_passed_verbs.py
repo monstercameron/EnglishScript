@@ -55,6 +55,10 @@ class PassedVerbs:
             self._add_edge(caller, self.version(callee, line), tags, line)
         for effects in (*(e for _, e in compiler.reaction_effects), *compiler.keeper_effects, *compiler.settled_effects):
             self.called_by(effects)
+        in_verbs = {id(line) for _, _, _, line in compiler.call_edges}
+        for callee, line in compiler.calls_made:
+            if id(line) not in in_verbs:
+                self.version(callee, line)
         return self.edges
 
     def version(self, proc, line, roles=None):
@@ -71,18 +75,41 @@ class PassedVerbs:
         if key not in self._by_verbs:
             version = self._by_verbs[key] = copy(proc)
             version.version_of = proc
+            version.given_verbs = given
             self._versions.setdefault(id(proc), []).append(version)
             self._use_given(proc, version, given)
         return self._by_verbs[key]
 
     def _filled_later(self, proc):
         """Whether this verb runs one from a list, table or property whose verbs are known now that all is read."""
-        return any(self._verbs_of(perform.given, {}) is not None for perform in proc.unknown_performs)
+        return any(self._verbs_of(perform.given, {}) is not None for perform in getattr(proc, "unknown_performs", ()))
 
     def versions(self, proc=None):
         if proc is not None:
             return self._versions.get(id(proc), ())
         return [version for versions in self._versions.values() for version in versions]
+
+    def ways_run(self, compiler, proc):
+        """This verb as each of its calls uses it, and itself where a call gives it a verb that isn't known."""
+        versions = self.versions(proc)
+        return (*versions, proc) if self._runs_itself(compiler, proc, set()) else tuple(versions)
+
+    def _runs_itself(self, compiler, proc, seen):
+        if not self.versions(proc) or id(proc) in self.performed:
+            return True
+        seen.add(id(proc))
+        callers = {id(line): caller for caller, _, _, line in compiler.call_edges}
+        for callee, line in compiler.calls_made:
+            if callee is proc and self.version(proc, line) is proc:
+                caller = callers.get(id(line))
+                if caller is None or id(caller) not in seen and self._runs_itself(compiler, caller, seen):
+                    return True
+        return False
+
+    def performs(self, proc):
+        """For each `Perform` of a given verb here: its line, and the verbs it runs or None when they aren't known."""
+        given = getattr(proc, "given_verbs", {})
+        return [(perform.line, self._verbs_of(perform.given, given)) for perform in getattr(proc, "unknown_performs", ())]
 
     def called_by(self, effects):
         return [self.version(proc, line) for proc, line in effects.called_procs]

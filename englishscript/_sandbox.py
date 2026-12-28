@@ -14,6 +14,7 @@ MOST_STEPS = 1_000_000
 MOST_OUTPUT = 200_000
 MOST_NESTING = 3
 MOST_SECONDS = 20
+MOST_WAITING = 60
 MOST_BITS = 100_000
 MOST_LENGTH = 5_000_000
 
@@ -54,6 +55,7 @@ class _Budget:
         self.steps = MOST_STEPS
         self.output = MOST_OUTPUT
         self.deadline = time.thread_time() + MOST_SECONDS
+        self.latest = time.monotonic() + MOST_WAITING
         self.depth = 0
         self.calls = 0
         self.shelf = None
@@ -63,12 +65,17 @@ CURRENT = ContextVar("englishscript_sandbox", default=None)
 _hooked = []
 
 
+def _live():
+    budget = CURRENT.get()
+    return budget if budget is not None and budget.depth else None
+
+
 def active():
-    return CURRENT.get() is not None
+    return _live() is not None
 
 
 def shelf():
-    budget = CURRENT.get()
+    budget = _live()
     return None if budget is None else budget.shelf
 
 
@@ -94,10 +101,12 @@ def require(library, operation):
 def _late(budget):
     if time.thread_time() > budget.deadline:
         raise Stopped(f"The sandbox stopped this program after {MOST_SECONDS} seconds of work.")
+    if time.monotonic() > budget.latest:
+        raise Stopped(f"The sandbox stopped this program {MOST_WAITING} seconds after it began.")
 
 
 def step():
-    budget = CURRENT.get()
+    budget = _live()
     if budget is None:
         return
     budget.steps -= 1
@@ -108,7 +117,7 @@ def step():
 
 
 def wrote(text):
-    budget = CURRENT.get()
+    budget = _live()
     if budget is None:
         return
     budget.output -= len(text) + 1
@@ -117,7 +126,7 @@ def wrote(text):
 
 
 def _watch_time(frame, event, arg):
-    budget = CURRENT.get()
+    budget = _live()
     if budget is not None:
         budget.calls += 1
         if not budget.calls & 1023:
@@ -132,7 +141,7 @@ def _installed(path):
 
 
 def _guard(event, args):
-    if CURRENT.get() is None:
+    if _live() is None:
         return
     if event == "open":
         path, mode = args[0], args[1] or ""
@@ -157,7 +166,7 @@ def _guard(event, args):
 
 @contextmanager
 def sealed(lent=None):
-    budget = CURRENT.get()
+    budget = _live()
     token = None
     if budget is None:
         if not _hooked:
@@ -178,3 +187,18 @@ def sealed(lent=None):
         budget.depth -= 1
         if token is not None:
             CURRENT.reset(token)
+
+
+@contextmanager
+def turn(world):
+    if not world.sandboxed:
+        yield
+        return
+    outermost = not active()
+    try:
+        with sealed(world.sandbox_shelf):
+            yield
+    except Stopped as stop:
+        if not outermost:
+            raise
+        raise EnglishError(stop.message, stage="run", recoverable=True) from None

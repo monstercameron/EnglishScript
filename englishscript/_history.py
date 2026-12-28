@@ -16,6 +16,20 @@ _RECORD = re.compile(
 )
 _COMPLETE = re.compile(r'^The ([a-z][a-z0-9 ]*?) history is complete\.$', re.I)
 _HISTORY_CLAIM = re.compile(r'^The ([a-z][a-z0-9 ]*?) history is ([a-z][a-z0-9 ]*)\.$', re.I)
+_EVENT = re.compile(r"(?mi)^An? [\w ]+ event is called [\w ]+ with ")
+_FORM = re.compile(
+    r"(?i)(?:Record an? .+ with |The .+ history is complete\."
+    r"|If .+ ever occurred with |Say whether .+ ever occurred with "
+    r"|Say how many .+ occurrences match |Say when .+ last occurred with "
+    r"|Let the last .+ date with .+ be )"
+)
+
+
+def uses_history(declarations, sentences):
+    """Does a file that declares an event say anything about its history?"""
+    return bool(_EVENT.search(declarations)) and any(_FORM.match(sentence.strip()) for sentence in sentences)
+
+
 _EVENT_TIME = re.compile(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.(\d+))?(Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$')
 _MAX_SEQUENCE = 10**20 - 1
 
@@ -265,63 +279,58 @@ def _reject_history_slot_access(source, event, history_name, type_name):
             raise EnglishError(f'The generated history ledger and occurrence values are not source-level names; use the event history questions instead.', teach='privacy')
 
 
-def expand(source, declarations, history_names=None):
-    event, _, roles = _parse_declaration(declarations)
-    expected = {role for role, _, _ in roles} | {'identity', 'event time', 'sequence'}
-    type_name = f'{event} occurrence'
-    history_name = f'{event} history'
-    _reject_history_slot_access(source, event, history_name, type_name)
-    fields = [f'an identity (text)', f'an event time (text)', f'an event date (date)', f'a sequence (number)', f'an order key (text)']
-    fields.extend(f'a {privacy}{role} ({kind})' for role, privacy, kind in roles)
-    preamble = [f'A {type_name} is a record with ' + ', '.join(fields) + '.',
-                f'Let {history_name} be an empty list of {type_name}s.']
-    lines = source.splitlines()
-    start = next((index for index, line in enumerate(lines)
-                  if _RECORD.fullmatch(line.strip()) or _COMPLETE.fullmatch(line.strip())
-                  or re.match(rf'^(?:If {re.escape(event)} ever occurred|Say whether {re.escape(event)} ever occurred|Say how many {re.escape(event)} occurrences match|Say when {re.escape(event)} last occurred|Let the last {re.escape(event)} date with)\b', line.strip(), re.I)), 0)
-    if start < len(lines) and lines[start][:1].isspace():
-        current_indent = len(lines[start]) - len(lines[start].lstrip())
-        for index in range(start - 1, -1, -1):
-            candidate = lines[index]
-            if not candidate.strip() or not candidate.rstrip().endswith(':'):
-                continue
-            indent = len(candidate) - len(candidate.lstrip())
-            if indent < current_indent:
-                start = index
-                current_indent = indent
-                if indent == 0:
-                    break
-    output = []
-    query_number = 0
-    coverage_lines = []
-    for line in lines:
-        stripped = line.strip()
-        coverage = _COMPLETE.fullmatch(stripped)
-        if coverage:
-            if line[:1].isspace():
-                raise EnglishError('History completeness is top-level metadata and cannot be conditional.')
-            if _key(coverage[1]) != event:
-                raise EnglishError(f'Only the {event} history is declared here.')
-            coverage_lines.append(line)
-        else:
-            claim = _HISTORY_CLAIM.fullmatch(stripped)
-            if claim and _key(claim[1]) == event:
-                raise EnglishError(f'Write “The {event} history is complete.” exactly to declare full coverage.')
-    if len(coverage_lines) > 1:
-        raise EnglishError(f'The {event} history completeness declaration must appear once.')
-    complete = bool(coverage_lines)
-    for line_number, line in enumerate(lines):
-        if line_number == start:
-            output.extend(preamble)
-        stripped = line.strip()
-        if not stripped:
-            output.append(line)
-            continue
-        if _DECLARATION.fullmatch(stripped):
-            continue
-        completeness = _COMPLETE.fullmatch(stripped)
-        if completeness:
-            continue
+_STARTS = (r'^(?:If {event} ever occurred|Say whether {event} ever occurred|Say how many {event} occurrences match'
+           r'|Say when {event} last occurred|Let the last {event} date with)\b')
+
+
+class Ledger:
+    """One file's reading of an event's history: what each of its sentences stands for."""
+
+    def __init__(self, declarations, sentences):
+        self.event, _, self.roles = _parse_declaration(declarations)
+        self.expected = {role for role, _, _ in self.roles} | {'identity', 'event time', 'sequence'}
+        self.type_name = f'{self.event} occurrence'
+        self.name = f'{self.event} history'
+        fields = ['an identity (text)', 'an event time (text)', 'an event date (date)', 'a sequence (number)',
+                  'an order key (text)']
+        fields.extend(f'a {privacy}{role} ({kind})' for role, privacy, kind in self.roles)
+        self.preamble = [f'A {self.type_name} is a record with ' + ', '.join(fields) + '.',
+                         f'Let {self.name} be an empty list of {self.type_name}s.']
+        coverage = 0
+        for sentence in sentences:
+            found = _COMPLETE.fullmatch(sentence.strip())
+            if found:
+                if sentence[:1].isspace():
+                    raise EnglishError('History completeness is top-level metadata and cannot be conditional.')
+                if _key(found[1]) != self.event:
+                    raise EnglishError(f'Only the {self.event} history is declared here.')
+                coverage += 1
+            else:
+                claim = _HISTORY_CLAIM.fullmatch(sentence.strip())
+                if claim and _key(claim[1]) == self.event:
+                    raise EnglishError(f'Write “The {self.event} history is complete.” exactly to declare full coverage.')
+        if coverage > 1:
+            raise EnglishError(f'The {self.event} history completeness declaration must appear once.')
+        self.complete = bool(coverage)
+        self.records = self.queries = 0
+
+    def starts(self, sentence):
+        """Is this a sentence that needs the history to have been made?"""
+        stripped = sentence.strip()
+        return bool(_RECORD.fullmatch(stripped) or _COMPLETE.fullmatch(stripped)
+                    or re.match(_STARTS.format(event=re.escape(self.event)), stripped, re.I))
+
+    def check(self, sentence):
+        """Refuse a sentence that names the ledger or its values."""
+        if not (_COMPLETE.fullmatch(sentence.strip()) and not sentence[:1].isspace()):
+            _reject_history_slot_access(sentence, self.event, self.name, self.type_name)
+
+    def sentences(self, stripped):
+        """The sentences `stripped` stands for, [] for one that only declares, or None."""
+        event, roles, expected = self.event, self.roles, self.expected
+        type_name, history_name, complete = self.type_name, self.name, self.complete
+        if _DECLARATION.fullmatch(stripped) or _COMPLETE.fullmatch(stripped):
+            return []
         record = _RECORD.fullmatch(stripped)
         if record:
             if _key(record[1]) != event:
@@ -337,29 +346,29 @@ def expand(source, declarations, history_names=None):
             init = [('identity', _literal(identity)), ('event time', _literal(event_time)), ('event date', event_date), ('sequence', str(sequence)), ('order key', _literal(order))]
             init.extend(role_values)
             init_text = ' and '.join(f"whose {name} is {value}" for name, value in init)
-            variable = f'occurrence{len(output)}'
-            alias = f'prior{len(output)}'
+            self.records += 1
+            variable = f'occurrence{self.records}'
+            alias = f'prior{self.records}'
             matches = f'({history_name} where each {alias}\'s identity is {_literal(identity)})'
-            indent = line[:len(line) - len(line.lstrip())]
-            output.extend([
-                indent + f'If the number of items in ({history_name} where each simultaneous\'s order key is {_literal(order)} and simultaneous\'s identity is not {_literal(identity)}) is more than 0:',
-                indent + '  Fail because "Two events cannot share the same time and sequence.".',
-                indent + f'If the number of items in {matches} is 0:',
-                indent + f'  Let {variable} be a {type_name} {init_text}.',
-                indent + f'  Add {variable} to {history_name}.',
-                indent + 'Otherwise:',
-            ])
+            made = [
+                f'If the number of items in ({history_name} where each simultaneous\'s order key is {_literal(order)} and simultaneous\'s identity is not {_literal(identity)}) is more than 0:',
+                '  Fail because "Two events cannot share the same time and sequence.".',
+                f'If the number of items in {matches} is 0:',
+                f'  Let {variable} be a {type_name} {init_text}.',
+                f'  Add {variable} to {history_name}.',
+                'Otherwise:',
+            ]
             checks = [('identity', _literal(identity)), ('event time', _literal(event_time)),
                       ('event date', event_date), ('sequence', str(sequence)), ('order key', _literal(order))]
             checks.extend(role_values)
             changed = ' or '.join(
                 f'the {field} of the first of {matches} is not {value}' for field, value in checks
             )
-            output.extend([
-                indent + f'  If {changed}:',
-                indent + '    Fail because "An occurrence identity was reused for different event data.".',
-            ])
-            continue
+            return [
+                *made,
+                f'  If {changed}:',
+                '    Fail because "An occurrence identity was reused for different event data.".',
+            ]
         query_forms = (
             ('if', rf'If {re.escape(event)} ever occurred(?: with (.*))?:'),
             ('whether', rf'Say whether {re.escape(event)} ever occurred(?: with (.*))?\.'),
@@ -385,63 +394,59 @@ def expand(source, declarations, history_names=None):
             if any(private for _, private, _ in roles):
                 raise EnglishError('A history query cannot reveal whether restricted events exist, even when it omits the private role.', teach='privacy')
             matches = _identity_query(event, role_values)
-            indent = line[:len(line) - len(line.lstrip())]
             count = f'the number of items in {matches}'
             if query_kind == 'if':
                 if not complete:
                     raise EnglishError('An incomplete history cannot prove an “ever” condition; query whether the answer is yes or unknown.')
-                output.append(indent + f'If {count} is more than 0:')
-            elif query_kind == 'whether':
-                output.extend([
-                    indent + f'If {count} is more than 0:',
-                    indent + '  Say "yes".',
-                    indent + 'Otherwise:',
-                    indent + f'  Say "{"no" if complete else "unknown"}".',
-                ])
-            elif query_kind == 'count':
-                output.extend([
-                    indent + f'If "{complete}" is "True":',
-                    indent + f'  Say {count}.',
-                    indent + 'Otherwise:',
-                    indent + '  Say "unknown".',
-                ])
-            elif query_kind == 'bind_date':
-                ordinal = _word_number(query_number)
-                query_number += 1
-                matching = f'matching occurrences {ordinal}'
-                output.extend([
-                    indent + f'Let {matching} be {matches}.',
-                    indent + f'Let {result_name} be the event date of the last of ({matching} in order of order key).',
-                ])
-            else:
-                if complete:
-                    ordinal = _word_number(query_number)
-                    query_number += 1
-                    matching = f'matching occurrences {ordinal}'
-                    latest = f'latest {ordinal}'
-                    output.extend([
-                        indent + f'Let {matching} be {matches}.',
-                        indent + f'Let {latest} be the event date of the last of ({matching} in order of order key).',
-                        indent + f'If {latest} is nothing:',
-                        indent + '  Say "no recorded event".',
-                        indent + 'Otherwise:',
-                        indent + f'  Say {latest}.',
-                    ])
-                else:
-                    output.append(indent + 'Say "unknown".')
-            continue
-        output.append(line)
+                return [f'If {count} is more than 0:']
+            if query_kind == 'whether':
+                return [f'If {count} is more than 0:', '  Say "yes".', 'Otherwise:',
+                        f'  Say "{"no" if complete else "unknown"}".']
+            if query_kind == 'count':
+                return [f'If "{complete}" is "True":', f'  Say {count}.', 'Otherwise:', '  Say "unknown".']
+            if query_kind == 'last' and not complete:
+                return ['Say "unknown".']
+            ordinal = _word_number(self.queries)
+            self.queries += 1
+            matching = f'matching occurrences {ordinal}'
+            if query_kind == 'bind_date':
+                return [f'Let {matching} be {matches}.',
+                        f'Let {result_name} be the event date of the last of ({matching} in order of order key).']
+            latest = f'latest {ordinal}'
+            return [f'Let {matching} be {matches}.',
+                    f'Let {latest} be the event date of the last of ({matching} in order of order key).',
+                    f'If {latest} is nothing:', '  Say "no recorded event".', 'Otherwise:', f'  Say {latest}.']
+        return None
+
+
+def expand(source, declarations, history_names=None):
+    """`source` with its history sentences written out, the ledger ahead of the first block that uses it."""
+    lines = source.splitlines()
+    ledger = Ledger(declarations, lines)
+    for line in lines:
+        ledger.check(line)
+    output, made = [], False
+    for index, line in enumerate(lines):
+        if not made and line.strip() and not line[:1].isspace():
+            block = [line]
+            for later in lines[index + 1:]:
+                if later.strip() and not later[:1].isspace():
+                    break
+                block.append(later)
+            if any(ledger.starts(each) for each in block):
+                output.extend(ledger.preamble)
+                made = True
+        texts = ledger.sentences(line.strip()) if line.strip() else None
+        indent = line[:len(line) - len(line.lstrip())]
+        output.extend([line] if texts is None else [indent + text for text in texts])
     if history_names is not None:
-        history_names.append(history_name)
+        history_names.append(ledger.name)
     return '\n'.join(output) + ('\n' if source.endswith('\n') else '')
 
 
 def resolved_slots(compiler):
-    structured = compiler.structured
-    if structured is None:
-        return frozenset()
     slots = set()
-    for unit, name in structured.history_bindings:
+    for unit, name in compiler.history_bindings:
         matches = [binding.slot for binding in compiler.globals.names.values()
                    if binding.unit is unit and binding.name == name]
         if len(matches) != 1:

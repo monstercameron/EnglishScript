@@ -66,23 +66,34 @@ class Trial:
         self.folder = inventory.folder
         self.name = inventory.name
         self.source = inventory.source
-        self.read = None
-        main = str(inventory.compiler.main.path or "")
+        self.main = str(inventory.compiler.main.path or "")
+        self.changed = {}
         grouped = {}
         for edit in edits:
             grouped.setdefault(edit.path or path, []).append(edit)
-        changed = {}
         for target, own in grouped.items():
-            if target and target != main and Path(target).is_file():
+            if self._chapter(target):
                 text = Path(target).read_text(encoding="utf-8")
-                changed[Path(target).resolve()] = insert(text, line, own)
+                self.changed[Path(target).resolve()] = insert(text, line, own)
             else:
                 self.source = insert(self.source, line, own)
-        if changed:
-            self.read = lambda candidate: changed.get(Path(candidate).resolve())
+
+    def _chapter(self, target):
+        return bool(target) and target != self.main and Path(target).is_file()
+
+    def append(self, target, text):
+        """Put these lines at the end of the file at this path, or of the program itself."""
+        if not self._chapter(target):
+            self.source = self.source.rstrip("\n") + "\n\n" + text
+            return
+        key = Path(target).resolve()
+        old = self.changed.get(key)
+        old = Path(target).read_text(encoding="utf-8") if old is None else old
+        self.changed[key] = old.rstrip("\n") + "\n\n" + text
 
     def arguments(self):
-        return {"folder": self.folder, "name": self.name, "read": self.read}
+        read = (lambda candidate: self.changed.get(Path(candidate).resolve())) if self.changed else None
+        return {"folder": self.folder, "name": self.name, "read": read}
 
     def compile(self):
         try:

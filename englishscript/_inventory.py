@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from ._contracts import authority_rules_for
+from ._languages import remap_line_from_source_map
 from ._walk import walk, walk_statements
 from .compiler import compile_source, prove_source
 from .lexer import chapter_of
@@ -71,6 +72,11 @@ def source_path(compiler, line):
     return str(chapter.path) if chapter is not None else str(compiler.main.path or "")
 
 
+def number_of(line):
+    """The line's number in the file as it was written, which a rewritten form of the file may not keep."""
+    return remap_line_from_source_map(line).number
+
+
 def actions_of(compiler, name):
     found = []
     seen = set()
@@ -81,7 +87,7 @@ def actions_of(compiler, name):
             continue
         seen.add(id(shape))
         found.append(Action(label, sort, shape, location(name, shape.line), source_path(compiler, shape.line),
-                            shape.line.number, tuple(shape.params)))
+                            number_of(shape.line), tuple(shape.params)))
     return sorted(found, key=lambda a: (a.file, a.line, a.name))
 
 

@@ -1,5 +1,8 @@
 import unittest
 
+from englishscript import compile_source
+from englishscript.lexer import EnglishError
+
 from englishscript._bounded_forms import lower, validate
 from englishscript.lexer import EnglishError
 from englishscript.runtime import RecordValue
@@ -47,6 +50,20 @@ class BoundedForms(unittest.TestCase):
             validate(bounds, "catalog", "entries", (first,), (first, RecordValue("entry", (("sequence", 1),))))
         with self.assertRaises(EnglishError):
             validate(bounds, "catalog", "entries", (first,), (second,))
+
+
+class BoundedProgramTests(unittest.TestCase):
+    def test_bounds_hold_with_and_without_the_header(self):
+        source = ("A component is a record with a label (text).\n"
+                  "A kit has:\n  Some parts (list of at most 1 distinct components).\n"
+                  "There is a kit called Box.\nLet radio be a component whose label is \"Radio\".\n"
+                  "Add radio to Box's parts.\nSay the number of items in Box's parts.\nAdd radio to Box's parts.\n")
+        for header in ("", "Use structured English.\n"):
+            with self.subTest(header=header):
+                output = []
+                with self.assertRaisesRegex(EnglishError, "at most 1 items"):
+                    compile_source(header + source).run(output.append)
+                self.assertEqual(output, ["1"])
 
 
 if __name__ == "__main__":

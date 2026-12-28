@@ -389,10 +389,10 @@ def impure(found):
 
 
 def finish(c, state):
-    opened = [q for q in state.questions if q.how and not q.decided]
+    opened = [q for q in state.questions if q.how and not q.decided and q.workout is not None]
     if not opened:
         return
-    ids = undecided.who_asks(c, state, among={q.said for q in opened})
+    ids =undecided.who_asks(c, state, among={q.said for q in opened})
     for question in opened:
         w = question.workout
         if impure(w) or w.returns_protected:

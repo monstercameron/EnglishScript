@@ -2,6 +2,11 @@
 
 A new refusal, a listed one that has gone, a wrong value, a crash and a hang all fail. `python -m tests.mixing
 --show OUTER INNER` prints a program and what it does, and `--triples` tries three features at a time.
+
+REFUSALS has the message, the outer features and the inner ones. OPEN has faults that are known and not fixed yet, by
+their number in the list of findings: take a line out when it is fixed. DEEPER has refusals that only three features
+together can meet; the last, about the square root, is part of finding 154. LATER has what is given later: a kept value at the end of the turn, and a reaction that asks a model
+once the reply has come.
 """
 
 import itertools
@@ -16,7 +21,6 @@ BLOCKS = ("if, otherwise, try, recovery, step, one change, at the same time, eve
           "depending on, decided question, allowance, generator, verb, passed verb, held verb, reaction")
 WAITING = "wait, every, at the same time, each at the same time"
 
-# (the message, the outer features, the inner ones)
 REFUSALS = (
     (r"You cannot store private data \(.* private code\) in .*not marked private or confidential\.",
      BLOCKS + ", each at the same time, suppose, look ahead, kept value, record, relation, undecided way", "private value"),
@@ -44,7 +48,6 @@ REFUSALS = (
     (r"A fill-in can't contain quotes", "opinion", "map"),
 )
 
-# Faults that are known and not fixed yet, by their number in the list of findings. Take a line out when it is fixed.
 OPEN = (
     (150, r'More than one is meant here, so write "trays"\.', "known value", BLOCKS),
     (151, r'"Otherwise" has to come straight after an "If" block\.', "otherwise", "dated property"),
@@ -55,7 +58,6 @@ OPEN = (
     (154, r"A bracket was opened but not closed", "approximate", "dated property"),
 )
 
-# Refusals that only three features together can meet.
 DEEPER = (
     r"This sentence changes real state because of an imagined value",
     r'".*" changes real state here because of an imagined value: ',
@@ -67,9 +69,9 @@ DEEPER = (
     r'Inside "Together as one change:", (it uses .*, which|a change can trigger a reaction .* that) (waits|asks a model)',
     r'Inside "Look ahead:", options and rules cannot call a (model|verb or workout that asks a model) or judge\.',
     r'Inside "Look ahead:" nothing is real, but the steps for an open question would act on the real world',
+    r'Nothing has a property called "square root"\.',
 )
 
-# What is given later: a kept value at the end of the turn, and a reaction that asks a model once the reply has come.
 LATER = {(outer, "kept value"): "0" for outer in (BLOCKS + ", imagine, look ahead").split(", ")}
 LATER["reaction", "opinion"] = "0"
 LATER["suppose", "kept value"] = "wrong inside the Suppose"

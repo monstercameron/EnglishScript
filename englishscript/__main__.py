@@ -782,7 +782,7 @@ def _carry_out(parser, argv):
             return 1
     if args.strict_a11y:
         accessibility = [problem for problem in lint(source, folder, args.file)
-                          if problem.kind == "warning" and problem.category == "accessibility"]
+                          if problem.category == "accessibility"]
         for problem in accessibility:
             problem.kind = "error"
             print(problem.render(args.file), file=sys.stderr)

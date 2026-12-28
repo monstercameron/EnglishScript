@@ -135,7 +135,7 @@ With quick consideration:
   Ask the model "Summarize the delivery delay." and let response (text) be the reply.
 ```
 
-The [revision lab example](examples/revision_lab.english) shows a different boundary: a pure, total verb declares its contract, a candidate revision must satisfy that contract, and only an explicit `Install` changes the active implementation. `Restore ... to revision 1` returns to the original. The verifier's supported proof obligations are described in [the revision reference](docs/SYNTAX.md#gate-host-proposed-procedure-revisions-by-a-proved-contract-141); this is not a general mechanism for rewriting arbitrary program code.
+The [revision lab example](examples/revision_lab.english) shows a different boundary: a pure, total verb declares its contract, a candidate revision must satisfy that contract, and only an explicit `Install` changes the active implementation. `Restore ... to revision 1` returns to the original. The verifier's supported proof obligations are described in [the revision reference](docs/SYNTAX.md#verify-and-install-a-procedure-revision-141); this is not a general mechanism for rewriting arbitrary program code.
 
 The four-system model connects exact rules with AI and proof. System 0 applies typed rules, permissions and state changes. System 1 can judge a label with explicit confidence and margin thresholds:
 
@@ -239,7 +239,7 @@ python -m englishscript examples/invoices.english
 | `--questions` | Lists what the program leaves open, such as a subtraction nobody checked, and gives each [undecided question](docs/SYNTAX.md) a case where the answer changes the result, when it finds one. |
 | `--missing-guarantees` | For each verb that changes something, asks what has not been said about it and prints the sentence that would settle it. See [docs/REPORTS.md](docs/REPORTS.md). |
 | `--unprotected-state` | Lists the properties and variables that change and that no rule speaks for, with who can change them. |
-| `--suggest-invariants` | Proposes `never` rules, and reports one as holding only when the prover proves it. |
+| `--suggest-invariants` | Proposes `never` rules, and reports one as holding only when the prover proves it. For a promise that a loop leaves unproved, it also gives the `Each time round` sentences that settle it. See [docs/REPORTS.md](docs/REPORTS.md). |
 | `--semantic-coverage` | Shows, for every action and piece of changing state, what has been said about it and whether that was proved. |
 | `NEW --prove-changes-only OLD` | Proves the new version and says which guarantees the change could affect, why, and which got worse or are gone. |
 | `--challenge` | Looks for a series of actions that breaks a promise. |
@@ -286,7 +286,7 @@ The [calculation and grammar examples](docs/SYNTAX.md#1813-measured-calculations
 {"cycle":"R3","event":"shipped","state":{"demand":1,"replenished":2}}
 ```
 
-Run `python -m englishscript --mine-specs warehouse.jsonl --min-support 3 --json` to propose fixed-template patterns such as `demand <= replenished`, `opening + received == closing` and `"ordered" precedes "shipped"`. A proposal requires 100% support among its observed rows or eligible cycles; it remains an empirical candidate, never a promise or an installed rule.
+Run `python -m englishscript --mine-specs warehouse.jsonl --min-support 3 --json` to propose fixed-template patterns such as `demand <= replenished` and `"ordered" precedes "shipped"`. In a trace that records them, it can also propose sums such as `opening + received == closing`. A proposal requires 100% support among its observed rows or eligible cycles; it remains an empirical candidate, never a promise or an installed rule.
 
 Add `--against warehouse.english` to check numeric candidates against matching top-level variables. For assignments, questions and `If` branches, the prover checks a candidate after each assignment that can affect it. For other programs the report states when only the final state was checked. An observed pattern is a suggestion. It cannot prove event order or behavior outside the checked states.
 
@@ -304,7 +304,7 @@ From Python, `englishscript.compile_file(path).run()` runs a program and `englis
 
 The full reference is [docs/SYNTAX.md](docs/SYNTAX.md). In brief:
 
-Recent refinements make larger programs read more naturally. A kind can give its properties defaults with `A fighter starts with a level of 1 and a status of ready.`, then add properties with `also has`; plural properties take `some`, as in `A fighter also has some moves (list of text).` A fact table can name several keys (`The matchups give a multiplier (number) for an attacking type (type) against a defending type (type):`), and a lookup that must exist can say `or else fail because ...`. Choice words can be shared by several choice sets, and adjectives can take roles: `A fighter is protected from an effect (effect) when ...`.
+Recent refinements make larger programs read more naturally. A kind can be given more properties with `also has`; plural properties take `some`, as in `A fighter also has some moves (list of text).` After all of its properties come their defaults, as in `A fighter starts with a level of 1 and a status of ready.` A fact table can name several keys (`The matchups give a multiplier (number) for an attacking type (type) against a defending type (type):`), and a lookup that must exist can say `or else fail because ...`. Choice words can be shared by several choice sets, and adjectives can take roles: `A fighter is protected from an effect (effect) when ...`.
 
 Text patterns describe and find structure without a letter-by-letter loop: `A date looks like a day, "/", a month, "/" and a year.`, `the date in the line`, and `the line with each date replaced by "today"`. `Depending on` and `Choose the answer by` can branch on several values, ranges and patterns. A named problem kind lets a program recover from one particular failure with `If that fails because of ...`.
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+import copy
 from fractions import Fraction
 import hashlib
 import json
@@ -18,6 +19,7 @@ REPRODUCED, SYMBOLIC, PRIVATE, INCONCLUSIVE = "reproduced", "symbolic only", "pr
 STILL_FAILS, HOLDS, UNMATCHED, SKIPPED = "still fails", "holds", "unmatched", "skipped"
 DEPTH = 6
 MOST_SENTENCES = 100_000
+PLAIN_REPLIES = ("0", "yes", "$0", "0%", "2000-01-01")
 _STARTS = re.compile(r"(let|there (is|are)|use|imagine|judge|ask|write|remember|end|an?|the|to|whenever|keep)\b", re.I)
 _QUOTED = re.compile(r'("(?:[^"]|"")*")')
 
@@ -221,6 +223,8 @@ def collect(source, results, c, *, folder=None, name=None):
             if _is_private(c, case["shown"]):
                 raise Private
             case["transcript"] = _transcript(result)
+            if any(map(_from_person, case["transcript"])) and _keeps_private(c):
+                raise Private("A reply is not kept, because the program holds private data.")
             if witness is not None and witness.owner is not None:
                 reader = _Reader(c, witness, case["shown"])
                 roles = {p.name for p in witness.owner.params}
@@ -228,9 +232,9 @@ def collect(source, results, c, *, folder=None, name=None):
                                   for p in witness.owner.params}
                 case["facts"] = reader.facts(roles)
                 case["assumed"] = reader.assumed
-        except Private:
-            case.update(status=PRIVATE, reason="It would show private data.", message="", shown={}, inputs={}, facts=[],
-                        assumed=[], transcript=[])
+        except Private as error:
+            case.update(status=PRIVATE, reason=str(error) or "It would show private data.", message="", shown={}, inputs={},
+                        facts=[], assumed=[], transcript=[])
             continue
         except Unsupported as error:
             case.update(status=SYMBOLIC, reason=f"It has no setup that can be run: {error}.", inputs={}, facts=[],
@@ -251,8 +255,36 @@ def collect(source, results, c, *, folder=None, name=None):
 def _transcript(result):
     recorded = getattr(result, "replay_transcript", None)
     if recorded:
-        return recorded
+        return [*recorded, *(dict(entry) for entry in result.transcript or () if _from_person(entry))]
     return [dict(entry) for entry in result.transcript or ()]
+
+
+def _from_person(entry):
+    """A reply typed by a person. The recorded reply of a model has the same kind, but it has an answer."""
+    return entry["kind"] == "ask" and "answer" not in entry
+
+
+def _keeps_private(c):
+    return (any(binding.protected for binding in c.globals.names.values())
+            or any(kind.private_fields or c.forgettable_fields(name) for name, kind in c.kinds.items()))
+
+
+class _Replies:
+    """Gives recorded replies back: to the same question, or in order where the case doesn't say what was asked."""
+
+    def __init__(self, transcript, kind):
+        self.kind = kind
+        self.left = [entry for entry in transcript if entry["kind"] == kind and "answer" not in entry]
+
+    def __call__(self, question):
+        for at, entry in enumerate(self.left):
+            if entry.get("question", question) == question:
+                entry["question"] = question
+                value = str(self.left.pop(at)["value"])
+                return value[1:-1] if len(value) > 1 and value[0] == value[-1] == '"' else value
+        who = "a person" if self.kind == "ask" else "the model"
+        raise EnglishError(f"The program asks {who} something this case has no reply for.", stage="run", teach="example",
+                           problem="unrecorded")
 
 
 def _number(value):
@@ -394,12 +426,20 @@ def _type(c, text):
 def _scripts(transcript):
     found = {}
     for entry in transcript:
-        if entry["kind"] == "ask":
-            raise Unsupported("it asks a person, and no answer was recorded")
-        channel = entry["kind"]
+        if _from_person(entry):
+            raise Unsupported("it asks a person, and an example can't list a person's reply")
+        channel = "judge" if entry["kind"] == "judge" else "model"
         if channel == "model":
-            value = str(entry["value"])
-            said = value if value.startswith('"') else f'"{value}"'
+            value = str(entry.get("answer", entry.get("value")))
+            value = value[1:-1] if len(value) > 1 and value[0] == value[-1] == '"' else value
+            if "\n" in value:
+                raise Unsupported("its reply has several lines")
+            said = '"' + value.replace('"', '""').replace("{", "{{").replace("}", "}}") + '"'
+        elif isinstance(entry.get("answer"), dict):
+            said = " and ".join(f"{_number(Fraction(str(chance)) * 100)}% {choice}"
+                                for choice, chance in entry["answer"].items())
+        elif "answer" in entry:
+            said = f"{_number(Fraction(str(entry['answer'])) * 100)}%"
         elif not entry.get("choices"):
             said = f"{_number(Fraction(str(entry['value'])) * 100)}%"
         else:
@@ -413,6 +453,8 @@ def _scripts(transcript):
 def example_text(c, case, program=None):
     """The case as an Example to review and keep. Raises Unsupported if it can't be one."""
     owner = case["owner"]
+    if any(map(_from_person, case["transcript"])):
+        raise Unsupported("it asks a person, and an example can't list a person's reply")
     if owner is None:
         if program is None:
             raise Unsupported("it is about the program's own sentences, not a verb or a value")
@@ -521,8 +563,9 @@ def _whole_run(program, case):
     """Runs the program's own sentences with the recorded answers, watching one promise."""
     wanted, broken = case["obligation"]["text"], []
     left = [entry for entry in case["transcript"] if "answer" in entry]
-    if len(left) != len(case["transcript"]):
+    if any(entry["kind"] == "judge" and "answer" not in entry for entry in case["transcript"]):
         raise Unsupported("it needs answers that were not recorded")
+    person, model = _Replies(case["transcript"], "ask"), _Replies(case["transcript"], "model")
 
     def answer(question, state):
         for at, entry in enumerate(left):
@@ -540,8 +583,8 @@ def _whole_run(program, case):
     ready = type(program)([watch, *program.steps], program.notes, program.compiler)
     problem = None
     try:
-        ready.run(out=lambda text: None, err=lambda text: None, ask=lambda question: None, testing=True, simulated=True, seed=0,
-                  model=lambda question, state, shape, complaint: answer(question, state),
+        ready.run(out=lambda text: None, err=lambda text: None, ask=person, testing=True, simulated=True, seed=0,
+                  model=lambda question, state, shape, complaint: model(question) if model.left else answer(question, state),
                   judge=lambda question, state, choices, meanings: answer(question, state))
     except EnglishError as error:
         problem = error
@@ -569,7 +612,7 @@ def replay(program, case, limit=None):
             if case["obligation"]["shape"] != "in every case":
                 raise Unsupported("this sort of promise can't be checked by one run yet")
             return _whole_run(program, case)
-        text = example_text(c, case)
+        text = example_text(c, {**case, "transcript": [one for one in case["transcript"] if not _from_person(one)]})
     except Unsupported as error:
         return SKIPPED, f"{error}"
     lines = read_source(text, unit=c.main, inherited_version=c.language_version())
@@ -578,9 +621,11 @@ def replay(program, case, limit=None):
     broken, called = [], []
     shape = case["obligation"]["shape"]
     limit = limit or _Limit()
+    person, plain = _Replies(case["transcript"], "ask"), iter(PLAIN_REPLIES * 5)
 
     def watching(world):
         world.trace = limit
+        world.ask = lambda question: person(question) if called else next(plain, None)
         world.proving_check = lambda line, ok: broken.append(line) if called and not ok and line.text.strip() == \
             case["obligation"]["text"] else None
 
@@ -621,6 +666,8 @@ def replay(program, case, limit=None):
         return INCONCLUSIVE, f"It did not finish within {MOST_SENTENCES:,} sentences."
     if run.problem is not None and not called:
         return SKIPPED, f"it can't be set up: {run.problem.message}"
+    if run.problem is not None and run.problem.problem == "unrecorded":
+        return SKIPPED, run.problem.message
     if shape == "never fails":
         if run.problem is not None:
             return STILL_FAILS, run.problem.message
@@ -676,7 +723,7 @@ def recheck(source, data, *, folder=None, name=None):
         if problem:
             verdict.update(status=UNMATCHED, detail=problem)
             continue
-        verdict["status"], verdict["detail"] = replay(program, case)
+        verdict["status"], verdict["detail"] = replay(program, copy.deepcopy(case))
     return {"format": FORMAT + " rechecked", "version": VERSION, "file": name, "source_sha256": pin(source),
             "results": found}
 

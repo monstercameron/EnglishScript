@@ -156,22 +156,23 @@ def check_accessibility_post(compiler, *, linting=False, steps=()):
         require_labels="field_label" in structural_rules,
         require_picture_alt="picture_alt" in structural_rules,
     )
-    def report(message, line):
+    def report(message, line, empirical=False):
         line = line or next(iter(compiler.web_a11y_rules.values()), None)
         if line is None:
             return
+        refused = bool(compiler.web_a11y_rules) and not empirical
+        error = EnglishError(
+            message, line, 0, max(1, len(line.text.strip())),
+            hint="Give every control a label, every non-decorative picture a caption, and keep headings in order.",
+            stage="compile", teach="accessibility",
+        )
         if linting and compiler.lint is not None:
-            compiler.lint.warn(
-                line, 0, max(1, len(line.text.strip())), message,
-                hint="Give every control a label, every non-decorative picture a caption, and keep headings in order.",
-                teach="accessibility",
-            )
-        else:
-            raise EnglishError(
-                message, line, 0, max(1, len(line.text.strip())),
-                hint="Give every control a label, every non-decorative picture a caption, and keep headings in order.",
-                stage="compile", teach="accessibility",
-            )
+            if refused:
+                compiler.lint.add(error, "error")
+            else:
+                compiler.lint.warn(line, error.col, error.width, message, hint=error.hint, teach="accessibility")
+        elif refused:
+            raise error
 
     for finding in structural:
         report(finding.message, lines_by_number.get(finding.line))
@@ -187,9 +188,7 @@ def check_accessibility_post(compiler, *, linting=False, steps=()):
             level = rule.removeprefix("contrast_").upper()
             findings = _accessibility.check_contrast(compiler.web_looks, palette, level)
             for finding in findings:
-                if finding.empirical and not linting:
-                    continue
-                report(finding.message, line)
+                report(finding.message, line, finding.empirical)
             continue
         for message in failures:
             report(message, line)

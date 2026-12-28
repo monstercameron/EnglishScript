@@ -54,3 +54,39 @@ Say "The bank holds {the total balance of all accounts}."
 
 # $940 at 5% for ten years, to the cent.
 For example, Ada's balance is between $1,531.16 and $1,531.17.
+
+# The edges: a frozen account pays nothing, the smallest sum is still a payment,
+# an account can be emptied but no more, and $1,000 is just enough to thrive.
+Example "a frozen account pays nothing":
+  Set Cy's balance to $50.
+  Now Cy is frozen.
+  Attempt $10 from Cy to Bo.
+  For example, Cy's balance is $50.
+
+Example "one cent is a payment, and nothing is not":
+  Set Cy's balance to $50.
+  Attempt $0 from Cy to Bo.
+  Attempt $0.01 from Cy to Bo.
+  For example, Cy's balance is $49.99.
+  Let the outcome be "paid".
+  Try:
+    Pay $0 from Cy to Bo.
+  If that fails:
+    Set the outcome to "refused".
+  For example, the outcome is "refused".
+
+Example "an account can be emptied, but no more":
+  Set Cy's balance to $50.
+  Attempt $50.01 from Cy to Bo.
+  For example, Cy's balance is $50.
+  Attempt $50 from Cy to Bo.
+  For example, Cy's balance is $0.
+
+Example "just enough to thrive":
+  Set Cy's balance to $1,000.
+  For example, Cy is thriving.
+  Now Cy is frozen.
+  For example, Cy is not thriving.
+  Now Cy is not frozen.
+  Set Cy's balance to $999.99.
+  For example, Cy is not thriving.

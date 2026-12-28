@@ -107,7 +107,8 @@ def _invariants(report):
         out += ["", "Not proved. These are not claims about the program:"]
         for entry in report["not_proved"]:
             out += [f'  {entry["sentence"]}', f'    {entry["reason"]}']
-    return out
+    from ._loop_suggestions import written
+    return out + written(report["loops"])
 
 
 def _coverage(report):

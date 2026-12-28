@@ -65,3 +65,11 @@ Set Parcel's payment reference to "PAY-7".
 Prepare Letter about Parcel.
 Send Letter about Parcel.
 For example, Letter's statement is "We sent $10. Reference PAY-7.".
+
+Example "each opening has its own words":
+  Set Parcel's opening to warm.
+  Prepare Letter about Parcel.
+  For example, Letter's salutation is "Thank you for your patience.".
+  Set Parcel's opening to plain.
+  Prepare Letter about Parcel.
+  For example, Letter's salutation is "About your refund.".

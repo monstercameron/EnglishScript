@@ -16,7 +16,7 @@ from .runtime import (
 
 VERSION = 1
 MOST_RUNS = 10_000
-CHANNELS = {"model": "The model replies:", "judge": "The judge replies:"}
+CHANNELS = {"model": "The model replies:", "judge": "The judge replies:", "person": "The person replies:"}
 FAULTS = {("nothing",): "nothing", ("a", "timeout"): "timeout", ("no", "model"): "no model"}
 
 
@@ -397,7 +397,7 @@ def _figure(c, s):
 
 
 class Script:
-    """The replies one Example lists for the model or the judge, used in order."""
+    """The replies one Example lists for the model, the judge or the person, used in order."""
 
     def __init__(self, world, channel, line, replies):
         self.world, self.channel, self.line = world, channel, line
@@ -405,17 +405,28 @@ class Script:
         self.used = 0
         self.strand = None
         self.faults = []
+        self.turned_down = None
 
     def fault(self, message, line):
         self.faults.append((message, line))
         return EnglishError(message, line, stage="run", teach="example")
 
-    def answer(self, *_):
+    def unlisted(self, asked):
+        if self.channel == "person":
+            return (f'The person was asked "{asked}", but this example doesn\'t say what they reply. Add '
+                    f'"{CHANNELS["person"]}" with one reply on each line.')
+        listed = [name for name, script in self.world.scripts.items() if script.replies is not None]
+        return (f"The {self.channel} was asked, but this example lists only what the "
+                f"{' and the '.join(listed)} replies.")
+
+    def answer(self, *asked):
+        if self.channel == "person":
+            self.world.asked_about("person", "asked")
         if self.replies is None:
-            other = "judge" if self.channel == "model" else "model"
-            raise self.fault(f'The {self.channel} was asked, but this example lists only what the {other} replies.',
-                             self.line)
+            raise self.fault(self.unlisted(asked[0] if asked else ""), self.line)
         strand = self.world.strands.current if self.world.strands is not None else None
+        if self.channel == "person":
+            strand = self.world.asker
         if self.used and strand is not self.strand:
             raise self.fault(f"Two things done at once both asked the {self.channel}, so the order of its replies "
                              "isn't settled.", self.line)
@@ -423,8 +434,12 @@ class Script:
         if self.used == len(self.replies):
             count = len(self.replies)
             self.used += 1
+            why = ""
+            if self.turned_down is not None:
+                reply, complaint = self.turned_down
+                why = f' "{reply}" was not what the question needs ({complaint.rstrip(".")}), so it was asked again.'
             raise self.fault(f"The {self.channel} was asked {count + 1} times, but this example lists {count} "
-                             f"{'reply' if count == 1 else 'replies'}.", self.line)
+                             f"{'reply' if count == 1 else 'replies'}.{why}", self.line)
         if self.used > len(self.replies):
             raise self.fault(f"The {self.channel} was asked again after its last listed reply.", self.line)
         kind, value, line = self.replies[self.used]
@@ -467,16 +482,19 @@ def _script(c, s):
         listed = [(kind, fn(env) if fn else None, child) for kind, fn, child in replies]
         world.scripts[channel] = script = Script(world, channel, line, listed)
         _install(world, channel, script)
-        other = "judge" if channel == "model" else "model"
-        if other not in world.scripts:
-            _install(world, other, Script(world, other, line, None), world.scripts)
+        for other in ("model", "judge"):
+            if other not in world.scripts:
+                _install(world, other, Script(world, other, line, None), world.scripts)
     from .prover import SNoop
     step.sym = SNoop(exprs=tuple(sym for sym in said if sym is not None))
     return step
 
 
 def _install(world, channel, script, scripts=None):
-    world.push_handler(channel, (f"example:{channel}", script.answer, None))
+    if channel == "person":
+        world.ask = script.answer
+    else:
+        world.push_handler(channel, (f"example:{channel}", script.answer, None))
     if scripts is not None:
         scripts[channel] = script
 
@@ -487,16 +505,20 @@ def _reply(c, s, channel, said):
     words = tuple(token.low if token.kind == "WORD" else token.text for token in s.toks[:-1])
     if words in FAULTS:
         kind = FAULTS[words]
+        if channel == "person" and kind != "nothing":
+            s.fail('A person\'s reply is a text, or "Nothing." when there is nothing more to read.', s.toks[0],
+                   teach="example")
         return ("reply", None) if kind == "nothing" else (kind, None)
     if channel == "judge" and s.peek().kind != "WORD" and s.toks[-2].kind == "WORD":
         return "reply", _chances(c, s, said)
     value = c.expr(s)
     c.end(s)
     plain = c.base_prim(value.type)
-    allowed = ("text",) if channel == "model" else ("text", "percent", "number")
+    allowed = ("text", "percent", "number") if channel == "judge" else ("text",)
     if plain.rstrip("?") not in allowed:
+        hint = 'Write what the person types, in quotes, such as "3".' if channel == "person" else None
         s.fail_span(f"The {channel} replies with {' or '.join(allowed[:2])}, not {c.describe(value.type)}.", value.span,
-                    teach="types")
+                    hint=hint, teach="types")
     said.append(value.sym)
     return "reply", value.fn
 
@@ -584,6 +606,15 @@ def _rows(program, block, seed):
     return tables
 
 
+def _checks(line):
+    """The lines under `line` that check something."""
+    for child in line.children or ():
+        words = [token.text.lower() for token in child.tokens[:2]]
+        if words[:1] == ["expect"] or words == ["for", "example"]:
+            yield child
+        yield from _checks(child)
+
+
 def carry_out(program, block, chosen, seed, watching=None):
     c = program.compiler
     labels = tuple((part.name, row[0]) for part, row in zip(block.parts, chosen))
@@ -591,18 +622,22 @@ def carry_out(program, block, chosen, seed, watching=None):
     held = {}
 
     def watch(env):
-        held["world"] = env.world
+        held["world"], held["ask"] = env.world, env.world.ask
         if watching is not None:
             watching(env.world)
 
     def begin(env):
         run.started = True
+        if env.world.ask is held["ask"] and "person" not in block.scripts:
+            _install(env.world, "person", Script(env.world, "person", block.line, None), env.world.scripts)
         for part, (_, value, index) in zip(block.parts, chosen):
             if part.items is not None and not part.path:
                 value = tuple(part.items(env))[index]
             env.vars[part.slot] = value
-    watch.line = begin.line = block.line
-    ready = type(program)([watch, *program.steps, begin, *block.steps], program.notes, c)
+    def reached(env):
+        held["finished"] = True
+    watch.line = begin.line = reached.line = block.line
+    ready = type(program)([watch, *program.steps, begin, *block.steps, reached], program.notes, c)
     try:
         ready.test(seed)
     except EnglishError as error:
@@ -612,6 +647,15 @@ def carry_out(program, block, chosen, seed, watching=None):
         return run
     run.outcomes = list(world.testing or ())
     run.observations = world.observations
+    if not run.started and run.problem is None:
+        run.outcomes.append(Example(block.file, block.line.number, block.line.text.strip(), False,
+                                    "The program ended before this example began."))
+    elif run.problem is None and "finished" not in held:
+        checked = {one.line for one in run.outcomes}
+        for line in _checks(block.line):
+            if line.number not in checked:
+                run.outcomes.append(Example(block.file, line.number, line.text.strip(), False,
+                                            "The program ended before the example came to this check."))
     for channel, script in world.scripts.items():
         broken = script.finish() if run.problem is None else script.faults
         for message, line in broken:

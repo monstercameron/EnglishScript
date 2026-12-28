@@ -1,7 +1,8 @@
+from pathlib import Path
 import tempfile
 import unittest
 
-from englishscript import EnglishError, compile_source
+from englishscript import EnglishError, compile_file, compile_source
 
 
 HEADER = "Use structured English.\n"
@@ -124,6 +125,10 @@ class OneLayerTests(unittest.TestCase):
         self.refused(tins + "To work out the worth (number) of a tin:\n  The answer is its cost.\n"
                      "For each t in all tins in order of worth:\n"
                      '  Write t\'s name to the file "out.txt".\n', "private")
+        self.both(tins + "Say the total area of all tins.\nSay the total area of all tins whose width is 3.\n",
+                  ["10", "9"])
+        self.refused(tins + "To work out the worth (number) of a tin:\n  The answer is its cost.\n"
+                     'Write "{the total worth of all tins}" to the file "out.txt".\n', "private")
 
     def test_two_readings_of_a_count_are_refused_with_both_named(self):
         score = ("A score has a count (number).\nLet stock be a new score whose count is 9.\n"
@@ -175,6 +180,42 @@ class ResultTests(unittest.TestCase):
         with self.assertRaisesRegex(EnglishError, "is something to do") as caught:
             compile_source(source)
         self.assertEqual(caught.exception.hint, 'Write: Greet "Ann" and let x be the result.')
+
+
+class BookAndGlossaryTests(unittest.TestCase):
+    def build(self, files):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        for name, text in files.items():
+            path = Path(temporary.name) / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        said = []
+        compile_file(Path(temporary.name) / "main.english").run(said.append)
+        return said
+
+    def test_a_book_import_needs_no_header(self):
+        self.assertEqual(self.build({"main.english": "From Almanac, use Calendar and Feasts.\n",
+                                     "almanac/calendar.english": 'Say "calendar".\n',
+                                     "almanac/feasts.english": 'Say "feasts".\n'}), ["calendar", "feasts"])
+
+    def test_the_glossary_of_a_project_needs_no_header(self):
+        project = "Project Reports.\nVersion 1.0.0.\nThe main program is Main.\nUse the glossary.\n"
+        glossary = "Glossary.\nA rating is one of low or high.\nA score is a whole number of at least 0.\n"
+        for header in ("", HEADER):
+            with self.subTest(header=header):
+                self.assertEqual(self.build({
+                    "project.english": project, "glossary.english": header + glossary,
+                    "main.english": header + "Use the Ranks chapter.\nLet points (score) be 3.\nSay points.\n",
+                    "ranks.english": 'Let the rank (rating) be high.\nSay the rank.\n',
+                }), ["high", "3"])
+
+    def test_a_chapter_may_still_describe_a_glossary_word_for_itself(self):
+        self.assertEqual(self.build({
+            "project.english": "Project Reports.\nVersion 1.0.0.\nThe main program is Main.\nUse the glossary.\n",
+            "glossary.english": "Glossary.\nA rating is one of low or high.\n",
+            "main.english": "A rating is one of poor or fine.\nLet r (rating) be fine.\nSay r.\n",
+        }), ["fine"])
 
 
 class NeighbouringFormsTests(unittest.TestCase):

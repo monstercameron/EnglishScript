@@ -55,7 +55,7 @@ from urllib.parse import quote, urlparse
 from urllib.request import url2pathname
 
 from . import rename as renaming
-from .lexer import RULES
+from .lexer import RULES, EnglishError
 from ._math_notation import MATH_GLOSSES
 
 REFERENCE = "https://monstercameron.github.io/EnglishScript/reference.html"
@@ -299,6 +299,7 @@ ITEM_KIND = {"kind": 7, "plural": 7, "property": 10, "adjective": 20, "thing": 2
              "unit": 11, "unit plural": 11, "measure": 11, "concept": 14, "calculation": 3}
 SNIPPET = 15
 EDITOR_SECONDS = 3.0
+LOOP_OR_PROMISE = re.compile(r"\s*(while|repeat|for each|every|in every case|by the end)\b", re.IGNORECASE)
 REPAIR_SECONDS = 5.0
 RESERVED_RULE = RULES["reserved"][1]
 WHAT_KIND = {"plural of a kind": "plural", "worked-out property": "value", "worked-out value": "value",
@@ -405,12 +406,14 @@ class Server:
             "englishscript/newProject": self.new_project,
             "englishscript/groupedProblems": self.grouped_problems,
             "englishscript/explainProof": self.explain_proof,
+            "englishscript/suggestLoopPromises": self.suggest_loop_promises,
             "englishscript/extractVerb": self.extract_verb,
             "englishscript/readAt": self.read_at,
             "englishscript/tryVerb": self.try_verb,
             "englishscript/draftExample": self.draft_example,
             "englishscript/repairName": self.repair_name,
             "englishscript/scopeAt": self.scope_at,
+            "englishscript/continueAt": self.continue_at,
             "textDocument/semanticTokens/full": self.semantic_tokens,
             "textDocument/signatureHelp": self.signature_help,
         }
@@ -846,6 +849,42 @@ class Server:
             raise Refused(REQUEST_FAILED, str(error)) from None
         return {**report, "documentVersion": doc.version}
 
+    def suggest_loop_promises(self, params):
+        """What `--suggest-invariants` says about the loops of the open text, with an edit for each suggestion."""
+        from ._loop_suggestions import suggest_loop_promises
+        doc = self.current(params)
+        try:
+            report = suggest_loop_promises(doc.text.text, doc.folder, doc.name, self.open_text)
+        except EnglishError as error:
+            raise Refused(REQUEST_FAILED, str(error)) from None
+        newline = "\r\n" if "\r\n" in doc.text.text else "\n"
+        for one in report["suggestions"]:
+            edits = [{"range": {"start": {"line": added["after_line"], "character": 0},
+                                "end": {"line": added["after_line"], "character": 0}},
+                      "newText": added["text"] + newline} for added in one["add"]]
+            if self.supports("workspace", "workspaceEdit", "documentChanges") is True:
+                one["edit"] = {"documentChanges": [{"textDocument": {"uri": doc.uri, "version": doc.version}, "edits": edits}]}
+            else:
+                one["edit"] = {"changes": {doc.uri: edits}}
+        return {**report, "documentVersion": doc.version}
+
+    def loop_promise_actions(self, doc, params, first, last):
+        """Checked "Each time round" sentences for the loop or promise at the cursor, when the person asks for actions."""
+        if (params.get("context") or {}).get("triggerKind") == 2 or not any(
+                LOOP_OR_PROMISE.match(text) for text in doc.text.lines[first:last + 1]):
+            return []
+        try:
+            report = self.suggest_loop_promises({"textDocument": {"uri": doc.uri}})
+        except Refused:
+            return []
+        actions = []
+        for one in report["suggestions"]:
+            places = {claim["line"] for claim in one["settles"]} | {added["loop"]["line"] for added in one["add"]}
+            if any(first < number <= last + 1 for number in places):
+                said = " ".join(added["sentence"] for added in one["add"])
+                actions.append({"title": f"Add “{said}”", "kind": "quickfix", "edit": one["edit"]})
+        return actions
+
     def extract_verb(self, params):
         """The selected sentences as a verb of their own, with one edit for the editor to apply once the person agrees."""
         from .extract import ExtractRefused, extract
@@ -938,6 +977,16 @@ class Server:
         found = scope_at(doc.text.text, number + 1, col + 1, doc.folder, doc.name, self.open_text,
                          time.monotonic() + REPAIR_SECONDS)
         return {**self.with_ranges(doc, found), "documentVersion": doc.version}
+
+    def continue_at(self, params):
+        """What may be written next at a position: the answer `--continue-at` gives, for the text in the editor."""
+        from ._completion import complete
+        doc = self.current(params)
+        number, col = doc.text.where(doc.text.offset(params["position"]))
+        found = complete(doc.text.text, number + 1, col + 1, folder=doc.folder, name=doc.name, read=self.open_text,
+                         seconds=EDITOR_SECONDS)
+        span = doc.text.range(number, found["replace"]["start"] - 1, found["replace"]["end"] - 1)
+        return {**found, "range": span, "documentVersion": doc.version}
 
     def recolour(self):
         """Ask the editor to fetch the colours again, once for each change that may alter them."""
@@ -1086,6 +1135,7 @@ class Server:
                         "isPreferred": False,
                         "edit": edit,
                     })
+            actions += self.loop_promise_actions(doc, params, first, last)
         if asked and asked["start"] != asked["end"] and wanted("refactor.extract"):
             begin, end = self.selected_lines(asked)
             chosen = [text.split() for text in doc.text.lines[begin:end + 1] if text.strip()]

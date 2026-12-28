@@ -6,8 +6,8 @@
 
 1. **One language, zero HTML/CSS/JS authored by hand.** Structure, typography, palettes, dark mode, layout, responsive breakpoints, motion, events, hash routing, storage, sandboxing, and compile-time proofs are all written in EnglishScript.
 2. **Both declarative and imperative.**
-   - Declaratively: `Inside Header:`, `A palette called Vellum has:`, `A font called Serif uses "EB Garamond", serif.`, `A look called Primary Button has:`, `Dress each button as Primary Button.`, `There is a button called Go whose label is "Go", dressed as Primary Button.`, `Keep Save disabled when Agree is not checked.`.
-   - Imperatively: `Title the page ...`, `Describe the page as ...`, `Load fonts from "..."`, `Use dark mode.`, `Use light mode.`, `Use system mode.`, `Use the palette Vellum.`, `Dress Status as Alert.`, `Layer Highlight onto Card.`, `Strip Highlight from Card.`, `Style Card:`, `Arrange Grid as a grid of the columns with a gap of 16 pixels.`, `Go to "/settings".`, `Go back.`, `Open Modal.`, `Close Modal.`, `Focus Entry.`, `Scroll to Preview.`, `Scroll to the top.`, `Scroll to anchor "thesis".`, `Copy the text to the clipboard.`, `Download the csv as "report.csv".`, `Mount the source into Stage.`, `Whenever ...:`.
+   - Declaratively: `Inside Masthead:`, `A palette called Vellum has:`, `A font called Serif uses "EB Garamond", serif.`, `A look called Primary Button has:`, `Dress each button as Primary Button.`, `There is a button called Go whose label is "Go", dressed as Primary Button.`, `Keep Save disabled when Agree is not checked.`.
+   - Imperatively: `Title the page ...`, `Describe the page as ...`, `Load fonts from "..."`, `Use dark mode.`, `Use light mode.`, `Use system mode.`, `Use the palette Vellum.`, `Dress Status as Alert.`, `Layer Highlight onto Card.`, `Strip Highlight from Card.`, `Style Card:`, `Arrange Grid as a grid of 3 columns with a gap of 16 pixels.`, `Go to "/settings".`, `Go back.`, `Open Modal.`, `Close Modal.`, `Focus Entry.`, `Scroll to Preview.`, `Scroll to the top.`, `Scroll to anchor "thesis".`, `Copy the draft to the clipboard.`, `Download the csv as "report.csv".`, `Mount the source into Stage.`, `Whenever ...:`.
 3. **Zero new reserved words.** Every new form is either a `page` / `sandbox` library kind/adjective/verb or a contextual sentence form active when `Use the page library.` is declared.
 4. **Compile-time safety and zero CSS/JS injection.**
    - Unknown palette colors, unknown fonts, unknown look names, duplicate style properties in one block, unsafe URLs, and invalid CSS values are refused at compile time.
@@ -75,7 +75,7 @@ Inside Top Nav:
   A divider.
 ```
 
-The short declarations compile to ordinary page things and use the surrounding holder. Use `There is ... called ...` when a later rule needs to refer to one element. The supported short forms and picture caption/decorative requirement are listed in [the page library](PAGE.md#things-inside-things).
+The short declarations compile to ordinary page things and use the surrounding holder. Use `There is ... called ...` when a later rule needs to refer to one element. The supported short forms and picture caption/decorative requirement are listed in [the page library](PAGE.md#what-is-on-a-page).
 
 ### Typed fields
 
@@ -107,6 +107,7 @@ A palette called Vellum has:
   Surface is "#f5eedc".
   Ink is "#2a2118".
   Accent is "#8f1d14".
+  Rule is "#b9a98a".
   In dark mode:
     Surface is "#1b1611".
     Ink is "#ecdfc4".
@@ -185,9 +186,9 @@ Supported rule categories include:
 ### Imperative Styling, Routes, and Sandbox Execution
 - `Dress <thing> as <Look>.`, `Layer <Look> onto <thing>.`, `Strip <Look> from <thing>.`, `Clear the look of <thing>.`
 - `Style <thing>:` block with live expressions (`Background is the swatch.`, `Opacity is the strength.`, `Width is the share.`, `Gap is the spacing pixels.`).
-- `Arrange <panel> as a grid of the columns with a gap of 12 pixels.`
+- `Arrange <panel> as a grid of <number> columns with a gap of 12 pixels.`
 - `the current route` and `the current theme`, plus guarded routes (`At "/admin", when <condition>:`) whose views stay omitted unless a guard holds, and page proofs (`Checkout is provably disabled when ...`, `mounted only when ...`).
-- `Use the sandbox library.` provides `the run output of`, `the unproved output of` (faster: it runs without proving first), `the run status of`, `the lint report of`, `the proof report of`, `the explanation of`, `the section outline of`, and `the bundled wording of`. For trying one verb without running its program, it also provides `the triable verbs of`, `the trial inputs of`, `the trial terms of`, `the trial result of` (JSON), `the drafted change of` and `the lengthened program of`; `site/playground.english` uses them for its "Try one verb" panel. `Mount <source> into <panel>.` and `Clear the mount on <panel>.` run and clear live scoped nested EnglishScript apps without affecting host styles or routes.
+- `Use the sandbox library.` provides `the run output of`, `the unproved output of` (faster: it runs without proving first), `the run status of`, `the lint report of`, `the proof report of`, `the explanation of`, `the section outline of`, and `the bundled wording of`. For trying one verb without running its program, it also provides `the triable verbs of`, `the trial inputs of`, `the trial terms of`, `the trial result of` (JSON), `the drafted change of` and `the lengthened program of`; `site/playground.english` uses them for its "Try one verb" panel. `Mount <source> into <panel>.` and `Clear the mount on <panel>.` run and clear live nested EnglishScript apps. A mounted app runs under the sandbox library's refusals and limits and stays inside its panel: see "What the sandbox library isolates" in [SYNTAX.md](SYNTAX.md).
 
 ---
 

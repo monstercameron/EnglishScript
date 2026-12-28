@@ -244,15 +244,18 @@ def _breaks_whole(program, result, edges):
 def _run_whole(program, result, answers, budget):
     """Run the program's own sentences with these answers. Any answer that is allowed makes a real case."""
     left = {kind: [value for one, value in answers if one == kind] for kind in ('ask', 'model')}
-    broken, extra, values = [], [], {}
+    broken, extra, values, used = [], [], {}, []
 
-    def answer(kind):
+    def answer(kind, question):
         if left[kind]:
-            return left[kind].pop(0)
-        extra.append(kind)
-        if len(extra) > 20:
-            raise EnglishError('This case has no answer for that.', stage='run')
-        return ANSWERS[len(extra) % len(ANSWERS) - 1]
+            said = left[kind].pop(0)
+        else:
+            extra.append(kind)
+            if len(extra) > 20:
+                raise EnglishError('This case has no answer for that.', stage='run')
+            said = ANSWERS[len(extra) % len(ANSWERS) - 1]
+        used.append({'kind': kind, 'label': question, 'value': f'"{said}"', 'question': question})
+        return said
 
     def remember(env):
         broken.append(result.line)
@@ -271,13 +274,14 @@ def _run_whole(program, result, answers, budget):
     watch.line = None
     ready = type(program)([watch, *program.steps], program.notes, program.compiler)
     try:
-        ready.run(out=lambda _text: None, err=lambda _text: None, ask=lambda _question: answer('ask'),
-                  model=lambda *_: answer('model'), testing=True, simulated=True, seed=0)
+        ready.run(out=lambda _text: None, err=lambda _text: None, ask=lambda question: answer('ask', question),
+                  model=lambda question, *_: answer('model', question), testing=True, simulated=True, seed=0)
     except EnglishError as error:
         if result.rule_text is not None and result.rule_text in error.message and worlds:
             remember(worlds[0])
     if not broken:
         return False
+    result.transcript = used
     from .prover import _format_val
     result.counterexample = {name: _format_val(value, type_) for name, (value, type_) in values.items()}
     given = ' and '.join(f'{name} is {value}' for name, value in result.counterexample.items())

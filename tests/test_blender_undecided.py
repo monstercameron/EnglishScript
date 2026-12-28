@@ -4,6 +4,7 @@ from pathlib import Path
 
 from englishscript import EnglishError, compile_source
 from englishscript._gaps import missing_guarantees, unprotected_state
+from englishscript.libraries import page
 from englishscript.describe import analyze_questions, build_certificate, render_certificate
 
 KINDS = """A request has an age (number) and a working age (number).
@@ -200,6 +201,63 @@ Whenever a button becomes pressed:
         button = world.things["button"][0]
         self.assertTrue(world.event(lambda: button.marks.add("pressed")))
         self.assertEqual((said, button.fields["count"], button.marks), (["Ask a person."], 0, set()))
+
+    def test_end_the_program_in_the_until_steps_ends_it_however_it_was_asked(self):
+        ending = ASK.replace('    Say "Ask a person.".\n', "    Set the seen to 1.\n    End the program.\n")
+        ask = "    " + QUESTION + "        Set the seen to 9.\n"
+        button = ("A button has a count (number).\nThere is a button called Go whose count is 0.\n"
+                  "Let the seen be 0.\n" + ending
+                  + "A button can be pressed.\nWhenever a button becomes pressed:\n" + ask)
+        world = compile_source(button).run(testing=True)
+        go = world.things["button"][0]
+        self.assertTrue(world.event(lambda: go.marks.add("pressed")))
+        self.assertEqual((world.ended, world.globals.vars["seen"], go.marks), (True, 1, set()))
+        self.assertFalse(world.event(lambda: go.marks.add("pressed")))
+
+        route = ("Use the page library.\nLet the seen be 0.\nThere is a panel called Home.\n" + ending
+                 + 'At "/":\n    Show Home.\nAt "/ask":\n' + ask + "At any other path:\n    Show Home.\n")
+        world = compile_source(route).run(lambda *_: None, testing=True)
+        page.navigate(world, "/ask")
+        self.assertEqual((world.ended, world.globals.vars["seen"]), (True, 1))
+
+        lamp = "A lamp has a level (number).\nLet desk be a new lamp whose level is 0.\nLet the seen be 0.\n"
+        after = "Set desk's level to 1.\nWait 3 seconds.\nSet the seen to 7.\n"
+        for waiting in (
+            "Whenever a lamp's level changes, after 1 second of stillness:\n" + ask + after,
+            "Whenever a lamp's level changes, stopping any earlier run:\n" + ask + after,
+            "Let ticks be 0.\nEvery 1 second until ticks is 2:\n    Add 1 to ticks.\n" + ask + "Set the seen to 7.\n",
+        ):
+            world = compile_source(lamp + ending + waiting).run(testing=True, simulated=True)
+            self.assertEqual((world.ended, world.globals.vars["seen"]), (True, 1), waiting)
+
+    def test_a_delayed_reaction_that_asks_is_put_back_and_takes_the_until_steps(self):
+        said = []
+        world = compile_source("A lamp has a level (number).\nLet desk be a new lamp whose level is 0.\n"
+                               "Let the seen be 0.\n" + ASK + "Whenever a lamp's level changes, after 1 second of "
+                               "stillness:\n    Set the seen to 5.\n    " + QUESTION + '        Say "x".\n'
+                               "Set desk's level to 1.\nWait 3 seconds.\n").run(out=said.append, simulated=True)
+        self.assertEqual((said, world.globals.vars["seen"]), (["Ask a person."], 0))
+
+    def test_a_delayed_reaction_can_end_the_program(self):
+        world = compile_source("A lamp has a level (number).\nLet desk be a new lamp whose level is 0.\n"
+                               "Whenever a lamp's level changes, after 1 second of stillness:\n    End the program.\n"
+                               "Set desk's level to 1.\nWait 3 seconds.\nSet desk's level to 9.\n").run(simulated=True)
+        self.assertEqual((world.ended, world.things["lamp"][0].fields["level"]), (True, 1))
+
+    def test_a_reaction_that_waits_may_not_ask(self):
+        self.refused("A lamp has a level (number).\nLet desk be a new lamp whose level is 0.\n" + ASK
+                     + "To dawdle:\n    Wait 1 second.\nWhenever a lamp's level changes:\n    Dawdle.\n    " + QUESTION
+                     + '        Say "x".\n', "waits and could meet an open question")
+
+    def test_a_change_a_reaction_may_undo_is_not_taken_as_proved(self):
+        head = "A lamp has a level (number).\nLet desk be a new lamp whose level is 0.\nLet the total be 0.\n" + ASK
+        change = ("If 1 is 1:\n    Set the total to 100.\n    Set desk's level to 1.\n"
+                  "To announce an amount (number):\n    This verb works only when the amount is more than 0.\n"
+                  '    Say "{the amount}".\nAnnounce the total.\n')
+        asked = "    " + QUESTION + '        Say "x".\n'
+        for reaction in ("Whenever a lamp's level changes:\n" + asked,
+                         "To consider:\n" + asked + "Whenever a lamp's level changes:\n    Consider.\n"):
+            self.refused(head + reaction + change, "works only when the amount is more than 0")
 
     def test_asking_on_a_private_condition_is_refused(self):
         self.refused(ASK + """A patient has a private illness (text).

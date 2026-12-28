@@ -7,6 +7,7 @@ from fractions import Fraction
 import hashlib
 import random
 import re
+from types import SimpleNamespace
 
 from . import _cases, _dependencies, _examples
 from .lexer import EnglishError, read_source
@@ -15,9 +16,9 @@ from .runtime import Thing, fmt, using_currencies
 
 PAIRS = 150
 REFUSED_LIMIT = 40
-STEPS = 5_000
+STEPS = 20_000
+BUDGET = 100_000
 UNSEEN = "Time taken and memory used are not compared."
-SAID = ("said",)
 NAMES = ("alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa", "lambda", "mu")
 
 Varied = namedtuple("Varied", "role prop phrase")
@@ -195,12 +196,12 @@ def _listed(items, last="and"):
 
 def _places(c, rule, observed):
     records, owner = c.dependencies, rule.owner
-    found = [("fails", owner.summary)]
+    found = [("fails", owner.summary), ("ends", owner.summary)]
     for seen in observed:
         if seen.sort == "answer":
             found.append(("answer", owner.summary))
         elif seen.sort == "said":
-            found.append(SAID)
+            found += _sayings(c, owner)
         elif seen.sort == "number":
             found += [("things", kind) for kind in _dependencies._family(c, seen.detail)]
         elif seen.sort == "global":
@@ -209,6 +210,14 @@ def _places(c, rule, observed):
             places = _dependencies._subject_places(c, owner, seen.phrase, rule.line)
             found += places or [("unknown", None, f'"{seen.phrase}", which is not recorded')]
     return [place for place in found if place[0] != "unknown"], [p for p in found if p[0] == "unknown"], records
+
+
+def _sayings(c, owner):
+    """Where this call can say something: in itself, in what it uses, and in anything that may run on its own."""
+    records = c.dependencies
+    reached = set(records.reached_by(owner.summary)) | set(records.taken)
+    others = {shape.summary for _, proc in c.procs.every() for shape in getattr(proc, "shapes", (proc,))} - reached
+    return [place for place in records.edges if place[0] == "said" and place[1] not in others]
 
 
 def _wanted_places(c, rule, varied):
@@ -228,8 +237,9 @@ def _wanted_places(c, rule, varied):
 def _route(c, rule, varied, observed):
     """(whether nothing can carry the change, the sentences that carry it)."""
     starts, unsure, records = _places(c, rule, observed)
-    wanted = {place for place in _wanted_places(c, rule, varied)
-              if place[0] == "field" or any(v.prop is None and v.role == place[2] for v in varied)}
+    whole = {v.role for v in varied if v.prop is None
+             or _kind(c, next(p for p in rule.owner.params if p.name == v.role).type).is_record}
+    wanted = {place for place in _wanted_places(c, rule, varied) if place[0] == "field" or place[2] in whole}
     opaque = any(each in records.opaque for each in records.reached_by(rule.owner.summary))
     found = records.search(starts, lambda place: place in wanted, avoid=("anywhere", "unknown"))
     if found is not None:
@@ -243,7 +253,8 @@ class _Values:
 
     def __init__(self, c, source, rng):
         self.c, self.rng = c, rng
-        literals = [found.replace('""', '"') for found in re.findall(r'"((?:[^"\n]|"")*)"', source)]
+        literals = [found.replace('""', '"') for found in re.findall(r'"((?:[^"\n]|"")*)"', source)
+                    if "{" not in found]
         self.texts = list(dict.fromkeys(["a", "b", "", *literals[:30]]))
         amounts = [Fraction(digits) for digits in re.findall(r"\d+(?:\.\d\d?)?", source)[:30]]
         near = [value + step for value in amounts for step in (-1, 1) if value + step >= 0]
@@ -342,7 +353,7 @@ class _Runner:
         return setup, call, after, names
 
     def run(self, inputs):
-        """("ran", what was seen) or ("refused", why these inputs can't be set up)."""
+        """("ran", what was seen, sentences) or ("refused" or "limit", why, sentences)."""
         from .compiler import Scope
         c = self.c
         setup, call, after, names = self.sentences(inputs)
@@ -397,17 +408,18 @@ class _Runner:
         finally:
             for owner, body in guarded:
                 owner.body = body
+        taken = max(1, STEPS - limit.left)
         if unmet:
-            return "refused", f'it is not allowed by "{unmet[0]}"'
+            return "refused", f'it is not allowed by "{unmet[0]}"', taken
         if limit.reached:
-            return "limit", f"it did not finish within {STEPS:,} sentences"
+            return "limit", f"one run did not finish within {STEPS:,} sentences", taken
         if not reached["called"]:
-            return "refused", problem.message if problem else "the program ended first"
+            return "refused", problem.message if problem else "the program ended first", taken
         if not reached["done"]:
             out = {"\0ended": tuple(said[reached["from"]:])}
-            out["\0fails"] = problem.message if problem else "the program ends"
-            return "ran", out
-        return "ran", found
+            out["\0fails"] = problem.message if problem else "ends the program"
+            return "ran", out, taken
+        return "ran", found, taken
 
 
 def _guard(owner, unmet, line):
@@ -459,7 +471,8 @@ def _difference(observed, one, two):
         a, b = one.get("\0fails"), two.get("\0fails")
         if a == b and one.get("\0ended") == two.get("\0ended"):
             return None
-        return "whether it goes through", a or "it goes through", b or "it goes through"
+        return ("whether it goes through", *("goes through" if said is None else said if said == "ends the program"
+                                             else f'fails ("{said.rstrip(".")}")' for said in (a, b)))
     for seen in observed:
         a, b = one[seen.phrase], two[seen.phrase]
         if seen.sort == "said":
@@ -472,38 +485,55 @@ def _difference(observed, one, two):
     return None
 
 
-def _private(c, rule, observed):
-    seen_kinds, waiting = set(), [_kind(c, p.type) for p in rule.owner.params]
-    waiting += [c.kinds.get(o.detail) for o in observed if o.sort == "number"]
-    while waiting:
-        kind = waiting.pop()
-        if kind is None or id(kind) in seen_kinds:
-            continue
-        seen_kinds.add(id(kind))
-        if kind.private_fields or c.forgettable_fields(next(n for n, k in c.kinds.items() if k is kind)):
-            return True
-        waiting += [_kind(c, of) for of in kind.fields.values()]
-    return any(b.protected for b in c.globals.names.values())
+def _private(c, rule):
+    """Whether any value here could be private, so that no value of either case may be shown."""
+    return (getattr(rule.owner, "protected_oracle", False)
+            or any(kind.private_fields or c.forgettable_fields(name) for name, kind in c.kinds.items())
+            or any(b.protected for b in c.globals.names.values()))
 
 
-def _fresh(c):
-    from .compiler import compile_source
-    return compile_source(c.main.source, folder=c.main.folder, name=c.main.file, prove=False)
+class _Copy:
+    """The one extra compilation that pairs are run in, made only if some rule needs a pair run."""
+
+    def __init__(self, c):
+        self.c, self.made = c, None
+
+    def program(self):
+        if self.made is None:
+            from .compiler import compile_source
+            c = self.c
+            try:
+                self.made = compile_source(c.main.source, folder=c.main.folder, name=c.main.file, read=c.read,
+                                           prove=False)
+            except EnglishError as error:
+                self.made = error
+        if isinstance(self.made, EnglishError):
+            raise self.made
+        return self.made
 
 
-def _search(program, rule, varied, observed, unaligned):
-    """(the first differing pair or None, how many pairs were compared, why no more could be)."""
+def _search(program, rule, varied, observed, enough):
+    """(the first differing pair or None, how many pairs were compared, why no more could be).
+
+    It stops after `enough` compared pairs, or after a fixed number of sentences carried out, never by the
+    clock, so that one program always gets one answer."""
     c = program.compiler
     seed = int(hashlib.sha256(rule.line.text.strip().encode()).hexdigest()[:12], 16)
     values = _Values(c, c.main.source, random.Random(seed))
     runner = _Runner(program, rule, varied, observed)
-    compared, refused, why = 0, 0, None
+    compared, refused, why, left = 0, 0, None, BUDGET
     with using_currencies(c.currencies):
         for turn in range(PAIRS):
+            if compared >= enough:
+                break
+            if left <= 0:
+                why = f"I stopped at {BUDGET:,} sentences carried out"
+                break
             inputs = {p.name: values.item(p.type, turn == 0) for p in rule.owner.params}
             other = _other(values, c, rule.owner, varied, inputs, turn)
             first = runner.run(inputs)
             second = runner.run(other) if first[0] == "ran" else first
+            left -= first[2] + (second[2] if second is not first else 0)
             if first[0] != "ran" or second[0] != "ran":
                 why = first[1] if first[0] != "ran" else second[1]
                 refused += 1
@@ -513,8 +543,6 @@ def _search(program, rule, varied, observed, unaligned):
             compared += 1
             found = _difference(observed, first[1], second[1])
             if found is not None:
-                if unaligned:
-                    return None, compared, "the two cases draw at random differently, so their draws can't be lined up"
                 return (inputs, other, found), compared, why
     return None, compared, why
 
@@ -531,6 +559,8 @@ def _paired_paths(c, rule, varied, observed):
         return False, "it asks, loops or changes something, so its paths can't all be compared"
     if c.dependencies.reached_by(owner.summary) != [owner.summary]:
         return False, "it uses other verbs or worked-out values, so its paths can't all be compared"
+    if not _decides_only(body):
+        return False, "it does more than decide its answer, so its paths can't all be compared"
     unclear = (False, "its paths can't all be compared")
     verifier = Verifier(c, check_rules=False)
     clauses = getattr(owner, "pre_clauses", ())
@@ -583,6 +613,21 @@ def _paired_paths(c, rule, varied, observed):
     return True, None
 
 
+def _decides_only(steps):
+    """Whether these steps do nothing but choose between answers, so no other outcome can be overlooked."""
+    for step in steps:
+        name = type(step).__name__
+        if name == "SIf":
+            if not all(_decides_only(body) for _, body in step.branches) or not _decides_only(step.else_steps):
+                return False
+        elif name == "SReturn":
+            if step.is_stop:
+                return False
+        elif not (name in ("SNoop", "SPromise") or name == "SAssign" and step.target_kind == "var"):
+            return False
+    return True
+
+
 def _may_differ(state, a, b):
     if not (isinstance(a, tuple) and isinstance(b, tuple) and a and b):
         return True
@@ -601,19 +646,26 @@ def _may_differ(state, a, b):
 
 
 def _domain_is_open(c, rule, varied):
-    """Whether two different allowed inputs surely exist without running anything."""
-    if getattr(rule.owner, "pre_fns", ()):
-        return False
+    """Whether two different allowed inputs surely exist without running anything: nothing that limits the
+    inputs speaks of what is varied, and its type has two values."""
     for item in varied:
         role = next(p for p in rule.owner.params if p.name == item.role)
         kind = _kind(c, role.type)
+        words = {item.prop or item.role}
+        limits = [said for _, said in getattr(rule.owner, "pre_fns", ())]
         while kind is not None:
-            if kind.rules or kind.history_rules:
-                return False
+            words.update(name for name, adjective in kind.adjectives.items() if not adjective.stored)
+            limits += [limit.text for limit in (*kind.rules, *kind.history_rules)]
             kind = c.kinds.get(kind.parent)
-        plain = c.base_prim(_type_of(c, rule.owner, item))
-        if not (plain in ("text", "number", "money", "yes or no", "percent") or plain in c.currencies
-                or plain in c.choice_sets and len(c.choice_sets[plain].displays) > 1):
+        if any(re.search(rf"\b{re.escape(word)}\b", text, re.I) for text in limits for word in words):
+            return False
+        type_ = _type_of(c, rule.owner, item)
+        plain = c.base_prim(type_)
+        if plain in c.choice_sets:
+            if len(c.choice_sets[plain].displays) < 2:
+                return False
+        elif plain != type_ or not (plain in ("text", "number", "money", "yes or no", "percent")
+                                    or plain in c.currencies):
             return False
     return True
 
@@ -623,19 +675,20 @@ def results(c):
     if not records.paired:
         return []
     records.link(c)
-    exact = []
+    traced = []
     for rule in records.paired:
         try:
             varied, observed = resolve(c, rule)
         except EnglishError:
             continue
-        clear, route = _route(c, rule, varied, observed)
-        unaligned = records.search([("random",)], lambda p: p in _wanted_places(c, rule, varied)) is not None
-        exact.append((rule, varied, observed, clear, route, unaligned))
-    return [_result(c, *each) for each in exact]
+        traced.append((rule, varied, observed, *_route(c, rule, varied, observed)))
+    copy = _Copy(c)
+    return [_result(c, copy, *each) for each in traced]
 
 
-def _result(c, rule, varied, observed, clear, route, unaligned):
+def _result(c, copy, rule, varied, observed, clear, route):
+    """Paths are compared first; a pair is looked for by running only when they can't settle it, or when it
+    isn't plain that two different inputs are allowed."""
     from ._memory import replay_safety_reason
     changed, seen = _said(c, rule, varied, observed)
     claim = f"changing only {changed} can change {_listed(seen, 'or')}"
@@ -649,22 +702,31 @@ def _result(c, rule, varied, observed, clear, route, unaligned):
             paired={"varied": [v.phrase for v in varied], "observed": [o.phrase for o in observed],
                     "domain": domain, "method": method, "not_compared": "time taken and memory used"}, **more)
 
-    def holds(method):
+    def holds(method, taken=None):
+        said = f" This takes it that {taken}." if taken else ""
         return settle("holds", f"Holds for {domain}: {_listed(seen)} stay{'s' if len(seen) == 1 else ''} the same "
-                      f"({method}). {UNSEEN}", method=method)
+                      f"({method}). {UNSEEN}{said}", method=method,
+                      assumptions=frozenset((taken,)) if taken else frozenset())
 
+    method, reason = "nothing the program does carries it there", None
+    if not clear:
+        same, reason = _paired_paths(c, rule, varied, observed)
+        method = "every pair of paths was compared" if same else None
+    if method and _domain_is_open(c, rule, varied):
+        return holds(method)
     pair, compared, why = None, 0, None
-    program = None
-    unsafe = None
+    unsafe = replay_safety_reason(SimpleNamespace(compiler=c))
+    if unsafe is not None:
+        outside = f"the program can't be run to look for two such inputs: {unsafe[0].lower()}{unsafe[1:].rstrip('.')}"
+        if method:
+            return holds(method, f"two different allowed values of {changed} exist; {outside}")
+        return settle("unknown", f"I can't tell whether {claim}: {reason}, and {outside}.",
+                      hint=f"The change can travel this way: {route}." if route else None)
     try:
-        program = _fresh(c)
-        unsafe = replay_safety_reason(program)
-        if unsafe is None:
-            again = next(r for r in program.compiler.dependencies.paired if r.line.text.strip() == line.text.strip()
-                         and r.line.number == line.number)
-            pair, compared, why = _search(program, again, *resolve(program.compiler, again), unaligned)
-        else:
-            why = unsafe[0].lower() + unsafe[1:].rstrip(".")
+        program = copy.program()
+        again = next(r for r in program.compiler.dependencies.paired if r.line.text.strip() == line.text.strip()
+                     and r.line.number == line.number)
+        pair, compared, why = _search(program, again, *resolve(program.compiler, again), 1 if method else PAIRS)
     except _Stop as stop:
         return settle("unknown", f"I can't tell whether {claim}: {stop}.")
     except (_cases.Unsupported, _cases.Private) as error:
@@ -673,15 +735,13 @@ def _result(c, rule, varied, observed, clear, route, unaligned):
         why = f"its inputs can't be set up: {error.message.rstrip('.')}"
     if pair is not None:
         return _refused(c, rule, varied, observed, pair, route, claim, settle)
-    if not compared and not _domain_is_open(c, rule, varied):
+    if method:
+        if compared:
+            return holds(method)
         return settle("unknown", f"I can't tell whether {claim}: I found no two allowed inputs that differ only in "
                       f"{changed}{f' ({why})' if why else ''}.")
-    if clear:
-        return holds("nothing the program does carries it there")
-    same, reason = _paired_paths(c, rule, varied, observed)
-    if same:
-        return holds("every pair of paths was compared")
-    tried = f"I compared {compared} pairs and saw no difference, but " if compared else ""
+    stopped = f" before {why}" if compared and why and why.startswith("I stopped") else ""
+    tried = f"I compared {compared} pairs{stopped} and saw no difference, but " if compared else ""
     because = why if not compared and why else reason
     return settle("unknown", f"I can't tell whether {claim}: {tried}{because}.",
                   hint=f"The change can travel this way: {route}." if route else None)
@@ -691,7 +751,7 @@ def _refused(c, rule, varied, observed, pair, route, claim, settle):
     inputs, other, (what, first, second) = pair
     changed, _ = _said(c, rule, varied, observed)
     named = what if what.startswith(("what ", "whether ")) else f"the {what}"
-    private = _private(c, rule, observed)
+    private = _private(c, rule)
     hint = f"The change travels this way: {route}." if route else None
     if private:
         shown = {}
@@ -713,8 +773,11 @@ def _refused(c, rule, varied, observed, pair, route, claim, settle):
         given = f"With {_listed(rest)}, " if rest else ""
         a = _listed([f"{v.phrase} {shown[v.phrase]}" for v in varied])
         b = _listed([f"{v.phrase} {shown['other ' + v.phrase]}" for v in varied])
-        message = (f"Changing only {changed} changes {named}. {given}{'the' if given else 'The'} {a} gives {first} "
-                   f"and the {b} gives {second}.")
+        if what == "whether it goes through":
+            told = f"{given}{'with' if given else 'With'} the {a} it {first}, and with the {b} it {second}."
+        else:
+            told = f"{given}{'the' if given else 'The'} {a} gives {first} and the {b} gives {second}."
+        message = f"Changing only {changed} changes {named}. {told}"
     witness = Pair(rule.owner, inputs, other, [what, first, second], private, [v.phrase for v in varied])
     result = settle("fails", message, hint=hint, method="two cases were run and differed",
                     counterexample=shown or None)

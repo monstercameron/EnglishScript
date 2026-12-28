@@ -2,7 +2,7 @@
 
 EnglishScript comes with a language server and a rename tool. The server lets an editor that speaks the Language Server Protocol mark problems as you write, offer corrections, and find where a name is defined. Both are plain Python with no dependencies, like the compiler.
 
-The server has been run and tested on Windows and Linux with Python 3.12 by the test suite (`tests/test_server.py`, 64 tests), which drives it directly and also starts it as a separate program and talks to it over pipes. It has not been run inside Neovim, Helix or VS Code. The configurations below for Neovim and Helix are written from those editors' documentation and are untested.
+The server has been run and tested on Windows and Linux with Python 3.12 by the test suite (`tests/test_server.py`), which drives it directly and also starts it as a separate program and talks to it over pipes. It has not been run inside Neovim, Helix or VS Code. The configurations below for Neovim and Helix are written from those editors' documentation and are untested.
 
 ## What the server does
 
@@ -34,12 +34,46 @@ The server has been run and tested on Windows and Linux with Python 3.12 by the 
   `--repair-name` writes nothing. Save its `--json` answer and pass it to `--apply-plan PLAN` to change the file. A plan is refused if the file has changed since, or if the plan is not marked `ready`.
 - **Project doctor, build targets, help and new projects.** These requests share the command line's results. An editor extension has to call them; no standard menu does.
   - `englishscript/explainProof` takes an open `textDocument` and a `line`, counted from 1. It gives what `--prove --explain-proof LINE --json` gives, for the text in the editor.
+  - `englishscript/suggestLoopPromises` takes an open `textDocument`. It gives the `loops` part of what `--suggest-invariants --json` gives, for the text in the editor, with an `edit` for each suggestion and the `documentVersion` it belongs to. When a person asks for actions on a loop or a promise, `Add “Each time round, ...”` is offered as a quick fix from the same search. It isn't offered to automatic requests, because the search can take a while.
   - `englishscript/tryVerb` takes an open `textDocument`, a `verb` and `inputs`, a list with an object of roles for each row. It gives what `try-verb --json` gives for the text in the editor, with the roles, their kinds and choices for a form. Show the answers only beside the `documentVersion` they came with. Pass an earlier `source_sha256` and `earlier_answers_are_stale` says whether the text has changed since.
   - `englishscript/draftExample` takes the same `verb`, one `input`, its `source_sha256`, and the `expected` answer if the person gave one. It gives the example, a `diff` and an `edit` to apply once the person agrees. It is refused when the text has changed since the row was tried.
   - `englishscript/doctor` takes a `textDocument` or a `path`, and otherwise uses the open folder. It gives what `python -m englishscript doctor --json` gives, reads open files from the editor, and says so. Pass a saved report as `report` and `mismatches` names a different compiler, version, interpreter or root.
   - `englishscript/targets` takes a `textDocument` or a `path`, and otherwise uses the open folder. It gives what `python -m englishscript targets --json` gives, for the text in the editor. `targets` is a list of names, and `aiProxy` the address of a provider.
   - `englishscript/help` takes a `query` and a `textDocument` or `path`, and gives what `python -m englishscript help --json` gives.
   - `englishscript/newProject` takes a `folder` inside the open folder and an `example` (`minimal` or `service`). It only previews unless `preview` is `false`. The answer gives the locations of the first line to edit and of its test.
+
+## What may be written next
+
+For a sentence that is only partly written, this gives the words, names and slots that can come next. Every suggestion is checked by compiling a whole sentence that begins with it, so types, what is in view and what is refused are the compiler's own answers. It runs none of the program and asks no model.
+
+```bash
+python -m englishscript bank.english --continue-at 12:24
+python -m englishscript bank.english --continue-at 12:24 --json
+```
+
+The place is `LINE` or `LINE:COLUMN`, counted from 1. Without a column it means the end of the line. An editor sends `englishscript/continueAt` with a `textDocument` and a `position`, and gets the same answer with a `range` in UTF-16 and the `documentVersion`.
+
+To ask for the next word, write the chosen suggestion in place of `replace`, add a space, and ask again. A suggestion such as `$1`, `7` or `"a"` marks a slot: any money, number or text goes there. `gadget` stands for a new name of your choosing.
+
+| Field | What it holds |
+|---|---|
+| `status` | `complete`: the sentence may end here (`can_end` is `.` or `:`), though more may follow. `incomplete`: more is needed. `invalid`: the compiler refuses a word already written, and `explanation` says why. `unsupported`: nothing can be said either way. |
+| `suggestions` | each with `text`, `kind` (`name`, `word`, `mark` or `slot`), `what` and `type` for a name, and `lines`: a sentence that compiles, to put in place of the line |
+| `replace` | the line, and the columns from `start` up to `end` that a suggestion replaces |
+| `complete` | `false` when time or compiles ran out, so there may be more |
+| `skipped_lines` | the lines left out of the check: mistaken ones, those under this one, and those that rest on it |
+| `revision` | of the text the answer was made for |
+
+A status is about one sentence. It never says the whole program is right: run `--lint` or compile for that.
+
+What it handles well: `Let`, `Set`, `Add`, `Subtract`, `Say`, `If` and the other statements, uses of the program's own verbs, and names of several words. What it does not:
+
+- **New definitions.** For `To ...`, `A ... has ...` and the like it offers a first few words, not the whole form.
+- **Programs written in Spanish, controlled English or math symbols** are not measured.
+- **It can miss words.** A missing suggestion does not mean the word is wrong.
+- **It takes time.** Each suggestion costs compiles. In a small program a first answer takes from a fraction of a second to a few seconds. In a large one it can take half a minute.
+
+A program that proposes words of its own, such as a model, can ask `englishscript._completion.check(source, line, column, text)` whether a sentence with `text` written at that place can still be finished.
 
 ## Starting it
 
@@ -130,12 +164,36 @@ A word that is both a verb and something else (the language allows a verb to sha
 
 ## The extract tool
 
+Suppose `order.english` is this program:
+
+```text
+Let units be 3.
+Let unit cost be $4.
+Let fee be $2.
+Say "Start.".
+Let goods be units * unit cost.
+Let total be goods + fee.
+Say total.
+In every case, total is $14.
+```
+
 ```bash
 python -m englishscript extract order.english 5-6 price --called "units=a quantity" --called "unit cost=at a rate"
 python -m englishscript extract order.english 5-6 price --write --expect SHA256
 ```
 
-The first shows lines 5 and 6 as a verb called `price`, with the sentence that uses it, as a diff. It changes nothing. `--write` changes the file, and `--expect` refuses if the file is no longer the one that was previewed. `--json` gives the same as data. Leave out the verb or a role and a free name is chosen.
+The first shows lines 5 and 6 as a verb called `price`, with the sentence that uses it, as a diff:
+
+```text
+To price a quantity (number) at a rate (USD) with a given fee (USD), giving (USD):
+  By the end, the answer is the quantity * the rate + the given fee.
+  Let goods be the quantity * the rate.
+  The answer is goods + the given fee.
+
+Price units at unit cost with fee and let total be the result.
+```
+
+It changes nothing. `--write` changes the file, and `--expect` refuses if the file is no longer the one that was previewed. `--json` gives the same as data. Leave out the verb or a role and a free name is chosen.
 
 - The sentences may only calculate: `Let` and `Set` on values of their own, without a division that could be by zero. A sentence that changes a property, says something, uses another verb, ends the verb around it or reads private data is refused by name.
 - One value may be used afterwards, and it becomes the answer. If there are more, the refusal lists them.
@@ -150,7 +208,7 @@ In an editor, a selection of such sentences offers `Extract the verb` as one und
 - **One file at a time.** A rename changes the file it is given. Renaming a word that a chapter shares does not change the files that use the chapter; they will be marked with problems until they are changed too.
 - **Checked by reading, not by running.** A rename is checked by the linter, which compiles and runs nothing. Quoted text is not changed, so a `Say` or a `For example` that spells the old name out in quotes will still say the old name.
 - **A name whose sentence is refused is not in the outline.** The outline, the definitions and the suggestions come from the compiler's own table of names, which holds what its readable sentences define. Three things the table leaves out are read from the text instead, by the form of the sentence: the name a loop gives its thing (`For each rival in dragons:`), `Whenever everything has settled:`, and the words of a library. If the compiler cannot give its table at all, everything is read from the text that way, and can then be wrong about a sentence the compiler refuses.
-- **Suggestions are not checked against types.** Every name that could be said at that place is offered, not only those that would fit.
+- **Suggestions while you type are not checked against types.** Every name that could be said at that place is offered, not only those that would fit. An editor can ask for checked ones by sending `"initializationOptions": {"checkedCompletion": true}` when it starts the server. They are the names and words of [What may be written next](#what-may-be-written-next), found within three seconds. This is off by default because in a large program three seconds finds too few of them.
 - **A chapter changed outside the editor is noticed late.** A chapter that is not open is read from the disk when a file that uses it is next changed or saved in the editor, not at the moment it changes.
 - **A library's words can be suggested and hovered, but not gone to.** They are defined inside the library's Python file, and the compiler's table of names does not list them.
 - **No formatting for ordinary files, and no find references or workspace symbols.** Formatting runs only on files with a controlled-language header (controlled English or Spanish).

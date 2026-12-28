@@ -72,6 +72,10 @@ Example "Thirteen dollars is within the cap":
 Example "Fourteen dollars meets the cap":
   Budget $14 and let the limit be the result.
   Expect the limit to be $13.
+
+Example "A shortfall leaves nothing to spend":
+  Budget -$5 and let the limit be the result.
+  Expect the limit to be $0.
 ''',
     'GUIDE.md': f'''# NAME
 
@@ -93,7 +97,7 @@ Run these commands in this folder:
 
 ## An example and a promise
 
-`checks.english` holds examples. Each one checks a single amount: $13, then $14.
+`checks.english` holds examples. Each one checks a single amount: $13, then $14, then a shortfall of $5.
 
 `By the end, the answer is at most $13.` in `budgets.english` is a promise. It is checked for every surplus, before the program runs. That is why the wrong cap was refused with an amount that no example mentions. `check`, `test` and `run` refuse a program whose promise fails, too.
 

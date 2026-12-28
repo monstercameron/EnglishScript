@@ -271,7 +271,7 @@ IN_FULL = (
 APART = (
     ("--missing-guarantees", "ask what has not been said about each verb that changes something; --limit N"),
     ("--unprotected-state", "list what changes and has no rule; --limit N"),
-    ("--suggest-invariants", "suggest rules, and say which are proved; --limit N"),
+    ("--suggest-invariants", "suggest rules and \"Each time round\" sentences, and say which are proved; --limit N"),
     ("--semantic-coverage", "say what is promised about each action and each piece of state"),
     ("--prove-changes-only OLD", "prove again only what the change from OLD can affect"),
     ("--check-amendment CURRENT PROPOSED", "check that a new constitution keeps every rule of the current one"),

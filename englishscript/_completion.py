@@ -7,6 +7,7 @@ from pathlib import Path
 
 from . import lexer
 from ._command_line import source_at
+from ._diagnosis import revision
 from ._trials import PROBE, STAND_IN, Checkpoint, Recompile, block_end, with_sentence
 from .compiler import BASE_TYPES, KEYWORDS, POSSESSIVES, PRONOUNS, ROLE_WORDS, VERB_LINKS, pluralize
 
@@ -115,14 +116,14 @@ class _Position:
 
         The sentence now on the line is kept only when too much rests on it. Return what stops the
         program compiling, if anything."""
-        rows = self.source.split("\n")
-        below = list(range(self.line + 1, block_end(rows, self.line - 1) + 1)) if self.line <= len(rows) else []
-        stand_ins = [([self.indent + STAND_IN], below), ([""], below)]
-        if self.original.endswith((".", ":")):
-            stand_ins.append(([self.indent + self.original], []))
         for cut in (False, True):
             if cut:
                 self.source = "\n".join(self.source.split("\n")[:self.line])
+            rows = self.source.split("\n")
+            below = list(range(self.line + 1, block_end(rows, self.line - 1) + 1)) if self.line <= len(rows) else []
+            stand_ins = [([self.indent + STAND_IN], below), ([""], below)]
+            if self.original.endswith((".", ":")):
+                stand_ins.append(([self.indent + self.original], []))
             for stand_in, left in stand_ins:
                 self.skipped = list(left)
                 trials = Recompile(self.source, self.line, folder, name, read)
@@ -570,7 +571,8 @@ def complete(source, line, column=None, *, folder=None, name=None, read=None, se
     `replace`. Its `lines` stand in place of the whole line in a program that compiles: `with_sentence`
     puts them there, leaving `skipped_lines` blank. Only that one sentence is checked."""
     at = _Position(source, line, column)
-    result = {"version": 1, "status": "unsupported", "explanation": "", "line": line,
+    result = {"format": "continuations", "version": 1, "revision": revision(source), "status": "unsupported",
+              "explanation": "", "line": line,
               "prefix": at.indent + at.base + at.partial, "partial": at.partial, "replace": at.replace,
               "context": at.where, "expected": [], "suggestions": [], "can_end": None, "skipped_lines": [],
               "complete": True, "error": None, "compiles": 0, "mode": None}

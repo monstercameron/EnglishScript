@@ -1101,9 +1101,9 @@ def declare_shape_revision(compiler, s, name: str, kind_name: str, children):
     """Parse and validate 'A revision called <name> for <kind>:'."""
     K = compiler.kinds[kind_name]
     if K.is_record:
-        s.fail(f'"{K.word}" is a record, not a stored kind of thing.', s.line, teach="fit")
+        s.fail(f'"{K.word}" is a record, not a stored kind of thing.', teach="fit")
     if not children:
-        s.fail(f'Write at least one property change under the revision "{name}".', s.line, teach="empty_block")
+        s.fail(f'Write at least one property change under the revision "{name}".', teach="empty_block")
 
     live_kinds = getattr(compiler, "_live_shape_kinds", None)
     if live_kinds is None:

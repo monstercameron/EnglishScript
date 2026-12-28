@@ -360,6 +360,7 @@ class World:
         self.keepers = []  # [(Line, keep(world) -> [what changed])]: each "Keep" sentence, once reached
         self.on_step = []
         self.scripts = {}
+        self.asker = None  # the strand whose question is being put to a person
         self.observations = []
         self.questions_asked = {}
         self.changed = False  # has the turn being carried out changed anything?
@@ -402,6 +403,8 @@ class World:
         self.in_test_mode = bool(testing)
         self.offline_from_caller = False
         self.sandboxed = False
+        self.sandbox_shelf = None
+        self.hosted = 0
         self.today_override = None
         self.assumptions = {}
         self.formal_assumptions = []
@@ -881,8 +884,11 @@ class World:
         from ._retention import expiry_state
         retention_expiry = expiry_state(self)
         replay_mark = self.replay_log.mark() if self.replay_log is not None else None
+        begun = 0 if self.strands is None else self.strands.count
 
         def restore():
+            if self.strands is not None:
+                self.strands.put_back(begun)
             self.indexes = {}
             self.things = {kind: list(items) for kind, items in things.items()}
             self.named = dict(named)
@@ -1268,6 +1274,10 @@ class World:
         Returns True, or False without calling `change` once the program has
         ended. See englishscript/libraries/__init__.py.
         """
+        with _sandbox.turn(self):
+            return self._event(change)
+
+    def _event(self, change):
         if self.busy:
             raise RuntimeError(
                 "world.event() was called while a sentence or another event is being carried out; "
@@ -1424,13 +1434,14 @@ class HeldChanges:
     change did, then put back on the world as it is when the strand goes on (`enter`). An Add is
     kept as the amount added, so another strand's change in between is not lost."""
 
-    def __init__(self, world):
+    def __init__(self, world, parent=None):
         self.steps_done = []
         self.world = world
         self.adds = {}  # (thing, property) or ("var", slot) -> how much Add and Subtract changed it, in all
         self.sets = set()  # those keys once something else has changed them too
         self.kept = []
         self.charges = {}
+        self.parent = parent  # the holding "Try:" this strand was started inside, whose changes these sit on
         self.look()
 
     def look(self):
@@ -1557,8 +1568,35 @@ class HeldChanges:
         self.take_charges()
         self.kept = self.state()
         self.put_outside()
+        self.leave_parent()
+
+    def leave_parent(self):
+        if self.parent is not None:
+            self.parent.charges_seen = dict(self.world.charges)
+            self.parent.leave()
+
+    def discard(self):
+        """Put the world back as it was before this strand's changes, for good."""
+        self.put_outside()
+        self.leave_parent()
+
+    def into_parent(self):
+        """Keep these changes as the enclosing hold's own, to be applied or dropped with its."""
+        self.take_charges()
+        self.state()
+        parent = self.parent
+        for key, amount in self.adds.items():
+            if key not in self.sets:
+                parent.added(key, amount)
+        parent.sets |= self.sets
+        for entry, amount in self.charges.items():
+            parent.charges[entry] = parent.charges.get(entry, 0) + amount
+        parent.steps_done.extend(self.steps_done)
+        self.leave_parent()
 
     def enter(self):
+        if self.parent is not None:
+            self.parent.enter()
         self.look()
         self.apply(self.kept)
         self.kept = []
@@ -1568,9 +1606,15 @@ class HeldChanges:
         return self.state(), dict(self.adds), set(self.sets), len(self.steps_done), dict(self.charges)
 
     def drop_steps(self, since=0):
-        """A step done in what is dropped was never done, unless it carried out something that stays."""
+        """A step done in what is dropped was never done, unless it carried out something that stays. Nor was
+        anything set off, which is kept here under no name."""
         steps = getattr(self.world, "undo_steps", {})
+        set_off = {strand.order for name, strand in self.steps_done[since:] if name is None}
         for name, earlier in reversed(self.steps_done[since:]):
+            if name is None:
+                if earlier.first in set_off:
+                    self.world.strands.abandon(earlier)
+                continue
             if name in steps and _step_leaves_effects(steps[name]):
                 continue
             if earlier is None:
@@ -1590,6 +1634,9 @@ class HeldChanges:
     def commit(self):
         """Apply the changes as one step: the rules are checked, and the reactions carried out. If a
         rule would be broken, nothing is applied."""
+        if self.parent is not None:
+            self.into_parent()
+            return
         world = self.world
         changes = self.state()
         self.put_outside()
@@ -1601,6 +1648,7 @@ class HeldChanges:
             world.remember_changes(states)
         except EnglishError:
             restore()
+            self.drop_steps()
             self.refund_charges({})
             raise
         world.changed = True
@@ -1613,7 +1661,7 @@ class Strand:
         "coro", "order", "since", "wait", "resume", "done", "failure", "hold", "limits",
         "alone", "detached", "owner_id", "handler_stacks", "actor_stack", "model_tainted", "allowance_stack",
         "output_buffer", "supervised_owner", "revision_pins", "revision_fuel",
-        "_page_guarded_route_mount_scope",
+        "_page_guarded_route_mount_scope", "first",
     )
 
     def __init__(self, coro, order, now, alone, detached=False, owner_id=None,
@@ -1639,6 +1687,7 @@ class Strand:
         self.supervised_owner = bool(supervised_owner)
         self.revision_pins = {}
         self.revision_fuel = None
+        self.first = None
 
 
 class Race:
@@ -1695,6 +1744,20 @@ class Strands:
         self.count += 1
         self.strands.append(strand)
         return strand
+
+    def set_off(self, coro, instead_of=None, **given):
+        """Begin work that a sentence sets off and doesn't wait for. If what the sentence did is put back, the work
+        never starts, unless it stands in for a run (`instead_of`) that was set off before."""
+        strand = self.begin(coro, **given)
+        strand.first = strand.order if instead_of is None or instead_of.first is None else instead_of.first
+        if self.world.hold is not None:
+            self.world.hold.steps_done.append((None, strand))
+        return strand
+
+    def put_back(self, count):
+        """Give up the work set off since there had been `count` strands."""
+        for strand in [each for each in self.strands if each.first is not None and each.first >= count]:
+            self.abandon(strand)
 
     def on_owner_failure(self, owner_id, handler):
         self.failure_handlers[owner_id] = handler
@@ -1856,10 +1919,11 @@ class Strands:
         world.busy = True
         put_back = world.snapshot(world.globals) if strand.supervised_owner else None
         try:
-            if how == "throw":
-                wait = strand.coro.throw(value)
-            else:
-                wait = strand.coro.send(value)
+            with _sandbox.turn(world):
+                if how == "throw":
+                    wait = strand.coro.throw(value)
+                else:
+                    wait = strand.coro.send(value)
         except StopIteration:
             strand.done = True
         except BaseException as error:  # noqa: BLE001 - kept for whoever waits for the strand
@@ -1895,7 +1959,9 @@ class Strands:
                     raise strand.failure
                 elif strand.alone:
                     raise strand.failure
-                if strand.detached:
+                if strand.detached and isinstance(strand.failure, _EndProgram):
+                    world.ended, world.exit_status = True, strand.failure.status
+                elif strand.detached:
                     world.report_async_error(strand.failure)
         else:
             self.paused(strand, wait)
@@ -2038,7 +2104,8 @@ class Strands:
                     self.close()
                     return
                 from ._deadlines import fire_due
-                fire_due(self.world, self.now())
+                with _sandbox.turn(self.world):
+                    fire_due(self.world, self.now())
                 strand = self.ready()
                 if strand is not None:
                     self.go_on(strand)
@@ -2066,7 +2133,8 @@ class Strands:
                     self.close()
                     return
                 from ._deadlines import fire_due
-                fire_due(self.world, self.now())
+                with _sandbox.turn(self.world):
+                    fire_due(self.world, self.now())
                 if until is not None and until.done and self.keeps_going:
                     return
                 strand = self.ready()
@@ -2641,6 +2709,10 @@ def fmt(value, type_):
     if _is_reality_set(value):
         return str(value)
     type_ = type_.rstrip("?")  # "money?" is money that turned out to be there
+    if type_.startswith("\0forecast:"):
+        return value.field("breakdown")
+    if type_.startswith("\0recommendation:"):
+        return value.field("choice") or "nothing"
     if isinstance(value, RealValue):
         return repr(value.value)
     if type_.startswith("interval of "):

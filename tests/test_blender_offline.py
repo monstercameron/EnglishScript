@@ -202,7 +202,7 @@ class OutsideTests(unittest.TestCase):
 
     @covers(("page", "verb_mount"))
     def test_a_mounted_program_writes_nothing(self):
-        with outside_watched() as seen:
+        with outside_watched() as seen, self.assertRaisesRegex(EnglishError, "sandbox cannot write files"):
             tested(f'Use the page library.\nThere is a panel called Stage.\nMount "{WRITES}" into Stage.\n')
         self.assertEqual(seen, [])
 

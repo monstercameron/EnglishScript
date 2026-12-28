@@ -1,7 +1,11 @@
 import datetime
+import time
 import unittest
+from pathlib import Path
 
 from englishscript import EnglishError, compile_source, prove_source
+
+ROOT = Path(__file__).resolve().parent.parent
 
 KINDS = """An order has a permanent sent day (date) and a permanent remedy (text) and a permanent entry day (date) and a mood (text).
 A purchase has a permanent source (order) and a permanent day (date) and a permanent value (money) and a permanent entry day (date).
@@ -109,7 +113,8 @@ class Rates(unittest.TestCase):
 
     def test_a_window_is_complete_on_its_last_day_and_not_before(self):
         for covered, expected in (("2025-04-01", "1 of 1, waiting 0: 100% []"),
-                                  ("2025-03-31", "0 of 0, waiting 1: 0% [only 0 cases have finished; 1 are needed]")):
+                                  ("2025-03-31",
+                                   "0 of 0, waiting 1: 0% [too few cases have finished (0, and 1 are needed)]")):
             with self.subTest(covered=covered):
                 source = (KINDS + order("Alone") + purchase("P", "Alone", "2025-01-05") +
                           estimate("the rate", covered=covered, minimum=1) + told("the rate"))
@@ -118,13 +123,22 @@ class Rates(unittest.TestCase):
     def test_too_few_cases_give_no_estimate(self):
         source = (forty(29, 20, 0) + estimate("the return rate") +
                   "If the return rate's chance is nothing:\n  Say the return rate's reason.\n")
-        self.assertEqual(said(source), ["only 29 cases have finished; 30 are needed"])
+        self.assertEqual(said(source), ["too few cases have finished (29, and 30 are needed)"])
 
     def test_too_few_with_one_give_no_mean_of_them(self):
         source = (forty(40, 29, 0) +
                   estimate("the returning value", average="Average the value of those purchases for each order that has one.") +
                   "If the returning value's mean is nothing:\n  Say the returning value's reason.\n")
-        self.assertEqual(said(source), ["only 29 cases have one; 30 are needed"])
+        self.assertEqual(said(source), ["too few cases have one (29, and 30 are needed)"])
+
+    def test_the_example_reports_both_remedies_without_messages_or_names(self):
+        path = ROOT / "examples" / "service_desk" / "late_delivery_remedies.english"
+        told_lines = said(path.read_text(encoding="utf-8"))
+        self.assertEqual(told_lines[1:5], ["  2 of 3 bought again, 0 still inside 90 days.",
+                                           "  1 of 3 got in touch, 0 still inside 7 days.",
+                                           "  Those who bought again spent $50 on average.", "Standard:"])
+        self.assertEqual(told_lines[-1], "  No mean purchase yet: too few cases have one (1, and 2 are needed).")
+        self.assertNotRegex("\n".join(told_lines), "Alder|Birch|Holly|Late again")
 
 
 class Replay(unittest.TestCase):
@@ -189,6 +203,70 @@ class Care(unittest.TestCase):
                   "".join(f"  {line}\n" for line in inner.splitlines()) +
                   f"Review {day('2025-06-01')}.\nReview {day('2025-06-01')}.\n")
         self.assertEqual(said(source), ["25%", "25%"])
+
+
+def compared(average="", known="2025-08-01"):
+    return estimate("the later review", average=average, known=known).replace(
+        "  Require", "  List what arrived since the first review as the arrivals.\n  Require")
+
+
+class Later(unittest.TestCase):
+    AVERAGE = "Average the value of those purchases for each order."
+    TOLD = ('Say the later review\'s changes.\nFor each purchase in the arrivals:\n'
+            '  Say "arrived {the purchase\'s value}".\n')
+
+    def reviews(self, between="", world=""):
+        return said(forty() + world + estimate("the first review", average=self.AVERAGE) + between +
+                    compared(self.AVERAGE) + self.TOLD)
+
+    def test_it_lists_what_arrived_and_says_the_earlier_figures_still_hold(self):
+        world = (order("Late", entered="2025-07-01") +
+                 purchase("Fix", "O39", "2025-02-01", "$10", entered="2025-07-01"))
+        self.assertEqual(self.reviews(world=world),
+                         ["new records: 1, more cases counted: 1; the earlier review still comes out the same",
+                          "arrived $10"])
+
+    def test_a_record_backdated_after_the_earlier_review_is_noticed(self):
+        told_lines = self.reviews(purchase("Old", "O35", "2025-01-09", entered="2025-05-01"))
+        self.assertIn("would not come out the same now (33 of 40, not 32 of 40)", told_lines[0])
+
+    def test_a_record_removed_after_the_earlier_review_is_noticed(self):
+        told_lines = self.reviews("Remove P0.\n")
+        self.assertIn("would not come out the same now (31 of 40, not 32 of 40)", told_lines[0])
+
+    def test_it_counts_cases_entered_after_they_began_and_says_what_it_assumes(self):
+        source = (forty() + order("Slow", entered="2025-01-05") + estimate("the rate") +
+                  'Say the rate\'s late.\nSay the rate\'s assumption.\nSay "[{the rate\'s changes}]".\n')
+        told_lines = said(source)
+        self.assertEqual(told_lines[0], "1")
+        self.assertIn("records and entry days are as written", told_lines[1])
+        self.assertEqual(told_lines[2], "[]")
+
+    def test_the_earlier_review_must_count_the_same_thing(self):
+        world = forty() + estimate("the first review", days=7)
+        self.assertIn("counts something else", refusal(world + compared()))
+        self.assertIn("isn't an estimate made above", refusal(forty() + compared()))
+
+
+class Scale(unittest.TestCase):
+    def test_records_are_looked_up_for_each_case_however_the_filters_are_ordered(self):
+        program = """Let the first day be the date "2025-01-01".
+Let the count be 0.
+While the count is less than 1000:
+  Let fresh be a new order whose sent day is the first day and whose remedy is "express" and whose entry day is the first day and whose mood is "calm".
+  Let the made be 0.
+  While the made is less than 5:
+    Let bought be a new purchase whose source is fresh and whose day is 3 days after the first day and whose value is $10 and whose entry day is 3 days after the first day.
+    Add 1 to the made.
+  Add 1 to the count.
+Say "built".
+"""
+        review = estimate("the rate").replace("purchases whose source", "purchases whose value is more than $0 and whose source")
+        source = KINDS + program + review + told("the rate")
+        seen = []
+        compile_source(source).run(out=lambda text: seen.append((time.monotonic(), text)))
+        self.assertEqual(seen[-1][1], "1,000 of 1,000, waiting 0: 100% []")
+        self.assertLess(seen[-1][0] - seen[0][0], 6)
 
 
 def said_tail(matched, cases):

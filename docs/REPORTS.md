@@ -6,7 +6,7 @@ These commands tell a person or a coding agent more than whether a program compi
 |---|---|
 | `python -m englishscript FILE --missing-guarantees` | What has not been said about each verb that changes something? |
 | `python -m englishscript FILE --unprotected-state` | What can change that no rule speaks for? |
-| `python -m englishscript FILE --suggest-invariants` | Which rules does the prover show to hold? |
+| `python -m englishscript FILE --suggest-invariants` | Which rules does the prover show to hold, and what is a loop missing? |
 | `python -m englishscript FILE --semantic-coverage` | What has been said, and how much of it was proved? |
 | `python -m englishscript NEW --prove-changes-only OLD` | What could this change affect, and what got worse? |
 
@@ -74,6 +74,35 @@ Lists each stored property or top-level variable that a verb changes and that no
 
 Tries `never less than`, `never more than` a number the program compares with, `may provably never decrease` and `may provably never increase` for each changing amount. A rule is listed as proved only when the prover proves it with that one rule added. Proved means that the program as written keeps it, not that it is a rule you want: a balance that no verb raises yet will be shown never to increase. `--limit N` sets how many are tried.
 
+The command also looks for missing `Each time round` sentences. The prover can't settle the last line of this program, because nothing says what each round keeps:
+
+```text
+Let packed be 0.
+Let remaining be 10.
+While remaining is more than 0:
+  Add 1 to packed.
+  Subtract 1 from remaining.
+In every case, packed + remaining is 10.
+```
+
+`python -m englishscript packing.english --suggest-invariants` answers:
+
+```text
+Proved. Add after line 3, in the loop on line 3 (While remaining is more than 0:)
+  Each time round, packed + remaining is 10.
+    This is what the promise says; it is true when the loop starts, and no round breaks it.
+  With that, the prover settles:
+    line 6: In every case, packed + remaining is 10.
+```
+
+Each suggestion was added to a copy of the program and proved there, and the promise was proved with it. A sentence that isn't proved is never suggested, and neither is one that leaves another promise worse off. The file isn't changed. Any assumption the proof rests on is listed with it.
+
+If each round added 2 to `packed`, there would be nothing to suggest. The report then says why, and where the loop is simple enough to follow it shows the round that breaks the promise: `packed goes from 0 to 2, remaining goes from 10 to 9`.
+
+- It settles `In every case` and `By the end`, for loops in the program's own top level, verbs and worked-out values. It doesn't look for loop sentences that would settle a `never` rule. Run it on a chapter to see that chapter's loops.
+- It tries what the promise says, sums that every round keeps the same, limits taken from the loop's condition and the starting values, and whole numbers. When a round multiplies two changing values or uses an answer from outside, the report names that as the limit.
+- `--limit N` also sets how many proofs this search may make, 40 unless given. If it runs out, it says so. The same file always gives the same answer.
+
 ## `--semantic-coverage`
 
 Lists every verb and worked-out value with the sentences said about it and the evidence for each, and every changing property with its rules. The totals count what was said and proved. They do not measure whether the sentences say the right things. State changed only by top-level sentences or by libraries is not listed.
@@ -104,7 +133,9 @@ A recorded choice has a status, worked out again on every run:
 
 Comments, blank lines and changes elsewhere in the program reopen nothing. Sentences that a recorded choice drafted do not count as changes.
 
-For refusing or allowing a change to an amount, the draft is a rule together with an `Example` that expects the refusal and the unchanged amounts, so a verb that does nothing and reports success does not pass it. Choices about who may act, what must be recorded and what to do when nothing is found have no case yet, and say so.
+For refusing or allowing a change to an amount, the draft is a rule together with an `Example` that expects the refusal and the unchanged amounts, so a verb that does nothing and reports success does not pass it. When the choice is a `works only when`, the doubted call is refused when the program is compiled, so no example can contain it. The draft then has an `Example` of a permitted call, and each later `review` checks that the doubted call is still refused. Choices about who may act, what must be recorded and what to do when nothing is found have no case yet, and say so.
+
+In a program of several files, each sentence to add is shown with its file. A case is tried in the file that teaches the verb, so a verb that a chapter keeps to itself can be reviewed, and its `Example` belongs in that file.
 
 ## Fast rechecks
 
@@ -127,12 +158,26 @@ In a program whose reactions call most of its verbs, a change to one of those ve
 
 ## `--proof-profile`
 
-`python -m englishscript FILE --prove --proof-profile` prints the usual answer, then where the work went. One unit of work is one sentence visited with one possible state. Each `If` that doesn't depend on the last one can double the number of states:
+`python -m englishscript FILE --prove --proof-profile` prints the usual answer, then where the work went. One unit of work is one sentence visited with one possible state. Each `If` that doesn't depend on the last one can double the number of states. This program, saved as `score.english`, has three:
 
 ```text
-"sort", tree.english line 1: 23 units, at most 8 states at once.
+To score a first (number) with a second (number) against a third (number), giving (number):
+  By the end, the answer is at least 0.
+  Let found be 0.
+  If the first is more than 1:
+    Add 1 to found.
+  If the second is more than 1:
+    Add 1 to found.
+  If the third is more than 1:
+    Add 1 to found.
+  The answer is found.
+```
 
-The largest increase, from 4 to 8 states, comes from line 7: If the third is more than 1:
+The report counts the work of each verb, lists the sentences that cost the most, and names the `If` that added most states:
+
+```text
+"score", score.english line 1: 23 units, at most 8 states at once.
+The largest increase, from 4 to 8 states, comes from line 8: If the third is more than 1:
 ```
 
 Counts belong to the sentence and to the part of the proof that visited it, so the units of all parts add up to the total. What is inside a block is counted separately from the block's first line. With `--json` the same report is data. Everything but its `timing` is the same on every run and computer.

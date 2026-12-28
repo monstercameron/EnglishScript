@@ -67,12 +67,18 @@ def random_used(flow, drawn):
     flow.wrote(RANDOM)
 
 
+_part_names = {}
+
+
 def _children(node):
     if isinstance(node, (tuple, list, frozenset)):
         return node
-    if is_dataclass(node) and not isinstance(node, type):
-        return [getattr(node, each.name) for each in parts_of(node) if each.name not in ("line", "proc", "workout")]
-    return ()
+    names = _part_names.get(type(node))
+    if names is None:
+        names = _part_names[type(node)] = tuple(
+            each.name for each in parts_of(node) if each.name not in ("line", "proc", "workout")
+        ) if is_dataclass(type(node)) else ()
+    return [getattr(node, name) for name in names]
 
 
 class Records:
@@ -175,12 +181,22 @@ class Records:
         owner = c.verb or c.workout
         value, doing, stops = self.survey(c, sym)
         if type(sym).__name__ == "SOutput":
+            alone = owner is None or getattr(owner, "verb", "").startswith("whenever")
+            said = ("said", None if alone else owner.summary)
             for source in frame.marks.deps:
-                self.edge(("said",), source, line)
+                self.edge(said, source, line)
         if sym is None:
             doing = "a sentence this check does not record"
         fails = None if owner is None or c.flow.caught() else ("fails", owner.summary)
         unrecorded = owner is not None and not c.flow.within_a_recorded_body()
+        if type(sym).__name__ == "SFail" and sym.kind == "end" and owner is not None:
+            if getattr(owner, "verb", "").startswith("whenever"):
+                doing = '"End the program." in a reaction, whose effect on what comes after is not followed'
+            else:
+                ends = ("ends", owner.summary)
+                self.edge(ends, ("runs", owner.summary), line)
+                for source in frame.marks.deps | c.flow.condition().deps:
+                    self.edge(ends, source, line)
         if unrecorded:
             value = value or "a block that runs for a reason this check does not record"
         if value or doing:
@@ -216,8 +232,14 @@ class Records:
             for source in sources:
                 if frame.confirmed and source[0] == "opinion":
                     continue
+                where = None
                 for target in targets:
-                    self.edge(target, source, line, flow.origin_of(source))
+                    if target == source:
+                        continue
+                    known = self.edges.setdefault(target, {})
+                    if source not in known:
+                        where = where or (line, flow.origin_of(source))
+                        known[source] = where
 
     def call(self, caller, callee, arguments, pc, line, caught=False):
         if caller is not None:
@@ -229,6 +251,8 @@ class Records:
                 self.edge(("param", callee, role), source, line)
         for source in pc:
             self.edge(("runs", callee), source, line)
+        if caller is not None:
+            self.edge(("ends", caller), ("ends", callee), line)
         if caller is not None and not caught:
             self.edge(("fails", caller), ("fails", callee), line)
 
@@ -258,6 +282,7 @@ class Records:
                 self.edge(("answer", summary), ("answer", impl), None)
                 self.edge(("runs", impl), ("runs", summary), None)
                 self.edge(("fails", summary), ("fails", impl), None)
+                self.edge(("ends", summary), ("ends", impl), None)
                 self.calls.setdefault(summary, {})[impl] = True
                 for role, other in zip(self.roles.get(summary, ()), self.roles.get(impl, ())):
                     self.edge(("param", impl, other), ("param", summary, role), None)
@@ -345,6 +370,8 @@ class Records:
             return f'the answer of "{self.named.get(place[1], "a definition")}"'
         if sort == "runs":
             return f'whether "{self.named.get(place[1], "a reaction")}" runs'
+        if sort == "ends":
+            return f'whether "{self.named.get(place[1], "a verb")}" ends the program'
         if sort == "fails":
             return f'whether "{self.named.get(place[1], "a verb")}" fails'
         if sort == "by":
@@ -417,7 +444,7 @@ def watched(c, triggers, summary, line, timed):
         elif adjective.effects is not None:
             places = [("answer", adjective.effects.summary)]
         else:
-            places = [("mark", each, adjective.name) for each in _family(c, K.name)]
+            places = [("mark", each, adjective.mark or adjective.name) for each in _family(c, K.name)]
         for place in places:
             records.edge(("runs", summary), place, line)
     if timed:
@@ -553,7 +580,8 @@ def _subject_places(c, owner, subject, line):
         kind = _kind_named(c, _strip(words[1:at]))
         adjective = " ".join(words[at + 1:])
         if kind is not None:
-            stored = c.kinds[kind].adjectives.get(adjective)
+            stored = next((K.adjectives[adjective] for name, K in c.kinds.items()
+                           if c.is_subkind(kind, name) and adjective in K.adjectives), None)
             adjective = getattr(stored, "mark", None) or adjective
             found = [("mark", each, adjective) for each in _family(c, kind) if ("mark", each, adjective) in records.edges]
             found += [("field", each, adjective) for each in _family(c, kind) if ("field", each, adjective) in records.edges]

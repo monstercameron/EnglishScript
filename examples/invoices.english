@@ -37,3 +37,9 @@ For each late customer:
 
 For example, Ada's balance is $85.
 For example, Grace is not late.
+
+Example "an invoice due today is not overdue":
+  Set Coffee's due day to today.
+  For example, Coffee is not overdue.
+  Subtract 1 from Coffee's due day.
+  For example, Coffee is overdue and Grace is late.
