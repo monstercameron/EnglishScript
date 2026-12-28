@@ -105,6 +105,20 @@ class CommandLineTests(unittest.TestCase):
         status, _, said = call("--scope-at", "1")
         self.assertEqual((status, "--scope-at needs a program file" in said), (2, True))
 
+    def test_a_check_is_never_left_out_by_another_mode(self):
+        for flags, said_of in ((("--test", "--prove"), "--test doesn't go with --prove"),
+                               (("--test", "--check"), "--test doesn't go with --check"),
+                               (("--test", "--certificate"), "--test doesn't go with --certificate"),
+                               (("--test", "--explain"), "--test doesn't go with --explain"),
+                               (("--lint", "--prove", "--strict-guarantees"), "--prove doesn't go with --lint"),
+                               (("--questions", "--prove"), "--prove doesn't go with --questions"),
+                               (("--questions", "--certificate"), "--certificate doesn't go with --questions"),
+                               (("--check", "--strict-guarantees"), "--strict-guarantees goes with --prove")):
+            with self.subTest(flags):
+                status, _, said = call(self.path, *flags)
+                self.assertEqual(status, 2)
+                self.assertIn(said_of, said)
+
     def test_a_place_is_a_line_with_or_without_a_column(self):
         for option in ("--read-at", "--scope-at", "--continue-at", "--repair-name"):
             for wrong in ("0", "2:0", "x", "2-3"):

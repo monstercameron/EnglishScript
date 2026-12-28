@@ -22,6 +22,25 @@ class Change:
     after: object
     cause: str = "sentence"
     within: tuple = ()
+    held: object = None
+
+
+@dataclass
+class Strand:
+    open: list = field(default_factory=list)
+    within: list = field(default_factory=list)
+    leaf: int | None = None
+    imagining: bool = False
+    branch: tuple | None = None
+
+
+@dataclass
+class Stopped:
+    at: int
+    branch: tuple
+    waiting: int | None
+    by: tuple | None
+    sentence: int | None
 
 
 @dataclass
@@ -108,6 +127,69 @@ class Recorder:
         self.vars = {}
         self.things = {}
         self.tested = 0
+        self.strands = {}
+        self.turns = []
+        self.stopped = []
+
+    def strand_began(self, strand):
+        self.strands[strand] = Strand(list(self.open), list(self.within), None, self.imagining)
+
+    def race_branch(self, strand, line):
+        self.strands[strand].branch = (*_place(line), sentence_on(line))
+
+    def strand_resumes(self):
+        self.look()
+
+    def strand_resumed(self, strand):
+        self.look(record=False)
+        context = self.strands.setdefault(strand, Strand())
+        self.turns.append((self.open, self.leaf, self.within, self.imagining, context))
+        self.open, self.leaf, self.within, self.imagining = (
+            context.open, context.leaf, context.within, context.imagining)
+
+    def strand_pauses(self):
+        self.look()
+
+    def strand_paused(self):
+        leaf, imagining = self.leaf, self.imagining
+        self.open, self.leaf, self.within, self.imagining, context = self.turns.pop()
+        context.leaf, context.imagining = leaf, imagining
+        self.look(record=False)
+
+    def strand_abandoned(self, strand):
+        context = self.strands.get(strand)
+        if context is None or context.branch is None or self.boundary is not None:
+            return
+        self.look()
+        waiting = context.leaf if context.leaf is not None else context.open[-1] if context.open else None
+        by = self.turns[-1][-1].branch if self.turns else None
+        self.stopped.append(Stopped(self.tick(), context.branch, waiting, by, self.current()))
+
+    def undoing(self):
+        self.look()
+
+    def undone(self, dropped=None):
+        self.look("put back")
+        if dropped is not None:
+            self.hold_joined(dropped, None)
+
+    def hold_joined(self, hold, parent):
+        for change in self.changes:
+            if change.held is hold:
+                change.held = parent
+
+    def hold_dropped(self, hold):
+        if self.boundary is not None:
+            return
+        taken = {}
+        for change in self.changes:
+            if change.held is hold:
+                taken[change.key] = (taken[change.key][0] if change.key in taken else change.before), change.after
+                change.held = None
+        current = self.current()
+        self.changes += [Change(self.tick(), current, key, after, before, "put back")
+                         for key, (before, after) in taken.items() if not _same(before, after)]
+        self.look(record=False)
 
     def attach(self, world):
         self.world = world
@@ -160,7 +242,7 @@ class Recorder:
             if self.stops:
                 raise _Full
 
-    def look(self, cause="sentence"):
+    def look(self, cause="sentence", record=True):
         world = self.world
         if world is None or self.boundary is not None:
             return

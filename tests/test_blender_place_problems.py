@@ -50,6 +50,25 @@ MET = {
     "Set Bob's desk to 10 divided by (Bob's desk minus 2).": "a division by zero",
 }
 
+DESK = SHOP.replace("a desk (number)PIN", "a desk (number), a shelf (list of numbers), a note (text) and a table (map from text to number)"
+                    ).replace("VALUE", ' and whose note is "abc"').replace("\nTo go:", '''
+A desk key has a keeper (clerk).
+There is a desk key called Brass whose keeper is Sue.
+
+To go:''')
+MET_AT_WORK = {
+    "Set item (Bob's desk + 3) of Bob's shelf to 4.": "a missing item",
+    "Set Bob's desk to the square root of (1 - Bob's desk).": "a bad number",
+    "Add 1 to the entry for Bob's note in Bob's table.": "a missing entry",
+    "Repeat (Bob's desk - 5) times:\n  Add 1 to Bob's desk.": "a bad count",
+    "Remove Sue.": "a refused removal",
+    "Set Brass's keeper to Bob.\nFor each clerk:\n  If the clerk's desk is 6:\n    Remove the clerk.\n"
+    "  Set the clerk's desk to 4.": "a removed thing",
+    'Ask the model "Hi?" and let word (text) be the reply.': "no model",
+    'Set Bob\'s note to the text of the file "nowhere.txt".': "a missing file",
+    "Try within 1 second:\n  Wait 3 seconds.\nEither way:\n  Add 1 to Bob's desk.": "a timeout",
+}
+
 
 def shop(step, kind, private=False):
     return (SHOP.replace("STEP", step).replace("KIND", kind).replace("PIN", " and a private pin (number)" if private else "")
@@ -97,6 +116,15 @@ class Problems(unittest.TestCase):
                     self.assertTrue(said[0].startswith("named: "), said)
                     self.assertEqual(said, whole(source))
                     self.assertEqual([clerk.fields["desk"] for clerk in state.world.things["clerk"]], [2, 5])
+
+    def test_what_only_the_run_can_meet_is_the_same_problem_too(self):
+        for step, kind in MET_AT_WORK.items():
+            source = DESK.replace("STEP", step.replace("\n", "\n        ")).replace("KIND", kind)
+            with self.subTest(step), served(source) as (folder, address, state):
+                said = asked(folder, address)
+                self.assertTrue(said[0].startswith("named: "), said)
+                self.assertEqual(said, whole(source))
+                self.assertEqual([clerk.fields["desk"] for clerk in state.world.things["clerk"]], [2, 5])
 
     def test_a_problem_that_no_clause_names_stops_the_program(self):
         source = shop('Fail because "the till is shut".', "a broken rule")

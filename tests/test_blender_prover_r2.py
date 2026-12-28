@@ -309,7 +309,7 @@ class TestBug29ObligationsAndProofs(unittest.TestCase):
             'There is a party called Alice whose title is "Alice".\n'
             "Store owes Alice a delivery within 2 seconds.\n"
             'In every case, Store\'s title is "Shop".\n'
-            'In every case, every party\'s title is not "Bad".\n'
+            'In every case, no party\'s title is "Bad".\n'
         )
         results, _, _ = prove_source(src)
         self.assertEqual([r.status for r in results], ["holds", "holds"])

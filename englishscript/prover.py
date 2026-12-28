@@ -9731,6 +9731,9 @@ class Verifier:
         stopped = None if return_bucket is None else []
         read = {node.prop for cond, _ in step.branches for node in _sym_nodes(cond) if isinstance(node, SField)}
         after, left = [], [self._with_choices(st, read) for st in states]
+        forgot_before = any(st.forgot for st in states)
+        for st in left:
+            st.forgot = True
         for cond, body in (*step.branches, (None, step.else_steps)):
             taken = [st.copy() for st in left] if cond is None else self._as_far_as_known(cond, True, left)
             after += self._exec_steps(body, taken, stopped, loop_stack, fail_bucket)
@@ -9739,6 +9742,7 @@ class Verifier:
         changed = self._widened(reach, states, *changed)
 
         def blurred(state):
+            state.forgot = forgot_before
             return self._havoc(state, *changed, unknown_reason=reason, beliefs_mod=beliefs)
 
         if stopped:

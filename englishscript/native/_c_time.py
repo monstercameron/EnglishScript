@@ -63,6 +63,7 @@ from ..prover import (
     SWhether,
     SWordCount,
     SWorkout,
+    _parts,
     detail_of,
 )
 
@@ -70,6 +71,44 @@ from ..prover import (
 def _refuse(what, line=None):
     from .c_program import refuse
     refuse(what, line)
+
+
+def _differs_in_a_strand(steps, inside=(), called=False, seen=frozenset()):
+    """The first sentence of a strand that the native build would carry out differently: (what it is, its line)."""
+    for step in steps:
+        line = getattr(step, "line", None)
+        if isinstance(step, SFail) and step.kind == "end":
+            return '"End the program." in a sentence done at the same time as others', line
+        if not called and isinstance(step, SReturn):
+            return '"Stop." in a sentence done at the same time as others', line
+        if not called and isinstance(step, SLoopCtrl) and step.loop_id not in inside:
+            return "leaving a loop from a sentence done at the same time as others", line
+        detail = detail_of(step)
+        if isinstance(step, STry) and step.always_steps and detail.get("may_wait") and not detail.get("cleanup"):
+            return '"Either way:" in a sentence done at the same time as others, which can be given up', line
+        parts = _parts(step)
+        if isinstance(step, SOpaque):
+            parts = [part for name in ("steps", "body") if (part := detail.get(name))]
+            if getattr(step, "loop", None) is not None and not parts:
+                parts = [(step.loop,)]
+        loops = inside
+        if isinstance(step, SLoop):
+            loops = (*inside, step.loop_id)
+        elif detail.get("loop_id") is not None:
+            loops = (*inside, detail["loop_id"])
+        for part in parts:
+            if found := _differs_in_a_strand(part, loops, called, seen):
+                return found
+        if isinstance(step, SCall) and id(step.proc) not in seen:
+            body = getattr(step.proc, "sym_body", ())
+            if found := _differs_in_a_strand(body, (), True, seen | {id(step.proc)}):
+                return found
+    return None
+
+
+def _check_strands(steps):
+    if found := _differs_in_a_strand(steps):
+        _refuse(*found)
 
 
 def _quoted(text):
@@ -300,6 +339,7 @@ class Time:
             steps = detail["steps"]
             if not steps:
                 return True
+            _check_strands(steps)
             works_var = self.fresh("works")
             self.put(f"es_strand_work {works_var}[{len(steps)}];")
             for idx, sub in enumerate(steps):
@@ -372,6 +412,7 @@ class Time:
             if parallel_loop(self, loop, line, source):
                 self.put(f"stop_{self.loop_name(loop.loop_id)}: __attribute__((unused));")
                 return True
+        _check_strands((loop,))
         pos_slot = detail.get("position")
         extra_slots = (loop.item_slot,) + ((pos_slot,) if pos_slot is not None else ())
         env_type, fn_name, free_name, captured = self._emit_strand_body(
@@ -457,6 +498,11 @@ class Time:
         cleanup = detail.get("cleanup")
         if cleanup is None:
             _refuse("this kind of Try", line)
+        caught = {name for names in step.caught_names for name in names or step.implicit_failures}
+        nested = self.now is not self.main or any(what == "try" for what, _ in self.now.leaving)
+        if nested and not caught.issuperset(step.implicit_failures):
+            _refuse('a "Try within" or "Try while" inside another Try or a verb, '
+                    'whose own "If that fails:" does not catch its limit', line)
         if not step.always_steps:
             self._emit_time_attempt(step, detail, line, cleanup)
             return True

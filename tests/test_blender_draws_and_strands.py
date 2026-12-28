@@ -73,6 +73,24 @@ class DrawsTellOfPrivateData(unittest.TestCase):
             with self.subTest(name):
                 self.assertIn("private", refusal(GUEST + body) or "accepted")
 
+    def test_draws_at_another_place_or_in_a_worker_count_too(self):
+        lines = GUEST.splitlines(keepends=True)
+        guest = "".join([*lines[:3], "A guest lives on the server.\n", *lines[3:]])
+        crossing = ("To go:\n  On the customer device:\n    Try:\n      On the server:\n{}"
+                    '    If that fails because of a network outage:\n      Say "offline".\nGo.\n')
+        worker = 'Supervise worker "w" with up to 2 restarts in 10 seconds, waiting 1 second between attempts:\n{}'
+        private = "If Ada's pin is more than 5:\n  " + DRAW.format("waste")
+        failing = DRAW.format("waste") + "Wait 1 second.\nLet share be 1 / (Ada's pin - 3).\n"
+        for name, around, indent, body, refused in (
+                ("crossing", crossing, " " * 8, private, True), ("worker", worker, "  ", private, True),
+                ("worker that fails", worker, "  ", failing, True),
+                ("public crossing", crossing, " " * 8, DRAW.format("waste"), False),
+                ("public worker", worker, "  ", DRAW.format("waste"), False)):
+            with self.subTest(name):
+                block = around.format("".join(indent + line for line in body.splitlines(keepends=True)))
+                message = refusal(guest + block + LATER)
+                self.assertIn("private", message or "accepted") if refused else self.assertIsNone(message)
+
     def test_draws_that_stay_private_are_accepted(self):
         for name, body in {
             "only private": "Draw a whole number from 1 to Ada's pin and set Ada's pin to the result.\n",

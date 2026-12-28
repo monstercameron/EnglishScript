@@ -67,7 +67,7 @@ Do as a step called "the grab":
   Pinch 9 for Grub.
 Say "Grub has {Grub's loot} and a bad feeling.".
 Undo the step called "the grab".
-For each goblin in a list of Nib and Pock, pinch 1 for the goblin.
+For each goblin among Nib and Pock, pinch 1 for the goblin.
 
 For each goblin, say "{the goblin}: {the goblin's loot}".
 Say "The three carry {the total loot of goblins}. Smaug counts {Smaug's hoard} and rolls over. Scares: {the scares}.".

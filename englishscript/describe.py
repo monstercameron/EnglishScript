@@ -2431,6 +2431,10 @@ def _describe_model(source, folder=None, name=None, actor=None, eval_summary=Non
             "declassifications": len(cert.declassifications),
         },
     }
+    open_places = [{"place": choice.place, "file": choice.unit.file, "line": choice.line.number,
+                    "sentence": choice.sentence} for choice in _choices.chosen(compiler) if choice.shape == "reach"]
+    if open_places:
+        info["open_places"] = open_places
     return info, compiler, cert, actor_key, verb_entries_by_id, all_shapes
 
 
@@ -2562,6 +2566,11 @@ def _render_describe_markdown(info):
     if info.get("guided_finds"):
         out.extend(["", "## Guided Searches", ""])
         out.extend(_render_guided_find_markdown_lines(info["guided_finds"]))
+
+    if info.get("open_places"):
+        out.extend(["", "## Places That Don't Ask Who Is There", ""])
+        for item in info["open_places"]:
+            out.append(f"- ({item['file']}, line {item['line']}) {item['sentence']}")
 
     return "\n".join(out).rstrip() + "\n"
 

@@ -7,6 +7,10 @@
 
 Use the tablet chapter of the clinic book.
 
+# The front desk can't tell who is asking it for a change. That is fine on the clinic's own network,
+# which only the ward tablet and the desk are on. Don't serve it anywhere others can reach.
+Anyone who reaches the front desk may act there.
+
 Plan the week.
 Report sick for "a sore throat".
 Report well.

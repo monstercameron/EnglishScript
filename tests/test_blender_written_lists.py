@@ -28,39 +28,37 @@ def loop(heading):
 class WrittenListsInLoops(unittest.TestCase):
     def test_a_written_list_can_be_all_that_a_loop_goes_through(self):
         for heading, expected in (
-            ("size in a list of 101 and 300", ["101", "300"]),
-            ('word in a list of "a", "b" and "c"', ["a", "b", "c"]),
+            ("size among 101 and 300", ["101", "300"]),
+            ('word among "a", "b" and "c"', ["a", "b", "c"]),
             ("size in an empty list of numbers", []),
-            ("beast in a list of Ash and Bo", ["Ash", "Bo"]),
-            ("size at place in a list of 4 and 5", ["4", "5"]),
+            ("beast among Ash and Bo", ["Ash", "Bo"]),
+            ("size at place among 4 and 5", ["4", "5"]),
             ("size in a set of 1, 2 and 2", ["1", "2"]),
-            ("size in a list of 1 and 2 at the same time", ["1", "2"]),
-            ("size in a list of 1, 2 and 3, at most 2 at a time", ["1", "2", "3"]),
-            ("size in (a list of 3, 5 and 8) in reverse order", ["8", "5", "3"]),
+            ("size among 1 and 2 at the same time", ["1", "2"]),
+            ("size among 1, 2 and 3, at most 2 at a time", ["1", "2", "3"]),
+            ("size among 3, 5 and 8 in reverse order", ["8", "5", "3"]),
         ):
             with self.subTest(heading=heading):
                 self.assertEqual(said(loop(heading)), expected)
 
-    def test_more_after_an_unbracketed_list_is_refused_with_the_brackets_to_add(self):
-        for rest in ("where the size is more than 1", "in order", "in reverse order"):
-            with self.subTest(rest=rest):
-                source = loop(f"size in a list of 1, 2 and 3 {rest}")
-                with self.assertRaises(EnglishError) as caught:
-                    compile_source(source)
-                self.assertIn("Put this list in brackets", caught.exception.message)
-                said(source.replace("a list of 1, 2 and 3", "(a list of 1, 2 and 3)"))
+    def test_a_written_list_can_be_ordered_but_not_filtered(self):
+        self.assertEqual(said(loop("size among 2, 3 and 1 in order")), ["1", "2", "3"])
+        with self.assertRaises(EnglishError) as caught:
+            compile_source(loop("size among 1, 2 and 3 where the size is more than 1"))
+        self.assertIn('"where" can\'t follow them', caught.exception.message)
 
     def test_a_mistake_in_a_written_list_is_the_one_reported(self):
         with self.assertRaises(EnglishError) as caught:
-            compile_source(loop('size in a list of 1 and "a"'))
+            compile_source(loop('size among 1 and "a"'))
         self.assertIn("all of one kind", caught.exception.message)
 
-    def test_the_prover_reads_it_as_it_reads_a_bracketed_one(self):
+    def test_the_prover_reads_it_as_it_reads_a_held_one(self):
         for least, status in ((0, "holds"), (1, "fails")):
-            for written in ("a list of 1 and 2", "(a list of 1 and 2)"):
-                with self.subTest(least=least, written=written):
+            for heading in ("among 1 and 2", "in the held"):
+                with self.subTest(least=least, heading=heading):
                     results = prove_source(
-                        f"To check the sizes:\n  Let the tries be 0.\n  For each size in {written}:\n"
+                        f"To check the sizes:\n  Let the held be a list of 1 and 2.\n  Let the tries be 0.\n"
+                        f"  For each size {heading}:\n"
                         f"    Each time round, the tries is at least {least}.\n    Add 1 to the tries.\n"
                         "Check the sizes.\n")[0]
                     self.assertEqual([result.status for result in results], [status])

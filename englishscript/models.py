@@ -360,6 +360,11 @@ class Canned:
 # --------------------------------------------------------- a transcript on disk
 
 
+def _seconds(time):
+    """A time as JSON writes it. A simulated clock tells exact fractions."""
+    return time if isinstance(time, (int, float)) else int(time) if time == int(time) else float(time)
+
+
 class Transcript:
     """Questions and answers kept in a file, one JSON object to a line.
 
@@ -463,7 +468,8 @@ class Transcript:
     def _swap_event(event):
         if not isinstance(event, dict):
             raise problem("A code swap transcript event must be an object.")
-        line = json.dumps(dict(event, kind="code_swap"), ensure_ascii=False)
+        at = {"at": _seconds(event["at"])} if "at" in event else {}
+        line = json.dumps(dict(event, **at, kind="code_swap"), ensure_ascii=False)
         return Transcript._entry("the code swap transcript", 1, line)
 
     def prepare_code_swaps(self, events):
@@ -670,14 +676,14 @@ class Transcript:
 
         def record_error(error, number, timing):
             if clock is not None:
-                timing["at"] = clock()
+                timing["at"] = _seconds(clock())
             write(number, dict(key, **timing, error={"message": error.message, "hint": error.hint,
                                                     "teach": error.key, "recoverable": error.recoverable,
                                                     "problem": error.problem}))
 
         def record_answer(answer, number, timing):
             if clock is not None:
-                timing["at"] = clock()
+                timing["at"] = _seconds(clock())
             extra = {}
             if isinstance(answer, MeteredReply):
                 extra["usage"] = {"input_tokens": answer.input_tokens, "output_tokens": answer.output_tokens}

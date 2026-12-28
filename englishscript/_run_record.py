@@ -254,5 +254,7 @@ def main(argv=None):
         return 1
     many = len(report["events"])
     print(f"Recorded {report['sentences']:,} sentences and {many:,} event{'' if many == 1 else 's'} in {args.run}."
-          + ("" if report["complete"] else f" {report['why_incomplete']}"))
+          + ("" if report["complete"] else f" {report['why_incomplete']}")
+          + (" The program has private information, so what it said inside a verb, a reaction or a block is left out."
+             if report["private"] else ""))
     return 0

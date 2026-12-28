@@ -17,7 +17,8 @@ import urllib.error
 import urllib.request
 import uuid
 
-from . import _retention, _shown, compile_source
+from . import _choices, _retention, _shown, compile_source
+from ._sets_off import read_by, related as _related
 from ._locations import (
     _kind_residence,
     from_wire_value,
@@ -353,6 +354,99 @@ def _refuse_an_actor_left_behind(compiler, crossings):
                     stage="compile", teach="authority")
 
 
+def _for_whoever_reaches(compiler, frame):
+    """What a request to the other place does that rests on who is asking, as (words, line)."""
+    if frame.effects is None:
+        return
+    heard = []
+    changes = compiler.with_reactions(frame.effects, heard).changes
+    lines = [*frame.body_lines, *(each.body_of.line for each in heard if getattr(each, "body_of", None) is not None)]
+    rules = [(verb, rule) for verb, found in compiler.authority_rules.items() for rule in found]
+    for line, callee in _with_what_they_use(compiler, lines):
+        text = line.text.strip().rstrip(".:")
+        if callee is not None:
+            continue
+        if re.match(r"acting as\b", text, re.I):
+            yield f"act as {text.split(None, 2)[2]}", line
+        elif re.match(r"(authorize|revoke)\b", text, re.I):
+            yield "lend or take back a permission", line
+        elif re.match(r"undo\b", text, re.I) and rules:
+            yield "undo a step", line
+    for key, _, line in changes:
+        if line is not None and re.match(r"undo\b", line.text.strip(), re.I):
+            continue
+        for verb, rule in rules:
+            if _the_rule_asks(compiler, rule, key):
+                yield f'change {_what_changes(compiler, key)}, which decides who may "{verb}"', line or frame.line
+
+
+def _the_rule_asks(compiler, rule, change):
+    """Whether a change can alter what a "may" rule's condition says."""
+    if change[0] == "things":
+        word = re.escape(compiler.word_of(change[1]))
+        counted = r"(?:every|no|all|any|there is|there are|number of)"
+        return bool(re.search(rf"\bwhen\b.*\b{counted}\b.*\b{word}s?\b", rule.line.text, re.I))
+    for read, _ in getattr(rule.effects, "reads", ()):
+        if change[0] not in ("field", "mark"):
+            if read[0] == change[0] and (read[1] is change[1] if read[0] == "var" else read[1] == change[1]):
+                return True
+        elif read[0] in ("field", "mark") and _related(compiler, read[1], change[1]):
+            asked = {(read[0], read[2])} if read[2] != "*" else _asked_by_adjectives(compiler, rule, read[1])
+            if asked is None or change[2] == "*" or (change[0], str(getattr(change[2], "name", change[2]))) in asked:
+                return True
+    return False
+
+
+def _asked_by_adjectives(compiler, rule, kind_name):
+    """A condition naming an adjective is noted as reading any property. What the adjective reads says which."""
+    K = compiler.kinds[kind_name]
+    found = set()
+    for word, adjective in K.adjectives.every():
+        if re.search(rf"\b{re.escape(word)}\b", rule.line.text, re.I):
+            reads = read_by(compiler, K, adjective)
+            if reads is None:
+                return None
+            found |= reads
+    return found or None
+
+
+def _what_changes(compiler, key):
+    if key[0] == "var":
+        return f'"{key[1].name}"'
+    if key[0] == "mark":
+        return f"which {compiler.word_of(key[1])} is {key[2]}"
+    if key[0] == "field":
+        return f"a {compiler.word_of(key[1])}'s {key[2]}"
+    if key[0] == "things":
+        return f"which {compiler.word_of(key[1])} there is"
+    return "what a rule reads"
+
+
+def _who_may_reach(compiler, crossings):
+    """A served place can't tell who is asking, so it does for others only what the program says anyone may."""
+    trusted = {choice.place: choice for choice in _choices.chosen(compiler) if choice.shape == "reach"}
+    found: dict[str, dict] = {}
+    for frame in crossings:
+        for words, line in _for_whoever_reaches(compiler, frame):
+            found.setdefault(frame.to_place, {}).setdefault(words, line)
+
+    def listed(place):
+        return "; and ".join(f"{words} ({where_is(line)})" for words, line in found[place].items())
+
+    for place in found:
+        if place not in trusted:
+            raise EnglishError(
+                f"A served place can't tell who is asking, so anyone who reaches the {place} could have it "
+                f"{listed(place)}.", next(iter(found[place].values())),
+                hint=f'If that is all right, as on a network that only your own people can reach, write "Anyone who '
+                     f'reaches the {place} may act there." at the top level.',
+                stage="compile", teach="authority")
+    return [f"anyone who reaches the {place} may act there ({where_is(choice.line)}), so a request can have it "
+            f"{listed(place)}" if place in found else
+            f"anyone who reaches the {place} may act there ({where_is(choice.line)}); no request rests on who asks"
+            for place, choice in trusted.items()]
+
+
 def build_places(source: str, *, folder=None, name=None, peer_urls: dict[str, str] | None = None) -> BuildArtifact:
     """Compile a multi-place program and emit one standalone program per place, browser bundle, and typed schemas."""
     program = compile_source(source, folder=folder, name=name)
@@ -380,6 +474,7 @@ def build_places(source: str, *, folder=None, name=None, peer_urls: dict[str, st
     _refuse_an_actor_left_behind(compiler, compiler.location_crossings)
     _refuse_a_limit_left_behind(compiler, [line for file in files_read for group in file.groups for line in group.lines],
                                 crossings)
+    reach_notes = _who_may_reach(compiler, crossings)
     crossing_at = {spot_of(frame.line): frame for frame in crossings}
 
     _refuse_a_crossing_from_several_places(crossings)
@@ -542,7 +637,7 @@ def build_places(source: str, *, folder=None, name=None, peer_urls: dict[str, st
                                   own_names=partial(needs.names_at, place))
         files[f"{slug}/manifest.json"] = text.encode("utf-8")
 
-    notes = [f"{place}: {_where_lines_are([piece.group.line for piece in parts[place]])}" for place in places] + web_notes
+    notes = [f"{place}: {_where_lines_are([piece.group.line for piece in parts[place]])}" for place in places] + web_notes + reach_notes
     left_out = needs.left_out(parts)
     if left_out:
         notes.append(f"in no part, because no place needs it: {_where_lines_are(left_out)}")

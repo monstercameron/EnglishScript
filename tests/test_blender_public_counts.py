@@ -242,7 +242,7 @@ class WhichThingsThereAreIsPublicUntilSomethingPrivateDecidesIt(unittest.TestCas
         def inside(text):
             return ''.join(f'  {line}\n' for line in text.splitlines())
 
-        turns = 'For each n in (a list of 1 and 2):\n'
+        turns = 'For each n among 1 and 2:\n'
         for body in (
                 'Let reds be a list of Bo.\n' + turns + inside(read + check),
                 'Let reds be a list of Bo.\nTo look:\n' + inside(read) + 'To grow:\n' + inside(check) + 'Grow.\nLook.\n',
@@ -260,6 +260,32 @@ class WhichThingsThereAreIsPublicUntilSomethingPrivateDecidesIt(unittest.TestCas
                 "Set Hall's turnout to the number of items in (the entry for 1 in K's book or else none).\n")
         with self.assertRaisesRegex(EnglishError, "private"):
             counted(body)
+
+
+class AQuestionAboutEveryItemIsAsPrivateAsTheListAndWhatItAsks(unittest.TestCase):
+    BOX = 'Let box be a list of Rex and Tom.\n'
+    THEN = "  Set Front's count to 1.\n"
+
+    def asked(self, body):
+        out = []
+        compile_source(PETS + body + "Say Front's count.\n").run(out=out.append, simulated=True, seed=1)
+        return out
+
+    def test_a_public_question_about_a_list_of_things_is_public(self):
+        for body in ("If for every z in box, z's age is at least 3:\n", "If for no z in box, z's age is 9:\n", "If for at least one z in box, z is Tom:\n",
+                     "If for every a and b in box, a's age is a's age:\n",
+                     "If for every z in all pets, z's age is at least 3:\n"):
+            self.assertEqual(self.asked(self.BOX + body + self.THEN), ['1'], body)
+
+    def test_a_private_question_or_a_privately_decided_list_stays_private(self):
+        for body in (self.BOX + "If for at least one z in box, z's weight is more than 7:\n",
+                     self.BOX + "If for every a and b in box, a's weight is b's weight:\n",
+                     self.BOX + HEAVY + "Set box to a list of Tom.\nIf for every z in box, z's age is 4:\n",
+                     self.BOX + HEAVY + "Remove Rex from box.\nIf for every a and b in box, a is b:\n",
+                     'Let k be Tom.\n' + HEAVY + "Set k to Rex.\nLet box be a list of k.\n"
+                     "If for every z in box, z is Tom:\n"):
+            with self.assertRaisesRegex(EnglishError, 'private', msg=body):
+                self.asked(body + self.THEN)
 
 
 if __name__ == '__main__':

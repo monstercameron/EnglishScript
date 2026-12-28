@@ -17,6 +17,7 @@ from .compiler import article
 from .lexer import EnglishError, Line
 from .libraries import _web_style as web_style
 from .libraries import page as page_lib
+from .runtime import Thing
 
 
 @dataclass(frozen=True)
@@ -146,6 +147,12 @@ def _hybrid_allowed_hosts(allow_hosts: Iterable[str] | None) -> list[str] | None
     return sorted(hosts)
 
 
+def _held_by(thing):
+    """The element this one stands in. A program's own kind may have a row that is a number."""
+    holders = (thing.fields.get(name) for name in ("panel", "table", "row", "menu"))
+    return next((holder for holder in holders if isinstance(holder, Thing)), None)
+
+
 def _confidential_page_text_state(world) -> tuple[bool, bool]:
     has_text = False
     has_visible_text = False
@@ -163,13 +170,7 @@ def _confidential_page_text_state(world) -> tuple[bool, bool]:
                     confidential = True
                 if "omitted" in current.marks:
                     omitted = True
-                holder = None
-                for field in ("panel", "table", "row", "menu"):
-                    candidate = current.fields.get(field)
-                    if candidate is not None:
-                        holder = candidate
-                        break
-                current = holder
+                current = _held_by(current)
             if not confidential:
                 continue
             if any(
@@ -195,13 +196,7 @@ def _omitted_page_text_state(world) -> bool:
             while current is not None and current.serial not in seen:
                 seen.add(current.serial)
                 omitted = omitted or "omitted" in current.marks
-                holder = None
-                for field in ("panel", "table", "row", "menu"):
-                    candidate = current.fields.get(field)
-                    if candidate is not None:
-                        holder = candidate
-                        break
-                current = holder
+                current = _held_by(current)
             if omitted and any(
                 _contains_serialized_text(value)
                 for field, value in thing.fields.items()
@@ -245,13 +240,7 @@ def _omitted_page_things(world):
             while current is not None and current.serial not in seen:
                 seen.add(current.serial)
                 omitted = omitted or "omitted" in current.marks
-                holder = None
-                for field in ("panel", "table", "row", "menu"):
-                    candidate = current.fields.get(field)
-                    if candidate is not None:
-                        holder = candidate
-                        break
-                current = holder
+                current = _held_by(current)
             if omitted:
                 result.append(thing)
     return result
@@ -390,6 +379,18 @@ def _unsupported_web(message: str, line=None):
         stage="compile",
         hint="Use --build-hybrid or --build-app instead of --build-web.",
     )
+
+
+def _cannot_work_out(reason):
+    """`reason` is either a sentence of the prover's or what it calls the value."""
+    unknown = re.fullmatch(r"I can't follow this (.+?)(?: yet)?", reason)
+    if unknown:
+        what = f"{article(unknown[1])} in this sentence"
+    elif reason[:1].islower():
+        what = "this value" if reason == "this value" else f"{reason}, which this sentence needs"
+    else:
+        return f"A page that runs by itself can't carry out this sentence: {reason}."
+    return f"A page that runs by itself can't work out {what}."
 
 
 def _fail_unsupported_web(message: str, line=None):
@@ -693,6 +694,15 @@ class _SeededRouterList(list):
         super().append(item)
 
 
+def _noted(answer, consulted):
+    """A stub listener that adds to `consulted` when it is asked."""
+    def asked(*question):
+        if consulted is not None:
+            consulted.append(question[0])
+        return answer(*question)
+    return asked
+
+
 def _stub_judge(question, state, choices, meanings):
     if choices:
         n = len(choices)
@@ -711,7 +721,25 @@ def _stub_model(question, state, shape, complaint):
     return ""
 
 
-def _run_headless_route(program, route_path: str = "/", *, allow_stub_ai: bool = False, places=None):
+def _run_for_a_page(program, route, comes_alive):
+    """The page of a route. A made-up answer may only fill a page until its own program runs in the browser; a page
+    that stays as it was built says what the program says when no model is listening."""
+    consulted = []
+    world, lines = _run_headless_route(program, route, allow_stub_ai=True, consulted=consulted)
+    if not consulted or comes_alive(world, lines):
+        return world, lines
+    try:
+        return _run_headless_route(program, route)
+    except EnglishError as error:
+        if error.kind != "no model":
+            raise
+        raise EnglishError(
+            "This page would need a model's answer while it is built, and a page that doesn't run in the browser can't ask later.",
+            error.line, error.col, error.width, stage="compile",
+            hint='Put the question in a "Try:" with "If that fails because of no model:", which says what the page shows then.') from None
+
+
+def _run_headless_route(program, route_path: str = "/", *, allow_stub_ai: bool = False, places=None, consulted=None):
     clean_route = _normalize_route(route_path)
     captured_out = []
 
@@ -725,8 +753,8 @@ def _run_headless_route(program, route_path: str = "/", *, allow_stub_ai: bool =
         w = await program.run_async(
             out=captured_out.append,
             ask=lambda *_: None,
-            model=_stub_model if allow_stub_ai else None,
-            judge=_stub_judge if allow_stub_ai else None,
+            model=_noted(_stub_model, consulted) if allow_stub_ai else None,
+            judge=_noted(_stub_judge, consulted) if allow_stub_ai else None,
             on_world=seed_world,
             simulated=True,
             places=places,
@@ -916,7 +944,7 @@ def _extract_snapshot(
                 if "hidden" in cur.marks or "omitted" in cur.marks:
                     ancestor_hidden = True
                     break
-                cur = cur.fields.get("panel") or cur.fields.get("table") or cur.fields.get("row") or cur.fields.get("menu")
+                cur = _held_by(cur)
             if not ancestor_hidden:
                 visible_kinds.add(binding.kind)
     else:
@@ -1236,7 +1264,7 @@ def web_app_blockers(program, texts: list[tuple[str, str]], ai_proxy: str | None
         if isinstance(sym, prover.SUnknown):
             reason = getattr(sym, "reason", "") or "this value"
             yield _unsupported_web(
-                f"A page that runs by itself can't carry out this sentence: {reason}.",
+                _cannot_work_out(reason),
                 _line_around(program, sym),
             )
         if isinstance(sym, prover.SAsk) and getattr(sym, "source", "") != "model":
@@ -1448,7 +1476,7 @@ def _emit_sym_val(node, env_map: dict[str, str], self_var: str = "self", *, comp
     if isinstance(node, prover.SUnknown):
         reason = getattr(node, "reason", "") or "this value"
         _fail_unsupported_web(
-            f"A page that runs by itself can't carry out this sentence: {reason}.",
+            _cannot_work_out(reason),
             line,
         )
     if isinstance(node, prover.SConst):
@@ -4011,10 +4039,19 @@ def build_hybrid_site(
     has_omitted_writer = False
     route_worlds = []
 
+    def comes_alive(route, prefix):
+        if forced_interactive is not None:
+            return lambda *_: route in forced_interactive
+
+        def alive(world, lines):
+            snap = _extract_snapshot(world, lines, default_title=default_title, known_routes=route_set, root_prefix=prefix)
+            return _route_is_auto_interactive(route, snap, program, len(routes)) or snap["has_live_snippets"]
+        return alive
+
     for route in routes:
         rel_html = _route_to_html_path(route)
         prefix = _root_prefix_for_file(rel_html)
-        world, out_lines = _run_headless_route(program, route, allow_stub_ai=True)
+        world, out_lines = _run_for_a_page(program, route, comes_alive(route, prefix))
         route_worlds.append(world)
         has_confidential_text, _ = _confidential_page_text_state(world)
         has_confidential_source = has_confidential_source or has_confidential_text

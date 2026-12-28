@@ -107,7 +107,7 @@ To ask for the next word, write the chosen suggestion's `insert` in place of its
 
 | Field | What it holds |
 |---|---|
-| `status` | `complete`: the sentence may end here (`can_end` is `.` or `:`), though more may follow. `incomplete`: more is needed. `invalid`: what is written cannot stand, such as a wrong type, a name out of view or a pronoun with nothing to refer to, and `explanation` says why. `unsupported`: no way to finish was found. `explanation` then passes on any complaint of the compiler's, which may only mean that the form is one this cannot finish. |
+| `status` | `complete`: the sentence may end here (`can_end` is `.` or `:`), though more may follow. `incomplete`: more is needed. `invalid`: no further word can mend what is written, which is said only of a pronoun with nothing to refer to. `unsupported`: no way to finish was found, and it can't be told whether there is one. `explanation` then passes on any complaint of the compiler's about the words so far, and `refused_at` says where. Such a complaint, about a type or an unknown name, is not a refusal: later words can change how earlier ones are read. |
 | `suggestions` | each with `text`, `kind` (`name`, `word`, `mark` or `slot`), `what` and `type` for a name, `insert` and `replace` (what to write, and over which columns), and `lines`: a sentence that compiles, to put in place of the line. The line with `insert` written in begins that sentence |
 | `replace` | the line, and the columns from `start` up to `end` of the word being written |
 | `complete` | `false` when time or compiles ran out, or one sentence took over ten seconds to check and was given up, so there may be more |

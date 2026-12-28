@@ -91,7 +91,7 @@ class OneSentenceAfterAComma(unittest.TestCase):
 
     def test_a_generator_is_held_to_the_same_places(self):
         verb = "To count up, giving each (number):\n{}For each n in count up:\n  Say n.\n"
-        self.assertEqual(ran(verb.format("  For each n in a list of 1 and 2, give the next value n.\n")),
+        self.assertEqual(ran(verb.format("  For each n among 1 and 2, give the next value n.\n")),
                          (["1", "2"], None))
         for body in ("  Try, give the next value 1.\n  If that fails, say 2.\n",
                      "  Try:\n    If 1 is 1, give the next value 1.\n  If that fails:\n    Say 2.\n"):

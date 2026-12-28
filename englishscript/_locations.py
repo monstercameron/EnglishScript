@@ -330,7 +330,8 @@ def _record_touch(c, locks, line):
     if getattr(c, "rule_for", None) is not None:
         return
     if getattr(c, "current_reaction_effects", None) is not None:
-        _check_no_place_never_leave(c, locks, line)
+        home = getattr(c.current_reaction_effects, "home", None)
+        _check_no_place_never_leave(c, {lock for lock in locks if lock[1] != home}, line)
         return
     if c.verb is None and c.workout is None:
         _check_no_place_never_leave(c, locks, line)
@@ -733,6 +734,7 @@ class CrossingFrame:
     writes: dict[str, object] = field(default_factory=dict)
     key_expr: object = None
     body_lines: tuple = ()
+    effects: object = None
     verb_name: str = ""
     request_adapter: object = None
     reply_adapter: object = None
@@ -1185,7 +1187,7 @@ class SimulatedPlaces:
 
 
 def _compile_on_block(c, s):
-    from .compiler import Scope, carry_out, may_wait
+    from .compiler import Effects, Scope, carry_out, may_wait
     from .prover import SOpaque, SSeq, detailed
 
     _ensure_state(c)
@@ -1260,6 +1262,7 @@ def _compile_on_block(c, s):
         line=s.line,
         key_expr=key_expr,
         body_lines=tuple(s.line.children),
+        effects=Effects(),
         verb_name=c.verb.verb,
         parent_crossing_id=parent_cid,
         entry_state=entry_state,
@@ -1271,7 +1274,8 @@ def _compile_on_block(c, s):
     if is_crossing:
         c.location_crossing_stack.append(frame)
     try:
-        with private_flow.answered(c, s.line, from_place, place) if is_crossing else nullcontext():
+        with private_flow.answered(c, s.line, from_place, place) if is_crossing else nullcontext(), \
+                c.recording(frame.effects) if is_crossing else nullcontext():
             inner_steps = c.block(s.line.children, Scope(c.scope))
     finally:
         if is_crossing:
@@ -1723,8 +1727,9 @@ def finalize(c):
         if current_place is None:
             no_place = caller_verb is None or in_reaction or id(caller_verb) in c.location_verb_entry_place
             if no_place:
+                home = c.location_reaction_homes.get(id(caller_verb), (None,))[0] if in_reaction else None
                 for kind_name, lock_place, never_leave in sorted(verb_touches.get(tid, ())):
-                    if never_leave:
+                    if never_leave and lock_place != home:
                         label = c.word_of(kind_name) if kind_name in c.kinds else kind_name
                         raise EnglishError(
                             f'Outside "On the {lock_place}:", you cannot call "{callee_proc.verb}" because it uses "{label}", which may never leave the {lock_place}.',

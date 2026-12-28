@@ -5,7 +5,7 @@ from copy import copy
 from dataclasses import fields, is_dataclass, replace
 from types import SimpleNamespace
 
-from . import _policy_syntax as policy
+from . import _policy_syntax as policy, _sets_off
 from ._reasons import fullest
 
 NOTHING = frozenset()
@@ -66,6 +66,9 @@ class Attempt:
 def init_private_flow(c):
     c.attempts = []
     c.open_tries = []
+    c.own_runs = []
+    c.own_waits = None
+    c.mocks_used = False
     c.bodies = {}
     c.guards = []
     c.rules_kept = set()
@@ -211,6 +214,104 @@ def trying(c, attempt):
             c.try_called_procs_stack[-1].extend(called)
 
 
+def on_its_own(c, line, read, surely):
+    """Read the body of a reaction. One that runs on its own puts back what it changed when it fails, and the program
+    goes on, so what it changes tells whether it failed. What it has sent by then stays sent."""
+    from ._outcomes import undone_when_it_fails
+    from .compiler import may_wait
+
+    c.tried_changes.append([])
+    c.try_called_procs_stack.append([])
+    outer, c.own_waits = c.own_waits, SimpleNamespace(line=line, stretches=[])
+    try:
+        body = read()
+        _stretch_ends(c)
+    finally:
+        c.tried_changes.pop()
+        called = c.try_called_procs_stack.pop()
+        if c.try_called_procs_stack:
+            c.try_called_procs_stack[-1].extend(called)
+        stretches, c.own_waits = c.own_waits.stretches, outer
+    if surely or may_wait(body):
+        c.own_runs.append((c.current_reaction_effects, line))
+        changes_before = calls_before = 0
+        for changed, calls, deps in stretches:
+            undone_when_it_fails(c, changed[changes_before:], calls[calls_before:], deps, line)
+            changes_before, calls_before = len(changed), len(calls)
+    return body
+
+
+def _stretch_ends(c):
+    left = NOTHING.union(*(frame.left.deps for frame in c.flow.frames))
+    c.own_waits.stretches.append((list(c.tried_changes[-1]), list(c.try_called_procs_stack[-1]), left))
+
+
+def waits_here(c, line):
+    """A reaction that waits here surely keeps what it changed before."""
+    if c.own_waits is not None and any(line is child for child in c.own_waits.line.children) and _surely_waits(line):
+        _stretch_ends(c)
+
+
+def _surely_waits(line):
+    first = line.tokens[0]
+    return first.is_word("wait") and not line.tokens[1].is_word("until") or first.is_word("ask") or first.is_word("judge")
+
+
+def _who_may(c, step):
+    """Whether private data can decide that this use of a verb isn't allowed, as (what decides it, the line)."""
+    what, line, caught, item = step
+    if what != "use" or caught:
+        return None
+    for each in reached(c, (), (item,))[1]:
+        verb = getattr(each, "verb", None)
+        if any(rule.has_private_dep for rule in c.authority_rules.get(verb, ())):
+            return f'who may "{verb}"', line
+    return None
+
+
+def _passes_on(c, attempt):
+    """Whether what handles the failure of this "Try:" uses a verb that can fail itself."""
+    return any(_says_fail(each.line) or c.dependencies.can_fail(each.summary)
+               for each in reached(c, (), attempt.handler_calls, True)[1] if getattr(each, "line", None) is not None)
+
+
+def _says_fail(line):
+    return any(token.is_word("fail") for token in line.tokens) or any(map(_says_fail, line.children))
+
+
+def _put_back(c, owner, line, fails, tainted):
+    """The change of a reaction that runs on its own which tells of its failure on private data, or None. What it
+    changed before its last wait stays; what comes after the failure is never reached."""
+    steps = c.bodies.get(id(owner), (owner, ()))[1]
+    places, waiting = {}, 0
+    for child in line.children:
+        surely = _surely_waits(child) and (child.tokens[0].is_word("wait") or not c.mocks_used)
+        lines = [child]
+        for each in lines:
+            places[id(each)] = waiting, surely
+            lines += each.children
+        waiting += surely
+    failures = [(at, fails(step) or _who_may(c, step)) for at, step in enumerate(steps)]
+    for attempt in c.attempts:
+        if id(attempt.line) in places and _passes_on(c, attempt):
+            why = cause(c, attempt, tainted)
+            if why is not None:
+                at = next((at for at, step in enumerate(steps) if step[1].number >= attempt.line.number), len(steps))
+                failures.append((at, (why.partition(" depends on ")[2], attempt.line)))
+    for at, failed in failures:
+        if failed is None:
+            continue
+        stretch, _ = places.get(id(failed[1]), (0, False))
+        for index, (what, where, _, item) in enumerate(steps):
+            begun, across = places.get(id(where), (0, False))
+            if what not in ("change", "use") or index < at and begun != stretch and not (across and begun + 1 == stretch):
+                continue
+            changes, ran = reached(c, (item,), (), True) if what == "change" else reached(c, (), (item,), True)
+            if any(is_public(c, key) for key, _, _ in changes) or any(charges(c, each, set()) for each in ran):
+                return where, failed
+    return None
+
+
 @contextmanager
 def answered(c, line, asker, place):
     """Compile what a request has another place do. Whoever asks is told whether it was done."""
@@ -269,8 +370,9 @@ def choice(attempt, bindings):
         binding.global_deps = binding.global_deps | {attempt.key}
 
 
-def reached(c, changes, calls):
-    """Everything that trying these changes and calls can change or run, reactions included."""
+def reached(c, changes, calls, exactly=False):
+    """Everything that trying these changes and calls can change or run, reactions included. With `exactly`, a reaction
+    only counts when one of the changes is to something that it is known to watch."""
     changes = list(changes)
     ran, seen, fired = [], set(), set()
     waiting = list(calls)
@@ -291,6 +393,10 @@ def reached(c, changes, calls):
         more = False
         for reacting, extra in c.reaction_effects:
             if id(extra) in fired:
+                continue
+            if exactly and id(extra) not in nonlocal_ids and not any(
+                    key[0] in ("field", "mark") and related(c, reacting, key[1]) and _sets_off.touches(extra, key, how)
+                    for key, how, _ in changes):
                 continue
             if (elsewhere and id(extra) in nonlocal_ids) or any(related(c, reacting, kind) for kind in kinds):
                 fired.add(id(extra))
@@ -472,7 +578,7 @@ def can_stop(c):
 def stops(c, tainted):
     """The sends that a failure on private data, caught by nothing, would keep from happening."""
     rules = tuple(private_rules(c, tainted))
-    if not rules and not any(what in ("fail", "wait") and not caught
+    if not rules and not c.own_runs and not any(what in ("fail", "wait") and not caught
                              for _, steps in c.bodies.values() for what, _, caught, _ in steps):
         return
     failing, sending, reactions, settled = {}, {}, {}, []
@@ -481,9 +587,9 @@ def stops(c, tainted):
         return c.bodies.get(id(owner), (owner, ()))[1]
 
     def set_off(change):
-        key = change[0][:3]
+        key = change[0][:3], getattr(change[1], "on", None)
         if key not in reactions:
-            reactions[key] = reached(c, (change,), ())[1]
+            reactions[key] = reached(c, (change,), (), exactly=True)[1]
         return reactions[key]
 
     def fails(step):
@@ -533,6 +639,15 @@ def stops(c, tainted):
 
     after_turn = [(found[0], block.line) for block in c.settled_effects
                   for found in (body_fails(block),) if found is not None]
+    for owner, line in c.own_runs:
+        told = _put_back(c, owner, line, fails, tainted)
+        if told is not None:
+            where, (source, failed, *_) = told
+            yield where, (
+                f"This change would reveal private data: the reaction {on_line(line)} runs on its own, and line "
+                f'{failed.number}, "{failed.text.strip()}", can fail because of {source}. What the reaction changed since '
+                "its last wait is then put back, and the rest of it is left out, while the program goes on. Guard what "
+                'can fail with an "If", or put it in a "Try:" whose "If that fails:" carries on.')
     failing.clear()
     settled += after_turn[:1]
     for _, steps in c.bodies.values():

@@ -52,7 +52,7 @@ class ChosenThingsInLoops(unittest.TestCase):
 
     def test_another_round_may_change_the_later_things(self):
         self.refused(WAITING + "  If Tern's stage is waiting:\n    Set Tern's stage to gone.\n")
-        self.refused(WAITING + "  For each boat in all ships where the ship's stage is waiting:\n    Cast off the boat.\n")
+        self.refused(WAITING + "  For each boat in all ships where the boat's stage is waiting:\n    Cast off the boat.\n")
         self.refused(SHIPS + "Let mate be Tern.\n" + CAST_OFF.replace("  Set", "  If mate's stage is waiting:\n"
                      "    Set mate's stage to gone.\n  Otherwise:\n    Set")
                      + "For each ship whose stage is waiting:\n  Cast off the ship.\n")

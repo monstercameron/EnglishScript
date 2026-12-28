@@ -135,6 +135,8 @@ class Needs:
                             and type(getattr(step, "sym", None)).__name__ not in ("SNoop", "SPromise")}
         self.permissions = {spot_of(rule.line) for rules in compiler.authority_rules.values() for rule in rules
                             if rule.line is not None}
+        self.for_the_build = {spot_of(choice.line) for choice in getattr(compiler, "choices", ())
+                              if choice.shape == "reach"}
         self.crossed = {}
         for frame in sorted(crossings, key=lambda each: each.line.indent):
             for spot in spots(frame.line):
@@ -292,7 +294,7 @@ class Needs:
         """`owned` gives the place of a verb or worked-out value that only one place can carry out."""
         waiting, checks, begun = [], [], False
         for group in self.groups:
-            if group.frames:
+            if group.frames or spot_of(group.line) in self.for_the_build:
                 continue
             what, spot = {name.what for name in group.defines}, spot_of(group.line)
             if what & {"verb", "value"}:
@@ -339,7 +341,8 @@ class Needs:
 
     def left_out(self, parts):
         kept = {piece.group for pieces in parts.values() for piece in pieces}
-        return [group.line for group in self.groups if group not in kept]
+        return [group.line for group in self.groups
+                if group not in kept and spot_of(group.line) not in self.for_the_build]
 
     def _where_it_happens(self, group, begun):
         """A change that sets up the things of one place is made there, as long as no verb has run before it."""

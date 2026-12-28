@@ -20,6 +20,7 @@ To hand out an amount (number):
   Subtract the amount from Barn's stock.
 
 Only a keeper may hand out.
+Anyone who reaches the server may act there.
 
 To go:
 HEAD  Let seen be 0.

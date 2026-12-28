@@ -1265,7 +1265,7 @@ static size_t number_length(const char *message, size_t start) {
 }
 
 static void hide_values(void) {
-    if (!own_names || es_now.written) return;
+    if (!own_names || es_now.written || es_now.message.tag != ES_TEXT) return;
     if (es_now.teach == ES_T_MISSING_ITEM && es_now.line >= 0 && said_lines) {
         char number[24];
         snprintf(number, sizeof number, " %d ", es_lines[es_now.line].number);

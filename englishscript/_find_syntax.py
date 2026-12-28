@@ -1243,14 +1243,21 @@ def _compile_where_lines(c, lines, var_defs, scalar_slots, decision_slots, taint
             cs.next()
             cs.next()
             ltoks = []
-            while cs.peek().kind == "WORD" and not cs.at_word("in"):
+            while cs.peek().kind == "WORD" and not cs.at_word("in") and not (ltoks and cs.at_word("among")):
                 ltoks.append(cs.next())
-            if not ltoks or not cs.eat_word("in"):
+            among = ltoks and cs.eat_word("among")
+            if not ltoks or not (among or cs.eat_word("in")):
                 cs.fail('Inside "Find ... where:", write "For each <name> in <list or group>:".', child_line.tokens[0], teach="loop_form")
             lname = " ".join(t.low for t in ltoks)
             c.check_new_name(cs, ltoks, "a variable")
             c.name_is_new(cs, lname, ltoks[0], local=True)
-            src_type, src_fn, src_deps = _parse_finite_source(c, cs, allow_int_range=False)
+            if among:
+                from .compiler import item_type
+                listed = c.items_among(cs, lname)
+                src_type, src_fn, src_deps = item_type(listed.type), listed.fn, (listed,)
+            else:
+                c.refuse_listed_in(cs, lname)
+                src_type, src_fn, src_deps = _parse_finite_source(c, cs, allow_int_range=False)
             c.end(cs)
             for de in src_deps:
                 taint_acc.append(de)

@@ -151,6 +151,10 @@ class _EndProgram(_Signal):
         self.status = int(status)
 
 
+class GivenUp(BaseException):
+    """Thrown into a strand that is given up at its wait, so that its "Either way:" is carried out."""
+
+
 class Example:
     """A "For example" sentence reached while testing (Program.test)."""
 
@@ -708,6 +712,11 @@ class World:
     def new_serial(self):
         self.serials += 1
         return self.serials
+
+    def heard(self, what, *said):
+        told = getattr(self.trace, what, None)
+        if told is not None:
+            told(*said)
 
     def traced(self, line, cause=None, cause_signal=None):
         """Tell the trace (Program.run's `trace`) that the sentence on `line` is being
@@ -1787,6 +1796,7 @@ class HeldChanges:
         self.leave_parent()
         self.give_back()
         self.not_settled()
+        self.world.heard("hold_dropped", self)
 
     def not_settled(self):
         """What is held or dropped is no change for "Whenever everything has settled:" to follow."""
@@ -2024,6 +2034,14 @@ class HeldChanges:
         self.apply(changes)
 
     def commit(self):
+        try:
+            self.apply_as_one()
+        except BaseException:
+            self.world.heard("hold_dropped", self)
+            raise
+        self.world.heard("hold_joined", self, self.parent)
+
+    def apply_as_one(self):
         """Apply the changes as one step: the rules are checked, the reactions that wait for it are
         started, and those that only the two sets of changes together set off are carried out. If a
         rule would be broken, nothing is applied."""
@@ -2093,17 +2111,22 @@ class HeldChanges:
             raise
 
 
+STRAND_STACKS = ("handler_stacks", "actor_stack", "model_tainted", "allowance_stack", "output_buffer", "depth")
+
+
 class Strand:
     __slots__ = (
         "coro", "order", "since", "wait", "resume", "done", "failure", "hold", "limits",
         "alone", "detached", "owner_id", "handler_stacks", "actor_stack", "model_tainted", "allowance_stack",
         "output_buffer", "supervised_owner", "revision_pins", "revision_fuel",
-        "_page_guarded_route_mount_scope", "first", "tries", "place",
+        "_page_guarded_route_mount_scope", "first", "tries", "place", "undoes", "depth",
     )
 
     def __init__(self, coro, order, now, alone, detached=False, owner_id=None,
                  handler_stacks=None, actor_stack=None, model_tainted=False, allowance_stack=None,
-                 output_buffer=None, supervised_owner=False):
+                 output_buffer=None, supervised_owner=False, undoes=False):
+        self.undoes = undoes
+        self.depth = 0
         self.coro = coro
         self.order = order
         self.since = now
@@ -2132,12 +2155,13 @@ class Strand:
 class Race:
     """The strands of "Whichever finishes first"."""
 
-    __slots__ = ("strands", "winner", "failures")
+    __slots__ = ("strands", "winner", "left", "failure")
 
     def __init__(self):
         self.strands = []
         self.winner = None
-        self.failures = []
+        self.left = None  # how the winner left its sentence: Stop, Skip, End the program
+        self.failure = None  # the problem of the strand that failed last
 
 
 class Strands:
@@ -2164,8 +2188,12 @@ class Strands:
         return self.clock if self.simulated else time.monotonic() - self.started
 
     def begin(self, coro, alone=True, detached=False, owner_id=None, output_buffer=None,
-              supervised_owner=False):
+              supervised_owner=False, undoes=False):
+        """`undoes` says that a failure puts back what the strand changed since its last wait, as in a reaction that
+        runs on its own. The strands it waits for do the same."""
         world = self.world
+        if self.current is not None and not alone and self.current.undoes:
+            undoes = True
         if self.current is not None and self.current.supervised_owner:
             supervised_owner = True
             if owner_id is None:
@@ -2179,12 +2207,15 @@ class Strands:
             output_buffer=(self.current.output_buffer if output_buffer is None and self.current is not None
                            else output_buffer),
             supervised_owner=supervised_owner,
+            undoes=undoes,
         )
         strand.tries = _tries.for_strand(world)
         strand.place = _running_place.now(world)
+        strand.depth = world.depth
         self.count += 1
         self.strands.append(strand)
         self.follows([self.current], strand)
+        world.heard("strand_began", strand)
         return strand
 
     def follows(self, before, after):
@@ -2268,6 +2299,7 @@ class Strands:
             if not kept:
                 since = (0, {}) if mark is None else (mark[3], mark[4])
                 if mark is None:
+                    self.world.heard("hold_dropped", hold)
                     hold.give_back()
                 hold.drop_locals(0 if mark is None else mark[15])
                 hold.drop_steps(since[0])
@@ -2275,7 +2307,9 @@ class Strands:
             return
         if mark is not None:
             if not kept:
+                self.world.heard("undoing")
                 hold.rollback(mark)
+                self.world.heard("undone")
             return
         hold.take_charges()
         self.current.hold = self.world.hold = None
@@ -2289,7 +2323,9 @@ class Strands:
             hold.drop_locals()
             hold.drop_steps()
             hold.refund_charges({})
+            self.world.heard("undoing")
             hold.put_outside()
+            self.world.heard("undone")
             hold.give_back()
             hold.not_settled()
 
@@ -2363,8 +2399,12 @@ class Strands:
         strand.wait = strand.resume = None
         self.current = strand
         hold = strand.hold
+        world.heard("strand_resumes")
+        put_all_back = world.snapshot(world.globals) if strand.undoes else None
         if hold is not None:
             hold.enter()
+        world.heard("strand_resumed", strand)
+        saved_depth, world.depth = world.depth, strand.depth
         saved_handlers = world.handler_stacks
         saved_actors = world.actor_stack
         saved_tainted = world.model_tainted
@@ -2396,7 +2436,11 @@ class Strands:
             strand.failure = error
             if put_back is not None and isinstance(error, EnglishError) and error.recoverable:
                 put_back()
+            elif put_all_back is not None and strand.hold is None and not isinstance(error, _Signal):
+                put_all_back()
         finally:
+            world.heard("strand_pauses")
+            strand.depth, world.depth = world.depth, saved_depth
             strand.handler_stacks = world.handler_stacks
             strand.actor_stack = world.actor_stack
             strand.model_tainted = world.model_tainted
@@ -2413,6 +2457,7 @@ class Strands:
             if strand.hold is not None:
                 strand.hold.leave()
                 strand.hold.not_settled()
+            world.heard("strand_paused")
         if strand.done:
             self.strands.remove(strand)
             strand.revision_pins.clear()
@@ -2454,6 +2499,8 @@ class Strands:
     def abandon(self, strand):
         if strand.done:
             return
+        hold = strand.hold
+        self.world.heard("strand_abandoned", strand)
         strand.done = True
         strand.revision_pins.clear()
         strand.revision_fuel = None
@@ -2461,7 +2508,47 @@ class Strands:
             self.strands.remove(strand)
         if strand.wait is not None:
             self.give_up(strand.wait)
-        strand.coro.close()
+        try:
+            if inspect.getcoroutinestate(strand.coro) == inspect.CORO_SUSPENDED:
+                self.clean_up(strand)
+        finally:
+            strand.coro.close()
+            if hold is not None:
+                self.world.heard("hold_dropped", hold)
+
+    def clean_up(self, strand):
+        """Carry out each "Either way:" that a strand given up at its wait stands in, up to that block's first wait."""
+        world, hold = self.world, strand.hold
+        outer, busy, current = world.hold, world.busy, self.current
+        stacks = {name: getattr(world, name) for name in STRAND_STACKS}
+        world.heard("strand_resumes")
+        if outer is not None and outer is not hold:
+            outer.leave()
+        if hold is not None and hold is not outer:
+            hold.enter()
+        world.heard("strand_resumed", strand)
+        for name in STRAND_STACKS:
+            setattr(world, name, getattr(strand, name))
+        world.hold, world.busy, self.current = hold, True, strand
+        try:
+            self.give_up(strand.coro.throw(GivenUp()))
+        except _EndProgram:
+            raise
+        except (GivenUp, StopIteration, _Signal):
+            pass
+        except EnglishError as error:
+            world.report_async_error(error)
+        finally:
+            world.heard("strand_pauses")
+            if hold is not None and hold is not outer and strand.hold is not None:
+                hold.leave()
+                hold.not_settled()
+            for name, value in stacks.items():
+                setattr(world, name, value)
+            world.hold, world.busy, self.current = outer, busy, current
+            if outer is not None and outer is not hold:
+                outer.enter()
+            world.heard("strand_paused")
 
     def given_up(self, strand):
         """The problem of the outermost limit that has given the strand up, or None."""

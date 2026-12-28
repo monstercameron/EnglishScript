@@ -305,6 +305,7 @@ typedef struct {
     es_strand_t **strands;
     size_t count;
     es_strand_t *winner;
+    es_strand_t *failed_last;
     es_hold_t *parent;
 } es_race_t;
 
@@ -1682,6 +1683,7 @@ static void racer_fn(void *raw) {
         es_hold_t *h = self->hold;
         self->hold = NULL;
         re->owned_hold = NULL;
+        re->race->failed_last = self;
         if (h) hold_discard(h);
         es_raise_now();
     }
@@ -1693,6 +1695,7 @@ static void racer_fn(void *raw) {
         return;
     }
     if (h && re->race->parent && hold_has_changes(h)) re->race->parent->leaks++;
+    re->race->failed_last = self;
     if (h) hold_commit(h);
     re->race->winner = self;
     for (size_t i = 0; i < re->race->count; i++) {
@@ -1742,7 +1745,7 @@ void es_time_race(const es_strand_work *works, size_t count) {
     }
     self->wait_race = NULL;
     if (race->winner == NULL) {
-        es_strand_t *last = race->strands[count - 1];
+        es_strand_t *last = race->failed_last;
         es_problem err = last->failure;
         esv msg = es_hold(err.message);
         esv hint = es_hold(err.hint);

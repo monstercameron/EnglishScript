@@ -94,7 +94,7 @@ If none exists:
 In every case, load is at most {}.
 Say load.
 """
-        for limit in ("For each step in (a list of 1 and 2):\n    load is at most 6 - step.",
+        for limit in ("For each step among 1 and 2:\n    load is at most 6 - step.",
                       "For each crate in all crates:\n    load is at most crate's weight + 1."):
             with self.subTest(limit=limit):
                 self.assertEqual(said(source.format(limit, 4)), ["4"])

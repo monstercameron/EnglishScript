@@ -505,8 +505,6 @@ def _carry_out(parser, argv):
         parser.error("--samples goes with --diff")
     if args.baseline_pin is not None and not args.diff:
         parser.error("--baseline-pin goes with --diff")
-    if args.strict_guarantees and not (args.prove or args.certificate):
-        parser.error("--strict-guarantees goes with --prove or --certificate")
     if args.style and not args.lint:
         parser.error("--style goes with --lint")
     if args.ask and not args.describe:

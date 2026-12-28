@@ -55,6 +55,16 @@ GOES_WITH = {
     "--direction": ("--context",),
     "--depth": ("--context",),
     "--since": ("--context",),
+    "--strict-guarantees": ("--prove", "--certificate"),
+}
+
+_ANALYSES = ("--diff", "--questions", "--why", "--what-if-removed", "--eval", "--challenge", "--concept-package")
+
+NOT_WITH = {
+    "--test": ("--check", "--prove", "--certificate", "--lint", "--explain", "--describe", "--decision", "--outline",
+               "--emit-lean", *_ANALYSES),
+    "--prove": ("--lint", *_ANALYSES),
+    "--certificate": ("--lint", *_ANALYSES),
 }
 
 ALONE = {
@@ -168,6 +178,9 @@ def refusal(parser, args):
     for option, hosts in GOES_WITH.items():
         if option in used and not used & set(hosts):
             return f"{option} goes with {_one_of(hosts)}"
+    for option, others in NOT_WITH.items():
+        if option in used and used & set(others):
+            return f"{option} doesn't go with {', '.join(sorted(used & set(others)))}"
     for option, own in ALONE.items():
         if option in used:
             others = sorted(used - {option, "--json", *own})

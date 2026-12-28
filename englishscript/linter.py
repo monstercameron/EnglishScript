@@ -38,6 +38,7 @@ import re
 from dataclasses import asdict, dataclass
 
 from ._articles import article_for
+from ._source_map import SourceSpan
 from .compiler import BORROWED, KEYWORDS, PREPOSITIONS, ROLE_WORDS, Compiler, check_program, pluralize
 from .lexer import (
     CATEGORIES, NO_COLON, NO_PERIOD, RULES, EnglishError, _strip_comment, chapter_of, mark, mark_rewritten, own_words,
@@ -191,21 +192,25 @@ def names(source, folder=None, name=None, read=None):
             compiler = Compiler(folder, name, read)
             _lint(source, folder, name, read, compiler)
     except Exception as error:  # noqa: BLE001 - like the linter, never raises; but says it failed
-        table = _table(compiler) if compiler is not None else {"names": [], "chapters": []}
+        table = _table(compiler, source) if compiler is not None else {"names": [], "chapters": []}
         table["error"] = f"The table of names could not be finished: {type(error).__name__}: {error}"
         return table
-    return _table(compiler)
+    return _table(compiler, source)
 
 
-def _table(compiler):
-    """The table of names (see `names`) of what the compiler has read so far."""
-    table = []
+def _table(compiler, source=None):
+    """The table of names (see `names`) of what the compiler has read so far. Without the source, the
+    places are those in the sentences as the compiler read them, not as they were written."""
+    table, own = [], (source or "").splitlines()
     for what, written, of, line, col, width, more in compiler.defined:
         if written in compiler.stand_ins:
             continue
         library = more["library"]
+        number, col, width = (
+            (None if library else line.number, col, width) if library or source is None
+            else _written_at(line, col, width, written, own))
         entry = {"name": written, "what": what, "of": of, "file": chapter_file(line),
-                 "line": None if library else line.number, "col": col, "width": width,
+                 "line": number, "col": col, "width": width,
                  "type": more["type"], "by_kind": more["by_kind"], "library": library,
                  "scope": None if more["scope"] is None else {"from": more["scope"][0], "to": more["scope"][1]}}
         if "roles" in more:
@@ -215,6 +220,39 @@ def _table(compiler):
                  "shares": None if unit.shares is None else [entry[3] for entry in unit.share_at.values()]}
                 for unit in compiler.chapters.values() if unit is not compiler.main]
     return {"names": table, "chapters": chapters}
+
+
+def _written_at(line, col, width, name, own):
+    """Where a name stands in the text as its author wrote it, which a front end may have rewritten."""
+    if col is None:
+        return line.number, col, width
+    if line.source_map is None:
+        number, _, col, width = line.physical_at(col, width)
+        if chapter_file(line) is not None:
+            return number, col, width
+        found = SourceSpan(number, col, width)
+    else:
+        found = line.original_at(col, width) or line.marked_at(col, width)
+        if found is None:
+            return line.number, col, width
+
+    def rows(number):
+        if line.source_map is not None:
+            return line.source_map.line_text(number)
+        return own[number - 1] if 0 < number <= len(own) else None
+    word = re.compile(r"(?<!\w)" + r"\s+".join(map(re.escape, name.split())) + r"(?!\w)", re.I)
+    if word.match(rows(found.line) or "", found.column):
+        return found.line, found.column, found.width
+    first = last = found.line
+    while first > 1 and (rows(first) or " ")[:1].isspace():
+        first -= 1
+    while (rows(last + 1) or " ")[:1].isspace() and rows(last + 1) is not None:
+        last += 1
+    for number in sorted(range(first, last + 1), key=lambda number: (number < found.line, abs(number - found.line))):
+        there = word.search(QUOTED.sub(lambda text: " " * len(text[0]), rows(number) or ""))
+        if there:
+            return number, there.start(), there.end() - there.start()
+    return found.line, found.column, found.width
 
 
 def _whole(message, source):

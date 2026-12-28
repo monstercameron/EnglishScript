@@ -109,7 +109,7 @@ WAYS = {
     'role thing its': block('', 'its PROP', 'To load for a box:\n', 'Load for Tin.\n'),
     'loop thing': block('', "the box's PROP", 'For each box:\n'),
     'loop thing its': block('', 'its PROP', 'For each box:\n'),
-    'loop item': block('', 'the part', 'For each part in (a list of the gist):\n'),
+    'loop item': block('', 'the part', 'For each part among the gist:\n'),
     'loop named': block('', "the pack's PROP", 'For each pack in boxes:\n'),
     'repeat': block('', '9', 'Repeat the gist times:\n'),
     'list first': value('Let the bag be a list of the gist.\n', '(the first of the bag or else 1)'),

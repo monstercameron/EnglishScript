@@ -614,6 +614,7 @@ def using_ahead(s):
 
 def stmt_using(c, s):
     c.needs_block(s, True)
+    c.mocks_used = True
     s.next()
     if s.at_words("the", "fixed", "date"):
         for _ in range(3):

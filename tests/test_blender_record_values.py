@@ -61,7 +61,7 @@ PLACES = {
     "after otherwise": ("Let got be one if last is not one, otherwise V.\nSay got's line.", ["7"]),
     "a new thing's property": ("There is a new box whose token is V.\nSay the number of boxes whose token is one.",
                                ["1"]),
-    "For each": ("For each token in (a list of V):\n  Say the token's line.", ["7"]),
+    "For each": ("For each token among V:\n  Say the token's line.", ["7"]),
 }
 
 

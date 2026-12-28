@@ -36,7 +36,7 @@ class ARefusalShowsWhatWasWritten(unittest.TestCase):
         self.assert_marks(AGREEMENT.format("the best day of all"), "Let the best day of all be the result.", "of")
 
     def test_a_sentence_after_a_comma(self):
-        for row, marked in (("Repeat 2 times, say dragon.", "dragon"), ('For each x in a list of 1, add "a" to n.', '"a" to n'),
+        for row, marked in (("Repeat 2 times, say dragon.", "dragon"), ('For each x among 1, add "a" to n.', '"a" to n'),
                             ("If n is 1, say dragon.", "dragon")):
             with self.subTest(row=row):
                 with self.assertRaises(EnglishError) as caught:

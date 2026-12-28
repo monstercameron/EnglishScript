@@ -181,7 +181,7 @@ class CProgram(Asking, Choices, Libraries, Text, Time, Undoing, Units, Reactions
 
     def generate(self):
         self.survey()
-        self.now = main = Function({})
+        self.now = self.main = main = Function({})
         for step in self.program.steps:
             self.top_statement(getattr(step, "sym", None), getattr(step, "line", None))
         body = self.function_text("static void program(void)", main, -1, False, "es_leave(&f);")

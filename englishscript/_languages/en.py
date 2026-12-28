@@ -1135,9 +1135,11 @@ class EnglishParser(BaseParser):
             self.i += 1
             self.take("each", "expected 'each' after 'For'", "se esperaba 'cada' después de 'Para'", teach_key="loop_form")
             first_word = self.name()
-            if self.token.kind == "in":
+            among = self.is_word_text("among")
+            if among or self.token.kind == "in":
                 self.i += 1
-                target = self.expression()
+                start = self.token
+                target = self.mark(ListLiteral(self._parse_collection_items()), start) if among else self.expression()
                 _, elem_type = self._check_collection_target(target)
                 item_key = key_of(first_word)
                 if item_key in self.names or item_key in self.kinds or item_key in self.records or item_key in self.instances:
@@ -2261,8 +2263,15 @@ class _EnglishPrinter:
                 self.emit_statement(inner, indent + 2, inner_loops)
             return
         if isinstance(stmt, ForEachInList):
-            self.emit(f"{pad}For each {self.show(stmt.item_name)} in ", sp)
-            self.emit_expr(stmt.target, 0, loop_kinds, sp, with_article_for_var=self.native)
+            if isinstance(stmt.target, ListLiteral):
+                self.emit(f"{pad}For each {self.show(stmt.item_name)} among ", sp)
+                for idx, item in enumerate(stmt.target.items):
+                    if idx > 0:
+                        self.emit(" and " if idx == len(stmt.target.items) - 1 else ", ", sp)
+                    self.emit_expr(item, 0, loop_kinds, sp)
+            else:
+                self.emit(f"{pad}For each {self.show(stmt.item_name)} in ", sp)
+                self.emit_expr(stmt.target, 0, loop_kinds, sp, with_article_for_var=self.native)
             self.emit(":\n", sp)
             for inv in stmt.invariants:
                 self.emit(f"{' ' * (indent + 2)}Each time round, ", self.span_of_part(inv, "line", sp))

@@ -473,7 +473,10 @@ class Reading:
                     break
         elif first == "for" and low(1) == "each":
             run = self._run(code, 2)
-            if run and low(run[4]) == "in":
+            among = run and next((k for k in range(3, run[4]) if low(k) == "among"), None)
+            if among:
+                run = self._run(code[:among], 2)
+            if run and (among or low(run[4]) == "in"):
                 self._add(line, run, "loop", top=False, scope=(line.number, line.last))
         elif first == "whenever" and top:
             self.reactions.append((line.number, line.raw[code[0].start:code[-1].end].rstrip(" :")))
@@ -765,6 +768,7 @@ def occurrences(reading, targets, known=(), lines=None):
         toks = line.tokens
         free = line.starts("this", "chapter", "shares")
         worked_out = line.starts("to", "work", "out")
+        follows = _after_the_comma(reading, line)
         i = 0
         while i < len(toks):
             if toks[i].kind != "word":
@@ -782,7 +786,8 @@ def occurrences(reading, targets, known=(), lines=None):
                     if words in targets:
                         tok = toks[k]
                         verb = tok is line.code[0] or (
-                            len(line.code) > 1 and tok is line.code[1] and line.low(0) == "to" and not worked_out)
+                            len(line.code) > 1 and tok is line.code[1] and line.low(0) == "to" and not worked_out) or (
+                            tok in follows and any(n.what == "verb" for n in reading.defined(words)))
                         found.append(Occurrence(line.number, tok.start, toks[k + n - 1].end, words,
                                                 " ".join(t.text for t in toks[k:k + n]), verb, free))
                     k += n
@@ -791,6 +796,14 @@ def occurrences(reading, targets, known=(), lines=None):
                     k += 1
             i = j + 1
     return found
+
+
+def _after_the_comma(reading, line):
+    """The words of a line where the one sentence of its block may start: "Try, pinch 21 for Grub."."""
+    if line.low(0) not in ("try", "if", "otherwise", "for", "repeat", "while", "whenever", "every", "meanwhile", "either",
+                           "suppose", "inside", "within", "when"):
+        return []
+    return [after for tok, after in zip(line.code, line.code[1:]) if tok.text == "," and after.kind == "word"]
 
 
 def recase(written, defined, new):
@@ -1042,6 +1055,8 @@ def plan(source, old, new, folder=None, name=None, only=None, within=None, read=
                             "never changes quoted text, so that sentence would stop finding it. Change that "
                             "line by hand first.")
 
+        _refuse_found_by_text(reading, others, old_key)
+
     # 4. Where the name is written.
     targets = {old_key: (definitions[0].text, new_text)}
     if with_plural:
@@ -1074,6 +1089,24 @@ def plan(source, old, new, folder=None, name=None, only=None, within=None, read=
     judge = _Judge(source, folder, name, phrases, read)
     edits = _settle(source, edits, fixed, judge)
     return edits
+
+
+def _refuse_found_by_text(reading, others, words):
+    """A program that looks for things by a text ("the lot called the title") may be given this name in quotes."""
+    texts = [(reading, "")] + [(other, f"{label}, ") for _, label, path, other in others if path is not None]
+    looked = next(((where, line) for text, where in texts for line in text.lines
+                   if not line.starts("there", "is") and line.low(0) not in ("a", "an")
+                   for tok, after in zip(line.code, line.code[1:]) if tok.is_word("called") and after.kind == "word"
+                   and not text.defined(tuple(t.low for t in line.code[line.code.index(after):][:len(words)]))), None)
+    if looked is None:
+        return
+    for text, where in texts:
+        for line in text.lines:
+            if any(tok.kind == "string" and tuple(tok.text.strip('"').lower().split()) == words for tok in line.code):
+                raise RenameRefused(
+                    f"{where[:1].upper()}{where[1:]}{'line' if where else 'Line'} {line.number + 1} has the name in quotes, "
+                    f"and {looked[0]}line {looked[1].number + 1} looks for a thing by a text. A rename never changes "
+                    "quoted text, so the thing might no longer be found. Change the quoted name by hand first.")
 
 
 def _settle(source, edits, fixed, judge):

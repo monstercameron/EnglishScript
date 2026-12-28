@@ -18,6 +18,7 @@ class Choice:
     prop: object = None
     condition: str = ""
     owner: object = None
+    place: str = ""
 
     @property
     def sentence(self):
@@ -35,6 +36,8 @@ def ahead(c, line):
     words = [token.low for token in line.tokens if token.kind != "END"]
     if words[:2] == ["anyone", "may"]:
         return "anyone" not in c.names
+    if words[:3] == ["anyone", "who", "reaches"]:
+        return "anyone" not in c.names
     return words[:1] in (["a"], ["an"]) and any(
         words[at:at + 4] in (["may", "be", "less", "than"], ["may", "be", "more", "than"])
         for at in range(3, len(words)))
@@ -48,6 +51,9 @@ def declaration(c, line):
     c.needs_block(s, False)
     if c.scope is not c.globals:
         s.fail("Say this at the top level.", teach="top_level")
+    if s.at_words("anyone", "who", "reaches"):
+        place_may_be_reached(c, s, line)
+        return
     if s.at_word("anyone"):
         s.next()
         s.next()
@@ -89,6 +95,20 @@ def declaration(c, line):
     if not c.fits(bound.type, type_):
         s.fail_span(f"The {prop} is {c.describe(type_)}, not {c.describe(bound.type)}.", bound.span, teach="fit")
     chosen(c).append(Choice(shape, line, c.unit, kind=kind, prop=prop, condition=bound.text))
+
+
+def place_may_be_reached(c, s, line):
+    for _ in range(3):
+        s.next()
+    s.eat_word("the")
+    words = []
+    while not s.at_end() and s.peek().kind == "WORD" and not s.at_word("may"):
+        words.append(s.next().text.casefold())
+    if not words or not (s.eat_word("may") and s.eat_word("act") and s.eat_word("there")):
+        s.fail('Write "Anyone who reaches the <place> may act there.", naming one place.', s.peek(),
+               teach="sentence_form")
+    c.end(s)
+    chosen(c).append(Choice("reach", line, c.unit, place=" ".join(words)))
 
 
 def capped(c, kind, prop, side):
@@ -171,7 +191,10 @@ def refuse(line, message, hint=None):
 def finish(c):
     from ._contracts import authority_rules_for
     for choice in chosen(c):
-        if choice.shape == "anyone":
+        if choice.shape == "reach" and choice.place not in getattr(c, "location_places", ()):
+            refuse(choice.line, f"Nothing in this program is at a place called the {choice.place}.",
+                   'Name a place that "lives on" or "On ...:" names.')
+        elif choice.shape == "anyone":
             verb = choice.verb.verb
             limit = next((rule for rule in authority_rules_for(c, verb)
                           if getattr(rule, "kind", getattr(rule, "rule_kind", "")) in ("only", "deny_all")), None)

@@ -12,6 +12,7 @@ import math
 import re
 
 from . import _dimensions
+from ._locations import never_leave_place
 from ._real import RealValue, as_real
 from ._real_proof import SRealCall, approximate_amount
 from .lexer import EnglishError
@@ -205,6 +206,9 @@ def parse_threshold_trigger(compiler, s, kind, thing_key, fname, is_part, usage)
     prop_test.threshold_spec = spec
     private = fname in kind.private_fields or bound_expr.protected
     source = f"{kind.word}'s private {fname}" if fname in kind.private_fields else bound_expr.protected_from
+    held = never_leave_place(compiler, kind.name)
+    if held is not None and not private:
+        private, source = True, f"{kind.word}'s {fname} (may never leave the {held})"
     adj = Adj(
         f"{fname}:{op}",
         prop_test,

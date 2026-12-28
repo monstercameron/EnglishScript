@@ -349,7 +349,7 @@ To seat a party at a table (table):
   Set the party's spot to the table.
   Now the party is seated.
 To place a party:
-  For each choice in (a list of 1, 2, 3 and 4):
+  For each choice among 1, 2, 3 and 4:
     If the party is not seated:
       Try:
         Depending on the choice:
@@ -440,7 +440,7 @@ To bake a dish (text):
   Subtract the plan's flour from Flour's amount.
   Subtract the plan's sugar from Sugar's amount.
   Add the dish to the baked.
-For each dish in (a list of "bun", "pie", "cake" and "cake"):
+For each dish among "bun", "pie", "cake" and "cake":
   Try:
     Bake the dish.
   If that fails because of a broken rule:
@@ -860,7 +860,7 @@ Whenever everything has settled:
     For each crate that is moved:
       Now the crate is not moved.
 To balance the crates:
-  For each zone spot in (a list of 1 and 2):
+  For each zone spot among 1 and 2:
     For each crate whose zone is the zone spot:
       If the crate's load is at least 4 and less than 8, set the crate's zone to 3 - the zone spot.
 Balance the crates.

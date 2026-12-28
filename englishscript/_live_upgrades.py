@@ -10,8 +10,8 @@ from pathlib import Path
 import re
 import textwrap
 
-from . import _list_limits, _upgrade_fit
-from .lexer import EnglishError
+from . import _amount_forms, _list_limits, _upgrade_fit
+from .lexer import EnglishError, Token, tokenize
 from .pgre import SealedContract, VerbSlot, VerifiedImpl, _clean_clause, _format_type, _indent_body
 
 
@@ -62,6 +62,8 @@ class ShapeOp:
     default_expr: str = ""
     cond_expr: str = ""
     else_expr: str = ""
+    default_value: object = None
+    else_value: object = None
     optional: bool = False
     is_private: bool = False
     is_permanent: bool = False
@@ -1023,69 +1025,22 @@ def _parse_shape_type(compiler, raw_type: str, line) -> tuple[str, bool]:
     return (f"{base_t}?" if optional else base_t), optional
 
 
-def _fitting_literal(compiler, text: str, ftype: str, line):
-    value = _parse_literal_value(text, compiler.base_prim(ftype), line)
-    refinement = compiler.refinements.get(ftype.rstrip("?"))
-    if refinement is not None and value is not None and not refinement.check(value):
-        raise EnglishError(
-            f"{text.strip()} does not fit {compiler.describe(ftype.rstrip('?'))}: {refinement.rule_text}.",
-            line, stage="compile", teach="refinement",
-        )
+def _starting_literal(compiler, K, fname: str, want: str, raw: str, line, col: int):
+    """A revision's written starting value, read as "starts with" reads one."""
+    from .compiler import Sentence
+    toks = tokenize(line.text, line, col, col + len(raw))
+    if compiler.amounts:
+        toks = _amount_forms.one_word(toks, compiler.amounts)
+    toks.append(Token("END", "", col + len(raw)))
+    s = Sentence(line, toks)
+    value = compiler.starting_value(s, K, fname, want)
+    if not s.at_end():
+        s.fail("A starting value is one value written out.", s.peek(), teach="starts_form")
     return value
 
 
-def _parse_literal_value(text: str, ftype: str, line):
-    raw = text.strip()
-    base_t = ftype.rstrip("?")
-    if raw.casefold() == "nothing":
-        if not ftype.endswith("?"):
-            raise EnglishError(
-                '"nothing" can only be used for an "if any" property.',
-                line, stage="compile", teach="fit",
-            )
-        return None
-    if base_t == "text":
-        if len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"':
-            return raw[1:-1]
-        raise EnglishError(
-            f'A text starting value must be in quotes, not {raw}.',
-            line, stage="compile", teach="quotes",
-        )
-    if base_t == "money":
-        m = re.fullmatch(r"(-?)\$\s*([0-9][0-9,]*(?:\.[0-9]+)?)", raw)
-        if m:
-            sign = -1 if m.group(1) else 1
-            return sign * Fraction(m.group(2).replace(",", ""))
-        raise EnglishError(
-            f'A money starting value looks like $0 or $10, not {raw}.',
-            line, stage="compile", teach="fit",
-        )
-    if base_t == "number":
-        cleaned = raw.replace(",", "")
-        if re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?", cleaned):
-            return Fraction(cleaned)
-        raise EnglishError(
-            f'A number starting value must be a number, not {raw}.',
-            line, stage="compile", teach="fit",
-        )
-    if base_t == "percent":
-        m = re.fullmatch(r"(-?[0-9]+(?:\.[0-9]+)?)%", raw)
-        if m:
-            return Fraction(m.group(1)) / 100
-        raise EnglishError(
-            f'A percent starting value looks like 10%, not {raw}.',
-            line, stage="compile", teach="fit",
-        )
-    if base_t == "yes or no":
-        if raw.casefold() == "yes":
-            return True
-        if raw.casefold() == "no":
-            return False
-        raise EnglishError(
-            f'A yes-or-no starting value must be "yes" or "no", not {raw}.',
-            line, stage="compile", teach="fit",
-        )
-    return raw
+def _after_starting(line, raw: str) -> int:
+    return line.text.index(raw, line.text.casefold().index("starting"))
 
 
 def _rule_mentions_field(rule, field_name: str) -> bool:
@@ -1149,17 +1104,22 @@ def declare_shape_revision(compiler, s, name: str, kind_name: str, children):
                     f'{K.word.capitalize()} already has a property called "{fname}".',
                     child, stage="compile", teach="taken",
                 )
+            default_value = else_value = None
             if default_raw:
+                want = f"{ftype.rstrip('?')}?" if optional else ftype
                 m_when = re.fullmatch(r"(.+?)\s+when\s+(.+?),\s*otherwise\s+(.+)", default_raw, re.I)
                 if m_when:
                     default_raw = m_when.group(1).strip()
                     cond_expr = m_when.group(2).strip()
                     else_expr = m_when.group(3).strip()
-                    _fitting_literal(compiler, default_raw, ftype, child)
-                    _fitting_literal(compiler, else_expr, ftype, child)
+                    default_value = _starting_literal(compiler, K, fname, want, default_raw, child,
+                                                      _after_starting(child, default_raw))
+                    else_value = _starting_literal(compiler, K, fname, want, else_expr, child,
+                                                   child.text.rindex(else_expr))
                     _check_starting_condition(compiler, K, kind_name, fname, ftype, "private" in mods, cond_expr, child)
                 else:
-                    _fitting_literal(compiler, default_raw, ftype, child)
+                    default_value = else_value = _starting_literal(compiler, K, fname, want, default_raw, child,
+                                                                   _after_starting(child, default_raw))
             op = ShapeOp(
                 op="add",
                 field_name=fname,
@@ -1168,6 +1128,8 @@ def declare_shape_revision(compiler, s, name: str, kind_name: str, children):
                 default_expr=default_raw,
                 cond_expr=cond_expr,
                 else_expr=else_expr,
+                default_value=default_value,
+                else_value=else_value,
                 optional=optional,
                 is_private="private" in mods,
                 is_permanent="permanent" in mods,
@@ -1185,7 +1147,7 @@ def declare_shape_revision(compiler, s, name: str, kind_name: str, children):
                     from ._structured import FrontEnd
                     compiler.structured = FrontEnd(compiler)
                 compiler.structured.forgettable_fields.add((K.word.casefold(), fname))
-            K.starts[fname] = None if optional else _fitting_literal(compiler, default_raw, ftype, child)
+            K.starts[fname] = None if optional else default_value
             prospective[(kind_name, fname)] = op
             live_kinds.add(kind_name)
             continue
@@ -1331,13 +1293,15 @@ def declare_shape_revision(compiler, s, name: str, kind_name: str, children):
                     hint=f'Write: Make {fname} required, starting as <value> when nothing.',
                 )
             target_type = K.fields[fname].rstrip("?")
-            _fitting_literal(compiler, default_raw, target_type, child)
+            fill = _starting_literal(compiler, K, fname, target_type, default_raw, child,
+                                     _after_starting(child, default_raw))
             ops.append(ShapeOp(
                 op="narrow_required",
                 field_name=fname,
                 field_type=target_type,
                 plain_type=compiler.base_prim(target_type),
                 default_expr=default_raw,
+                default_value=fill,
                 line=child,
             ))
             live_kinds.add(kind_name)
@@ -1706,8 +1670,8 @@ def _apply_shape_spec(world, slot: ShapeSlot, next_rev: int, spec: ShapeRevision
                     f'"{op.field_name}" is already on {spec.kind_name}.',
                     op.line, stage="run", recoverable=True, teach="taken",
                 )
-            default_val = None if op.optional else _parse_literal_value(op.default_expr, op.plain_type, op.line)
-            else_val = _parse_literal_value(op.else_expr, op.plain_type, op.line) if op.else_expr else default_val
+            default_val = None if op.optional else op.default_value
+            else_val = op.else_value if op.else_expr else default_val
             for thing in things:
                 if op.cond_expr:
                     val = default_val if _eval_default_cond(world, thing, op.cond_expr) else else_val
@@ -1786,7 +1750,7 @@ def _apply_shape_spec(world, slot: ShapeSlot, next_rev: int, spec: ShapeRevision
                     f'"{op.field_name}" is not currently on {spec.kind_name}.',
                     op.line, stage="run", recoverable=True, teach="unknown_property",
                 )
-            fill = _parse_literal_value(op.default_expr, op.plain_type, op.line)
+            fill = op.default_value
             for thing in things:
                 if thing.fields.get(op.field_name) is None:
                     thing.fields[op.field_name] = fill
