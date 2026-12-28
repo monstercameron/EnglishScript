@@ -70,6 +70,35 @@ class PassedVerbs:
                         waiting.append((callers.get(id(line)), value.binding))
         return tuple(found.values())
 
+    def may_run(self, compiler, held, owner, given):
+        """The summary of every verb that performing this in `owner` can run, or all those `held` as values where the
+        ones that reach it can't be told. Every verb value is made by naming a verb, so it can be no other."""
+        callers = {id(line): caller for caller, _, _, line in compiler.call_edges}
+        found, seen, waiting = {}, set(), [(owner, given)]
+        while waiting:
+            owner, value = waiting.pop()
+            if value is None or value.opaque or not value.targets and value.binding is None:
+                return held
+            found.update((verb.summary, True) for verb in value.targets)
+            places = [value.binding] if value.binding is not None else []
+            while places:
+                place = places.pop()
+                if (id(owner), id(place)) in seen or getattr(place, "empty", False):
+                    continue
+                seen.add((id(owner), id(place)))
+                is_role = id(place) in self.roles
+                if place.verb_opaque or not (is_role or place.verb_targets or place.verb_source_bindings):
+                    return held
+                found.update((verb.summary, True) for verb in place.verb_targets)
+                places.extend(place.verb_source_bindings)
+                if is_role:
+                    calls = [(line, values) for (callee, _), noted in self.calls.items() if callee == id(owner)
+                             for _, line, values in noted]
+                    if not calls or owner.summary in held:
+                        return held
+                    waiting.extend((callers.get(id(line)), values.get(place.name)) for line, values in calls)
+        return list(found)
+
     def settle(self, compiler):
         """Work out every call again now that each verb's block has been read."""
         if self.edges or not self.calls and not any(map(self._filled_later, compiler._all_procs())):

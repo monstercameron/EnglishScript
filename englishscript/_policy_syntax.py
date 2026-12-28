@@ -238,8 +238,7 @@ def mark_binding_from_pc(c, binding):
     active, src, ln = current_pc_protected(c)
     if active:
         binding.protected = True
-        type_reason = c._protected_reason_for_type(binding.type)
-        if not binding.protected_from or binding.protected_from == type_reason:
+        if not binding.protected_from or c.only_for_its_type(binding.protected_from, binding.type):
             where = f" checked on line {ln}" if ln else ""
             binding.protected_from = f"{src}{where}"
     pc_g, pc_r, pc_c = current_pc_deps(c)

@@ -2830,6 +2830,7 @@ export class Rat {
     if (clean === "percent") {
       return this.mul(new Rat(100n, 1n)).fmt("number", currencies) + "%";
     }
+    if (clean.slice(1, 9) === "measure:" && 10000n % this.d !== 0n) return this.n + "/" + this.d;
     if (this.d === 1n) {
       const sign = this.n < 0n ? "-" : "";
       const absN = this.n < 0n ? -this.n : this.n;

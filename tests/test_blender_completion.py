@@ -3,10 +3,12 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
+from englishscript import _trials
 from englishscript._completion import _Position, check, complete, with_sentence
 from englishscript._trials import Checkpoint, Recompile
 from englishscript.compiler import compile_source
@@ -290,6 +292,17 @@ class Definitions(CompletionCase):
             found = complete(written, 1, **BUDGET)
             self.assertIn(wanted, texts(found), written)
             self.assert_all_compile(written, found)
+
+
+class SlowTrials(unittest.TestCase):
+    def test_a_sentence_that_takes_too_long_to_check_is_given_up(self):
+        oracle = Recompile("Say 1.", 1)
+        with mock.patch.object(_trials, "TRIAL_LIMIT", 0.5), \
+                mock.patch.object(_trials.Compiler, "program", lambda compiler, rows: time.sleep(60)):
+            began = time.monotonic()
+            answer = oracle.trial(["Say 2."])
+        self.assertLess(time.monotonic() - began, 20)
+        self.assertEqual((answer["ok"], answer["col"], oracle.gave_up()), (False, 0, 1))
 
 
 class DroppedText(unittest.TestCase):

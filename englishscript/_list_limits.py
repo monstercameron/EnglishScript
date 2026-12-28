@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass
 from fractions import Fraction
 
@@ -143,6 +144,7 @@ def _state(c, s, K, field, limit, key, type_, private):
         made = Rule(fn, f"{owner} {text}.", prop=field, sym=None if is_opt(type_) else sym, owner_kind=K.name,
                     props=(field,), line=s.line, has_private_dep=private)
         made.unless_nothing = sym if is_opt(type_) else None
+        made.limit = (field, f"{cap(article(K.word))}'s ", f" {text}.")
         made.reads = frozenset(((K.name, field),))
         made.reads_private = private
         K.rules.append(made)
@@ -158,6 +160,17 @@ def _state(c, s, K, field, limit, key, type_, private):
     if key is not None:
         rule(f"must be unique by {key}", lambda items: _distinct([_value(item, key) for item in items]))
         _append(c, s, K, field, f"{owner} must keep every item it has, and takes one new item at a time.", private)
+
+
+def renamed(world, kind, old, new):
+    rules = world.rules.get(kind, [])
+    for index, rule in enumerate(rules):
+        limit = getattr(rule, "limit", None)
+        if limit is not None and limit[0] == old:
+            made = copy.copy(rule)
+            made.limit = (new, *limit[1:])
+            made.text = f"{limit[1]}{new}{limit[2]}"
+            rules[index] = made
 
 
 def _items(world, thing, kind, field):

@@ -371,6 +371,8 @@ class MarkFlow:
             self.frames.pop()
             if parent is not None:
                 parent.read(frame.marks)
+                parent.left = parent.left | frame.left
+                parent.stopped = parent.stopped | frame.stopped
 
     @contextmanager
     def aside(self):

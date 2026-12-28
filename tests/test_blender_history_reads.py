@@ -93,6 +93,15 @@ Say (Ann's credit as of 1 day after the evening or else $0).
 Say (Ann's credit as of 3 days after the evening or else $0).
 '''), ['$0', '$20'])
 
+    def test_a_reading_filled_into_said_text(self):
+        self.assertEqual(said(self.start + '''Set Ann's credit to $20, effective on the evening.
+Say "Then: {(Ann's credit as of the evening or else $0)}, now {(Ann's credit as of today or else $0)}".
+'''), ['Then: $20, now $20'])
+
+    def test_said_words_about_a_date_stay_words(self):
+        self.assertEqual(said(self.start + 'Say "Ask for Ann\'s credit as of the evening.".\n'),
+                         ["Ask for Ann's credit as of the evening."])
+
     def test_a_date_nobody_named_is_pointed_at_where_it_is_written(self):
         with self.assertRaises(EnglishError) as refused:
             compile_source(self.start + 'Set Ann\'s credit to $20, effective on the nonsense.\n')

@@ -1248,8 +1248,7 @@ def _compile_where_lines(c, lines, var_defs, scalar_slots, decision_slots, taint
                 cs.fail('Inside "Find ... where:", write "For each <name> in <list or group>:".', child_line.tokens[0], teach="loop_form")
             lname = " ".join(t.low for t in ltoks)
             c.check_new_name(cs, ltoks, "a variable")
-            if c.scope.find(lname) is not None:
-                cs.fail(f'"{lname}" already means something here.', ltoks[0], teach="taken")
+            c.name_is_new(cs, lname, ltoks[0], local=True)
             src_type, src_fn, src_deps = _parse_finite_source(c, cs, allow_int_range=False)
             c.end(cs)
             for de in src_deps:

@@ -76,6 +76,8 @@ Depending on Process's step in full:
 
     def test_values_that_cannot_be_listed_are_refused(self):
         with self.assertRaisesRegex(EnglishError, "needs values that can all be listed"):
+            compile_source('Let x be "a".\nDepending on x in full:\n  For "a":\n    Say "one".\n')
+        with self.assertRaisesRegex(EnglishError, "These choices are missing: less than 1; more than 1"):
             compile_source('Let x be 1.\nDepending on x in full:\n  For 1:\n    Say "one".\n')
 
     def test_many_rows_compile_quickly(self):

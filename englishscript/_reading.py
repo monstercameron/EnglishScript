@@ -7,7 +7,7 @@ from ._command_line import source_at
 from ._diagnosis import revision
 from ._languages.base import LanguageSourceMap
 from ._observer import Observer, declaration, declared_binding, declared_role, observe, place
-from .compiler import KEYWORDS, pluralize, reserved_meaning
+from .compiler import KEYWORDS, older_plural, pluralize, reserved_meaning
 
 FORMAT = "englishscript-reading"
 VERSION = 1
@@ -72,7 +72,7 @@ class Phrases:
             self.roles(node)
         elif node.kind == "group" and node.error is None and declared is not None:
             names = {declared["name"].lower(), pluralize(declared["name"]).lower(),
-                     getattr(node.declaration[1], "plural", "").lower()}
+                     older_plural(declared["name"].lower()), getattr(node.declaration[1], "plural", "").lower()}
             nouns = [tok for tok in node.sentence.toks if tok.kind == "WORD" and node.start <= tok.col < node.end
                      and tok.low in names]
             if nouns:

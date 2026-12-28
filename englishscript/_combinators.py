@@ -423,9 +423,9 @@ def compile_map(compiler, lines, index):
     if items_expr.verb_opaque and not direct_var:
         sentence.fail("A confirmed cache mapping accepts only exact or confirmed key lists.", teach="evidence")
 
-    if compiler.scope.find(var_name) is not None:
-        sentence.fail(f'"{var_name}" already means something here.', teach="taken")
-    if out_name == var_name or compiler.scope.find(out_name) is not None:
+    compiler.name_is_new(sentence, var_name, None, local=True)
+    compiler.name_is_new(sentence, out_name, None, local=compiler.scope is not compiler.globals)
+    if out_name == var_name:
         sentence.fail(f'"{out_name}" already means something here.', teach="taken")
 
     has_body = terminator == ":"

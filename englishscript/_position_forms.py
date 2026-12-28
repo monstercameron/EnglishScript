@@ -113,8 +113,8 @@ def lower(source: str, declarations: str | None = None) -> str:
         if loop:
             indent, alias, collection = loop.groups()
             occupied = source + "\n" + inference_source + "\n" + "\n".join(output)
-            value_name = _fresh_name(occupied, "position item")
-            position_name = _fresh_name(occupied + "\n" + value_name, "position index")
+            value_name = alias
+            position_name = _fresh_name(occupied, "position index")
             output.append(f"{indent}For each {value_name} at {position_name} in {collection.strip()}:")
             index += 1
             while index < len(lines):

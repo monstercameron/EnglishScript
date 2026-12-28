@@ -7,6 +7,7 @@ import select
 import signal
 import threading
 import time
+from contextlib import contextmanager
 
 from . import _layer_forms, _structured
 from ._defer import lower_lines
@@ -16,7 +17,7 @@ from .lexer import EnglishError, chapter_of
 from .linter import _table
 
 STAND_IN = 'Say "".'
-WAIT = 30.0
+TRIAL_LIMIT = 10.0
 _ORDINARY = {"say", "set", "add", "subtract", "multiply", "divide", "let", "if", "for", "repeat", "while", "try",
              "stop", "skip", "end", "now", "remove", "ask", "write", "fail", "the", "there", "wait", "send", "perform"}
 _JOINS_THE_ONE_BEFORE = ("otherwise", "either way", "if that fails", "if none ", "carry out", "guided by")
@@ -79,6 +80,29 @@ def _with_heard(outcome, heard, names):
     return outcome
 
 
+class _TooLong(BaseException):
+    pass
+
+
+@contextmanager
+def _limited(seconds):
+    """Give up work that runs for more than `seconds`, where the system can interrupt it."""
+    if not hasattr(signal, "setitimer") or threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def stop(signum, frame):
+        raise _TooLong
+
+    before = signal.signal(signal.SIGALRM, stop)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, before)
+
+
 class Recompile:
     """Every trial compiles the whole program."""
 
@@ -88,8 +112,18 @@ class Recompile:
         self.source, self.line, self.skipped = source, line, tuple(skipped)
         self.folder, self.name, self.read = folder, name, read
         self.trials = 0
+        self.abandoned = 0
 
     def trial(self, lines, probe=False):
+        try:
+            with _limited(TRIAL_LIMIT):
+                return self.compiled(lines, probe)
+        except _TooLong:
+            self.abandoned += 1
+            outcome = {"ok": False, "col": 0, "row": self.line, "message": "That took too long to check.", "hint": ""}
+            return _with_heard(outcome, Heard(), []) if probe else outcome
+
+    def compiled(self, lines, probe):
         self.trials += 1
         source = with_sentence(self.source, self.line, lines, self.skipped)
         if probe:
@@ -111,6 +145,10 @@ class Recompile:
 
     def session(self, search):
         return search(self)
+
+    def gave_up(self):
+        """How many trials were given up as too slow: what they would have shown is not known."""
+        return self.abandoned
 
 
 def _finish(compiler, steps):
@@ -142,6 +180,9 @@ class Checkpoint(Recompile):
         self.full = Recompile(self.source, self.line, self.folder, self.name, self.read, self.skipped)
         self.reached = False
         self.forked = 0
+
+    def gave_up(self):
+        return self.abandoned + self.full.abandoned
 
     @staticmethod
     def possible():
@@ -334,12 +375,16 @@ class Checkpoint(Recompile):
             raise _Child(list(lines), probe, write_end)
         os.close(write_end)
         data = bytearray()
-        until = time.monotonic() + WAIT
+        until = time.monotonic() + TRIAL_LIMIT
         try:
             while True:
                 ready, _, _ = select.select([read_end], [], [], max(0.0, until - time.monotonic()))
                 if not ready:
                     os.kill(pid, signal.SIGKILL)
+                    self.abandoned += 1
+                    outcome = {"ok": False, "col": 0, "row": self.line, "message": "That took too long to check.",
+                               "hint": "", "words": {}, "marks": {}}
+                    data = bytearray(json.dumps(outcome).encode("utf-8"))
                     break
                 chunk = os.read(read_end, 65536)
                 if not chunk:

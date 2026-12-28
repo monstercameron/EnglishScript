@@ -328,6 +328,8 @@ def _current_getter(record):
 
 
 def _parse_query(stripped):
+    if not re.search(r"'s [a-z][a-z0-9 ]*? as (?:of|known on|recorded on) ", _without_strings(stripped), re.I):
+        return None
     match = _BIND.fullmatch(stripped)
     if match:
         variable, owner, prop_name, effective, recorded, fallback = match.groups()
@@ -381,7 +383,7 @@ def dated(source):
 
 def _read_in_brackets(line, find_property):
     """A dated reading in brackets is a value like any other, wherever the brackets stand."""
-    outside = _without_strings(line)
+    outside = _code_and_fill_ins(line)
     for match in reversed(list(_IN_BRACKETS.finditer(line))):
         owner, name, effective, recorded, fallback = match.groups()
         if outside[match.start()] != '(' or not (effective or recorded):

@@ -245,12 +245,12 @@ class BandsOnAJudgesChance(Base):
         self.assertEqual(run(source, judge=judging(0.705)), ["after"])
 
     def test_a_changed_chance_is_a_percentage_like_any_other(self):
-        source = self.BANDS.format(change="  Set the anger to 150%.\n", last="more than 70%")
+        source = self.BANDS.format(change="  Set the anger to 150%.\n", last="70% to 100%")
         warnings = [p.message for p in lint(source) if p.kind == "warning"]
         self.assertNotIn("This sentence is never reached: the one before it always leaves.", warnings)
         source = LETTER + ('Let the p be 50%.\nTo work out the band (text) of a chance (percent):\n'
                            '  Choose the answer by the chance:\n    For less than 30%, use "low".\n'
-                           '    For 30% to 70%, use "middle".\n    For more than 70%, use "high".\n'
+                           '    For 30% to 70%, use "middle".\n    For 70% to 100%, use "high".\n'
                            'Say the band of the p.')
         self.refuses(source, 'needs a final "Otherwise, use ..." row')
 

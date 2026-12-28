@@ -220,15 +220,18 @@ def _bind(c, line, name, tokens, kind, sources, what, fails=False):
     return slot
 
 
-def _worked_out(c, line, slot, name, kind, sources, fails=False):
+def _worked_out(c, line, slot, name, kind, sources, fails=False, shown=()):
+    """`shown` are values that are only told of in what the forecast says about itself."""
+    from ._dependencies import recorded
     from ._private_flow import note_failable
     from .prover import SAssign, SMayFail, SSeq, SUnknown
 
-    made = SAssign("var", slot, None, SUnknown(kind, "the answer of a forecast"), line, name=name, val_type=kind)
+    answer = recorded(SUnknown(kind, "the answer of a forecast"), *sources, *shown)
+    made = SAssign("var", slot, None, answer, line, name=name, val_type=kind)
     if not fails:
         return SSeq((made,))
     note_failable(c, tuple(sources))
-    return SSeq((SMayFail("a forecast can fail", line), made))
+    return SSeq((recorded(SMayFail("a forecast can fail", line), *sources, *shown), made))
 
 
 def _without_effects(c, line, effects, what):
@@ -395,7 +398,8 @@ def forecast(c, s):
         fields.append(("workings", json.dumps(workings)))
         env.vars[slot] = _record(kind, fields)
 
-    execute.sym = _worked_out(c, line, slot, name, kind, sources, fails=True)
+    shown = [value for row in rows for _, _, value in row["terms"] if value is not None]
+    execute.sym = _worked_out(c, line, slot, name, kind, sources, fails=True, shown=shown)
     return execute
 
 

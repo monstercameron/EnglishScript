@@ -971,6 +971,11 @@ def _symbol_advice(text, pos, line):
         lone = _lone_quote(text, text.rindex('"'), line, len(text))
         if "opening" in lone.message:
             return lone.message, lone.hint, "quotes", lone.col, 1, None
+    if ch == "$" and nxt == "-":
+        digits = re.match(r"\$-([\d,]*\d(?:\.\d+)?)?", text[pos:])
+        amount = digits[1] or "1"
+        return ('The minus of an amount of money is written before the "$".', f'Write "-${amount}".', "marks", pos,
+                len(digits[0]), swap(line, pos, pos + len(digits[0]), f"-${amount}") if digits[1] else None)
     if ch == "!" and nxt == "=":
         return ('EnglishScript doesn\'t use "!=".',
                 'To test that two values differ, write "is not": "If the count is not 3:".', "symbols", pos, 2, None)

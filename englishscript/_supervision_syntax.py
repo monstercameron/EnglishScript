@@ -73,11 +73,12 @@ def statement(c, s):
     def step(env):
         supervise(env, plan)
 
-    from .prover import SSeq
-    strand_syms = tuple(SSeq(tuple(getattr(st, "sym", None) for st in wsteps)) for _, _, wsteps in workers)
-    if on_run_out:
-        strand_syms = strand_syms + (SSeq(tuple(getattr(st, "sym", None) for st in on_run_out)),)
-    step.sym = SOpaque('"Supervise workers"' if several else '"Supervise worker"', line, strand_syms)
+    from .prover import SDetached, SSeq
+    bodies = [wsteps for _, _, wsteps in workers] + ([on_run_out] if on_run_out else [])
+    strand_syms = tuple(SSeq(tuple(getattr(st, "sym", None) for st in body)) for body in bodies)
+    followed = None if any(None in strand.steps for strand in strand_syms) else SSeq(
+        tuple(SDetached(strand.steps, line) for strand in strand_syms))
+    step.sym = SOpaque('"Supervise workers"' if several else '"Supervise worker"', line, strand_syms, followed)
     step.line = line
     return step
 

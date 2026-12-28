@@ -2053,7 +2053,7 @@ def _format_val(val, type_):
         sym, _ = currencies[type_]
         sign = "-" if val < 0 else ""
         return f"{sign}{sym}{_dec(abs(val))}" if sym else f"{sign}{_dec(abs(val))} {type_}"
-    if type_ == "number" and isinstance(val, Fraction):
+    if (type_ == "number" or str(type_).startswith("\0measure:")) and isinstance(val, Fraction):
         return _dec(val)
     if type_ == "date" and isinstance(val, (int, Fraction)):
         ordinal = Fraction(val)
@@ -10901,6 +10901,18 @@ class Verifier:
             )
         return ProofResult("holds", nf_line, "holds")
 
+    def _never_fails(self, proc, owner_label, nf_line):
+        """The verdict on `This verb never fails.`, which what the verb sets off can also break."""
+        from . import _set_off_fails
+        result = self._finalize_never_fails(owner_label, nf_line)
+        why = _set_off_fails.of(self, proc) if result.status == "holds" else None
+        if why is None:
+            return result
+        return ProofResult("unknown", nf_line, f"I can't tell whether {owner_label} never fails: {why}.",
+                           hint="A promise about what it sets off can't be given yet: take the promise away, "
+                                "or make what is set off unable to fail.",
+                           teach="promise_unknown")
+
     def _setup_decreases(self, owner, base_states):
         dec_line = getattr(owner, "decreases_line", None)
         if dec_line is None:
@@ -11049,7 +11061,7 @@ class Verifier:
                     ))
                 return
             if nf_line is not None:
-                self.results.append(self._finalize_never_fails(f'"{proc.verb}"', nf_line))
+                self.results.append(self._never_fails(proc, f'"{proc.verb}"', nf_line))
             if dec_line is not None:
                 dres = self._finalize_decreases(f'"{proc.verb}"')
                 if dres is not None:
@@ -11268,7 +11280,7 @@ class Verifier:
                 ))
                 return out_res
             if need_nf:
-                nf_res = self._finalize_never_fails(f'"{member.name}" in {provider_name}', impl_line)
+                nf_res = self._never_fails(impl, f'"{member.name}" in {provider_name}', impl_line)
                 if nf_res.status != "holds":
                     nf_res.message = f'{provider_name} does not fulfill {contract_name}: {nf_res.message}'
                     out_res.append(nf_res)
@@ -11383,11 +11395,8 @@ class Verifier:
             states = filtered
         return self._dedup_states(states)
 
-    def _verify_reaction(self, shared_kind, sym_body, line):
-        if not self._contains_obligation(sym_body) and not self.check_rules:
-            return
-        self.active_proc = None
-        self.in_top_level = False
+    def _reaction_state(self, shared_kind):
+        """A state with one thing of the kind, where a "Whenever" or a "Keep each" about it starts."""
         st = PathState()
         self._preload_world(st)
         if shared_kind is not None:
@@ -11402,6 +11411,35 @@ class Verifier:
                 st.thing_kinds[ptid] = part_kind
                 st.thing_labels[ptid] = display
                 st.env[slot] = ("thing", ptid)
+        return st
+
+    def _keeper_state(self, entry):
+        """Where a kept property starts, and the sentence that gives it its value."""
+        kind_name, fname, thing_slot, expr_sym, ftype, expr_text, line = entry
+        if thing_slot is not None:
+            st = PathState()
+            self._preload_world(st)
+            target_sym = SConst(thing_slot, kind_name)
+        else:
+            K = self.compiler.kinds.get(kind_name)
+            st = PathState()
+            self._preload_world(st)
+            tid = f"role:{K.word if K else kind_name}"
+            st.thing_kinds[tid] = kind_name
+            st.thing_labels[tid] = nice_label(K.word if K else kind_name)
+            st.env[kind_name] = ("thing", tid)
+            st.role_names = [kind_name]
+            target_sym = SVar(kind_name, K.word if K else kind_name, kind_name)
+        assign_step = SAssign("field", target_sym, fname, expr_sym, line,
+                              thing_kind=kind_name, val_type=ftype, expr_text=expr_text)
+        return st, (assign_step,)
+
+    def _verify_reaction(self, shared_kind, sym_body, line):
+        if not self._contains_obligation(sym_body) and not self.check_rules:
+            return
+        self.active_proc = None
+        self.in_top_level = False
+        st = self._reaction_state(shared_kind)
         try:
             self._exec_steps(sym_body, [st])
         except _CantTell as cant:
@@ -11434,27 +11472,14 @@ class Verifier:
                         teach="promise_unknown",
                     ))
         if self.check_rules:
-            for kind_name, fname, thing_slot, expr_sym, ftype, expr_text, line in getattr(self.compiler, "keepers_sym", ()):
+            for entry in getattr(self.compiler, "keepers_sym", ()):
                 self.active_proc = None
                 self.in_top_level = False
-                st = PathState()
-                self._preload_world(st)
-                if thing_slot is not None:
-                    target_sym = SConst(thing_slot, kind_name)
-                else:
-                    K = self.compiler.kinds.get(kind_name)
-                    tid = f"role:{K.word if K else kind_name}"
-                    st.thing_kinds[tid] = kind_name
-                    st.thing_labels[tid] = nice_label(K.word if K else kind_name)
-                    st.env[kind_name] = ("thing", tid)
-                    st.role_names = [kind_name]
-                    target_sym = SVar(kind_name, K.word if K else kind_name, kind_name)
-                assign_step = SAssign("field", target_sym, fname, expr_sym, line,
-                                      thing_kind=kind_name, val_type=ftype, expr_text=expr_text)
+                st, steps = self._keeper_state(entry)
                 try:
-                    self._exec_steps((assign_step,), [st])
+                    self._exec_steps(steps, [st])
                 except _CantTell:
-                    self._mark_rules_unknown_for_prop(kind_name, fname)
+                    self._mark_rules_unknown_for_prop(entry[0], entry[1])
         self._verify_compensators()
 
     def _verify_compensators(self):

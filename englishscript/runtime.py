@@ -761,7 +761,8 @@ class World:
             before = {id(thing): (fields, marks) for thing, fields, marks, _ in states}
             for items in list(self.things.values()):
                 for thing in items:
-                    if before.get(id(thing)) != (thing.fields, thing.marks):
+                    old = before.get(id(thing))
+                    if old is None or old[1] != thing.marks or not _untouched(thing.fields, old[0]):
                         self.remember(thing)
 
     def mark(self, thing, mark, on):
@@ -1377,10 +1378,11 @@ class World:
     def _check_rules(self, states):
         """The never/always rules of every thing whose properties an event changed."""
         for thing, fields, marks, _ in sorted(states, key=lambda state: state[0].serial):
-            if thing.removed or thing.fields == fields and thing.marks == marks:
+            same = _untouched(thing.fields, fields)
+            if thing.removed or same and thing.marks == marks:
                 continue
             for rule in self.rules_for(thing.kind):
-                if thing.fields == fields and not hasattr(rule, "remember"):
+                if same and not hasattr(rule, "remember"):
                     continue
                 if not rule.fn(self, thing):
                     raise EnglishError(f'That would break a rule: "{rule.text}"', stage="run", recoverable=True,
@@ -1506,6 +1508,7 @@ class HeldChanges:
         self.outside = None  # what others could change, as it was when these changes were last taken out
         self.clashed = set()  # keys of what history rules remember that others have changed since it was learned here
         self.parent = parent  # the holding "Try:" this strand was started inside, whose changes these sit on
+        self.changed_before = world.changed  # whether the turn had changed something without these
         self.look()
 
     def look(self):
@@ -1649,6 +1652,14 @@ class HeldChanges:
         """Put the world back as it was before this strand's changes, for good."""
         self.put_outside()
         self.leave_parent()
+        self.not_settled()
+
+    def not_settled(self):
+        """What is held or dropped is no change for "Whenever everything has settled:" to follow."""
+        hold = self
+        while hold.parent is not None:
+            hold = hold.parent
+        self.world.changed = hold.changed_before
 
     def into_parent(self):
         """Keep these changes as the enclosing hold's own, to be applied or dropped with its."""
@@ -1676,9 +1687,20 @@ class HeldChanges:
             self.parent.enter()
         self.clashed.update(change[1] for change in self.kept
                             if change[0] == "past" and self.world.past.get(change[1]) != self.past.get(change[1]))
+        self.changed_before = self.world.changed
         self.look()
         self.apply(self.kept)
         self.kept = []
+
+    def keep_up(self):
+        """Work the kept values out again from what the strand sees, now that its changes are back."""
+        world = self.world
+        if world.keepers:
+            outer, world.hold = world.hold, self
+            try:
+                world.keep()
+            finally:
+                world.hold = outer
 
     def seen_now(self):
         world = self.world
@@ -1781,6 +1803,7 @@ class HeldChanges:
         learned = {change[1]: change[2] for change in changes if change[0] == "past" and change[1] in self.clashed}
         changes = [change for change in changes if change[0] != "past" or change[1] not in self.clashed]
         self.put_outside()
+        self.not_settled()
         if stuck is not None:
             self.drop_steps()
             self.refund_charges({})
@@ -1798,7 +1821,8 @@ class HeldChanges:
             world.remember_changes(states)
             for key, memory in learned.items():
                 world.past[key] = remembered_too(world.past.get(key), memory)
-            world.changed = True
+            if changes or learned:
+                world.changed = True
             later, self.later = self.later, []
             for start in later:
                 start()
@@ -1806,6 +1830,7 @@ class HeldChanges:
                 world.react(before, self.fired - self.stale.keys(), self.stale)
         except EnglishError:
             restore()
+            self.not_settled()
             if begun is not None:
                 world.strands.put_back(begun)
             self.drop_steps()
@@ -1992,6 +2017,7 @@ class Strands:
             hold.drop_steps()
             hold.refund_charges({})
             hold.put_outside()
+            hold.not_settled()
 
     # Going on -------------------------------------------------------------------
 
@@ -2022,6 +2048,8 @@ class Strands:
         if hold is not None:
             hold.enter()
         try:
+            if hold is not None:
+                hold.keep_up()
             return bool(test())
         except EnglishError as error:
             strand.resume = ("throw", error)
@@ -2077,6 +2105,11 @@ class Strands:
         put_back = world.snapshot(world.globals) if strand.supervised_owner else None
         try:
             with _sandbox.turn(world):
+                if hold is not None and how != "throw":
+                    try:
+                        hold.keep_up()
+                    except EnglishError as error:
+                        how, value = "throw", error
                 if how == "throw":
                     wait = strand.coro.throw(value)
                 else:
@@ -2104,6 +2137,7 @@ class Strands:
             self.current = None
             if strand.hold is not None:
                 strand.hold.leave()
+                strand.hold.not_settled()
         if strand.done:
             self.strands.remove(strand)
             strand.revision_pins.clear()

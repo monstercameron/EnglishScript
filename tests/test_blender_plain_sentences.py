@@ -1,14 +1,34 @@
+import json
+import random
+import re
+import shutil
+import subprocess
+import tempfile
 import unittest
+from fractions import Fraction
+from pathlib import Path
 
-from englishscript import lint
+from englishscript import compile_file, lint, web_targets
 from englishscript.compiler import compile_source
 from englishscript.lexer import EnglishError
+from englishscript.native.build import NativeBuildError, _find_compiler
+from englishscript.native.c_program import build_c_program
+from englishscript.prover import _format_val
+from englishscript.runtime import fmt
 
 SHOP = "A shop has a title (text), a motto (text) and some errands (list of text).\n"
 FIG = ('There is a shop called Fig whose title is "f", whose errands is an empty list of text '
        'and whose motto is "".\n')
 NUT = ('There is a shop called Nut whose title is "n", whose errands is a list of "go" '
        'and whose motto is "go".\n')
+
+
+def have_compiler():
+    try:
+        _find_compiler(None)
+    except NativeBuildError:
+        return False
+    return True
 
 
 def said(source):
@@ -166,6 +186,81 @@ class NamedSentenceTests(unittest.TestCase):
 
     def test_a_missing_kind_can_be_declared_without_properties(self):
         self.assertIn('"A band is a kind of thing."', refusal("A band can be playing.\n"))
+
+
+class ElsewhereMeasureTests(unittest.TestCase):
+    def test_a_measure_that_four_places_cannot_hold_stays_a_fraction(self):
+        source = "A metre is a unit of length.\nSay (100 metres) / 3.\nSay (1234567 metres) / 100.\n"
+        self.assertEqual(said(source), ["100/3", "12,345.67"])
+
+    def test_a_counterexample_writes_a_measure_as_it_writes_a_number(self):
+        self.assertEqual(_format_val(Fraction(1234567, 100), "\0measure:length=1"), "12345.67")
+
+    @unittest.skipUnless(shutil.which("osascript"), "no JavaScript engine")
+    def test_a_web_page_says_measures_as_the_interpreter_does(self):
+        source = next(text for text in vars(web_targets).values()
+                      if isinstance(text, str) and "export class Rat {" in text)
+        rat = source[source.index("export class Rat {"):source.index("export class UndoLog")].replace("export ", "")
+        helpers = "".join(re.search(rf"function {name}\(.*?\n}}\n", source, re.S)[0] for name in ("_gcd", "_groupInt"))
+        chance = random.Random(428)
+        cases = [(chance.choice((0, 1, chance.randrange(10 ** 15))) * chance.choice((1, -1)),
+                  chance.choice((1, 3, 16, 625, 10_000, 20_000, 720_000, chance.randrange(1, 10 ** 6))))
+                 for _ in range(500)]
+        script = (helpers + rat + f"const cases = {json.dumps([[str(a), str(b)] for a, b in cases])};\n"
+                  'cases.map(([a, b]) => new Rat(BigInt(a), BigInt(b)).fmt("\\u0000measure:length=1", {})).join("\\n")')
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "fmt.js"
+            path.write_text(script, encoding="utf-8")
+            ran = subprocess.run(["osascript", "-l", "JavaScript", str(path)], capture_output=True, text=True, timeout=60)
+        self.assertEqual(ran.stdout.splitlines(), [fmt(Fraction(a, b), "\0measure:length=1") for a, b in cases])
+
+
+class UpgradedListTests(unittest.TestCase):
+    RENAME = [
+        "A door has a needs (number) and a log (list of at most 2 text).",
+        "There is a door called Vault whose needs is 1.",
+        'Add "a" to Vault\'s log.',
+        'Add "a" to Vault\'s log.',
+        "A revision called w for door:",
+        "  Rename log to marks.",
+        "Install w.",
+    ]
+
+    def add(self, name):
+        return ["Try:", f'  Add "a" to Vault\'s {name}.', "If that fails:", '  Say "{the problem}".']
+
+    def test_a_limit_is_named_as_the_property_is_named_now(self):
+        for more, name in (([], "marks"), (["Restore door to the original."], "log")):
+            source = "\n".join(self.RENAME + more + self.add(name)) + "\n"
+            self.assertEqual(said(source),
+                             [f'That would break a rule: "A door\'s {name} can contain at most 2 items."'])
+
+    def test_a_revision_that_adds_a_list_says_what_to_write_instead(self):
+        for type_ in ("list of text", "list of at most 1 text, if any", "set of numbers", "map of text to number"):
+            source = f"A door has a needs (number).\nA revision called w for door:\n  Add a log ({type_}).\nInstall w.\n"
+            with self.assertRaises(EnglishError) as refused:
+                said(source)
+            self.assertIn("A shape revision can't add a list, a set or a map", str(refused.exception))
+
+
+@unittest.skipUnless(have_compiler(), "no C compiler")
+class BuiltMeasureTests(unittest.TestCase):
+    def test_a_built_program_says_measures_as_the_interpreter_does(self):
+        chance = random.Random(428)
+        lines = ["A metre (plural metres) is a unit of length.", "Let huge be 1,000,000,000,000 * 1,000,000,000,000."]
+        for at in range(300):
+            top = chance.choice((0, 1, 10 ** chance.randrange(1, 15), chance.randrange(10 ** 12)))
+            bottom = chance.choice((1, 2, 3, 7, 16, 100, 625, 10_000, 100_000, 720_000, chance.randrange(1, 10 ** 6)))
+            times = chance.choice(("", " * huge"))
+            sign = chance.choice(("", "-"))
+            lines += [f"Let m{at} be ({sign}{top} metres){times} / {bottom}.", f'Say "{{m{at}}} or {{m{at} * 3}}".']
+        with tempfile.TemporaryDirectory() as folder:
+            path, built = Path(folder) / "program.english", Path(folder) / "program"
+            path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            build_c_program(compile_file(path), built, source_name=str(path), optimize="O1")
+            told = said(path.read_text(encoding="utf-8"))
+            ran = subprocess.run([str(built)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(ran.stdout.splitlines(), told)
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 
 import re
 
-from .compiler import article, pluralize
+from .compiler import article, older_plural, pluralize
 from .lexer import EnglishError
 
 
@@ -118,7 +118,8 @@ def _replace_counts(text, relationships):
         target_plural = _name(prefix["kind"])
         candidates = []
         for (target, verb), (field, _) in relationships.items():
-            if target_plural != _name(pluralize(target)):
+            older = older_plural(target.lower())
+            if target_plural not in (_name(pluralize(target)), older and _name(older)):
                 continue
             verb_pattern = re.compile(
                 rf"\s+(?P<verb>{re.escape(verb)})(?=\s+(?:is|are|and|or|plus|minus|times|divided|"

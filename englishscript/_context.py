@@ -288,7 +288,9 @@ class Graph:
                     self._edge(owner, node, "writes", line)
 
     def _calls(self):
-        made = [(summary, self.records.lines.get(key)) for summary, keys in self.records.sites.items() for key in keys]
+        performed = {summary for summary, _, _ in self.records.performs.values()}
+        made = [(summary, self.records.lines.get(key)) for summary, keys in self.records.sites.items()
+                if summary not in performed for key in keys]
         made += [(callee.summary, line) for callee, line in self.c.calls_made]
         for summary, line in made:
             if line is None:
@@ -340,15 +342,15 @@ class Graph:
                     self._edge(contract.identity, found.identity, "may call", found.line, False,
                                "it runs when that provider is the one in use")
 
-    def _performs(self, line):
-        """A verb held as a value is performed on `line`: any verb used as a value may be the one."""
-        owner = self._owner(line)
-        for summary in dict.fromkeys((*self.records.held, *self.records.taken)):
-            found = self.by_summary.get(summary)
-            if found is not None:
-                self._edge(owner, found.identity, "may call", line, False,
-                           "it is the verb performed there, which may be any verb used as a value")
-        self._gap(f"line {line.number} performs a verb held as a value, and which one is not followed", line, owner)
+    def _performs(self):
+        """A verb held as a value is performed: any that can be there may be the one."""
+        for summary, line, _ in self.records.performs.values():
+            owner = self._owner(line)
+            for each in summary.stands_for:
+                found = self.by_summary.get(each)
+                if found is not None:
+                    self._edge(owner, found.identity, "may call", line, False, "it may be the verb performed there")
+            self._gap(f"line {line.number} performs a verb held as a value, and which one is not followed", line, owner)
 
     def _rules(self):
         for found in self.declarations:
@@ -388,14 +390,13 @@ class Graph:
             self._claim(rule.line, rule.owner)
 
     def _gaps(self):
+        self._performs()
         for sources in self.records.edges.values():
             for source in sources:
                 if source[0] != "unknown" or "timing" in source[2]:
                     continue
                 line = self.records.lines.get(source[1])
-                if line is not None and source[2].startswith("indirectcall"):
-                    self._performs(line)
-                elif line is not None:
+                if line is not None:
                     self._gap(f"line {line.number} uses {source[2]}", line, self._owner(line))
         called = {edge["to"] for edge in self.edges.values() if edge["type"] in ("calls", "may call")}
         for found in self.declarations:

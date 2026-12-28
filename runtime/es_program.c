@@ -388,6 +388,18 @@ static esv show_exact_big(esv value) {
     return out;
 }
 
+static esv plain_ratio(esv value) {
+    char text[64];
+    if (value.tag != ES_NUMBER) return show_exact_big(value);
+    if (value.den == 1) snprintf(text, sizeof text, "%lld", (long long)value.u.num);
+    else snprintf(text, sizeof text, "%lld/%u", (long long)value.u.num, value.den);
+    return es_words(text);
+}
+
+static esv show_measure(esv value) {
+    return es_is_whole(es_multiply(value, es_int(10000))) ? show_number(value) : plain_ratio(value);
+}
+
 static esv show_set(esv value) {
     size_t count = value.u.object->count;
     if (!count) return es_text("", 0);
@@ -436,7 +448,7 @@ esv es_show(esv value, char type) {
             esv parts[] = {show_number(es_multiply(value, es_int(100))), es_words("%")};
             return es_join(parts, 2);
         }
-        if (type == 'M' && value.tag == ES_BIG) return show_exact_big(value);
+        if (type == 'M') return show_measure(value);
         if (type != 'n' && type != 'u') return es_units_show(value, type);
         return show_number(value);
     default: abort();
@@ -647,14 +659,6 @@ static bool place_in(esv list, esv place, size_t *at) {
     if (place.tag != ES_NUMBER || place.den != 1 || place.u.num < 1 || (uint64_t)place.u.num > list.u.object->count) return false;
     *at = (size_t)place.u.num - 1;
     return true;
-}
-
-static esv plain_ratio(esv value) {
-    char text[64];
-    if (value.tag != ES_NUMBER) return show_exact_big(value);
-    if (value.den == 1) snprintf(text, sizeof text, "%lld", (long long)value.u.num);
-    else snprintf(text, sizeof text, "%lld/%u", (long long)value.u.num, value.den);
-    return es_words(text);
 }
 
 static esv counted(size_t count) {

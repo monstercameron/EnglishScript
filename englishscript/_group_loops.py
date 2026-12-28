@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from .compiler import article, is_hashable_type, pluralize
+from .compiler import article, is_hashable_type, older_plural, pluralize
 from .lexer import EnglishError
 
 
@@ -77,6 +77,7 @@ class _Declared:
 
     def __init__(self, source, header):
         self.plurals = {}
+        self.stated = set()
         self.parents = {}
         self.fields = {}
         self.private = set()
@@ -103,6 +104,8 @@ class _Declared:
 
     def _describe(self, match):
         kind = _name(match["kind"])
+        if match["plural"]:
+            self.stated.add(kind)
         if match["plural"] or kind not in self.plurals:
             self.plurals[kind] = _name(match["plural"] or pluralize(kind))
         if match["parent"]:
@@ -135,7 +138,8 @@ class _Declared:
         expression = _name(re.sub(r'"[^"]*"', '""', expression))
         found = []
         for kind, plural in self.plurals.items():
-            found.append((plural, lambda kind=kind: kind))
+            older = None if kind in self.stated else older_plural(kind)
+            found.extend((word, lambda kind=kind: kind) for word in (plural, older) if word)
         for name in {*self.before, *self.after} - set(seen):
             value = self.before.get(name, self.after.get(name))
             found.append((name, lambda name=name, value=value: self.held_kind(value, (*seen, name))))

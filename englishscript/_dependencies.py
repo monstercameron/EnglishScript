@@ -30,7 +30,7 @@ RECORDED = frozenset("""
     SCond SBetween SMustSucceed SAtomic SMethodOrigin SHasOrigin SOutput STry SFilter SQuant SRowOf
     SSeedRandom SDrawInt SDrawChance SPick SShuffle
     SReadAs SConvert SMapGet SMapLit SRealRound SEachValue SOrdered SIsOrdered SExtract SAnswer SOldField SFind
-    SJudge SThingGroup SSuppose
+    SJudge SThingGroup SSuppose SIndirectCall
 """.split())
 STRANDS = frozenset(("At the same time", "Whichever finishes first", "For each ... at the same time"))
 UNKNOWN_VALUES = frozenset(("SUnknown",))
@@ -89,10 +89,11 @@ def _children(node):
     return [getattr(node, name) for name in names]
 
 
-def _is_followed(performed):
-    """Is every verb this "Perform" can run known? Then each one is recorded as a call of its own."""
-    targets = getattr(performed, "detail", {}).get("targets")
-    return bool(targets) and all(getattr(each, "summary", None) is not None for each in targets)
+def recorded(node, *read):
+    """Say that what this node does or gives comes only from what the sentence notes that it reads, through the
+    values in `read`, and that it changes only what the sentence notes that it changes."""
+    from .prover import detailed
+    return detailed(node, recorded=tuple(getattr(each, "sym", each) for each in read))
 
 
 def _strands_are_followed(block):
@@ -127,6 +128,7 @@ class Records:
         self.revised = []
         self.homes = {}
         self.touched = []
+        self.ran, self.asked, self.through, self.made, self.units = [], [], [], [], []
         self.reactions = []
         self.kept = set()
         self.settled = []
@@ -135,6 +137,9 @@ class Records:
         self.indexed = None
         self.strands = []
         self.open_strands = []
+        self.definitions = set()
+        self.leaning = []
+        self.performs = {}
 
     def edge(self, target, source, line, read_line=None):
         if target != source:
@@ -163,6 +168,54 @@ class Records:
         for source in sources:
             self.edge(("answer", summary), source, line)
 
+    def defined(self, c, summary, name, read, syms, line):
+        """A definition of one sentence, such as an adjective: its answer is what it reads, and wherever that can
+        fail, so can the sentence that uses it."""
+        self.defines(summary, name, read.marks.deps, line)
+        fails = ("fails", summary)
+        self.rests_on(fails, read.left.deps, line)
+        if self.survey(c, syms)[2]:
+            self.rests_on(fails, read.marks.deps, line)
+        self.lean(fails, read, line)
+
+    def definition_used(self, flow, summary):
+        """A definition is no verb, so nothing else says that using it may fail."""
+        self.definitions.add(summary)
+        if flow.frame is not None:
+            flow.frame.left |= depends_on(("fails", summary))
+
+    def lean(self, token, frame, line):
+        """Remember the definitions that `frame` uses: if one of them can fail, `token` rests on all that is read
+        there, since that says which thing it is asked about."""
+        used = [place[1] for place in frame.left.deps if place[0] == "fails" and place[1] in self.definitions]
+        for summary in used:
+            self.leaning.append((token, summary, frame.marks.deps, line))
+        return bool(used)
+
+    def can_fail(self, summary):
+        """Does anything decide whether this fails?"""
+        waiting, seen = [("fails", summary)], set()
+        while waiting:
+            place = waiting.pop()
+            if place in seen:
+                continue
+            if place[0] not in ("fails", "ends", "stops", "strands"):
+                return True
+            seen.add(place)
+            waiting.extend(self.edges.get(place, ()))
+        return False
+
+    def settle_leaning(self):
+        waiting = self.leaning
+        while waiting:
+            failing = {summary for summary in {each[1] for each in waiting} if self.can_fail(summary)}
+            if not failing:
+                return
+            for token, summary, sources, line in waiting:
+                if summary in failing:
+                    self.rests_on(token, sources, line)
+            waiting = [each for each in waiting if each[1] not in failing]
+
     def survey(self, c, node):
         """What `node` is made of that isn't recorded: (a value nobody can follow, a sentence that may do anything,
         whether it can stop)."""
@@ -179,6 +232,11 @@ class Records:
             pass
         elif not (name.startswith("S") and name[1:2].isupper()):
             pass
+        elif "recorded" in getattr(node, "detail", {}):
+            children = node.detail["recorded"]
+            stops = name == "SMayFail"
+            if None in children:
+                value = "a value this check can't follow"
         elif name in UNKNOWN_VALUES:
             detail = getattr(node, "detail", {})
             if not (node.nested or "exact" in detail or "calendar" in detail and not c.clock_varies):
@@ -192,8 +250,6 @@ class Records:
             stops, children = True, (*node.exprs, node.detail["seconds"], node.detail["cond"])
         elif name == "SPromise":
             children = ()
-        elif name == "SIndirectCall" and _is_followed(node):
-            pass
         elif name == "SNoop":
             line = getattr(node, "line", None)
             tag = getattr(node, "detail", {}).get("sentence")
@@ -303,8 +359,12 @@ class Records:
         if timed is not None and (timed.waits or timed.lets_others_work):
             self.takes_time(getattr(owner, "summary", None), frame.marks.deps, line)
         writes = [place for place in frame.writes if place[0] in ("field", "things")]
+        token = ("stops", self.key(line))
+        if not frame.caught and self.lean(token, frame, line):
+            frame.left |= depends_on(token)
+            if fails is not None:
+                self.edge(fails, token, line)
         if doing or not frame.caught and (stops or writes):
-            token = ("stops", self.key(line))
             frame.superseded = frozenset(place for place in frame.marks.deps if place[0] == "stops")
             for earlier in frame.superseded:
                 self.edge(token, earlier, line)
@@ -359,12 +419,15 @@ class Records:
         if summary not in self.taken:
             self.taken.append(summary)
 
-    def perform(self, arguments, pc, line):
-        for sources in arguments:
-            for source in (*sources, *pc):
-                self.edge(("indirect-argument",), source, line)
-        for source in pc:
-            self.edge(("indirect-runs",), source, line)
+    def performed(self, owner, given, name, count, line):
+        """What stands for the verbs that a "Perform" in `owner` can run, until `link` finds which they are."""
+        key = self.key(line), name
+        if key not in self.performs:
+            self.performs[key] = (_marks.Summary(), line, [])
+        summary, _, ways = self.performs[key]
+        ways.append((owner, given))
+        self.declare(summary, name, ["value"] if count == 1 else [f"value in place {at + 1}" for at in range(count)])
+        return summary
 
     def link(self, c):
         """Join what is only known once every body is compiled: providers, verbs as values, rules that stop."""
@@ -377,6 +440,9 @@ class Records:
             if stops or checked:
                 for source in (*sources, *(("field", kind, "*") for kind in checked)):
                     self.edge(token, source, line)
+        for summary, _, ways in self.performs.values():
+            summary.stands_for = list(dict.fromkeys(
+                verb for owner, given in ways for verb in c.passed_verbs.may_run(c, self.held, owner, given)))
         for summary in list(self.roles):
             for impl in summary.stands_for:
                 self.edge(("answer", summary), ("answer", impl), None)
@@ -387,12 +453,8 @@ class Records:
                 self.calls.setdefault(summary, {})[impl] = True
                 for role, other in zip(self.roles.get(summary, ()), self.roles.get(impl, ())):
                     self.edge(("param", impl, other), ("param", summary, role), None)
-        for summary in self.taken:
-            self.edge(("indirect-answer",), ("answer", summary), None)
-            self.edge(("runs", summary), ("indirect-runs",), None)
-            for role in self.roles.get(summary, ()):
-                self.edge(("param", summary, role), ("indirect-argument",), None)
         self.join_strands()
+        self.settle_leaning()
         for place in {source for sources in self.edges.values() for source in sources}:
             if place[0] in ("answer", "fails") and place[1] not in self.named and not place[1].stands_for:
                 if place[0] == "answer":
@@ -586,9 +648,7 @@ class Records:
             return f"whether the sentence on line {line.number} goes through"
         if sort == "anywhere":
             return "what something not recorded may have changed"
-        if sort == "unknown":
-            return place[2]
-        return "what a verb used as a value is given or answers"
+        return place[2]
 
     def shared(self, steps):
         """What to add when a path goes into a definition's answer and out through what one of its calls gave."""
@@ -623,6 +683,7 @@ def group_read(c, kind, link=None):
 
 def mark_read(c, kind, adjective):
     """What asking a stored adjective reads: nothing for one worked out, whose definition says."""
+    c.dependencies.asked.append((c.line, adjective))
     if not (adjective.stored or adjective.local):
         return _marks.CLEAN
     return depends_on(*(("mark", each, adjective.mark or adjective.name) for each in _family(c, kind)))

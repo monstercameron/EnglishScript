@@ -55,13 +55,12 @@ REFUSALS = (
     (r"A fill-in can't contain quotes", "opinion", "map, comparison"),
 )
 
-UNRECORDED = ("generator, passed verb, look ahead, contract provider, approximate, known value, forecast, "
-              "comparison, forecasting verb, sandbox")
+UNRECORDED = ("generator, look ahead, contract provider, approximate, known value, sandbox")
 OPEN = (
     (412, r"I can't tell whether the [a-z]+ crate's load depends on the [a-z]+ rack's depth: ", UNRECORDED,
      "dependency rule"),
     (412, r"I can't tell whether the [a-z]+ crate's load depends on the [a-z]+ rack's depth: ", "dependency rule",
-     UNRECORDED + ", worked-out verb value"),
+     UNRECORDED),
     (413, r'The blue crate\'s load depends on the blue rack\'s depth, .* line \d+ "Try:" makes', "try", "dependency rule"),
 )
 

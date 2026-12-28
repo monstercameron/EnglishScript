@@ -103,14 +103,30 @@ def reserved_words():
 
 
 def pluralize(word):
-    """The plural by rule (section 3): add "s"; "es" after s, x, z, ch, sh; consonant + "y" to "ies"."""
+    """The plural when none is stated (section 3): the English one for a listed word, such as "heroes", or by
+    rule: add "s"; "es" after s, x, z, ch, sh; consonant + "y" to "ies"."""
+    from .compiler import ENGLISH_PLURALS, IRREGULAR
+
     low = word.lower()
     upper = word.isupper() and len(word) > 1
+    last = low.split(" ")[-1]
+    if last in ENGLISH_PLURALS:
+        plural = IRREGULAR[last]
+        start = len(word) - len(last)
+        plural = plural.upper() if upper else plural[:1].upper() + plural[1:] if word[start].isupper() else plural
+        return word[:start] + plural
     if low.endswith("y") and len(low) > 1 and low[-2] not in "aeiou":
         return word[:-1] + ("IES" if upper else "ies")
     if low.endswith(("s", "x", "z", "ch", "sh")):
         return word + ("ES" if upper else "es")
     return word + ("S" if upper else "s")
+
+
+def older_plural(word):
+    """The plural by rule of a word that also has a listed English one, or None."""
+    from .compiler import older_plural as by_rule
+
+    return by_rule(word.lower())
 
 
 # ----------------------------------------------------------------- the words
@@ -613,6 +629,9 @@ class Reading:
         for name in self.names:
             if name.what == "kind" and " ".join(name.words) not in self.plurals:
                 found.setdefault(tuple(pluralize(name.text).lower().split()), name)
+                older = older_plural(name.text)
+                if older:
+                    found.setdefault(tuple(older.split()), name)
             elif name.what == "unit" and not self._stated_plural(name):
                 found.setdefault(tuple(pluralize(name.text).lower().split()), name)
             elif name.what == "pattern":
@@ -1046,6 +1065,10 @@ def plan(source, old, new, folder=None, name=None, only=None, within=None, read=
     targets = {old_key: (definitions[0].text, new_text)}
     if with_plural:
         targets[old_plural_key] = (old_plural, new_plural)
+    older = older_plural(kind.text) if with_plural and kind.what == "kind" else None
+    older_keys = [tuple(older.split())] if older else []
+    for key in older_keys:
+        targets[key] = (older, new_plural)
     known = set(vocabulary) | set(targets)
     defining = {(n.line, n.start) for n in definitions}
     edits, fixed = [], set()
@@ -1070,7 +1093,7 @@ def plan(source, old, new, folder=None, name=None, only=None, within=None, read=
     #    if the text then reads as it did; "a" and "an" are put right as the linter says.
     phrases = [old_key, new_key]
     if with_plural:
-        phrases += [old_plural_key, new_plural_key]
+        phrases += [old_plural_key, new_plural_key, *older_keys]
     judge = _Judge(source, folder, name, phrases, read)
     edits = _settle(source, edits, fixed, judge)
     return edits

@@ -670,7 +670,7 @@ def complete(source, line, column=None, *, folder=None, name=None, read=None, se
     if end is not None:
         result["can_end"] = end[0].strip()[-1]
         result["end_lines"] = end
-    result.update(complete=not search.cut, compiles=at.settling + oracle.trials, mode=oracle.mode)
+    result.update(complete=not (search.cut or oracle.gave_up()), compiles=at.settling + oracle.trials, mode=oracle.mode)
     result["status"], result["explanation"] = _judge(result, search, at)
     return result
 

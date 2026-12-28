@@ -76,14 +76,6 @@ static esv show_time(esv value) {
     return es_join(parts, 2);
 }
 
-static esv show_measure(esv value) {
-    char text[64];
-    int length;
-    if (value.den == 1) length = snprintf(text, sizeof text, "%lld", (long long)value.u.num);
-    else length = snprintf(text, sizeof text, "%lld/%u", (long long)value.u.num, value.den);
-    return es_text(text, (size_t)length);
-}
-
 static esv show_currency(esv value, const es_currency *currency) {
     if (currency->blank) return es_show(value, 'n');
     int decimals = currency->decimals;
@@ -109,7 +101,6 @@ esv es_units_show(esv value, char type) {
     unsigned char code = (unsigned char)type;
     if (code == 'D') return show_date(value);
     if (code == 'T') return show_time(value);
-    if (code == 'M') return show_measure(value);
     if (code >= CURRENCY_SLOT_BASE) {
         int index = (int)code - CURRENCY_SLOT_BASE;
         if (active_currencies && index < active_currency_count)

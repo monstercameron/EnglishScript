@@ -60,7 +60,16 @@ def lower_lines(lines):
     if not rest:
         return prefix + directive.children
 
-    tried = _generated("Try:", directive, rest)
-    either = _generated("Either way:", directive, directive.children, deferred_cleanup=True)
-    tried.after = either
-    return prefix + [tried, either]
+    return prefix + _wrapped(directive, rest)
+
+
+def _wrapped(directive, rest):
+    """The "Try:" and "Either way:" lines a directive stands for: the same two each time a loop's block is compiled
+    again, so what is recorded against a line is recorded once."""
+    made = getattr(directive, "_lowered", None)
+    if made is None or list(map(id, made[0].children)) != list(map(id, rest)):
+        tried = _generated("Try:", directive, rest)
+        either = _generated("Either way:", directive, directive.children, deferred_cleanup=True)
+        tried.after = either
+        made = directive._lowered = (tried, either)
+    return list(made)

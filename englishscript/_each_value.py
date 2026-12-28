@@ -60,7 +60,8 @@ def _item_scope(compiler, s, tokens, source):
 
     compiler.check_new_name(s, tokens, "an item name")
     name = " ".join(token.low for token in tokens)
-    if compiler.scope.find(name) is not None or name in compiler.names or name in compiler.choice_words:
+    if compiler.scope.find(name) is not None or name in compiler.names or name in compiler.choice_words \
+            or compiler.value_named(name):
         s.fail(f'"{name}" is already in view here; choose another word after "for each".', tokens[0], teach="taken")
     type_ = set_item_type(source.type) if is_set(source.type) else item_type(source.type)
     scope = Scope(compiler.scope)

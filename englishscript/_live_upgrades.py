@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 import textwrap
 
-from . import _upgrade_fit
+from . import _list_limits, _upgrade_fit
 from .lexer import EnglishError
 from .pgre import SealedContract, VerbSlot, VerifiedImpl, _clean_clause, _format_type, _indent_body
 
@@ -1002,6 +1002,13 @@ def _parse_shape_type(compiler, raw_type: str, line) -> tuple[str, bool]:
         base_t = low
     elif low in compiler.refinements:
         base_t = low
+    elif re.match(r"(?:append[- ]only )?(?:list|set|map) of ", low):
+        raise EnglishError(
+            f'A shape revision can\'t add a list, a set or a map: "{text}".',
+            line, stage="compile", teach="types",
+            hint='Describe it where the kind is described, as in "A door has some tags (list of text).", '
+                 'and start the program again.',
+        )
     else:
         raise EnglishError(
             f'I do not know the property type "{text}" in this shape revision.',
@@ -1752,6 +1759,7 @@ def _apply_shape_spec(world, slot: ShapeSlot, next_rev: int, spec: ShapeRevision
                     if old_key in world.unique_index:
                         world.unique_index[(rk, op.new_name)] = world.unique_index.pop(old_key)
             _rename_retention_state(world, spec.kind_name, op.field_name, op.new_name)
+            _list_limits.renamed(world, spec.kind_name, op.field_name, op.new_name)
         elif op.op == "remove":
             if op.field_name not in slot.active_fields:
                 raise EnglishError(
@@ -1837,6 +1845,7 @@ def _apply_shape_restore(world, slot: ShapeSlot, target_rev: int):
                 if rk == slot.kind_name and rp == cur_name:
                     world.unique_rules[idx] = (rk, want_name, rtext, vtype)
             _rename_retention_state(world, slot.kind_name, cur_name, want_name)
+            _list_limits.renamed(world, slot.kind_name, cur_name, want_name)
     slot.field_aliases = dict(target_aliases)
     slot.reverse_aliases = {v: k for k, v in target_aliases.items()}
     slot.active_fields = set(target_fields)

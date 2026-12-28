@@ -38,7 +38,8 @@ import re
 from dataclasses import asdict, dataclass
 
 from ._articles import article_for
-from .compiler import BORROWED, KEYWORDS, PREPOSITIONS, ROLE_WORDS, Compiler, check_program, pluralize
+from .compiler import (BORROWED, KEYWORDS, PREPOSITIONS, ROLE_WORDS, Compiler, check_program, older_plural,
+                       pluralize)
 from .lexer import (
     CATEGORIES, NO_COLON, NO_PERIOD, RULES, EnglishError, _strip_comment, chapter_of, mark, read_source, swap,
 )
@@ -499,14 +500,15 @@ class Collector:
                 return [name for name in names if name]
             if low[2] == "has":
                 # The kind, its plural, and each property: "a hoard (money)", "an owner (dragon)".
-                names = [(low[1],), (pluralize(low[1]),)]
+                names = [(low[1],), (pluralize(low[1]),), (older_plural(low[1]),)]
                 names += [run_of_words(k + 1) for k in range(3, len(words)) if low[k] in ("a", "an", "some")]
-                return [name for name in names if name]
+                return [name for name in names if name and name[0]]
             if low[2:4] == ["also", "has"]:
                 names = [run_of_words(k + 1) for k in range(4, len(words)) if low[k] in ("a", "an", "some")]
                 return [name for name in names if name]
             if low[2:6] == ["is", "a", "kind", "of"] or low[2:6] == ["is", "an", "kind", "of"]:
-                return [(low[1],), (pluralize(low[1]),)]
+                both = [(low[1],), (pluralize(low[1]),), (older_plural(low[1]),)]
+                return [name for name in both if name[0]]
             if low[2] in ("is", "can"):
                 at = 3 if low[2] == "is" else 4  # "A knight is <adjective>", "A knight can be <adjective>"
                 adjective = low[at] if len(low) > at else None
