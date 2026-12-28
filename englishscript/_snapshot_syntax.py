@@ -169,6 +169,7 @@ def statement(compiler, sentence):
 
         step = compiler.changing(run)
         step.sym = SSnapshotRestore(snapshot_slot, world_id, authority_key, line)
+        _invalidate_world_narrowing(compiler)
         _record_world_effects(compiler)
         return step
     if sentence.at_words("apply"):
@@ -369,6 +370,13 @@ def _require_authority(compiler, sentence):
                             f"{article} {kind.word}'s {target[2]}", None, fail_span)
 
 
+def _invalidate_world_narrowing(compiler):
+    compiler.forget_after_verb()
+    for slot, binding in compiler.globals.names.items():
+        if not binding.fixed:
+            compiler.forget(("var", slot))
+
+
 def _record_world_effects(compiler):
     verb = compiler.verb
     targets = verb.changes_only if verb is not None else None
@@ -380,6 +388,11 @@ def _record_world_effects(compiler):
     for target in targets:
         if target[0] == "field":
             compiler.affects("set", ("field", target[1], target[2], target[3]))
+    if verb is None:
+        for binding in compiler.globals.names.values():
+            if binding.fixed or binding.type in (SNAPSHOT, PATCH):
+                continue
+            compiler.affects("set", ("var", binding), binding)
 
 def _kind_has_private_fields(compiler, kind_name):
     for ancestor in compiler.ancestors(kind_name):
@@ -478,6 +491,7 @@ def _patch_step(compiler, line, patch, inverse, target_snapshot=None, sentence=N
         step = compiler.changing(run)
         if target_binding is not None:
             compiler.affects("set", ("var", target_binding), target_binding)
+        compiler.forget(("var", target_slot))
         step.sym = SPatchApply(patch_slot, ("held-world", target_slot), None, inverse, True, True,
                                _authority_key(compiler), "patch conflict", line)
         return step
@@ -490,6 +504,7 @@ def _patch_step(compiler, line, patch, inverse, target_snapshot=None, sentence=N
     step = compiler.changing(run)
     step.sym = SPatchApply(patch_slot, _world_id(compiler), None, inverse, True, True,
                            _authority_key(compiler), "patch conflict", line)
+    _invalidate_world_narrowing(compiler)
     _record_world_effects(compiler)
     return step
 

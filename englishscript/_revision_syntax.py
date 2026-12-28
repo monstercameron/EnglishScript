@@ -508,3 +508,19 @@ def finalize(compiler):
         if error or implementation is None or not _valid_implementation(slot, implementation):
             raise EnglishError(str(error or 'The revision could not be proved.'), candidate.line,
                                stage='compile', teach='promise_broken')
+        if getattr(compiler, 'constitutions', ()):
+            root_units = set(compiler.constitutions)
+            target_proc = shapes[0]
+            if target_proc.unit not in root_units:
+                governed = {
+                    verb for verb, entries in compiler.authority_rules.items()
+                    if any(getattr(rule, 'is_constitution', False) for rule in entries)
+                }
+                if target_proc.verb not in governed and (
+                    bool(getattr(target_proc, 'changes_only', None))
+                    or bool(getattr(target_proc, 'actual_effects', None))
+                    or bool(getattr(target_proc, 'actual_unmocked_effects', None))
+                ):
+                    raise EnglishError(
+                        f'"{target_proc.verb.capitalize()}" changes state or uses an external effect but has no authority rule in the constitution.',
+                        candidate.line, stage='compile', teach='chapter')

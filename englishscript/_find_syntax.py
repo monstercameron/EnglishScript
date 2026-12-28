@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 import math
 
+from . import _fallbacks as fallbacks_syntax
 from . import _policy_syntax as policy_syntax
 from . import _priority_syntax as priority_syntax
 from . import solver as solver_mod
@@ -1311,7 +1312,7 @@ def _wrap_result_value(vd, raw):
 
 
 def find_chain(c, lines, i):
-    from .compiler import Binding, Scope, may_wait, opt
+    from .compiler import Binding, Expr, Scope, may_wait, opt
     from .prover import SFind
     line = lines[i]
     c.line = line
@@ -1538,6 +1539,7 @@ def find_chain(c, lines, i):
     if (objectives_spec or priority_specs) and rat_slots:
         _check_strict_on_rat_objective(entries, rat_slots, var_defs, all_diff_groups, line, c)
 
+    find_imagined = bool(c.pc_imagined_stack)
     find_prot = False
     find_pfrom = None
     find_gdeps = set()
@@ -1551,6 +1553,8 @@ def find_chain(c, lines, i):
     for ex in taint_acc:
         if ex is None:
             continue
+        if getattr(ex, "imagined", False):
+            find_imagined = True
         if c.is_value_protected(ex):
             find_prot = True
             find_pfrom = find_pfrom or ex.protected_from or getattr(ex, "text", None)
@@ -1563,14 +1567,18 @@ def find_chain(c, lines, i):
             find_int, find_ifrom, getattr(ex, "integrity", "verified"),
             getattr(ex, "integrity_from", None) or getattr(ex, "text", None),
         )
+    find_meta = Expr("number", lambda _env: None)
+    fallbacks_syntax.propagate_origins(find_meta, *[ex for ex in taint_acc if ex is not None])
+    if find_meta.origin_parts:
+        decision_origin_keys = {f"${slot}" for slot in decision_slots}
+        find_meta.origin_parts = tuple(part for part in find_meta.origin_parts if part not in decision_origin_keys)
     pc_act, pc_src, pc_ln = policy_syntax.current_pc_protected(c)
     if pc_act:
         find_prot = True
         find_pfrom = find_pfrom or pc_src
     pc_ilvl, pc_isrc, pc_iln = policy_syntax.current_pc_integrity(c)
-    if pc_ilvl == "opinion":
-        find_int = "opinion"
-        find_ifrom = find_ifrom or pc_isrc
+    if pc_ilvl in ("opinion", "self-reported"):
+        find_int, find_ifrom = policy_syntax.min_integrity(find_int, find_ifrom, pc_ilvl, pc_isrc)
     pg, pr, pc = policy_syntax.current_pc_deps(c)
     find_gdeps.update(pg)
     find_rdeps.update(pr)
@@ -1611,20 +1619,24 @@ def find_chain(c, lines, i):
         c.needs_block(ns, True)
         if find_prot:
             policy_syntax.push_pc_protected(c, find_pfrom or "a Find rule", line.number)
-        if find_int == "opinion":
-            policy_syntax.push_pc_integrity(c, "opinion", find_ifrom or "a Find rule", line.number)
+        if find_int in ("opinion", "self-reported"):
+            policy_syntax.push_pc_integrity(c, find_int, find_ifrom or "a Find rule", line.number)
         if fg_fs or fr_fs or fc_fs:
             c.pc_dep_stack.append((fg_fs, fr_fs, fc_fs))
         if fg_fs or fr_fs or fc_fs or ff_fs:
             c.pc_integrity_deps_stack.append((fg_fs, fr_fs, fc_fs, ff_fs))
         if fs_fs:
             c.pc_source_deps_stack.append(fs_fs)
+        if find_imagined:
+            c.pc_imagined_stack.append(line.number)
         try:
             none_steps = c.block(nline.children)
         finally:
+            if find_imagined:
+                c.pc_imagined_stack.pop()
             if find_prot:
                 policy_syntax.pop_pc_protected(c)
-            if find_int == "opinion":
+            if find_int in ("opinion", "self-reported"):
                 policy_syntax.pop_pc_integrity(c)
             if fg_fs or fr_fs or fc_fs:
                 c.pc_dep_stack.pop()
@@ -1633,11 +1645,14 @@ def find_chain(c, lines, i):
             if fs_fs:
                 c.pc_source_deps_stack.pop()
         none_leaves = c.leaves(none_steps)
+        if (none_leaves and find_imagined) or getattr(c, "_last_block_pc_exit_imagined", False):
+            c.pc_imagined_stack.append(line.number)
+            c.pc_exit_imagined = True
         if none_leaves:
             if find_prot and c.pc_exit_protected is None:
                 c.pc_exit_protected = (find_pfrom or "a Find rule", line.number)
-            if find_int == "opinion" and c.pc_exit_integrity is None:
-                c.pc_exit_integrity = ("opinion", find_ifrom or "a Find rule", line.number)
+            if find_int in ("opinion", "self-reported") and c.pc_exit_integrity is None:
+                c.pc_exit_integrity = (find_int, find_ifrom or "a Find rule", line.number)
             if fg_fs or fr_fs or fc_fs:
                 c.pc_exit_deps = (
                     c.pc_exit_deps[0] | fg_fs,
@@ -1850,6 +1865,7 @@ def find_chain(c, lines, i):
         if find_prot or c.type_contains_protected(out_t):
             b.protected = True
             b.protected_from = find_pfrom or c._protected_reason_for_type(out_t)
+        b.imagined = find_imagined
         b.global_deps = fg_fs
         b.role_deps = fr_fs
         b.call_deps = fc_fs
@@ -1913,8 +1929,10 @@ def find_chain(c, lines, i):
                     'This "Find" did not return a verified solution.',
                     line, stage="run", recoverable=True, teach="search_limit",
                 )
+            origin = fallbacks_syntax.origin_of(env, find_meta, True)
             for vd in var_defs:
                 env.vars[vd.slot] = _wrap_result_value(vd, res.assignment[vd.name])
+                fallbacks_syntax.store_origin(env, vd.slot, origin)
             record_solution_certificate(env, res)
             return
         if statically_feasible:
@@ -1922,6 +1940,7 @@ def find_chain(c, lines, i):
                                line, stage="run", recoverable=True, teach="search_limit")
         for vd in var_defs:
             env.vars[vd.slot] = None
+            fallbacks_syntax.store_origin(env, vd.slot, None)
         if none_steps is not None:
             run_block(none_steps, env)
 
@@ -1952,12 +1971,15 @@ def find_chain(c, lines, i):
                         'This "Find" did not return a verified solution.',
                         line, stage="run", recoverable=True, teach="search_limit",
                     )
+                origin = fallbacks_syntax.origin_of(env, find_meta, True)
                 for vd in var_defs:
                     env.vars[vd.slot] = _wrap_result_value(vd, res.assignment[vd.name])
+                    fallbacks_syntax.store_origin(env, vd.slot, origin)
                 record_solution_certificate(env, res)
                 return
             for vd in var_defs:
                 env.vars[vd.slot] = None
+                fallbacks_syntax.store_origin(env, vd.slot, None)
             await carry_out(none_steps, Env(env))
 
         step.waits = waiting

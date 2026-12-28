@@ -269,8 +269,10 @@ def panel_definition_ahead(c, s):
 
 
 def define_panel(c, s):
-    from .compiler import Sentence
-    panel = parse_panel_definition(s.line)
+    try:
+        panel = parse_panel_definition(s.line)
+    except PanelError as error:
+        s.fail(str(error), s.peek(), teach="judge_form")
     key = panel.name.casefold()
     if any(name == key and c.can_see(unit, key) for name, _, unit in c.panel_definitions):
         s.fail(f'The review panel "{panel.name}" is already defined.', s.peek(), teach="taken")
@@ -366,10 +368,36 @@ def assess_statement(c, s):
     if not subject_tokens:
         s.fail('After "Assess" comes the subject the panel will review.', teach="judge_form")
     subject_sentence = Sentence(s.line, list(subject_tokens) + [s.toks[-1]])
-    state_fn = c.state_value(subject_sentence, "Assess <subject> with the <panel>", "judge_form", sink_name="a judge")
+    if subject_sentence.at_words("the", "image", "in", "the", "file"):
+        for _ in range(5):
+            subject_sentence.next()
+        path_e = c.file_name(subject_sentence)
+        c.check_disclosure_sink(subject_sentence, path_e, "a judge")
+        subject_imagined = bool(getattr(path_e, "imagined", False) or c.pc_imagined_stack)
+        path_fn = path_e.fn
+        from .compiler import project_read, read_image
+        state_fn = lambda env: read_image(project_read(env, path_fn(env)))
+        state_sym = None
+        c.last_state_sym = None
+    else:
+        subject_value = c.expr(subject_sentence)
+        c.need(subject_sentence, subject_value)
+        c.check_disclosure_sink(subject_sentence, subject_value, "a judge")
+        state_sym = subject_value.sym
+        c.last_state_sym = state_sym
+        subject_imagined = bool(getattr(subject_value, "imagined", False) or c.pc_imagined_stack)
+        written = c.written_state(subject_value.type)
+        if written is None:
+            subject_sentence.fail_span(
+                f"A question is about text, a thing, a record, a choice, a date or a collection, but {subject_value.text} is {c.describe(subject_value.type)}.",
+                subject_value.span,
+                hint='To hand over another value, fill it into a text, such as "{the count}".',
+                teach="judge_form",
+            )
+        value_fn = subject_value.fn
+        state_fn = lambda env: written(value_fn(env))
     if not subject_sentence.at_end():
         subject_sentence.fail("This part is not one value for the panel to review.", teach="judge_form")
-    state_sym = c.last_state_sym
     question_subject = " ".join(token.text for token in subject_tokens)
     s.i = split[1]
     s.expect_word("requiring", teach="judge_form")
@@ -435,6 +463,13 @@ def assess_statement(c, s):
                                   integrity_from="a judge panel") if breakdown else None
     totals_slot = c.bind_reply(s, *totals, source="the panel vote counts", integrity="opinion",
                                integrity_from="a judge panel") if totals else None
+    if subject_imagined:
+        for slot in (decision_slot, breakdown_slot, totals_slot):
+            if slot is None:
+                continue
+            binding = c.scope.names.get(slot)
+            if binding is not None:
+                binding.imagined = True
     c.asking = True
     vote_slots = [f"\0judge-panel:{c.uid()}:{index}" for index, _ in enumerate(panel.perspectives)]
     state_slot = f"\0judge-panel-state:{c.uid()}"

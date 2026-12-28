@@ -20,6 +20,7 @@ from ._book_imports import import_groups, lower_import
 from ._outline import read_outline
 
 HEADER = "Use structured English."
+VERSION_HEADER = re.compile(r"^EnglishScript\s+[0-9]+\.[0-9]+\.$", re.I)
 WRITER = re.compile(r"^Only ([\w ]+) may change an? ([\w ]+)'s ([\w ]+) after creation\.$", re.M)
 GROUP = re.compile(r"^(An? (?:(?!called )[\w]+ )+?)(has|starts with|is a record with):$")
 START = "When the program starts:"
@@ -29,7 +30,12 @@ SHORT_EXIT = re.compile(r'^( *)If ((?:"(?:\\.|[^"\\])*"|[^"])+?), (stop\.|answer
 def is_structured(source):
     """Is the first sentence, after any notes, the one that asks for structured English?"""
     lines = (_strip_comment(line).strip() for line in source.splitlines())
-    return next(filter(None, lines), "").startswith(HEADER)
+    first = next(filter(None, lines), "")
+    if first.startswith(HEADER):
+        return True
+    if VERSION_HEADER.fullmatch(first):
+        return next(filter(None, lines), "").startswith(HEADER)
+    return False
 
 
 def logical(source):

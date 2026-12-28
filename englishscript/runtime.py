@@ -17,6 +17,7 @@ from fractions import Fraction
 import json as _json
 
 from .lexer import EnglishError
+from ._intervals import Interval as _Interval
 from ._real import RealValue
 
 
@@ -867,11 +868,11 @@ class World:
             cur_undo = getattr(self, "undo_steps", None)
             if cur_undo is not None:
                 for k in list(cur_undo):
-                    if k not in undo_steps and not (cur_undo[k].calls or cur_undo[k].uncompensated_effects):
+                    if k not in undo_steps and not _step_leaves_effects(cur_undo[k]):
                         del cur_undo[k]
                 for k, (step, reversed_done) in undo_steps.items():
                     step.reversed_done = reversed_done
-                    if cur_undo.get(k) is None or not cur_undo[k].calls:
+                    if cur_undo.get(k) is None or not _step_leaves_effects(cur_undo[k]):
                         cur_undo[k] = step
             from ._retention import restore_expiry_state
             restore_expiry_state(self, retention_expiry)
@@ -1331,6 +1332,28 @@ class Limit:
         return error
 
 
+def _step_leaves_effects(step):
+    from .compiler import outside_effects
+    if step.uncompensated_effects:
+        return True
+    return any(
+        outside_effects(getattr(proc, "actual_effects", None) or {})
+        or getattr(proc, "actual_asks_user", None) is not None
+        for proc, _ in step.calls
+    )
+
+
+def _same_cache_entry(old, new):
+    return (
+        old is new
+        or (
+            type(old) is type(new)
+            and type(getattr(old, "value", None)) is type(getattr(new, "value", None))
+            and old == new
+        )
+    )
+
+
 class HeldChanges:
     """What a strand's waiting "Try" has changed and not yet applied. While the strand runs, its
     changes are in the world; while it waits they are taken out (`leave`) and kept as what each
@@ -1353,6 +1376,7 @@ class HeldChanges:
                        for items in world.things.values() for thing in items]
         self.vars = dict(world.globals.vars)
         self.past = dict(world.past)
+        self.confirmed_caches = {name: dict(entries) for name, entries in world.confirmed_caches.items()}
 
     def added(self, key, amount):
         self.adds[key] = self.adds.get(key, 0) + amount
@@ -1387,6 +1411,17 @@ class HeldChanges:
             old = self.vars.get(slot)
             if slot not in self.vars or (value is not old and value != old):
                 changes.append(("var", slot) + self.change(("var", slot), old, value))
+        for name, entries in world.confirmed_caches.items():
+            old_entries = self.confirmed_caches.get(name)
+            if old_entries is None:
+                changes.append(("cache_table", name))
+                old_entries = {}
+            for key, entry in entries.items():
+                if key not in old_entries or not _same_cache_entry(old_entries[key], entry):
+                    changes.append(("cache", name, key, entry))
+            for key in old_entries:
+                if key not in entries:
+                    changes.append(("cache_del", name, key))
         return changes
 
     def apply(self, changes):
@@ -1412,6 +1447,14 @@ class HeldChanges:
                 if thing in world.things.get(thing.kind, ()):
                     world.things[thing.kind].remove(thing)
                 thing.removed = True
+            elif what == "cache_table":
+                world.confirmed_caches.setdefault(change[1], {})
+            elif what == "cache":
+                world.confirmed_caches.setdefault(change[1], {})[change[2]] = change[3]
+            elif what == "cache_del":
+                table = world.confirmed_caches.get(change[1])
+                if table is not None:
+                    table.pop(change[2], None)
             else:
                 _, slot, how, value = change
                 world.globals.vars[slot] = world.globals.vars.get(slot, 0) + value if how == "add" else value
@@ -1425,6 +1468,7 @@ class HeldChanges:
         world.globals.vars.clear()
         world.globals.vars.update(self.vars)
         world.past = dict(self.past)
+        world.confirmed_caches = {name: dict(entries) for name, entries in self.confirmed_caches.items()}
         world.indexes = {}
         from ._retention import redact_forgotten
         redact_forgotten(world)
@@ -1445,10 +1489,10 @@ class HeldChanges:
         """A step done in what is dropped was never done, unless it carried out something that stays."""
         steps = getattr(self.world, "undo_steps", {})
         for name, earlier in reversed(self.steps_done[since:]):
-            if steps[name].calls or steps[name].uncompensated_effects:
+            if name in steps and _step_leaves_effects(steps[name]):
                 continue
             if earlier is None:
-                del steps[name]
+                steps.pop(name, None)
             else:
                 steps[name] = earlier
         del self.steps_done[since:]
@@ -3016,6 +3060,9 @@ def _to_json_obj(value, type_="", seen=None, spec=None, defs=None):
             return {"name": value.name, **{k: _to_json_obj(v, seen=active) for k, v in value.fields.items()}}
         finally:
             active.discard(tid)
+    if isinstance(value, _Interval):
+        inner = base[len("interval of "):] if isinstance(base, str) and base.startswith("interval of ") else ""
+        return {"low": _to_json_obj(value.lo, type_=inner), "high": _to_json_obj(value.hi, type_=inner)}
     return str(value)
 
 

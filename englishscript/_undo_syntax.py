@@ -20,11 +20,15 @@ class Compensator:
     params: tuple
     body: tuple
     line: object
+    comp_proc: object = None
+    effects: object = None
 
 
 @dataclass
 class _StepEffectTracker:
     line: object
+    literal_name: str | None = None
+    step_sym: object = None
     direct_effects: dict = field(default_factory=dict)
     direct_waits: object = None
     direct_ends: object = None
@@ -137,7 +141,7 @@ def _resolve_target_proc(c, words, params, s, vtok):
 
 
 def define_compensator(c, s):
-    from .compiler import Effects, VERB_LINKS
+    from .compiler import Effects, Proc, VERB_LINKS
 
     if c.scope is not c.globals:
         s.fail('"To compensate for" belongs at the top level.', s.peek(), teach="top_level")
@@ -165,11 +169,22 @@ def define_compensator(c, s):
         s.fail(f'A compensation for "{target_proc.verb}" is already defined.', vtok, teach="taken")
 
     scope = c.role_scope(s, params, vtok)
-    with c.recording(Effects(scope)):
+    comp_effects = Effects(scope)
+    comp_proc = Proc(f"compensation for {target_proc.verb}", list(params), s.line, unit=c.unit)
+    comp_proc.effects = comp_effects
+    with c.fresh(verb=comp_proc), c.recording(comp_effects):
         body = tuple(c.block(s.line.children, scope))
-    comp = Compensator(target_proc, tuple(params), body, s.line)
+    comp_proc.body = list(body)
+    comp_proc.sym_body = tuple(getattr(st, "sym", None) for st in body)
+    comp = Compensator(target_proc, tuple(params), body, s.line, comp_proc=comp_proc, effects=comp_effects)
     table[id(target_proc)] = comp
     target_proc.undo_compensator = comp
+    if target_proc.params and params:
+        arg_info = {
+            comp_param.name: (False, "", frozenset({target_param.name}), None, frozenset(), frozenset())
+            for target_param, comp_param in zip(target_proc.params, params)
+        }
+        c.privacy_call_sites.append((target_proc, comp_proc, arg_info, s.line, None))
     return None
 
 
@@ -228,6 +243,7 @@ def compile_step(c, s):
     c.end(s)
     if not c.fits(name_expr.type, "text"):
         s.fail(f'A step name must be text, not {c.describe(name_expr.type)}.', line, teach="types")
+    literal_name = None
     if isinstance(name_expr.sym, SConst) and isinstance(name_expr.sym.value, str):
         literal_name = name_expr.sym.value
         seen_names = getattr(c, "undo_step_names", None)
@@ -241,7 +257,7 @@ def compile_step(c, s):
             )
         seen_names[literal_name] = line
 
-    tracker = _StepEffectTracker(line)
+    tracker = _StepEffectTracker(line, literal_name=literal_name)
     step_effects = Effects()
     c.atomic_stack.append(tracker)
     try:
@@ -249,6 +265,7 @@ def compile_step(c, s):
             body = tuple(c.block(line.children, c.scope))
     finally:
         c.atomic_stack.pop()
+    tracker.step_sym = SSeq(tuple(getattr(st, "sym", None) for st in body))
 
     if tracker.direct_waits is not None or may_wait(body):
         raise EnglishError(
@@ -406,8 +423,229 @@ def _targets_overlap(c, left, right):
     return False
 
 
+def _consuming_role_names(c, proc, param_names=None):
+    handles = getattr(c, "linear_handles", None)
+    if handles is None or proc is None:
+        return ()
+    line = getattr(proc, "line", None)
+    if line is None:
+        return ()
+    unit = getattr(line, "unit", None)
+    normalized = " ".join((getattr(line, "text", "") or "").split()).casefold()
+    roles = handles.consumers_by_header.get((unit, normalized))
+    if roles:
+        return roles
+    roles = handles.consumers.get((unit, getattr(line, "number", None)), ())
+    if not roles:
+        return ()
+    if param_names is not None and not set(param_names) >= set(roles):
+        return ()
+    return roles
+
+
+def _linear_types(c):
+    handles = getattr(c, "linear_handles", None)
+    if handles is None or not handles.records:
+        return set()
+    return {
+        key for key, kind in c.kinds.items()
+        if kind.is_record and (kind.unit, kind.word.lower()) in handles.records
+    }
+
+
+def _check_no_outer_linear_consume(c, sym_body, linear_types, context_label, fallback_line):
+    if not linear_types or not sym_body:
+        return
+    from ._linear_handles import _iter_nodes, _type_contains_linear
+    local_slots = {
+        node.target
+        for node in _iter_nodes(sym_body)
+        if node.__class__.__name__ == "SAssign"
+        and node.target_kind == "var"
+        and _type_contains_linear(c, node.val_type, linear_types)
+    }
+    for node in _iter_nodes(sym_body):
+        if node.__class__.__name__ != "SCall":
+            continue
+        callee = getattr(node, "proc", None)
+        if callee is None:
+            continue
+        params = getattr(callee, "params", ())
+        consuming = set(_consuming_role_names(c, callee, (p.name.lower() for p in params)))
+        if not consuming:
+            continue
+        for param, arg in zip(params, node.args):
+            if param.name.lower() not in consuming:
+                continue
+            if arg.__class__.__name__ == "SVar" and arg.slot not in local_slots:
+                raise EnglishError(
+                    f'The single-use value "{arg.name}" cannot be consumed inside {context_label}, because undo cannot un-consume it.',
+                    node.line or fallback_line,
+                    teach="fit",
+                )
+
+
+def _check_compensator_linearity(c, comp, linear_types):
+    consuming_roles = _consuming_role_names(c, comp.comp_proc or comp, (p.name.lower() for p in comp.params))
+    if consuming_roles:
+        role_list = ", ".join(f'"{r}"' for r in consuming_roles)
+        raise EnglishError(
+            f'A compensation for "{comp.target_proc.verb}" cannot have a consuming role ({role_list}), because the argument was already consumed before undo.',
+            comp.line,
+            teach="verb_roles",
+        )
+    if linear_types:
+        from ._linear_handles import _type_contains_linear
+        for param in comp.params:
+            if _type_contains_linear(c, param.type, linear_types):
+                raise EnglishError(
+                    f'A compensation for "{comp.target_proc.verb}" cannot take the single-use value "{param.name}", because a step cannot keep a copy of it for undo.',
+                    comp.line,
+                    teach="fit",
+                )
+        if comp.comp_proc is not None:
+            _check_no_outer_linear_consume(
+                c,
+                comp.comp_proc.sym_body,
+                linear_types,
+                f'the compensation for "{comp.target_proc.verb}"',
+                comp.line,
+            )
+
+
+def _compute_compensator_effects(c, comp, call_graph, rx_map, rx_extra, nonlocal_ids):
+    proc = comp.comp_proc
+    if proc is None:
+        return {}, {}, None, None, None, None
+    effects = dict((cat, (ln, ())) for cat, ln in proc.direct_effects.items())
+    unmocked = dict((cat, (ln, ())) for cat, ln in proc.direct_unmocked_effects.items())
+    asks = (proc.direct_asks_user, ()) if proc.direct_asks_user is not None else None
+    waits = (proc.direct_waits, ()) if proc.direct_waits is not None else None
+    ends = (proc.direct_ends, ()) if proc.direct_ends is not None else None
+    reads_ext = (proc.direct_reads_external, ()) if proc.direct_reads_external is not None else None
+    for cw, _ in proc.called_workouts:
+        for cat, (oln, chain) in cw.actual_effects.items():
+            effects.setdefault(cat, (oln, (f"the {cw.name}",) + chain))
+        for cat, (oln, chain) in cw.actual_unmocked_effects.items():
+            unmocked.setdefault(cat, (oln, (f"the {cw.name}",) + chain))
+        if reads_ext is None and cw.actual_reads_external is not None:
+            reads_ext = (cw.actual_reads_external[0], (f"the {cw.name}",) + cw.actual_reads_external[1])
+    comp_eff = comp.effects
+    seeds = list(call_graph.get(id(proc), ()))
+    for callee in _reachable_procs(seeds, call_graph):
+        clabel = callee.verb.capitalize()
+        for cat, (oln, chain) in callee.actual_effects.items():
+            effects.setdefault(cat, (oln, (clabel,) + chain))
+        for cat, (oln, chain) in callee.actual_unmocked_effects.items():
+            unmocked.setdefault(cat, (oln, (clabel,) + chain))
+        if asks is None and callee.actual_asks_user is not None:
+            asks = (callee.actual_asks_user[0], (clabel,) + callee.actual_asks_user[1])
+        if waits is None and callee.actual_waits is not None:
+            waits = (callee.actual_waits[0], (clabel,) + callee.actual_waits[1])
+        if ends is None and callee.actual_ends is not None:
+            ends = (callee.actual_ends[0], (clabel,) + callee.actual_ends[1])
+        if reads_ext is None and callee.actual_reads_external is not None:
+            reads_ext = (callee.actual_reads_external[0], (clabel,) + callee.actual_reads_external[1])
+    if comp_eff is not None:
+        kinds = set()
+        targets = set()
+        touches_global = _collect_effect_mutations(c, comp_eff, kinds, targets)
+        for callee in _reachable_procs(seeds, call_graph):
+            if _collect_effect_mutations(c, getattr(callee, "effects", None), kinds, targets):
+                touches_global = True
+        for reacting, reff in getattr(c, "reaction_effects", ()):
+            triggers = (touches_global and id(reff) in nonlocal_ids) or any(
+                _kinds_related(c, reacting, k) for k in kinds
+            )
+            if not triggers:
+                continue
+            entry = rx_map.get(id(reff))
+            if entry is None:
+                continue
+            r_cats, r_waits, r_ends, _, r_reads_ext = entry
+            r_unmocked, r_asks = rx_extra.get(id(reff), ({}, None))
+            rlabel = f"a reaction on line {reff.line.number}" if getattr(reff, "line", None) else "a reaction"
+            for cat, (oln, chain) in r_cats.items():
+                effects.setdefault(cat, (oln, (rlabel,) + chain))
+            for cat, (oln, chain) in r_unmocked.items():
+                unmocked.setdefault(cat, (oln, (rlabel,) + chain))
+            if asks is None and r_asks is not None:
+                asks = (r_asks[0], (rlabel,) + r_asks[1])
+            if waits is None and r_waits is not None:
+                waits = (r_waits[0], (rlabel,) + r_waits[1])
+            if ends is None and r_ends is not None:
+                ends = (r_ends[0], (rlabel,) + r_ends[1])
+            if reads_ext is None and r_reads_ext is not None:
+                reads_ext = (r_reads_ext[0], (rlabel,) + r_reads_ext[1])
+    return effects, unmocked, asks, waits, ends, reads_ext
+
+
+def _merge_effects_into_proc(target, label, effects, unmocked, asks, waits, ends, reads_ext):
+    changed = False
+    for cat, (oln, chain) in effects.items():
+        if cat not in target.actual_effects:
+            target.actual_effects[cat] = (oln, (label,) + chain)
+            changed = True
+    for cat, (oln, chain) in unmocked.items():
+        if cat not in target.actual_unmocked_effects:
+            target.actual_unmocked_effects[cat] = (oln, (label,) + chain)
+            changed = True
+    if target.actual_asks_user is None and asks is not None:
+        target.actual_asks_user = (asks[0], (label,) + asks[1])
+        changed = True
+    if target.actual_waits is None and waits is not None:
+        target.actual_waits = (waits[0], (label,) + waits[1])
+        changed = True
+    if target.actual_ends is None and ends is not None:
+        target.actual_ends = (ends[0], (label,) + ends[1])
+        changed = True
+    if target.actual_reads_external is None and reads_ext is not None:
+        target.actual_reads_external = (reads_ext[0], (label,) + reads_ext[1])
+        changed = True
+    return changed
+
+
+def _propagate_undo_effects(c, compensators, step_procs_by_name, all_step_procs, has_dynamic_step, call_graph, rx_map, rx_extra, nonlocal_ids):
+    verb_targets = _bucket(c, "undo_verb_targets", dict)
+    if not verb_targets or not compensators:
+        return
+    comp_summaries = {
+        pid: (comp.comp_proc.verb.capitalize(), _compute_compensator_effects(c, comp, call_graph, rx_map, rx_extra, nonlocal_ids))
+        for pid, comp in compensators.items()
+        if comp.comp_proc is not None
+    }
+    changed = False
+    for entries in verb_targets.values():
+        for verb, _, literal_name in entries:
+            if not has_dynamic_step and literal_name is not None and literal_name in step_procs_by_name:
+                proc_ids = step_procs_by_name[literal_name]
+            else:
+                proc_ids = all_step_procs
+            for pid in proc_ids:
+                summary = comp_summaries.get(pid)
+                if summary is None:
+                    continue
+                label, payload = summary
+                if _merge_effects_into_proc(verb, label, *payload):
+                    changed = True
+    while changed:
+        changed = False
+        for caller, callee, _, _ in getattr(c, "call_edges", ()):
+            clabel = callee.verb.capitalize()
+            if _merge_effects_into_proc(
+                caller,
+                clabel,
+                callee.actual_effects,
+                callee.actual_unmocked_effects,
+                callee.actual_asks_user,
+                callee.actual_waits,
+                callee.actual_ends,
+                callee.actual_reads_external,
+            ):
+                changed = True
+
+
 def check_steps(c):
-    """Verify at compile time that steps and any reactions they set off can be undone safely."""
     from .compiler import EFFECT_LABELS
 
     compensators = _bucket(c, "undo_compensators", dict)
@@ -416,6 +654,10 @@ def check_steps(c):
     nonlocal_ids = {id(e) for e in getattr(c, "nonlocal_reactions", ())}
     rx_map = getattr(c, "_rx_transitive", {})
     rx_extra = getattr(c, "_rx_extra", {})
+    linear_types = _linear_types(c)
+
+    for comp in compensators.values():
+        _check_compensator_linearity(c, comp, linear_types)
 
     if undo_verbs:
         seen_check = set()
@@ -432,7 +674,17 @@ def check_steps(c):
                         teach="capability",
                     )
 
+    step_procs_by_name = {}
+    all_step_procs = set()
+    has_dynamic_step = False
     for step_line, tracker, step_effects in _bucket(c, "undo_step_checks", list):
+        _check_no_outer_linear_consume(c, tracker.step_sym, linear_types, "a reversible step", step_line)
+        step_reachable = {id(proc) for proc in _reachable_procs([callee for callee, _ in tracker.called_procs], call_graph)}
+        all_step_procs.update(step_reachable)
+        if tracker.literal_name is not None:
+            step_procs_by_name[tracker.literal_name] = step_reachable
+        else:
+            has_dynamic_step = True
         kinds = set(tracker.mutated_kinds)
         touches_global = bool(tracker.touches_global)
         written_targets = set()
@@ -597,6 +849,8 @@ def check_steps(c):
                     teach="capability",
                 )
 
+    _propagate_undo_effects(c, compensators, step_procs_by_name, all_step_procs, has_dynamic_step, call_graph, rx_map, rx_extra, nonlocal_ids)
+
 
 def _fully_undone(record):
     return record.reversed_done and record.compensated_count >= len(record.calls)
@@ -709,6 +963,7 @@ def _record_effects(c):
 
 def compile_undo(c, s):
     from .compiler import carry_out, may_wait
+    from .prover import SConst
 
     line = s.line
     reaction = getattr(c, "current_reaction_effects", None)
@@ -727,6 +982,8 @@ def compile_undo(c, s):
         s.fail(f'A step name must be text, not {c.describe(name_expr.type)}.', line, teach="types")
     if c.verb is not None:
         _bucket(c, "undo_verbs", dict).setdefault(id(c.verb), line)
+        lit = name_expr.sym.value if isinstance(name_expr.sym, SConst) and isinstance(name_expr.sym.value, str) else None
+        _bucket(c, "undo_verb_targets", dict).setdefault(id(c.verb), []).append((c.verb, line, lit))
 
     name_fn = name_expr.fn
     guard = getattr(c.structured, "writer_guard", None)

@@ -648,20 +648,36 @@ async def join(strands, works):
 
 
 async def racer(world, race, step, env):
-    """One strand of "Whichever finishes first": if it finishes first, its held changes are applied,
-    and the others are abandoned."""
-    await strand_of(step, env)
     strands = world.strands
     strand = strands.current
-    hold, strand.hold, world.hold = strand.hold, None, None
-    if race.winner is not None:
-        hold.put_outside()
-        return
-    hold.commit()
-    race.winner = strand
-    for other in race.strands:
-        if other is not strand:
-            strands.abandon(other)
+    committed = False
+    try:
+        await strand_of(step, env)
+        if race.winner is not None:
+            return
+        hold = strand.hold
+        strand.hold = None
+        if world.hold is hold:
+            world.hold = None
+        if hold is not None:
+            try:
+                hold.commit()
+            except BaseException:
+                hold.drop_steps()
+                raise
+        committed = True
+        race.winner = strand
+        for other in race.strands:
+            if other is not strand:
+                strands.abandon(other)
+    finally:
+        if not committed and strand.hold is not None:
+            hold = strand.hold
+            strand.hold = None
+            hold.drop_steps()
+            if world.hold is hold:
+                world.hold = None
+                hold.put_outside()
 
 
 async def round_of(body, env, loop):
@@ -2247,7 +2263,7 @@ def same_place(a, b, own_differs):
             and a[1] == b[1] and same_owner(a[3], b[3], own_differs)
     if a[0] == "var":
         return a[1] is b[1]
-    if a[0] in ("things", "library"):
+    if a[0] in ("things", "library", "file", "contract"):
         return a[1] == b[1]
     return a[1] == b[1] and (a[2] == b[2] or "*" in (a[2], b[2])) and same_owner(a[3], b[3], own_differs)
 
@@ -4819,6 +4835,8 @@ class Compiler:
             expr.call_deps = expr.call_deps | owner.call_deps
         if owner.role_deps:
             expr.role_deps = expr.role_deps | owner.role_deps
+        if getattr(owner, "imagined", False):
+            expr.imagined = True
         if not (name in K.fields and is_verified_type(type_)) or owner.integrity == "opinion":
             policy_syntax.propagate_integrity(expr, owner)
         else:
@@ -6868,10 +6886,11 @@ class Compiler:
                     limit = lf(env)
                     threshold = max((n for n in candidates if n <= limit), default=None)
                     return candidates.get(threshold)
-                return Expr(opt(lookup.kind), find_row)
+                out = Expr(opt(lookup.kind), find_row)
+                return self.propagate_privacy(out, key, level)
             out = Expr(opt(lookup.kind), lambda env: lookup.rows.get(kf(env)))
             out.sym = self.row_sym(lookup, (key.sym,))
-            return out
+            return self.propagate_privacy(out, key)
         found = self.pattern_phrase(s)
         if found:
             return found
@@ -7363,7 +7382,7 @@ class Compiler:
 
     def keyed_lookup(self, s, table):
         usage = f"It goes: the {table.name} for {self.key_pattern(table.keys, article)}."
-        fns, syms = [], []
+        fns, syms, values = [], [], []
         for k, (prep, key, type_) in enumerate(table.keys):
             if k:
                 s.expect_word(prep, hint=usage, teach="keyed_table")
@@ -7374,10 +7393,11 @@ class Compiler:
                             f"{value.text} is {self.describe(value.type)}.", value.span, hint=usage, teach="fit")
             fns.append(value.fn)
             syms.append(value.sym)
+            values.append(value)
         rows = table.rows
         out = Expr(opt(table.kind), lambda env: rows.get(tuple(fn(env) for fn in fns)))
         out.sym = self.row_sym(table, tuple(syms))
-        return out
+        return self.propagate_privacy(out, *values)
 
     def row_sym(self, table, keys):
         """What the prover knows of a row looked up by these keys."""
@@ -7613,6 +7633,7 @@ class Compiler:
                     s.next()
                 b = var_by_name[vname]
                 slot = b.slot
+                self.affects(None, ("var", b), b)
                 ex = Expr(b.type, lambda env, sl=slot: env.world.globals.get(sl))
                 ex.key = ("var", slot)
                 if b.protected or self.type_contains_protected(b.type):
@@ -7654,7 +7675,8 @@ class Compiler:
             key = self.primary(s)
             self.need(s, key)
             kf = key.fn
-            return self.stamp(s, Expr(opt(lookup.kind), lambda env, rows=lookup.rows, kf=kf: rows.get(kf(env))), start)
+            out = Expr(opt(lookup.kind), lambda env, rows=lookup.rows, kf=kf: rows.get(kf(env)))
+            return self.stamp(s, self.propagate_privacy(out, key), start)
         return self.stamp(s, self.use_workout(s, wo_m, workout=workout), start)
 
     def tagged_variant_expr(self, s, want=None):
@@ -13760,6 +13782,10 @@ class Compiler:
             caught_names=tuple(caught_names),
             retry_count_sym=retry_count.sym if retry_count is not None else None,
             retry_wait_sym=retry_wait.sym if retry_wait is not None else None,
+            implicit_failures=tuple(
+                kind for kind, present in (("timeout", within_expr is not None), ("interruption", while_expr is not None))
+                if present
+            ),
         ), cleanup=deferred_cleanup,
             within_sym=within_expr.sym if within_expr is not None else None,
             while_sym=while_expr.sym if while_expr is not None else None,
@@ -21447,23 +21473,27 @@ class Compiler:
         if unit is self.main and (unit.folder / "project.english").is_file():
             from ._project_inputs import configure
             configure(self, structured)
-        if not structured:
-            from . import _equations
-            from . import _comprehensions
-            inherited_math = bool(getattr(getattr(self.main, "version_line", None), "math_symbols", False))
-            equation_map = _equations.lower_with_map(source, math_symbols=inherited_math)
-            base_map = equation_map or source
-            comprehension_map = _comprehensions.lower_with_map(base_map, math_symbols=inherited_math)
-            mapped = comprehension_map or equation_map
-            if mapped is not None:
-                unit.source_map = mapped
-                return mapped.text
+        if structured:
+            if self.structured is None:
+                from ._structured import FrontEnd
+                self.structured = FrontEnd(self)
+            prepared = self.structured.prepare(source, unit)
+            base_map = unit.source_map or prepared
+        else:
             unit.source_map = None
-            return source
-        if self.structured is None:
-            from ._structured import FrontEnd
-            self.structured = FrontEnd(self)
-        return self.structured.prepare(source, unit)
+            prepared = source
+            base_map = source
+        from . import _equations
+        from . import _comprehensions
+        inherited_math = bool(getattr(getattr(self.main, "version_line", None), "math_symbols", False))
+        equation_map = _equations.lower_with_map(base_map, math_symbols=inherited_math)
+        next_map = equation_map or base_map
+        comprehension_map = _comprehensions.lower_with_map(next_map, math_symbols=inherited_math)
+        mapped = comprehension_map or equation_map
+        if mapped is not None:
+            unit.source_map = mapped
+            return mapped.text
+        return prepared
 
     def chapter_text(self, path):
         """A chapter's text: as an editor has it open, if `read` gives it, or else from the disk."""
@@ -21833,6 +21863,18 @@ class Compiler:
                 s.fail(f'"{display}" is already used inside each {comp_K.word}.', ntoks[0], teach="taken")
             self.not_an_adjective(s, ntoks, "the name of a part")
             values = self.whose_parts(s, K, ntoks[0])
+            if _omission.is_page_kind(K, self.kinds):
+                whose_syms = getattr(self, "last_whose_syms", {})
+                whose_exprs = getattr(self, "last_whose_exprs", {})
+                if _omission.is_confidential_panel_kind(comp_K, self.kinds):
+                    comp_panel = f"\0comp_panel:{comp_K.name}"
+                    if comp_panel not in self.page_privacy.elements:
+                        self.page_privacy.register(comp_panel, comp_K, None, True)
+                    container = _omission.container_field(K)
+                    if container not in whose_syms:
+                        whose_syms = dict(whose_syms)
+                        whose_syms[container] = SConst(comp_panel, comp_K.name)
+                self.register_page_creation(s, K, None, whose_syms, whose_exprs)
             slot = f"\0part:{self.uid()}"
             comp_parts[key] = (display, K.name, slot)
             comp_scope.names[key] = Binding(key, K.name, fixed=True, focus=False, slot=slot)
@@ -23731,8 +23773,7 @@ class Compiler:
         """Refuse waiting, or strands, where they can't be."""
         self.timed = True
         self.record_wait(s.line)
-        if what != "Meanwhile":
-            self.strands_started = self.strands_started or what != "Wait"
+        self.strands_started = self.strands_started or what != "Wait"
         if self.workout is not None or self.defining:
             s.fail(f'Working something out takes no time, so "{what}" can\'t be used here.', s.toks[0],
                    hint="Use it in a verb, or in a sentence of the program.", teach="strand_place")
@@ -24773,6 +24814,8 @@ class Compiler:
 
     def bind_reply(self, s, name, toks, type_, source="the reply", integrity="verified", integrity_from=None):
         binding = Binding(name, type_, let=True, integrity=integrity, integrity_from=integrity_from)
+        if self.pc_imagined_stack:
+            binding.imagined = True
         if self.scope is self.globals:
             binding.unit = self.unit
             binding.slot = self.slot(name, self.unit)
@@ -24907,17 +24950,20 @@ class Compiler:
     def state_value(self, s, usage, teach, sink_name="a model"):
         """What a question to a model is about: text, a thing, a record, a tagged union, a container or a date."""
         self.last_state_sym = None
+        self.last_state_imagined = False
         if s.at_words("the", "image", "in", "the", "file"):
             for _ in range(5):
                 s.next()
             path_e = self.file_name(s)
             self.check_disclosure_sink(s, path_e, sink_name)
+            self.last_state_imagined = getattr(path_e, "imagined", False)
             path = path_e.fn
             return lambda env: read_image(project_read(env, path(env)))
         value = self.expr(s)
         self.need(s, value)
         self.check_disclosure_sink(s, value, sink_name)
         self.last_state_sym = value.sym
+        self.last_state_imagined = getattr(value, "imagined", False)
         written = self.written_state(value.type)
         if written is not None:
             fn = value.fn
@@ -25073,6 +25119,7 @@ class Compiler:
         question = self.question_text(s, 'Put the question in quotes: Ask the model "Which colour?" ...')
         self.check_disclosure_sink(s, question, "a model")
         state = self.state_value(s, usage, "model_form", sink_name="a model") if s.eat_word("about") else None
+        state_imagined = bool(self.last_state_imagined) if state is not None else False
         s.expect_word("and", hint=usage, teach="model_form")
         s.expect_word("let", hint=usage, teach="model_form")
         name, toks, type_, type_tok = self.reply_name(s, usage, "model_form")
@@ -25086,6 +25133,7 @@ class Compiler:
         where_fn = None
         where_text = None
         where_sym = None
+        where_imagined = False
         if s.eat_word("where"):
             wstart = s.peek().col
             slot_preview = self.slot(name, self.unit) if self.scope is self.globals else name
@@ -25103,6 +25151,7 @@ class Compiler:
                 self.scope = saved_scope
                 self.in_model_where = saved_in_where
             self.check_disclosure_sink(s, cond, "a model constraint")
+            where_imagined = getattr(cond, "imagined", False)
             where_text = s.line.text[wstart:s.prev_end(wstart)].strip()
             if self.model_where_grammars:
                 from . import _grammar as grammar_syntax
@@ -25117,6 +25166,14 @@ class Compiler:
         else:
             self.end(s)
         slot = self.bind_reply(s, name, toks, type_, "the model's reply", integrity="opinion", integrity_from="a model")
+        reply_binding = self.scope.find(slot)
+        if reply_binding is not None and (
+            getattr(question, "imagined", False)
+            or state_imagined
+            or where_imagined
+            or self.pc_imagined_stack
+        ):
+            reply_binding.imagined = True
         qf, sf = question.fn, state
         self.asking = True
         self.record_effect("model", s.line)
@@ -26717,6 +26774,14 @@ class Compiler:
                 self.present = self.present | {("some", rt.key)}
         if getattr(proc, "effects", None) is not None:
             self.merge_effects(proc.effects, args)
+        if getattr(proc, "may_be_rewritten", False):
+            rewritable_tags = {p.name: self.owner_tag(args[p.name]) for p in proc.params}
+            for key, how in self._rewritable_frame_changes(proc):
+                if key[0] in ("field", "mark") and isinstance(key[3], tuple) and key[3][0] == "role":
+                    mapped = (key[0], key[1], key[2], rewritable_tags.get(key[3][1]))
+                else:
+                    mapped = key
+                self.affects(how, mapped)
         if self.verb is not None and getattr(self.verb, "effects", None) is not None and getattr(proc, "effects", None) is not None:
             arg_tags = {p.name: self.owner_tag(args[p.name]) for p in proc.params}
             self.call_edges.append((self.verb, proc, arg_tags, s.line))
@@ -28946,6 +29011,21 @@ class Compiler:
             return "writes to a file whose name isn't fixed"
         return "changes something outside its own block"
 
+    def _rewritable_frame_changes(self, proc):
+        if not getattr(proc, "may_be_rewritten", False):
+            return ()
+        if proc.changes_only is None:
+            return ((("contract", f'"{proc.verb}"'), "set"),)
+        items = []
+        for target in proc.changes_only:
+            if target[0] == "direct":
+                continue
+            if target[0] == "object":
+                items.append((("field", target[1], "*", target[2]), "set"))
+            else:
+                items.append((target, "set"))
+        return tuple(items)
+
     def _propagate_call_effects(self):
         if not self.call_edges:
             return
@@ -28956,29 +29036,39 @@ class Compiler:
             if id(callee) not in local_names:
                 boundary = callee.effects.boundary
                 local_names[id(callee)] = set(boundary.names.values()) if boundary is not None else set()
+
+        def record_change(caller, callee_locals, existing, arg_tags, call_line, key, how):
+            if key[0] == "var" and (key[1] in callee_locals or key[1].slot not in self.globals.names):
+                return False
+            if key[0] in ("field", "mark"):
+                owner = key[3]
+                if isinstance(owner, tuple) and owner[0] == "role":
+                    mapped = (key[0], key[1], key[2], arg_tags.get(owner[1]))
+                else:
+                    mapped = key
+            else:
+                mapped = key
+            if (mapped, how) not in existing:
+                existing.add((mapped, how))
+                caller.effects.changes.append((mapped, how, call_line))
+                return True
+            return False
+
         seen = [0] * len(self.call_edges)
         changed = True
         while changed:
             changed = False
             for at, (caller, callee, arg_tags, call_line) in enumerate(self.call_edges):
+                callee_locals, existing = local_names[id(callee)], known[id(caller)]
+                if seen[at] == 0 and getattr(callee, "may_be_rewritten", False):
+                    for key, how in self._rewritable_frame_changes(callee):
+                        if record_change(caller, callee_locals, existing, arg_tags, call_line, key, how):
+                            changed = True
                 if seen[at] == len(callee.effects.changes):
                     continue
-                callee_locals, existing = local_names[id(callee)], known[id(caller)]
                 unseen, seen[at] = callee.effects.changes[seen[at]:], len(callee.effects.changes)
                 for key, how, _ in unseen:
-                    if key[0] == "var" and (key[1] in callee_locals or key[1].slot not in self.globals.names):
-                        continue
-                    if key[0] in ("field", "mark"):
-                        owner = key[3]
-                        if isinstance(owner, tuple) and owner[0] == "role":
-                            mapped = (key[0], key[1], key[2], arg_tags.get(owner[1]))
-                        else:
-                            mapped = key
-                    else:
-                        mapped = key
-                    if (mapped, how) not in existing:
-                        existing.add((mapped, how))
-                        caller.effects.changes.append((mapped, how, call_line))
+                    if record_change(caller, callee_locals, existing, arg_tags, call_line, key, how):
                         changed = True
 
     def check_change_promises(self, linting=False):

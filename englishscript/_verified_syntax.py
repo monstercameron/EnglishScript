@@ -227,6 +227,9 @@ def parse_definition(compiler, lines, index):
         artifact = request_verified_calculation(env.world, spec)
         env.vars[spec["slot"]] = artifact
 
+    from .prover import SAsk
+    step.sym = SAsk(spec["slot"], spec["name"], "model", "text", line, prompt=purpose)
+    step.line = line
     from .compiler import asking
     return index + 1, asking(step)
 

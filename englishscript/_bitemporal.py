@@ -12,10 +12,21 @@ _SET = re.compile(r'^Set (.+?)\'s ([a-z][a-z0-9 ]*?) to (.+?), effective on (?:t
 _CORRECT = re.compile(r'^Correct (.+?)\'s ([a-z][a-z0-9 ]*?) to (.+?), effective on (?:the )?date "([^"]+)"(?:, recorded on (?:the )?date "([^"]+)")?(?:, by (.+?))?\.$', re.I)
 _PLAIN_SET = re.compile(r'^Set (.+?)\'s ([a-z][a-z0-9 ]*?) to (.+)\.$', re.I)
 _DATE = re.compile(r'^(?:the )?date "([^"]+)"$', re.I)
-_AS_OF = re.compile(r'^(?:Say )?(.+?)\'s ([a-z][a-z0-9 ]*?) as of (?:the )?date "([^"]+)"(?:, as (?:known|recorded) on (?:the )?date "([^"]+)")?\.$', re.I)
-_AS_RECORDED = re.compile(r'^(?:Say )?(.+?)\'s ([a-z][a-z0-9 ]*?) as (?:known|recorded) on (?:the )?date "([^"]+)"\.$', re.I)
-_BIND = re.compile(r'^Let ([a-z][a-z0-9 ]*) be (.+?)\'s ([a-z][a-z0-9 ]*?) as of (?:the )?date "([^"]+)"(?:, as (?:known|recorded) on (?:the )?date "([^"]+)")?\.$', re.I)
-_BIND_RECORDED = re.compile(r'^Let ([a-z][a-z0-9 ]*) be (.+?)\'s ([a-z][a-z0-9 ]*?) as (?:known|recorded) on (?:the )?date "([^"]+)"\.$', re.I)
+_NON_QUERY_PREFIX = re.compile(
+    r'^(?:the answer is|let |set |add |subtract |multiply |divide |fail |if |otherwise|'
+    r'return |send |save |record |remember |forget |raise |throw |show |print |say |'
+    r'write |put |give |take |move |copy |append |remove |insert |delete |clear |empty |'
+    r'ask |tell |call |check |assert |require |expect |ensure |imagine |try|while|for each)\b',
+    re.I,
+)
+_AS_OF = re.compile(r'^(?:(Say) )?(.+?)\'s ([a-z][a-z0-9 ]*?) as of (?:the )?date "([^"]+)"(?:, as (?:known|recorded) on (?:the )?date "([^"]+)")?(?: or else (.+))?\.$', re.I)
+_AS_RECORDED = re.compile(r'^(?:(Say) )?(.+?)\'s ([a-z][a-z0-9 ]*?) as (?:known|recorded) on (?:the )?date "([^"]+)"(?: or else (.+))?\.$', re.I)
+_BIND = re.compile(r'^Let ([a-z][a-z0-9 ]*) be (.+?)\'s ([a-z][a-z0-9 ]*?) as of (?:the )?date "([^"]+)"(?:, as (?:known|recorded) on (?:the )?date "([^"]+)")?(?: or else (.+))?\.$', re.I)
+_BIND_RECORDED = re.compile(r'^Let ([a-z][a-z0-9 ]*) be (.+?)\'s ([a-z][a-z0-9 ]*?) as (?:known|recorded) on (?:the )?date "([^"]+)"(?: or else (.+))?\.$', re.I)
+_ANSWER = re.compile(r'^The answer is (.+?)\'s ([a-z][a-z0-9 ]*?) as of (?:the )?date "([^"]+)"(?:, as (?:known|recorded) on (?:the )?date "([^"]+)")?(?: or else (.+))?\.$', re.I)
+_ANSWER_RECORDED = re.compile(r'^The answer is (.+?)\'s ([a-z][a-z0-9 ]*?) as (?:known|recorded) on (?:the )?date "([^"]+)"(?: or else (.+))?\.$', re.I)
+_SET_QUERY = re.compile(r'^Set (.+?) to (.+?)\'s ([a-z][a-z0-9 ]*?) as of (?:the )?date "([^"]+)"(?:, as (?:known|recorded) on (?:the )?date "([^"]+)")?(?: or else (.+))?\.$', re.I)
+_SET_QUERY_RECORDED = re.compile(r'^Set (.+?) to (.+?)\'s ([a-z][a-z0-9 ]*?) as (?:known|recorded) on (?:the )?date "([^"]+)"(?: or else (.+))?\.$', re.I)
 _AUDIT = re.compile(r'^Let ([a-z][a-z0-9 ]*) be the history of (.+?)\'s ([a-z][a-z0-9 ]*)\.$', re.I)
 _CORRECTIONS = re.compile(r'^Let ([a-z][a-z0-9 ]*) be the corrections of (.+?)\'s ([a-z][a-z0-9 ]*)\.$', re.I)
 _RETROACTIVE = re.compile(r'^Whenever an? ([a-z][a-z0-9 ]*?)\'s ([a-z][a-z0-9 ]*?) is retroactively changed:$', re.I)
@@ -191,16 +202,59 @@ def _current_getter(record):
     ]
 
 
-def _date_query_lines(record, owner, effective, recorded, variable, indent, output_unknown=True):
+def _parse_query(stripped):
+    match = _BIND.fullmatch(stripped)
+    if match:
+        variable, owner, prop_name, effective, recorded, fallback = match.groups()
+        return ('let', variable, owner, prop_name, effective, recorded, fallback)
+    match = _BIND_RECORDED.fullmatch(stripped)
+    if match:
+        variable, owner, prop_name, recorded, fallback = match.groups()
+        return ('let', variable, owner, prop_name, recorded, recorded, fallback)
+    match = _ANSWER.fullmatch(stripped)
+    if match:
+        owner, prop_name, effective, recorded, fallback = match.groups()
+        return ('answer', None, owner, prop_name, effective, recorded, fallback)
+    match = _ANSWER_RECORDED.fullmatch(stripped)
+    if match:
+        owner, prop_name, recorded, fallback = match.groups()
+        return ('answer', None, owner, prop_name, recorded, recorded, fallback)
+    match = _SET_QUERY.fullmatch(stripped)
+    if match:
+        target, owner, prop_name, effective, recorded, fallback = match.groups()
+        return ('set', target, owner, prop_name, effective, recorded, fallback)
+    match = _SET_QUERY_RECORDED.fullmatch(stripped)
+    if match:
+        target, owner, prop_name, recorded, fallback = match.groups()
+        return ('set', target, owner, prop_name, recorded, recorded, fallback)
+    match = _AS_OF.fullmatch(stripped)
+    if match:
+        say_prefix, owner, prop_name, effective, recorded, fallback = match.groups()
+        if say_prefix or not _NON_QUERY_PREFIX.match(owner.strip()):
+            return ('say', None, owner, prop_name, effective, recorded, fallback)
+    match = _AS_RECORDED.fullmatch(stripped)
+    if match:
+        say_prefix, owner, prop_name, recorded, fallback = match.groups()
+        if say_prefix or not _NON_QUERY_PREFIX.match(owner.strip()):
+            return ('say', None, owner, prop_name, recorded, recorded, fallback)
+    return None
+
+
+def _date_query_lines(record, owner, effective, recorded, variable, indent, output_unknown=True, fallback=None):
     expression = _query(record, owner, effective, recorded)
+    if fallback is not None and not output_unknown:
+        return [indent + f'Let {variable} be {expression} or else {fallback}.']
     lines = [indent + f'Let {variable} be {expression}.']
     if output_unknown:
-        lines.extend([
-            indent + f'If {variable} is nothing:',
-            indent + '  Say "unknown".',
-            indent + 'Otherwise:',
-            indent + f'  Say {variable}.',
-        ])
+        if fallback is not None:
+            lines.append(indent + f'Say {variable} or else {fallback}.')
+        else:
+            lines.extend([
+                indent + f'If {variable} is nothing:',
+                indent + '  Say "unknown".',
+                indent + 'Otherwise:',
+                indent + f'  Say {variable}.',
+            ])
     return lines
 
 
@@ -293,8 +347,7 @@ def expand(source, declarations):
     def current_accesses(line):
         stripped = line.strip()
         if (not stripped or _SET.fullmatch(stripped) or _CORRECT.fullmatch(stripped) or _PLAIN_SET.fullmatch(stripped)
-                or _AS_OF.fullmatch(stripped) or _AS_RECORDED.fullmatch(stripped)
-                or _BIND.fullmatch(stripped) or _BIND_RECORDED.fullmatch(stripped)
+                or _parse_query(stripped) is not None
                 or _AUDIT.fullmatch(stripped) or _CORRECTIONS.fullmatch(stripped)
                 or _KIND.fullmatch(stripped) or re.match(r'^(?:There is|Use |This chapter shares|Only |To |Chapter |Section )', stripped, re.I)):
             return []
@@ -379,8 +432,7 @@ def expand(source, declarations):
     for index, line in enumerate(lines):
         stripped = line.strip()
         if (_SET.fullmatch(stripped) or _CORRECT.fullmatch(stripped)
-                or _AS_OF.fullmatch(stripped) or _AS_RECORDED.fullmatch(stripped)
-                or _BIND.fullmatch(stripped) or _BIND_RECORDED.fullmatch(stripped)
+                or _parse_query(stripped) is not None
                 or _AUDIT.fullmatch(stripped) or _CORRECTIONS.fullmatch(stripped)
                 or current_accesses(line)):
             actions.append(index)
@@ -399,10 +451,14 @@ def expand(source, declarations):
                     break
     getter_records = {}
     for line in lines:
-        source_text = _SET.fullmatch(line.strip()) or _CORRECT.fullmatch(line.strip())
+        stripped = line.strip()
+        source_text = _SET.fullmatch(stripped) or _CORRECT.fullmatch(stripped)
         candidates = list(current_accesses(line))
         if source_text:
             candidates.extend(current_accesses(source_text.group(3)))
+        parsed_query = _parse_query(stripped)
+        if parsed_query and parsed_query[6] is not None:
+            candidates.extend(current_accesses(parsed_query[6]))
         for _, _, _, property_ in candidates:
             getter_records[property_['stem']] = property_
     preamble = []
@@ -444,7 +500,7 @@ def expand(source, declarations):
                                     f'current entries {_word_index(temp_counter)}',
                                     f'current result {_word_index(temp_counter)}'))
             temp_counter += 1
-        elif _AS_OF.fullmatch(stripped) or _AS_RECORDED.fullmatch(stripped):
+        elif (parsed_query := _parse_query(stripped)) is not None and parsed_query[0] != 'let':
             generated_names.append(f'history result {_word_index(temp_counter)}')
             temp_counter += 1
     generated_names.extend(f'current {property_["name"]}' for property_ in getter_records.values())
@@ -538,43 +594,33 @@ def expand(source, declarations):
                     f'Changing historical {property_["name"]} needs an effective date.'
                 )
         if not matched:
-            query = _BIND.fullmatch(stripped)
-            if query:
-                variable, owner, prop_name, effective, recorded = query.groups()
+            parsed_query = _parse_query(stripped)
+            if parsed_query is not None:
+                kind, target, owner, prop_name, effective, recorded, fallback = parsed_query
                 property_ = find_property(owner, prop_name)
                 if property_:
-                    output.extend(_date_query_lines(property_, owner.strip(), _date(effective), _date(recorded) if recorded else None, _key(variable), indent, False))
+                    fallback_expr = rewrite_current_accesses(fallback.strip()) if fallback is not None else None
+                    eff_iso = _date(effective)
+                    rec_iso = _date(recorded) if recorded else None
+                    if kind == 'let':
+                        output.extend(_date_query_lines(property_, owner.strip(), eff_iso, rec_iso, _key(target), indent, False, fallback_expr))
+                    elif kind == 'say':
+                        variable = f'history result {_word_index(temporary)}'
+                        temporary += 1
+                        output.extend(_date_query_lines(property_, owner.strip(), eff_iso, rec_iso, variable, indent, True, fallback_expr))
+                    elif kind == 'answer':
+                        variable = f'history result {_word_index(temporary)}'
+                        temporary += 1
+                        output.extend(_date_query_lines(property_, owner.strip(), eff_iso, rec_iso, variable, indent, False))
+                        suffix = f' or else {fallback_expr}' if fallback_expr is not None else ''
+                        output.append(indent + f'The answer is {variable}{suffix}.')
+                    elif kind == 'set':
+                        variable = f'history result {_word_index(temporary)}'
+                        temporary += 1
+                        output.extend(_date_query_lines(property_, owner.strip(), eff_iso, rec_iso, variable, indent, False))
+                        suffix = f' or else {fallback_expr}' if fallback_expr is not None else ''
+                        output.append(indent + f'Set {target.strip()} to {variable}{suffix}.')
                     matched = True
-            if not matched:
-                query = _BIND_RECORDED.fullmatch(stripped)
-                if query:
-                    variable, owner, prop_name, recorded = query.groups()
-                    property_ = find_property(owner, prop_name)
-                    if property_:
-                        iso = _date(recorded)
-                        output.extend(_date_query_lines(property_, owner.strip(), iso, iso, _key(variable), indent, False))
-                        matched = True
-            if not matched:
-                query = _AS_OF.fullmatch(stripped)
-                if query:
-                    owner, prop_name, effective, recorded = query.groups()
-                    property_ = find_property(owner, prop_name)
-                    if property_:
-                        variable = f'history result {_word_index(temporary)}'
-                        temporary += 1
-                        output.extend(_date_query_lines(property_, owner.strip(), _date(effective), _date(recorded) if recorded else None, variable, indent))
-                        matched = True
-            if not matched:
-                query = _AS_RECORDED.fullmatch(stripped)
-                if query:
-                    owner, prop_name, recorded = query.groups()
-                    property_ = find_property(owner, prop_name)
-                    if property_:
-                        iso = _date(recorded)
-                        variable = f'history result {_word_index(temporary)}'
-                        temporary += 1
-                        output.extend(_date_query_lines(property_, owner.strip(), iso, iso, variable, indent))
-                        matched = True
             if not matched:
                 audit = _AUDIT.fullmatch(stripped)
                 if audit:

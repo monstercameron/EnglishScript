@@ -107,6 +107,7 @@ def ahead(compiler, line):
 
 
 def compile_wish(compiler, lines, index):
+    from . import _fallbacks
     from . import _find_syntax
     from . import _policy_syntax
     from .compiler import Binding, Expr, Scope, Sentence, base, is_opt
@@ -228,24 +229,31 @@ def compile_wish(compiler, lines, index):
         Sentence(line).fail('A wish needs changeable values and required conditions.', teach='sentence_form')
     metadata = Expr(changes[0][3].type, lambda env: None)
     compiler.propagate_privacy(metadata, *(entry[3] for entry in changes), *rules)
+    if metadata.origin_parts:
+        decision_origin_keys = {f'${entry[2]}' for entry in changes}
+        metadata.origin_parts = tuple(part for part in metadata.origin_parts if part not in decision_origin_keys)
     compiler.record_oracle_dep(*(entry[3] for entry in changes), *rules)
     if metadata.protected:
         _policy_syntax.mark_try_protected(compiler, metadata.protected_from or 'a wish', line.number)
     if metadata.integrity == 'opinion':
         _policy_syntax.mark_try_opinion(compiler, metadata.integrity_from or 'a wish', line.number)
+    wish_imagined = metadata.imagined or bool(compiler.pc_imagined_stack)
+    pc_sources = _policy_syntax.current_pc_source_deps(compiler)
     output_slots = []
     for name, names, _, original, _, child, _ in changes:
         compiler.line = child
         out = compiler.bind_reply(Sentence(child), name, names, original.type, 'the proposed change',
                                   integrity=metadata.integrity, integrity_from=metadata.integrity_from)
         binding = saved_scope.names[out]
-        binding.protected = metadata.protected
-        binding.protected_from = metadata.protected_from
-        binding.global_deps = metadata.global_deps
-        binding.role_deps = metadata.role_deps
-        binding.call_deps = metadata.call_deps
-        binding.field_deps = metadata.field_deps
-        binding.source_deps = metadata.source_deps
+        binding.imagined = wish_imagined
+        if metadata.protected:
+            binding.protected = True
+            binding.protected_from = metadata.protected_from
+        binding.global_deps = binding.global_deps | metadata.global_deps
+        binding.role_deps = binding.role_deps | metadata.role_deps
+        binding.call_deps = binding.call_deps | metadata.call_deps
+        binding.field_deps = binding.field_deps | metadata.field_deps
+        binding.source_deps = binding.source_deps | metadata.source_deps | pc_sources
         _policy_syntax.mark_binding_from_pc(compiler, binding)
         output_slots.append(out)
     compiler.line = line
@@ -288,8 +296,10 @@ def compile_wish(compiler, lines, index):
             raise EnglishError(f'The wish has no proven optimal repair ({result.status}).{detail}', line,
                                stage='run', recoverable=True, teach='fail')
         values = dict(result.values)
+        origin = _fallbacks.origin_of(env, metadata, True)
         for (name, *_), out in zip(changes, output_slots):
             env.vars[out] = values[name]
+            _fallbacks.store_origin(env, out, origin)
 
     step.sym = SOpaque('Wish for changes', line)
     return index + 1, compiler.located(line, step)

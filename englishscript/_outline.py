@@ -6,6 +6,7 @@ from .lexer import EnglishError
 
 
 HEADING = re.compile(r'^(Chapter|Section) ([A-Za-z][\w -]*)\.$')
+VERSION_HEADER = re.compile(r'^EnglishScript \d+\.\d+(?:\.\d+)?\.$')
 
 
 @dataclass
@@ -128,6 +129,9 @@ def read_outline(source, path=None):
         if stripped == 'Use structured English.':
             if seen_content:
                 raise EnglishError(f'Use structured English must come before content on line {number}.')
+            current = None
+            continue
+        if not seen_content and VERSION_HEADER.match(stripped):
             current = None
             continue
         if not visible[:1].isspace():

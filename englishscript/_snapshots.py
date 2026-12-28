@@ -88,6 +88,7 @@ class WorldSnapshot:
     history_slots: tuple[str, ...] = ()
     history_guard: str = ""
     _owner_ref: Any = field(default=None, repr=False, compare=False)
+    past: Any = field(default=None, compare=False)
 
     def __repr__(self):
         return "WorldSnapshot()"
@@ -273,8 +274,23 @@ def _thaw(value, entities, world_id, token):
     _fail("A world snapshot contains an unsupported frozen value.")
 
 
+def _library_guard(world):
+    states = {}
+    modules = []
+    for name, entry in sorted(world.libraries.items()):
+        if isinstance(entry, tuple) and len(entry) == 2:
+            module, state = entry
+            states[name] = state
+            modules.append((name, id(module)))
+        else:
+            states[name] = entry
+            modules.append((name, None))
+    return states, tuple(modules)
+
+
 def _guard(world, entities):
     history_guard = _history_guard(world, entities)
+    library_states, library_modules = _library_guard(world)
     values = (
         world.authorizations,
         world.answers,
@@ -282,7 +298,7 @@ def _guard(world, entities):
         world.external_spend,
         world.provenance_log,
         world.tool_traces,
-        {name: state for name, (_, state) in world.libraries.items()},
+        library_states,
         world.today_override,
         world.random_seed,
         world.rng_state,
@@ -300,7 +316,7 @@ def _guard(world, entities):
         tuple(getattr(world, "_forgettable_fields", getattr(world, "_snapshot_forgettable_fields", ()))),
         history_guard,
         world.belief_clock if hasattr(world, "belief_clock") else None,
-        tuple(sorted((name, id(module)) for name, (module, _) in world.libraries.items())),
+        library_modules,
         tuple(sorted((name, tuple(frame.identity for frame in stack)) for name, stack in world.handler_stacks.items())),
         _checked_rules_guard(world),
     )
@@ -399,6 +415,8 @@ def capture(world):
     history_guard = _history_guard(world, registry)
     globals_ = {name: value for name, value in world.globals.vars.items()
                 if name not in history_slots and not _is_handle(value)}
+    past_items = sorted(getattr(world, "past", {}).items(), key=lambda item: repr(item[0]))
+    past = _freeze(dict(past_items), registry, world_id=id(world), token=token)
     return WorldSnapshot(
         id(world), things, order, named, tuple(sorted(world.made.items())), world.serials,
         _freeze_fields(globals_, registry, id(world), token), _freeze_fields(world.globals.provenance, registry, id(world), token),
@@ -406,7 +424,7 @@ def capture(world):
         _freeze(world.kept_order, registry, world_id=id(world), token=token), _freeze(world.kept_lists, registry, world_id=id(world), token=token), bool(world.changed),
         bool(world.keepers or world.reactions or world.settlers), beliefs_present, beliefs,
         getattr(world, "belief_clock", None), tuple(sorted(registry.items())), _guard(world, registry), _SEAL,
-        token, retention_guard(world), registered, history_slots, history_guard, ref(world),
+        token, retention_guard(world), registered, history_slots, history_guard, ref(world), past,
     )
 
 
@@ -481,8 +499,11 @@ def _validate(world, snapshot, authorize, *, allow_callbacks=False):
     kept_order = _thaw(snapshot.kept_order, entities, id(world), token)
     kept_lists = _thaw(snapshot.kept_lists, entities, id(world), token)
     beliefs = _thaw(snapshot.beliefs, entities, id(world), token)
+    past = {} if snapshot.past is None else _thaw(snapshot.past, entities, id(world), token)
     if not all(isinstance(value, dict) for value in (thing_parts, kept_owners, kept_order, kept_lists)):
         _fail("A world snapshot has invalid ownership indexes.")
+    if not isinstance(past, dict):
+        _fail("A world snapshot has invalid history-rule state.")
     unique_index = {}
     for kind, prop, rule_text, value_type in world.unique_rules:
         entries = {}
@@ -501,13 +522,13 @@ def _validate(world, snapshot, authorize, *, allow_callbacks=False):
     if not isinstance(globals_, dict) or not isinstance(provenance, dict):
         _fail("A world snapshot has invalid global bindings.")
     prepared = (entities, records, target_order, names, restored_fields, globals_, provenance, thing_parts,
-                kept_owners, kept_order, kept_lists, beliefs, made, unique_index)
+                kept_owners, kept_order, kept_lists, beliefs, made, unique_index, past)
     _check_rules(world, snapshot, prepared)
     return prepared
 
 
 def _install(world, snapshot, prepared):
-    entities, records, target_order, names, restored_fields, globals_, provenance, thing_parts, kept_owners, kept_order, kept_lists, beliefs, made, unique_index = prepared
+    entities, records, target_order, names, restored_fields, globals_, provenance, thing_parts, kept_owners, kept_order, kept_lists, beliefs, made, unique_index, past = prepared
     globals_.update((name, value) for name, value in world.globals.vars.items()
                     if name in snapshot.history_slots or _is_handle(value))
     current = _registry_for(world)
@@ -532,6 +553,7 @@ def _install(world, snapshot, prepared):
     world.kept_owners = kept_owners
     world.kept_order = kept_order
     world.kept_lists = kept_lists
+    world.past = dict(past)
     world.indexes = {}
     world.unique_index = unique_index
     world.changed = snapshot.changed

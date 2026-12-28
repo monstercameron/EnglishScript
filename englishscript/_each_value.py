@@ -89,7 +89,7 @@ def _result_type(compiler, s, form, body):
     if form == "product" and plain not in ("number", "real"):
         s.fail_span(f"Only numbers can be multiplied together, but {body.text} is {compiler.describe(body.type)}.",
                     body.span, teach="arith")
-    if plain not in ("number", "money", "percent", "real") and plain not in compiler.currencies:
+    if plain not in ("number", "money", "percent", "real") and plain not in compiler.currencies and not compiler.is_amount(plain):
         s.fail_span(f"{cap(body.text)} is {compiler.describe(body.type)}, which can't be added up.", body.span, teach="arith")
     return plain
 
