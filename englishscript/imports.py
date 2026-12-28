@@ -1,7 +1,15 @@
+def _without_suffix(tokens, end):
+    for i in range(1, end):
+        if tokens[i - 1].low in ("chapter", "book") and (tokens[i].low == "as" or tokens[i].text == "("):
+            return i
+    return end
+
+
 def import_parts(tokens):
     end = len(tokens)
     while end and (tokens[end - 1].kind == "END" or tokens[end - 1].text == "."):
         end -= 1
+    end = _without_suffix(tokens, end)
     if not end:
         return None
     nouns = ("chapter", "chapters", "library", "libraries")

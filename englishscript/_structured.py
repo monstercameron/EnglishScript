@@ -14,7 +14,7 @@ from . import (
     _secondary_index, _tally_forms, _total_tables,
 )
 from . import _retention
-from .lexer import EnglishError, _strip_comment
+from .lexer import EnglishError, Line, _strip_comment
 from ._writer_guard import WriterGuard
 from ._book_imports import import_groups, lower_import
 from ._outline import read_outline
@@ -180,14 +180,25 @@ def refinements(source):
     return "".join(pieces)
 
 
-def lower(source, declarations, bounds=None, history_names=None, group_witnesses=None, group_namespace=""):
+def _locate_sentence(error, source, unit):
+    sentence = getattr(error, "sentence", None)
+    if error.line is not None or not sentence:
+        return
+    for number, text in enumerate(source.splitlines(), 1):
+        if text.strip() == sentence:
+            error.line = Line(number, sentence, len(text) - len(text.lstrip()), unit=unit)
+            return
+
+
+def lower(source, declarations, bounds=None, history_names=None, group_witnesses=None, group_namespace="", chapter="",
+          plain_verbs=frozenset()):
     source = WRITER.sub("", source)
     source = _retention.lower(source, declarations)
     from ._relationships import expand as expand_relationships
     source = expand_relationships(source, declarations)
     from . import _bitemporal
     historical_properties, _ = _bitemporal._properties(source)
-    source = _bitemporal.expand(source, declarations)
+    source = _bitemporal.expand(source, declarations, chapter)
     if history_names is not None:
         history_names.extend(_bitemporal._record(item)['list'] for item in historical_properties)
     has_event = re.search(r"(?mi)^An? [\w ]+ event is called [\w ]+ with ", declarations)
@@ -208,27 +219,30 @@ def lower(source, declarations, bounds=None, history_names=None, group_witnesses
     source = _question_forms.lower(source, declarations)
     source = _effect_bounds.lower(source, declarations)
     source = _full_choices.lower(source, declarations)
+    verbs = _expect_forms.declared_verbs(declarations + "\n" + source) | plain_verbs
     source = _finish_with.lower(source)
     source = _return_checks.lower(source)
     source = _giving_forms.lower(source)
-    source = _expect_forms.lower(source)
+    source = _expect_forms.lower(source, verbs)
     if "Pause and save the rest in " in source:
         source = _continuations.lower(source, declarations)
     source = _position_forms.lower(source, declarations)
     source = _group_loops.lower(source, declarations, group_witnesses, group_namespace)
     source = _bounded_forms.lower(source, bounds)
-    if "tally of " in source or "the count of " in source.lower():
+    if "tally of " in source or "the count of " in source.lower() and "count (" not in declarations:
         source = _tally_forms.lower(source)
-    source = _queue_forms.lower(source)
+    source = _queue_forms.lower(source, verbs, "back (" in declarations)
     source = _derived_forms.lower(source, declarations)
     source = _amount_forms.lower(source, declarations)
     return examples(refinements(source))
 
 
-def lower_with_map(source, declarations, bounds=None, history_names=None, group_witnesses=None, group_namespace=""):
+def lower_with_map(source, declarations, bounds=None, history_names=None, group_witnesses=None, group_namespace="",
+                   chapter="", plain_verbs=frozenset()):
     from ._source_map import SourceMap
 
-    lowered, cases = lower(source, declarations, bounds, history_names, group_witnesses, group_namespace)
+    lowered, cases = lower(source, declarations, bounds, history_names, group_witnesses, group_namespace, chapter,
+                           plain_verbs)
     original_map = SourceMap.identity(source)
     source_map = _align_source_map(source, lowered, original_map)
 
@@ -543,9 +557,11 @@ class FrontEnd:
         self.forgettable_fields = set()
         self.expiring_fields = {}
         self.history_bindings = []
+        self.public_ledgers = set()
         self.group_loop_specs = []
         self.compiler.group_loop_specs = ()
         self.group_unit_names = {}
+        self.plain_verbs = frozenset()
 
     def inherit(self, folder):
         config = folder / "englishscript.json"
@@ -607,6 +623,8 @@ class FrontEnd:
                     continue
                 if is_structured(text):
                     self.gather(text, path.parent, path)
+                else:
+                    self.plain_verbs |= _expect_forms.declared_verbs(text)
 
     def inverse_phrases(self, unit, target, links, subject_kind, subject_text):
         from ._relationships import named_inverse_phrases
@@ -647,6 +665,7 @@ class FrontEnd:
                 if "the list of numbers at " in raw:
                     from ._project_inputs import expand_lists
                     raw = expand_lists(raw, self.load)
+                from ._bitemporal import public_ledgers
                 history_names = []
                 group_specs = []
                 unit_key = id(unit)
@@ -655,8 +674,11 @@ class FrontEnd:
                 mapped, cases = lower_with_map(
                     raw, declarations, self.bounds, history_names, group_specs,
                     self.group_unit_names[unit_key],
+                    f"{unit.name} " if unit.kind == "chapter" else "",
+                    self.plain_verbs,
                 )
                 self.history_bindings.extend((unit, name) for name in history_names)
+                self.public_ledgers.update(public_ledgers(declarations))
                 mapped = _rebase_source_map(mapped, source)
                 _remap_group_witnesses(mapped, group_specs, raw)
                 self.group_loop_specs.extend(replace(spec, unit=unit) for spec in group_specs)
@@ -664,6 +686,9 @@ class FrontEnd:
                 result = mapped.text
             except (ValueError, TypeError) as error:
                 raise EnglishError(f"Structured English in {unit.file or 'the program'}: {error}") from error
+            except EnglishError as error:
+                _locate_sentence(error, source, unit)
+                raise
             self.cache[key] = result
             self.source_maps[key] = mapped
             self.cases[key] = cases

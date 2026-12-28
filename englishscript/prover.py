@@ -2138,6 +2138,7 @@ class Verifier:
         self.placing_items = False
         self.active_proc = None
         self.waiting_steps = {}
+        self.formulas_open = set()
         self.exits_are_checked = True
         self.in_top_level = False
         self.promise_assumptions = frozenset()
@@ -4220,6 +4221,10 @@ class Verifier:
                             )
                     out.extend(returns)
                     continue
+                answers = self._work_out_formula(w, arg_vals, st, expr.line)
+                if answers is not None:
+                    out.extend(answers)
+                    continue
                 if self.fail_record is not None and getattr(w, "never_fails_line", None) is None:
                     self._record_failure(
                         "fails", st, expr.line,
@@ -4246,6 +4251,37 @@ class Verifier:
                     out.append((st, res))
             return out
         raise _CantTell("I can't follow this value yet")
+
+    def _work_out_formula(self, workout, arg_vals, state, line):
+        """What an equation gives in each of its cases, or None when only its promises can be used."""
+        if not getattr(workout, "formula", False) or id(workout) in self.formulas_open:
+            return None
+        inner = state.copy()
+        for param, value in zip(workout.params, arg_vals):
+            inner.env[param.name] = value
+            inner.var_types[param.name] = param.type
+        returns, failures = [], []
+        self.formulas_open.add(id(workout))
+        try:
+            self._exec_steps(workout.sym_body, [inner], return_bucket=returns, fail_bucket=failures)
+        except _CantTell:
+            return None
+        finally:
+            self.formulas_open.discard(id(workout))
+        if any(isinstance(value, tuple) and value[:1] == ("unknown",) for _, value in returns):
+            return None
+        for branch in [*failures, *(branch for branch, _ in returns)]:
+            branch.env = dict(state.env)
+            branch.var_types = dict(state.var_types)
+        if failures:
+            if self.fail_record is not None:
+                for failed in failures:
+                    self._record_failure("fails", failed, line, f'"the {workout.name}" may fail', kind="failure")
+            if self.active_fail_bucket is not None:
+                self.active_fail_bucket.extend(failures)
+            elif self.fail_record is None and not self.carrying_out:
+                raise _CantTell(f'"the {workout.name}" may fail in this case', line, refusal=True)
+        return returns
 
     def _eval_map_get(self, expr, state, answer_val):
         out = []
@@ -6914,6 +6950,16 @@ class Verifier:
                 self._patch_return_to(state, before)
         return states
 
+    def _undo_can_restore(self, rule):
+        """Can any reversible step change the property this rule follows?"""
+        written = getattr(self.compiler, "undo_written", None)
+        if written is None or rule.prop is None:
+            return True
+        return any(key[0] == "field" and key[2] in (rule.prop, "*")
+                   and (key[1] == rule.owner_kind or self.compiler.is_subkind(key[1], rule.owner_kind)
+                        or self.compiler.is_subkind(rule.owner_kind, key[1]))
+                   for key in written)
+
     def _exec_one(self, step, states, return_bucket, loop_stack, fail_bucket=None):
         self._drop_changed_item_facts(states, step)
         if self.compiler.works_alongside and self._may_wait(_followable(step)):
@@ -6986,6 +7032,8 @@ class Verifier:
             if self.check_rules:
                 for K in self.compiler.kinds.values():
                     for rule in K.history_rules:
+                        if not self._undo_can_restore(rule):
+                            continue
                         self.rule_checked[rule.text] = False
                         if getattr(rule, "provably", False) and not any(r.rule_text == rule.text for r in self.results):
                             self.results.append(ProofResult(

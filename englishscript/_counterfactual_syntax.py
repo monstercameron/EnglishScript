@@ -1,14 +1,16 @@
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 
+from . import _marks
 from . import _policy_syntax as policy_syntax
+from . import _private_flow as private_flow
 from .lexer import EnglishError
 from .runtime import Env, _Signal
 
 
 SAFE_COUNTERFACTUAL_LIBRARIES = frozenset({"random", "time", "math"})
 _MARKS = ("protected", "protected_from", "role_deps", "global_deps", "source_deps", "call_deps", "field_deps",
-          "integrity", "integrity_from", "user_confirmed", "provenance_origins", "imagined")
+          "integrity", "integrity_from", "user_confirmed", "provenance_origins", "marks")
 
 
 class _SupposeAnswer(_Signal):
@@ -55,6 +57,7 @@ def init_counterfactual_state(c):
     c.counterfactual_blocks = []
     c.counterfactual_return = None
     c.imagined_call_sites = []
+    c.flow = _marks.MarkFlow()
     c.pc_imagined_stack = []
     c.pc_exit_imagined = False
     c._last_block_pc_exit_imagined = False
@@ -353,7 +356,10 @@ def is_if_none_fits_line(line):
 def check_imagined_effect_calls(c, linting=False):
     """Reject imagined arguments at calls whose resolved effect graph changes reality."""
     errors = []
-    for proc, imagined_args, line in getattr(c, "imagined_call_sites", ()):
+    for proc, marked_args, line in getattr(c, "imagined_call_sites", ()):
+        imagined_args = [(text, span) for text, span, marks in marked_args if _marks.settled(marks).imagined]
+        if not imagined_args:
+            continue
         effects = getattr(proc, "effects", None)
         if effects is None:
             continue
@@ -435,6 +441,7 @@ def imagined_block(c, label, line):
         with marks_put_back(c.scope):
             yield block
     finally:
+        c.flow.undone()
         c.counterfactual_stack.pop()
         for name, value in kept.items():
             setattr(c, name, value)
@@ -592,9 +599,11 @@ def stmt_suppose(c, s):
         with marks_put_back(c.scope):
             body = c.block(s.line.children)
     finally:
+        c.flow.undone()
         c.counterfactual_stack.pop()
         c.effects = saved_effects
         c.recorders = saved_recorders
+        private_flow.note_copy(c, saved_recorders, scratch_eff)
         c.present = saved_present
         c.counterfactual_return = saved_ret
         c.loops = saved_loops
@@ -1108,17 +1117,23 @@ def _compile_adapt_where(c, s, imagined):
 
 
 def stmt_adapt(c, s):
+    """"Adapt" is the one way an imagined value crosses into reality."""
+    if c.under_imagined:
+        s.fail("Cannot adapt an imagined value under an imagined condition.", s.toks[0], teach="evidence")
+    with c.flow.release():
+        return _adapt(c, s)
+
+
+def _adapt(c, s):
     from .prover import SAssign
 
     if any(getattr(cb, "is_imagined", False) for cb in c.counterfactual_stack):
         s.fail("Cannot adapt an imagined value to reality inside an imaginary world.", s.toks[0],
                teach="counterfactual")
-    if getattr(c, "pc_imagined_stack", None):
-        s.fail("Cannot adapt an imagined value under an imagined condition.", s.toks[0], teach="evidence")
     s.next()
     imagined = c.expr(s)
     c.need(s, imagined)
-    if not getattr(imagined, "imagined", False):
+    if not _marks.settled(imagined.marks).imagined:
         s.fail_span('"Adapt" needs an imagined value. Adapt an imagined plan to reality first.', imagined.span,
                     teach="evidence")
     s.expect_word("to", teach="sentence_form")

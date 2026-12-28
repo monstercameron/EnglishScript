@@ -519,6 +519,7 @@ def _found_later(bindings, line):
 
 
 def _plan_stateful(c, s, header):
+    from . import _private_flow as private_flow
     from ._counterfactual_syntax import asks_a_model, dry_run, imagined_block
     from ._information import bind_result_outputs
     from .compiler import Effects, Scope
@@ -551,6 +552,7 @@ def _plan_stateful(c, s, header):
     max_nodes = None
     saw_protected = None
     saw_opinion = None
+    tried = []
 
     with imagined_block(c, "Look ahead:", line) as cb:
         for child in line.children:
@@ -596,6 +598,7 @@ def _plan_stateful(c, s, header):
                         bp = c.try_saw_protected_stack.pop()
                         bo = c.try_saw_opinion_stack.pop()
                     _reject_external_effects(scratch, child)
+                    tried += scratch.changes
                     if bp is not None and saw_protected is None:
                         saw_protected = bp[0]
                     if bo is not None and saw_opinion is None:
@@ -620,6 +623,7 @@ def _plan_stateful(c, s, header):
                     bp = c.try_saw_protected_stack.pop()
                     bo = c.try_saw_opinion_stack.pop()
                 _reject_external_effects(scratch, child)
+                tried += scratch.changes
                 if bp is not None and saw_protected is None:
                     saw_protected = bp[0]
                 if bo is not None and saw_opinion is None:
@@ -752,6 +756,7 @@ def _plan_stateful(c, s, header):
         tuple((name, type_, leading + header.start(index + 2), leading + header.end(index + 2))
               for index, (name, type_) in enumerate(((names[0], "text?"), (names[1], score_opt_type))))
     )
+    private_flow.choice(c, line, 'an option of "Look ahead"', tried, bindings)
     for binding in bindings:
         if saw_protected is not None:
             binding.protected = True

@@ -288,15 +288,17 @@ Say Alice's salary as of the date "2025-02-01".
 Use the payroll chapter.
 There is a worker called Alice whose salary is $0.
 Set Alice's salary to $80,000, effective on the date "2025-01-01".
-Say Alice's salary as of the date "2025-02-01".
+Let pay be Alice's salary as of the date "2025-02-01" or else $0.
+If pay is more than $5:
+  Fail because "high".
 '''
             with self.assertRaises(EnglishError) as caught:
                 compile_source(source, folder=root, name='main.english')
             self.assertEqual(caught.exception.key, 'privacy')
 
             current = source.replace(
-                'Say Alice\'s salary as of the date "2025-02-01".',
-                'Say Alice\'s salary.',
+                'Let pay be Alice\'s salary as of the date "2025-02-01" or else $0.\nIf pay is',
+                'If Alice\'s salary is',
             )
             with self.assertRaises(EnglishError) as caught:
                 compile_source(current, folder=root, name='main.english')
@@ -307,7 +309,9 @@ Say Alice's salary as of the date "2025-02-01".
 A worker has a private historical salary (money).
 There is a worker called Alice whose salary is $0.
 Set Alice's salary to $80,000, effective on the date "2025-01-01", recorded on the date "2025-01-01".
-Say Alice's salary as of the date "2025-02-01".
+Let pay be Alice's salary as of the date "2025-02-01" or else $0.
+If pay is more than $5:
+  Fail because "high".
 '''
         with self.assertRaises(EnglishError) as caught:
             compile_source(lower(source))
@@ -318,7 +322,8 @@ Say Alice's salary as of the date "2025-02-01".
 A worker has a private historical salary (money).
 There is a worker called Alice whose salary is $0.
 Set Alice's salary to $80,000, effective on the date "2025-01-01".
-Say Alice's salary.
+If Alice's salary is more than $5:
+  Fail because "high".
 '''
         with self.assertRaises(EnglishError) as caught:
             compile_source(source)

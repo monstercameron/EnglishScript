@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import re
 
+from ._expect_forms import map_code
+
 
 _HEADER = re.compile(
     r"^The (?P<table>[\w ]+?) give (?P<low>\d+) to (?P<high>\d+) "
@@ -162,5 +164,6 @@ def lower(source: str) -> str:
                     f'{indent}  Fail because {match.group("reason")}.\n'
                     f'{indent}Let the {match.group("name")} be {query}.')
         text = lookup_pattern.sub(expand, text)
-        text = re.sub(rf'(?i)\beach {re.escape(singular)}\b', f'each {row_kind}', text)
+        text = map_code(text, lambda code: re.sub(
+            rf'(?i)\beach {re.escape(singular)}\b', f'each {row_kind}', code))
     return text + ("\n" if source.endswith("\n") and text else "")

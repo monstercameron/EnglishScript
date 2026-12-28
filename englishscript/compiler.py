@@ -46,6 +46,7 @@ from . import libraries
 from ._articles import article_for
 from ._real_proof import SRealCall, SRealRound, approximate_amount, approximate_type, written_number
 from ._intervals import Interval, IntervalError, always_compare, could_compare
+from . import _marks
 from . import _omission
 from . import _positions
 from . import _form_validation
@@ -54,6 +55,7 @@ from . import _constitution as constitution
 from . import _chapter_pin as chapter_pin
 from . import _dimensions
 from . import _policy_syntax as policy_syntax
+from . import _private_flow as private_flow
 from . import _role_views as role_views
 from . import _ai_syntax as ai_syntax
 from . import _parallel_safety as parallel_safety
@@ -1366,6 +1368,7 @@ class Unit:
         self.aliased = False
         self.outline = None
         self.source_map = None
+        self.formulas = frozenset()
         self.source_language = None
         self.multilingual = None
         self.used = {}  # what this file has said "Use" for -> the Line that says it
@@ -1476,10 +1479,10 @@ class View(Mapping):
         return [(key, value) for key, values in self.all.items() for value in values]
 
     def clash(self, key, unit, shared_as=None):
-        found = self._find(key)
-        if found is not _MISSING:
-            return found
         aliased_owners = set(unit.aliases.values()) if unit is not None else set()
+        found = self._find(key)
+        if found is not _MISSING and self.owner(key, found)[0] not in aliased_owners:
+            return found
         if unit is None or (not unit.aliased and unit.shares_name(shared_as or key)):
             for value in self.all.get(key, ()):
                 owner, name = self.owner(key, value)
@@ -1833,6 +1836,7 @@ class Proc:
     revision_source: str | None = None
     revision_contract: object = None
     initial_revision: object = None
+    summary: object = field(default_factory=_marks.Summary)
     direct_effects: dict = field(default_factory=dict)
     direct_unmocked_effects: dict = field(default_factory=dict)
     direct_asks_user: object = None
@@ -1923,6 +1927,7 @@ class Workout:
     unit: object = None
     asks: bool = False  # is it one question to a model ("To work out ..., ask the model ...")?
     asks_kind: object = None
+    formula: bool = False
     pre_sym: object = None
     pre_line: object = None
     pre_clauses: tuple = ()
@@ -1938,6 +1943,7 @@ class Workout:
     decreases_role: object = None
     never_fails_line: object = None
     sym_body: tuple = ()
+    summary: object = field(default_factory=_marks.Summary)
     direct_effects: dict = field(default_factory=dict)
     direct_unmocked_effects: dict = field(default_factory=dict)
     direct_reads_external: object = None
@@ -2131,8 +2137,8 @@ class Coll:
     chosen: tuple = ()  # what is asked of each thing: (slot, condition) pairs
 
 
-class Binding:
-    __slots__ = ("name", "type", "focus", "let", "fixed", "reads", "unit", "slot", "protected", "protected_from", "role_deps", "global_deps", "source_deps", "call_deps", "verb_targets", "verb_opaque", "verb_source_bindings", "integrity", "integrity_from", "field_deps", "user_confirmed", "provenance_origins", "imagined")
+class Binding(_marks.MarkedValue):
+    __slots__ = ("name", "type", "focus", "let", "fixed", "reads", "unit", "slot", "protected", "protected_from", "role_deps", "global_deps", "source_deps", "call_deps", "verb_targets", "verb_opaque", "verb_source_bindings", "integrity", "integrity_from", "field_deps", "user_confirmed", "provenance_origins", "marks")
 
     def __init__(self, name, type_, focus=False, let=False, fixed=False, slot=None, integrity="verified", integrity_from=None):
         self.name = name
@@ -2157,7 +2163,7 @@ class Binding:
         self.field_deps = frozenset()
         self.user_confirmed = False
         self.provenance_origins = ()
-        self.imagined = False
+        self.marks = _marks.CLEAN
 
 
 class Scope:
@@ -2219,6 +2225,7 @@ class Effects:
         self.momentary_marks = frozenset()
         self.called_procs = []
         self.called_workouts = []
+        self.summary = _marks.Summary()
         self.protected_oracle = False
         self.oracle_global_deps = set()
         self.oracle_role_deps = set()
@@ -2278,7 +2285,7 @@ def same_owner(a, b, own_differs):
     return a == b
 
 
-class Expr:
+class Expr(_marks.MarkedValue):
     """A compiled value or condition.
 
     `key` identifies where the value lives (a variable, a named thing, or a
@@ -2292,7 +2299,7 @@ class Expr:
                  "protected", "protected_from", "role_deps", "global_deps", "source_deps", "call_deps",
                  "verb_targets", "verb_opaque", "verb_binding",
                  "integrity", "integrity_from", "field_deps", "user_confirmed", "nonempty", "selected",
-                 "reason_expr", "provenance_origins", "imagined", "method_origin", "method_origin_slot", "origin_parts", "counts",
+                 "reason_expr", "provenance_origins", "marks", "method_origin", "method_origin_slot", "origin_parts", "counts",
                  "one_at_a_time", "length_sym", "of_a_group", "chosen")
 
     def __init__(self, type_, fn, literal=False):
@@ -2335,7 +2342,7 @@ class Expr:
         self.counts = None
         self.reason_expr = None
         self.provenance_origins = ()
-        self.imagined = False
+        self.marks = _marks.CLEAN
         self.method_origin = None
         self.method_origin_slot = None
         self.origin_parts = ()
@@ -2441,6 +2448,20 @@ class Sentence:
 # ----------------------------------------------------------------- compiler
 
 
+def through_alias(match):
+    def matching(self, s, offset=0, *args, **kwargs):
+        unit = self.alias_at(s, offset)
+        if unit is None:
+            return match(self, s, offset, *args, **kwargs)
+        self.qual_unit = unit
+        try:
+            found = match(self, s, offset + 2, *args, **kwargs)
+        finally:
+            self.qual_unit = None
+        return None if found is None else (found[0], found[1] + 2, *found[2:])
+    return matching
+
+
 class Compiler:
     def __init__(self, folder=None, name=None, read=None):
         # `read(path)` gives the text of a chapter that is open and unsaved in an editor, or None
@@ -2487,7 +2508,7 @@ class Compiler:
         self.perspective_claim_metadata = []
         self.scales = View(lambda key, scale: self.can_see(scale.unit, key), index)
         self.choice_names = View(lambda word, c: self.can_see(c.unit, word), index)
-        self.choice_words = View(lambda key, entry: self.can_see(entry.unit, key), index)
+        self.choice_words = View(lambda key, entry: self.choice_seen(key, entry), index)
         self.refinements = {}
         self.refinement_names = View(lambda word, entry: self.can_see(self.refinements[entry[0]].unit, self.refinements[entry[0]].word), index,
                                      lambda word, entry: (self.refinements[entry[0]].unit, self.refinements[entry[0]].word))
@@ -2606,6 +2627,7 @@ class Compiler:
         self.settled_sym = []
         self.call_edges = []
         self.atomic_stack = []
+        self.performed_bindings = []
         self.atomic_blocks = []
         self.property_tests = []
         self.generated_example_counts = []
@@ -2650,6 +2672,7 @@ class Compiler:
         self.last_state_sym = None
         web_syntax.init_compiler_state(self)
         policy_syntax.init_policy_state(self)
+        private_flow.init_private_flow(self)
         ai_syntax.init_ai_state(self)
         allowance_syntax.init_allowance_state(self)
         profile_syntax.init(self)
@@ -2774,6 +2797,39 @@ class Compiler:
             return False
         return unit.shares is None or name in unit.shares
 
+    def aliased_member(self, unit, name):
+        return (self.qual_unit is None and self.unit is not None
+                and unit in self.unit.aliases.values() and unit.shares_name(name))
+
+    def member_visible(self, unit, name):
+        return self.can_see(unit, name) or self.aliased_member(unit, name)
+
+    def choice_seen(self, word, entry):
+        if self.can_see(entry.unit, word):
+            return True
+        return (self.aliased_member(entry.unit, word)
+                and self.scope.find(word) is None and word not in self.names and word not in self.workouts
+                and not any(self.can_see(other.unit, word) for other in self.choice_words.anywhere(word)))
+
+    def alias_at(self, s, offset):
+        tok = s.peek(offset)
+        if self.qual_unit is not None or tok.kind != "WORD" or s.peek(offset + 1).kind != "POS":
+            return None
+        return self.unit.aliases.get(tok.low)
+
+    def skip_choice_alias(self, s):
+        unit = self.alias_at(s, 0)
+        if unit is None:
+            return
+        self.qual_unit = unit
+        try:
+            found = self.match_words(s, self.choice_words, 2)
+        finally:
+            self.qual_unit = None
+        if found:
+            s.next()
+            s.next()
+
     def kind_visible(self, kind):
         K = self.kinds.get(kind)
         if K is None:
@@ -2851,6 +2907,10 @@ class Compiler:
     def unseen(self, name, unit, shared, kind=None):
         """(message, hint) for a name that exists but may not be said in this file."""
         shown = f'"{name}"' if kind is None else f'"{name}" for {self.describe(kind)}'
+        alias = next((word for word, used in self.unit.aliases.items() if used is unit), None)
+        if alias is not None and unit.shares_name(shared):
+            return (f"{shown} is in {unit.title}, which this file uses as \"{alias}\".",
+                    f"Write \"{alias}'s {name}\".")
         if unit in self.unit.uses:
             if unit.shares:
                 hint = f"{cap(unit.title)} shares only {unit.shared_list()}."
@@ -3367,6 +3427,7 @@ class Compiler:
                    category="spelling", fix=s.replace(tok, fix_for(word) if fix_for else word))
         return close
 
+    @through_alias
     def match_noun(self, s, offset=0, singular_only=False, plural_only=False):
         words = []
         best = None
@@ -3436,8 +3497,12 @@ class Compiler:
                     message, hint = self.unseen(tok.text, unit, shared)
                     s.fail(message, tok, hint=hint, teach="shared")
 
+    def listed_kinds(self):
+        hidden = ("\0thing", explain_syntax.EXPLANATION_KIND)
+        return [K for kind, K in self.kinds.items() if kind not in hidden and self.kind_visible(kind)]
+
     def visible_kinds(self):
-        return [K.word for kind, K in self.kinds.items() if kind != "\0thing" and self.kind_visible(kind)]
+        return [K.word for K in self.listed_kinds()]
 
     def word_of(self, kind):
         """The word a kind is written with, from its key (they differ for a private kind)."""
@@ -3571,7 +3636,7 @@ class Compiler:
                         (tok.col, s.toks[s.i - 1].end), teach="number_agreement",
                         fix=swap(s.line, tok.col, s.toks[s.i - 1].end, K.plural))
         self.hidden_word(s, tok)
-        plurals = list(LIST_PLURALS) + [K.plural for k, K in self.kinds.items() if self.kind_visible(k)]
+        plurals = list(LIST_PLURALS) + [K.plural for K in self.listed_kinds()]
         if tok.low in ("number", "percent", "percentage", "date"):
             pl = "numbers" if tok.low == "number" else "dates" if tok.low == "date" else "percentages"
             s.fail(f'After "{intro}", write the plural: "{pl}".', tok, teach="number_agreement",
@@ -3584,6 +3649,7 @@ class Compiler:
             teach="types",
         )
 
+    @through_alias
     def match_generic(self, s, offset=0, plural_only=False):
         view = self.generic_plurals if plural_only else self.generics
         words = []
@@ -3596,6 +3662,7 @@ class Compiler:
                 return G, n
         return None
 
+    @through_alias
     def match_contract(self, s, offset=0, singular_only=False, plural_only=False):
         words = []
         while len(words) < MATCH_WORDS and s.peek(offset + len(words)).kind == "WORD":
@@ -4105,6 +4172,8 @@ class Compiler:
         seen = set() if _seen is None else _seen
         if plain in seen:
             return False
+        if self.structured and plain in self.structured.public_ledgers:
+            return False
         if plain in self.kinds:
             K = self.kinds[plain]
             if K.private_fields or self.forgettable_fields(plain) or locations_syntax.is_never_leave_kind(self, plain):
@@ -4197,6 +4266,7 @@ class Compiler:
         pfrom = target.protected_from
         target_type_reason = self._protected_reason_for_type(target.type) if prot else None
         pfrom_is_value = self.is_value_protected(target) if prot else False
+        ledger = bool(self.structured) and base(target.type) in self.structured.public_ledgers
         for src in sources:
             if src is None:
                 continue
@@ -4204,7 +4274,7 @@ class Compiler:
             gdeps = gdeps | src.global_deps
             sdeps = sdeps | src.source_deps
             cdeps = cdeps | src.call_deps
-            if src.protected:
+            if src.protected and not (ledger and not self.is_value_protected(src)):
                 src_from = src.protected_from or src.text
                 src_is_value = self.is_value_protected(src)
                 if not prot:
@@ -4270,9 +4340,44 @@ class Compiler:
     def _make_find_effects(self, boundary=None):
         return Effects(boundary)
 
+    @property
+    def under_imagined(self):
+        return bool(self.pc_imagined_stack) or self.flow.here.imagined
+
+    def note_marks(self, marks):
+        """The sentence reads information that carries `marks`, and so does the body it is in."""
+        if not marks:
+            return
+        self.flow.read(marks)
+        if self.flow.releasing or any(cb.is_imagined for cb in self.counterfactual_stack):
+            return
+        for owner in (self.verb, self.workout, self.current_reaction_effects, self.current_find_effects,
+                      *self.recorders):
+            if owner is not None:
+                owner.summary.marks = owner.summary.marks | marks
+
+    def note_use(self, used):
+        """The result of a verb, worked-out value or definition carries what its body read."""
+        summary = getattr(used, "summary", None)
+        if summary is not None:
+            self.note_marks(_marks.used(summary))
+
+    def note_change(self, key):
+        if self.counterfactual_stack and not any(cb.is_consider for cb in self.counterfactual_stack):
+            return
+        if key[0] == "var":
+            binding = key[1]
+            if binding is None:
+                return
+            if binding.slot not in self.globals.names:
+                binding.marks = binding.marks | self.flow.here
+                return
+        self.flow.changed()
+
     def record_callable_ref(self, ref):
         if ref is None:
             return
+        self.note_use(ref)
         owner = self.workout or self.verb
         if owner is not None:
             owner.referenced_callables.append(ref)
@@ -4392,6 +4497,8 @@ class Compiler:
 
     def record_effect(self, cat, line=None, *, replayable=False):
         ln = line or self.line
+        if cat in ("web", "files"):
+            self.note_change(("effect", cat))
         if not replayable:
             self.replay_barriers.setdefault(cat, ln)
         active = self._active_abilities()
@@ -4517,6 +4624,7 @@ class Compiler:
 
     def record_workout_call(self, w, line=None):
         ln = line or self.line
+        self.note_use(w)
         if self.verb is not None:
             self.verb.called_workouts.append((w, ln))
         if self.workout is not None:
@@ -4880,7 +4988,9 @@ class Compiler:
     # --------------------------------------------------------- expressions
 
     def expr(self, s):
-        value = self._with_boundary_disambiguation(s, lambda: self._expr_inner(s), is_expr=True)
+        with self.flow.value() as read:
+            value = self._with_boundary_disambiguation(s, lambda: self._expr_inner(s), is_expr=True)
+        value.marks = value.marks | read.marks
         if any(getattr(cb, "is_imagined", False) for cb in self.counterfactual_stack):
             value.imagined = True
         if ((amount := approximate_amount(value.type)) is not None
@@ -5758,7 +5868,16 @@ class Compiler:
             return ("set", self.json_type_spec(s, set_item_type(type_), defs))
         if is_map(type_):
             kt, vt = map_types(type_)
-            return ("map", self.json_type_spec(s, kt, defs), self.json_type_spec(s, vt, defs))
+            key_spec = self.json_type_spec(s, kt, defs)
+            plain = key_spec
+            while plain[0] == "refined":
+                plain = plain[1]
+            if plain[0] not in ("text", "number", "money", "percent", "date", "choice", "pattern") \
+                    and plain[0] not in self.currencies:
+                s.fail(f'A map read with "from json as" can\'t be keyed by {self.describe(kt)}, '
+                       'because a json key is only text.',
+                       hint="Use keys that are text, numbers, money, percentages, dates or choices.", teach="types")
+            return ("map", key_spec, self.json_type_spec(s, vt, defs))
         s.fail(
             f'"{self.type_text(type_)}" can\'t be read with "from json as".',
             hint="Use text, number, money, percent, yes or no, date, a choice set, a record, list, set or map.",
@@ -6499,6 +6618,7 @@ class Compiler:
 
     def read_binding(self, binding):
         binding.reads += 1
+        self.note_marks(binding.marks)
         if self.judgement_reads is not None:
             self.judgement_reads.add(binding.slot)
 
@@ -6706,14 +6826,20 @@ class Compiler:
                 if word.kind != "WORD" or word.low in KEYWORDS:
                     break
                 name.append(word.text)
-            name = " ".join(name)
             start = "..."
             if s.toks[0].is_word("add", "subtract", "multiply", "divide"):
                 start = "$0" if any(t.kind == "MONEY" for t in s.toks) else "0"
-            hint = f"Make it first, with a sentence such as: Let the {name} be {start}."
+            hint = f'Make it first, with a sentence such as: Let the {" ".join(name)} be {start}.'
+            problem = f'I don\'t know "the {" ".join(name)}": no sentence before this one has made it.'
+            if not name:
+                meaning = reserved_meaning(tok.low)
+                meant = f" ({meaning})" if meaning else ""
+                problem = (f'I don\'t know "the {tok.text}": the word "{tok.text}" already has a meaning in '
+                           f'EnglishScript{meant}, so it can\'t name a value.')
+                hint = "Say the name it was made with."
             if variables:
                 hint += "\nVariables in view: " + ", ".join(f"the {n}" for n in some_of(variables, tok.text)) + "."
-            s.fail(f'I don\'t know "the {name}": no sentence before this one has made it.', tok,
+            s.fail(problem, tok,
                    hint=hint, teach="unknown_variable")
         things = [disp for disp, _ in self.names.values()]
         self.misspelt(s, tok, things + [n for n in variables if " " not in n], "unknown")
@@ -7060,6 +7186,7 @@ class Compiler:
             return None if match is None else found_in(text, match, parts)
         return Expr(LIST + pattern.kind, every) if plural else Expr(opt(pattern.kind), first)
 
+    @through_alias
     def pattern_ahead(self, s, offset=0):
         """The pattern whose name, in the singular, starts at the cursor: (pattern, how many words), or None."""
         match = self.match_words(s, [key for key in self.patterns if not self.patterns[key][1]], offset)
@@ -7624,6 +7751,13 @@ class Compiler:
                 entry = self.names[name]
                 kind, slot = entry[1], entry.slot
                 return self.stamp(s, Expr(kind, lambda env, sl=slot: named(env.world, sl)), start)
+            choice_m = self.match_words(s, self.choice_words)
+            if choice_m and not s.peek(choice_m[1]).is_word("whose"):
+                word, count = choice_m
+                col = s.peek().col
+                for _ in range(count):
+                    s.next()
+                return self.stamp(s, self.choice_value(word), col)
             var_by_name = {b.name: b for b in self.globals.names.values()
                            if self.can_see(b.unit, b.name)}
             var_m = self.match_words(s, var_by_name)
@@ -9205,7 +9339,7 @@ class Compiler:
                 s.eat_word("all")
             if not self.noun_ahead(s) or (plural and self.scope.find(s.peek().low)):
                 tok = s.peek()
-                shown = [K for k, K in self.kinds.items() if self.kind_visible(k)]
+                shown = self.listed_kinds()
                 singulars, plurals = [K.word for K in shown], [K.plural for K in shown]
                 if not plural:
                     for k in range(len(s.toks) - s.i):  # the kind may follow adjectives
@@ -10312,12 +10446,9 @@ class Compiler:
         return tuple(values)
 
     def _push_case_guard(self, condition, line_number):
-        counts = [0, 0, 0, 0, 0, 0]
+        counts = [0, 0, 0, 0, 0]
         if condition is None:
             return tuple(counts)
-        if getattr(condition, "imagined", False):
-            self.pc_imagined_stack.append(line_number)
-            counts[5] += 1
         if condition.protected:
             policy_syntax.push_pc_protected(self, condition.protected_from or condition.text, line_number)
             counts[0] += 1
@@ -10336,7 +10467,7 @@ class Compiler:
         return tuple(counts)
 
     def _pop_case_guard(self, counts):
-        protected, integrity, source, deps, integrity_deps, imagined = counts
+        protected, integrity, source, deps, integrity_deps = counts
         for _ in range(protected):
             policy_syntax.pop_pc_protected(self)
         for _ in range(integrity):
@@ -10347,8 +10478,6 @@ class Compiler:
             self.pc_dep_stack.pop()
         for _ in range(integrity_deps):
             self.pc_integrity_deps_stack.pop()
-        for _ in range(imagined):
-            self.pc_imagined_stack.pop()
 
     def choose_answer(self, s):
         ret_type = (
@@ -10504,10 +10633,6 @@ class Compiler:
             self.pc_dep_stack.append(subj_deps)
         if any(subj_deps) or subj_fdeps:
             self.pc_integrity_deps_stack.append((subj_deps[0], subj_deps[1], subj_deps[2], subj_fdeps))
-        imagined_subject = any(getattr(sub, "imagined", False) for sub in subjects)
-        imagined_exit = False
-        if imagined_subject:
-            self.pc_imagined_stack.append(s.line.number)
         prot_branch_left = None
         dep_branch_left = (frozenset(), frozenset(), frozenset())
         op_branch_left = None
@@ -10539,8 +10664,6 @@ class Compiler:
                 self.present = self.merge_present(before, case.known if case is not None else NONE)
                 with self.case_scope(case):
                     steps = self.block(line.children)
-                if (self.leaves(steps) and self.pc_imagined_stack) or getattr(self, "_last_block_pc_exit_imagined", False):
-                    imagined_exit = True
                 lost.update(before - self.present)
                 all_answer = all_answer and self.answers(steps)
                 all_leave = all_leave and self.leaves(steps)
@@ -10589,8 +10712,6 @@ class Compiler:
                 self.pc_dep_stack.pop()
             if any(subj_deps) or subj_fdeps:
                 self.pc_integrity_deps_stack.pop()
-            if imagined_subject:
-                self.pc_imagined_stack.pop()
         self.present = before - lost
         bounded = [subject.type == "percent" and subject.key is not None and self.chance_key(subject.key) in before
                    for subject in subjects]
@@ -10611,11 +10732,6 @@ class Compiler:
                                         idep_branch_left[1] | condition.role_deps,
                                         idep_branch_left[2] | condition.call_deps,
                                         idep_branch_left[3] | condition.field_deps)
-                if getattr(condition, "imagined", False):
-                    imagined_exit = True
-        if imagined_exit and (not all_leave or otherwise is None):
-            self.pc_imagined_stack.append(s.line.number)
-            self.pc_exit_imagined = True
         if prot_branch_left is not None and not (all_leave and otherwise is not None):
             self.pc_exit_protected = prot_branch_left
         if any(dep_branch_left) and not (all_leave and otherwise is not None):
@@ -10789,6 +10905,7 @@ class Compiler:
     def case_value(self, s, subject):
         """One subject's value in a case: ("is", value), ("anything",), ("range", low, high),
         ("pattern", the pattern or None, its program), or a comparison with a number written out."""
+        self.skip_choice_alias(s)
         tok, type_ = s.peek(), self.base_prim(subject.type)
         if type_ in self.choice_sets or type_ == "text":
             match = self.match_words(s, self.choice_words)
@@ -11393,7 +11510,7 @@ class Compiler:
                 named = [disp for disp, k in self.names.values() if k == left.type]
                 self.unknown_adjective(s, tok, left.type, named)
         if left.type in self.choice_sets and tok.kind == "WORD" and not self.match_words(s, self.choice_words) \
-                and not (tok.low in ("the",) + POSSESSIVES + PRONOUNS or self.match_words(s, self.names)
+                and not (self.alias_at(s, 0) or tok.low in ("the",) + POSSESSIVES + PRONOUNS or self.match_words(s, self.names)
                          or self.match_words(s, self.scope.visible())):
             self.not_a_choice(s, tok, left.type)
         saved_tc = self.in_tag_compare
@@ -11470,7 +11587,7 @@ class Compiler:
         tok = s.peek()
         if want is None or base(want) not in self.choice_sets or tok.kind != "WORD" or tok.low in KEYWORDS:
             return
-        if (self.match_words(s, self.choice_words) or self.match_words(s, self.names)
+        if (self.alias_at(s, 0) or self.match_words(s, self.choice_words) or self.match_words(s, self.names)
                 or self.match_words(s, self.scope.visible()) or self.match_words(s, self.workouts)):
             return
         self.not_a_choice(s, tok, base(want))
@@ -11490,6 +11607,10 @@ class Compiler:
             name = f"no {second.low}"
             return ("language", name), name, lambda error, name=name: error.kind == name
         article_tok = s.next()
+        alias_unit = self.alias_at(s, 0)
+        if alias_unit is not None:
+            s.next()
+            s.next()
         toks = []
         while s.peek().kind == "WORD" and not s.at_word("and", "or"):
             toks.append(s.next())
@@ -11499,9 +11620,13 @@ class Compiler:
         if words in ("no model", "no web") and not raised:
             s.fail(f'Write "{words}", without "a".', article_tok, teach="article",
                    fix=swap(s.line, article_tok.col, toks[-1].end, words))
-        own = self.problem_kinds.get(words)
+        saved_qual, self.qual_unit = self.qual_unit, alias_unit or self.qual_unit
+        try:
+            own = self.problem_kinds.get(words)
+        finally:
+            self.qual_unit = saved_qual
         if own is not None:
-            if article_tok.low != own.article:
+            if alias_unit is None and article_tok.low != own.article:
                 s.fail(f'Write "{own.said}".', article_tok, teach="article",
                        fix=swap(s.line, article_tok.col, article_tok.end, own.article))
             return ("own", own.slot), own.said, lambda error, slot=own.slot: error.own == slot
@@ -11602,8 +11727,9 @@ class Compiler:
         return [entry for entry in self.choice_words.anywhere(word) if self.choice_words.visible(word, entry)]
 
     def choice_value(self, word):
-        sets = {kind: display for display, kind in self.choices_named(word)}
-        if len(sets) == 1:
+        entries = self.choices_named(word)
+        sets = {kind: display for display, kind in entries}
+        if len(sets) == 1 and any(self.can_see(entry.unit, word) for entry in entries):
             (kind, display), = sets.items()
             expr = Expr(kind, lambda env: display, literal=True)
             expr.sym = SConst(display, kind)
@@ -11875,6 +12001,7 @@ class Compiler:
         saved_pc_exit_imagined = self.pc_exit_imagined
         saved_imagined_pc_len = len(self.pc_imagined_stack)
         self.pc_exit_imagined = False
+        mark_block = self.flow.open(self.flow.here)
         self.span = None if scope is self.globals else block_span(lines)
         self.scope = scope if scope is not None else Scope(saved)
         for line in lines:
@@ -11931,7 +12058,9 @@ class Compiler:
             self._last_block_pc_exit_deps = self.pc_exit_deps
             self._last_block_pc_exit_integrity = self.pc_exit_integrity
             self._last_block_pc_exit_integrity_deps = self.pc_exit_integrity_deps
-            self._last_block_pc_exit_imagined = self.pc_exit_imagined or len(self.pc_imagined_stack) > saved_imagined_pc_len
+            self._last_block_pc_exit_imagined = (self.pc_exit_imagined or mark_block.left.imagined
+                                                 or len(self.pc_imagined_stack) > saved_imagined_pc_len)
+            self.flow.close_block()
             self.pc_exit_imagined = saved_pc_exit_imagined
             del self.pc_imagined_stack[saved_imagined_pc_len:]
             self.scope = saved
@@ -12120,7 +12249,26 @@ class Compiler:
 
     def sentence(self, lines, i):
         """Compile the sentence at lines[i], with its block, and any Otherwise or
-        If that fails parts that go with it. Returns (index after it, step or None)."""
+        If that fails parts that go with it. Returns (index after it, step or None).
+        What it reads marks the names it makes, and must not reach real state if imagined."""
+        line, scope, step = lines[i], self.scope, None
+        names, keeps = len(scope.names), len(self.keep_and_settled_changes)
+        frame = self.flow.open(self.flow.here | (_marks.IMAGINED if self.pc_imagined_stack else _marks.CLEAN))
+        try:
+            after, step = self._sentence_step(lines, i)
+            for name in list(scope.names)[names:]:
+                scope.names[name].marks = scope.names[name].marks | frame.seen
+            if len(self.keep_and_settled_changes) > keeps:
+                frame.changed = True
+            if frame.changed:
+                self.flow.reaches_real_state(frame.marks, line)
+                if isinstance(getattr(step, "sym", None), SLoop):
+                    self.flow.reaches_real_state(frame.left, line)
+            return after, step
+        finally:
+            self.flow.close_sentence(None if step is None else step.leaves)
+
+    def _sentence_step(self, lines, i):
         line = lines[i]
         if self.linting(line):
             self.lint.capital(line)
@@ -12451,8 +12599,8 @@ class Compiler:
                         key += "'"
                 stub = Kind(key, plural, line, word=word, is_record=is_record, _prescanned=True)
                 stub.unit = self.unit
-                stub.adjectives = View(lambda w, adj: self.can_see(adj.unit, w))
-                stub.props = View(lambda w, prop: self.can_see(prop.unit, w))
+                stub.adjectives = View(lambda w, adj: self.member_visible(adj.unit, w))
+                stub.props = View(lambda w, prop: self.member_visible(prop.unit, w))
                 self.kinds[key] = stub
                 self.nouns[word] = (key, False)
                 if plural != word:
@@ -12563,22 +12711,23 @@ class Compiler:
         lines = _kind_analogy.expand(lines)
         self.analogy_unit_lines = getattr(self, "analogy_unit_lines", {})
         self.analogy_unit_lines[self.unit] = tuple(lines)
-        start = None
-        if self.unit.outline is not None:
-            from ._structured import START
-            starts = [line for line in lines if line.text.strip() == START]
-            if len(starts) > 1:
-                raise EnglishError("Only one 'When the program starts' block is allowed in a file.")
-            if starts:
-                start = starts[0]
-                if not start.children:
-                    raise EnglishError("When the program starts needs an indented body.")
-                lines = [line for line in lines if line is not start]
         split = 0
         while split < len(lines) and self._is_unit_header(lines[split]):
             split += 1
         prefix, rest = lines[:split], lines[split:]
         steps = self.block(prefix, self.globals) if prefix else []
+        from . import _layer_forms
+        rest = _layer_forms.expand(self, rest)
+        start = None
+        from ._structured import START
+        starts = [line for line in rest if line.text.strip() == START]
+        if len(starts) > 1:
+            raise EnglishError("Only one 'When the program starts' block is allowed in a file.")
+        if starts:
+            start = starts[0]
+            if not start.children:
+                raise EnglishError("When the program starts needs an indented body.")
+            rest = [line for line in rest if line is not start]
         taught = ()
         if any(line.children and "judge" in line.text.lower() for line in rest):
             from ._teaching import TeachingSyntaxError, consume_teaching_blocks
@@ -12678,10 +12827,12 @@ class Compiler:
         generator_syntax.check_producers(self, linting=self.lint is not None)
         assessment_syntax.check_cycles_between_reactions(self)
         counterfactual_syntax.check_imagined_effect_calls(self, linting=self.lint is not None)
+        self.flow.check(self.lint)
         linting = self.lint is not None
         self.check_capability_promises(linting=linting)
         self.check_contract_effects(linting=linting)
         self.check_verb_values(linting=linting)
+        self.check_performed_bindings()
         self.check_atomic_blocks(linting=linting)
         counterfactual_syntax.check_counterfactual_blocks(self, linting=linting)
         explain_syntax.propagate_explain_flags(self)
@@ -12931,8 +13082,6 @@ class Compiler:
         pushed_dep = 0
         pushed_op = 0
         pushed_idep = 0
-        pushed_imagined_pc = 0
-        imagined_exit = False
         prot_branch_left = None
         dep_branch_left = (frozenset(), frozenset(), frozenset())
         op_branch_left = None
@@ -12951,9 +13100,6 @@ class Compiler:
                 self.present = before | ruled_out
                 cond = self.condition(s)
                 self.end(s)
-                if getattr(cond, "imagined", False):
-                    self.pc_imagined_stack.append(line.number)
-                    pushed_imagined_pc += 1
                 explain_syntax.record_owner_explain_expr(self, cond)
                 if cond.protected:
                     policy_syntax.push_pc_protected(self, cond.protected_from or cond.text, line.number)
@@ -12971,8 +13117,6 @@ class Compiler:
                     self.pc_integrity_deps_stack.append((cond.global_deps, cond.role_deps, cond.call_deps, cond.field_deps))
                     pushed_idep += 1
                 steps = body(line, cond.nt)
-                if (self.leaves(steps) and self.pc_imagined_stack) or getattr(self, "_last_block_pc_exit_imagined", False):
-                    imagined_exit = True
                 branches.append((cond.fn, steps, cond.text, cond.sym, line.number))
                 sym_branches.append((cond.sym, steps))
                 all_answer = all_answer and self.answers(steps)
@@ -13015,8 +13159,6 @@ class Compiler:
                 self.needs_block(s, True)
                 self.end(s)
                 otherwise = body(line, NONE)
-                if (self.leaves(otherwise) and self.pc_imagined_stack) or getattr(self, "_last_block_pc_exit_imagined", False):
-                    imagined_exit = True
                 all_answer = all_answer and self.answers(otherwise)
                 all_leave = all_leave and self.leaves(otherwise)
                 if self.leaves(otherwise) and (pushed_prot > 0 or self.pc_protected_stack) and prot_branch_left is None:
@@ -13059,11 +13201,6 @@ class Compiler:
                 self.pc_dep_stack.pop()
             for _ in range(pushed_idep):
                 self.pc_integrity_deps_stack.pop()
-            for _ in range(pushed_imagined_pc):
-                self.pc_imagined_stack.pop()
-        if imagined_exit and (not all_leave or otherwise is None):
-            self.pc_imagined_stack.append(lines[start_i].number)
-            self.pc_exit_imagined = True
         if prot_branch_left is not None and not (all_leave and otherwise is not None):
             self.pc_exit_protected = prot_branch_left
         if op_branch_left is not None and not (all_leave and otherwise is not None):
@@ -13427,9 +13564,14 @@ class Compiler:
         self.try_saw_opinion_stack.append(None)
         self.try_called_procs_stack.append([])
         try_call_start = len(self.integrity_call_sites)
+        attempt = private_flow.Attempt(line, Effects())
+        self.attempts.append(attempt)
+        self.pc_dep_stack.append(attempt.deps)
         try:
-            tried = self.block(line.children)
+            with self.recording(attempt.tried):
+                tried = self.block(line.children)
         finally:
+            self.pc_dep_stack.pop()
             if covers_outage:
                 self.try_outage_depth -= 1
             self.trying -= 1
@@ -13437,6 +13579,7 @@ class Compiler:
             try_prot = self.try_saw_protected_stack.pop()
             try_op = self.try_saw_opinion_stack.pop()
             try_called = self.try_called_procs_stack.pop()
+        attempt.tried_calls = try_called
         if try_op is None:
             from . import _e5_integrity
             try_op = _e5_integrity.try_call_opinion(self, self.integrity_call_sites[try_call_start:])
@@ -13493,12 +13636,24 @@ class Compiler:
                 push_prot = try_prot is not None and not transport_only
                 if push_prot:
                     policy_syntax.push_pc_protected(self, try_prot[0], try_prot[1])
+                self.pc_dep_stack.append(attempt.deps)
+                self.try_called_procs_stack.append(attempt.handler_calls)
                 try:
                     fallback = self.block(fails_line.children, scope)
+                    if self.leaves(fallback):
+                        self.pc_exit_deps = tuple(
+                            old | new for old, new in zip(self.pc_exit_deps, policy_syntax.current_pc_deps(self))
+                        )
+                        if push_prot:
+                            self.pc_exit_protected = self.pc_exit_protected or try_prot
                 finally:
+                    self.try_called_procs_stack.pop()
+                    self.pc_dep_stack.pop()
                     if push_prot:
                         policy_syntax.pop_pc_protected(self)
                     self.e5_try_global_write_stack.pop()
+                if self.try_called_procs_stack:
+                    self.try_called_procs_stack[-1].extend(attempt.handler_calls)
                 clauses.append((tests, fallback))
                 known = known & self.present
                 k += 1
@@ -15345,8 +15500,8 @@ class Compiler:
             if parent.name in self.web_names:
                 self.web_names[key] = dict(self.web_names[parent.name])
             if prescanned is None:
-                K.adjectives = View(lambda word, adj: self.can_see(adj.unit, word))
-                K.props = View(lambda word, prop: self.can_see(prop.unit, word))
+                K.adjectives = View(lambda word, adj: self.member_visible(adj.unit, word))
+                K.props = View(lambda word, prop: self.member_visible(prop.unit, word))
             for aword, adj in parent.adjectives.every():
                 K.adjectives[aword] = adj
             for pname, prop in parent.props.every():
@@ -15368,8 +15523,8 @@ class Compiler:
         K._prescanned = False
         K.unit = self.unit
         if prescanned is None:
-            K.adjectives = View(lambda word, adj: self.can_see(adj.unit, word))
-            K.props = View(lambda word, prop: self.can_see(prop.unit, word))
+            K.adjectives = View(lambda word, adj: self.member_visible(adj.unit, word))
+            K.props = View(lambda word, prop: self.member_visible(prop.unit, word))
             self.kinds[key] = K
             self.nouns[name] = (key, False)
             self.nouns[K.plural] = (key, True)
@@ -15427,8 +15582,8 @@ class Compiler:
         K._prescanned = False
         K.unit = self.unit
         if prescanned is None:
-            K.adjectives = View(lambda word, adj: self.can_see(adj.unit, word))
-            K.props = View(lambda word, prop: self.can_see(prop.unit, word))
+            K.adjectives = View(lambda word, adj: self.member_visible(adj.unit, word))
+            K.props = View(lambda word, prop: self.member_visible(prop.unit, word))
             self.kinds[key] = K
             self.nouns[name] = (key, False)
             self.nouns[K.plural] = (key, True)
@@ -16797,8 +16952,8 @@ class Compiler:
             K = Kind(key, plural, G.line, word=word, is_record=True)
             K.unit = G.unit
             K.generic_origin = G
-            K.adjectives = View(lambda w, adj: self.can_see(adj.unit, w))
-            K.props = View(lambda w, prop: self.can_see(prop.unit, w))
+            K.adjectives = View(lambda w, adj: self.member_visible(adj.unit, w))
+            K.props = View(lambda w, prop: self.member_visible(prop.unit, w))
             self.kinds[key] = K
             for fname, tmpl, is_pl, is_priv in G.templates:
                 ft = self._resolve_generic_tmpl(s, tmpl, binding, key, tok)
@@ -17077,6 +17232,7 @@ class Compiler:
         if proc.return_type is not None and not self.answers(proc.body):
             s.fail(f'"{verb}" says ", giving ({self.type_text(proc.return_type)})", so every path must end with "The answer is ...".',
                    vtok, teach="answer_paths")
+        proc.body = allowance_syntax.charged_body(self, proc)
         self.provider_procs.append(proc)
         return proc
 
@@ -17823,6 +17979,7 @@ class Compiler:
             answered = False
             ans = None
             reason = None
+            undo_token = undo_syntax.enter_verb(world, proc, frame.vars)
             try:
                 if world.depth > CALL_LIMIT:
                     raise EnglishError(
@@ -17836,15 +17993,18 @@ class Compiler:
                 else:
                     for st in proc.body:
                         st(frame)
+                undo_syntax.finish_verb(world, undo_token)
             except _Answer as a:
                 if not has_ret:
                     raise
                 answered = True
                 ans = a.value
                 reason = a.reason
+                undo_syntax.finish_verb(world, undo_token)
             except _StopVerb:
-                pass
+                undo_syntax.finish_verb(world, undo_token)
             finally:
+                undo_syntax.exit_verb(world, undo_token)
                 world.depth -= 1
                 explain_syntax.end_indirect_trace(world, trace, proc, ans if answered else None, reason, include_events=answered)
             if has_ret and not answered:
@@ -17910,6 +18070,7 @@ class Compiler:
             vv = self._wrap_workout_as_verb_value(w)
             vout = Expr(vtype, lambda env, vv=vv: vv)
             vout.verb_targets = (w,)
+            self.note_use(w)
             return vout
         if self.scope.find("verb") is not None or "verb" in self.names:
             vm_test = self.match_words(s, self.procs, 1)
@@ -17982,6 +18143,7 @@ class Compiler:
         vv.pure = req_pure
         vout = Expr(vtype, lambda env, vv=vv: vv)
         vout.verb_targets = (chosen,)
+        self.note_use(chosen)
         return vout
 
     def _read_verb_call_args(self, s, arg_types, stop_at_and_result=False):
@@ -18084,16 +18246,20 @@ class Compiler:
             policy_syntax.check_pc_sink(self, s, f'performing {vexpr.text}', span=vexpr.span)
             for rec in self.recorders:
                 rec.changes.append((("library", "perform"), "set", s.line))
+            self.note_change(("library", "perform"))
         if self.verb is not None and self.verb.changes_line is not None and not is_pure:
             s.fail_span('Inside a verb with a "changes" promise, "Perform" can only run a pure verb.',
                         vexpr.span, teach="promise_changes")
         no_ext = is_pure or (set(EFFECT_CATEGORIES).issubset(forbid) and "waits" in forbid)
-        if self.atomic_stack and not no_ext:
-            s.fail_span('Inside "Together as one change:", "Perform" needs a pure verb or a verb "with no external effects".',
+        known = self.known_targets(vexpr)
+        if self.atomic_stack and not no_ext and not known:
+            s.fail_span('Inside "Together as one change:" or a reversible step, "Perform" needs a pure verb, a verb '
+                        '"with no external effects", or a verb that is known here.',
                         vexpr.span, teach="atomic")
-        counterfactual_syntax.record_forbidden_effect(self, "perform", s.line)
+        if not known:
+            counterfactual_syntax.record_forbidden_effect(self, "perform", s.line)
         args, ref_checks = self._read_verb_call_args(s, arg_types, stop_at_and_result=True)
-        if not is_pure:
+        if not is_pure and not (known and self.counterfactual_stack):
             imagined_source = next((a for a in args if getattr(a, "imagined", False)), None)
             if imagined_source is not None or getattr(vexpr, "imagined", False):
                 source = imagined_source or vexpr
@@ -18104,8 +18270,17 @@ class Compiler:
         if not no_ext:
             for a in args:
                 self.check_disclosure_sink(s, a, "Perform")
-            for cat in set(EFFECT_CATEGORIES) - set(forbid):
-                self.record_effect(cat, s.line)
+        if known:
+            for target in known:
+                self.record_performed(target, args, s.line)
+            if vexpr.verb_binding is not None:
+                self.performed_bindings.append((vexpr.verb_binding, known, vexpr.text, vexpr.span, s.line))
+        elif not no_ext:
+            if self.verb is not None and getattr(self.verb, "unbounded_perform", None) is None:
+                self.verb.unbounded_perform = (vexpr.text, vexpr.type, s.line)
+            for cat in EFFECT_CATEGORIES:
+                if cat not in forbid:
+                    self.record_effect(cat, s.line)
             if "waits" not in forbid:
                 self.record_wait(s.line)
         ret_mode, ret_slot, ret_name, ret_t, ret_put, sym_target = self._parse_result_clause(
@@ -18222,8 +18397,86 @@ class Compiler:
             vexpr.text, tuple(a.sym for a in args), is_pure, s.line,
             ret_slot=ret_slot, ret_name=ret_name, ret_type=ret_t, ret_target=sym_target,
         )
+        detailed(icall, targets=targets)
         step.sym = SSeq(tuple(ref_checks) + (icall,)) if ref_checks else icall
         return step
+
+    def known_targets(self, vexpr):
+        """Every verb this value can be, or nothing when that can't be told here."""
+        if getattr(vexpr, "verb_opaque", False):
+            return ()
+        targets = tuple(vexpr.verb_targets or ())
+        if vexpr.verb_binding is not None:
+            bound = self.bound_targets(vexpr.verb_binding)
+            if bound is None:
+                return ()
+            targets += tuple(t for t in bound if all(t is not other for other in targets))
+        if any(isinstance(t, Proc) and (t.effects is None or t.may_be_rewritten
+                                        or t.unit is not None and t.unit.kind == "library") for t in targets):
+            return ()
+        return targets
+
+    def bound_targets(self, binding):
+        """Every verb a variable is ever given, or None when one of them can't be known."""
+        found, seen, queue = [], set(), [binding]
+        while queue:
+            current = queue.pop()
+            if id(current) in seen:
+                continue
+            seen.add(id(current))
+            sources = current.verb_source_bindings
+            if current.verb_opaque or not (current.verb_targets or sources):
+                return None
+            found.extend(t for t in current.verb_targets if all(t is not other for other in found))
+            queue.extend(sources)
+        return tuple(found)
+
+    def record_performed(self, target, args, line):
+        """A verb run by "Perform" has the effects it would have if it were called by name."""
+        if not isinstance(target, Proc):
+            self.record_workout_call(target, line)
+            return
+        named_args = {p.name: a for p, a in zip(target.params, args)}
+        self.merge_effects(target.effects, named_args)
+        if self.verb is not None and getattr(self.verb, "effects", None) is not None:
+            tags = {name: self.owner_tag(value) for name, value in named_args.items()}
+            self.call_edges.append((self.verb, target, tags, line))
+        if self.current_reaction_effects is not None:
+            self.current_reaction_effects.called_procs.append((target, line))
+        for rec in self.round_recorders():
+            rec.called_procs.append((target, line))
+        locations_syntax.note_proc_call(self, target, line)
+        for ab in self.atomic_stack:
+            ab.called_procs.append((target, line))
+        counterfactual_syntax.record_counterfactual_call(self, target, line)
+
+    def unbounded_perform_message(self, proc, where):
+        """Why a verb that performs a verb with no effect bound can't be used `where`, or None if it doesn't."""
+        seen, queue = set(), [proc]
+        while queue:
+            current = queue.pop(0)
+            if id(current) in seen:
+                continue
+            seen.add(id(current))
+            found = getattr(current, "unbounded_perform", None)
+            if found is not None:
+                text, type_, line = found
+                return (f'Verb "{proc.verb}" performs {text} (line {line.number}), which has no effect bound, '
+                        f'so it could do anything and cannot be used {where}. Give it a bound, such as '
+                        f'"({self.type_text(type_)} with no external effects)".')
+            if getattr(current, "effects", None) is not None:
+                queue.extend(callee for callee, _ in current.effects.called_procs)
+        return None
+
+    def check_performed_bindings(self):
+        for binding, known, text, span, line in self.performed_bindings:
+            now = self.bound_targets(binding)
+            if now is None or any(all(t is not other for other in known) for t in now):
+                raise EnglishError(
+                    f'{cap(text)} is given another verb further on, so what "Perform" can do here can\'t be known.',
+                    line, span[0], max(1, span[1] - span[0]),
+                    hint="Give that other verb to a variable of its own.", teach="capability",
+                )
 
     def check_verb_values(self, linting=False):
         errors = []
@@ -19198,6 +19451,7 @@ class Compiler:
             self.has_provably_rules = True
             self.provably_rule_texts.add(rule.text)
         rule.unless_nothing = unless_nothing if maybe else None
+        rule.reads = left.field_deps | cond_expr.field_deps
         K.rules.append(rule)
 
         def step(env):
@@ -19653,6 +19907,7 @@ class Compiler:
         if proc.may_use_checked_rules:
             from ._checked_rules import routed_body
             proc.body = routed_body(proc, proc.body)
+        proc.body = allowance_syntax.charged_body(self, proc)
 
     def verb_words(self, s):
         """The words of a verb being taught: every word after "To" up to the first "a", "an",
@@ -19865,6 +20120,7 @@ class Compiler:
             rest = self.parse_contracts(s.line.children, scope, w, is_workout=True)
             w.body = self.block(rest, scope)
             w.sym_body = tuple(getattr(st, "sym", None) for st in w.body)
+        w.formula = name in self.unit.formulas
         if not self.answers(w.body):
             raise EnglishError(
                 "Not every path through this block reaches an answer.",
@@ -20219,6 +20475,13 @@ class Compiler:
             register_keep(self, thing_slot, K.name, adj.name, cond.sym, line)
         adj.used = True
         cf, kind, mark, name = cond.fn, K.name, adj.mark, adj.name
+        if cond.protected:
+            s.fail_span(
+                f'You cannot keep "{name}" from private data ({cond.protected_from or cond.text}), because what "{name}" '
+                "holds is public.", (atok.col, atok.end),
+                hint=f'Define it instead: "{cap(article(K.word))} is ... when ...", which stays private.', teach="privacy",
+            )
+        self.check_store_privacy(s, cond, False, "yes or no", f'the adjective "{name}"', span=(atok.col, atok.end))
         if part_slot is not None:
             comp_kind = self.comp_stack[-1][0].name
 
@@ -20665,8 +20928,10 @@ class Compiler:
                 if isinstance(cur, TaggedValue):
                     return cur.tag.lower() == vlow
                 return str(cur).lower() == vlow if cur is not None else False
+            private = fname in K.private_fields
             adj = Adj(f"{fname}:{vlow}", prop_test, f"{K.word}'s {fname} becomes {disp}", stored=False, local=True,
-                      unit=K.unit, line=s.line, mark=f"\0prop:{fname}:{vlow}", owner_kind=K.name)
+                      unit=K.unit, line=s.line, mark=f"\0prop:{fname}:{vlow}", owner_kind=K.name, protected=private,
+                      protected_from=f"{K.word}'s private {fname}" if private else None)
             return K, thing_key, adj, negated, vtok, is_part
         momentary_is = s.at_word("is")
         if not s.at_word("becomes", "is"):
@@ -20787,7 +21052,8 @@ class Compiler:
                 scope.names[name] = Binding(name, type_name, fixed=True, slot=slot)
         if reaction_name is not None:
             from . import _live_upgrades
-            return _live_upgrades.compile_rewritable_reaction(self, s, start, triggers, shared, scope, reaction_name)
+            with private_flow.decided_by(self, [trigger[2] for trigger in triggers], s.line.number):
+                return _live_upgrades.compile_rewritable_reaction(self, s, start, triggers, shared, scope, reaction_name)
         effects = Effects(scope)
         effects.line = s.line
         effects.debounced = stillness_fn is not None or stopping
@@ -20805,6 +21071,7 @@ class Compiler:
                 self.nonlocal_reactions.append(effects)
             if getattr(adj, "effects", None) is not None:
                 effects.referenced_callables.append(adj.effects)
+                self.note_use(adj.effects)
             if getattr(adj, "protected", False):
                 effects.protected_oracle = True
             if getattr(adj, "global_deps", None):
@@ -20815,7 +21082,8 @@ class Compiler:
         saved_rx = self.current_reaction_effects
         self.current_reaction_effects = effects
         try:
-            with self.fresh(verb=Proc(verb_tag, [], s.line)), self.recording(effects):
+            with private_flow.decided_by(self, [trigger[2] for trigger in triggers], s.line.number), \
+                    self.fresh(verb=Proc(verb_tag, [], s.line)), self.recording(effects):
                 body = self.block(s.line.children, scope)
         finally:
             self.current_reaction_effects = saved_rx
@@ -21487,6 +21755,7 @@ class Compiler:
         from . import _comprehensions
         inherited_math = bool(getattr(getattr(self.main, "version_line", None), "math_symbols", False))
         equation_map = _equations.lower_with_map(base_map, math_symbols=inherited_math)
+        unit.formulas = getattr(equation_map, "formulas", frozenset())
         next_map = equation_map or base_map
         comprehension_map = _comprehensions.lower_with_map(next_map, math_symbols=inherited_math)
         mapped = comprehension_map or equation_map
@@ -22514,7 +22783,7 @@ class Compiler:
         self.made(name, "a variable", s.line)
         value, ref_check = self.wrap_for_refinement(s, value, declared, s.line)
         binding = Binding(name, declared, let=not fixed, fixed=fixed)
-        binding.imagined = getattr(value, "imagined", False) or bool(self.pc_imagined_stack)
+        binding.marks = value.marks
         binding.protected = value.protected or self.type_contains_protected(declared)
         binding.protected_from = value.protected_from or (self._protected_reason_for_type(declared) if binding.protected else None)
         binding.role_deps = value.role_deps
@@ -22582,8 +22851,11 @@ class Compiler:
         return step
 
     def target(self, s):
-        expr = self.primary(s, keep=True)
+        with self.flow.aside() as read:
+            expr = self.primary(s, keep=True)
         kind = expr.target[0] if expr.target else None
+        if kind != "var":
+            self.flow.read(read.marks)
         if kind == "item":  # "item 2 of the scores": what is changed is the list
             self.check_target(s, expr.target[1])
             return expr
@@ -22974,6 +23246,7 @@ class Compiler:
         return _knowledge.with_lifetime(self, value, K, field)
 
     def finish_assignment(self, s, target, new, value, expr_text=None, allow_verified_establish=False):
+        self.flow.read(new.marks)
         judged_adjectives_syntax.refuses_manual_write(self, s, target)
         assessment_syntax.refuses_manual_write(self, s, target)
         if self.links and not self.pairing:
@@ -22987,7 +23260,7 @@ class Compiler:
         real_target = real_target.target[0] == "field" or (
             real_target.target[0] == "var" and real_target.target[1] in self.globals.names
         )
-        if ((getattr(new, "imagined", False) or self.pc_imagined_stack) and real_target
+        if ((new.imagined or self.under_imagined) and real_target
                 and not any(getattr(cb, "is_imagined", False) for cb in self.counterfactual_stack)):
             s.fail_span(
                 f"An imagined {self.describe(new.type).removeprefix('a ').removeprefix('an ')} cannot be stored in real state or used to grant real authority. Adapt it to reality first.",
@@ -23169,7 +23442,7 @@ class Compiler:
                     b.global_deps = b.global_deps | new.global_deps
                     b.call_deps = b.call_deps | new.call_deps
                 if b is not None:
-                    b.imagined = getattr(b, "imagined", False) or getattr(new, "imagined", False) or bool(self.pc_imagined_stack)
+                    b.marks = b.marks | new.marks
                     policy_syntax.propagate_integrity(b, new)
                     policy_syntax.mark_binding_integrity_from_pc(self, b)
                 if inner.target[1] in self.globals.names:
@@ -23205,7 +23478,7 @@ class Compiler:
                     b.verb_targets = b.verb_targets + tuple(t for t in new.verb_targets if t not in b.verb_targets)
                 b.source_deps = b.source_deps | new.source_deps | policy_syntax.current_pc_source_deps(self)
                 policy_syntax.mark_binding_from_pc(self, b)
-                b.imagined = getattr(new, "imagined", False) or bool(self.pc_imagined_stack)
+                b.marks = new.marks
                 if allow_verified_establish:
                     b.integrity = "verified"
                     b.integrity_from = None
@@ -23548,6 +23821,8 @@ class Compiler:
 
     def affects(self, how, key, binding=None):
         """Note that the sentence reads (`how` None) or changes ("add" or "set") `key`."""
+        if how is not None:
+            self.note_change(key)
         for effects in self.recorders:
             if binding is not None and self.belongs(binding, effects.boundary):
                 continue
@@ -24814,8 +25089,6 @@ class Compiler:
 
     def bind_reply(self, s, name, toks, type_, source="the reply", integrity="verified", integrity_from=None):
         binding = Binding(name, type_, let=True, integrity=integrity, integrity_from=integrity_from)
-        if self.pc_imagined_stack:
-            binding.imagined = True
         if self.scope is self.globals:
             binding.unit = self.unit
             binding.slot = self.slot(name, self.unit)
@@ -24950,20 +25223,17 @@ class Compiler:
     def state_value(self, s, usage, teach, sink_name="a model"):
         """What a question to a model is about: text, a thing, a record, a tagged union, a container or a date."""
         self.last_state_sym = None
-        self.last_state_imagined = False
         if s.at_words("the", "image", "in", "the", "file"):
             for _ in range(5):
                 s.next()
             path_e = self.file_name(s)
             self.check_disclosure_sink(s, path_e, sink_name)
-            self.last_state_imagined = getattr(path_e, "imagined", False)
             path = path_e.fn
             return lambda env: read_image(project_read(env, path(env)))
         value = self.expr(s)
         self.need(s, value)
         self.check_disclosure_sink(s, value, sink_name)
         self.last_state_sym = value.sym
-        self.last_state_imagined = getattr(value, "imagined", False)
         written = self.written_state(value.type)
         if written is not None:
             fn = value.fn
@@ -25119,7 +25389,6 @@ class Compiler:
         question = self.question_text(s, 'Put the question in quotes: Ask the model "Which colour?" ...')
         self.check_disclosure_sink(s, question, "a model")
         state = self.state_value(s, usage, "model_form", sink_name="a model") if s.eat_word("about") else None
-        state_imagined = bool(self.last_state_imagined) if state is not None else False
         s.expect_word("and", hint=usage, teach="model_form")
         s.expect_word("let", hint=usage, teach="model_form")
         name, toks, type_, type_tok = self.reply_name(s, usage, "model_form")
@@ -25133,7 +25402,6 @@ class Compiler:
         where_fn = None
         where_text = None
         where_sym = None
-        where_imagined = False
         if s.eat_word("where"):
             wstart = s.peek().col
             slot_preview = self.slot(name, self.unit) if self.scope is self.globals else name
@@ -25151,7 +25419,6 @@ class Compiler:
                 self.scope = saved_scope
                 self.in_model_where = saved_in_where
             self.check_disclosure_sink(s, cond, "a model constraint")
-            where_imagined = getattr(cond, "imagined", False)
             where_text = s.line.text[wstart:s.prev_end(wstart)].strip()
             if self.model_where_grammars:
                 from . import _grammar as grammar_syntax
@@ -25166,14 +25433,6 @@ class Compiler:
         else:
             self.end(s)
         slot = self.bind_reply(s, name, toks, type_, "the model's reply", integrity="opinion", integrity_from="a model")
-        reply_binding = self.scope.find(slot)
-        if reply_binding is not None and (
-            getattr(question, "imagined", False)
-            or state_imagined
-            or where_imagined
-            or self.pc_imagined_stack
-        ):
-            reply_binding.imagined = True
         qf, sf = question.fn, state
         self.asking = True
         self.record_effect("model", s.line)
@@ -25182,6 +25441,8 @@ class Compiler:
         if tool_cfg is not None:
             tool_procs = tuple(t["target"] for t in tool_cfg["tools"] if t["kind"] == "proc")
             for tp in tool_procs:
+                if self.flow.here:
+                    self.imagined_call_sites.append((tp, (("the model's question", question.span, self.flow.here),), s.line))
                 if getattr(tp, "effects", None) is not None:
                     self.merge_effects(tp.effects, {})
                 if getattr(self.verb, "effects", None) is not None:
@@ -26218,10 +26479,8 @@ class Compiler:
         binding.integrity = src_obj.integrity
         binding.integrity_from = src_obj.integrity_from
         binding.field_deps = src_obj.field_deps
-        src_imagined = getattr(src_obj, "imagined", False)
-        if src_imagined:
-            binding.imagined = True
-            self.pc_imagined_stack.append(s.line.number)
+        if items is not None:
+            binding.marks = binding.marks | items.marks
         tells = src_obj.protected if items is None else self.is_value_protected(src_obj)
         if tells:
             policy_syntax.push_pc_protected(self, src_obj.protected_from or getattr(src_obj, "text", self.kinds[binding.type].plural), s.line.number)
@@ -26239,8 +26498,6 @@ class Compiler:
             return self.each_loop(s, name, get, binding, group=items is None, pos_binding=pos_binding,
                                   source=src_obj, chosen=None if items is not None else coll.group)
         finally:
-            if src_imagined:
-                self.pc_imagined_stack.pop()
             if tells:
                 policy_syntax.pop_pc_protected(self)
             if src_obj.integrity == "opinion":
@@ -26391,16 +26648,11 @@ class Compiler:
             self.pc_dep_stack.append((count.global_deps, count.role_deps, count.call_deps))
         if count_has_ideps:
             self.pc_integrity_deps_stack.append((count.global_deps, count.role_deps, count.call_deps, count.field_deps))
-        count_imagined = getattr(count, "imagined", False)
-        if count_imagined:
-            self.pc_imagined_stack.append(s.line.number)
         repeat_effects = Effects(self.scope)
         try:
             with self.recording(repeat_effects):
                 loop, body = self.loop_body(s.line.children)
         finally:
-            if count_imagined:
-                self.pc_imagined_stack.pop()
             if count.protected:
                 policy_syntax.pop_pc_protected(self)
             if count.integrity == "opinion":
@@ -26647,9 +26899,11 @@ class Compiler:
             wanted = join_words(f"{p.prep} {article(p.name)}" for p in missing)
             s.fail(f'"{proc.verb.capitalize()}" is missing something: {wanted}.', hint=usage, teach="verb_roles")
         if not self.counterfactual_stack:
-            imaginary_args = [(a.text, a.span) for a in args.values() if getattr(a, "imagined", False)]
-            if self.pc_imagined_stack and not imaginary_args:
-                imaginary_args.append(("an imagined condition", (vtok.col, vtok.end)))
+            imaginary_args = [(a.text, a.span, a.marks) for a in args.values() if a.marks]
+            if self.pc_imagined_stack:
+                imaginary_args.append(("an imagined condition", (vtok.col, vtok.end), _marks.IMAGINED))
+            elif self.flow.here and not imaginary_args:
+                imaginary_args.append(("an imagined condition", (vtok.col, vtok.end), self.flow.here))
             if imaginary_args:
                 self.imagined_call_sites.append((proc, tuple(imaginary_args), s.line))
         ret_mode = None
@@ -26659,6 +26913,7 @@ class Compiler:
         ret_target = None
         ret_put = None
         if proc.return_type is not None:
+            self.note_use(proc)
             if s.at_end():
                 s.fail(
                     f'"{proc.verb.capitalize()}" gives {self.describe(proc.return_type)}; handle its result.',
@@ -26690,9 +26945,8 @@ class Compiler:
                 self.end(s)
                 ret_slot = self.bind_reply(s, ret_name, ntoks, ret_type, "the result")
                 self.scope.names[ret_name].let = True
-                self.scope.names[ret_name].imagined = bool(self.pc_imagined_stack) or any(
-                    getattr(arg, "imagined", False) for arg in args.values()
-                )
+                for arg in args.values():
+                    self.note_marks(arg.marks)
             elif s.eat_word("set"):
                 ret_mode = "set"
                 ret_target = self.target(s)
@@ -26743,7 +26997,7 @@ class Compiler:
                 s.fail('After "and" comes "let ... be the result", "set ... to the result", or "ignore the result".',
                        s.peek(), teach="verb_roles")
         if ret_mode == "set" and ret_target is not None and (
-            self.pc_imagined_stack or any(getattr(a, "imagined", False) for a in args.values())
+            self.under_imagined or any(a.imagined for a in args.values())
         ) and not self.counterfactual_stack:
             root_target = ret_target
             while root_target.target[0] in ("entry", "item"):
@@ -27909,6 +28163,7 @@ class Compiler:
         self._rx_transitive = rx_effects
         self._rx_extra = rx_extra
         undo_syntax.check_steps(self)
+        snapshot_syntax.check_reactions(self)
 
     def _format_effect_chain(self, action_desc, origin_line, chain):
         loc = f" on line {origin_line.number}" if origin_line is not None else ""
@@ -27985,6 +28240,12 @@ class Compiler:
                     oln, oln.indent, max(1, len(oln.text.strip())), teach="atomic",
                 ))
             for proc, cln in ab.called_procs:
+                unbounded = self.unbounded_perform_message(proc, 'inside "Together as one change:"')
+                if unbounded is not None:
+                    errors.append(EnglishError(
+                        unbounded, cln, cln.indent, max(1, len(cln.text.strip())), teach="atomic",
+                    ))
+                    continue
                 for cat, (oln, chain) in outside_effects(proc.actual_effects):
                     via = self._format_effect_chain(EFFECT_LABELS[cat], oln, (proc.verb.capitalize(),) + chain)
                     errors.append(EnglishError(
@@ -28637,6 +28898,8 @@ class Compiler:
                             caller.stored_roles.add(r)
                             caller.stored_role_info[r] = (target_desc, store_line)
                             changed = True
+            if private_flow.taint_attempts(self, global_tainted):
+                changed = True
         self.privacy_global_tainted = global_tainted
         errors = []
         for kind, line, span, target_name, gdeps, cdeps in self.privacy_global_sinks:
@@ -28653,9 +28916,10 @@ class Compiler:
             if src is not None:
                 col = span[0] if span else (line.indent if line else 0)
                 width = max(1, span[1] - span[0]) if span else 1
-                if kind == "store":
+                msg = private_flow.would_reveal(self, kind, target_name, gdeps, src)
+                if msg is None and kind == "store":
                     msg = f"You cannot store private data ({src}) in {target_name}, because {target_name} is not marked private or confidential."
-                else:
+                elif msg is None:
                     msg = f"You cannot send private data ({src}) to {target_name}."
                 errors.append(EnglishError(msg, line, col, width, teach="privacy"))
         for caller, callee, arg_info, call_line, ret_binding in self.privacy_call_sites:
@@ -28783,12 +29047,14 @@ class Compiler:
                     f'Calling "{proc.verb}" runs only when the private check ({pc_src}){where_s} holds, which would reveal private information.',
                     call_line, vtok.col, max(1, len(vtok.text)), teach="privacy",
                 ))
+        for line, message in private_flow.refusals(self, global_tainted):
+            errors.append(EnglishError(message, line, line.indent, max(1, len(line.text.strip())), teach="privacy"))
         for kname, pc_src, pc_ln, mline, mspan in self.pc_protected_priv_mutations:
             ancs = set(self.ancestors(kname))
             for rkind, reff in self.reaction_effects:
                 if rkind in ancs:
                     has_pub = bool(getattr(reff, "direct_effects", None)) or any(
-                        k[0] in ("var", "field", "mark", "things", "file", "library")
+                        k[0] in ("var", "field", "mark", "things", "file", "library") and private_flow.is_public(self, k)
                         for k, _, _ in getattr(reff, "changes", ())
                     )
                     if has_pub:

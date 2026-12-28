@@ -2,7 +2,7 @@ import re
 from itertools import count
 
 from ._effect_bounds import _targets
-from ._expect_forms import _EXPECT, _check
+from ._expect_forms import assertion
 
 
 _FIELD = r"(?:the )?[\w ]+'s [\w ]+?"
@@ -44,7 +44,7 @@ def _finish(steps, names, entry):
         setting = _SET.fullmatch(step)
         delta = _DELTA.fullmatch(step)
         leaving = _LEAVE.fullmatch(step)
-        expect = _EXPECT.fullmatch(step)
+        expect = assertion(step)
         if setting:
             target, value = setting.groups()
         elif delta:
@@ -58,8 +58,7 @@ def _finish(steps, names, entry):
         elif leaving:
             target = leaving[1]
         elif expect:
-            condition = _check(expect["subject"], expect["test"], bool(expect["negative"]))
-            checks.append((condition, expect["subject"]))
+            checks.append(expect)
             continue
         elif re.match(r"(set|add|subtract|leave|expect)\b", step, re.IGNORECASE):
             raise ValueError(f"Unsupported Finish with statement: {step}")

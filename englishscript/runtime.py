@@ -372,6 +372,7 @@ class World:
         self._next_handler_identity = 0
         self.actor_stack = []
         self.authorizations = []
+        self.grants_made = 0
         self.supervisors = {}
         self.model_tainted = False
         self.in_test_mode = bool(testing)
@@ -578,7 +579,9 @@ class World:
                 "An authorization limit cannot be negative.",
                 line, stage="run", recoverable=True, teach="unauthorized_action",
             )
+        self.grants_made += 1
         self.authorizations.append({
+            "number": self.grants_made,
             "grantor": grantor,
             "grantee": grantee,
             "verb": verb_name,
@@ -3218,24 +3221,12 @@ def _from_json_typed(obj, spec, defs=None, depth=0):
             return _MISSING_JSON
         pairs = []
         key_spec, val_spec = spec[1], spec[2]
+        seen = set()
         for rk, rv in obj.items():
-            if key_spec[0] == "text":
-                k = rk
-            elif key_spec[0] in ("number", "money", "percent"):
-                try:
-                    k = Fraction(rk)
-                except ValueError:
-                    return _MISSING_JSON
-            elif key_spec[0] == "date":
-                k = parse_date(rk)
-                if k is None:
-                    return _MISSING_JSON
-            elif key_spec[0] == "choice":
-                if rk not in key_spec[1]:
-                    return _MISSING_JSON
-                k = rk
-            else:
+            k = _from_json_key(rk, key_spec, defs, depth + 1)
+            if k is _MISSING_JSON or k in seen:
                 return _MISSING_JSON
+            seen.add(k)
             v = _from_json_typed(rv, val_spec, defs, depth + 1)
             if v is _MISSING_JSON:
                 return _MISSING_JSON
@@ -3245,6 +3236,20 @@ def _from_json_typed(obj, spec, defs=None, depth=0):
 
 
 _MISSING_JSON = object()
+
+
+def _from_json_key(text, spec, defs, depth):
+    """A map's key, which JSON can only hold as text, read as the kind of value the map is keyed by."""
+    kind = spec[0]
+    if kind == "refined":
+        key = _from_json_key(text, spec[1], defs, depth)
+        return key if key is not _MISSING_JSON and spec[2](key) else _MISSING_JSON
+    if kind in ("number", "money", "percent") or kind in active_currencies():
+        try:
+            return Fraction(text)
+        except (ValueError, ZeroDivisionError):
+            pass
+    return _from_json_typed(text, spec, defs, depth)
 
 
 def from_json_text(text, spec, defs=None):

@@ -539,6 +539,7 @@ def lower_with_map(source: str | SourceMap, math_symbols: bool = False) -> Sourc
     dimensions = _load_dimensions(text)
 
     replacements = []
+    formulas = {_spoken_name(name).casefold() for name in equations.values()}
     index = 0
     while index < len(lines):
         raw = lines[index]
@@ -640,6 +641,7 @@ def lower_with_map(source: str | SourceMap, math_symbols: bool = False) -> Sourc
             output.append(indentation + f"The answer is {value}.")
             origins.append(source_row + 1)
         replacement = "\n".join(output)
+        formulas.add(" ".join(name.casefold().split()))
         replacements.append((offsets[index], offsets[j - 1] + len(lines[j - 1].rstrip("\r\n")), replacement, origins))
         index = j
 
@@ -648,4 +650,5 @@ def lower_with_map(source: str | SourceMap, math_symbols: bool = False) -> Sourc
     mapped = input_map or SourceMap.identity(text)
     for start, end, replacement, origins in reversed(replacements):
         mapped = _replace(mapped, start, end, replacement, origins)
+    mapped.formulas = formulas
     return mapped

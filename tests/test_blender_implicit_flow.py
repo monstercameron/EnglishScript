@@ -1,0 +1,125 @@
+import unittest
+
+from englishscript import EnglishError, compile_source
+
+PATIENT = '''A patient has a private illness (text).
+There is a patient called Ann whose illness is "flu".
+'''
+DRUG = '''A drug has a dose (number) and a private ceiling (number).
+There is a drug called D whose dose is 1 and whose ceiling is 3.
+'''
+CEILING = "A drug's dose is never more than its ceiling.\n"
+SAFE = '''A safe has a private cash (number).
+There is a safe called S whose cash is 1.
+A safe's cash is never less than 0.
+'''
+BOXES = '''A box has a private code (number) and a size (number).
+There is a box called B whose code is 1 and whose size is 1.
+There is a box called C whose code is 2 and whose size is 1.
+'''
+ASK = 'Ask the model "{x}" and let r (text) be the reply.\n'
+X = 'Let x be "no".\n'
+FLU = 'If Ann\'s illness is "flu":\n'
+REFUSED = 'If that fails:\n  Set x to "refused".\n'
+
+
+class ImplicitFlowTests(unittest.TestCase):
+    def refused(self, source, *words):
+        with self.assertRaises(EnglishError) as caught:
+            compile_source(source)
+        self.assertEqual(caught.exception.key, "privacy", caught.exception.message)
+        for word in words:
+            self.assertIn(word, caught.exception.message)
+
+    def said(self, source):
+        out = []
+        compile_source(source).run(out=out.append)
+        return out
+
+    def test_keeping_an_adjective_from_private_data_is_refused(self):
+        self.refused(PATIENT + 'A patient can be flagged.\nKeep each patient flagged when its illness is "flu".\n',
+                     'cannot keep "flagged"')
+        self.refused(PATIENT + 'A patient can be flagged.\nKeep Ann flagged unless Ann\'s illness is "flu".\n',
+                     'cannot keep "flagged"')
+
+    def test_keeping_an_adjective_from_public_data_still_works(self):
+        source = ('A patient has an age (number).\nA patient can be flagged.\nThere is a patient called Ann whose age is 9.\n'
+                  'Keep each patient flagged when its age is more than 5.\nIf Ann is flagged:\n  Say "yes".\n')
+        self.assertEqual(self.said(source), ["yes"])
+
+    def test_a_reaction_to_a_private_change_runs_under_a_private_condition(self):
+        self.refused(PATIENT + X + "Whenever a patient's illness changes:\n  Set x to \"yes\".\n" + ASK, "private check")
+        self.refused(PATIENT + X + "Whenever Ann's illness changes:\n  Set x to \"yes\".\n" + ASK, "private check")
+        self.refused(PATIENT + "Whenever a patient's illness changes:\n"
+                     '  Ask the model "changed" and let r (text) be the reply.\n', "Sending to a model")
+        self.refused(PATIENT + X + 'To note:\n  Set x to "yes".\nWhenever a patient\'s illness changes:\n  Note.\n',
+                     'Calling "note"')
+
+    def test_a_reaction_to_a_private_adjective_runs_under_a_private_condition(self):
+        sick = PATIENT + 'A patient is sick when its illness is "flu".\n' + X
+        for trigger in ("sick", "not sick"):
+            with self.subTest(trigger):
+                self.refused(sick + f'Whenever a patient becomes {trigger}:\n  Set x to "yes".\n', "private check")
+
+    def test_a_private_reaction_may_change_private_and_say(self):
+        source = (PATIENT + "A tally has a private count (number).\nThere is a tally called T whose count is 0.\n"
+                  "Whenever a patient's illness changes:\n  Add 1 to T's count.\n  Say \"changed\".\n"
+                  "Set Ann's illness to \"gout\".\n")
+        self.assertEqual(self.said(source), ["changed"])
+
+    def test_a_try_that_can_break_a_private_rule_may_not_change_public_state(self):
+        direct = DRUG + CEILING + X + "Try:\n  Set D's dose to 5.\n" + REFUSED + ASK
+        self.refused(direct, "Try on line 5", "private rule on line 3")
+        self.refused(DRUG + CEILING + "Try:\n  Set D's dose to 5.\nIf that fails:\n  Say \"no\".\n",
+                     "Changing a drug's dose")
+
+    def test_the_private_rule_is_found_through_verbs_and_when_stated_later(self):
+        verb = "To dose:\n  Set D's dose to 5.\n"
+        attempt = "Try:\n  Dose.\n" + REFUSED
+        self.refused(DRUG + CEILING + X + verb + attempt + ASK, 'Changing "x"')
+        self.refused(DRUG + X + verb + attempt + CEILING + ASK, 'Changing "x"')
+        self.refused(DRUG + CEILING + verb + 'Try:\n  Dose.\nIf that fails:\n  Say "no".\n', "changes public state")
+
+    def test_other_blocks_inside_the_try_do_not_hide_the_private_rule(self):
+        for opening in ("Together as one change:", "Suppose:", 'Do as a step called "s":'):
+            with self.subTest(opening):
+                self.refused(DRUG + CEILING + X + f"Try:\n  {opening}\n    Set D's dose to 5.\n" + REFUSED + ASK,
+                             "private rule")
+
+    def test_a_private_rule_on_private_state_only_still_works_in_a_try(self):
+        source = SAFE + 'Try:\n  Subtract 5 from S\'s cash.\nIf that fails:\n  Say "not enough".\nSay "done".\n'
+        self.assertEqual(self.said(source), ["not enough", "done"])
+
+    def test_a_try_that_cannot_break_the_private_rule_is_unaffected(self):
+        source = SAFE + X + 'Try:\n  Set x to "yes".\nIf that fails:\n  Set x to "maybe".\nSay x.\n'
+        self.assertEqual(self.said(source), ["yes"])
+
+    def test_uniqueness_of_a_private_property_is_private(self):
+        unique = "No two boxes may have the same code.\n" + X
+        self.refused(BOXES + unique + "Try:\n  There is a new box whose code is 1 and whose size is 1.\n"
+                     + REFUSED + ASK, "Creating a box")
+        self.refused(BOXES + unique + "Try:\n  Set C's code to 1.\n  Set x to \"free\".\n" + REFUSED, 'Changing "x"')
+
+    def test_uniqueness_of_a_public_property_stays_public(self):
+        source = (BOXES.replace("whose code is 2 and whose size is 1", "whose code is 2 and whose size is 2")
+                  + "No two boxes may have the same size.\n" + X
+                  + "Try:\n  There is a new box whose code is 3 and whose size is 1.\n" + REFUSED + "Say x.\n")
+        self.assertEqual(self.said(source), ["refused"])
+
+    def test_what_look_ahead_picks_is_private_when_a_private_rule_can_refuse_an_option(self):
+        search = ('Look 1 steps ahead, giving the first action (text, if any) and the outcome (number, if any):\n'
+                  '  Option "small":\n    Set D\'s dose to 2.\n  Option "big":\n    Set D\'s dose to 5.\n'
+                  "  Score by D's dose.\n  Search at most 120 states.\n"
+                  'Ask the model "{the first action} {the outcome}" and let r (text) be the reply.\n')
+        self.refused("Use structured English.\n" + DRUG + CEILING + search, 'an option of "Look ahead"')
+        compile_source("Use structured English.\n" + DRUG.replace("private ceiling", "ceiling") + CEILING + search)
+
+    def test_undo_and_restore_under_a_private_condition_are_refused(self):
+        step = PATIENT + X + 'Do as a step called "s":\n  Set x to "yes".\n'
+        self.refused(step + FLU + '  Undo the step called "s".\n', "what the step did")
+        saved = PATIENT + X + 'Let saved be a snapshot of the world.\nSet x to "yes".\n'
+        self.refused("Use structured English.\n" + saved + FLU + "  Restore the world to saved.\n", "the world")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1318,6 +1318,8 @@ def dispatch_compiled_proc(world, proc, frame):
             recoverable=False,
             teach="promise_broken",
         )
+    if proc.spends_expr is not None:
+        proc.body[0](frame)
     return dispatch_revision(
         world,
         proc.verb,

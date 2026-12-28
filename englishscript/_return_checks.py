@@ -1,7 +1,7 @@
 import re
 
 
-_EXPECT = re.compile(r"^Expect (.+?) to (.+)\.$", re.IGNORECASE)
+_EXPECT = re.compile(r"^Expect ((?:\"[^\"]*\"|[^\"])+?) to (.+)\.$", re.IGNORECASE)
 
 
 def lower(source: str) -> str:

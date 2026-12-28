@@ -1,0 +1,94 @@
+import tempfile
+import unittest
+
+from englishscript import EnglishError, compile_source
+
+
+HEADER = "Use structured English.\n"
+
+
+def run(source):
+    said = []
+    with tempfile.TemporaryDirectory() as folder:
+        compile_source(source, folder=folder).run(said.append)
+    return said
+
+
+class OneLayerTests(unittest.TestCase):
+    def both(self, source, expected):
+        for text in (source, HEADER + source):
+            with self.subTest(header=text.startswith(HEADER)):
+                self.assertEqual(run(text), expected)
+
+    def refused(self, source, message):
+        for text in (source, HEADER + source):
+            with self.subTest(header=text.startswith(HEADER)):
+                with self.assertRaisesRegex(EnglishError, message):
+                    run(text)
+
+    def test_quoted_words_are_never_rewritten(self):
+        self.both('Let cups be a list of 1.\nSay "Pick the only one of the cups, if any.".\n',
+                  ["Pick the only one of the cups, if any."])
+        self.both('Let q be an empty queue of text.\n'
+                  'Add "go to the back of the queue of x" to the back of q.\n'
+                  'Take the first of q as item.\nSay item.\n',
+                  ["go to the back of the queue of x"])
+        self.both('Let xs be a list of 5.\nFor each x in xs with their positions:\n'
+                  '  Say "{x\'s value}, not x\'s value".\n', ["5, not x's value"])
+
+    def test_require_takes_quoted_text(self):
+        self.both('Let w be "Bo".\nRequire w to be "Bo".\nSay "ok".\n', ["ok"])
+        self.refused('Let w be "Al".\nRequire w to be "Bo".\n', 'Requirement failed: w is "Bo".')
+        self.both('Let w be "abc".\nRequire w to contain "a".\nSay "ok".\n', ["ok"])
+
+    def test_require_of_two_conditions_checks_both(self):
+        for n in (0, 2, 5):
+            source = f"Let n be {n}.\nRequire n to be more than 1 and n is less than 3.\nSay n.\n"
+            if n == 2:
+                self.both(source, ["2"])
+            else:
+                self.refused(source, "Requirement failed")
+
+    def test_require_does_not_negate_words_in_its_subject(self):
+        self.both('A dog has an age (number).\nThere is a new dog whose age is 2.\n'
+                  'Require the number of dogs whose age is 2 to be 1.\nSay "ok".\n', ["ok"])
+
+    def test_a_declared_verb_keeps_its_sentences(self):
+        self.both('To require a payment (number) to a payee (text):\n  Say the payee.\nRequire 3 to "Bo".\n', ["Bo"])
+        self.both('To expect a guest (text):\n  Say the guest.\nExpect "Bo".\n', ["Bo"])
+        self.both('To section a wall (text):\n  Say the wall.\nSection "north".\n', ["north"])
+
+    def test_a_property_called_back_is_not_a_queue(self):
+        self.both("A coin has a back (number).\nLet c be a new coin whose back is 1.\n"
+                  "Add 1 to the back of c.\nSay the back of c.\n", ["2"])
+
+    def test_forms_run_without_the_header(self):
+        self.both("Let n be 1.\nExpect n to be 1.\nSay n.\n", ["1"])
+        self.both("A die roll is a whole number from 1 through 6.\nLet d (die roll) be 3.\nSay d.\n", ["3"])
+        self.both("A crew size is a whole number of at least 1.\nLet d (crew size) be 3.\nSay d.\n", ["3"])
+        self.both("Section Receipts.\nWhen the program starts:\n  Say 1.\n", ["1"])
+        self.both('A dragon has:\n  An age (number).\n  A lair (text).\n'
+                  'Let d be a new dragon whose age is 3 and whose lair is "x".\nSay d\'s age.\n', ["3"])
+        self.both("Let xs be a list of 4.\nLet x be the only one of the xs, if any.\nSay x or else 0.\n", ["4"])
+        self.refused("Let xs be a list of 1 and 2.\nLet x be the only one of the xs, if any.\n",
+                     "Expected at most one result")
+        self.both("To show a count (number):\n  If the count is 1, stop.\n  Say the count.\nShow 1.\nShow 2.\n", ["2"])
+        self.both('To work out the sign (text) of a count (number):\n  If the count is less than 0, answer "minus".\n'
+                  '  The answer is "plus".\nSay the sign of -1.\n', ["minus"])
+
+    def test_verb_forms_run_without_the_header(self):
+        box = ("A box has a count (number) and a total (number).\n"
+               "Let thing be a new box whose count is 1 and whose total is 2.\nTo bump a b (box):\n")
+        end = "Bump thing.\nSay thing's count.\n"
+        self.both(box + "  Change only the b's count.\n  Add 1 to the b's count.\n" + end, ["2"])
+        self.both(box + "  Finish with:\n    Add 1 to the b's count.\n    Leave the b's total unchanged.\n" + end,
+                  ["2"])
+        self.both(box + "  On return:\n    Expect the b's count to have increased by 1.\n"
+                        "  Add 1 to the b's count.\n" + end, ["2"])
+        self.both(box + "  If the b's count is more than 5, finish with:\n    Leave the b's count unchanged.\n"
+                        "  Add 1 to the b's count.\n" + end, ["2"])
+        self.refused(box + "  Change only the b's count.\n  Add 1 to the b's total.\n" + end, "promises to change only")
+
+
+if __name__ == "__main__":
+    unittest.main()

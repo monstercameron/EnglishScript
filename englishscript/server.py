@@ -291,10 +291,10 @@ _PLACEHOLDER = re.compile(r"\$\{\d+:((?:[^}\\]|\\.)*)\}|\$\{\d+\}|\$\d+")
 
 # Completion item kinds and symbol kinds of the protocol, for each sort of name.
 ITEM_KIND = {"kind": 7, "plural": 7, "property": 10, "adjective": 20, "thing": 21, "verb": 2, "value": 3,
-             "variable": 6, "role": 6, "loop": 6, "choices": 13, "choice": 20}
+             "variable": 6, "role": 6, "loop": 6, "choices": 13, "choice": 20, "table": 6, "scale": 13}
 SNIPPET = 15
 SYMBOL_KIND = {"kind": 5, "property": 7, "adjective": 17, "thing": 19, "verb": 6, "value": 12, "variable": 13,
-               "reaction": 24, "choices": 10, "choice": 22}
+               "reaction": 24, "choices": 10, "choice": 22, "table": 23, "scale": 10}
 
 
 def heading(category):

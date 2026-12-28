@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import re
 
+from ._expect_forms import map_code
+
 
 _POSITIONED_ENTRY = (
     "A positioned entry of any element type is a record with:\n"
@@ -109,12 +111,10 @@ def lower(source: str, declarations: str | None = None) -> str:
                 body_indent = len(body_line) - len(body_line.lstrip())
                 if body_line.strip() and body_indent <= len(indent):
                     break
-                body_line = re.sub(
-                    rf"\b{re.escape(alias)}'s\s+value\b", value_name, body_line, flags=re.IGNORECASE
-                )
-                body_line = re.sub(
-                    rf"\b{re.escape(alias)}'s\s+position\b", position_name, body_line, flags=re.IGNORECASE
-                )
+                for part, name in (("value", value_name), ("position", position_name)):
+                    body_line = map_code(body_line, lambda code: re.sub(
+                        rf"\b{re.escape(alias)}'s\s+{part}\b", name, code, flags=re.IGNORECASE
+                    ))
                 output.append(body_line)
                 index += 1
             continue

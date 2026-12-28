@@ -27,8 +27,6 @@ _ANSWER = re.compile(r'^The answer is (.+?)\'s ([a-z][a-z0-9 ]*?) as of (?:the )
 _ANSWER_RECORDED = re.compile(r'^The answer is (.+?)\'s ([a-z][a-z0-9 ]*?) as (?:known|recorded) on (?:the )?date "([^"]+)"(?: or else (.+))?\.$', re.I)
 _SET_QUERY = re.compile(r'^Set (.+?) to (.+?)\'s ([a-z][a-z0-9 ]*?) as of (?:the )?date "([^"]+)"(?:, as (?:known|recorded) on (?:the )?date "([^"]+)")?(?: or else (.+))?\.$', re.I)
 _SET_QUERY_RECORDED = re.compile(r'^Set (.+?) to (.+?)\'s ([a-z][a-z0-9 ]*?) as (?:known|recorded) on (?:the )?date "([^"]+)"(?: or else (.+))?\.$', re.I)
-_AUDIT = re.compile(r'^Let ([a-z][a-z0-9 ]*) be the history of (.+?)\'s ([a-z][a-z0-9 ]*)\.$', re.I)
-_CORRECTIONS = re.compile(r'^Let ([a-z][a-z0-9 ]*) be the corrections of (.+?)\'s ([a-z][a-z0-9 ]*)\.$', re.I)
 _RETROACTIVE = re.compile(r'^Whenever an? ([a-z][a-z0-9 ]*?)\'s ([a-z][a-z0-9 ]*?) is retroactively changed:$', re.I)
 _MUTATING = re.compile(r'^(?:Add|Subtract|Multiply|Divide|Append|Remove|Insert|Delete|Clear|Empty|Shuffle|Sort|Increase|Decrease)\b', re.I)
 
@@ -97,6 +95,44 @@ def _without_strings(source):
     return ''.join(output)
 
 
+def _code_and_fill_ins(line):
+    output, quoted, depth, index = [], False, 0, 0
+    while index < len(line):
+        char = line[index]
+        if quoted and not depth and line[index:index + 2] in ('""', '{{', '}}'):
+            output.extend('  ')
+            index += 2
+            continue
+        if char == '"' and not depth:
+            quoted = not quoted
+            output.append('"')
+        elif quoted and char == '{':
+            depth += 1
+            output.append('{')
+        elif quoted and depth and char == '}':
+            depth -= 1
+            output.append('}')
+        else:
+            output.append(' ' if quoted and not depth else char)
+        index += 1
+    return ''.join(output)
+
+
+def _read_ledgers(line, records, find_property):
+    names = '|'.join(re.escape(name) for name in sorted({entry['name'] for entry in records}, key=len, reverse=True))
+    pattern = rf"(?i)(?<![\w])the (history|corrections) of ([^,:\"{{}}]+?)'s\s+({names})(?![\w'])"
+    for match in reversed(list(re.finditer(pattern, _code_and_fill_ins(line)))):
+        owner = line[match.start(2):match.end(2)]
+        property_ = find_property(owner, match[3])
+        if property_ is None:
+            continue
+        noun = property_['noun']
+        corrections = f" and {noun}'s correction is yes" if match[1].casefold() == 'corrections' else ''
+        rows = f"({property_['list']} where each {noun}'s holder is {owner}{corrections})"
+        line = line[:match.start()] + rows + line[match.end():]
+    return line
+
+
 def _plural(name):
     words = name.split()
     last = words[-1]
@@ -131,7 +167,7 @@ def _properties(declarations):
                 continue
             private, historical, name, type_name = match.groups()
             if historical:
-                properties.append((_key(kind[1]), _key(name), _key(type_name), bool(private)))
+                properties.append((_key(kind[1]), _key(name), ' '.join(type_name.split()), bool(private)))
                 changed = True
             article = 'a'
             if name[:1] in 'aeiou':
@@ -159,17 +195,26 @@ def _record(prop):
         'stem': stem,
         'entry': f'{stem} history entry',
         'list': f'{name} records',
+        'stamp': f'{stem} history stamp',
+        'index': f'{name} stamps' if private else f'{name} records',
         'hook': f'handle retroactive {name}',
     }
+
+
+def public_ledgers(declarations):
+    """The generated records that hold nothing private: which thing they belong to tells nothing of its private
+    properties. A private property keeps a second log of dates alone, so that its values are never looked at."""
+    records = [_record(item) for item in _properties(declarations)[0]]
+    return {record['stamp' if record['private'] else 'entry'] for record in records}
 
 
 def _matches(record, owner, effective=None, recorded=None):
     terms = []
     if effective is not None:
-        terms.append(f'entry\'s effective date is {effective}')
+        terms.append(f'{record["noun"]}\'s effective date is {effective}')
     if recorded is not None:
-        terms.append(f'entry\'s recorded date is {recorded}')
-    return f'({record["list"]} where each entry\'s holder is {owner}' + ''.join(f' and {term}' for term in terms) + ')'
+        terms.append(f'{record["noun"]}\'s recorded date is {recorded}')
+    return f'({record["list"]} where each {record["noun"]}\'s holder is {owner}' + ''.join(f' and {term}' for term in terms) + ')'
 
 
 def _ordered(rows):
@@ -179,16 +224,17 @@ def _ordered(rows):
 def _query(record, owner, effective, recorded=None):
     effective_date = f'the date {_literal(effective)}'
     rows = _matches(record, owner)
-    effective_rows = f'({rows} where each entry\'s effective date is at most {effective_date})'
+    effective_rows = f'({rows} where each {record["noun"]}\'s effective date is at most {effective_date})'
     if recorded is not None:
         recorded_date = f'the date {_literal(recorded)}'
-        effective_rows = f'({effective_rows} where each entry\'s recorded date is at most {recorded_date})'
+        effective_rows = f'({effective_rows} where each {record["noun"]}\'s recorded date is at most {recorded_date})'
     return f'the value of the last of ({_ordered(effective_rows)})'
 
 
 def _current_query(record, owner):
     rows = _matches(record, owner)
-    current_rows = f'({rows} where each entry\'s effective date is at most today and entry\'s recorded date is at most today)'
+    noun = record['noun']
+    current_rows = f'({rows} where each {noun}\'s effective date is at most today and {noun}\'s recorded date is at most today)'
     return f'the value of the last of ({_ordered(current_rows)})'
 
 
@@ -281,19 +327,36 @@ def _rewrite_hooks(lines, records, declarations):
                 raise EnglishError(f'A reaction to a changed {record["name"]} cannot change {record["name"]} again.')
         hooks.add(record['stem'])
         lines[index] = f'To {record["hook"]} for a {record["kind"]} ({record["kind"]}) from an effective date (date):'
-    written = {_key(f'{match[1]} {match[2]}') for match in map(_RETROACTIVE.fullmatch, declarations.splitlines()) if match}
+    changed = {_key(match[2]) for match in (_SET.fullmatch(line.strip()) or _CORRECT.fullmatch(line.strip())
+                                            for line in lines) if match}
+    written = {_key(f'{match[1]} {match[2]}') for match in map(_RETROACTIVE.fullmatch, declarations.splitlines())
+               if match and _key(match[2]) in changed}
     if written - hooks:
         raise EnglishError('Write "is retroactively changed" in the same file as the sentences that change the property.')
     return hooks
 
 
-def expand(source, declarations):
+def expand(source, declarations, chapter=''):
+    at = [None]
+    try:
+        return _expand(source, declarations, chapter, at)
+    except EnglishError as error:
+        error.sentence = at[0]
+        raise
+
+
+def _expand(source, declarations, chapter, at):
     properties, _ = _properties(declarations)
     if not properties:
         return source
     local_properties, local_cleaned = _properties(source)
     records = {_key(item['stem']): item for item in map(_record, properties)}
     local_keys = {(kind, name) for kind, name, _, _ in local_properties}
+    taken = _without_strings(source)
+    noun = next((word for word in ('row', 'posting', 'jotting')
+                 if not re.search(rf'(?i)(?<![\w]){word}(?![\w\'])', taken)), 'row')
+    for entry in records.values():
+        entry['noun'] = noun
     list_names = [entry['list'] for entry in records.values()]
     entry_names = [entry['entry'] for entry in records.values()]
     if len(list_names) != len(set(map(_key, list_names))) or len(entry_names) != len(set(map(_key, entry_names))):
@@ -345,10 +408,9 @@ def expand(source, declarations):
                 owner_names.add(_key(iteration[1]))
 
     def current_accesses(line):
-        stripped = line.strip()
+        stripped = at[0] = line.strip()
         if (not stripped or _SET.fullmatch(stripped) or _CORRECT.fullmatch(stripped) or _PLAIN_SET.fullmatch(stripped)
                 or _parse_query(stripped) is not None
-                or _AUDIT.fullmatch(stripped) or _CORRECTIONS.fullmatch(stripped)
                 or _KIND.fullmatch(stripped) or re.match(r'^(?:There is|Use |This chapter shares|Only |To |Chapter |Section )', stripped, re.I)):
             return []
         masked = _without_strings(line)
@@ -392,12 +454,17 @@ def expand(source, declarations):
             rewritten = rewritten[:start_index] + value + rewritten[end_index:]
         return rewritten
 
-    lines = source.splitlines()
+    lines = [_read_ledgers(line, records.values(), find_property) for line in source.splitlines()]
+    ledger_reads = tuple(f"({name} where each {noun}'s holder is " for name in list_names)
+
+    def reads_history(line):
+        return any(read in line for read in ledger_reads) or current_accesses(line)
+
     index = 0
     while index < len(lines):
         line = lines[index]
         otherwise_if = re.fullmatch(r'(\s*)Otherwise if (.+):', line, re.I)
-        if not otherwise_if or not current_accesses(line):
+        if not otherwise_if or not reads_history(line):
             index += 1
             continue
         indent, condition = otherwise_if.groups()
@@ -433,8 +500,7 @@ def expand(source, declarations):
         stripped = line.strip()
         if (_SET.fullmatch(stripped) or _CORRECT.fullmatch(stripped)
                 or _parse_query(stripped) is not None
-                or _AUDIT.fullmatch(stripped) or _CORRECTIONS.fullmatch(stripped)
-                or current_accesses(line)):
+                or reads_history(line)):
             actions.append(index)
     start = actions[0] if actions else len(lines)
     if start < len(lines) and lines[start][:1].isspace():
@@ -449,7 +515,8 @@ def expand(source, declarations):
                 current_indent = indent
                 if indent == 0 and not candidate.strip().startswith('Otherwise'):
                     break
-    getter_records = {}
+    getter_records = {entry['stem']: entry for entry in records.values()
+                      if chapter and (entry['kind'], entry['name']) in local_keys}
     for line in lines:
         stripped = line.strip()
         source_text = _SET.fullmatch(stripped) or _CORRECT.fullmatch(stripped)
@@ -473,23 +540,30 @@ def expand(source, declarations):
             f'an asserted actor (text), a correction (yes or no), and a {"private " if entry["private"] else ""}value ({entry["type"]}).'
         )
         preamble.append(f'Let {entry["list"]} be an empty list of {_plural(entry["entry"])}.')
+        if entry['private']:
+            shared_names.extend((entry['index'], entry['stamp']))
+            preamble.append(
+                f'A {entry["stamp"]} is a record with a holder ({entry["kind"]}), '
+                f'an effective date (date), and a recorded date (date).'
+            )
+            preamble.append(f'Let {entry["index"]} be an empty list of {_plural(entry["stamp"])}.')
     for property_ in getter_records.values():
-        preamble.extend(_current_getter(property_))
-    if shared_names:
-        share_line = next((i for i, line in enumerate(lines)
-                           if re.fullmatch(r'\s*This chapter shares only .+\.', line, re.I)), None)
-        if share_line is None:
-            lines.insert(0, f'This chapter shares only {" and ".join(shared_names)}.')
-            start += 1
-        else:
-            original_share = lines[share_line].strip()
-            existing = original_share[len('This chapter shares only '):-1]
-            lines[share_line] = f'This chapter shares only {existing}, {" and ".join(shared_names)}.'
+        if (property_['kind'], property_['name']) in local_keys:
+            preamble.extend(_current_getter(property_))
+            if f'current {property_["name"]}' not in shared_names:
+                shared_names.append(f'current {property_["name"]}')
+    share_line = next((i for i, line in enumerate(lines)
+                       if re.fullmatch(r'\s*This chapter shares only .+\.', line, re.I)), None)
+    if shared_names and share_line is not None:
+        existing = lines[share_line].strip()[len('This chapter shares only '):-1]
+        lines[share_line] = f'This chapter shares only {existing}, {" and ".join(shared_names)}.'
     for original, replacement in local_cleaned:
         if original in lines:
             lines[lines.index(original)] = replacement
     code = _without_strings(source)
     generated_names = list_names + entry_names + [entry['hook'] for entry in records.values()]
+    generated_names.extend(name for entry in records.values() if entry['private']
+                           for name in (entry['index'], entry['stamp']))
     temp_counter = 0
     for line in lines:
         stripped = line.strip()
@@ -497,11 +571,12 @@ def expand(source, declarations):
             generated_names.extend((f'known correction {_word_index(temp_counter)}',
                                     f'next history sequence {_word_index(temp_counter)}',
                                     f'logged history entry {_word_index(temp_counter)}',
+                                    f'logged history stamp {_word_index(temp_counter)}',
                                     f'current entries {_word_index(temp_counter)}',
                                     f'current result {_word_index(temp_counter)}'))
             temp_counter += 1
         elif (parsed_query := _parse_query(stripped)) is not None and parsed_query[0] != 'let':
-            generated_names.append(f'history result {_word_index(temp_counter)}')
+            generated_names.append(f'{chapter}history result {_word_index(temp_counter)}')
             temp_counter += 1
     generated_names.extend(f'current {property_["name"]}' for property_ in getter_records.values())
     for name in generated_names:
@@ -514,7 +589,7 @@ def expand(source, declarations):
     for index, line in enumerate(lines):
         if index == start:
             output.extend(preamble)
-        stripped = line.strip()
+        stripped = at[0] = line.strip()
         indent = line[:len(line) - len(line.lstrip())]
         if stripped.endswith(':') and re.match(r'^(?:If |Otherwise|Try:|While |For each |To |Suppose:)', stripped, re.I):
             static_recorded.clear()
@@ -546,35 +621,46 @@ def expand(source, declarations):
                 if actor.startswith('"'):
                     actor = _literal(actor[1:-1].replace('""', '"'))
                 value = rewrite_current_accesses(write.group(3).strip())
-                rows = _matches(property_, owner, f'the date {_literal(effective)}', recorded_expr)
+                index = {**property_, 'list': property_['index']}
+                rows = _matches(index, owner, f'the date {_literal(effective)}', recorded_expr)
                 collision = f'the number of items in {rows}'
                 ordinal = _word_index(temporary)
                 duplicate_name = f'known correction {ordinal}'
                 seq_name = f'next history sequence {ordinal}'
                 entry_name = f'logged history entry {ordinal}'
+                stamp_name = f'logged history stamp {ordinal}'
                 correction_flag = 'yes' if is_correction else 'no'
                 temporary += 1
                 if is_correction:
                     output.extend([
                         indent + f'If the date {_literal(effective)} is more than {recorded_expr}:',
                         indent + '  Fail because "A retroactive correction cannot have an effective date after its recorded date.".',
-                        indent + f'If the number of items in ({property_["list"]} where each row\'s holder is {owner} and row\'s effective date is at most the date {_literal(effective)}) is 0:',
+                        indent + f'If the number of items in ({property_["index"]} where each {noun}\'s holder is {owner} and {noun}\'s effective date is at most the date {_literal(effective)}) is 0:',
                         indent + '  Fail because "A retroactive correction requires an existing historical entry on or before the effective date.".',
                     ])
+                collide = 'Fail because "Historical entries collide at the same effective and recorded times.".'
+                if property_['private']:
+                    on_collision = [indent + '  ' + collide]
+                else:
+                    on_collision = [
+                        indent + f'  Let {duplicate_name} be the last of ({_ordered(rows)}).',
+                        indent + f'  If {duplicate_name}\'s value is not {value} or {duplicate_name}\'s asserted actor is not {actor}:',
+                        indent + '    ' + collide,
+                    ]
                 output.extend([
                     indent + f'If {collision} is more than 0:',
-                    indent + f'  Let {duplicate_name} be the last of ({_ordered(rows)}).',
-                    indent + f'  If {duplicate_name}\'s value is not {value} or {duplicate_name}\'s asserted actor is not {actor}:',
-                    indent + '    Fail because "Historical entries collide at the same effective and recorded times.".',
+                    *on_collision,
                     indent + 'Otherwise:',
                     indent + f'  If {recorded_expr} is more than today:',
                     indent + '    Fail because "A historical fact cannot be recorded in the future.".',
-                    indent + f'  If the number of items in ({property_["list"]} where each row\'s holder is {owner} and row\'s recorded date is more than {recorded_expr}) is more than 0:',
+                    indent + f'  If the number of items in ({property_["index"]} where each {noun}\'s holder is {owner} and {noun}\'s recorded date is more than {recorded_expr}) is more than 0:',
                     indent + '    Fail because "Historical recorded dates cannot move backwards for this holder.".',
-                    indent + f'  Let {seq_name} be the number of items in {property_["list"]} plus 1.',
+                    indent + f'  Let {seq_name} be the number of items in {property_["index"]} plus 1.',
                     indent + f'  Let {entry_name} be a {property_["entry"]} whose holder is {owner} and whose effective date is the date {_literal(effective)} and whose recorded date is {recorded_expr} and whose entered date is today and whose sequence is {seq_name} and whose asserted actor is {actor} and whose correction is {correction_flag} and whose value is {value}.',
                     indent + f'  Add {entry_name} to {property_["list"]}.',
-                    indent + f'  Let current entries {ordinal} be ({property_["list"]} where each row\'s holder is {owner} and row\'s effective date is at most today and row\'s recorded date is at most today).',
+                    *([indent + f'  Let {stamp_name} be a {property_["stamp"]} whose holder is {owner} and whose effective date is the date {_literal(effective)} and whose recorded date is {recorded_expr}.',
+                       indent + f'  Add {stamp_name} to {property_["index"]}.'] if property_['private'] else []),
+                    indent + f'  Let current entries {ordinal} be ({property_["list"]} where each {noun}\'s holder is {owner} and {noun}\'s effective date is at most today and {noun}\'s recorded date is at most today).',
                     indent + f'  If the number of items in current entries {ordinal} is more than 0:',
                     indent + f'    Let current result {ordinal} be the value of the last of ({_ordered(f"current entries {ordinal}")}).',
                     indent + f'    If current result {ordinal} is not nothing:',
@@ -590,8 +676,10 @@ def expand(source, declarations):
             plain_write = _PLAIN_SET.fullmatch(stripped)
             property_ = find_property(plain_write.group(1).strip(), plain_write.group(2))
             if property_:
+                form = stripped[:-1] + ', effective on the date "2026-01-01".'
                 raise EnglishError(
-                    f'Changing historical {property_["name"]} needs an effective date.'
+                    f'Changing historical {property_["name"]} needs an effective date.',
+                    hint=f'Say when it takes effect: {form}', teach="sentence_form",
                 )
         if not matched:
             parsed_query = _parse_query(stripped)
@@ -605,38 +693,22 @@ def expand(source, declarations):
                     if kind == 'let':
                         output.extend(_date_query_lines(property_, owner.strip(), eff_iso, rec_iso, _key(target), indent, False, fallback_expr))
                     elif kind == 'say':
-                        variable = f'history result {_word_index(temporary)}'
+                        variable = f'{chapter}history result {_word_index(temporary)}'
                         temporary += 1
                         output.extend(_date_query_lines(property_, owner.strip(), eff_iso, rec_iso, variable, indent, True, fallback_expr))
                     elif kind == 'answer':
-                        variable = f'history result {_word_index(temporary)}'
+                        variable = f'{chapter}history result {_word_index(temporary)}'
                         temporary += 1
                         output.extend(_date_query_lines(property_, owner.strip(), eff_iso, rec_iso, variable, indent, False))
                         suffix = f' or else {fallback_expr}' if fallback_expr is not None else ''
                         output.append(indent + f'The answer is {variable}{suffix}.')
                     elif kind == 'set':
-                        variable = f'history result {_word_index(temporary)}'
+                        variable = f'{chapter}history result {_word_index(temporary)}'
                         temporary += 1
                         output.extend(_date_query_lines(property_, owner.strip(), eff_iso, rec_iso, variable, indent, False))
                         suffix = f' or else {fallback_expr}' if fallback_expr is not None else ''
                         output.append(indent + f'Set {target.strip()} to {variable}{suffix}.')
                     matched = True
-            if not matched:
-                audit = _AUDIT.fullmatch(stripped)
-                if audit:
-                    variable, owner, prop_name = audit.groups()
-                    property_ = find_property(owner, prop_name)
-                    if property_:
-                        output.append(indent + f'Let {_key(variable)} be ({property_["list"]} where each row\'s holder is {owner.strip()}).')
-                        matched = True
-            if not matched:
-                corrections = _CORRECTIONS.fullmatch(stripped)
-                if corrections:
-                    variable, owner, prop_name = corrections.groups()
-                    property_ = find_property(owner, prop_name)
-                    if property_:
-                        output.append(indent + f'Let {_key(variable)} be ({property_["list"]} where each row\'s holder is {owner.strip()} and row\'s correction is yes).')
-                        matched = True
         if not matched:
             accesses = current_accesses(line)
             if accesses:

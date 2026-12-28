@@ -898,6 +898,12 @@ def _symbol_advice(text, pos, line):
     if ch == ";":
         return ('EnglishScript doesn\'t use ";".', "Write one sentence per line, and end each with a period.",
                 "semicolon", pos, 1, None)
+    if ch == "{" and "∈" in text[pos:].split("}")[0]:
+        return (
+            'The math form in braces, such as {x * 2 for x ∈ scores}, needs EnglishScript 1.25. or later.',
+            'Write "EnglishScript 1.25." on the first line of the file.',
+            "sentence_form", pos, 1, None,
+        )
     if ch in "{}":
         return (
             f'EnglishScript doesn\'t use "{ch}" outside quotes.',

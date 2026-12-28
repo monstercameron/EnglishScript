@@ -1,5 +1,6 @@
 import re
 
+from ._expect_forms import map_code
 from .lexer import EnglishError
 from ._question_forms import _outside_quotes
 
@@ -173,14 +174,11 @@ def lower(source: str, declarations="") -> str:
         output.extend(table_lines)
         i = j
 
-    resolved = []
-    for line in output:
-        resolved.append(_UPPER_BOUND.sub(
-            lambda match: str(kinds.get(" ".join(match["kind"].lower().split()), (0, None))[1])
-            if " ".join(match["kind"].lower().split()) in kinds else match[0],
-            line,
-        ))
-    output = resolved
+    def upper_bound(match):
+        kind = " ".join(match["kind"].lower().split())
+        return str(kinds[kind][1]) if kind in kinds else match[0]
+
+    output = [map_code(line, lambda code: _UPPER_BOUND.sub(upper_bound, code)) for line in output]
 
     generated = []
     secondary_names = []

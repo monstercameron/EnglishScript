@@ -237,14 +237,17 @@ WHAT = {
     "kind": "a kind", "plural": "the plural of a kind", "property": "a property", "adjective": "an adjective",
     "thing": "a thing", "verb": "a verb", "value": "a worked-out value", "variable": "a variable",
     "role": "a role", "loop": "the name of a loop's thing", "choices": "a set of choices", "choice": "a choice",
-    "pattern": "a pattern", "problem": "a kind of problem",
+    "pattern": "a pattern", "problem": "a kind of problem", "table": "a fact table",
+    "scale": "a scale",
 }
 # What the compiler's table of names (englishscript.names) calls each of them.
 FROM_COMPILER = {
     "kind": "kind", "plural of a kind": "plural", "property": "property", "worked-out property": "property",
     "thing": "thing", "adjective": "adjective", "verb": "verb", "worked-out value": "value",
     "variable": "variable", "role": "role", "set of choices": "choices", "choice": "choice",
-    "pattern": "pattern", "kind of problem": "problem",
+    "pattern": "pattern", "kind of problem": "problem", "record": "kind", "plural of a record": "plural",
+    "value type": "kind", "plural of a value type": "plural", "contract": "kind", "fact table": "table",
+    "grammar": "pattern", "provider": "variable", "scale": "scale",
 }
 ONE_WORD = ("kind", "plural", "adjective", "verb")  # section 3: these are named with one word
 
@@ -348,7 +351,9 @@ class Reading:
             # "A person (plural people) has ...": a plural stated in brackets after the kind (section 4.1).
             stated = (len(code) > 6 and code[2].text == "(" and low(3) == "plural" and code[4].kind == "word"
                       and code[5].text == ")" and low(6) == "has")
-            if low(2) == "has" or stated:
+            if [low(2), low(3), low(4)] == ["is", "a", "record"]:
+                self._add(line, kind, "kind")
+            elif low(2) == "has" or stated:
                 self._add(line, kind, "kind")
                 if stated:
                     plural = code[4]
@@ -914,7 +919,7 @@ def plan(source, old, new, folder=None, name=None, only=None, within=None, read=
             raise RenameRefused(f'The word "{word}" already has a meaning in EnglishScript, so it can\'t be '
                                 f'part of a name (section 3 of the reference). "{new_text}" was not used.')
     for definition in definitions:
-        if definition.what in ONE_WORD and len(new_words) > 1:
+        if definition.what in ONE_WORD and len(new_words) > 1 and len(old_words) == 1:
             raise RenameRefused(f'"{old_said}" is {WHAT[definition.what]}, and {WHAT[definition.what]} is named '
                                 f'with one word. "{new_text}" has {len(new_words)}.')
     kind = next((n for n in definitions if n.what == "kind"), None)
@@ -964,12 +969,16 @@ def plan(source, old, new, folder=None, name=None, only=None, within=None, read=
     for found in occurrences(reading, targets, known):
         if within is not None and not within[0] <= found.line <= within[1]:
             continue
-        if not found.free and ("verb" if found.verb else "name") not in senses:
+        defines_it = (found.line, found.start) in defining
+        if not (found.free or defines_it) and ("verb" if found.verb else "name") not in senses:
             continue
         if found.verb and found.words != old_key:
             continue  # a plural is never a verb
         defined, replacement = targets[found.words]
-        edit = Edit(found.line, found.start, found.end, recase(found.text, defined, replacement))
+        written = recase(found.text, defined, replacement)
+        if found.verb and found.text[:1].isupper():
+            written = written[:1].upper() + written[1:]
+        edit = Edit(found.line, found.start, found.end, written)
         edits.append(edit)
         if (found.line, found.start) in defining:
             fixed.add(edit)

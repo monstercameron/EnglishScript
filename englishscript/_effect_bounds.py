@@ -111,6 +111,8 @@ def lower(source: str, declarations: str) -> str:
     target that names a declared kind expands to all instances' stored fields.
     Other targets pass through for the native compiler to validate.
     """
+    if re.search(r"(?mi)^To change\b", declarations):
+        return source
     fields, instances = _declarations(declarations)
     lines = source.splitlines(keepends=True)
     starts = [i for i, line in enumerate(lines) if _PROCEDURE.fullmatch(line.rstrip("\r\n"))]

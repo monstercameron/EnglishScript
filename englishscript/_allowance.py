@@ -95,56 +95,80 @@ def _fraction(value):
 
 
 def _declared_spend(steps):
-    from .prover import SCall, SIf, SLoop, SSeq, STry, SConst
+    from .prover import SCall, SIf, SIndirectCall, SLoop, SSeq, STry, SConst, detail_of
 
-    def walk(items, active=()):
+    def walk(items, active):
         total = Fraction(0)
         found = False
         for item in items:
-            if item is None:
-                continue
-            if isinstance(item, SSeq):
-                amount, present = walk(item.steps, active)
-                total += amount
-                found = found or present
-            elif isinstance(item, SCall):
-                expression = getattr(item.proc, "spends_expr", None)
-                if expression is not None:
-                    found = True
-                    if not expression.literal:
-                        raise ValueError("A spending allowance needs an exact fixed charge; this charge depends on a runtime value.")
-                    amount = _fraction(expression.fn(None))
-                    if amount < 0:
-                        raise ValueError("A declared charge cannot be negative.")
-                    total += amount
-                if item.proc in active:
-                    raise ValueError("A spending allowance cannot prove a charge through recursion.")
-                nested, present = walk(getattr(item.proc, "sym_body", ()), active + (item.proc,))
-                total += nested
-                found = found or present
-            elif isinstance(item, SLoop):
-                amount, present = walk(item.body, active)
-                found = found or present
-                if not present:
-                    continue
-                if item.kind != "repeat" or not isinstance(item.count_expr, SConst):
-                    raise ValueError("A spending allowance cannot prove a charge inside a dynamic loop.")
-                count = _fraction(item.count_expr.value)
-                if count.denominator != 1 or count < 0:
-                    raise ValueError("A spending allowance needs a fixed whole-number repetition count.")
-                total += amount * int(count)
-            elif isinstance(item, (SIf, STry)):
-                branches = []
-                if isinstance(item, SIf):
-                    branches = [body for _, body in item.branches] + [item.else_steps]
-                else:
-                    branches = [item.body, item.always_steps] + [body for _, body in item.handlers]
-                branch_results = [walk(body, active) for body in branches]
-                if any(present for _, present in branch_results):
-                    raise ValueError("A spending allowance cannot prove charges across a conditional or recovery path.")
+            amount, present = one(item, active)
+            total += amount
+            found = found or present
         return total, found
 
-    return walk(steps)
+    def certain(choices):
+        return (min(amount for amount, _ in choices), all(present for _, present in choices)) \
+            if choices else (Fraction(0), False)
+
+    def verb(proc, active):
+        if any(proc is running for running in active):
+            return Fraction(0), False
+        total, found = walk(getattr(proc, "sym_body", ()), active + (proc,))
+        expression = getattr(proc, "spends_expr", None)
+        if expression is not None and expression.literal:
+            total += max(Fraction(0), _fraction(expression.fn(None)))
+            found = True
+        return total, found
+
+    def one(item, active):
+        if isinstance(item, SSeq):
+            return walk(item.steps, active)
+        if isinstance(item, SCall):
+            return verb(item.proc, active)
+        if isinstance(item, SIndirectCall):
+            return certain([verb(target, active) for target in detail_of(item).get("targets", ())])
+        if isinstance(item, SLoop) and item.kind == "repeat" and isinstance(item.count_expr, SConst):
+            amount, present = walk(item.body, active)
+            count = max(0, int(_fraction(item.count_expr.value)))
+            return amount * count, present and count > 0
+        if isinstance(item, SIf):
+            return certain([walk(body, active) for body in [body for _, body in item.branches] + [item.else_steps]])
+        if isinstance(item, STry):
+            return walk(item.always_steps, active)
+        return Fraction(0), False
+
+    return walk(steps, ())
+
+
+def charged_body(c, proc):
+    """The verb's body, led by its declared charge so that every way of running it pays."""
+    if proc.spends_expr is None:
+        return proc.body
+    from .prover import SNoop
+
+    in_usd = c.base_prim(proc.spends_type) in {"money", "USD"}
+
+    def step(env):
+        charge(env, proc, in_usd)
+
+    step.sym = SNoop()
+    step.line = getattr(proc.body[0], "line", proc.line) if proc.body else proc.line
+    return [step, *proc.body]
+
+
+def charge(env, proc, in_usd):
+    world = env.world
+    if not world.allowance_stack:
+        return
+    if not in_usd:
+        raise _exhausted(f'"{proc.verb}" spends {proc.spends_type}, which an allowance in USD cannot cover.', proc.line)
+    cost = proc.spends_expr.fn(env)
+    if cost < 0:
+        raise _exhausted(f'"{proc.verb}" declares a charge below $0.', proc.line)
+    reserve_cost(
+        world, cost, line=proc.line,
+        message=lambda cost, left: f'"{proc.verb}" spends {_money(cost)}, but only {_money(left)} remains in its allowance.',
+    )
 
 
 def init_allowance_state(c):
@@ -238,13 +262,8 @@ def statement(c, s):
         body = c.block(line.children)
     finally:
         c.allowance_compile_stack.pop()
-    try:
-        spend_bound, has_declared_spend = _declared_spend(
-            tuple(getattr(sentence, "sym", None) for sentence in body)
-        )
-    except ValueError:
-        spend_bound, has_declared_spend = None, False
-    if has_declared_spend and spend_bound is not None:
+    spend_bound, has_declared_spend = _declared_spend(tuple(getattr(sentence, "sym", None) for sentence in body))
+    if has_declared_spend:
         if literal_limit is None:
             s.fail("A spending allowance needs a fixed limit to check its cumulative charge.", s.peek(), teach="promise_unknown")
         if spend_bound > literal_limit:

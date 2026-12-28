@@ -192,24 +192,10 @@ class LinearHandles:
         return kinds
 
     def _all_procs(self):
-        result = []
-        seen = set()
-        for group in self.compiler.procs.values():
-            for shape in (getattr(group, "shapes", ()) or (group,)):
-                if id(shape) not in seen:
-                    seen.add(id(shape))
-                    result.append(shape)
-        return result
+        return self.compiler._all_procs()
 
     def _all_workouts(self):
-        result = []
-        seen = set()
-        for group in getattr(self.compiler, "workouts", {}).values():
-            for shape in (getattr(group, "shapes", ()) or (group,)):
-                if id(shape) not in seen:
-                    seen.add(id(shape))
-                    result.append(shape)
-        return result
+        return self.compiler._all_workouts()
 
     def _mark_consumers(self, procs, linear_types):
         by_line = self.consumers

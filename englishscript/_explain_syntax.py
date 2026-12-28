@@ -1112,7 +1112,7 @@ def _parse_explain_binding(c, s, stop_words):
             (toks[0].col, toks[-1].end),
             teach="unknown",
         )
-    b.reads += 1
+    c.read_binding(b)
     return b, " ".join(t.text for t in toks), (toks[0].col, toks[-1].end)
 
 

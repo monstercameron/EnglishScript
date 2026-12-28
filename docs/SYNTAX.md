@@ -796,6 +796,7 @@ If that fails:
 - An adjective is a stored one, or one worked out only from the thing's own properties. Any other is refused when the rule is compiled.
 - Like other rules, these are checked at every change. A broken rule undoes the change, and a `Try` can catch it. A change undone by a failed `Try` leaves no memory behind.
 - `may provably never decrease` asks for a proof that no sentence in the program can break the rule, as in section 18.3. The other forms are checked only while the program runs.
+- Undoing a reversible step puts earlier values back, so such a proof is refused when a step can change that property. A step that changes only other things does not affect it.
 - When both words in a `Once` rule are states of a declared lifecycle, the rule is checked against the lifecycle itself, before the program runs.
 
 ### 4.6 A fixed set of choices
@@ -4846,6 +4847,39 @@ Say $10 + €10.
 This section describes what has been added since the 1.0.0 release.
 
 `Use structured English.` enables a set of fixed sentence forms. The front end reads the file and its imported chapters, then turns these forms into regular EnglishScript definitions and actions. The compiler checks the result for names, types, effects, and proof obligations. These forms are tested source, but they are not unrestricted prose. Lowering alone proves no business rule. A rule is proved only when it becomes a regular compiler promise and System 3 proves it.
+
+The following forms are part of EnglishScript itself and need no header. The header is still accepted.
+
+| Form | What it does |
+| --- | --- |
+| `Expect X to be Y.`, `to have`, `to contain`, `to exist`, `not to` | The same check as `For example, X is Y.` |
+| `Require X to be Y.` | Fails with `Requirement failed: ...` unless the whole condition holds |
+| `the only one of the xs, if any` | `item 1 of xs`, failing if the list has more than one; not in `While`, `Otherwise if` or a definition |
+| `Change only the thing's field.` | `This verb changes only ...` |
+| `Finish with:`, `On return:` | Planned updates and checks before a verb ends |
+| `If X, stop.`, `If X, answer Y.`, `If X, finish with:` | A one-sentence exit |
+| `queue of T`, `Add x to the back of q.`, `Take the first of q as item.` | A list read first in, first out |
+| `from 1 through 5`, `of at least 1` | `between 1 and 5`, `that is at least 1` |
+| `A dragon has:` with one indented property on each line | The same properties in `has` sentences |
+| `When the program starts:`, `Section Name.` | The starting block and a heading in a file |
+| `For each x in xs with their positions:` | `x's value` and `x's position` |
+
+These rewrites read words, never the inside of a quoted text. A verb you declare keeps its own sentences: after `To require a permit from a town:`, every sentence starting `Require` calls your verb. A property called `back` keeps `Add 1 to the back of c.`, and a generic kind called `queue` keeps `queue of`.
+
+```englishscript
+To require a permit (text):
+  Say the permit.
+
+A crew size is a whole number of at least 1.
+Let size (crew size) be 3.
+Let waiting be an empty queue of text.
+Add "Ada" to the back of waiting.
+Take the first of waiting as person.
+Expect person to be "Ada".
+Require "a fishing permit".
+```
+
+Tallies, `Example "name":`, `, giving a result`, worked-out values read with `'s`, amount types, relationship sentences and history events still need the header.
 
 The examples below cover related patterns. Each block is a small program with its own declarations, so it can be read on its own.
 

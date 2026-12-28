@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import inspect
 
-from . import _retention, _snapshot_syntax, _step_changes
+from . import _policy_syntax, _retention, _snapshot_syntax, _step_changes
 from .lexer import EnglishError
 from .runtime import Env, Thing
 
@@ -59,6 +59,23 @@ class _StepRecord:
     reversed_log: tuple = ()
     compensated_log: list = field(default_factory=list)
     left_log: tuple = ()
+    spent: tuple = ()
+
+
+def _limits_left(world):
+    return {grant["number"]: grant["remaining"] for grant in world.authorizations if grant["limit"] is not None}
+
+
+def _spent_since(world, earlier):
+    now = _limits_left(world)
+    return tuple((number, left - now[number]) for number, left in earlier.items() if number in now and now[number] != left)
+
+
+def _give_back(world, spent):
+    owed = dict(spent)
+    for grant in world.authorizations:
+        if grant["number"] in owed:
+            grant["remaining"] += owed[grant["number"]]
 
 
 def _bucket(owner, attr, factory):
@@ -312,6 +329,7 @@ def compile_step(c, s):
         restore = world.snapshot(env)
         before, epoch = _step_changes.picture(world), _retention.epoch(world)
         granted = [grant["revoked"] for grant in world.authorizations]
+        limits = _limits_left(world)
         active = _ActiveStep(step_name)
         saved_out = world.out
 
@@ -348,6 +366,7 @@ def compile_step(c, s):
                 calls=tuple(active.calls),
                 uncompensated_effects=tuple(active.uncompensated_effects),
                 left_log=tuple(active.uncompensated_effects),
+                spent=_spent_since(world, limits),
             )
             if _retention.epoch(world) != epoch:
                 _forget(steps[step_name])
@@ -605,6 +624,22 @@ def _merge_effects_into_proc(target, label, effects, unmocked, asks, waits, ends
     return changed
 
 
+def _restorable_targets(c, written, call_graph):
+    """Everything an undo might put back: the step's own changes, and any made by kept values or verbs passed as values."""
+    targets = set(written)
+    passed = [target for target, is_workout, *_ in getattr(c, "verb_value_checks", ()) if not is_workout]
+    changing = [getattr(proc, "effects", None) for proc in _reachable_procs(passed, call_graph)]
+    if any(getattr(effects, "changes", None) for effects in changing):
+        for _, effects in getattr(c, "reaction_effects", ()):
+            changing.append(effects)
+            called = [proc for proc, _ in getattr(effects, "called_procs", ())]
+            changing.extend(getattr(proc, "effects", None) for proc in _reachable_procs(called, call_graph))
+    changing.extend(getattr(c, "keeper_effects", ()))
+    for effects in changing:
+        _collect_effect_mutations(c, effects, set(), targets)
+    return targets
+
+
 def _propagate_undo_effects(c, compensators, step_procs_by_name, all_step_procs, has_dynamic_step, call_graph, rx_map, rx_extra, nonlocal_ids):
     verb_targets = _bucket(c, "undo_verb_targets", dict)
     if not verb_targets or not compensators:
@@ -677,6 +712,7 @@ def check_steps(c):
     step_procs_by_name = {}
     all_step_procs = set()
     has_dynamic_step = False
+    c.undo_written = set()
     for step_line, tracker, step_effects in _bucket(c, "undo_step_checks", list):
         _check_no_outer_linear_consume(c, tracker.step_sym, linear_types, "a reversible step", step_line)
         step_reachable = {id(proc) for proc in _reachable_procs([callee for callee, _ in tracker.called_procs], call_graph)}
@@ -715,6 +751,8 @@ def check_steps(c):
                 for proc in _reachable_procs([p for p, _ in getattr(eff, "called_procs", ())], call_graph):
                     if _collect_effect_mutations(c, getattr(proc, "effects", None), kinds, written_targets):
                         touches_global = True
+
+        c.undo_written |= _restorable_targets(c, written_targets, call_graph)
 
         for eff in triggered_rx:
             rline = eff.line.number if getattr(eff, "line", None) is not None else step_line.number
@@ -817,6 +855,9 @@ def check_steps(c):
                     )
 
         for callee, call_line in tracker.called_procs:
+            unbounded = c.unbounded_perform_message(callee, "inside a reversible step")
+            if unbounded is not None:
+                raise EnglishError(unbounded, call_line or step_line, teach="capability")
             if getattr(callee, "actual_waits", None) is not None:
                 raise EnglishError(
                     f'Verb "{callee.verb}" waits while running and cannot be used inside a reversible step.',
@@ -862,6 +903,7 @@ def _forget(record):
     record.reversed_log = ()
     record.left_log = ()
     record.compensated_log = []
+    record.spent = ()
     record.forgotten = True
 
 
@@ -980,6 +1022,7 @@ def compile_undo(c, s):
     c.end(s)
     if not c.fits(name_expr.type, "text"):
         s.fail(f'A step name must be text, not {c.describe(name_expr.type)}.', line, teach="types")
+    _policy_syntax.check_pc_mutation(c, s, False, "what the step did", span=name_expr.span)
     if c.verb is not None:
         _bucket(c, "undo_verbs", dict).setdefault(id(c.verb), line)
         lit = name_expr.sym.value if isinstance(name_expr.sym, SConst) and isinstance(name_expr.sym.value, str) else None
@@ -1029,6 +1072,8 @@ def compile_undo(c, s):
                 refuse(step_name, "something it changed has changed again since.")
         else:
             put_back(world, record)
+        if not record.reversed_done:
+            _give_back(world, record.spent)
         world.changed = True
         record.reversed_done = True
         return world, record

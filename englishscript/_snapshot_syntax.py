@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from . import _policy_syntax
 from ._patch_proof import (
     PatchAtom,
     SPatchApply,
@@ -38,6 +39,7 @@ def expression(compiler, sentence):
         expr.text = "a snapshot of the world"
         return expr
     if form == "diff":
+        _rewinds(compiler, line, "A patch can't be made")
         for _ in range(3):
             sentence.next()
         before = compiler.primary(sentence)
@@ -133,7 +135,9 @@ def statement_ahead(compiler, sentence):
 
 def statement(compiler, sentence):
     line = sentence.line
+    _policy_syntax.check_pc_mutation(compiler, sentence, False, "the world")
     if sentence.at_words("restore", "the", "world", "to"):
+        _rewinds(compiler, line, "The world can't be restored")
         for _ in range(4):
             sentence.next()
         snapshot = compiler.primary(sentence)
@@ -461,6 +465,29 @@ def _authorizer(compiler):
     return authorize
 
 
+def _rewinds(compiler, line, refusal):
+    if not hasattr(compiler, "snapshot_rewinds"):
+        compiler.snapshot_rewinds = []
+    compiler.snapshot_rewinds.append((line, refusal))
+
+
+def check_reactions(compiler):
+    reactions = [effects for _, effects in compiler.reaction_effects]
+    reactions += compiler.keeper_effects + compiler.settled_effects
+    rewinds = getattr(compiler, "snapshot_rewinds", ())
+    if not reactions or not rewinds:
+        return
+    from .lexer import EnglishError
+    line, refusal = rewinds[0]
+    declared = getattr(reactions[0], "line", None)
+    where = f" (line {declared.number})" if declared is not None else ""
+    raise EnglishError(
+        f'{refusal} in a program with "Whenever" or "Keep"{where}: these reactive callbacks '
+        "would be left out of step with the values put back.",
+        line, teach="capability",
+    )
+
+
 def _restore_refused():
     from .lexer import EnglishError
     raise EnglishError("Snapshot restoration contains a change outside the authorized field boundary.",
@@ -469,6 +496,7 @@ def _restore_refused():
 
 def _patch_step(compiler, line, patch, inverse, target_snapshot=None, sentence=None):
     from . import _patches
+    _rewinds(compiler, line, "A patch can't be applied")
     patch_fn = patch.fn
     authorize = _authorizer(compiler)
     patch_slot = patch.key[1] if patch.key and patch.key[0] == "var" else patch.sym
