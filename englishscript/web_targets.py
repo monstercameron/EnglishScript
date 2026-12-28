@@ -3476,11 +3476,16 @@ export class World {
 
   async runTry(fn, onFail, onAlways, maxTries = 1) {
     const attempts = Math.max(1, Number(Rat.from(maxTries).scaled(0)));
-    this._trySeq += 1;
-    this._tryStack.push([this._trySeq, 0]);
+    const around = this._tryStack[this._tryStack.length - 1];
+    if (around) around.parts += 1;
+    else this._trySeq += 1;
+    const tried = { name: around ? around.name + "." + around.parts : "" + this._trySeq,
+      asked: around ? around.asked : new Map(), again: new Set(), parts: 0 };
+    this._tryStack.push(tried);
     try {
       for (let idx = 0; idx < attempts; idx++) {
-        this._tryStack[this._tryStack.length - 1][1] = 0;
+        tried.parts = 0;
+        tried.again.clear();
         this.undo.begin();
         try {
           await fn();
@@ -3491,6 +3496,9 @@ export class World {
           if (!(err instanceof EsFailure)) throw err;
           if (idx + 1 < attempts) continue;
           if (onFail) {
+            tried.name += ".failed";
+            tried.parts = 0;
+            tried.again.clear();
             await onFail(err);
             return;
           }
@@ -3536,20 +3544,26 @@ export class World {
     const peers = Object.assign({}, this.placePeers, (typeof globalThis !== "undefined" && globalThis.__PLACE_PEERS__) || {});
     const baseUrl = (peers[key] || peers[key.toLowerCase()] || peers[slug] || "").replace(/\/+$/, "");
     if (!baseUrl) throw new EsFailure("network outage", "No peer URL for " + place);
+    const wireInputs = {};
+    for (const [k, v] of Object.entries(inputs || {})) wireInputs[k] = this._toWire(v);
     let idemKey;
     if (!this._runId) this._runId = Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(36)).join("-") + ":";
     if (explicitKey != void 0) {
       idemKey = crossingId + ":" + explicitKey;
     } else if (this._tryStack.length > 0) {
       const top = this._tryStack[this._tryStack.length - 1];
-      top[1] += 1;
-      idemKey = this._runId + "try:" + top[0] + ":" + crossingId + ":" + top[1];
+      const asker = top.name + ":" + crossingId + ":";
+      const request = JSON.stringify(wireInputs);
+      const asked = top.asked.get(asker) || [];
+      top.asked.set(asker, asked);
+      let found = asked.findIndex((earlier, at) => earlier === request && !top.again.has(asker + at));
+      if (found < 0) found = asked.push(request) - 1;
+      top.again.add(asker + found);
+      idemKey = this._runId + "try:" + asker + (found + 1);
     } else {
       this._trySeq += 1;
       idemKey = this._runId + "call:" + this._trySeq + ":" + crossingId;
     }
-    const wireInputs = {};
-    for (const [k, v] of Object.entries(inputs || {})) wireInputs[k] = this._toWire(v);
     let res;
     try {
       res = await fetch(baseUrl + "/cross/" + encodeURIComponent(crossingId), {

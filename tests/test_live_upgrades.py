@@ -787,6 +787,7 @@ Install higher fee.
             def __init__(self, pins):
                 self.revision_pins = pins
                 self.revision_fuel = None
+                self.place = None
 
         class _FakeStrands:
             def __init__(self, cur):

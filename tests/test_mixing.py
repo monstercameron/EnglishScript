@@ -32,7 +32,7 @@ REFUSALS = (
     (r"A reversible step cannot wait or pause while running", "step", WAITING),
     (r"A reversible step cannot ask, because the answer takes time", "step", "opinion"),
     (r"A step can't be done inside another step\.", "step", "step"),
-    (r"This step records an event or makes an obligation, and that can't be undone\.", "step", "dated property"),
+    (r"This step changes a historical value, and that can't be undone\.", "step", "dated property"),
     (r'Inside "Together as one change:", you cannot wait or start concurrent strands', "one change", WAITING),
     (r'Inside "Together as one change:", you cannot perform an external action: line \d+ asks a model\.', "one change", "opinion"),
     (r'A reaction is carried out at once, so ".*" can\'t be used inside one\.', "reaction", WAITING),

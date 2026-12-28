@@ -26,6 +26,7 @@ CLOCK = ("clock",)
 ALL_SAID = ("everything said",)
 SPENDING = ("spending",)
 OUTSIDE = ("outside",)
+GRANTS = ("grants",)
 ASKS = frozenset(("SAsk", "SJudge", "SExtract"))
 UNFOLLOWED = {
     "SUndoStep": "an Undo, whose changes are not recorded",
@@ -259,6 +260,14 @@ class Records:
         frame.left |= depends_on(token)
         if owner is not None and not self.inside and not c.flow.caught():
             self.edge(("fails", owner.summary), token, line)
+
+    def grants(self, c, node, line, *read, limited=False, dated=False):
+        """This sentence gives an authorization or takes one back, and is refused to some. How much of a limit is left
+        rests on what was spent, and whether a date has passed on how long everything took."""
+        c.flow.wrote(GRANTS)
+        c.flow.may_fail()
+        self.rests_on(GRANTS, (*([SPENDING] if limited else ()), *([CLOCK] if dated else ())), line)
+        return recorded(node, *(each for each in read if each is not None))
 
     def spends(self, summary, sources, line):
         """Doing this verb takes money, and is refused where too little is left."""
@@ -999,6 +1008,8 @@ class Records:
             return "whether an assumption still holds"
         if sort == "spending":
             return "how much of an allowance is left"
+        if sort == "grants":
+            return "who is authorized to do what"
         if sort == "outside":
             return "what is in the files and folders outside the program"
         if sort == "clock":

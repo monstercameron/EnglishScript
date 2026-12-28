@@ -43,6 +43,8 @@ Programs written in Spanish, questions to a model, judges, the page and tensors 
 Native build error: The native build doesn't support asking a model on line 3 yet.
 ```
 
+In a program with private information, the words of a failure leave out values, as they do in the interpreter. Only the plain C11 build does this, so such a program is refused with `--backend llvm` or `lean`, `--workers`, `--emit-object` or `--report-perf`.
+
 ## Checking before a build
 
 ```bash

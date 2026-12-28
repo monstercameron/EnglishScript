@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 from fractions import Fraction
 
 
@@ -496,11 +497,45 @@ def own_words(said, unit):
 def sentence_on(line):
     """The sentence on this line as its author wrote it, also when the compiler reads other sentences in its place."""
     text = line.text.strip()
-    said = own_words(text, line.unit)
-    if said == text:
-        return text
     whole = line.original_at(None)
-    return (line.source_map.line_text(whole.line).strip() if whole is not None else "") or said
+    row = line.source_map.line_text(whole.line) if whole is not None else None
+    if row is None and (line.split or line.rewritten):
+        rows = [segment[1] for segment in line.segments] or [line.raw or line.text]
+        row = " ".join(_strip_comment(each).strip() for each in rows)
+    return (row or "").strip() or own_words(text, line.unit)
+
+
+def mark_rewritten(lines, written, read):
+    """Note the lines that were read from another sentence than the one written there."""
+    before, after = written.splitlines(), read.splitlines()
+    if written == read or len(before) != len(after):
+        return
+    waiting = list(lines)
+    while waiting:
+        line = waiting.pop()
+        waiting += line.children
+        if line.source_map is None and 0 < line.number <= len(before) and before[line.number - 1] != after[line.number - 1]:
+            line.raw, line.rewritten, line.segments = before[line.number - 1], True, []
+
+
+def _where_in(row, text, col, width):
+    """(col, width) in the written line `row` of what stands at `col` in `text`, the sentence
+    the compiler read in its place; or None where the words were not written there."""
+    part = text[col:col + max(1, width or 1)].strip()
+    if not part:
+        return None
+    read = list(re.finditer(r"\w+", text))
+    written = list(re.finditer(r"\w+", row))
+    first = next((k for k, word in enumerate(read) if word.start() <= col < word.end()), None)
+    if first is not None:
+        matcher = SequenceMatcher(None, [word[0].lower() for word in read], [word[0].lower() for word in written],
+                                  autojunk=False)
+        for block in matcher.get_matching_blocks():
+            if block.size > 1 and block.a <= first < block.a + block.size:
+                at = written[block.b + first - block.a]
+                return at.start(), at.end() - at.start()
+    found = list(re.finditer(rf"(?<!\w){re.escape(part)}(?!\w)", row, re.IGNORECASE))
+    return (found[0].start(), len(found[0][0])) if len(found) == 1 else None
 
 
 class EnglishError(Exception):
@@ -605,11 +640,11 @@ class EnglishError(Exception):
                     where = f"{chapter.file}, {where}"
                 elif filename:
                     where = f"{filename}, {where}"
-        notes = [f"(while doing {place(caller)}: {caller.text.strip()})" for caller in self.trace]
+        notes = [f"(while doing {place(caller)}: {sentence_on(caller)})" for caller in self.trace]
         if chapter is not None and chapter.used_at is not None:
             used = chapter.used_at
             notes.append(f"({chapter.title[:1].upper() + chapter.title[1:]} is used at "
-                         f"{place(used, filename)}: {used.text.strip()})")
+                         f"{place(used, filename)}: {sentence_on(used)})")
         fix = self.fix
         fixed = fix["text"] if fix is not None and self.line is not None and fix["line"] == line_number \
             and not isinstance(self.fix_text, tuple) else None
@@ -700,9 +735,20 @@ class Line:
     source_map: object = field(default=None, repr=False)
     source_offsets: list = field(default_factory=list, repr=False)
     math_symbols: bool = False
+    split: bool = False  # half of a written line that stands as a head and its block; columns are as written
+    rewritten: bool = False  # `text` stands for the other sentence that `raw` holds
+
+    def written_row(self):
+        """The line as the person wrote it, with its indent, where `text` is only part of it or stands for it."""
+        return (self.raw if self.raw is not None else self.text) if self.split or self.rewritten else self.text
 
     def physical_at(self, col, width=1):
         default_text = self.raw if self.raw is not None else self.text
+        if self.rewritten:
+            found = None if col is None else _where_in(default_text, self.text, col, width)
+            whole = len(default_text) - len(default_text.lstrip())
+            at, wide = found or (whole, max(1, len(_strip_comment(default_text).rstrip()) - whole))
+            return self.number, default_text, at, wide
         if not self.segments or col is None:
             return self.number, default_text, col, width
         for phys_num, phys_raw, j_start, j_end, phys_indent in self.segments:
@@ -740,6 +786,11 @@ class Line:
         """original_at for the mark of a problem: words that were not in the text as written are
         marked at the nearest of their line that were."""
         found = self.original_at(col, width)
+        if found is not None and found.synthetic and col is not None:
+            row = self.source_map.line_text(found.line)
+            at = None if row is None else _where_in(row, self.text, col, width)
+            if at is not None:
+                return type(found)(found.line, at[0], at[1], True)
         if found is not None or self.source_map is None or col is None:
             return found
         places = [self.original_at(at) for at in range(len(self.source_offsets))]

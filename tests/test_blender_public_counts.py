@@ -102,14 +102,15 @@ class AListIsPrivateForWhatDecidedIt(unittest.TestCase):
                      'Let reds be an empty list of voters.\nIf Bo\'s ward is 2:\n  Add Ann to reds.\n  Add Bo to reds.\n'):
             self.assertEqual(counted(body + "Set Hall's turnout to the number of items in reds.\n"), ['2'], body)
 
-    def test_a_list_written_out_by_name_cannot_yet_be_counted_or_read(self):
+    def test_a_list_written_out_by_name_can_be_counted_and_read(self):
         for body in ('Let reds be a list of Ann and Bo.\n',
                      'Let reds be a list of Ann.\nSet reds to a list of Ann and Bo.\n'):
-            with self.assertRaisesRegex(EnglishError, "private"):
-                counted(body + "Set Hall's turnout to the number of items in reds.\n")
-        with self.assertRaisesRegex(EnglishError, "private"):
-            counted('Let reds be a list of Ann and Bo.\nFor each voter in reds:\n'
-                    "  Add the voter's ward to Hall's turnout.\n")
+            self.assertEqual(counted(body + "Set Hall's turnout to the number of items in reds.\n"), ['2'], body)
+        for body in ('Let reds be a list of Ann and Bo.\nFor each voter in reds:\n'
+                     "  Add the voter's ward to Hall's turnout.\n",
+                     "Let reds be a list of Ann and Bo.\n"
+                     "Set Hall's turnout to the total of (the ward of each voter in reds).\n"):
+            self.assertEqual(counted(body), ['3'], body)
 
     def test_a_thing_picked_out_of_an_ordered_list_cannot_yet_be_changed(self):
         change = ('Let top be item 1 of leaders or else Ann.\nSet top\'s ward to 9.\n'
@@ -216,13 +217,10 @@ class WhatAPrivateCheckPickedIsNotReadBack(unittest.TestCase):
         self.refused(shelf + HEAVY + change + '\n' for change in
                      ("Remove Rex from S's box.", "Add Tom to S's box.", "Set S's box to a set of Tom."))
 
-    def test_the_refusal_of_a_public_total_says_what_works(self):
-        box = 'Let box be a list of Rex and Tom.\n'
-        with self.assertRaises(EnglishError) as refused:
-            compile_source(PETS + box + "Set Front's count to the total of (the age of each pet in box).\n")
-        self.assertIn('all pets where', refused.exception.hint)
-        compile_source(PETS + "Set Front's count to the total of (the age of each pet in all pets where "
-                       "each pet's age is more than 1).\n", prove=False)
+    def test_a_total_over_a_list_nothing_private_decided_is_public(self):
+        for items in ('box', "all pets where each pet's age is more than 1"):
+            compile_source(PETS + 'Let box be a list of Rex and Tom.\n'
+                           + f"Set Front's count to the total of (the age of each pet in {items}).\n", prove=False)
 
 
 class WhichThingsThereAreIsPublicUntilSomethingPrivateDecidesIt(unittest.TestCase):

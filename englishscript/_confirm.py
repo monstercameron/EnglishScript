@@ -1,4 +1,5 @@
-"""A failing case found after a loop or a call is a guess. It counts only if a run breaks the promise or the rule."""
+"""A failing case found after a loop or a call is a guess. It counts only if a run breaks the promise or the rule.
+Any other stops counting when a run of it breaks nothing and no other case is found that does."""
 from __future__ import annotations
 
 import copy
@@ -12,19 +13,83 @@ REACHES_OUT = {'web', 'files'}
 ANSWERS = ('yes', '1', 'x')
 JUDGED = ('in every case', 'by the end', 'on success', 'each time round', 'this verb never fails', 'this value never fails')
 OUTSIDE = {'model', 'judge', 'web', 'files', 'asks'}
+NOT_IN_A_CASE = {'model', 'judge', 'web', 'files', 'waiting', 'outside information'}
+WRITTEN_IN_A_CASE = {'role', 'field', 'var'}
 MOST_CASES = 60
 MOST_SENTENCES = 40_000
 
 
-def is_a_guess(result):
-    """Whether the prover had already forgotten something on the way to this failing case."""
+def _judged(result):
+    """Whether this is a failing case of a promise or a rule that a run can be held against."""
     if result.status != 'fails' or result.witness is None or result.teach == 'promise_precondition':
         return False
     said = result.line.text.strip().casefold()
-    if result.rule_text is None and (not said.startswith(JUDGED) or 'gets smaller' in said):
+    return result.rule_text is not None or said.startswith(JUDGED) and 'gets smaller' not in said
+
+
+def is_a_guess(result):
+    """Whether the prover had already forgotten something on the way to this failing case."""
+    if not _judged(result):
         return False
     state = result.witness.state
     return state.forgot or any(meta.source in WORKED_OUT for meta in state.metas)
+
+
+def one_run_tells(compiler, result):
+    """Whether everything the failing case turns on is in the case, so running it shows whether it can happen."""
+    if result.paired is not None or result.on_a_promise or not _judged(result):
+        return False
+    if (compiler.libraries or getattr(compiler, 'project', None) is not None or getattr(compiler, 'has_revisions', False)
+            or NOT_IN_A_CASE & set(compiler.replay_barriers) or getattr(result.witness.owner, 'actual_asks_user', None)):
+        return False
+    return all(meta.source in WRITTEN_IN_A_CASE for meta in result.witness.state.metas)
+
+
+def can_happen(compiler, steps, result):
+    """False only when the prover's own case was run and broke nothing, and no other case that was run breaks it.
+    Another case that does break it takes the place of one that doesn't. A case that can't be run settles nothing."""
+    try:
+        return _own_case_or_another(compiler, steps, result)
+    except Exception:
+        return True
+
+
+def _own_case_or_another(compiler, steps, result):
+    from . import _cases
+    from .compiler import Program
+    program = Program(steps, compiler.notes, compiler)
+    if result.witness.owner is None:
+        return not (result.is_top_level and _program_holds(program, result))
+    edges, reached = _edges(compiler, steps), []
+    first = next(_verb_cases(compiler, result, edges), None)
+    if first is None:
+        return True
+    verdict, seen = _cases.replay(program, first, _Budget().sentences, reached)
+    return _broke(result, verdict, seen) or _breaks_verb(program, result, edges) or not reached
+
+
+def _program_holds(program, result):
+    """Whether the program's own sentences run to their end without breaking it."""
+    if result.rule_text is None and not result.line.text.strip().casefold().startswith(JUDGED[0]):
+        return False
+    budget, broken = _Budget(), []
+
+    def watch(env):
+        env.world.trace = budget.sentences
+        env.world.proving_check = lambda line, ok: broken.append(line) if not ok and line is result.line else None
+    watch.line = None
+    try:
+        type(program)([watch, *program.steps], program.notes, program.compiler).run(
+            out=lambda _text: None, err=lambda _text: None, ask=lambda _question: '0', testing=True, simulated=True, seed=0)
+    except EnglishError:
+        return False
+    result.cases_run += 1
+    return not broken
+
+
+def _broke(result, verdict, seen):
+    from . import _cases
+    return verdict == _cases.STILL_FAILS and (result.rule_text is None or result.rule_text in seen)
 
 
 def _never_fails(result):
@@ -33,6 +98,13 @@ def _never_fails(result):
 
 def breaks(compiler, steps, result):
     """Whether a run broke it, or it turns only on what a model may answer. A fixed number of cases is tried."""
+    try:
+        return _a_case_breaks(compiler, steps, result)
+    except Exception:
+        return False
+
+
+def _a_case_breaks(compiler, steps, result):
     from .compiler import Program
     state = result.witness.state
     if not state.forgot and all(meta.label.removeprefix('the ') in compiler.verified_calculations
@@ -169,7 +241,8 @@ def _breaks_verb(program, result, edges):
                 return False
             verdict, seen = _cases.replay(program, case, budget.sentences)
             result.cases_run += verdict != _cases.SKIPPED
-            if verdict == _cases.STILL_FAILS and (result.rule_text is None or result.rule_text in seen):
+            if _broke(result, verdict, seen):
+                result.shown_case = case['inputs'], case['facts']
                 _say_what_happened(result, _plainly(program.compiler, {**case['inputs'], **{one['name']: one for one in case['facts']}}),
                                    seen)
                 return True
@@ -303,8 +376,9 @@ def _run_whole(program, result, answers, budget):
     return True
 
 
-def leave_open(result):
-    before = 'a loop or another verb comes before it, and ' + (
+def leave_open(result, guess=True):
+    before = ('a loop or another verb comes before it, and ' if guess
+              else "the case I worked out breaks nothing when it is run, and ") + (
         "I didn't see a case break it in the cases I ran." if result.cases_run else "I couldn't run a case to find out.")
     _, one_round, case = result.message.partition("This doesn't hold at the end of a round.")
     if result.rule_text is not None:
@@ -318,6 +392,8 @@ def leave_open(result):
     else:
         result.message = f"I can't tell whether this holds in every case: {before}"
     result.status, result.teach = 'unknown', 'promise_unknown'
+    if not guess:
+        result.hint = 'Check one case while running with "For example, ...".'
     result.hint = result.hint or ('Say what stays true: "Each time round, ..." in the loop, or "By the end, ..." in the other verb. '
                                   'Or check one case while running with "For example, ...".')
     result.counterexample = result.transcript = result.witness = None

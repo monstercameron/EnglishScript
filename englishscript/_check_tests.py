@@ -192,8 +192,8 @@ def _edits_of(source, c, unit, pinned, path):
                     add("condition", owner, line, token.col, tokens[at + 1].end, "is")
             if part == "rule":
                 add("omission", owner, line, line.indent, len(row.rstrip()) - shift, "")
-            elif (alone is not None and not line.children and line.terminator == "." and words[:2] != ["the", "answer"]
-                    and words[:1] != ["let"]):
+            elif (alone is not None and words[:2] != ["the", "answer"] and words[:1] != ["let"]
+                    and (line.terminator == "." and not line.children or line.split and row.rstrip().endswith("."))):
                 add("omission", owner, line, line.indent, len(row.rstrip()) - shift, _STAND_IN if alone else "")
     return list(found.values())
 

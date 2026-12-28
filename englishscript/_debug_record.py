@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 
 from . import _examples
 from ._reduce_worker import _Guard
-from .lexer import EnglishError
+from .lexer import EnglishError, sentence_on
 from .runtime import RECURSION_LIMIT, Thing
 
 HISTORY = 20_000
@@ -228,7 +228,7 @@ class Recorder:
         self.look()
         world = self.world
         sentence = Sentence(
-            len(self.sentences), self.tick(), *_place(line), line.text.strip(), self.open[-1] if self.open else None, world.depth,
+            len(self.sentences), self.tick(), *_place(line), sentence_on(line), self.open[-1] if self.open else None, world.depth,
             world.reacting + (cause is not None), cause, self.names(env) if env is not None else {},
             imagined=any(block.imagined for block in self.within), level=getattr(line, "level", 0))
         self.sentences.append(sentence)

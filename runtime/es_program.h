@@ -262,6 +262,7 @@ _Noreturn void es_end_with(esv status);
 int64_t es_times(esv count);
 void es_examples(void);
 
+void es_keep_private(const char *sentences, const char *names);
 int es_start(void (*program)(void));
 
 #endif

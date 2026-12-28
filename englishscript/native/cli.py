@@ -5,6 +5,7 @@ import os
 import sys
 from pathlib import Path
 
+from .._shown import holds_private
 from ..compiler import compile_file
 from ..lexer import EnglishError
 from ..project import ProjectError, load_project
@@ -79,6 +80,9 @@ def _emit(module, backend: str) -> str:
 def _build_with_lean(args, program, program_path):
     from .lean_program import build_lean_program, emit_lean_program, render_checks
 
+    if holds_private(program.compiler):
+        raise ProjectError("The Lean build can't yet keep private values out of its messages. Build this program "
+                           "without --backend.")
     for given, option in ((args.compiler, "--compiler"), (args.target, "--target"),
                           (args.optimize != "O0", "--optimize"), (args.report_perf, "--report-perf"),
                           (args.emit_object, "--emit-object")):
@@ -101,7 +105,7 @@ def _whole_program(program, source_name):
     from ._columns import column_program
     from .c_program import emit_c_program
 
-    columns = column_program(program, source_name)
+    columns = None if holds_private(program.compiler) else column_program(program, source_name)
     if columns:
         return columns.c11_source, COLUMN_RUNTIME
     return emit_c_program(program, source_name), PROGRAM_RUNTIME
@@ -125,6 +129,12 @@ def _build_whole_program(args, program, shown_name):
 
 def _lower(args, program, program_path):
     """The program for the optimizing backends, or None if only the whole-program translation takes it."""
+    if holds_private(program.compiler):
+        if args.backend != "c11" or args.workers > 1 or args.emit_object or args.report_perf:
+            raise UnsupportedSemanticsError(
+                "Only the plain C11 build keeps private values out of its messages. Build this program without "
+                "--backend, --workers, --emit-object and --report-perf.")
+        return None
     try:
         return lower_program(program, source_name=str(program_path), parallel_workers=args.workers,
                              fold_constants=args.optimize != "O0")

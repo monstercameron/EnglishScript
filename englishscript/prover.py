@@ -1602,6 +1602,8 @@ class ProofResult:
     paired: object = None
     cases_run: int = field(default=0, repr=False, compare=False)
     under: object = field(default=None, repr=False, compare=False)
+    shown_case: tuple = field(default=None, repr=False, compare=False)
+    on_a_promise: bool = field(default=False, repr=False, compare=False)
 
 
 def first_of(steps, line, reason):
@@ -5636,7 +5638,7 @@ class Verifier:
                     tpairs = self._eval_expr_branches(target, state.copy(), answer_val)
                     tid = tpairs[0][1][1] if len(tpairs) == 1 and isinstance(tpairs[0][1], tuple) and tpairs[0][1][0] in ("thing", "tagged") else None
                     pairs = self._eval_expr_branches(SField(target, label, type_), state.copy(), answer_val)
-                    if len(pairs) == 1:
+                    if len(pairs) == 1 and not (str(tid).startswith("thing#") and tid not in state.thing_labels):
                         _, fv = pairs[0]
                         if isinstance(fv, tuple) and fv[0] != "unknown":
                             if isinstance(target, SAnswer):
@@ -10725,6 +10727,7 @@ class Verifier:
                     return ProofResult(
                         "fails", nf_line, msg, hint=hint, counterexample=ce, transcript=transcript,
                         teach="promise_broken", witness=Witness(self.active_proc, bad_st, model),
+                        on_a_promise=reason.endswith("does not promise that it never fails"),
                     )
                 where_str = f" (line {fail_line.number})" if fail_line is not None else ""
                 return ProofResult("fails", nf_line, f"{cap_owner} can fail{where_str}: {reason}.", hint=hint, teach="promise_broken")

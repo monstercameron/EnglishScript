@@ -126,12 +126,13 @@ class BuiltApart(unittest.TestCase):
             with self.subTest(value):
                 self.assertEqual(self.device(self.build(HEAD + SENT.format(type=type_, value=value))), ["sent"])
 
-    def test_a_program_of_chapters_is_refused_with_the_reason(self):
+    def test_a_measure_of_a_chapter_goes_to_each_place_that_receives_it(self):
         with TemporaryDirectory() as folder:
             Path(folder, "sizes.english").write_text("A gram is a unit of mass.\n", encoding="utf-8")
             source = "Use the sizes chapter.\n" + HEAD.split("\n", 1)[1] + SENT.format(type="mass", value="3 grams")
-            with self.assertRaisesRegex(EnglishError, "uses chapters can't be built"):
-                build_places(source, folder=Path(folder))
+            files = build_places(source, folder=Path(folder)).files
+        self.assertEqual({files[f"{place}/sizes.english"] for place in ("tablet", "server")},
+                         {b"A gram is a unit of mass.\n"})
 
 
 if __name__ == "__main__":

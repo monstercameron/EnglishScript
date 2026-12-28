@@ -376,7 +376,6 @@ ENDS_OTHERWISE = {
     ("forgotten value", "wait, fail"),
     ("obligation", "wait before and after"),
     ("shuffle", "others too"),
-    ("reaction", "others too"),
     ("append-only list", "others too"),
     *((name, "others too") for name in REFUSES_TWICE),
     ("snapshot restore", "others too"),

@@ -1008,6 +1008,7 @@ def define_authority_rule(c, s):
         is_constitution=bool(getattr(c.unit, "is_constitution", False)),
     )
     c.dependencies.edge(("fails", proc.summary), ("runs", proc.summary), s.line)
+    c.dependencies.edge(("fails", proc.summary), ("grants",), s.line)
     c.authority_rules.setdefault(proc.verb, []).append(rule)
     return None
 
@@ -1183,7 +1184,8 @@ def stmt_authorize(c, s):
             line=line,
         )
     from .prover import SNoop
-    step.sym = SNoop()
+    step.sym = c.dependencies.grants(c, SNoop(), line, grantee, grantor, limit_expr, until_expr,
+                                     limited=limit_expr is not None, dated=until_expr is not None)
     return c.changing(step)
 
 
@@ -1228,7 +1230,7 @@ def stmt_revoke(c, s):
     def step(env):
         env.world.revoke_authorization(alive(g_fn(env)), alive(r_fn(env)), vname, line=line)
     from .prover import SNoop
-    step.sym = SNoop()
+    step.sym = c.dependencies.grants(c, SNoop(), line, grantee, grantor)
     return c.changing(step)
 
 

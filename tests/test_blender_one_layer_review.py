@@ -77,6 +77,36 @@ class OneWayToNameWhatASentenceGives(unittest.TestCase):
                 compile_source(queue + f'Take the first of waiting {take}\nSay person.\n').run(out=said.append)
                 self.assertEqual(said, ['Ada'])
 
+    def test_an_agreement_reads_every_kind_of_name(self):
+        source = ('Find agreement for price from 1 through 9 and day from 1 through 14:\n'
+                  '  Alice wants the price to be at most 5.\n  Bob wants the price to be at least 3.\n'
+                  '  Alice prefers the smallest day.\n  Bob prefers the largest price.\n'
+                  '  Let {} be the result for price.\n  Let {} be the result for day.\n'
+                  '  Let the conflicts be the conflicts.\nSay {}.\nSay {}.\n')
+        for price, day in (('agreed price', 'agreed day'), ('price', 'day'), ('theory', 'result'),
+                           ('the price', 'the day')):
+            with self.subTest(price=price, day=day):
+                said = []
+                compile_source(source.format(price, day, price, day)).run(out=said.append)
+                self.assertEqual(said, ['5', '1'])
+
+    def test_a_queue_item_takes_the_same_names_and_refusals_either_way(self):
+        queue = 'Let waiting be an empty queue of text.\nAdd "Ada" to the back of waiting.\n'
+        for name in ('item', 'the next person', 'theory', 'last in waiting line'.split()[0]):
+            for take in (f'as {name}.', f'and let {name} be the item.'):
+                with self.subTest(take=take):
+                    said = []
+                    compile_source(queue + f'Take the first of waiting {take}\nSay {name}.\n').run(out=said.append)
+                    self.assertEqual(said, ['Ada'])
+        for name in ('item', 'waiting'):
+            refused = []
+            for take in (f'as {name}.', f'and let {name} be the item.'):
+                with self.assertRaises(EnglishError) as caught:
+                    compile_source(queue + f'Let item be 1.\nTake the first of waiting {take}\n')
+                refused.append((caught.exception.message, caught.exception.line.number, caught.exception.col))
+            with self.subTest(name=name):
+                self.assertEqual(refused[0], refused[1])
+
     def test_a_forecast_and_a_recommendation_are_named_with_let(self):
         forecast = ('Imagine a plan over 90 days:\n  Spend $1 today.\n  Within 90 days, a return contributes $50.\n'
                     '  Consider these outcomes:\n    60% have a return.\n    40% have nothing.\n  Let {} be the {}.\n')

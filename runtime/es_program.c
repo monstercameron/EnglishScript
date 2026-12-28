@@ -1190,7 +1190,111 @@ void es_failed(es_attempt *attempt) {
     es_tidy(attempt->pool);
 }
 
+static const char *own_sentences, *own_names;
+
+void es_keep_private(const char *sentences, const char *names) {
+    own_sentences = sentences;
+    own_names = names;
+}
+
+static bool word_byte(unsigned char byte) {
+    return byte >= 0x80 || byte == '_' || (byte >= '0' && byte <= '9') || ((byte | 0x20) >= 'a' && (byte | 0x20) <= 'z');
+}
+
+static bool named_by_program(const char *quoted, size_t length) {
+    if (!length) return true;
+    for (const char *at = own_names; *at; at++) {
+        size_t same = 0;
+        while (same < length && at[same]) {
+            char letter = quoted[same];
+            if (letter >= 'A' && letter <= 'Z') letter += 'a' - 'A';
+            if (at[same] != letter) break;
+            same++;
+        }
+        if (same < length) continue;
+        unsigned char before = at > own_names ? (unsigned char)at[-1] : 0, after = (unsigned char)at[length];
+        if (!word_byte(before) && before != '-' && !word_byte(after) && after != '-') return true;
+    }
+    return false;
+}
+
+static bool sentence_of_program(const char *quoted, size_t length, const char *ending) {
+    size_t end = strlen(ending);
+    char *sought = malloc(length + end + 2);
+    if (!sought) return false;
+    sought[0] = '\n';
+    memcpy(sought + 1, quoted, length);
+    memcpy(sought + 1 + length, ending, end + 1);
+    bool found = strstr(own_sentences, sought) != NULL;
+    free(sought);
+    return found;
+}
+
+static bool said_by_program(const char *quoted, size_t length) {
+    if (sentence_of_program(quoted, length, "\n")) return true;
+    size_t bare = length;
+    while (bare && quoted[bare - 1] == '.') bare--;
+    if (sentence_of_program(quoted, bare, ".\n")) return true;
+    for (size_t at = 0; at < length; at++)
+        if (quoted[at] >= '0' && quoted[at] <= '9') return false;
+    return named_by_program(quoted, length);
+}
+
+static size_t quoted_length(const char *from) {
+    if (*from != '"') return 0;
+    for (size_t at = 1; from[at] && from[at] != '\n'; at++)
+        if (from[at] == '"' && !word_byte((unsigned char)from[at + 1])) return at + 1;
+    return 0;
+}
+
+static size_t number_length(const char *message, size_t start) {
+    const char *from = message + start;
+    unsigned char before = start ? (unsigned char)from[-1] : 0;
+    if (word_byte(before) || before == '.' || before == ',') return 0;
+    if ((start >= 5 && !strncmp(from - 5, "line ", 5)) || (start >= 8 && !strncmp(from - 8, "section ", 8))) return 0;
+    size_t at = from[0] == '-';
+    if (from[at] == '$') at++;
+    else if (!strncmp(from + at, "\xc2\xa3", 2)) at += 2;
+    else if (!strncmp(from + at, "\xe2\x82\xac", 3)) at += 3;
+    if (from[at] < '0' || from[at] > '9') return 0;
+    while ((from[at] >= '0' && from[at] <= '9') || from[at] == ',' || from[at] == '.') at++;
+    while (from[at - 1] == ',' || from[at - 1] == '.') at--;
+    return at;
+}
+
+static void hide_values(void) {
+    if (!own_names) return;
+    const char *message = bytes_of(es_now.message);
+    size_t length = strlen(message), used = 0;
+    char *said = malloc(length * 11 + 1);
+    if (!said) {
+        fputs("\nThe program needs more memory than there is.\n", stderr);
+        exit(1);
+    }
+    for (size_t at = 0; at < length;) {
+        size_t quoted = quoted_length(message + at), number = quoted ? 0 : number_length(message, at);
+        const char *with = NULL;
+        size_t taken = quoted ? quoted : number ? number : 1;
+        if (quoted && !said_by_program(message + at + 1, quoted - 2)) with = "\"(private)\"";
+        if (number) with = "(private)";
+        size_t added = with ? strlen(with) : taken;
+        memcpy(said + used, with ? with : message + at, added);
+        used += added;
+        at += taken;
+    }
+    said[used] = 0;
+    if (strcmp(said, message)) {
+        esv old_message = es_now.message, old_hint = es_now.hint;
+        es_now.message = es_hold(es_text(said, used));
+        es_now.hint = es_hold(es_nothing());
+        es_let_go(old_message);
+        es_let_go(old_hint);
+    }
+    free(said);
+}
+
 static void print_problem(void) {
+    hide_values();
     fflush(stdout);
     if (es_now.line >= 0) {
         fprintf(stderr, "\n%s\n\n  %s\n", es_lines[es_now.line].head, bytes_of(es_now.message));
@@ -1216,7 +1320,10 @@ _Noreturn void es_raise_now(void) {
         if (frame->call_line >= 0 && frame->call_line != es_now.line && es_now.traces < 5)
             es_now.trace[es_now.traces++] = frame->call_line;
     for (; es_top_frame != until; es_top_frame = es_top_frame->before) release_locals(es_top_frame);
-    if (es_top_attempt) longjmp(es_top_attempt->place, 1);
+    if (es_top_attempt) {
+        if (es_now.teach != ES_T_FAIL) hide_values();
+        longjmp(es_top_attempt->place, 1);
+    }
     print_problem();
     exit(1);
 }

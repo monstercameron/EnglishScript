@@ -74,11 +74,17 @@ def quiet(compiler, error):
     return error
 
 
-def words_without_values(compiler, message):
+def program_words(compiler):
+    """The program's own sentences and, apart from what it quotes, its own names. A message may repeat these."""
     units = [compiler.main, *compiler.chapters.values()]
     lines = [line.strip() for unit in units for line in (getattr(unit, "source", None) or "").splitlines()]
     sentences = {*lines, *(rule.text for kind in compiler.kinds.values() for rule in (*kind.rules, *kind.history_rules))}
     names = "\n".join(_QUOTED.sub("", line) for line in lines if not line.startswith("#")).casefold()
+    return sentences, names
+
+
+def words_without_values(compiler, message):
+    sentences, names = program_words(compiler)
 
     def said(found):
         if found[1] is None:

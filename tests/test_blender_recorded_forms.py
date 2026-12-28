@@ -549,6 +549,35 @@ class ReadAnotherWay(RecordedForms):
         self.reaches("Let e be (1 / Crate's size) as text.\n" + AMOUNT)
 
 
+class Authorizations(RecordedForms):
+    """Whether a verb that only some may do goes through rests on who was authorized, and on what was spent since."""
+
+    PAY = ("A helper is a kind of thing.\nThere is a helper called Bo.\nA keeper is a kind of thing.\n"
+           "There is a keeper called Ines.\nTo pay a total (money):\n  This verb spends the total.\n  Say \"paid\".\n"
+           "Only a keeper may pay.\n")
+    ALLOW = "Acting as Ines:\n  Authorize Bo on behalf of Ines to pay{}.\n"
+    REVOKE = "Revoke Bo's authorization from Ines to pay.\n"
+
+    def paid(self, amount="$5"):
+        return f"Acting as Bo:\n  Pay {amount}.\n"
+
+    def test_one_about_something_else(self):
+        for source in (self.ALLOW.format(" up to $5") + self.paid() + "Say Crate's size.\n", self.ALLOW.format("") + self.paid(),
+                       self.ALLOW.format("") + "Acting as Ines:\n  " + self.REVOKE):
+            with self.subTest(source):
+                self.assertEqual(self.runs(self.PAY + source + AMOUNT)[-1], "7")
+
+    def test_one_that_the_size_decides(self):
+        allow = self.ALLOW.format("")
+        for source in (self.ALLOW.format(" up to $5 * Crate's size") + self.paid(),
+                       "If Crate's size is 3:\n  " + allow.replace("\n  ", "\n    ") + self.paid(),
+                       allow + "Acting as Ines:\n  If Crate's size is 4:\n    " + self.REVOKE + self.paid(),
+                       self.ALLOW.format(" up to $50") + "If Crate's size is 3:\n  Try:\n    Acting as Bo:\n      Pay $1.\n"
+                       "  If that fails:\n    Say 0.\n" + self.paid()):
+            with self.subTest(source):
+                self.reaches(self.PAY + source + AMOUNT)
+
+
 class Assumptions(RecordedForms):
     """A change to what a formal assumption reads stops the program where the assumption no longer holds."""
 

@@ -442,5 +442,18 @@ class UnmetConditionInAQuestion(unittest.TestCase):
         self.assertEqual(len([result for result in results if result.status == "fails"]), 1)
 
 
+class ThingsAPromiseOnlySpeaksOf(unittest.TestCase):
+    def test_a_message_names_no_thing_the_proof_made_up(self):
+        result, = prove_source(
+            "A stall has a price (money) and a count (number).\n"
+            "A stall can be lit.\n"
+            "There is a lit stall called One whose price is $3 and whose count is 0.\n"
+            "To light a stall:\n"
+            "  By the end, there is a lit stall whose price is $5.\n"
+            "  Set the stall's price to $5.\n"
+        )[0]
+        self.assertNotIn("thing#", result.message)
+
+
 if __name__ == "__main__":
     unittest.main()

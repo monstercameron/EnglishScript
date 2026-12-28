@@ -217,6 +217,10 @@ class BaseParser:
 
     def take(self, kind: str, english: str, spanish: str, *, teach_key: str = "sentence_form") -> Token:
         if self.token.kind != kind:
+            if kind == ":" and self.token.kind == ",":
+                english += ". A sentence can't follow a comma in Spanish: end the line with ':' and put it on the next line"
+                spanish += (". En español una oración no puede ir después de una coma: termine la línea con ':' "
+                            "y escríbala en la línea siguiente")
             self.fail(english, spanish, teach_key=teach_key)
         token = self.token
         self.i += 1

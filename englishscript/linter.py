@@ -40,7 +40,8 @@ from dataclasses import asdict, dataclass
 from ._articles import article_for
 from .compiler import BORROWED, KEYWORDS, PREPOSITIONS, ROLE_WORDS, Compiler, check_program, pluralize
 from .lexer import (
-    CATEGORIES, NO_COLON, NO_PERIOD, RULES, EnglishError, _strip_comment, chapter_of, mark, own_words, read_source, swap,
+    CATEGORIES, NO_COLON, NO_PERIOD, RULES, EnglishError, _strip_comment, chapter_of, mark, mark_rewritten, own_words,
+    read_source, swap,
 )
 from .runtime import no_digit_limit
 
@@ -239,6 +240,7 @@ def _lint(source, folder=None, name=None, read=None, compiler=None):
     collector = Collector(source, language=language, historical=compiler.historical)
     layout = []
     lines = read_source(prepared, problems=layout, unit=compiler.main, source_map=compiler.main.source_map)
+    mark_rewritten(lines, source, prepared)
     for error in layout:
         collector.add(error, "error")
         if error.line is not None:
@@ -307,7 +309,7 @@ class Collector:
         from ._bitemporal import plainly
         return self.record(kind, phys_num, phys_col, phys_w, plainly(error.message, self.historical),
                            plainly(error.hint, self.historical), chapter_file(where),
-                           error.key, error.category, fix, where.text, into)
+                           error.key, error.category, fix, where.written_row(), into)
 
     def record(self, kind, number, col, width, message, hint, file=None, teach=None, category=None, fix=None, text=None,
                into=None):
@@ -342,13 +344,14 @@ class Collector:
             else:
                 phys_num, _, phys_col, phys_w = line.physical_at(col, width)
                 fix = {"line": phys_num, "text": fix} if fix is not None and not line.segments else None
-            self.record("warning", phys_num, phys_col, phys_w, message, hint, chapter_file(line), teach, None, fix, line.text)
+            self.record("warning", phys_num, phys_col, phys_w, message, hint, chapter_file(line), teach, None, fix, line.written_row())
 
     def capital(self, line):
         """Sentences start with a capital letter, and "a" or "an" goes with the sound
         of the word after it."""
         first = line.tokens[0] if line.tokens else None
-        if first is not None and first.kind == "WORD" and first.text[0].islower() and not line.text[:first.col].strip():
+        if (first is not None and first.kind == "WORD" and first.text[0].islower() and not line.text[:first.col].strip()
+                and not (line.split and first.col > line.indent)):
             word = first.text[0].upper() + first.text[1:]
             self.warn(line, first.col, len(first.text), "A sentence starts with a capital letter.",
                       None, "capital", swap(line, first.col, first.end, word))

@@ -29,7 +29,7 @@ from ._residency import (
     _close_schema,
     _freeze_schema,
 )
-from ._place_needs import Needs
+from ._place_needs import File, Needs, spot_of
 from .compiler import (KEYWORDS, article, base, carry_out, is_list, is_map, is_opt, is_set, item_type, join_words,
                        map_types, may_wait, set_item_type)
 from .lexer import EnglishError, place as where_is, read_source
@@ -145,14 +145,14 @@ def _join_names(names: list[str]) -> str:
     return ", ".join(names[:-1]) + f", and {names[-1]}"
 
 
-def _render_with_crossings(line, crossing_by_line_number: dict, indent_delta: int = 0) -> list[str]:
+def _render_with_crossings(line, crossing_at: dict, indent_delta: int = 0) -> list[str]:
     out = [" " * max(0, line.indent + indent_delta) + line.text.strip()]
     for child in line.children:
-        if child.number in crossing_by_line_number:
-            frame = crossing_by_line_number[child.number]
+        if spot_of(child) in crossing_at:
+            frame = crossing_at[spot_of(child)]
             out.append(_render_cross_sentence(frame, child.indent + indent_delta))
         else:
-            out.extend(_render_with_crossings(child, crossing_by_line_number, indent_delta))
+            out.extend(_render_with_crossings(child, crossing_at, indent_delta))
     return out
 
 
@@ -214,13 +214,14 @@ def _only_place(touches, owner):
     return next(iter(places)) if len(places) == 1 else None
 
 
-def _extract_forbidden_markers(compiler, top_lines, never_leave_by_kind):
+def _extract_forbidden_markers(compiler, files, never_leave_by_kind):
     markers_by_place: dict[str, set[str]] = {}
     for kname, place in never_leave_by_kind.items():
         K = compiler.kinds[kname]
         bucket = markers_by_place.setdefault(place, set())
         bucket.add(K.word)
-        for line in top_lines:
+        for line in (group.line for file in files if K.unit in (file.unit, *file.unit.uses, *file.unit.aliases.values())
+                     for group in file.groups):
             low = line.text.strip().casefold()
             if re.match(rf"^there\s+is\s+(?:a|an)\s+{re.escape(K.word.casefold())}\b", low):
                 m_call = re.search(r"\bcalled\s+([A-Za-z][A-Za-z ]*?)(?:\s+whose\b|\.)", line.text)
@@ -232,6 +233,13 @@ def _extract_forbidden_markers(compiler, top_lines, never_leave_by_kind):
     return markers_by_place
 
 
+def _times_said(marker: str, text: str) -> int:
+    """A name of one or two letters is part of many words, so it counts only where it stands alone."""
+    if len(marker) > 2:
+        return text.count(marker)
+    return len(re.findall(rf"(?:(?<![^\W\d_])|(?<=\\[nrt])){re.escape(marker)}(?![^\W\d_])", text))
+
+
 def _assert_no_forbidden_leak(text: str, target_label: str, owner_place: str | None, forbidden_markers: dict,
                               fixed_text=lambda: "", own_names=lambda owner: ()):
     """`fixed_text` gives what this file says whatever the program is, so that its words aren't taken for private ones.
@@ -241,7 +249,7 @@ def _assert_no_forbidden_leak(text: str, target_label: str, owner_place: str | N
             continue
         public = own_names(other_place)
         for marker in markers:
-            if marker and marker.lower() not in public and marker in text and text.count(marker) > fixed_text().count(marker):
+            if marker and marker.lower() not in public and _times_said(marker, text) > _times_said(marker, fixed_text()):
                 raise EnglishError(
                     f'Residency build check failed: data "{marker}" from {other_place} appeared in {target_label}.',
                     stage="compile",
@@ -328,65 +336,46 @@ def build_places(source: str, *, folder=None, name=None, peer_urls: dict[str, st
         )
     _refuse_retention(compiler)
 
-    prepared = compiler.prepare_source(source, compiler.main)
-    top_lines = read_source(prepared, unit=compiler.main)
-    if any(unit.kind == "chapter" for unit in compiler.main.uses):
-        using = next(line for line in top_lines if re.match(r"use\s+the\b.*\bchapters?\b", line.text.strip(), re.I))
-        raise EnglishError(
-            "A program that uses chapters can't be built into a part for each place yet.", using,
-            hint="Put the sentences of its chapters in the program's own file to build it. "
-                 "Run as it is, the program plays every place itself.",
-            stage="compile", teach="place_values")
+    files_read = _files_of(compiler, source)
+    several = len(files_read) > 1
     kind_places, never_leave_by_kind = _line_spans_by_kind(compiler)
     verb_touches, workout_touches = _transitive_touches(compiler)
 
-    verb_by_line = {}
-    for _, proc in compiler.procs.every():
-        for shape in proc.shapes:
-            if shape.unit is compiler.main and shape.line is not None:
-                verb_by_line[shape.line.number] = shape
-    workout_by_line = {}
-    for _, wo in compiler.workouts.every():
-        if wo.unit is compiler.main and wo.line is not None:
-            workout_by_line[wo.line.number] = wo
+    read_here = {file.unit for file in files_read}
+    verb_at = {spot_of(shape.line): shape for _, proc in compiler.procs.every() for shape in proc.shapes
+               if shape.unit in read_here and shape.line is not None}
+    workout_at = {spot_of(workout.line): workout for _, workout in compiler.workouts.every()
+                  if workout.unit in read_here and workout.line is not None}
 
     crossings = list(getattr(compiler, "location_crossings", ()))
-    _refuse_a_limit_left_behind(compiler, top_lines, crossings)
-    crossing_by_line_number = {frame.line.number: frame for frame in crossings}
+    _refuse_a_limit_left_behind(compiler, [line for file in files_read for group in file.groups for line in group.lines],
+                                crossings)
+    crossing_at = {spot_of(frame.line): frame for frame in crossings}
 
-    entry_place = None
-    for frame in crossings:
-        if frame.parent_crossing_id is None and frame.from_place:
-            entry_place = frame.from_place
-            break
-    if entry_place is None:
-        for _, p in getattr(compiler, "location_verb_entry_place", {}).items():
-            entry_place = p
-            break
-    if entry_place is None:
-        entry_place = places[0]
-
+    _refuse_a_crossing_from_several_places(crossings)
     begins_at = getattr(compiler, "location_verb_entry_place", {})
-    begins = {line.number for line in top_lines
-              if line.number in verb_by_line and id(verb_by_line[line.number]) in begins_at}
-    owned = {number: begins_at.get(id(verb)) or _only_place(verb_touches, verb) for number, verb in verb_by_line.items()}
-    owned |= {number: _only_place(workout_touches, workout) for number, workout in workout_by_line.items()}
-    division = Needs(compiler, prepared, top_lines, crossings, kind_places, never_leave_by_kind, entry_place,
-                     program.steps).settle(owned)
-    place_chunks: dict[str, list[str]] = {}
-    for place in places:
-        place_chunks[place] = [
-            text for group in division.lines[place] for line in group.lines
-            for text in (_render_with_crossings(line, crossing_by_line_number) if line.number in begins
-                         else _render_block_lines(line))]
+    entry_place = _where_the_program_begins(compiler, crossings, begins_at) or places[0]
+    begins = {spot for spot, verb in verb_at.items() if id(verb) in begins_at}
+    begins |= {spot_of(body.line) for _, body in getattr(compiler, "location_reaction_homes", {}).values()}
+    owned = {spot: begins_at.get(id(verb)) or _only_place(verb_touches, verb) for spot, verb in verb_at.items()}
+    owned |= {spot: _only_place(workout_touches, workout) for spot, workout in workout_at.items()}
+    needs = Needs(compiler, files_read, crossings, kind_places, never_leave_by_kind, entry_place, program.steps)
+    parts = needs.settle(owned)
 
+    def written(piece):
+        if piece.said is not None:
+            return [piece.said]
+        return [text for line in piece.group.lines
+                for text in (_render_with_crossings(line, crossing_at) if spot_of(line) in begins
+                             else _render_block_lines(line))]
+
+    handlers = {place: {} for place in places}
     manifest_crossings = {}
     for frame in crossings:
         cwords = _crossing_words(frame.crossing_id)
         handler_verb = f"handle crossing {cwords}"
-        target_lines = place_chunks[frame.to_place]
-        if target_lines and target_lines[-1] != "":
-            target_lines.append("")
+        target_lines = handlers[frame.to_place].setdefault(frame.line.unit, [])
+        target_lines.append("")
 
         reply_vars = {}
         for out_name, _, out_type in frame.output_specs:
@@ -422,14 +411,15 @@ def build_places(source: str, *, folder=None, name=None, peer_urls: dict[str, st
             if out_name not in in_name_set:
                 target_lines.append("  " + _placeholder(compiler, out_name, out_type))
 
-        base_indent = min((ch.indent for ch in frame.body_lines), default=2)
-        for child in frame.body_lines:
-            if child.number in crossing_by_line_number:
-                inner_frame = crossing_by_line_number[child.number]
+        body_lines = needs.as_written(frame.line).children
+        base_indent = min((ch.indent for ch in body_lines), default=2)
+        for child in body_lines:
+            if spot_of(child) in crossing_at:
+                inner_frame = crossing_at[spot_of(child)]
                 target_lines.append(_render_cross_sentence(inner_frame, child.indent + (2 - base_indent)))
             else:
                 target_lines.extend(
-                    _render_with_crossings(child, crossing_by_line_number, indent_delta=2 - base_indent)
+                    _render_with_crossings(child, crossing_at, indent_delta=2 - base_indent)
                 )
         for out_name, _, _ in frame.output_specs:
             target_lines.append(f"  Set {reply_vars[out_name]} to {out_name}.")
@@ -455,43 +445,47 @@ def build_places(source: str, *, folder=None, name=None, peer_urls: dict[str, st
     web_places = {}
     files: dict[str, bytes] = {}
     warnings: list[str] = []
-    forbidden_markers = _extract_forbidden_markers(compiler, top_lines, never_leave_by_kind)
+    forbidden_markers = _extract_forbidden_markers(compiler, files_read, never_leave_by_kind)
 
     for place in places:
         slug = _place_slug(place)
         rel = f"{slug}/program.english"
         place_files[place] = rel
-        program_text = "\n".join(place_chunks[place]).strip() + "\n"
-        if not program_text.strip():
-            program_text = 'Let place ready be "yes".\n'
+        own_names = partial(needs.names_at, place)
+        with _part_folder(folder, several) as part_folder:
+            part = _without_what_it_can_do_without(
+                parts[place], lambda pieces: _write_part(files_read, pieces, written, handlers[place]),
+                lambda texts: _compile_part(texts, part_folder, rel, several))
+            parts[place], texts, compiled = part
+            needs.refuse_other_names_for_kinds(place, compiled.compiler)
+            program_text = texts[MAIN_FILE]
+            for file_name, text in texts.items():
+                _assert_no_forbidden_leak(text, f"{place}'s build", place, forbidden_markers, own_names=own_names)
+                files[f"{slug}/{file_name}"] = text.encode("utf-8")
 
-        _assert_no_forbidden_leak(program_text, f"{place}'s build", place, forbidden_markers)
-        compile_source(program_text, folder=folder, name=rel)
-        files[rel] = program_text.encode("utf-8")
-
-        if place == "customer device":
-            peers_map = dict(peer_urls or {})
-            for cid, spec in manifest_crossings.items():
-                if spec["from"] == place:
-                    peers_map.setdefault(spec["to"], "")
-            try:
-                web_art = build_web_app(
-                    program_text,
-                    folder=folder,
-                    name=rel,
-                    place_peers=peers_map,
-                )
-            except EnglishError as err:
-                warnings.append(f"Browser build for {place} skipped: {err.message}")
-            else:
-                web_prefix = f"{slug}/web"
-                web_places[place] = f"{web_prefix}/index.html"
-                empty_page = lru_cache(lambda: build_web_app("", place_peers=peers_map).files)
-                for wrel, wbytes in web_art.files.items():
-                    decoded = wbytes.decode("utf-8", errors="ignore")
-                    _assert_no_forbidden_leak(decoded, f"{web_prefix}/{wrel}", place, forbidden_markers,
-                                              lambda: empty_page().get(wrel, b"").decode("utf-8", errors="ignore"))
-                    files[f"{web_prefix}/{wrel}"] = wbytes
+            if place == "customer device":
+                peers_map = dict(peer_urls or {})
+                for cid, spec in manifest_crossings.items():
+                    if spec["from"] == place:
+                        peers_map.setdefault(spec["to"], "")
+                try:
+                    web_art = build_web_app(
+                        program_text,
+                        folder=part_folder,
+                        name=rel,
+                        place_peers=peers_map,
+                    )
+                except EnglishError as err:
+                    warnings.append(f"Browser build for {place} skipped: {err.message}")
+                else:
+                    web_prefix = f"{slug}/web"
+                    web_places[place] = f"{web_prefix}/index.html"
+                    empty_page = lru_cache(lambda: build_web_app("", place_peers=peers_map).files)
+                    for wrel, wbytes in web_art.files.items():
+                        decoded = wbytes.decode("utf-8", errors="ignore")
+                        _assert_no_forbidden_leak(decoded, f"{web_prefix}/{wrel}", place, forbidden_markers,
+                                                  lambda: empty_page().get(wrel, b"").decode("utf-8", errors="ignore"), own_names)
+                        files[f"{web_prefix}/{wrel}"] = wbytes
 
     manifest = {
         "format": "EnglishScript Places Build 1",
@@ -503,19 +497,22 @@ def build_places(source: str, *, folder=None, name=None, peer_urls: dict[str, st
         "crossings": manifest_crossings,
     }
     manifest_text = json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
-    _assert_no_forbidden_leak(manifest_text, "manifest.json", None, forbidden_markers)
+    _assert_no_forbidden_leak(manifest_text, "manifest.json", None, forbidden_markers,
+                              own_names=needs.names_outside)
     files["manifest.json"] = manifest_text.encode("utf-8")
     for place in places:
         slug = _place_slug(place)
         text = json.dumps(_own_manifest(manifest, place), ensure_ascii=False, indent=2, sort_keys=True) + "\n"
-        _assert_no_forbidden_leak(text, f"{slug}/manifest.json", place, forbidden_markers)
+        _assert_no_forbidden_leak(text, f"{slug}/manifest.json", place, forbidden_markers,
+                                  own_names=partial(needs.names_at, place))
         files[f"{slug}/manifest.json"] = text.encode("utf-8")
 
-    notes = [f"{place}: {_line_numbers(group.line for group in division.lines[place])}" for place in places]
-    if division.left_out:
-        notes.append(f"in no part, because no place needs it: {_line_numbers(division.left_out)}")
-    notes += [f'the permission on line {line.number} ("{line.text.strip()}") is in no part, since no part runs what it '
-              f"governs" for line in division.left_out if re.match(r"only\b.*\bmay\b", line.text.strip(), re.I)]
+    notes = [f"{place}: {_where_lines_are([piece.group.line for piece in parts[place]])}" for place in places]
+    left_out = needs.left_out(parts)
+    if left_out:
+        notes.append(f"in no part, because no place needs it: {_where_lines_are(left_out)}")
+    notes += [f'the permission on {where_is(line)} ("{line.text.strip()}") is in no part, since no part runs what it '
+              f"governs" for line in left_out if re.match(r"only\b.*\bmay\b", line.text.strip(), re.I)]
     return BuildArtifact(
         files=files,
         routes=tuple(places),
@@ -523,6 +520,38 @@ def build_places(source: str, *, folder=None, name=None, peer_urls: dict[str, st
         warnings=tuple(warnings),
         notes=tuple(notes),
     )
+
+
+def _where_the_program_begins(compiler, crossings, begins_at):
+    """The place of the first verb the program's own sentences call that has one, or else of the first crossing."""
+    calls = {}
+    for caller, callee, place, _, in_reaction, _ in getattr(compiler, "location_call_edges", ()):
+        if place is None and not in_reaction:
+            calls.setdefault(id(caller) if caller is not None else None, []).append(callee)
+    seen, waiting = set(), list(calls.get(None, ()))
+    while waiting:
+        verb = waiting.pop(0)
+        if id(verb) in begins_at:
+            return begins_at[id(verb)]
+        if id(verb) not in seen:
+            seen.add(id(verb))
+            waiting = calls.get(id(verb), []) + waiting
+    crossed = (frame.from_place for frame in crossings if frame.parent_crossing_id is None and frame.from_place)
+    return next(crossed, None) or next(iter(begins_at.values()), None)
+
+
+def _refuse_a_crossing_from_several_places(crossings):
+    for frame in crossings:
+        callers = getattr(frame, "called_from", ())
+        if not callers:
+            continue
+        said = [f"the {place}" if place else "outside every place" for place in callers]
+        raise EnglishError(
+            f'"{frame.verb_name}" crosses to the {frame.to_place} here, and it is called from {join_words(said)}. '
+            "The parts can't yet carry out one verb from different places.", frame.line,
+            hint=f"Write a verb for each place that calls it, or put the call under "
+                 f'"On the {frame.to_place}:" there and take that sentence out of the verb.',
+            stage="compile", teach="place_values")
 
 
 def _files_of(compiler, source) -> list:

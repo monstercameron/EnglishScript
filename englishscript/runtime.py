@@ -21,7 +21,7 @@ from .lexer import EnglishError, sentence_on
 from ._allowance import charged_since, forget_charges, put_back_charges, refund
 from ._intervals import Interval as _Interval
 from ._real import RealValue
-from . import _exact, _held_edits, _held_state, _sandbox, _tries
+from . import _exact, _held_edits, _held_state, _sandbox, _running_place, _tries
 from ._step_changes import _now, _same as _untouched, keeps_ledger
 
 
@@ -298,6 +298,8 @@ class Env:
         env = self
         while env is not None:
             if name in env.vars:
+                if self.world.hold is not None and env.parent is not None:
+                    self.world.hold.locals.append((env, name, env.vars[name], value))
                 env.vars[name] = value
                 return
             env = env.parent
@@ -471,6 +473,7 @@ class World:
         self.location_committed = [None, None]
         self.location_open = None
         self.location_tries = []
+        self.location_place = None
         self.location_try_seq = 0
 
     def asked_about(self, channel, what):
@@ -844,13 +847,13 @@ class World:
         adds, sets, fired, later = dict(hold.adds), set(hold.sets), set(hold.fired), len(hold.later)
         stale, clashes, undone = dict(hold.stale), set(hold.clashes), len(hold.undone)
         edits = {key: list(made) for key, made in hold.edits.items()}
-        derived = set(hold.derived)
+        derived, brought = set(hold.derived), dict(hold.brought)
 
         def put_back():
             restore()
             hold.adds, hold.sets, hold.fired, hold.stale = dict(adds), set(sets), set(fired), dict(stale)
             hold.edits, hold.clashes = {key: list(made) for key, made in edits.items()}, set(clashes)
-            hold.derived = set(derived)
+            hold.derived, hold.brought = set(derived), dict(brought)
             del hold.later[later:]
             del hold.undone[undone:]
         return put_back
@@ -1182,12 +1185,14 @@ class World:
     def as_set_off(self, start):
         """`start`, to be called later under the abilities, person and allowance that hold now."""
         kept = self.snapshot_handlers(), list(self.actor_stack), self.model_tainted, list(self.allowance_stack)
+        place = _running_place.now(self)
 
         def later():
             saved = self.handler_stacks, self.actor_stack, self.model_tainted, self.allowance_stack
             self.handler_stacks, self.actor_stack, self.model_tainted, self.allowance_stack = kept
             try:
-                start()
+                with _running_place.at(self, place):
+                    start()
             finally:
                 self.handler_stacks, self.actor_stack, self.model_tainted, self.allowance_stack = saved
         return later
@@ -1228,7 +1233,7 @@ class World:
                 if hold is not None:
                     hold.fired.add((reaction, thing))
                     hold.stale.pop((reaction, thing), None)
-                    charged = dict(self.charges)
+                    charged, since = dict(self.charges), hold.before_reaction()
                 self.reacting += 1
                 self.chain.append((reaction.text, thing.name))
                 if self.trace is not None and reaction.line is not None:
@@ -1246,9 +1251,12 @@ class World:
                             + self.circle(), stage="run", teach="depth",
                             hint="Look for a reaction that undoes what set it off, or that sets itself off again.",
                         )
-                    reaction.run(self, thing)
-                    if hold is not None and self.charges != charged:
-                        hold.charged.add((reaction, thing))
+                    with _running_place.at(self, getattr(reaction.effects, "home", None)):
+                        reaction.run(self, thing)
+                    if hold is not None:
+                        hold.after_reaction((reaction, thing), since)
+                        if self.charges != charged:
+                            hold.charged.add((reaction, thing))
                 finally:
                     self.reacting -= 1
                     self.chain.pop()
@@ -1540,8 +1548,13 @@ class HeldChanges:
         self.undone = []  # what "Undo" put back here, which must not overwrite anything newer
         self.undone_left = []  # each of those with its value for others when these changes were last taken out
         self.kept = []
+        self.locals = []  # (table, name, value before, value after) for each change to a variable of a verb
         self.charges = {}
         self.fired = set()  # (reaction, thing): run already, so not again when these are applied
+        self.runs = 0  # how many reactions have run here
+        self.brought = {}  # (reaction, thing) -> what it added here, or None where that is not all it did
+        self.triggers = {}  # (reaction, thing) -> what it watches, for others, when these changes were last taken out
+        self.overtaken = set()  # (reaction, thing) whose watched value others have changed since
         self.later = []  # reactions that run on their own, started only once these are applied
         self.stale = {}  # (reaction, thing) run already -> the name of what it read that has changed since
         self.charged = set()  # (reaction, thing) whose run was charged for
@@ -1755,6 +1768,8 @@ class HeldChanges:
         self.put_outside()
         self.derived_left = [(change[1], change[2], change[1].fields.get(change[2])) for change in self.kept
                              if change[0] == "field" and (change[1], change[2]) in self.derived]
+        self.triggers = {entry: self.world.noted(entry[0].test, entry[1])
+                         for entry in self.fired if not entry[1].removed}
         self.leave_parent()
         self.undone_left = [(change, _now(self.world, change)) for change in self.undone]
         self.outside = self.seen_now() if self.fired else None
@@ -1766,6 +1781,7 @@ class HeldChanges:
 
     def discard(self):
         """Put the world back as it was before this strand's changes, for good."""
+        self.drop_locals()
         self.put_outside()
         self.leave_parent()
         self.give_back()
@@ -1793,10 +1809,14 @@ class HeldChanges:
         parent.clashes |= self.clashes
         parent.derived |= self.derived
         parent.undone += self.undone
+        parent.locals += self.locals
         for entry, amount in self.charges.items():
             parent.charges[entry] = parent.charges.get(entry, 0) + amount
         parent.steps_done.extend(self.steps_done)
         parent.fired |= self.fired
+        for entry, brought in self.brought.items():
+            parent.brought[entry] = None if entry in parent.brought else brought
+        parent.overtaken |= self.overtaken
         parent.later.extend(self.later)
         parent.stale.update(self.stale)
         parent.charged |= self.charged
@@ -1809,6 +1829,8 @@ class HeldChanges:
         if self.parent is not None:
             self.parent.enter()
         self.moved_by_others()
+        self.overtaken.update(entry for entry, left in self.triggers.items()
+                              if not entry[1].removed and self.world.noted(entry[0].test, entry[1]) != left)
         self.clashed.update(change[1] for change in self.kept
                             if change[0] == "past" and self.world.past.get(change[1]) != self.past.get(change[1]))
         self.changed_before = self.world.changed
@@ -1895,6 +1917,54 @@ class HeldChanges:
                     self.stale[reaction, thing] = name
                     break
 
+    def before_reaction(self):
+        self.runs += 1
+        return dict(self.adds), sum(map(len, self.edits.values())), self.runs, dict(self.world.charges)
+
+    def after_reaction(self, entry, since):
+        """Keep what the run added, to take out again if others run it for the same change meanwhile."""
+        adds, edited, runs, charges = since
+        changes = getattr(entry[0].effects, "changes", None)
+        if (entry in self.brought or changes is None or runs != self.runs or charges != self.world.charges
+                or edited != sum(map(len, self.edits.values()))
+                or any(how != "add" or key[0] not in ("field", "var") for key, how, _ in changes)):
+            self.brought[entry] = None
+        else:
+            self.brought[entry] = {key: amount - adds[key] if key in adds else amount
+                                   for key, amount in self.adds.items() if key not in adds or amount != adds[key]}
+
+    def run_already(self):
+        """What each reaction overtaken by others sees here, before these changes are taken out to be applied."""
+        return {entry: self.world.noted(entry[0].test, entry[1])
+                for entry in sorted(self.overtaken & self.fired, key=lambda each: each[1].serial)
+                if not entry[1].removed}
+
+    def once_only(self, changes, held):
+        """Where these changes no longer alter what a reaction watches, others have made them and run it:
+        `changes` without what it did here, and the name of a thing where that can't be taken out."""
+        spare = {}
+        for entry, value in held.items():
+            reaction, thing = entry
+            if thing.removed or self.world.noted(reaction.test, thing) != value:
+                continue
+            self.stale.pop(entry, None)
+            brought = self.brought.get(entry)
+            if brought is None:
+                made = getattr(reaction.effects, "changes", None)
+                if made is None or any(how != "set" or key[0] not in ("field", "mark", "var") for key, how, _ in made):
+                    return changes, thing.name
+                continue
+            for key, amount in brought.items():
+                spare[key] = spare[key] + amount if key in spare else amount
+        kept = []
+        for change in changes:
+            if change[0] in ("field", "var") and change[-2] == "add":
+                key = (change[1], change[2]) if change[0] == "field" else ("var", change[1])
+                if key in spare:
+                    change = change[:-1] + (change[-1] - spare[key],)
+            kept.append(change)
+        return kept, None
+
     def can_repeat(self, reaction, thing):
         """Would running this reaction again only work its values out again?"""
         if (reaction, thing) in self.charged or getattr(reaction.effects, "outside", True):
@@ -1908,7 +1978,14 @@ class HeldChanges:
         return (self.state(), dict(self.adds), set(self.sets), len(self.steps_done), dict(self.charges),
                 set(self.fired), len(self.later), dict(self.stale), _held_state.counted(self.world), set(self.others),
                 {key: list(edits) for key, edits in self.edits.items()}, set(self.clashes), len(self.undone),
-                set(self.derived))
+                set(self.derived), dict(self.brought), len(self.locals))
+
+    def drop_locals(self, since=0):
+        """Put back the variables of verbs, but for those that another strand has changed since."""
+        for env, name, before, after in reversed(self.locals[since:]):
+            if env.vars.get(name) is after:
+                env.vars[name] = before
+        del self.locals[since:]
 
     def drop_steps(self, since=0):
         """A step done in what is dropped was never done, unless it carried out something that stays. Nor was
@@ -1935,6 +2012,8 @@ class HeldChanges:
         self.edits, self.clashes = {key: list(edits) for key, edits in mark[10].items()}, set(mark[11])
         del self.undone[mark[12]:]
         self.derived = set(mark[13])
+        self.brought = dict(mark[14])
+        self.drop_locals(mark[15])
         self.fired = set(mark[5])
         del self.later[mark[6]:]
         self.stale = dict(mark[7])
@@ -1951,13 +2030,24 @@ class HeldChanges:
             self.into_parent()
             return
         world = self.world
-        stuck = next((name for entry, name in self.stale.items() if not self.can_repeat(*entry)), None)
+        held = self.run_already()
         changes = self.state()
         learned = {change[1]: change[2] for change in changes if change[0] == "past" and change[1] in self.clashed}
         changes = [change for change in changes if change[0] != "past" or change[1] not in self.clashed]
         self.put_outside()
         self.not_settled()
+        changes, twice = self.once_only(changes, held)
+        stuck = next((name for entry, name in self.stale.items() if not self.can_repeat(*entry)), None)
         lost = self.cannot_join(changes)
+        if twice is not None:
+            self.drop_steps()
+            self.give_back()
+            self.refund_charges({})
+            raise EnglishError(
+                f'This "Try" could clash over "{twice}": something else made the same change while the "Try" waited, '
+                "and what the reaction did here can't be taken out again.",
+                stage="run", recoverable=True, teach="strands",
+                hint="Wait before making the change, not after it.")
         if stuck is not None or lost is not None:
             self.drop_steps()
             self.give_back()
@@ -2007,7 +2097,7 @@ class Strand:
         "coro", "order", "since", "wait", "resume", "done", "failure", "hold", "limits",
         "alone", "detached", "owner_id", "handler_stacks", "actor_stack", "model_tainted", "allowance_stack",
         "output_buffer", "supervised_owner", "revision_pins", "revision_fuel",
-        "_page_guarded_route_mount_scope", "first", "tries",
+        "_page_guarded_route_mount_scope", "first", "tries", "place",
     )
 
     def __init__(self, coro, order, now, alone, detached=False, owner_id=None,
@@ -2035,6 +2125,7 @@ class Strand:
         self.revision_fuel = None
         self.first = None
         self.tries = []
+        self.place = None
 
 
 class Race:
@@ -2089,6 +2180,7 @@ class Strands:
             supervised_owner=supervised_owner,
         )
         strand.tries = _tries.for_strand(world)
+        strand.place = _running_place.now(world)
         self.count += 1
         self.strands.append(strand)
         return strand
@@ -2170,6 +2262,7 @@ class Strands:
                 since = (0, {}) if mark is None else (mark[3], mark[4])
                 if mark is None:
                     hold.give_back()
+                hold.drop_locals(0 if mark is None else mark[15])
                 hold.drop_steps(since[0])
                 hold.refund_charges(since[1])
             return
@@ -2180,8 +2273,13 @@ class Strands:
         hold.take_charges()
         self.current.hold = self.world.hold = None
         if kept:
-            hold.commit()
+            try:
+                hold.commit()
+            except BaseException:
+                hold.drop_locals()
+                raise
         else:
+            hold.drop_locals()
             hold.drop_steps()
             hold.refund_charges({})
             hold.put_outside()

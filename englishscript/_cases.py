@@ -234,6 +234,8 @@ def collect(source, results, c, *, folder=None, name=None):
                                   for p in witness.owner.params}
                 case["facts"] = reader.facts(roles)
                 case["assumed"] = reader.assumed
+                if result.shown_case is not None:
+                    case["inputs"], case["facts"], case["assumed"] = *result.shown_case, []
         except Private as error:
             case.update(status=PRIVATE, reason=str(error) or "It would show private data.", message="", shown={}, inputs={},
                         facts=[], assumed=[], transcript=[])
@@ -611,8 +613,9 @@ def _whole_run(program, case):
     return HOLDS, "The promise held."
 
 
-def replay(program, case, limit=None):
-    """(verdict, what was seen) of one case, run in a fresh world with nothing asked, sent or written."""
+def replay(program, case, limit=None, reached=None):
+    """(verdict, what was seen) of one case, run in a fresh world with nothing asked, sent or written.
+    `reached` gets an entry when the case was set up, its verb or value called, and the run came to an end."""
     from ._memory import replay_safety_reason
     reason = replay_safety_reason(program)
     if reason is not None:
@@ -646,6 +649,9 @@ def replay(program, case, limit=None):
 
     def call(env):
         called.append(True)
+        if shape == "by the end":
+            env.world.keepers.clear()
+            env.world.settlers.clear()
     call.line = lines[0]
     guarded, unmet = [], []
 
@@ -675,6 +681,8 @@ def replay(program, case, limit=None):
         c.examples[:] = kept
         for owner, body in guarded:
             owner.body = body
+    if reached is not None and called and not unmet and not limit.reached:
+        reached.append(True)
     if unmet:
         return SKIPPED, f'it is not allowed by "{unmet[0]}"'
     if limit.reached:

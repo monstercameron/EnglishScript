@@ -56,6 +56,40 @@ class RoundingWords(unittest.TestCase):
             with self.subTest(sentence):
                 self.assertIn(wanted, refusal(f"{declared}Say {sentence}.\n"))
 
+    def test_rounding_after_a_comma_says_where_the_words_go(self):
+        head = ("A box has a size (number), a level (number).\n"
+                "There is a box called B whose size is 4 and whose level is 0.\n")
+        for sentence in ("Keep each box's level as 12 / (its size + 1), rounded down.",
+                         "Keep each box's level as its size, rounded up to the nearest 2.",
+                         "Let x be 12 / 5, rounded down.",
+                         "Say 12 / 5, rounded."):
+            with self.subTest(sentence):
+                refused = refusal(f"{head}{sentence}\n")
+                self.assertIn("with no comma, right after what it rounds", refused)
+                self.assertNotIn('"called"', refused)
+        self.assertEqual(said(head + "Keep each box's level as (12 / (its size + 1)) rounded down.\n"
+                              "Set B's size to 4.\nSay B's level.\n"), ["2"])
+
+    def test_every_sentence_that_takes_a_value_gives_the_same_message_after_a_comma(self):
+        head = ("Let n be 10.\nLet row be a list of 1.\n"
+                "To fill the tank to a top (number):\n  Say the top.\n")
+        for sentence, words in (
+            ("Add 12 / 5, rounded down to n.", "rounded down"),
+            ("Subtract 12 / 5, rounded down from n.", "rounded down"),
+            ("Multiply n by 12 / 5, rounded down.", "rounded down"),
+            ("Divide n by 12 / 5, rounded up.", "rounded up"),
+            ("Set n to 12 / 5, rounded to the nearest 0.5.", "rounded to the nearest 0.5"),
+            ("Add 12 / 5, rounded to 2 decimal places to row.", "rounded to 2 decimal places"),
+            ("Remove 12 / 5, rounded down from row.", "rounded down"),
+            ("Fill the tank to 12 / 5, rounded down.", "rounded down"),
+            ("If n is 12 / 5, rounded down:\n  Say 1.", "rounded down"),
+            ("Repeat 12 / 5, rounded down times:\n  Say 1.", "rounded down"),
+            ("Wait 12 / 5, rounded down seconds.", "rounded down"),
+        ):
+            with self.subTest(sentence):
+                self.assertIn(f'Write "{words}" with no comma, right after what it rounds.',
+                              refusal(f"{head}{sentence}\n"))
+
 
 if __name__ == "__main__":
     unittest.main()

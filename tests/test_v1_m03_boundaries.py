@@ -396,7 +396,8 @@ class TestMilestone03Boundaries(unittest.TestCase):
         project_each_safe = (
             "A customer has a private password (text) and a tier (text).\n"
             'There is a customer called Alice whose password is "secret" and whose tier is "gold".\n'
-            "Let tiers be the tier of each customer in all customers.\n"
+            "Let group be a list of Alice.\n"
+            "Let tiers be the tier of each customer in group.\n"
             'Ask the model "Summarize" about tiers and let the note (text) be the reply.\n'
             'Say "{the note}".\n'
         )

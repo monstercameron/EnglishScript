@@ -9,7 +9,7 @@ from dataclasses import dataclass, field, fields, is_dataclass, replace
 from ._satisfiable import KnownParts
 from ._cases import collect, pin
 from ._command_line import A_PLACE
-from ._confirm import is_a_guess
+from ._confirm import is_a_guess, one_run_tells
 from .lexer import EnglishError, chapter_of, own_words, sentence_on
 from .prover import (
     SAnswer, SAssign, SAtomic, SAugAssign, SCall, SIf, SLoop, SPromise, SReturn, SSeq, SUnknown, Verifier, _CantTell, _format_val,
@@ -631,7 +631,8 @@ def _explained(verifier, compiler, source, name, target, worst, prover):
                             for line in (node.inv_line, *(one for _, one in node.inv_clauses)) if line is not None]
     traced = [one for one in verifier.results if one.line is target and one.rule_text is None]
     statuses = {one.status for one in traced}
-    agrees = bool(traced) and (worst.status in statuses or worst.status == 'unknown' and any(is_a_guess(one) for one in traced))
+    agrees = bool(traced) and (worst.status in statuses or worst.status == 'unknown' and any(
+        is_a_guess(one) or one_run_tells(compiler, one) for one in traced))
     unreachable = worst.status == 'holds' and 'never reached' in worst.message
     checks = explainer.grouped(verifier.checks) if agrees and not unreachable else []
     report = {

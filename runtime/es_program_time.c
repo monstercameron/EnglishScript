@@ -303,6 +303,8 @@ typedef struct {
     es_strand_t **strands;
     size_t count;
     es_strand_t *winner;
+    bool in_hold;
+    bool refused;
 } es_race_t;
 
 struct es_strand {
@@ -325,6 +327,7 @@ struct es_strand {
     bool alone;
     bool done;
     bool failed;
+    bool fatal;
     bool abandoned;
     bool has_pending_error;
     es_problem pending_error;
@@ -1122,6 +1125,13 @@ static _Noreturn void stop_for_lost(const char *name) {
     stop_with(p);
 }
 
+static bool hold_has_changes(es_hold_t *h) {
+    change_list_t changes = hold_diff(h);
+    bool any = changes.count > 0;
+    change_list_clear(&changes);
+    return any;
+}
+
 static void enter_hold(es_strand_t *s) {
     if (!s->hold) return;
     hold_enter(s->hold);
@@ -1411,7 +1421,7 @@ void es_time_run(void (*program)(void)) {
                 s->refs++;
                 strand_join_thread(s);
                 strand_remove_from_live(s);
-                if (s->failed && s->alone) {
+                if (s->failed && (s->alone || s->fatal)) {
                     es_problem err = s->failure;
                     es_hold(err.message);
                     es_hold(err.hint);
@@ -1671,11 +1681,24 @@ static void racer_fn(void *raw) {
         if (h) hold_discard(h);
         return;
     }
-    if (h) hold_commit(h);
+    if (h && re->race->in_hold && hold_has_changes(h)) {
+        re->race->refused = true;
+        hold_discard(h);
+    } else if (h) {
+        hold_commit(h);
+    }
     re->race->winner = self;
     for (size_t i = 0; i < re->race->count; i++) {
         if (re->race->strands[i] != self) strand_abandon_locked(re->race->strands[i]);
     }
+}
+
+static _Noreturn void refuse_race(void) {
+    g_current->fatal = true;
+    es_fail(es_words("A built program can't run \"Whichever finishes first\" over changes that a waiting \"Try\" or "
+                     "another race is still holding yet. Run it with \"python -m englishscript\", or race before "
+                     "that block or after it."),
+            es_nothing(), ES_T_STRANDS, false);
 }
 
 void es_time_race(const es_strand_work *works, size_t count) {
@@ -1684,6 +1707,12 @@ void es_time_race(const es_strand_work *works, size_t count) {
     es_race_t *race = (es_race_t *)xcalloc(1, sizeof(es_race_t));
     race->strands = (es_strand_t **)xcalloc(count, sizeof(es_strand_t *));
     race->count = count;
+    race->in_hold = self->hold != NULL;
+    if (race->in_hold && hold_has_changes(self->hold)) {
+        free(race->strands);
+        free(race);
+        refuse_race();
+    }
     for (size_t i = 0; i < count; i++) {
         racer_env_t *re = (racer_env_t *)xcalloc(1, sizeof(racer_env_t));
         re->race = race;
@@ -1727,9 +1756,11 @@ void es_time_race(const es_strand_work *works, size_t count) {
         es_let_go(hint);
         es_raise(&err, msg, hint);
     }
+    bool refused = race->refused;
     for (size_t i = 0; i < count; i++) strand_release(race->strands[i]);
     free(race->strands);
     free(race);
+    if (refused) refuse_race();
 }
 
 es_limit_t *es_time_limit_push(bool has_seconds, esv seconds, bool (*cond)(void *env), void *cond_env,

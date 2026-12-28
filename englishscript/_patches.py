@@ -108,7 +108,8 @@ def differences(before, after, *, allow_callbacks=False):
     if (getattr(before, 'history_slots', None) != getattr(after, 'history_slots', None)
             or getattr(before, 'history_guard', None) != getattr(after, 'history_guard', None)):
         _conflict('Recorded history changed between these two states, and history is never rewound, so the world '
-                  "can't be put back or patched across that change. Take the snapshot after the last dated \"Set\".")
+                  "can't be put back or patched across that change. Take the snapshot after the last change to recorded "
+                  "history.")
     if before.forgettable_fields or after.forgettable_fields:
         _conflict('Patches cannot be made from worlds with forgettable fields.')
     if not allow_callbacks and (before.has_callbacks or after.has_callbacks):

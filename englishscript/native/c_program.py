@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 
+from .. import _shown
 from .._positions import SItemAt, SPositions
 from ..compiler import (CALL_LIMIT, LOOP_LIMIT, PROBLEM, PROBLEM_ERROR, SOutput, base, is_list, is_map, is_opt, is_set,
                         item_type, map_types, set_item_type)
@@ -186,11 +187,18 @@ class CProgram(Asking, Choices, Libraries, Text, Time, Undoing, Units, Reactions
         if self.has_time():
             entry = ["static void program_timed(void) { es_time_run(program); }", "",
                      "int main(int argc, char **argv) {", "    es_libraries_args(argc, argv);",
-                     *self.first_values(), "    return es_start(program_timed);", "}", ""]
+                     *self.keep_private(), *self.first_values(), "    return es_start(program_timed);", "}", ""]
         else:
             entry = ["int main(int argc, char **argv) {", "    es_libraries_args(argc, argv);",
-                     *self.first_values(), "    return es_start(program);", "}", ""]
+                     *self.keep_private(), *self.first_values(), "    return es_start(program);", "}", ""]
         return "\n".join([*self.tables(), *self.declarations, "", *self.functions, *body, "", *entry])
+
+    def keep_private(self):
+        if not _shown.holds_private(self.compiler):
+            return []
+        sentences, names = _shown.program_words(self.compiler)
+        listed = "\n".join(["", *sorted(sentences), ""])
+        return [f"    es_keep_private({quoted(listed)}, {quoted(names)});"]
 
     def survey(self):
         compiler = self.compiler

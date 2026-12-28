@@ -333,8 +333,11 @@ def compile_step(c, s):
             )
         seen_names[literal_name] = line
 
+    if any(isinstance(entry, _StepEffectTracker) for entry in c.atomic_stack):
+        raise EnglishError("A step can't be done inside another step.", line, teach="capability")
     tracker = _StepEffectTracker(line, literal_name=literal_name)
     step_effects = Effects()
+    step_effects.every = True
     c.atomic_stack.append(tracker)
     try:
         with c.recording(step_effects):
