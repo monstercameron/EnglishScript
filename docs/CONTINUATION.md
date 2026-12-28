@@ -13,7 +13,12 @@ As of December 28, 2026.
 
 Since December 27, programs have been written to mix features in unusual ways, and what broke has been fixed in rounds.
 
-Rounds 1 and 2 fixed 30 faults. Their 158 tests, in `tests/test_blender_*.py`, passed on December 28. The whole suite and the campaign checks have not been run with these changes. Do that before merging.
+Rounds 1 and 2 fixed 30 faults. Their 158 tests, in `tests/test_blender_*.py`, passed on December 28.
+
+The whole suite was run on the branch for the first time on December 28. It showed two problems to fix before merging:
+
+- The support desk, `apps/support/desk.english`, no longer compiles. The prover now says it can't prove that a purchase's refunded amount never decreases across undoing a step.
+- The playground's copy of the compiler is out of date, so `tools/build_site.py` has to be run again. It stops on the support desk, so that comes first.
 
 Round 3 found the 20 faults below. The fixers stopped before finishing, and none of these has a test yet. Some files may hold part of a fix, so reproduce each one first.
 
