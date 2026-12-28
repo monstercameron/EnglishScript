@@ -63,42 +63,47 @@ def build(line, header, enums):
     key_type = " ".join(header["key_type"].lower().split())
     domain = enums.get(key_type)
     if domain is None:
-        raise EnglishError(f'The key "{key}" for table "{table}" needs a declared finite enumeration, '
-                           f'but "{key_type}" is not one.', line)
+        raise EnglishError(f'"{key_type}" is not a set of choices, so there can\'t be one row for each {key}.', line,
+                           hint=f"Describe it first, with a sentence such as: A {key_type} is one of draft, review or done.")
 
     columns = []
     for part in _split_and(header["columns"]):
         match = _COLUMN.fullmatch(part)
         if not match:
-            raise EnglishError(f'Expected a typed column in the heading for table "{table}": {part}', line)
+            raise EnglishError(f'"{part}" doesn\'t say what sort of value it is.', line,
+                               hint='Write an article and the sort of value in brackets, such as "a fee (number)".')
         columns.append((" ".join(match[1].lower().split()), " ".join(match[2].lower().split())))
     names = [name for name, _ in columns]
     if len(names) != len(set(names)):
-        raise EnglishError(f'Table "{table}" lists a column more than once.', line)
+        twice = next(name for name in names if names.count(name) > 1)
+        raise EnglishError(f'"{twice}" is listed twice.', line, hint="Give each column its own name.")
 
     rows = {}
     domain_by_name = {value.casefold(): value for value in domain}
     for child in line.children:
         if child.indent != line.indent + 2:
-            raise EnglishError(f'Rows in table "{table}" must be indented two spaces below the heading.', child)
+            raise EnglishError(f"The rows of the {table} are indented by two spaces.", child, teach="indent")
         row = _ROW.fullmatch(child.text.strip())
         if not row or child.children:
-            raise EnglishError(f'Expected a row ending in "gives ... ." in table "{table}": {child.text.strip()}',
-                               child)
+            raise EnglishError(f'A row of the {table} says what one {key} "gives", and this one doesn\'t.', child,
+                               hint=f"Write: {domain[0]} gives {' and '.join(f'<{name}>' for name in names)}.")
         row_key = " ".join(row[1].lower().split())
         if row_key not in domain_by_name:
-            raise EnglishError(f'Unknown key "{row[1]}" in table "{table}"; it is not a {key_type}.', child)
+            raise EnglishError(f'"{row[1]}" is not a {key_type}.', child,
+                               hint=f"A {key_type} is one of these: {', '.join(domain)}.")
         if row_key in rows:
-            raise EnglishError(f'Table "{table}" lists key "{domain_by_name[row_key]}" more than once.', child)
+            raise EnglishError(f'"{domain_by_name[row_key]}" is listed twice.', child, hint="Keep one of the two rows.")
         values = _split_and(row[2])
         if len(values) != len(columns):
-            raise EnglishError(f'Key "{domain_by_name[row_key]}" in table "{table}" has {len(values)} values; '
-                               f'expected {len(columns)}.', child)
+            raise EnglishError(f"This row gives {len(values)} {'value' if len(values) == 1 else 'values'}, and the "
+                               f"heading names {len(columns)}: {' and '.join(names)}.", child,
+                               hint='Give one value for each, joined with "and".')
         rows[row_key] = (values, child)
 
     missing = [value for value in domain if value.casefold() not in rows]
     if missing:
-        raise EnglishError(f'Table "{table}" is missing key(s): {", ".join(missing)}.', line)
+        raise EnglishError(f"The {table} have no row for {' or '.join(missing)}.", line,
+                           hint=f"Add: {missing[0]} gives {' and '.join(f'<{name}>' for name in names)}.")
 
     row_kind = _singular(table) + " row"
     fields = " and ".join(f"a {name} ({type_name})" for name, type_name in [(key, key_type), *columns])

@@ -16,6 +16,7 @@ MOST_AMOUNTS = 1001
 FINER = 10_000
 MARK = "=the amounts follow="
 UNDECIDED = "It is undecided how to work out"
+KEPT_WHILE_OPEN = r"  (This value works only when|By the end)"
 AMOUNT = r"\$?\d(?:[\d,]*\d)?(?:\.\d+)?"
 HEAD = re.compile(
     rf"(?P<lead>To work out|{UNDECIDED}) the (?P<name>[^()]+?) \((?P<type>number|money)\) (?P<prep>\w+) "
@@ -204,9 +205,18 @@ class _Search:
         self.compile = compile_source
         self.path = Path(path)
         source = self.path.read_text(encoding="utf-8-sig")
-        self.compiled(source)
         self.lines = source.splitlines()
-        self.start, self.head = _definition(self.lines, wanted)
+        broken = None
+        try:
+            self.compiled(source)
+        except EnglishError as error:
+            broken = error
+        try:
+            self.start, self.head = _definition(self.lines, wanted)
+        except Refused:
+            if broken:
+                raise broken
+            raise
         end = _block_end(self.lines, self.start)
         block = self.lines[self.start + 1:end]
         self.until = []
@@ -219,10 +229,14 @@ class _Search:
             self.until = self.lines[after:end]
         self.end = end
         self.points = _points(self.lines, self.head)
-        self.contracts = [] if undecided else [
-            line for line in block if re.match(r"  (This value |By the end)", line)]
+        self.contracts = [line for line in block if re.match(r"  (This value |By the end)", line)]
+        if broken:
+            if not (undecided and self.contracts):
+                raise broken
+            self.compiled("\n".join([*self.lines[:self.start + 1], *(line for line in block if line not in self.contracts),
+                                     *self.lines[self.start + 1 + len(block):]]) + "\n")
         self.supplied = undecided
-        self.candidates = _ways(block) if undecided else None
+        self.candidates = _ways([line for line in block if line not in self.contracts]) if undecided else None
         self.amounts = _domain(self.contracts, self.head, self.points, up_to)
         self.limit = limit
         self.inexact = set()
@@ -290,7 +304,8 @@ class _Search:
         if len(chosen) == 1:
             block = [self.heading("To work out"), *self.contracts, *chosen[0][1]]
         else:
-            block = [self.heading(UNDECIDED)]
+            block = [self.heading(UNDECIDED),
+                     *(line for line in self.contracts if re.match(KEPT_WHILE_OPEN, line))]
             for name, body in chosen:
                 block += [f"  By {name}:", *("  " + line for line in body if line.strip())]
             block += self.until or ["Until decided, if they disagree:",
@@ -314,7 +329,7 @@ def discover(path, value=None, limit=MOST_CANDIDATES, up_to=100):
                     "from": _written(search.amounts[0], head["role_type"]) if search.amounts else None,
                     "to": _written(search.amounts[-1], head["role_type"]) if search.amounts else None},
         "conflicts": _conflicts(search.points), "candidates": [], "not_considered": [], "together": [],
-        "question": None, "draft": None, "draft_checked": None,
+        "question": None, "draft": None, "draft_checked": None, "left_out": [],
     }
     if report["conflicts"]:
         report["status"] = "inconsistent"
@@ -343,6 +358,8 @@ def discover(path, value=None, limit=MOST_CANDIDATES, up_to=100):
     if groups:
         chosen = [(names[0], bodies[names[0]]) for names in groups.values()]
         report["draft"], report["draft_checked"] = search.draft(chosen)
+        if len(chosen) > 1:
+            report["left_out"] = [line.strip() for line in search.contracts if not re.match(KEPT_WHILE_OPEN, line)]
     return report
 
 
@@ -398,8 +415,8 @@ def format_report(report):
         lines.append("  The draft below " + (
             f'was not accepted: {checked["problem"]}' if "problem" in checked else
             f'holds {checked["held"]} of {checked["examples"]} examples.') +
-            (" An undecided value holds no promises; they come back with a single way."
-             if question and not report["supplied"] else "") + " Nothing was written to a file.")
+            (f' While the ways differ it leaves out "{", ".join(report["left_out"])}", which comes back with a single way.'
+             if report["left_out"] else "") + " Nothing was written to a file.")
         lines += ["", report["draft"].rstrip()]
     return "\n".join(lines)
 

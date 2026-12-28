@@ -125,7 +125,8 @@ def statement(compiler, sentence):
     kind, label = _heading(line)
     if kind == "may":
         if getattr(compiler, "maintenance", None) is not None:
-            sentence.fail("The boundaries of whoever maintains this are already written.", teach="intent")
+            sentence.fail("The boundaries of whoever maintains this are already written.",
+                          hint="Add the sentence to the first list.", teach="intent")
         compiler.maintenance = collect([line])
         entries = compiler.maintenance.may
     else:

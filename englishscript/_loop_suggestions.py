@@ -7,6 +7,7 @@ from dataclasses import dataclass, field, is_dataclass
 from fractions import Fraction
 
 from ._settle import CHECK_LIMIT
+from ._shown import value_of
 from .lexer import EnglishError, chapter_of
 from .prover import (
     SAssign, SAugAssign, SBin, SBool, SCmp, SConst, SCreate, SField, SIf, SLoop, SLoopCtrl, SNeg, SNoop, SNot,
@@ -602,9 +603,11 @@ class Simulation:
                 left = self.run(loop.body)
                 if not self.value(claim):
                     return {'round': number,
-                            'values': [{'value': reader.say(place, self.loop.owner), 'before': _format_val(old, place.type_),
-                                        'after': _format_val(self.values[place], place.type_)}
-                                       for place, old in zip(shown, before)]}
+                            'values': [{'value': name, 'before': value_of(reader.compiler, name, _format_val(old, place.type_)),
+                                        'after': value_of(reader.compiler, name,
+                                                          _format_val(self.values[place], place.type_))}
+                                       for name, place, old in zip((reader.say(one, self.loop.owner) for one in shown),
+                                                                   shown, before)]}
                 if left == 'stop':
                     return None
         except (Unfollowed, KeyError, TypeError):

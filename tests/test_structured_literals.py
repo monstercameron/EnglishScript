@@ -56,7 +56,7 @@ There is a desk called Office.
 Subtract 1 from the count of pencils in Office's inventory.
 Say "done".
 '''
-        with self.assertRaisesRegex(EnglishError, "Tally underflow") as caught:
+        with self.assertRaisesRegex(EnglishError, "would go below 0") as caught:
             compile_source(source).run(lambda _: None)
         self.assertEqual(caught.exception.line.text, "Subtract 1 from the count of pencils in Office's inventory.")
 

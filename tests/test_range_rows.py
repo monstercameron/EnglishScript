@@ -77,8 +77,8 @@ Say "after the pair check".
         self.assertEqual(said(source), ["after the pair check"])
         for old, new, message, line in (
             ("uses 4 through 5", "uses 3 through 5", "overlap at 3", 7),
-            ("uses 4 through 5", "uses 5 through 4", "start at or before", 6),
-            ("uses 4 through 5", "takes 4 through 5", "does not match their pattern", 6),
+            ("uses 4 through 5", "uses 5 through 4", "starts after it ends", 6),
+            ("uses 4 through 5", "takes 4 through 5", "This row isn't written as", 6),
             ('"shift two"', '"shift one"', "duplicate keys", 6),
             ("uses 4 through 5", "uses 4", "first through last", 6),
         ):

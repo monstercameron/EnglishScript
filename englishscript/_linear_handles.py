@@ -577,7 +577,7 @@ class LinearHandles:
                                    if tried == '"Try:"' else
                                    f'the block is undone afterwards, and a used value can\'t be made unused')
                             self._fail(
-                                f'The outer single-use value "{slot}" cannot be consumed inside {tried}{_at_line(line)}, because {why}.',
+                                f'"{slot}" can be used only once, so it cannot be consumed inside {tried}{_at_line(line)}: {why}.',
                                 line,
                                 hint=f'Consume "{slot}" after the {tried} block, or create a fresh single-use value inside it.',
                                 teach="fit",

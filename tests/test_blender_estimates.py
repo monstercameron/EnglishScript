@@ -286,5 +286,14 @@ def said_tail(matched, cases):
     return out[0].removeprefix(str(int(Fraction(matched, cases) * 100))) + " []"
 
 
+class InALoopTests(unittest.TestCase):
+    def test_a_value_carried_from_round_to_round_with_an_estimate(self):
+        source = (KINDS + order("First") + purchase("Lamp", "First", "2025-01-20", "$7") + "Let last be $0.\nRepeat 2 times:\n"
+                  + "".join("  " + line + "\n" for line in estimate(
+                      "habit", average="Average the value of those purchases for each order.", minimum=1).splitlines())
+                  + "  Set last to last + (the habit's mean or else $0).\nSay last.\n")
+        self.assertEqual(said(source), ["$14"])
+
+
 if __name__ == "__main__":
     unittest.main()

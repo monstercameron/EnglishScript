@@ -389,7 +389,7 @@ def _binary_step(request, state_tokens, threshold, line):
         answer = ask_judge(env.world, request_now["question"], request_now["state"], None)
         finish(env, answer)
 
-    step.judging = {"state": state_tokens, "sets": [flag], "reads": set(), "prepare": prepare, "finish": finish}
+    step.judging = {"state": (state_tokens, None), "sets": [flag], "reads": set(), "prepare": prepare, "finish": finish}
     step.sym = None
     step.line = line
     step._recognize_flag = flag

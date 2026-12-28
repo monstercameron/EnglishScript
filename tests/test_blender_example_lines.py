@@ -57,6 +57,17 @@ class ExampleLines(unittest.TestCase):
                 self.assertIn(row.strip(), shown)
                 self.assertNotIn("question_", shown)
 
+    def test_a_question_that_cannot_be_read_is_shown_where_it_was_asked(self):
+        for source in (PROGRAM, PLAIN):
+            with self.subTest(source=source.splitlines()[0]):
+                wrong = source.replace("Answer with a dog, if any.", "Answer with a wolf, if any.")
+                with self.assertRaises(EnglishError) as caught:
+                    compile_source(wrong)
+                shown = caught.exception.render()
+                self.assertIn(f"line {wrong.splitlines().index('Who is big enough?') + 1})", shown)
+                self.assertIn("Who is big enough?", shown)
+                self.assertNotIn("question_", shown)
+
 
 if __name__ == "__main__":
     unittest.main()

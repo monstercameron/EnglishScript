@@ -496,7 +496,7 @@ def assess_statement(c, s):
                 env.vars[slot] = ask_judge(world, question, env.vars[state_slot], choice_set)[0]
 
         vote_step.line = s.line
-        vote_step.judging = {"state": tuple(state_text.split()), "sets": [slot], "reads": set(),
+        vote_step.judging = {"state": (tuple(state_text.split()), None), "sets": [slot], "reads": set(),
                              "prepare": prepare, "finish": finish}
         vote_step.sym = SJudge(slot, None, f"the {perspective.name} vote", None, None, state_sym, qtext,
                                state_text, choice_set, False, s.line,

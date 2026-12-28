@@ -517,8 +517,10 @@ class Timing:
 
     def opens(self, attempt):
         """Everything in this block, and in what handles its failure, depends on how it comes out."""
-        attempt.summary = _marks.Summary()
-        attempt.summary.timing = True
+        attempt.summary = self.failures.get(attempt.key)
+        if attempt.summary is None:
+            attempt.summary = self.failures[attempt.key] = _marks.Summary()
+            attempt.summary.timing = True
         attempt.mark = len(self.log)
         attempt.depth, attempt.failing = len(self.c.flow.frames), _marks.CLEAN
         self.trying = [each for each in self.trying if each.depth < attempt.depth] + [attempt]
@@ -618,7 +620,7 @@ class Timing:
             error = EnglishError(
                 "This sentence sends outside in an order that depends on an imagined value"
                 f"{': ' + cause if cause else ''}. Adapt it to reality first.",
-                line, line.indent, max(1, len(line.text.strip())), teach="evidence",
+                line, line.indent, max(1, len(line.text.strip())), teach="evidence", hint=_marks.TO_REALITY,
             )
             if self.c.lint is None:
                 raise error

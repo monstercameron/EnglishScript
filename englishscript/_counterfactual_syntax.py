@@ -406,7 +406,7 @@ def check_imagined_effect_calls(c, linting=False):
             f'An imagined value ({text}) cannot be passed to "{proc.verb}" because it {does}. Adapt it to reality first.'
             if cause is None else
             f'"{proc.verb}" {does} here because of an imagined value: {cause}. Adapt it to reality first.',
-            line, span[0], max(1, span[1] - span[0]), teach="evidence",
+            line, span[0], max(1, span[1] - span[0]), teach="evidence", hint=_marks.TO_REALITY,
         ))
     if errors:
         if linting and c.lint is not None:
@@ -1891,8 +1891,9 @@ def check_counterfactual_blocks(c, linting=False):
             read = getattr(used, "direct_reads_beyond_calendar", None)
             if cb.kind_label == "Look ahead:" and read is not None:
                 errors.append(EnglishError(
-                    f'Inside "Look ahead:", a program cannot read external sources, and {name} does on line {read.number}.',
-                    cln, cln.indent, max(1, len(cln.text.strip())), teach="counterfactual"))
+                    f'Inside "Look ahead:", nothing is read from outside the program, and {name} does that on line {read.number}.',
+                    cln, cln.indent, max(1, len(cln.text.strip())), teach="counterfactual",
+                    hint='Read it before "Look ahead:", and use what was read inside.'))
 
         def _walk_proc_transitive(sh, cln):
             if id(sh) in visited_procs:

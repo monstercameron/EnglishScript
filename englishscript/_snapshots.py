@@ -467,8 +467,8 @@ def _validate(world, snapshot, authorize, *, allow_callbacks=False):
     if not allow_callbacks and (snapshot.has_callbacks or world.keepers or world.reactions or world.settlers):
         _fail("A world with Keep or Whenever callbacks cannot be restored from a snapshot.")
     if _shapes(world) != snapshot.shapes:
-        _fail("A schema revision has changed which properties things have since this snapshot was taken, so "
-              "putting the world back would lose values. Take the snapshot after the revision is installed.")
+        _fail("Things have gained or lost properties since this snapshot was taken, so putting the world back "
+              "would lose values. Take the snapshot after the change to the properties.")
     current_entities = _registry_for(world)
     current_guard = _guard(world, current_entities)
     current_history_guard = _history_guard(world, current_entities)
@@ -522,7 +522,7 @@ def _validate(world, snapshot, authorize, *, allow_callbacks=False):
     if not all(isinstance(value, dict) for value in (thing_parts, kept_owners, kept_order, kept_lists)):
         _fail("A world snapshot has invalid ownership indexes.")
     if not isinstance(past, dict):
-        _fail("A world snapshot has invalid history-rule state.")
+        _fail("This snapshot of the world is damaged: what it saved of earlier values can't be read.")
     unique_index = {}
     for kind, prop, rule_text, value_type in world.unique_rules:
         entries = {}

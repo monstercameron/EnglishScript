@@ -76,3 +76,21 @@ En todos los casos, ahorro es $10.00.
 Por ejemplo, el precio de Alpha es $8.00.
 Por ejemplo, rondas es 4.
 Por ejemplo, el total de tarifas es $10.00.
+
+# Los límites: $1.00 exacto basta, un centavo menos no, y el inventario y el precio pueden ser cero.
+Sea veredicto (texto) igual a "".
+Intente:
+  Validar $1.00.
+  Fije veredicto a "bien".
+Si eso falla:
+  Fije veredicto al problema.
+Por ejemplo, veredicto es "bien".
+Intente:
+  Validar $0.99.
+Si eso falla:
+  Fije veredicto al problema.
+Por ejemplo, veredicto es "monto < $1.00".
+Fije el inventario de Beta a 0.
+Fije el precio de Beta a $0.00.
+Por ejemplo, el inventario de Beta es 0.
+Por ejemplo, el precio de Beta es $0.00.

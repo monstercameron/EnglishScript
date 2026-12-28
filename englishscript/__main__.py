@@ -831,7 +831,8 @@ def _carry_out(parser, argv):
         from .describe import build_certificate, render_certificate
         rc = 0
         try:
-            proved = prove_source(source, folder, args.file, prover=args.prover, proof_model=proof_helper)
+            proved = prove_source(source, folder, args.file, prover=args.prover, proof_model=proof_helper,
+                                  show_private=args.show_private)
             results, proved_rules, comp = proved
             if args.prove:
                 rc = prove_file(args.file, source, folder, args.write_case,
@@ -864,14 +865,16 @@ def _carry_out(parser, argv):
         if args.language:
             from ._controlled_diagnostics import remap_proof_lines
             try:
-                proved = prove_source(source, folder, args.file, prover=args.prover, proof_model=proof_helper)
+                proved = prove_source(source, folder, args.file, prover=args.prover, proof_model=proof_helper,
+                                      show_private=args.show_private)
                 proved = remap_proof_lines(proved, original_source, args.language, glossary)
             except EnglishError as error:
                 print(remap_compiler_error(error, original_source, controlled_program, args.language, glossary), file=sys.stderr)
                 return 1
         return prove_file(args.file, source, folder, args.write_case,
                           strict_guarantees=args.strict_guarantees, allow_assumptions=args.allow_assumptions,
-                          prover=args.prover, proved=proved, model=proof_helper, write_cases=args.write_cases)
+                          prover=args.prover, proved=proved, model=proof_helper, write_cases=args.write_cases,
+                          show_private=args.show_private)
     if args.context is not None:
         from . import _context
         said, code = _context.command(source, args.context, folder=folder, name=args.file,
@@ -1592,12 +1595,13 @@ def _proof_place(line, filename):
     return f"line {line.number}" if chapter is None else f"{chapter.file}, line {line.number}"
 
 
-def prove_file(filename, source, folder,write_case=None, *, strict_guarantees=False, allow_assumptions=False, prover="simplex", proved=None, model=None, write_cases=None):
+def prove_file(filename, source, folder,write_case=None, *, strict_guarantees=False, allow_assumptions=False, prover="simplex", proved=None, model=None, write_cases=None, show_private=False):
     try:
         if proved is not None:
             results, proved_rules, compiler = proved
         else:
-            results, proved_rules, compiler = prove_source(source, folder, filename, prover=prover, proof_model=model)
+            results, proved_rules, compiler = prove_source(source, folder, filename, prover=prover, proof_model=model,
+                                                           show_private=show_private)
     except EnglishError as error:
         print("\n" + error.render(filename), file=sys.stderr)
         return 1

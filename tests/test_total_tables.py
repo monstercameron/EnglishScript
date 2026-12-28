@@ -36,7 +36,7 @@ If the first row's prior phase is nothing:
 
     def test_missing_enum_key_is_rejected(self):
         source = self.SOURCE.replace('  released gives review and "Publish the result.".\n', "")
-        with self.assertRaisesRegex(EnglishError, 'missing key.*released'):
+        with self.assertRaisesRegex(EnglishError, 'no row for released'):
             compile_source(source)
 
     def test_duplicate_enum_key_is_rejected(self):
@@ -45,13 +45,13 @@ If the first row's prior phase is nothing:
             '  released gives review and "Publish the result.".\n'
             '  review gives draft and "A second review.".\n',
         )
-        with self.assertRaisesRegex(EnglishError, 'lists key "review" more than once'):
+        with self.assertRaisesRegex(EnglishError, '"review" is listed twice'):
             compile_source(source)
 
     def test_unknown_enum_key_is_rejected(self):
         source = self.SOURCE.replace('  released gives review and "Publish the result.".\n',
                                      '  archived gives review and "Publish the result.".\n')
-        with self.assertRaisesRegex(EnglishError, 'Unknown key "archived"'):
+        with self.assertRaisesRegex(EnglishError, '"archived" is not a '):
             compile_source(source)
 
 

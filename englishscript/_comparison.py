@@ -255,7 +255,7 @@ def _judge_child(question, state_fn, state_tokens, cset, slot, line, scale):
     child.line = line
     child.answers = False
     child.leaves = False
-    child.judging = {"state": state_tokens, "sets": [slot], "reads": set(), "prepare": prepare, "finish": finish}
+    child.judging = {"state": (state_tokens, None), "sets": [slot], "reads": set(), "prepare": prepare, "finish": finish}
     child.sym = SJudge(slot, None, "comparison", None, None, None, question, " ".join(state_tokens), cset, scale, line)
     return child
 

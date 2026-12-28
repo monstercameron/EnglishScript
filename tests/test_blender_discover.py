@@ -124,6 +124,22 @@ class ConstraintTests(DiscoverCase):
 
 
 class AnswerTests(DiscoverCase):
+    def test_a_draft_left_open_keeps_what_every_way_promises(self):
+        source = HEAD + BOUNDS.replace("  The answer", "  This value never fails.\n  The answer") + CASES
+        status, out, _ = self.run_on(source)
+        self.assertEqual(status, 4)
+        self.assertIn('it leaves out "This value never fails."', out)
+        _, report = self.report(source)
+        self.assertEqual(report["left_out"], ["This value never fails."])
+        self.assertIn("  By the end, the answer is at least $0", report["draft"])
+        compile_source(report["draft"])
+
+    def test_supplied_ways_are_held_to_the_promises_above_them(self):
+        promise = "  By the end, the answer is at most $3.\n"
+        _, report = self.report(supplied(promise, STEPS, LINES))
+        self.assertEqual([entry["fits"] for entry in report["candidates"]], [False, False])
+        self.assertIn("This doesn't hold by the end", report["candidates"][0]["problem"])
+
     def test_an_answer_removes_the_others_and_leaves_one_draft_that_runs(self):
         source = HEAD + BOUNDS + CASES + NEVER_MORE
         _, asked = self.report(source)

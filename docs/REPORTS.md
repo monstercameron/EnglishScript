@@ -150,7 +150,7 @@ A program is proved in parts: the top level, each verb, each worked-out value, e
 
 In a program whose reactions call most of its verbs, a change to one of those verbs is a change to nearly every part. Such an edit costs about as much as a first proof.
 
-**What is kept.** Only that every promise in a part held. A failure, a "can't tell", a promise that rests on an assumption, a result with its own wording (such as one about a lifecycle) and a proof by Lean are always worked out again. So are programs with promises about pages or about groups.
+**What is kept.** Only that every promise in a part held. A failure, a "can't tell", a promise that rests on an assumption, a result with its own wording (such as one about a lifecycle) and a proof by Lean are always worked out again. So are the program's examples, and programs with promises about pages or about groups.
 
 **What it relies on.** A kept proof isn't checked step by step when it is reused. It is trusted because it is signed with a secret that only your user account can read, and because its key was made from the same inputs. The secret stays in your own cache folder, never in `DIR`, so a shared or committed `DIR` can't vouch for anything on another computer. To share `DIR` between jobs that trust each other, give each the same `ENGLISHSCRIPT_PROOF_SECRET`, of at least 32 characters. Anyone who has the secret can make an entry that passes. An entry that is damaged, copied or unsigned counts as missing.
 

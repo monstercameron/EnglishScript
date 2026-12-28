@@ -368,7 +368,9 @@ To combine a first (number) with a second (number), giving (number):
 
 **What else is followed:** choices, yes and no, equal texts, text lengths and word counts that are known, things with two names, `If`, `Try`, reactions, lists written out in the program, whether an item is in a list or set, whether a list is empty, the order of a list, and what is said of every position in it.
 
-**What usually gets "I can't tell":** what a text contains, starts with or ends with; what is in a list the program doesn't write out; which verdict a judge will give; remainders and some rounding; what a loop did, without `Each time round`; and anything after a sentence that uses a library whose changes aren't known.
+**What usually gets "I can't tell":** what a text contains, starts with or ends with; what is in a list the program doesn't write out; which verdict a judge will give; what a loop did, without `Each time round`; and anything after a sentence that uses a library whose changes aren't known.
+
+**Rounding and remainders** are followed exactly. A rounded value is a whole number of steps: within half a step of the value for `rounded to the nearest`, where a value exactly halfway goes away from zero, and less than one step above or below it for `rounded up` and `rounded down`. A remainder by a written number is exact too. The answer is "I can't tell" when the step isn't known to be one amount of more than nothing, when a promise needs more of a remainder by an unknown divisor than its range, and when the prover can't settle which step a value lands on, which can happen where values with no limits are rounded to steps that don't divide one another.
 
 **Approximate numbers.** Some functions give a `real`, which is rounded while running: non-whole powers, and the square root of anything but a written perfect square (section 18.7). A promise about one is proved only from its known range, such as `sigmoid` between 0 and 1, `sine` and `cosine` between -1 and 1, or `square root` at least 0. Otherwise the answer is "I can't tell".
 

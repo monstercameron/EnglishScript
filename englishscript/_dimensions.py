@@ -8,23 +8,24 @@ from .lexer import EnglishError
 
 
 _EXACT_NUMBER = r"-?[\d,]+(?:\.\d+)?(?:/\d+)?"
+_UNIT_NAME = r"[a-z]+(?:\s+(?!(?:is|when)\b)[a-z]+)*?"
 _BASE_UNIT = re.compile(
-    r"(?im)^\s*(?:a|an)\s+([a-z][a-z ]*?)(?:\s+\(plural\s+([a-z][a-z ]*)\))?\s+is a unit of ([a-z][a-z ]*)\.\s*$"
+    rf"(?im)^\s*(?:a|an)\s+({_UNIT_NAME})(?:\s+\(plural\s+([a-z][a-z ]*)\))?\s+is a unit of ([a-z][a-z ]*)\.\s*$"
 )
 _AFFINE_BASE_UNIT = re.compile(
-    r"(?im)^\s*(?:a|an)\s+([a-z][a-z ]*?)(?:\s+\(plural\s+([a-z][a-z ]*)\))?\s+is an affine unit of ([a-z][a-z ]*)\.\s*$"
+    rf"(?im)^\s*(?:a|an)\s+({_UNIT_NAME})(?:\s+\(plural\s+([a-z][a-z ]*)\))?\s+is an affine unit of ([a-z][a-z ]*)\.\s*$"
 )
 _AFFINE_DERIVED_UNIT = re.compile(
-    rf"(?im)^\s*(?:a|an)\s+([a-z][a-z ]*?)(?:\s+\(plural\s+([a-z][a-z ]*)\))?\s+is\s+({_EXACT_NUMBER})\s+([a-z][a-z ]*)\s+with zero at\s+({_EXACT_NUMBER})\s+([a-z][a-z ]*)\.\s*$"
+    rf"(?im)^\s*(?:a|an)\s+({_UNIT_NAME})(?:\s+\(plural\s+([a-z][a-z ]*)\))?\s+is\s+({_EXACT_NUMBER})\s+([a-z][a-z ]*)\s+with zero at\s+({_EXACT_NUMBER})\s+([a-z][a-z ]*)\.\s*$"
 )
 _DERIVED_UNIT = re.compile(
-    r"(?im)^\s*(?:a|an)\s+([a-z][a-z ]*?)(?:\s+\(plural\s+([a-z][a-z ]*)\))?\s+is\s+([\d,]+(?:\.\d+)?)\s+([a-z][a-z ]*)\.\s*$"
+    rf"(?im)^\s*(?:a|an)\s+({_UNIT_NAME})(?:\s+\(plural\s+([a-z][a-z ]*)\))?\s+is\s+([\d,]+(?:\.\d+)?)\s+([a-z][a-z ]*)\.\s*$"
 )
 _COMPOUND = re.compile(
-    r"(?im)^\s*(?:a|an)\s+([a-z][a-z ]*?)\s+is\s+(?:a\s+)?([a-z][a-z ]*?)\s+per\s+([a-z][a-z ]*(?:\s+per\s+[a-z][a-z ]*)*)\.\s*$"
+    rf"(?im)^\s*(?:a|an)\s+({_UNIT_NAME})\s+is\s+(?:a\s+)?([a-z][a-z ]*?)\s+per\s+([a-z][a-z ]*(?:\s+per\s+[a-z][a-z ]*)*)\.\s*$"
 )
-_POWER = re.compile(r"(?im)^\s*(?:a|an)\s+([a-z][a-z ]*?)\s+is\s+(?:a\s+)?(square|cubic)\s+([a-z][a-z ]*)\.\s*$")
-_PRODUCT = re.compile(r"(?im)^\s*(?:a|an)\s+([a-z][a-z ]*?)\s+is\s+([a-z][a-z ]*?)\s+\*\s+([a-z][a-z ]*?)\.\s*$")
+_POWER = re.compile(rf"(?im)^\s*(?:a|an)\s+({_UNIT_NAME})\s+is\s+(?:a\s+)?(square|cubic)\s+([a-z][a-z ]*)\.\s*$")
+_PRODUCT = re.compile(rf"(?im)^\s*(?:a|an)\s+({_UNIT_NAME})\s+is\s+([a-z][a-z ]*?)\s+\*\s+([a-z][a-z ]*?)\.\s*$")
 
 
 @dataclass(frozen=True)

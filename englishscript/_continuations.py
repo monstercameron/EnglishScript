@@ -44,7 +44,7 @@ def _owner_kind(owner, signature, instances, properties):
 def _field_ref(text):
     match = re.fullmatch(r"(.+?)'s (.+)", text.strip(), re.I)
     if not match:
-        _fail(f"I cannot lower this continuation destination: {text}.")
+        _fail(f'A reply is kept in a property of a thing, such as "the order\'s answer", not in "{text.strip()}".')
     return match.group(1).strip(), match.group(2).strip()
 
 
@@ -233,7 +233,7 @@ def lower(source: str, declarations=None, stand_ins=None) -> str:
             match = _PAUSE.match(lines[i])
             if match:
                 if body_indent is None or len(match.group(1)) != body_indent:
-                    _fail("I can only lower a pause that is a direct step in its routine.", lines[i], i)
+                    _fail("A pause has to be a step of its own in its routine, not inside an \"If\" or a loop.", lines[i], i)
                 routine_pauses.append((i, match.group(1), match.group(2)))
         for index, pause in enumerate(routine_pauses):
             i, indent, destination = pause
@@ -244,7 +244,7 @@ def lower(source: str, declarations=None, stand_ins=None) -> str:
     if not pauses:
         return source
     if len(pauses) > len(_ORDINALS):
-        _fail("I can lower at most twenty continuation stages in one source file.")
+        _fail(f"One file can pause at most {len(_ORDINALS)} times, and this one pauses {len(pauses)} times.")
 
     instances, properties = _kind_tables(semantic_lines)
     routines = {signature: (start, end) for start, end, signature in blocks}
@@ -276,7 +276,8 @@ def lower(source: str, declarations=None, stand_ins=None) -> str:
         owner = pause["destination"][0]
         pause["kind"], pause["role"] = _owner_kind(owner, pause["routine"], instances, properties)
         if not pause["kind"]:
-            _fail(f"I cannot determine the kind of {owner}.", lines[pause["line"]])
+            _fail(f"I can't tell what kind of thing {owner} is, so I don't know where to save the rest. Make it "
+                  "first, or give the verb a role for it.", lines[pause["line"]])
         if pause["role"]:
             live = [(name, typ) for name, typ in live if name != _name(owner).casefold()]
         pause["marker"] = f"continuation stage {_ORDINALS[serial - 1]}"
@@ -295,7 +296,8 @@ def lower(source: str, declarations=None, stand_ins=None) -> str:
     destinations = {(None if pause["role"] else pause["destination"][0].casefold(), pause["kind"].casefold(),
                      pause["destination"][1].casefold()) for pause in pauses}
     if len(destinations) != 1:
-        _fail("I can only lower pauses that share one continuation field.", lines[pauses[-1]["line"]])
+        _fail("Every pause in a program saves the rest in the same property, and this one names another.",
+              lines[pauses[-1]["line"]])
     named_owner, owner_kind, saved_field = next(iter(destinations))
     resumes = []
     for start, end, signature in blocks:
@@ -318,8 +320,8 @@ def lower(source: str, declarations=None, stand_ins=None) -> str:
                         named_owner is None or role or field[0].casefold() == named_owner):
                     resumes.append((i, field[0]))
     if len(resumes) != 1:
-        _fail("I need exactly one matching 'Resume' for the continuation field: in one place, take the value "
-              f"with \"Let step be ...'s {saved_field}.\" and then write \"Resume step.\"",
+        _fail(f"{'Nothing resumes' if not resumes else 'More than one place resumes'} what this pause saves. In one "
+              f"place, write \"Let step be ...'s {saved_field}.\" and then \"Resume step.\"",
               lines[pauses[0]["line"]])
     resume_at, resume_owner = resumes[0]
     held = named_owner is None
@@ -327,8 +329,8 @@ def lower(source: str, declarations=None, stand_ins=None) -> str:
         for line in lines:
             copied = re.match(rf"\s*Set .+?'s {re.escape(saved_field)} to (.+)\.$", line, re.I)
             if copied and copied.group(1).casefold() != "nothing":
-                _fail("A saved continuation with saved values stays on the thing it was saved on, so it "
-                      "cannot be copied.", line)
+                _fail("What a pause saved stays with the thing it was saved on, so it can't be copied to another. "
+                      f"Resume it from there, or set the {saved_field} to nothing.", line)
 
     rewritten = list(lines)
     for i, line in enumerate(rewritten):

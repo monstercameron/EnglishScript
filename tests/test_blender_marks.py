@@ -398,6 +398,19 @@ For each notice:
   Set the notice's wording to Alice's tier.
 ''')
 
+    def test_which_things_there_are_may_be_an_opinion(self):
+        made = 'If guess is "a":\n  Let fresh be a new letter whose wording is "".\n'
+        stored = 'Set Home\'s note to "{the number of letters}".\n'
+        self.refused(ON_THE_NOTE, made + stored)
+        self.refused(ON_THE_NOTE, 'If guess is "a":\n  Remove Post.\n' + stored)
+        self.refused(ON_THE_NOTE, made + 'For each letter:\n  Set Home\'s note to "seen".\n')
+        self.refused(ON_THE_NOTE, 'To post for a word (text):\n  If the word is "a":\n'
+                                  '    Let fresh be a new letter whose wording is "".\nPost for guess.\n' + stored)
+
+    def test_things_made_without_an_opinion_may_be_counted(self):
+        compile_source(NOTICES + ON_THE_NOTE + 'Let fresh be a new letter whose wording is "".\n'
+                       'Set Home\'s note to "{the number of letters}".\nIf guess is "a":\n  Say "a".\n')
+
     def test_a_rule_on_one_kind_leaves_another_kind_alone(self):
         compile_source(NOTICES + ON_WARNINGS + "Set Post's wording to guess.\n")
 
@@ -417,6 +430,48 @@ Set Alice's tier to guess.
 If Alice suits Home:
   Set Home's note to "yes".
 ''')
+
+
+def passed_along(count, source):
+    """A loop that moves a value one variable nearer each round, and stores the far end."""
+    names = [f"k{i}" for i in range(1, count + 1)]
+    lines = [f'Let {name} be "".' for name in names] + ["Repeat 40 times:", "  Set Home's note to k1."]
+    lines += [f"  Set {near} to {far}." for near, far in zip(names, names[1:])] + [f"  Set {names[-1]} to {source}."]
+    return "To go along:\n" + "".join(f"  {line}\n" for line in lines) + "Go along.\n"
+
+
+class LongChainsInLoops(unittest.TestCase):
+    def refused(self, source, word):
+        with self.assertRaises(EnglishError) as caught:
+            compile_source(source)
+        self.assertIn(word, caught.exception.message)
+
+    def test_an_opinion_passed_along_many_variables(self):
+        self.refused(NOTICES + ON_THE_NOTE + passed_along(30, "guess"), "opinion")
+
+    def test_a_dependence_passed_along_many_variables(self):
+        rule = "A loan's note may never depend on the applicant's tier.\n"
+        self.refused(NOTICES + rule + passed_along(30, "Alice's tier"), "depend")
+
+    def test_private_data_passed_along_many_variables(self):
+        head = NOTICES.replace("A loan has a note (text).", "A loan has a note (text).\nA vault has a private code (text).")
+        vault = 'There is a vault called Safe whose code is "s".\n'
+        self.refused(head + vault + passed_along(30, "Safe's code"), "private")
+
+
+class ShippedLoopsSettle(unittest.TestCase):
+    def test_no_loop_in_an_app_or_example_reaches_the_limit(self):
+        root = Path(__file__).resolve().parents[1]
+        paths = sorted([*root.glob("apps/**/*.english"), *root.glob("examples/**/*.english")])
+        self.assertIn(root / "apps/support/desk.english", paths)
+        unsettled = []
+        for path in paths:
+            try:
+                compile_file(str(path))
+            except EnglishError as error:
+                if "hands values on through more names" in error.message:
+                    unsettled.append(str(path.relative_to(root)))
+        self.assertEqual(unsettled, [])
 
 
 class Allowed(unittest.TestCase):

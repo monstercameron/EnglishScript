@@ -141,6 +141,25 @@ class TheCauseIsTold(unittest.TestCase):
         self.told(source, 2, 'Did you mean "Links"?', 'There is a page called Side Links whose title is "a".')
         self.assertEqual(len([problem for problem in lint(source) if problem.kind == "error"]), 1)
 
+    def test_a_comma_for_and_is_mended(self):
+        cat = "A cat has an age (number).\nA cat can be grumpy.\nThere is a cat called Tom whose age is 3.\n"
+        self.told(cat + "If Tom's age is 3, Tom is grumpy:\n  Say 1.\n", 4, 'write "and"', "If Tom's age is 3 and Tom is grumpy:")
+        self.told(cat + "A cat is tardy when its age is 1, it is not grumpy.\nSay the number of tardy cats.\n", 4, 'write "and"',
+                  "A cat is tardy when its age is 1 and it is not grumpy.")
+
+    def test_a_condition_with_a_number_and_another_part_is_not_a_unit(self):
+        said = []
+        compile_source("A cat has an age (number).\nA cat can be grumpy.\nThere is a cat called Tom whose age is 1.\n"
+                       "A cat is tardy when its age is 1 and it is not grumpy.\n"
+                       "Say the number of tardy cats.\n").run(out=said.append)
+        self.assertEqual(said, ["1"])
+
+    def test_a_sentence_indented_with_a_structured_group_is_told_so(self):
+        group = "Use structured English.\n\nSay 1.\nA customer has:\n  An email (text).\n  A balance (money).\n"
+        for indent in ("  ", "    "):
+            for entry in ("Say 1.", 'There is a customer called Ada whose email is "a".', "A customer can be late."):
+                self.told(group + indent + entry + "\nSay 2.\n", 7, "indented with what a customer has", entry)
+
     def test_a_longer_verb_is_named_only_when_a_word_follows(self):
         taught = "To pick up:\n  Say 1.\n"
         self.told(taught + "Pick.\n", 3, 'I don\'t know the verb "Pick"')

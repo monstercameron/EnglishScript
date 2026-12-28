@@ -114,8 +114,10 @@ def slips(problem, rows, counts):
                     f'Write "{like(word, "the")}" here, not "{word}": this is something the program already knows.',
                     category="grammar")
                for start, end, word in marked if word.lower() in ("a", "an")]
-    ending = line_end(problem, rows)
-    return [ending, equals(problem, rows), links(problem, sorted(words)), *here, before, article, [] if len(rows) > LONG_PROGRAM else swapped(problem, rows, sorted(words), col)]
+    shown = (problem.hint or "").startswith("Write: ")
+    order = [] if shown or len(rows) > LONG_PROGRAM else swapped(problem, rows, sorted(words), col)
+    return [line_end(problem, rows), equals(problem, rows), links(problem, sorted(words)), comma(problem, rows), *here,
+            before, article, order]
 
 
 def beside(problem, rows, words, counts, known):
@@ -185,6 +187,16 @@ def links(problem, words):
     return found
 
 
+def comma(problem, rows):
+    """A comma where two things are joined with "and"."""
+    row, col = rows[problem.line - 1], problem.col or 0
+    words = [word[0] for word in words_of(row)]
+    commas = sorted((m for m in re.finditer(r"\s*,\s*", row) if m.end() in words), key=lambda m: abs(m.start() - col))
+    return [Slip(problem.line, m.start(), m.end(), " and ", 'A comma alone doesn\'t join these two: write "and".',
+                 'Write "or" if one of them is enough.', category="grammar")
+            for m in commas[:2]]
+
+
 def swapped(problem, rows, words, col):
     row = rows[problem.line - 1]
     at = next((k for k, word in enumerate(words) if word[1] > col), len(words))
@@ -192,7 +204,8 @@ def swapped(problem, rows, words, col):
     for k in (at - 1, at, at - 2):
         if 0 <= k < len(words) - 1 and row[words[k][1]:words[k + 1][0]] == " ":
             (start, _, first), (_, end, second) = words[k], words[k + 1]
-            if first.lower() != second.lower():
+            starts_the_sentence = k == 0 and first[:1].isupper() and second[:1].islower()
+            if first.lower() != second.lower() and not starts_the_sentence:
                 found.append(Slip(problem.line, start, end, f"{second} {first}",
                                   f'These two words are the wrong way round: write "{second} {first}".', category="grammar"))
     return found

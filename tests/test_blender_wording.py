@@ -1,108 +1,91 @@
 import unittest
 
-from englishscript.compiler import compile_source
-from englishscript.lexer import EnglishError
+from englishscript import EnglishError, compile_source
 
-
-HEAD = '''A parcel has a weight (number) and a status (text).
-There is a parcel called Book whose weight is 1 and whose status is "late".
-There is a parcel called Sofa whose weight is 40 and whose status is "sent".
+LEDGER = '''Use structured English.
+A customer has a historical credit (money).
+There is a customer called Ann whose credit is $5.
+Set Ann's credit to $20, effective on the date "2024-01-02".
 '''
 
 
-def said(body):
-    lines = []
-    compile_source(HEAD + body + "\n").run(out=lines.append)
-    return lines
+def said(source):
+    out = []
+    compile_source(source).run(out=out.append, simulated=True, seed=1)
+    return out
 
 
-class FilterWordTests(unittest.TestCase):
-    def test_whose_filters_a_list_of_things_as_it_filters_a_group(self):
-        self.assertEqual(
-            said('Let ps be all parcels.\nLet qs be ps whose status is "late".\nSay the number of items in qs.'),
-            ["1"])
+def refusal(source):
+    try:
+        compile_source(source)
+    except EnglishError as error:
+        return f'{error.message} {error.hint}'
+    raise AssertionError('it compiled')
 
-    def test_two_whose_parts_filter_a_list_in_a_loop(self):
-        self.assertEqual(
-            said('Let ps be all parcels.\nFor each p in ps whose status is "late" and whose weight is 1:\n  Say p\'s name.'),
-            ["Book"])
 
-    def test_where_filters_a_group_when_counting(self):
-        self.assertEqual(said('Say the number of parcels where its status is "late".'), ["1"])
-        self.assertEqual(said('Say the number of parcels whose weight is 40 where its status is "late".'), ["0"])
+class RefusalsSayWhatToDo(unittest.TestCase):
+    def test_a_limit_on_a_list_that_is_no_property(self):
+        self.assertIn('A limit belongs to a list that is a property',
+                      refusal('Let seen be an empty list of at most 3 distinct text.\n'))
 
-    def test_where_filters_a_group_when_adding_up(self):
-        self.assertEqual(said('Say the total weight of parcels where its status is "late".'), ["1"])
+    def test_a_plural_name_for_a_list_given_to_a_verb(self):
+        heading = 'A locker has a size (number).\nTo count some lockers (list of lockers):\n  Say "x".\n'
+        self.assertIn('"a batch (list of lockers)"', refusal(heading))
+        self.assertEqual(said('''A locker has a size (number).
+To count a batch (list of lockers):
+  Say "{the number of items in the batch}".
+Let spare be an empty list of lockers.
+Count spare.
+'''), ['0'])
 
-    def test_where_filters_a_group_in_a_loop(self):
-        self.assertEqual(said('For each parcel where its status is "late":\n  Say the parcel\'s name.'), ["Book"])
-        self.assertEqual(
-            said('For each parcel where the parcel\'s weight is more than 0 in reverse order of weight:\n  Say the parcel\'s name.'),
-            ["Sofa", "Book"])
-
-    def test_a_filtered_loop_proves_nothing_about_the_whole_kind(self):
-        source = HEAD + '''A shelf has a load (number).
-There is a shelf called Low whose load is 0.
-A shelf's load is never more than 10.
-
-For each parcel where its weight is at most 10:
-  Set Low's load to the parcel's weight.
-Say Low's load.
+    def test_a_new_thing_written_in_the_middle_of_a_sentence(self):
+        program = '''A parcel has a destination (text).
+Let manifest be an empty list of parcels.
+Add a parcel whose destination is "Leeds" to manifest.
 '''
-        lines = []
-        compile_source(source).run(out=lines.append)
-        self.assertEqual(lines, ["1"])
+        self.assertIn('A new thing can only be made', refusal(program))
+
+    def test_a_relation_worded_with_is(self):
+        kind = 'A customer has a nickname (text).\n'
+        body = '  c\'s nickname is d\'s nickname.\n'
+        self.assertIn("can't include", refusal(kind + 'A customer (c) is twinned with a customer (d) when:\n' + body))
+        self.assertEqual(said(kind + '''There is a customer called Ann whose nickname is "Al".
+There is a customer called Bo whose nickname is "Al".
+A customer (c) mirrors a customer (d) when:
+''' + body + 'If Ann mirrors Bo:\n  Say "yes".\n'), ['yes'])
+
+    def test_which_cases_count_as_every_path(self):
+        self.assertEqual(said('''A mood is one of glad or grumpy.
+To work out the word (text) for a mood (mood):
+  Depending on the mood:
+    For glad:
+      The answer is "y".
+    For grumpy:
+      The answer is "n".
+Say the word for glad.
+'''), ['y'])
+        self.assertIn('Not every path', refusal('''To work out the size (text) for a count (number):
+  Depending on the count:
+    For less than 3:
+      The answer is "small".
+    For at least 3:
+      The answer is "big".
+Say the size for 4.
+'''))
+
+    def test_a_history_read_as_of_a_name_or_today(self):
+        for when in ('d', 'today'):
+            message = refusal(LEDGER + f'Let d be the date "2025-01-01".\nSay Ann\'s credit as of {when}.\n')
+            self.assertIn('as of a written date', message)
+        self.assertEqual(said(LEDGER + 'Say (Ann\'s credit as of the date "2026-01-01" or else $0).\n'), ['$20'])
+
+    def test_a_history_read_in_the_middle_of_a_sentence(self):
+        message = refusal(LEDGER + 'If Ann\'s credit as of the date "2025-01-01" is more than $1:\n  Say "y".\n')
+        self.assertIn('goes in brackets', message)
+        self.assertEqual(said(LEDGER + '''If (Ann's credit as of the date "2026-01-01" or else $0) is more than $1:
+  Say "y".
+'''), ['y'])
 
 
-class ItemWordTests(unittest.TestCase):
-    def test_number_and_name_stand_for_the_items_of_a_plain_list(self):
-        for body in (
-            'If every number in ns is more than 0:\n  Say "ok".',
-            'If for every number in ns, number is more than 0:\n  Say "ok".',
-            'If every name in ns is more than 0:\n  Say "ok".',
-        ):
-            with self.subTest(body=body):
-                self.assertEqual(said("Let ns be a list of 1, 2.\n" + body), ["ok"])
-
-    def test_a_word_that_cannot_stand_for_the_items_names_the_form_that_works(self):
-        for body, lead in (
-            ('Let ns be a list of 1, 2.\nIf every text in ns is more than 0:\n  Say "ok".', "every item in ns"),
-            ('Let ns be all parcels.\nIf every name in ns is "Book":\n  Say "ok".', "every item in ns"),
-            ('Let ns be a list of 1, 2.\nLet total be 3.\nIf no total in ns is 1:\n  Say "ok".', "no item in ns"),
-        ):
-            with self.subTest(body=body):
-                with self.assertRaises(EnglishError) as caught:
-                    said(body)
-                self.assertIn(lead, caught.exception.message + " " + (caught.exception.hint or ""))
-
-    def test_there_is_no_empty_test_and_the_message_names_the_form_that_works(self):
-        for body, form in (
-            ('Let t be "a".\nIf t is empty:\n  Say "no".', 't is ""'),
-            ('Let t be "a".\nIf t is not empty:\n  Say "no".', 't is not ""'),
-            ('Let ns be a list of 1.\nIf ns is empty:\n  Say "no".', 'the number of items in ns is 0'),
-            ('Let ns be a list of 1.\nIf ns is not empty:\n  Say "no".', 'the number of items in ns is more than 0'),
-        ):
-            with self.subTest(body=body):
-                with self.assertRaises(EnglishError) as caught:
-                    said(body)
-                self.assertIn(form, caught.exception.message)
-
-    def test_a_wrong_condition_in_a_loop_shows_its_own_mistake(self):
-        for body in (
-            'Let ps be all parcels.\nFor each p in ps whose colour is "red":\n  Say "no".',
-            'Let ps be all parcels.\nFor each p in ps where its colour is "red":\n  Say "no".',
-        ):
-            with self.subTest(body=body):
-                with self.assertRaisesRegex(EnglishError, 'A parcel has no "colour"'):
-                    said(body)
-        with self.assertRaisesRegex(EnglishError, "can't compare text with a plain number"):
-            said('Let ps be all parcels.\nFor each p in ps where its status is 4:\n  Say "no".')
-
-    def test_a_plural_without_all_says_to_write_all(self):
-        with self.assertRaises(EnglishError) as caught:
-            said("For each p in the parcels:\n  Say p's name.")
-        self.assertIn('all parcels', (caught.exception.hint or ""))
-
-
-if __name__ == "__main__":
+if __name__ == '__main__':
     unittest.main()

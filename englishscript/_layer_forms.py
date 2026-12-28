@@ -7,7 +7,7 @@ verb or name the program declares keeps its own sentences.
 import re
 
 from . import (
-    _amount_forms, _bounded_forms, _effect_bounds, _expect_forms, _finish_with, _giving_forms, _group_loops, _grouped_rows, _history, _outline, _position_forms,
+    _amount_forms, _effect_bounds, _expect_forms, _finish_with, _giving_forms, _group_loops, _grouped_rows, _history, _outline, _position_forms,
     _project_inputs, _question_forms, _queue_forms, _range_rows, _relationships, _resource_tables, _return_checks, _secondary_index, _structured,
     _tally_forms, _total_tables,
 )
@@ -16,7 +16,7 @@ from .lexer import EnglishError, read_source
 
 
 _QUEUE = re.compile(r"\bqueue of\b|\bto the back of\b|^\s*Take the first of\b", re.IGNORECASE)
-_BOUNDED = re.compile(r"\blist of at most \d+ |\bappend-only list of |\bhas its own identity\.")
+_IDENTITY = re.compile(r"\s*An? [a-z][a-z0-9 -]* has its own identity\.\s*$", re.IGNORECASE)
 _UNGUARDED = ("to", "a", "an", "while", "otherwise", "whenever")
 _BLOCK = ("Finish with:", "On return:", "Change only ", "Directly change only ")
 
@@ -53,6 +53,14 @@ def _stand_for(line, source):
     shared = min(len(new), len(old))
     start = next((at for at in range(shared) if new[at] != old[at]), shared)
     kept = next((at for at in range(shared - start) if new[-at - 1] != old[-at - 1]), shared - start)
+    if new[:start].isspace() or not start:
+        at = written.locate(offsets[source.indent]) if source.indent < len(offsets) and offsets[source.indent] is not None else None
+        if at is not None:
+            row = written.line_text(at.line)
+            whole = SourceSpan(at.line, at.column, len(row.rstrip()) - at.column, True)
+            line.source_map = SourceMap(new, written.original, [whole] * len(new))
+            line.source_offsets = list(range(len(new)))
+            return
     between = [None] * (len(new) - start - kept)
     line.source_map = written
     line.source_offsets = [*offsets[:start], *between, *offsets[len(old) - kept:]]
@@ -352,14 +360,8 @@ class Expansion:
                     result.extend(made)
                     continue
             texts = None
-            if top and _BOUNDED.search(_text(line)):
-                source = _text(line)
-                lowered = _bounded_forms.lower(source, self.compiler.list_bounds)
-                if lowered != source:
-                    made = self.parse(lowered.splitlines(), line) if lowered.strip() else []
-                    if made is not None:
-                        result.extend(self.expand(made, top))
-                        continue
+            if top and not line.children and _IDENTITY.match(_text(line)):
+                continue
             if top and not self.positions_made:
                 if any(_position_forms.binds(each.text.strip()) for each in _walk([line])):
                     result.extend(self.standing([(text, line) for text in _position_forms.record_sentences()]))

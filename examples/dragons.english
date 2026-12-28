@@ -109,6 +109,8 @@ Example "a hoard of $1,000 is not poor":
 Example "a courage of 5 is not enough":
   Set Robin's courage to 5.
   For example, Robin is not brave.
+  Send Robin against Smaug.
+  Expect what is said to be "Robin takes one look at Smaug and goes home.".
   Set Robin's courage to 6.
   For example, Robin is brave.
 
@@ -118,9 +120,22 @@ Example "a knight can leave the last coin, but no more":
   Set Robin's purse to $1.
   Send Robin against Norbert.
   For example, Robin's purse is $0.
-  Let the outcome be "left a coin".
-  Try:
-    Send Robin against Norbert.
-  If that fails:
-    Set the outcome to "has no coin".
-  For example, the outcome is "has no coin".
+  Expect what is said to contain "Robin feels sorry for Norbert and leaves a coin.".
+  Send Robin against Norbert.
+  Expect that to fail because of a broken rule.
+
+Example "the tax is a tenth of the hoard":
+  Give Goblet to Smaug.
+  Set Goblet's worth to $3,000.
+  Set Arkenstone's worth to $9,000.
+  Set Gawain's purse to $0.
+  Send Gawain against Smaug.
+  For example, Gawain's purse is $1,200 and the hoard of Smaug is $10,800.
+  Expect what is said to be "Goblet changes claws: Norbert to Smaug.{new line}Gawain collects $1,200 in tax from Smaug.".
+
+Example "a treasure can lose all its worth, but no more":
+  Set Teaspoon's worth to $40.
+  Subtract $40 from Teaspoon's worth.
+  For example, Teaspoon's worth is $0.
+  Subtract $0.01 from Teaspoon's worth.
+  Expect that to fail because of a broken rule.

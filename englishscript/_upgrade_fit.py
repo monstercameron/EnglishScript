@@ -92,7 +92,8 @@ def chapter_values(chapter, new_compiler, new_world, line):
         before = old.get(slot)
         if before is not None and before.type != binding.type:
             raise EnglishError(f'The replacement chapter changes the type of the variable "{binding.name}".',
-                               line, stage="run", recoverable=True, teach="fit")
+                               line, stage="run", recoverable=True, teach="fit",
+                               hint="Keep the sort of value it had, or give the new variable another name.")
         kept = before is not None and not (binding.fixed and binding.unit is new_compiler.main)
         if kept or slot not in new_world.globals.vars:
             continue

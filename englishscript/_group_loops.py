@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from .compiler import is_hashable_type, pluralize
+from .compiler import article, is_hashable_type, pluralize
 from .lexer import EnglishError
 
 
@@ -173,8 +173,11 @@ class Loop:
             )
         if key_type and (key_type.endswith(", if any") or not is_hashable_type(key_type)):
             raise EnglishError(
-                f'The grouping property "{self.field}" has type "{key_type}", which cannot be used as a group key.',
-                line)
+                f"The {self.field} may be nothing, so {article(self.kind)} without one would be in no group."
+                if key_type.endswith(", if any") else
+                f"A {self.field} can change after the groups are made, so things can't be grouped by it.",
+                line, teach="types", hint="Group by a property that every "
+                                          f"{self.kind} has, such as a text or a number.")
         self.key_type = key_type or "text"
         self.line = line
         self.names = tuple(f"esgroup{serial}{part}" for part in _NAMES)

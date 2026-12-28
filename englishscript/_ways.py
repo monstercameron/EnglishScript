@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 
@@ -14,6 +15,7 @@ PICKED = ("worked", "out", "by")
 BOUND = 64
 CHOOSING = ContextVar("englishscript_choosing", default=None)
 FORM = 'Write each way as "By <name>, use <value>." or as "By <name>:" with its steps under it.'
+PROMISES = 'Above the ways, only "This value works only when ..." and "By the end, ..." can be promised.'
 
 
 def is_header(line):
@@ -30,6 +32,19 @@ def picked_at(words):
         if words[at:at + 3] == PICKED and words[at - 1] in ("is", "are"):
             return at
     return None
+
+
+def is_promise(line):
+    words = undecided.words_of(line.tokens)
+    return line.terminator != ":" and way_name(line)[0] is None and (
+        words[:3] == ("by", "the", "end") or words[:5] == ("this", "value", "works", "only", "when"))
+
+
+def way_lines(line):
+    children = list(line.children)
+    while children and is_promise(children[0]):
+        del children[0]
+    return children
 
 
 def way_name(line):
@@ -69,10 +84,13 @@ def prepare(c, state, lines):
             undecided.refuse(c, line, 'Write "It is undecided how to work out the <name> (<type>) of a <kind>:" '
                                       "with the ways under it.")
         names = []
-        for child in line.children:
+        for child in way_lines(line):
+            if is_promise(child):
+                undecided.refuse(c, child, "Promises go above the ways.")
             way = way_name(child)[0]
             if not way:
-                undecided.refuse(c, child, FORM)
+                words = undecided.words_of(child.tokens)
+                undecided.refuse(c, child, PROMISES if words[:1] in (("this",), ("on",), ("each",)) else FORM)
             if way in names:
                 undecided.refuse(c, child, f'Two ways are called "{way}".', "Give each way its own name.")
             names.append(way)
@@ -159,7 +177,7 @@ def ways(c, line, w, scope):
     question = state.hows[id(line)]
     question.workout = w
     bodies = []
-    for child in line.children:
+    for child in c.parse_contracts(line.children, scope, w, is_workout=True):
         _, at = way_name(child)
         steps = child.children if child.terminator == ":" else [answer_line(child, at)]
         body = c.body_of(w, w.name, Scope(scope), steps)
@@ -171,6 +189,10 @@ def ways(c, line, w, scope):
     assumed = getattr(c, "assumed_answers", None) or {}
     pick = question.chosen if question.chosen is not None else assumed.get(question.words)
     question.run = runner(c, question, w, bodies, line)
+    if pick is None:
+        w.open_ways = tuple((f"If the {' '.join(question.name)} is worked out by {name}",
+                             tuple(getattr(st, "sym", None) for st in body), question.slot, index)
+                            for index, (name, body) in enumerate(zip(question.ways, bodies)))
     step = dispatcher(c, question, bodies, pick)
     step.answers = step.leaves = True
     step.line = line
@@ -269,6 +291,21 @@ class Choosing:
 
     def picked(self):
         return " and ".join(f"by {question.ways[index]}" for question, index in self.trail)
+
+
+@contextmanager
+def forced(c, under):
+    """Run with the way that a failing case was found under."""
+    if under is None:
+        yield
+        return
+    _, _, slot, index = under
+    question = next(one for one in c.undecided.questions if one.slot == slot)
+    token = CHOOSING.set(Choosing([[question, index]]))
+    try:
+        yield
+    finally:
+        CHOOSING.reset(token)
 
 
 def every_way(inner, env, line):
@@ -400,6 +437,9 @@ def finish(c, state):
             undecided.refuse(c, question.line, f"Every way is tried, so none may use {what}, such as a file, the web, "
                                                "a model or chance." if not w.returns_protected else
                              "The ways may not read private information: whether they disagree would reveal it.")
+        if w.protected_oracle or w.private_promise:
+            undecided.refuse(c, w.pre_line or w.post_line, "While the ways are undecided, a promise about them "
+                                                           "may not read private information.")
         for _, target, info, line, _ in c.privacy_call_sites:
             if target is w and any(item[0] for item in info.values()):
                 undecided.refuse(c, line, f"Private information is given to {question.said}, and whether its ways "

@@ -105,7 +105,7 @@ class NewcomerMessages(unittest.TestCase):
     def test_ways_to_order_and_to_add_up(self):
         start = 'A tool has a price (number).\nThere is a tool called Saw whose price is 1.\n'
         self.refused(start + "Let found be all tools sorted by price.\n", '"in order of <property>"')
-        self.refused(start + "Say the sum of the price of all tools.\n", 'Write "the total of ...".')
+        self.refused(start + "Say the sum of the price of all tools.\n", 'Write "the total price of ...".')
 
     def test_a_table_written_another_way(self):
         self.refused("The price table has the columns crop and dose:\n  tomato, 30.\n",

@@ -1,0 +1,42 @@
+# The lost-property desk: what was found, whom to ask, and what is still nobody's to decide.
+
+Use the square chapter.
+
+A find has a label (text), a private contents (text) and a neighbour (stall).
+A find can be returned.
+A find can be held.
+Once a find is returned, it may never become held.
+
+Who vouches for a lost thing (find)?
+  Answer with a stall.
+  The answer is the lost thing's neighbour.
+
+It is undecided whether:
+  An unclaimed find belongs to its finder.
+Until decided:
+  Now the find is held.
+  Say "The {find's label} waits for the warden.".
+
+To clear away a find:
+  If the find is returned, stop.
+  If an unclaimed find belongs to its finder:
+    Now the find is returned.
+    Say "The {find's label} goes to its finder.".
+  Otherwise:
+    Say "The {find's label} goes to the poor box.".
+
+To consult the warden about a find:
+  Ask "May the finder keep the {find's label}?" and let the ruling (yes or no) be the reply.
+  Now the find is not held.
+  If the ruling is yes:
+    Now the find is returned.
+    Say "The {find's label} goes to its finder.".
+  Otherwise:
+    Say "The {find's label} goes to the poor box.".
+
+To hand over a find:
+  Now the find is returned.
+  Say "The {find's label} is handed over.".
+
+To compensate for handing over a find:
+  Say "The {find's label} is asked for back.".

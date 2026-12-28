@@ -43,3 +43,5 @@ Example "an invoice due today is not overdue":
   For example, Coffee is not overdue.
   Subtract 1 from Coffee's due day.
   For example, Coffee is overdue and Grace is late.
+  Remind Grace.
+  Expect what is said to be "  Coffee: $40 was due on day 19.{new line}To grace@example.com: you now owe $2 in late fees.".

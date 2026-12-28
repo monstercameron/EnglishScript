@@ -46,7 +46,7 @@ class GroupedRowsTests(unittest.TestCase):
         output = []
         compile_source(looped).run(out=output.append)
         self.assertEqual(output, ["Sources", "Archives"])
-        with self.assertRaisesRegex(EnglishError, "does not match its declared pattern") as caught:
+        with self.assertRaisesRegex(EnglishError, "This row isn't written as") as caught:
             compile_source(SOURCE.replace('"Archives" at level 3.', '"Archives" on level 3.'))
         self.assertIn('"Archives" on level 3.', caught.exception.line.text)
 
@@ -57,7 +57,7 @@ The records give 2 to 3 records in order for a key (text):
   For "only":
     "One".
 '''
-        with self.assertRaisesRegex(EnglishError, "has 1 row; expected 2 to 3"):
+        with self.assertRaisesRegex(EnglishError, "has 1 row, and the heading says 2 to 3"):
             compile_source(source)
 
     def test_duplicate_group_key_is_rejected(self):
@@ -69,7 +69,7 @@ The records give 1 to 2 records in order for a key (text):
   For "same":
     "Two".
 '''
-        with self.assertRaisesRegex(EnglishError, "lists key .* more than once"):
+        with self.assertRaisesRegex(EnglishError, '"same" is listed twice'):
             compile_source(source)
 
     def test_group_size_above_upper_bound_is_rejected(self):
@@ -81,7 +81,7 @@ The records give 1 to 2 records in order for a key (text):
     "Two".
     "Three".
 '''
-        with self.assertRaisesRegex(EnglishError, "has 3 rows; expected 1 to 2"):
+        with self.assertRaisesRegex(EnglishError, "has 3 rows, and the heading says 1 to 2"):
             compile_source(source)
 
 

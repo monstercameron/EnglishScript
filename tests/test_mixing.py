@@ -2,7 +2,7 @@
 
 A new refusal, a listed one that has gone, a wrong value, a crash and a hang all fail. `python -m tests.mixing
 --show OUTER INNER` prints a program and what it does, and `--triples` tries three features at a time. The other tests
-take a small sample; `--check` with again, agree, chapter or private goes through every program.
+take a small sample; `--check` with again, agree, chapter, example or private goes through every program.
 
 REFUSALS has the message, the outer features and the inner ones. OPEN has faults that are known and not fixed yet, by
 their number in the list of findings: take a line out when it is fixed. DEEPER has refusals that only three features
@@ -128,6 +128,7 @@ class MixingTests(unittest.TestCase):
         for name in FEATURES:
             with self.subTest(name):
                 self.assertEqual(result_of((name,), table=True), ("runs", ""))
+        self.faults_of("example", 25)
 
     def faults_of(self, check, size=40):
         self.assertEqual([(names, fault) for names in sampled(size) if (fault := CHECKS[check](names))], [])

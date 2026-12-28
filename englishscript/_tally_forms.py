@@ -125,7 +125,7 @@ def change(line, names):
         return _stored(line, names.fresh("pending value"), ["(", *count, "+", "(", amount, ")", ")"], key, mapping)
     written = line.text[amount[0].col:amount[-1].end]
     item = line.text[words[joint + 4].col:words[link - 1].end]
-    underflow = _fail(line, f"Tally underflow: cannot subtract {written} from {item}.")
+    underflow = _fail(line, f"The count of {item} would go below 0: there are fewer than {written} to subtract.")
     name = names.fresh("remaining value")
     return [
         sentence(line, ["If", *count, "is", "less", "than", "(", amount, ")"], ":", [underflow]),

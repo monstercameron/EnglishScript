@@ -112,7 +112,7 @@ The records give a value (number) for each row (slot index):
   0 gives 1.
   2 gives 3.
 '''
-        with self.assertRaisesRegex(EnglishError, 'missing row 1'):
+        with self.assertRaisesRegex(EnglishError, 'no row for 1'):
             compile_source(source)
 
     def test_upper_bound_and_numeric_primary_lookup_are_resolved_generically(self):

@@ -304,7 +304,7 @@ def replay_safety_reason(program):
     for barrier, does in REPLAY_REFUSALS.items():
         line = compiler.replay_barriers.get(barrier)
         if line is not None:
-            return f"The program {does} (line {line.number}), which is outside the inert replay subset."
+            return f"The program {does} (line {line.number}), so another run might not do the same."
     return None
 
 

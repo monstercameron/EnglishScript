@@ -11,6 +11,8 @@ HEADER = "It is undecided whether:"
 UNTIL = "Until decided:"
 DECIDED = ("it", "is", "decided", "that")
 KIND = "open question"
+ASKED_MEANWHILE = ('The steps under "Until decided:" may not ask an open question.',
+                   "Say what happens until then without asking whether it is so.")
 OUTWARD = {"web": "contacts the web", "files": "reads or writes files"}
 LOOPS = ("repeat", "while", "as")
 REACTION_STAND_INS = ("whenever", "whenever_async")
@@ -143,6 +145,8 @@ def starting(c, lines):
     state = getattr(c, "undecided", None)
     if state is not None:
         state.startup.update(id(line) for line in lines)
+        for line in lines:
+            note_tried(state, line)
 
 
 def still_open(c):
@@ -448,9 +452,9 @@ def open_question(c, state, line, question):
 
     where = state.top
     if c.verb is None and c.workout is None and where is not None and where.until:
-        refuse(c, line, 'The steps under "Until decided:" may not ask an open question.')
+        refuse(c, line, *ASKED_MEANWHILE)
     if question.until is None:
-        refuse(c, line, 'The steps under "Until decided:" may not ask an open question.')
+        refuse(c, line, *ASKED_MEANWHILE)
     view = in_view(c, state, line, question)
     until, said = question.until, question.said
     record(c, state, state.asks, (line.number, 0, said, line))
@@ -844,7 +848,7 @@ def finish(c):
                                             "back.", "Ask in a reaction that does not wait, then do the waiting.")
     for unit in state.units:
         if unit.until and id(unit) in asking_ids:
-            refuse(c, unit.line, 'The steps under "Until decided:" may not ask an open question.')
+            refuse(c, unit.line, *ASKED_MEANWHILE)
     for key in list(state.owners):
         for way in c.passed_verbs.ways_run(c, state.owners[key]):
             if key in asking_ids or id(way) in asking_ids:
@@ -892,7 +896,7 @@ def refuse_private(c, state, asking_ids):
     for target, line in state.private_calls:
         if any(id(one) in asking_ids for one in targets(target)):
             refuse(c, line, "Whether this is used depends on private information, and the steps for an open question "
-                            "would reveal it.")
+                            "would reveal it.", "Do this whatever the private value is, or decide the question.")
 
 
 def refuse_never_fails(c, state):

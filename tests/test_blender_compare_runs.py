@@ -94,7 +94,7 @@ If the count is 0:
     def test_a_program_that_reaches_outside_is_not_run(self):
         with self.assertRaises(EnglishError) as caught:
             run('Let the news be the lines of the file "news.txt".\n')
-        self.assertIn("outside the inert replay subset", caught.exception.message)
+        self.assertIn("another run might not do the same", caught.exception.message)
 
     def test_recorded_answers_are_used_and_the_questions_kept(self):
         source = 'Ask the model "Who are you?" and let the title (text) be the reply.\nSay "{the title}.".\n'

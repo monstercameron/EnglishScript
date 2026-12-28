@@ -105,9 +105,9 @@ Restore the world to before.
 Apply patch to the world.
 Reverse patch on the world.
 '''
-        with self.assertRaisesRegex(EnglishError, "reactive callbacks"):
+        with self.assertRaisesRegex(EnglishError, "no longer match the values put back"):
             prove_source(source + "In every case, the world is the same as before.")
-        with self.assertRaisesRegex(EnglishError, "reactive callbacks"):
+        with self.assertRaisesRegex(EnglishError, "no longer match the values put back"):
             compile_source(source)
 
     def test_public_source_proves_and_executes_conflict_free_round_trip(self):

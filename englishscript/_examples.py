@@ -16,6 +16,7 @@ from .runtime import (
 
 VERSION = 1
 MOST_RUNS = 10_000
+PUBLIC_CASES = "Use cases that anyone may see, such as made-up ones in a list."
 CHANNELS = {"model": "The model replies:", "judge": "The judge replies:", "person": "The person replies:"}
 FAULTS = {("nothing",): "nothing", ("a", "timeout"): "timeout", ("no", "model"): "no model"}
 
@@ -175,7 +176,8 @@ def _read_part(c, s, scope):
         source, part.type = group, group.kind
         part.items = lambda env: list(group.fn(env))
         if group.protected:
-            s.fail(f"The report names each {name}, and which ones there are is private.", words[0], teach="privacy")
+            s.fail(f"The report names each {name}, and which ones there are is private.", words[0], teach="privacy",
+                   hint=PUBLIC_CASES)
     elif s.at_end():
         chosen = declared or getattr(c.choice_names.get(name), "name", None)
         choices = c.choice_sets.get(chosen)
@@ -183,7 +185,8 @@ def _read_part(c, s, scope):
             s.fail(f'"{name}" is not a set of choices or a kind of thing, so say where its cases come from.', words[0],
                    hint=f'For example: "each {name} in the {name}s"', teach="unknown")
         if any((choices.payloads or {}).values()):
-            s.fail(f'The choices of "{name}" have properties, so list the cases.', words[0], teach="types")
+            s.fail(f'The choices of "{name}" have properties, so list the cases.', words[0], teach="types",
+                   hint=f'Put them in a list, and write "each {name} in" and the list.')
         part.type, part.values, part.choices = chosen, tuple(choices.displays), True
     else:
         s.expect_word("in")
@@ -195,7 +198,7 @@ def _read_part(c, s, scope):
             c.need(s, source)
             if not (is_list(source.type) or is_set(source.type)):
                 s.fail_span(f"{source.text} is {c.describe(source.type)}, not a list or a set.", source.span,
-                            teach="list")
+                            teach="list", hint=f'For example: "each {name} in a list of 1, 2 and 3".')
             part.type = set_item_type(source.type) if is_set(source.type) else item_type(source.type)
             if declared is not None and declared != part.type:
                 s.fail_span(f"{source.text} holds {c.describe(part.type)}, not {c.describe(declared)}.", source.span,
@@ -209,7 +212,8 @@ def _read_part(c, s, scope):
     if (source is not None and source.protected) or c.type_contains_protected(part.type):
         binding.protected, binding.protected_from = True, c._protected_reason_for_type(part.type)
         if part.type not in c.kinds or _identity(c, part.type) in c.kinds[part.type].private_fields:
-            s.fail(f"The report names each {name}, and that would show private data.", words[0], teach="privacy")
+            s.fail(f"The report names each {name}, and that would show private data.", words[0], teach="privacy",
+                   hint=PUBLIC_CASES)
     scope.names[name] = binding
     return part
 
@@ -225,7 +229,8 @@ def _group(c, s, words):
         return None
     if c.kinds[noun[0]].is_record:
         s.fail(f'"{words[-1].low}" is a kind of record, and records are not kept, so say which list or file they are in.',
-               words[0], teach="loop_form")
+               words[0], teach="loop_form",
+               hint=f'For example: "each {words[-1].low} in the file "{words[-1].low}s.json"".')
     asked = Sentence(s.line, [*words, s.toks[-1]])
     group = c.collection(asked, plural=False)
     c.end(asked)
@@ -246,7 +251,8 @@ def _file_part(c, s, part, words, declared):
     token = s.next()
     path = s.line.text[token.col + 1:token.end - 1]
     if not path or Path(path).is_absolute() or ".." in Path(path.replace("\\", "/")).parts:
-        s.fail("A file of cases is named from this chapter's own folder.", token, teach="file")
+        s.fail("A file of cases is named from this chapter's own folder.", token, teach="file",
+               hint='Put the file in that folder, and write its name, such as "cases.json".')
     c.end(s)
     part.type, part.path = declared, path
     spec, defs = c.json_type_spec_with_defs(s, declared)

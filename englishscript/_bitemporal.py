@@ -10,6 +10,7 @@ _KIND = re.compile(r'^\s*An? ([a-z][a-z0-9 ]*?) (?:has|also has) (.+)\.$', re.I)
 _FIELD = re.compile(r'(?:(?:a|an|some)\s+)?(?:(private)\s+)?(?:(historical)\s+)?([a-z][a-z0-9 ]*?)\s*\(([^()]+)\)', re.I)
 _SET = re.compile(r'^Set (.+?)\'s ([a-z][a-z0-9 ]*?) to (.+?), effective on (?:the )?date "([^"]+)"(?:, recorded on (?:the )?date "([^"]+)")?(?:, by (.+?))?\.$', re.I)
 _CORRECT = re.compile(r'^Correct (.+?)\'s ([a-z][a-z0-9 ]*?) to (.+?), effective on (?:the )?date "([^"]+)"(?:, recorded on (?:the )?date "([^"]+)")?(?:, by (.+?))?\.$', re.I)
+_LIMITED = re.compile(r'\s*(?:append.only list|(?:list|queue) of (?:at|distinct)) ', re.I)
 _PLAIN_SET = re.compile(r'^Set (.+?)\'s ([a-z][a-z0-9 ]*?) to (.+)\.$', re.I)
 _DATE = re.compile(r'^(?:the )?date "([^"]+)"$', re.I)
 _NON_QUERY_PREFIX = re.compile(
@@ -174,6 +175,10 @@ def _properties(declarations):
                 continue
             private, historical, name, type_name = match.groups()
             if historical:
+                if _LIMITED.match(type_name):
+                    raise EnglishError(f"A historical property can't limit its list, and {_key(kind[1])}'s "
+                                       f"{_key(name)} does.", teach="types",
+                                       hint='Write the plain type, such as "(list of text)".')
                 properties.append((_key(kind[1]), _key(name), ' '.join(type_name.split()), bool(private)))
                 changed = True
             article = 'a'
@@ -232,6 +237,7 @@ def plainly(text, records):
     for record in sorted(records, key=lambda record: -len(record['list'])):
         kept = re.escape(record['list'])
         history = f"history of a {record['kind']}'s {record['name']}"
+        text = text.replace(f"{record['entry']}'s private value", f"{record['kind']}'s private {record['name']}")
         text = re.sub(rf"line (\d+) \(\"[^\n]*?{kept}[^\n]*?\"\)(?= (?:fails|runs|is|happens|decides))", r'line \1', text)
         text = re.sub(rf", the {kept}(?=[,.])|the {kept}, ", '', text)
         text = text.replace(f"list of {_plural(record['entry'])}", history)
@@ -239,6 +245,25 @@ def plainly(text, records):
     text = re.sub(rf", the {_GENERATED}(?=[,.])|the {_GENERATED}, ", '', text)
     text = re.sub(rf"(?:the )?known correction (?:many )*[a-z]+'s value", 'the value already recorded', text)
     return text
+
+
+def _refuse_reading(read, result_type, rest):
+    spare = {'money': ' or else $0', 'number': ' or else 0', 'text': ' or else ""'}.get(result_type, '')
+    if re.match(r'(?i)\s+as (?:of|known on|recorded on) (?:the )?date "', rest):
+        raise EnglishError(f'In the middle of a sentence a dated reading of {read} goes in brackets.',
+                           hint=f'Write it like this: ({read} as of the date "2026-01-01"{spare}).')
+    raise EnglishError(f'A history is read as of a written date, not a name or "today"; what {read} is today is just '
+                       f'"{read}".', hint=f'Write the date itself: ({read} as of the date "2026-01-01"{spare}).')
+
+
+def _is_changed(verb, masked, start):
+    """Is what stands here the thing this sentence changes, not something it only reads?"""
+    words = {'add': 'to|into', 'append': 'to|into', 'insert': 'into', 'subtract': 'from', 'remove': 'from',
+             'delete': 'from', 'multiply': 'by', 'divide': 'by', 'increase': 'by', 'decrease': 'by'}.get(verb)
+    found = [match.start() for match in re.finditer(rf'(?i)(?<![\w])(?:{words})(?![\w])', masked)] if words else []
+    if not found:
+        return True
+    return start < found[0] if words == 'by' else start > found[-1]
 
 
 def public_ledgers(declarations):
@@ -511,9 +536,16 @@ def _expand(source, declarations, chapter, named, at):
             if access[0] >= end:
                 selected.append(access)
                 end = access[1]
-        if selected and _MUTATING.match(stripped):
-            prop_name = selected[0][3]['name']
-            raise EnglishError(f'Changing historical {prop_name} with this operation is unsupported; use an effective-dated Set.')
+        for _, end_index, owner, property_ in selected:
+            rest = line[end_index:]
+            if re.match(r'(?i)\s+as (?:of|known on|recorded on)\b', rest):
+                _refuse_reading(f"{owner}'s {property_['name']}", property_['type'], rest)
+        mutation = _MUTATING.match(stripped)
+        if mutation:
+            changed = next((item for item in selected if _is_changed(mutation[0].lower(), masked, item[0])), None)
+            if changed:
+                prop_name = changed[3]['name']
+                raise EnglishError(f'Changing historical {prop_name} with this operation is unsupported; use an effective-dated Set.')
         return selected
 
     def rewrite_current_accesses(line):
@@ -765,6 +797,8 @@ def _expand(source, declarations, chapter, named, at):
             property_ = find_property(plain_write.group(1).strip(), plain_write.group(2))
             if property_:
                 form = stripped[:-1] + ', effective on the date "2026-01-01".'
+                if ' effective on ' in stripped:
+                    form = re.sub(r'(?i),?\s+effective on ', ', effective on ', stripped)
                 raise EnglishError(
                     f'Changing historical {property_["name"]} needs an effective date.',
                     hint=f'Say when it takes effect: {form}', teach="sentence_form",

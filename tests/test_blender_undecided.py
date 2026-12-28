@@ -430,5 +430,41 @@ class DeliberateAnswers(unittest.TestCase):
         self.assertIn("These are decisions, not guarantees.", render_certificate(certificate))
 
 
+class LookAheadInOtherPlacesTests(unittest.TestCase):
+    """An option of "Look ahead" that asks an open question is not taken, wherever the "Look ahead" stands."""
+
+    WORLD = """EnglishScript 1.41.
+A tray has an amount (number).
+There is a tray called Tin whose amount is 0.
+It is undecided whether:
+  Weekends count.
+Until decided:
+  Say "wrong".
+"""
+    LOOK = """  Look 1 step ahead, giving the act (text, if any) and the score (number, if any):
+    Option "wait" does nothing.
+    Option "go":
+      If weekends count:
+        Set Tin's amount to 3.
+    Score by Tin's amount.
+    Search at most 10 states.
+"""
+
+    def test_in_an_example(self):
+        program = compile_source(self.WORLD + 'Example "Looking":\n' + self.LOOK + '  Expect the act to be "wait".\n')
+        self.assertEqual([run.status for run in program.test_report().runs], ["passed"])
+
+    def test_when_the_program_starts(self):
+        said = []
+        compile_source(self.WORLD + "When the program starts:\n" + self.LOOK
+                       + '  Say the act or else "none".\n').run(out=said.append)
+        self.assertEqual(said, ["wait"])
+
+    def test_a_suppose_in_an_example_still_may_not_ask(self):
+        with self.assertRaisesRegex(EnglishError, "nothing is real"):
+            compile_source(self.WORLD + 'Example "Supposing":\n  Suppose:\n    If weekends count:\n'
+                           "      Set Tin's amount to 3.\n  Expect Tin's amount to be 0.\n")
+
+
 if __name__ == "__main__":
     unittest.main()

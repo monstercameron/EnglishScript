@@ -565,7 +565,7 @@ Let diff be the differences from before to the world.
 '''
         with self.assertRaises(EnglishError) as ctx:
             compile_source(ordinary_patch_src).run(out=lambda *_: None)
-        self.assertIn("reactive callbacks", ctx.exception.message)
+        self.assertIn("no longer match the values put back", ctx.exception.message)
 
     def test_try_rollback_of_pure_step_clears_record_and_allows_retry(self):
         rollback_src = '''An order has a total (number).

@@ -288,10 +288,10 @@ def _asks_at(line):
 def _step_waits(line):
     asks = _asks_at(line)
     return EnglishError(
-        "A reversible step cannot ask, because the answer takes time and other strands could change the world "
-        "in between. Ask before the step." if asks else
-        "A reversible step cannot wait or pause while running, because concurrent strands could change the world in between.",
-        asks or line, teach="strands")
+        "A reversible step cannot ask, because the answer takes time, and other work could change things meanwhile."
+        if asks else
+        "A reversible step cannot wait or pause while running, because other work could change things meanwhile.",
+        asks or line, teach="strands", hint="Ask before the step." if asks else "Wait before the step, or after it.")
 
 
 def compile_step(c, s):
@@ -545,8 +545,9 @@ def _check_no_outer_linear_consume(c, sym_body, linear_types, context_label, fal
                 continue
             if arg.__class__.__name__ == "SVar" and arg.slot not in local_slots:
                 raise EnglishError(
-                    f'The single-use value "{arg.name}" cannot be consumed inside {context_label}, because undo cannot un-consume it.',
+                    f'"{arg.name}" can be used only once, so it cannot be consumed inside {context_label}: undoing can\'t make it unused again.',
                     node.line or fallback_line,
+                    hint=f'Use "{arg.name}" before the step, or make a new one inside it.',
                     teach="fit",
                 )
 
@@ -556,8 +557,9 @@ def _check_compensator_linearity(c, comp, linear_types):
     if consuming_roles:
         role_list = ", ".join(f'"{r}"' for r in consuming_roles)
         raise EnglishError(
-            f'A compensation for "{comp.target_proc.verb}" cannot have a consuming role ({role_list}), because the argument was already consumed before undo.',
+            f'A compensation for "{comp.target_proc.verb}" cannot use up {role_list}: "{comp.target_proc.verb}" has already used it.',
             comp.line,
+            hint='Take "consuming" out of the brackets here.',
             teach="verb_roles",
         )
     if linear_types:
@@ -565,8 +567,9 @@ def _check_compensator_linearity(c, comp, linear_types):
         for param in comp.params:
             if _type_contains_linear(c, param.type, linear_types):
                 raise EnglishError(
-                    f'A compensation for "{comp.target_proc.verb}" cannot take the single-use value "{param.name}", because a step cannot keep a copy of it for undo.',
+                    f'"{param.name}" can be used only once, so there is no copy of it left for a compensation of "{comp.target_proc.verb}".',
                     comp.line,
+                    hint="Give the verb a role that says which one it was, such as a number or a name, and use that here.",
                     teach="fit",
                 )
         if comp.comp_proc is not None:
@@ -834,6 +837,7 @@ def check_steps(c):
                     raise EnglishError(
                         f'This step can set off the reaction on line {rline}, which {stays[0]} on line {stays[1].number} and has no compensation.',
                         step_line,
+                        hint='Do that in a verb, and say how to take it back: "To compensate for <doing it>:".',
                         teach="capability",
                     )
 
@@ -906,6 +910,7 @@ def check_steps(c):
                     f'Verb "{callee.verb}" waits while running, and a reversible step cannot wait.',
                     call_line or step_line,
                     teach="strands",
+                    hint="Do that before the step, or after it.",
                 )
             if getattr(callee, "actual_ends", None) is not None:
                 raise EnglishError(

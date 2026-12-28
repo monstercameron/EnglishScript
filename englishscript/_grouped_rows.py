@@ -67,19 +67,21 @@ def declared(lines):
 def _pattern(line):
     entry = _ENTRY.fullmatch(line.text.strip())
     if not entry or line.children:
-        raise EnglishError('A grouped table starts with an indented "Each entry reads ..." pattern.', line)
+        raise EnglishError("The first line under this heading says how each row is written.", line,
+                           hint='For example: Each entry reads "{service} at {hour}".')
     pattern = entry[1][1:-1].replace('""', '"')
     fields, out, position = [], [], 0
     for match in _FIELD.finditer(pattern):
         field = _words(match[1])
         if field in fields:
-            raise EnglishError(f'Grouped row pattern lists the "{field}" field more than once.', line)
+            raise EnglishError(f'"{{{field}}}" is listed twice.', line, hint="Give each part of the row its own name.")
         fields.append(field)
         out.append(re.escape(pattern[position:match.start()]) + _VALUE)
         position = match.end()
     if not fields:
-        raise EnglishError("A grouped row pattern needs at least one field in braces.", line)
-    return fields, re.compile("".join(out) + re.escape(pattern[position:]), re.IGNORECASE)
+        raise EnglishError("This says nothing that differs from row to row.", line,
+                           hint='Put each part that differs in braces, such as "{service} at {hour}".')
+    return fields, re.compile("".join(out) + re.escape(pattern[position:]), re.IGNORECASE), pattern
 
 
 def build(line, header):
@@ -87,44 +89,51 @@ def build(line, header):
     table = _table(header)
     low, high = int(header["low"]), int(header["high"])
     if low < 1 or high < low:
-        raise EnglishError(f"Grouped table bounds must satisfy 1 <= minimum <= maximum; got {low} to {high}.", line)
+        raise EnglishError(f'"{low} to {high}" goes from a smaller number of rows to a larger one, and starts at 1 or more.',
+                           line, hint=f'For example: "give 1 to {max(high, 1)}".')
     if not line.children:
-        raise EnglishError(f'Grouped table "{table.name}" has no row pattern or groups.', line)
-    fields, row = _pattern(line.children[0])
+        raise EnglishError(f"The {table.name} have no rows.", line,
+                           hint='Say how a row is written, such as: Each entry reads "{service} at {hour}". '
+                                f'Then list the rows for each {table.key}.')
+    fields, row, pattern = _pattern(line.children[0])
     numbered = header["key_type"].lower() == "number"
     types, keys, rows = {}, set(), []
     for group in line.children[1:]:
         found = _GROUP.fullmatch(group.text.strip())
         if not found:
-            raise EnglishError(f'Expected a "For <key>:" group in grouped table "{table.name}".', group)
+            raise EnglishError(f"This line doesn't say which {table.key} the next rows are for.", group,
+                               hint=f"For example: {'For 3:' if numbered else 'For ' + chr(34) + 'Main Street' + chr(34) + ':'}")
         key = found[1]
         if numbered == key.startswith('"'):
-            kind = "a number" if numbered else "quoted text"
-            raise EnglishError(f'The key for grouped table "{table.name}" must be {kind}.', group)
+            raise EnglishError(f"The {table.key} is {'a number' if numbered else 'a text'}, and {key} is "
+                               f"{'a text' if numbered else 'a number'}.", group,
+                               hint="Write it without quotes." if numbered else f'Write: For "{key}":')
         value = float(key) if numbered else key[1:-1].replace('""', '"')
         if value in keys:
-            raise EnglishError(f'Grouped table "{table.name}" lists key {key} more than once.', group)
+            raise EnglishError(f"{key} is listed twice.", group, hint=f"Put all the rows for {key} in one place.")
         keys.add(value)
         for entry in group.children:
             written = entry.text.strip()
             if not written.endswith(".") or entry.children:
-                raise EnglishError(f'Grouped row in "{table.name}" must end with a period: {written}', entry)
+                raise EnglishError("A row is one sentence, so it ends with a period.", entry)
             parsed = row.fullmatch(written[:-1])
             if not parsed:
-                raise EnglishError(
-                    f'Grouped row does not match its declared pattern in "{table.name}": {written}', entry)
+                raise EnglishError(f'This row isn\'t written as "{pattern}".', entry,
+                                   hint="Each part in braces is a number or a text in quotes, and the other words "
+                                        "stay as they are.")
             for field, part in zip(fields, parsed.groups()):
                 part_type = "text" if part.startswith('"') else "number"
                 if types.setdefault(field, part_type) != part_type:
-                    raise EnglishError(f'Grouped field "{field}" changes type in table "{table.name}".', entry)
+                    raise EnglishError(f"The {field} is a {part_type} here and a {types[field]} in a row above.", entry,
+                                       hint=f"Write every {field} the same way, all in quotes or all as numbers.")
             properties = " and ".join(f"whose {name} is {part}"
                                       for name, part in [(table.key, key), *zip(fields, parsed.groups())])
             rows.append((f'There is a new {table.row_kind} called "{table.name} row {len(rows) + 1}" {properties}.',
                          entry))
         count = len(group.children)
         if not low <= count <= high:
-            raise EnglishError(f'Grouped table "{table.name}" key {key} has {count} '
-                               f'{"row" if count == 1 else "rows"}; expected {low} to {high}.', group)
+            raise EnglishError(f"{key} has {count} {'row' if count == 1 else 'rows'}, and the heading says "
+                               f"{low} to {high}.", group, hint="Change the rows, or change the numbers in the heading.")
     declarations = [f'a {table.key} ({header["key_type"].lower()})']
     declarations += [f"a {field} ({types[field]})" for field in fields if field in types]
     return [(f"A {table.row_kind} has {' and '.join(declarations)}.", line), *rows]

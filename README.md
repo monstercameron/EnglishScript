@@ -406,6 +406,7 @@ Types are `number`, `money`, `text`, `percent`, `yes or no`, `date`, `time`, mea
 | `examples/todo.english` | A to-do list at the command line that saves to a file: asking, files, `Try`, making and removing things. |
 | `examples/web_todo.english` | A to-do list for the web, with tags, stars, editing in place, finding, and putting back what was removed. Its work is divided among four chapters of the book in `examples/tasks/`, and what the page shows is kept true by sentences beginning `Keep`. |
 | `examples/almanac.english` | A program put together from the chapters of a book: `examples/almanac/` holds a calendar, Roman numerals and the feasts of the year. |
+| `examples/night_market.english` | Two evenings at a market, told by five chapters: gusts that set off reactions, a race paid for from an allowance, a reading corrected a day late, a forecast, an undo and a question left for a person. |
 | `examples/web_almanac.english` | The same chapters set out as a web page: a menu of years, a table of feasts and a link. |
 | `examples/triage.english` | Sorting the post: a model judges which team each letter belongs to and how upset the customer is, and the program decides in three bands. It replays recorded answers with `--model replay:examples/triage_answers.txt`, and with no model it keeps every letter for a person. |
 | `examples/web_counters.english` | Three counters on one page, built by one verb: how to make several of something, and keep what a program is about apart from how it is shown. |

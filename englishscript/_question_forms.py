@@ -8,12 +8,17 @@ _ANSWER = re.compile(
     r"^(?P<indent>[ \t]+)Answer with (?P<type>.+?)\.\s*$", re.IGNORECASE
 )
 _PARAMETER = re.compile(
-    r"(?P<connector>\b(?:for|at|by|with|from|to|of|on|in)\s+)"
+    r"(?P<connector>\b(?:about|against|as|at|by|for|from|into|of|on|onto|over|through|to|toward|towards|under|upon|with)\s+)"
     r"(?P<article>a|an|the) (?P<name>[A-Za-z][A-Za-z0-9 ]*?) "
     r"\((?P<type>[^()]*)\)(?P<suffix>(?: [^()]*)*)$",
     re.IGNORECASE,
 )
 _WORD = re.compile(r"[A-Za-z][A-Za-z0-9'-]*")
+_VALUE = re.compile(r"\b(?:a|an|the) [A-Za-z][A-Za-z0-9 ]*? \([^()]*\)", re.IGNORECASE)
+
+
+def _starts_with_link(tail):
+    return _PARAMETER.match(tail) is not None
 
 
 def _outside_quotes(text, transform):
@@ -91,8 +96,10 @@ def _parse_question(phrase):
         suffix = slot.group("suffix") or ""
         binder = f"{slot.group('article')} {slot.group('name')} ({slot.group('type')}){suffix}"
         call_prefix = verb
-        call_replacement = f"the {_result_name(call_prefix)} of"
+        call_replacement = f"the {_result_name(call_prefix)}" + ("" if _starts_with_link(tail) else " of")
         signature_tail = f"{prefix} {connector}{binder}".strip()
+    elif _VALUE.search(tail):
+        raise ValueError('A value given to a "Who" question follows a linking word, such as "for", "with" or "from".')
     else:
         call_prefix = f"{verb} {tail}"
         call_replacement = f"the {_result_name(call_prefix)}"
@@ -141,7 +148,7 @@ class Questions:
             tail, old, _ = _parse_question(_phrase(line))
         except ValueError as error:
             raise EnglishError(str(error), line) from error
-        role = f" of {tail}" if tail else ""
+        role = f" {tail}" if _starts_with_link(tail) else f" of {tail}" if tail else ""
         return f"To work out the {_result_name(old)} ({answer_type}){role}:"
 
     def _longest_first(self):

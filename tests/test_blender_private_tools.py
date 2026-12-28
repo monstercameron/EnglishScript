@@ -152,6 +152,31 @@ class PrivateToolTests(unittest.TestCase):
                  "Example \"x\":\n  Subtract $9 from Ann's balance.\n")
         self.assertIn("never less than $0.", compile_source(ruled).test_report().runs[0].problem.message)
 
+    def test_a_proof_names_a_private_value_without_showing_it(self):
+        source = ('A guest has a private pin (number) and a tab (number).\n'
+                  'There is a guest called Ada whose pin is {pin} and whose tab is 0.\n'
+                  "In every case, Ada's pin is at most 100.\n"
+                  'To weigh a limit (number):\n'
+                  "  If Ada's pin is more than 5000:\n"
+                  '    In every case, the limit is at most 10.\n')
+
+        def proved(pin, folder, *options):
+            path, kept = Path(folder, "guest.english"), Path(folder, "cases.json")
+            path.write_text(source.format(pin=pin), encoding="utf-8")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                main(["--prove", "--write-cases", str(kept), *options, str(path)])
+            written = json.loads(kept.read_text(encoding="utf-8"))
+            del written["source_sha256"]
+            return out.getvalue().replace(folder, "DIR"), written
+
+        with tempfile.TemporaryDirectory() as folder:
+            one, two = (proved(pin, folder) for pin in PINS)
+            self.assertEqual(one, two)
+            self.assertIn("Here Ada's pin is (private).", one[0])
+            self.assertIn("the limit is 100 and Ada's pin is (private)", one[0])
+            self.assertIn("Here Ada's pin is 4821.", proved(4821, folder, "--show-private")[0])
+
 
 if __name__ == "__main__":
     unittest.main()

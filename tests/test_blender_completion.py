@@ -42,7 +42,10 @@ def texts(found):
 
 class CompletionCase(unittest.TestCase):
     def assert_all_compile(self, source, found, folder=None, name=None):
+        row = source.split("\n")[found["line"] - 1]
         for entry in found["suggestions"]:
+            written = row[:entry["replace"]["start"] - 1] + entry["insert"]
+            self.assertTrue(entry["lines"][0].startswith(written), (written, entry["lines"][0]))
             program = with_sentence(source, found["line"], entry["lines"], found["skipped_lines"])
             compile_source(program, folder, name)
 
@@ -248,6 +251,45 @@ class UnfinishedForms(unittest.TestCase):
         at = _Position(source, 2, None)
         self.assertIsNone(at.settle(None, None, None))
         self.assertEqual(at.skipped, [])
+
+
+class Marks(CompletionCase):
+    def test_a_mark_that_touches_the_word_before_it(self):
+        for source, line, mark in (("A knight has a courage (number) and a purse (money", 1, ")"),
+                                   (WORLD + "Say Smaug", AT, "'s")):
+            found = complete(source, line, **BUDGET)
+            entry = next(entry for entry in found["suggestions"] if entry["text"] == mark)
+            end = len(source.split("\n")[-1]) + 1
+            self.assertEqual((entry["insert"], entry["replace"]["start"], entry["replace"]["end"]), (mark, end, end))
+            self.assert_all_compile(source, found)
+
+    def test_what_is_written_always_begins_the_sentence_that_compiles(self):
+        for written in ("Say Smaug ", "Say Smaug's"):
+            found = complete(WORLD + written, AT, **BUDGET)
+            self.assertTrue(found["suggestions"], written)
+            self.assert_all_compile(WORLD + written, found)
+
+
+class InsideAVerb(CompletionCase):
+    SOURCE = ('An account has a balance (money).\n'
+              'To charge an account by a late fee (money):\n'
+              '  ')
+
+    def test_taking_from_what_the_verb_was_given(self):
+        for written, wanted in (("Subtract the ", "late fee"), ("Subtract the late fee ", "from"),
+                                ("Subtract the late fee from ", "account")):
+            found = complete(self.SOURCE + written, 3, **BUDGET)
+            self.assertIn(wanted, texts(found), written)
+            self.assert_all_compile(self.SOURCE + written, found)
+
+
+class Definitions(CompletionCase):
+    def test_the_next_word_of_a_definition(self):
+        for written, wanted in (("A customer ", "has"), ("A customer has a ", "gadget"), ("A mood is ", "one"),
+                                ("To greet a ", "gadget")):
+            found = complete(written, 1, **BUDGET)
+            self.assertIn(wanted, texts(found), written)
+            self.assert_all_compile(written, found)
 
 
 class DroppedText(unittest.TestCase):

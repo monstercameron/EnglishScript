@@ -20,6 +20,8 @@ HEADER = "Use structured English."
 VERSION_HEADER = re.compile(r"^EnglishScript\s+[0-9]+\.[0-9]+\.$", re.I)
 GROUP = re.compile(r"^(An? (?:(?!called )[\w]+ )+?)(has|starts with|is a record with):$")
 START = "When the program starts:"
+OWN_SENTENCE = re.compile(r"(?i:there is|if|for|repeat|while|try|to|whenever|together|let|say|set|add|remove|print|show|"
+                          r"expect|example|use) .*|(?i:an?) (?:[\w-]+ )+?(?:has|can be|is|starts with)\b.*")
 SHORT_EXIT = re.compile(r'^( *)If ((?:"(?:\\.|[^"\\])*"|[^"])+?), (stop\.|answer (.+?)(?:\.|(?<="))|finish with:)$')
 
 
@@ -148,6 +150,8 @@ def unfold(source):
         entries = []
         while i < len(lines) and lines[i].startswith(" "):
             entry = lines[i].strip()
+            if OWN_SENTENCE.fullmatch(entry):
+                raise _not_an_entry(line, entry)
             entries.append(entry[:1].lower() + entry[1:])
             i += 1
         if not entries and i < len(lines) and lines[i].startswith("\t"):
@@ -166,12 +170,25 @@ def unfold(source):
     return "\n".join(out) + "\n"
 
 
+def _not_an_entry(heading, entry):
+    owner, action = GROUP.fullmatch(heading).groups()
+    kind = owner.strip()
+    listed = {"has": f"what {kind[0].lower() + kind[1:]} has", "is a record with": "the fields of the record",
+              "starts with": f"what {kind[0].lower() + kind[1:]} starts with"}[action]
+    error = EnglishError(f"This is a sentence of its own, but it is indented with {listed}.",
+                         hint="Start it at the left edge.", teach="indent", fix=entry)
+    error.sentence, error.heading = entry, heading
+    return error
+
+
 def _locate_sentence(error, source, unit):
-    sentence = getattr(error, "sentence", None)
+    sentence, heading = getattr(error, "sentence", None), getattr(error, "heading", None)
     if error.line is not None or not sentence:
         return
     for number, text in enumerate(source.splitlines(), 1):
-        if text.strip() == sentence:
+        if heading is not None:
+            heading = None if _strip_comment(text).rstrip() == heading else heading
+        elif _strip_comment(text).strip() == sentence:
             error.line = Line(number, sentence, len(text) - len(text.lstrip()), unit=unit)
             return
 

@@ -70,7 +70,6 @@ Example "two loaves":
 Example "pressing the button twice, then paying":
   Set Amount's wording to "3".
   Now Buy Loaf is pressed.
-  Now Buy Loaf is not pressed.
   Now Buy Loaf is pressed.
   Expect Notice's wording to be "There are only 2 of Loaf.".
   Now Pay is pressed.

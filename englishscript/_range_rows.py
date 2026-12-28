@@ -185,7 +185,8 @@ class Tables:
             written = sentence.removesuffix(".")
             found = pattern.fullmatch(written)
             if not found or child.children:
-                raise EnglishError(f"This row of the {plural} does not match their pattern: {written}", child)
+                raise EnglishError(f"This row isn't written as {_ENTRY.match(entry.text.strip())[1]}.", child,
+                                   hint="Each part in braces is a value, and the other words stay as they are.")
             raw = {name: value.strip() for name, value in zip(names, found.groups())}
             try:
                 row = {name: _literal_for(types[name], value, self.ranges) for name, value in raw.items()}
@@ -197,8 +198,8 @@ class Tables:
                     low, high = re.fullmatch(r"(.+?)\s+through\s+(.+)", raw[name], re.I).groups()
                     number = r"\s*-?\d+(?:\.\d+)?\s*"
                     if re.fullmatch(number, low) and re.fullmatch(number, high) and Fraction(low) > Fraction(high):
-                        raise EnglishError(f"A closed range must start at or before it ends: {raw[name]}.", child,
-                                           teach="comparison")
+                        raise EnglishError(f'"{raw[name]}" starts after it ends.', child, teach="comparison",
+                                           hint=f"Put the smaller one first: {high.strip()} through {low.strip()}.")
                     span = self.ranges[self._element(type_[len("closed range of "):].strip())]
                     row[name] = (f"(a {span} whose lower endpoint is {low.strip()} "
                                  f"and whose upper endpoint is {high.strip()})")

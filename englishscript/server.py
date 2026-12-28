@@ -1460,9 +1460,9 @@ class Server:
         items = []
         for entry in found["suggestions"]:
             what = WHAT_KIND.get(entry.get("what"), entry.get("what"))
-            span = doc.text.range(number, found["replace"]["start"] - 1, col)
+            span = doc.text.range(number, entry["replace"]["start"] - 1, col)
             items.append({"label": entry["text"], "kind": ITEM_KIND.get(what, 14), "detail": entry["lines"][0].strip(),
-                          "sortText": f"{len(items):03}", "textEdit": {"range": span, "newText": entry["text"]}})
+                          "sortText": f"{len(items):03}", "textEdit": {"range": span, "newText": entry["insert"]}})
         return items
 
     def name_items(self, doc, number, prefix, context):

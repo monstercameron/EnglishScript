@@ -34,7 +34,7 @@ def read_record(path):
         return {"version": 1, "decisions": {}}
     try:
         found = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(found.get("decisions"), dict):
+        if not isinstance(found, dict) or not isinstance(found.get("decisions"), dict):
             raise ValueError("it has no table of decisions")
         for identity, decision in found["decisions"].items():
             if not {"question", "choice", "means", "add", "inside", "about", "depends_on"} <= set(decision):

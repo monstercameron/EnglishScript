@@ -106,10 +106,13 @@ class Tables:
         self.secondary = []
         for line, table, column, alias in self.indexes:
             if table not in headed:
-                raise EnglishError(f'The table "{table}" must be declared before it can be indexed.', line)
+                raise EnglishError(f'No table here is called "{table}".', line,
+                                   hint="The tables here are: " + ", ".join(sorted(headed)) + "." if headed else
+                                        "Write the table first, then this sentence.")
             name = alias or f"{table} {column} index"
             if name in self.names:
-                raise EnglishError(f'The name "{name}" is already used for a table or index.', line)
+                raise EnglishError(f'"{name}" already means something here, so "the {name}" would mean two things.', line,
+                                   hint=f'Choose another name: "The <name> indexes the {table} by {column}."')
             self.names.add(name)
             self.secondary.append((line, table, column, name))
 
@@ -140,27 +143,36 @@ class Tables:
         name, row_kind = _words(header["name"]), _words(header["row_kind"])
         columns = _columns(header["columns"], self.measures, line)
         if row_kind not in self.kinds:
-            raise EnglishError(f'The row kind "{row_kind}" needs a finite whole-number range declaration.', line)
+            raise EnglishError(f'"{row_kind}" doesn\'t say which numbers the rows have.', line,
+                               hint=f"Say it above the table, such as: A {row_kind} is a whole number from 1 through 3.")
         low, high = self.kinds[row_kind]
         if low < 0 or high < low or high - low > 10000:
-            raise EnglishError(f"The bounds for {row_kind} must be a finite, nonnegative whole-number range.", line)
+            raise EnglishError(f"A {row_kind} goes from {low} through {high}, and rows are numbered from 0 or more, "
+                               "upwards, with at most 10,000 steps.", line)
         rows = []
         for child in line.children:
             row = re.fullmatch(r"(\d+)\s+gives\s+(.+?)\.", child.text.strip())
             if not row or child.children:
                 raise EnglishError(
-                    f'The {name} table has a row that does not start with a whole-number row key and "gives".', child)
+                    f'A row of the {name} says what its number "gives", and this one doesn\'t.', child,
+                    hint=f"Write: {low} gives {' and '.join(f'<{one}>' for one in _column_names(', '.join(columns)))}.")
             values = _split_values(row[2])
             if len(values) != len(columns):
-                raise EnglishError(f"The row {row[1]} gives {len(values)} values for {len(columns)} columns.", child)
+                raise EnglishError(f"This row gives {len(values)} {'value' if len(values) == 1 else 'values'}, and the "
+                                   f"heading names {len(columns)}: {_listed(_column_names(', '.join(columns)))}.", child,
+                                   hint='Give one value for each, joined with "and".')
             rows.append((row[1], values, child))
         row_keys = {int(key) for key, _, _ in rows}
         expected = set(range(low, high + 1))
         if row_keys != expected:
             missing = sorted(expected - row_keys)
-            detail = (f"missing row {missing[0]}" if missing
-                      else f"row {sorted(row_keys - expected)[0]} is outside the declared range")
-            raise EnglishError(f"The {name} table does not cover its {row_kind} range: {detail}.", line)
+            extra = None if missing else sorted(row_keys - expected)[0]
+            raise EnglishError(f"The {name} have no row for {missing[0]}, and a {row_kind} goes from {low} through {high}."
+                               if missing else f"The {name} have a row for {extra}, but a {row_kind} goes from {low} "
+                                               f"through {high}.", line,
+                               hint=f"Add: {missing[0]} gives "
+                                    f"{' and '.join(f'<{one}>' for one in _column_names(', '.join(columns)))}."
+                               if missing else f"Take out the row for {extra}, or change where the {row_kind} ends.")
         return columns, rows
 
     def _indexes(self, line, table, columns, rows, heading=None):
@@ -170,7 +182,8 @@ class Tables:
             if indexed != table:
                 continue
             if column not in names:
-                raise EnglishError(f'The "{column}" column is not declared in the {table} table.', written)
+                raise EnglishError(f'The {table} have no column called "{column}".', written,
+                                   hint=f"The columns are: {', '.join(names)}.")
             position = names.index(column)
             sentences.append((f"The {name} are {heading or _listed(columns)}, in that order:", line))
             for _, values, row in rows:

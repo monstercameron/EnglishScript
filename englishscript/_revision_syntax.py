@@ -183,6 +183,15 @@ def _body(lines):
     return textwrap.dedent('\n'.join(output)).strip()
 
 
+def _take_up(world, line):
+    """End the turn that changed a revision: the strand that asked for the change goes on with the
+    versions now in force, and every other strand keeps the ones it has used."""
+    strand = world.strands.current if world.strands is not None else None
+    if strand is not None:
+        strand.revision_pins.clear()
+    world.settle(line)
+
+
 def _mutating_step(compiler, s, target, revision, action):
     from .prover import SRevisionAction
     compiler.record_effect('revision', s.line)
@@ -196,7 +205,7 @@ def _mutating_step(compiler, s, target, revision, action):
         error = action(env.world)
         if error:
             raise EnglishError(str(error), line, stage='run', recoverable=True, teach='promise_broken')
-        env.world.settle(line)
+        _take_up(env.world, line)
 
     step.sym = SRevisionAction(target, revision, line)
     return step
@@ -251,7 +260,7 @@ def _replayed_install(compiler, s, candidate):
         error = install(world)
         if error:
             raise EnglishError(str(error), spec.line, stage='run', recoverable=True, teach='promise_broken')
-        env.world.settle(spec.line)
+        _take_up(world, spec.line)
 
     from .prover import SRevisionAction
     compiler.record_effect('revision', spec.line)
@@ -275,7 +284,8 @@ def _best_install(compiler, s):
         and slot_id_for_target(compiler, candidate.target) == slot_id
     }
     if not declared:
-        s.fail(f'No revision of "{verb}" is declared before this sentence.', teach='unknown')
+        s.fail(f'No revision of "{verb}" comes before this sentence, so there is nothing to choose from.',
+               hint='Write the revisions above it.', teach='unknown')
     spec = _replay.compile_block(compiler, s, None, slot_id, None, best=True)
     spec.candidates.extend((name, source, candidate.line.number) for name, (candidate, source) in declared.items())
 
@@ -293,7 +303,7 @@ def _best_install(compiler, s):
         error = _install_action(candidate, slot_id, source)(world)
         if error:
             raise EnglishError(str(error), spec.line, stage='run', recoverable=True, teach='promise_broken')
-        world.settle(spec.line)
+        _take_up(world, spec.line)
 
     from .prover import SRevisionAction
     compiler.record_effect('revision', spec.line)
@@ -638,5 +648,5 @@ def finalize(compiler):
                     or bool(getattr(target_proc, 'actual_unmocked_effects', None))
                 ):
                     raise EnglishError(
-                        f'"{target_proc.verb.capitalize()}" changes state or uses an external effect but has no authority rule in the constitution.',
+                        f'"{target_proc.verb.capitalize()}" changes things or does something outside the program, but has no authority rule in the constitution.',
                         candidate.line, stage='compile', teach='chapter')

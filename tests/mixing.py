@@ -3,9 +3,10 @@
 `python -m tests.mixing` runs every feature alone and every ordered pair, and prints each result that isn't listed
 in tests/test_mixing.py.
 `python -m tests.mixing --triples [--part 1/8]` runs triples, which takes much longer.
-`python -m tests.mixing --check again|agree|chapter|private [--triples] [--part 1/8] [--sample 100]` checks more about
+`python -m tests.mixing --check again|agree|chapter|example|private [--triples] [--part 1/8] [--sample 100]` checks more about
 the same programs: that each does the same every time and under another hash seed, that the compiler, the linter and
---check agree, that its definitions can stand in a chapter, and that a private number in it can't be told from outside.
+--check agree, that its definitions can stand in a chapter, that
+its steps do the same in an Example, and that a private number in it can't be told from outside.
 """
 
 from __future__ import annotations
@@ -314,7 +315,9 @@ def program_of(names, table=False):
     if table:
         replies = ("The model replies:", '  "7".') if "opinion" in names else ()
         steps = ("Let the tried cases be a list of 1, 2.", 'Example "Carried" for each tried case in the tried cases:',
-                 *indented((*replies, *piece.steps, f"Expect {piece.value} to be 7.")))
+                 *indented((*replies, *piece.steps, f"Expect {piece.value} to be 7.", f"Say {piece.value}.",
+                            'Expect what is said to contain "7".', 'Fail because "mixed".',
+                            'Expect that to fail because "mixed".')))
     return heading(names) + START + "\n".join((*piece.top, *steps)) + "\n"
 
 
@@ -449,6 +452,16 @@ def chapter(names):
     return f"{kind} {without_places(detail)}, but with a chapter {found[0]} {without_places(found[1])}"
 
 
+def example(names):
+    """What runs in a program holds in both cases of an "Example", and what is refused is refused there too."""
+    kind, detail = result_of(names)
+    found = result_of(names, table=True)
+    same = kind == found[0] and without_places(detail) == without_places(found[1])
+    if kind == "wrong" or same or detail.startswith("wrong"):
+        return None
+    return f"{kind} {detail}, but in an Example {found[0]} {found[1]}"
+
+
 SAFE = """A white vault has a private code (number) and a private tally (number).
 There is a white vault called White Safe whose code is SECRET and whose tally is 0.
 There is a tray called White Tray whose amount is 0."""
@@ -487,7 +500,7 @@ def private(names):
     return "; ".join(faults) or None
 
 
-CHECKS = {"again": again, "agree": agree, "chapter": chapter, "private": private}
+CHECKS = {"again": again, "agree": agree, "chapter": chapter, "example": example, "private": private}
 
 
 def under_seeds(programs, seeds=("1", "2")):

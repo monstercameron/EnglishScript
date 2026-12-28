@@ -1222,6 +1222,8 @@ def _run_guarded_revision(world, slot, slot_id: str, revision: int, arguments, *
         raise
     except _RevisionRuntimeFailure as failure:
         restore()
+        if strand is not None:
+            strand.revision_pins.pop(slot_id, None)
         if world.replaying:
             raise _RevisionRuntimeFailure(f'used "{slot_id}", which {failure.detail}', teach=failure.teach) from None
         if is_trial:
@@ -1274,8 +1276,6 @@ def _dispatch_slot(world, slot, slot_id: str, arguments, *, nested: bool, strand
         trial.total_calls += 1
         use_trial = _select_trial_bucket(slot_id, trial, trial.total_calls) < trial.share_percent
         if use_trial:
-            if strand is not None:
-                strand.revision_pins[slot_id] = trial.trial_rev
             restore_base = world.imagined(world.globals)
             base_ok = True
             base_result = None
@@ -1301,8 +1301,6 @@ def _dispatch_slot(world, slot, slot_id: str, arguments, *, nested: bool, strand
             else:
                 trial.differences += 1
             return trial_result
-        if strand is not None:
-            strand.revision_pins[slot_id] = slot.active_rev
         return _run_guarded_revision(
             world, slot, slot_id, slot.active_rev, arguments,
             nested=nested, strand=strand, is_trial=False,

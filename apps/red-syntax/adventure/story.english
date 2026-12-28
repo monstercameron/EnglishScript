@@ -585,3 +585,13 @@ Example "A name takes seven letters and gives them back":
   Type the nickname with "b".
   Expect Journey's trainer to be "".
   Expect Journey's mode to be custom naming.
+
+Example "Seven grass steps are allowed and eight are not":
+  Set Story's grass steps to 0.
+  Add 7 to Story's grass steps.
+  Expect Story's grass steps to be 7.
+  Add 1 to Story's grass steps.
+  Expect that to fail because of a broken rule.
+  Set Story's grass steps to 0.
+  Subtract 1 from Story's grass steps.
+  Expect that to fail because of a broken rule.

@@ -2116,6 +2116,15 @@ def stage_chapter_restore(world, chapter_key: str, target_rev: int) -> str | Non
     return None
 
 
+def _carry_history(world, old_rules, new_rules):
+    """What the old rules about the past remember goes on to the same rules of the new revision."""
+    new_ids = {rule.text: id(rule) for rule in new_rules if hasattr(rule, "remember")}
+    carried = {id(rule): new_ids[rule.text] for rule in old_rules if rule.text in new_ids}
+    world.past.update({(carried[rule_id], serial): past for (rule_id, serial), past in world.past.items()
+                       if rule_id in carried})
+    world.keeps_history = world.keeps_history or bool(new_ids)
+
+
 def _apply_chapter_data(world, cslot: ChapterSlot, data: ChapterRevisionData):
     old_data = cslot.revisions[cslot.active_rev]
     old_unit = cslot.unit
@@ -2156,6 +2165,7 @@ def _apply_chapter_data(world, cslot: ChapterSlot, data: ChapterRevisionData):
                 slot.defaults[fname] = lambda _w, _f, dv=default_val: dv
 
     for kname, rules in data.rules_by_kind.items():
+        _carry_history(world, world.rules.get(kname, ()), rules)
         world.rules[kname] = list(rules)
     chapter_kinds = set(data.kind_shapes)
     world.unique_rules = [u for u in world.unique_rules if u[0] not in chapter_kinds] + list(data.unique_rules)
@@ -2207,6 +2217,7 @@ def _apply_chapter_data(world, cslot: ChapterSlot, data: ChapterRevisionData):
                         hint="None of the chapter's verbs, reactions, or shapes were switched because an existing thing broke a rule.",
                         teach="rule_broken",
                     )
+            world.remember(thing)
 
     cslot.revisions[data.rev_id] = data
     cslot.active_rev = data.rev_id

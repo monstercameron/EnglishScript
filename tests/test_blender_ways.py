@@ -187,5 +187,80 @@ Until decided, if they disagree:
         self.assertEqual([item["sentence"] for item in chosen.choices], [decided("working days").strip()])
 
 
+FEE = "It is undecided how to work out the fee (money) for an order (money):\n"
+NOT_BELOW = "    This value works only when the order is at least $0.\n"
+AT_MOST = "    By the end, the answer is at most $5.\n"
+FLAT = "    By flat, use $1.\n"
+WHOLE = "    By whole, use the order.\n"
+COUNTED = """    By counted:
+        Let total be $0.
+        Repeat 3 times:
+            Each time round, total is at least $0 and total is at most $30.
+            If total is less than $20:
+                Set total to total + $10.
+        The answer is total.
+"""
+AGREEING = 'Until decided, if they disagree:\n    Say "A person decides.".\n'
+ASKED = 'If the fee for $5 is at most $5:\n    Say "fine".\n'
+PICK = "It is decided that the fee is worked out by {}.\n"
+
+
+class WayPromises(unittest.TestCase):
+    refused = Ways.refused
+
+    def test_every_open_way_keeps_the_promises(self):
+        capped = "    By capped:\n        If the order is more than $5:\n            The answer is $5.\n" \
+                 "        The answer is the order.\n"
+        self.assertEqual(output(FEE + NOT_BELOW + AT_MOST + FLAT + capped + AGREEING + ASKED), ["fine"])
+
+    def test_a_way_that_breaks_a_promise_is_named_whichever_it_is(self):
+        for ways in (FLAT + WHOLE, WHOLE + FLAT):
+            self.refused(FEE + AT_MOST + ways + AGREEING + ASKED, "If the fee is worked out by whole:",
+                         "by the end")
+        for ways in (FLAT + COUNTED, COUNTED + FLAT):
+            self.refused(FEE + AT_MOST + ways + AGREEING + ASKED, "If the fee is worked out by counted:",
+                         "it breaks")
+
+    def test_once_decided_only_the_chosen_way_must_keep_it(self):
+        source = FEE + AT_MOST + FLAT + WHOLE + AGREEING + ASKED
+        self.assertEqual(output(source + PICK.format("flat")), ["fine"])
+        with self.assertRaises(EnglishError) as caught:
+            compile_source(source + PICK.format("whole"))
+        self.assertNotIn("If the fee", caught.exception.message)
+
+    def test_a_caller_may_rely_on_what_is_promised(self):
+        bill = "To work out the bill (money) for an order (money):\n    By the end, the answer is at most ${}.\n" \
+               "    The answer is (the fee for the order) * 2.\n"
+        source = FEE + AT_MOST + FLAT + "    By two, use $2.\n" + AGREEING
+        compile_source(source + bill.format(10))
+        self.refused(source + bill.format(9), "can't tell")
+
+    def test_every_open_way_meets_what_it_calls(self):
+        big = "To work out the big fee (money) for an order (money):\n" \
+              "    This value works only when the order is at least $100.\n    The answer is the order - $100.\n"
+        ways = FEE + FLAT + "    By big, use the big fee for the order.\n" + AGREEING + ASKED
+        self.refused(big + ways, "If the fee is worked out by big:", "at least $100")
+        self.assertEqual(output(big + ways + PICK.format("flat")), ["fine"])
+
+    def test_the_condition_is_asked_at_the_call(self):
+        self.refused(FEE + NOT_BELOW + FLAT + WHOLE + AGREEING + ASKED.replace("for $5", "for ($0 - $5)"),
+                     "works only when")
+
+    def test_what_stays_refused(self):
+        self.refused(FEE + FLAT + AT_MOST + WHOLE + AGREEING, "Promises go above the ways")
+        self.refused(FEE + "    This value never fails.\n" + FLAT + WHOLE + AGREEING, "can be promised")
+        self.refused(FEE + "    On success, the answer is $1.\n" + FLAT + WHOLE + AGREEING, "can be promised")
+        member = "A member has a confidential balance (money).\n" \
+                 "It is undecided how to work out the fee (money) for a member (member):\n"
+        for promise in ("    By the end, the answer is at most the member's balance.\n",
+                        "    This value works only when the member's balance is at least $0.\n"):
+            self.refused(member + promise + FLAT + "    By two, use $2.\n" + AGREEING, "private")
+
+    def test_the_certificate_does_not_vouch_for_one_way_alone(self):
+        for way, guaranteed in (("    By two, use $2.\n", ["By the end, the answer is at most $5."]), (WHOLE, [])):
+            certificate = build_certificate(FEE + AT_MOST + FLAT + way + AGREEING + ASKED)
+            self.assertEqual([item["claim"] for item in certificate.unconditional], guaranteed)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -49,6 +49,20 @@ def holds_private(compiler):
             or any(binding.protected for binding in compiler.globals.names.values()))
 
 
+def names_private_value(compiler, label):
+    """Whether what a label names, such as "Ada's pin" or "the secret code", is private."""
+    names = {field for kind in compiler.kinds.values() for field in kind.private_fields}
+    names |= {binding.name for binding in compiler.globals.names.values() if binding.protected}
+    return any(re.search(rf"(?<![\w-]){re.escape(name)}s?(?![\w-])", str(label), re.I) for name in names)
+
+
+def value_of(compiler, label, shown):
+    """How a tool shows the value a label has."""
+    if getattr(compiler, "show_private", False) or not names_private_value(compiler, label):
+        return shown
+    return PRIVATE
+
+
 def quiet(compiler, error):
     """The error, without the values it took from the run of a program with private information. The names
     the program gives its verbs, kinds and properties stay, as do its sentences and line numbers."""

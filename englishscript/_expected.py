@@ -62,6 +62,15 @@ def _refuse(line, message, hint=USAGE):
     raise EnglishError(message, line, first.col, last.end - first.col, hint, teach="expected_failure")
 
 
+def unfinished(c, s):
+    """Refuse a sentence that begins "Expect that" and doesn't go on with "to fail"."""
+    if not s.at_words(*FAILS[:2]) or c.scope.find(FAILS[1]) is not None:
+        return
+    at = next(at for at, word in enumerate(FAILS) if not s.toks[at].is_word(word))
+    s.fail(f'After "{s.line.text.strip()[:s.toks[at - 1].end - s.toks[0].col]}" comes "{FAILS[at]}".', s.toks[at],
+           hint=USAGE, teach="expected_failure")
+
+
 def alone(c, s):
     """The sentence where no other goes with it: refused, except while completion tries its words in an example."""
     line = s.line

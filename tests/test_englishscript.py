@@ -3543,6 +3543,17 @@ class GradesGroupsAndOneAnswer(Base):
         program = compile_source(WORLD + self.LEVELS + self.GROUP)
         self.assertEqual([len(getattr(step, "group", [step])) for step in program.steps][-2:], [3, 1])
 
+    def test_a_group_is_about_one_value_however_it_is_written(self):
+        source = ('To check a dragon:\n'
+                  '  Judge "Angry?" about %s and let the p (percent) be the chance.\n'
+                  '  Judge "Hungry?" about %s and let the q (percent) be the chance.\n'
+                  'Check Smaug.\n')
+        for one, other, together in (("the dragon", "dragon", True), ('"{the dragon\'s age}"', '"{dragon\'s age}"', True),
+                                     ("the dragon", "Smaug", False)):
+            with self.subTest(one=one, other=other):
+                _, calls = self.judged(source % (one, other), 0.5, judges=True)
+                self.assertEqual(len(calls), 1 if together else 2)
+
     def test_what_breaks_a_group(self):
         for source, expected in [
             ('Judge "A" about Smaug and let the x (percent) be the chance.\nSay 1.\n'

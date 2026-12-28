@@ -488,7 +488,8 @@ def _reject_external_effects(eff, line):
     if getattr(eff, "direct_asks_user", None) is not None:
         raise EnglishError('Inside "Look ahead:", a program cannot ask the user.', line, teach="counterfactual")
     if eff.direct_reads_beyond_calendar is not None:
-        raise EnglishError('Inside "Look ahead:", a program cannot read external sources.', line, teach="counterfactual")
+        raise EnglishError('Inside "Look ahead:", nothing is read from outside the program.', line, teach="counterfactual",
+                           hint='Read it before "Look ahead:", and use what was read inside.')
 
 
 def _tried_steps(each_steps, option_bodies, horizon, line, initial_checks=(), step_checks=()):

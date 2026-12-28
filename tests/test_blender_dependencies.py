@@ -128,7 +128,7 @@ If n is more than 1:
 
     def test_the_old_wording_names_the_new_one(self):
         self.refused("", "A loan's status must never depend on the applicant's nickname.\n",
-                     'says "may never depend on"')
+                     'write "may never depend on"')
 
     def test_routes_through_marks_groups_waits_and_relations(self):
         rows = 'The fees are charge, in that order:\n  "Al" has $1.\n  "Bo" has $2.\n'

@@ -65,7 +65,7 @@ Say "done".
 For each group of employees grouped by location:
   Say group's key.
 '''
-        with self.assertRaisesRegex(EnglishError, "cannot be used as a group key"):
+        with self.assertRaisesRegex(EnglishError, "an employee without one would be in no group"):
             compile_source(source)
 
     def test_private_aggregate_cannot_reach_model_sink(self):

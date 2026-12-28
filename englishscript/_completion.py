@@ -13,7 +13,7 @@ from .compiler import BASE_TYPES, KEYWORDS, POSSESSIVES, PRONOUNS, ROLE_WORDS, V
 
 NEW_NAME = "gadget"
 LITERALS = (("number", "7"), ("text", '"a"'), ("new name", NEW_NAME), ("money", "$1"), ("percent", "10%"))
-BODIES = (('Say "".',), ("The answer is 0.",), ('The answer is "a".',), ("A size (number).",),
+BODIES = (('Say "".',), ("The answer is 0.",), ('The answer is "a".',), ("The answer is yes.",), ("The answer is $1.",), ("A size (number).",),
           ('If it is above 0:', '  Say "".'))
 TEMPLATES = (
     "Say 7", "Let the gadget be 7", "Set the {variable} to 7", "Add 7 to the {variable}",
@@ -26,8 +26,19 @@ TEMPLATES = (
     'Write 7 to the file "a"', 'Set the {variable} to "a"', "Expect 7 to be 7", "Expect that to fail",
     'Expect that to fail because "a"', 'Expect what is said to be "a"', 'Expect what is said to contain "a"',
 )
+TAILS = {
+    "a": (" has a gadget (number)", " a gadget (number)", " gadget (number)", " (number)", "number)", ")",
+          " is one of calm or wild", " one of calm or wild", " of calm or wild", " or wild"),
+    "to": (" gadget", " {kind}", " (number)", "number)", ")", " gadget (number)", " out the gadget (number)"),
+    "add": (" to {holder}'s {property}", " {holder}'s {property}"),
+    "subtract": (" from {holder}'s {property}", " {holder}'s {property}"),
+}
+DEFINING = ("a", "an", "to")
+TAILS["an"] = TAILS["a"]
+ATTACHED = ("'s", ",", ")", ":")
 MONEY_TEMPLATES = (
     "Set the {variable} to $1", "Add $1 to the {variable}", "Subtract $1 from the {variable}",
+    "Subtract $1 from {holder}'s {property}", "Add $1 to {holder}'s {property}",
     "Set {thing}'s {property} to $1", "Add $1 to {thing}'s {property}", "If {thing}'s {property} is $1",
 )
 COMPARED = {"more", "less", "greater", "fewer", "bigger", "smaller", "higher", "lower", "older", "younger"}
@@ -108,11 +119,25 @@ class _Position:
         self.base, self.partial = (head[:found.start()], head[found.start():]) if found else (head, "")
         self.original = rows[line - 1].strip() if line <= len(rows) else ""
         rest = re.match(r"[\w-]*", text[cursor:]).group() if self.partial else ""
+        self.rest = rest
         start = cursor - len(self.partial) + 1
         self.replace = {"line": line, "start": start, "end": cursor + len(rest) + 1}
         self.others = [row for number, row in enumerate(rows, 1) if number != line]
         self.skipped = []
         self.settling = 0
+
+    def written(self, text, kind, extra, lines):
+        """A suggestion, with what to write and where, so that the line then begins as `lines[0]` does."""
+        replace, insert = self.replace, text
+        cursor = replace["start"] + len(self.partial)
+        if kind == "attached":
+            text, kind = text[len(self.partial):], "mark"
+            replace, insert = {**replace, "start": cursor, "end": cursor}, text
+        elif not self.partial and text in ATTACHED:
+            replace = {**replace, "start": cursor - (len(self.base) - len(self.base.rstrip()))}
+        elif not self.partial and self.base and not self.base.endswith((" ", "(", "{")):
+            insert = " " + text
+        return {"text": text, "kind": kind, **extra, "insert": insert, "replace": replace, "lines": lines}
 
     def settle(self, folder, name, read):
         """Leave blank the sentences that are mistaken or rest on the one being written.
@@ -255,7 +280,8 @@ class _Search:
             outcome = self.oracle.trial(lines, probe=True)
             message = outcome["message"]
             wrong_end = "ends with a colon" in message or "ends with a period" in message
-            if not wrong_end and self.reaches(outcome, prefix):
+            defining = self.first_word(prefix) in DEFINING and PROBE in message
+            if not wrong_end and (defining or self.reaches(outcome, prefix)):
                 reaches = True
             for table, heard in ((words, outcome["words"]), (marks, outcome["marks"])):
                 for word, when in heard.items():
@@ -368,12 +394,12 @@ class _Search:
     def roots(self, prefix):
         found = self.candidates(prefix)
         taken = {entry[0].lower() for entry in found}
-        pool = sorted(STARTS) if not prefix else list(VOCABULARY) + [",", "'s"]
+        pool = sorted(STARTS) if not prefix else list(VOCABULARY) + [",", "'s", "("]
         found += [(word[:1].upper() + word[1:] if not prefix else word, "word" if word.isalpha() else "mark", {})
                   for word in pool if word not in taken]
-        written = self.at.partial.lower()
-        if written and (written in self.next_words or written in {entry[0].lower() for entry in found}):
-            found += [(self.at.partial + mark, "mark", {}) for mark in ("'s", ",")]
+        if self.at.partial and not self.at.rest:
+            opened = prefix.count("(") > prefix.count(")")
+            found = [(self.at.partial + mark, "attached", {}) for mark in ATTACHED if mark != ")" or opened] + found
         if self.kinds:
             found = sorted((entry for entry in found if entry[1] in self.kinds), key=lambda entry: entry[1] != "name")
         partial = self.at.partial.lower()
@@ -385,9 +411,17 @@ class _Search:
             return prefix + text
         return prefix + " " + text
 
+    def holders(self, names):
+        """The things, and inside a block the roles, that have properties. A role may share its kind's name."""
+        kinds = {entry["name"] for entry in names if entry["what"] == "kind"}
+        sorts = ("role", "thing") if self.at.indent else ("thing",)
+        return list(dict.fromkeys(entry["name"] for sort in sorts for entry in names
+                                  if entry["what"] == sort and entry["type"] in kinds))
+
     def fill(self, pattern, names):
         wanted_type = "money" if "$" in pattern else "number"
         usual = sorted(names, key=lambda item: item[2] != wanted_type)
+
 
         def named(match):
             wanted = match.group(1)
@@ -400,6 +434,29 @@ class _Search:
             return re.sub(r"\{(variable|kind|thing|plural|list|property|adjective)\}", named, pattern)
         except LookupError:
             return None
+
+    def tails(self, prefix, names):
+        """The ready-made endings for the kind of sentence `prefix` begins, filled with names in view."""
+        holders = self.holders(self.probe(prefix)["names"])[:1]
+        found = [tail for tail in TAILS.get(self.first_word(prefix), ()) if holders or "{holder}" not in tail]
+        found = [self.fill(tail.replace("{holder}", "".join(holders)), names) for tail in found]
+        return [tail.lstrip() if prefix.endswith("(") else tail for tail in found if tail]
+
+    def forms(self, prefix):
+        """The next words of the definitions that begin `prefix`, each with a sentence that compiles."""
+        found = {}
+        if self.first_word(prefix) not in DEFINING:
+            return found
+        for tail in self.tails(prefix, self.phrases("x", self.probe(prefix)["names"])):
+            piece = _PIECE.search(tail)[0]
+            if not piece.lower().startswith(self.at.partial.lower()) or piece.lower() in found or self.late():
+                continue
+            lines = self.accepts(prefix + tail)
+            if lines is not None:
+                entry = ((piece, "slot", {"slot": "new name"}) if piece == NEW_NAME
+                         else (piece, "word" if piece.isalpha() else "mark", {}))
+                found[piece.lower()] = (entry, lines)
+        return found
 
     def witness(self, prefix, kind, deep):
         lines = self.accepts(prefix)
@@ -416,9 +473,12 @@ class _Search:
         renamed = [_NAMED_AS.sub(lambda found: found[1] + NEW_NAME, text) for text in written]
         tried = [text for text in written if follows(text)][:2]
         tried += [text for text, old in zip(renamed, written) if text != old and follows(text)][:2]
-        money = "$" in self.at.source
+        holders = self.holders(self.probe(prefix)["names"])[:1]
+        money = "$" in self.at.source or "(money" in self.at.source
         templates = MONEY_TEMPLATES + TEMPLATES if money else TEMPLATES
-        tried += [text for text in (self.fill(template, names) for template in templates) if follows(text)][:2]
+        templates = [template for template in templates if holders or "{holder}" not in template]
+        templates = [template.replace("{holder}", "".join(holders)) for template in templates]
+        tried += [text for text in (self.fill(template, names) for template in templates) if follows(text)][:3]
         learned = sorted(self.endings.get(kind, {}), key=self.endings.get(kind, {}).get, reverse=True)
         if prefix in self.more:
             tried += [prefix + ending for ending in learned[:3]]
@@ -429,6 +489,7 @@ class _Search:
             tried += [prefix + text for text in (self.fill(ending, names) for ending in endings) if text]
         if low.split()[-1:] and low.split()[-1] in COMPARED:
             tried = [prefix + " than " + value for value in (("$1", "7") if money else ("7",))] + tried
+        tried = [prefix + tail for tail in self.tails(prefix, names)] + tried
         for text in dict.fromkeys(tried):
             if self.late():
                 break
@@ -506,6 +567,7 @@ class _Search:
             found[rank] = lines
             self.learn(node, roots[rank][1], lines)
 
+        forms = self.forms(prefix) if prefix else {}
         for rank, (text, kind, extra) in enumerate(roots):
             if self.enough is not None and len(found) >= self.enough:
                 break
@@ -543,9 +605,11 @@ class _Search:
                 if lines is None and depth < MAX_DEPTH:
                     self.accepts(node)
                     children = self.candidates(node)[:CHILDREN]
+                    owners = [(name + "'s", "name", {}) for name in self.holders(self.probe(node)["names"])[:2]]
+                    children = children[:EAGER] + owners + children[EAGER:]
                     if node not in self.more:
                         children = [child for child in children if child[0] in ("of", "'s")]
-                    for text, _, _ in children[:EAGER]:
+                    for text, _, _ in children[:EAGER + len(owners)]:
                         if self.late():
                             break
                         lines = self.accepts(self.join(node, text))
@@ -561,9 +625,12 @@ class _Search:
             spent[rank] = spent.get(rank, 0) + oracle.trials - began
         whole = self.join(prefix, self.at.partial) if self.at.partial else prefix
         end = None if not whole else self.accepts(whole)
-        if not found and end is None and whole:
+        if not found and not forms and end is None and whole:
             self.refusal = (None if self.cut else self.misfit(whole)) or self.refused(whole)
-        return [(roots[rank], found[rank]) for rank in sorted(found)], end
+        results = [(roots[rank], found[rank]) for rank in sorted(found)]
+        have = {entry[0].lower() for entry, _ in results}
+        results += [form for piece, form in forms.items() if piece not in have]
+        return results, end
 
 
 def complete(source, line, column=None, *, folder=None, name=None, read=None, seconds=20.0, compiles=TRIALS,
@@ -597,7 +664,7 @@ def complete(source, line, column=None, *, folder=None, name=None, read=None, se
         at.source, line, folder, name, read, result["skipped_lines"])
     found, end = oracle.session(search)
     for (text, kind, extra), lines in found:
-        result["suggestions"].append({"text": text, "kind": kind, **extra, "lines": lines})
+        result["suggestions"].append(at.written(text, kind, extra, lines))
     result["expected"] = sorted({entry["slot"] for entry in result["suggestions"] if entry["kind"] == "slot"}
                                 | {entry["kind"] for entry in result["suggestions"] if entry["kind"] != "slot"})
     if end is not None:

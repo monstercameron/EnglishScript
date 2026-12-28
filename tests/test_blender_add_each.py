@@ -41,6 +41,13 @@ class AddingEachOfAList(unittest.TestCase):
                   'Say Norbert\'s shelf joined with " ".\nSay the arrivals joined with " ".\n')
         self.assertEqual(said(source), ["cup ring", "cup ring"])
 
+    def test_inside_another_loop(self):
+        head = DRAGONS + 'Add "cup" to Smaug\'s shelf.\nLet held be an empty list of text.\n'
+        tail = 'Say held joined with " ".\n'
+        each = "  Add each of the dragon's shelf to held.\n"
+        self.assertEqual(said(head + "For each dragon:\n" + each + tail), ["cup"])
+        self.assertEqual(said(head + "Repeat 2 times:\n  For each dragon:\n  " + each + tail), ["cup cup"])
+
     def test_it_is_refused_where_it_could_mean_an_item(self):
         source = (DRAGONS + "A nest has some dragons (list of dragons) and a friends (list of dragons).\n" +
                   "There is a nest called Home.\nFor each nest:\n  Add each of Home's dragons to its friends.\n")

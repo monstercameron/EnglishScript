@@ -73,3 +73,13 @@ Example "each opening has its own words":
   Set Parcel's opening to plain.
   Prepare Letter about Parcel.
   For example, Letter's salutation is "About your refund.".
+
+Example "a notice is held back once the decision has changed":
+  Set Parcel's opening to plain.
+  Set Parcel's status to owed.
+  Prepare Letter about Parcel.
+  Send Letter about Parcel.
+  Expect what is said to be "About your refund. You are due $10.".
+  Set Parcel's amount to $11.
+  Send Letter about Parcel.
+  Expect what is said to contain "Held back: the decision changed after this notice was prepared.".

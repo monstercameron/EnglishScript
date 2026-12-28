@@ -51,8 +51,8 @@ def parse(c, s, owner, is_workout):
     while not (s.at_end() or s.at_words("may", "never", "change") or s.at_words("must", "never", "change")):
         varied.append(s.next())
     if s.at_word("must"):
-        s.fail('A rule of this sort says "may never change", as every other rule about a kind says "may never".',
-               s.peek(), teach="promise_form")
+        s.fail('A rule about what may not happen says "may never", so write "may never change".', s.peek(),
+               teach="promise_form", fix=s.replace(s.peek(), "may"))
     for _ in range(3):
         s.next()
     observed = _split(_rest(s), ("and", "or"))
@@ -234,17 +234,60 @@ def _wanted_places(c, rule, varied):
     return places
 
 
+def _within_one_call(c, owner):
+    """What each place is worked out from during one call. What ran before it is the same for both inputs, so only
+    the bodies the call can reach, and what the program keeps in step, count."""
+    from .compiler import may_wait
+    records = c.dependencies
+    bodies = records.bodies_after(owner.summary) | set(records.taken)
+    shapes = [shape for _, proc in c.procs.every() for shape in getattr(proc, "shapes", (proc,))
+              if shape.summary in bodies]
+    if getattr(c, "_live_reactions", None) or any(
+            shape.body is None or shape.waits_itself or may_wait(shape.body) for shape in shapes):
+        return records.sources_of
+    kept = [place for place in map(_dependencies.place_of, c.keep_and_settled_changes) if place is not None]
+
+    def elsewhere(home):
+        return home not in bodies and home in records.roles
+
+    follows_anything = any(home is not None and not elsewhere(home) for home in records.opaque)
+
+    def sources_of(place):
+        if place[0] in ("param", "runs") and place[1] is owner.summary:
+            return
+        if place[0] == "stops":
+            home = records.homes.get(place[1])
+            outside = home is None and not records.lines[place[1]].text.strip().lower().startswith("keep ")
+            if place[1] in records.homes and (outside or elsewhere(home)):
+                return
+        if place[0] not in _dependencies.STATE or any(records.same_stored(place, each) for each in kept):
+            yield from records.sources_of(place)
+            return
+        for body in bodies:
+            yield from records.sources_of(("by", body, place))
+            if place[0] == "field":
+                for made in records.edges:
+                    if made[0] == "field-of" and ("by", body, ("things", made[1])) in records.edges \
+                            and records.same_stored(("things", made[1]), ("things", place[1])):
+                        yield from records.edges[made].items()
+        if follows_anything:
+            yield _dependencies.ANYWHERE, (None, None)
+    return sources_of
+
+
 def _route(c, rule, varied, observed):
     """(whether nothing can carry the change, the sentences that carry it)."""
+    sources_of = _within_one_call(c, rule.owner)
     starts, unsure, records = _places(c, rule, observed)
     whole = {v.role for v in varied if v.prop is None
              or _kind(c, next(p for p in rule.owner.params if p.name == v.role).type).is_record}
     wanted = {place for place in _wanted_places(c, rule, varied) if place[0] == "field" or place[2] in whole}
     opaque = any(each in records.opaque for each in records.reached_by(rule.owner.summary))
-    found = records.search(starts, lambda place: place[:3] in wanted, avoid=("anywhere", "unknown"))
+    found = records.search(starts, lambda place: place[:3] in wanted, avoid=("anywhere", "unknown"),
+                           sources_of=sources_of)
     if found is not None:
         return False, records.path(found[1], rule.line)
-    doubt = records.search(starts, lambda place: place[0] == "unknown")
+    doubt = records.search(starts, lambda place: place[0] == "unknown", sources_of=sources_of)
     return doubt is None and not unsure and not opaque, None
 
 
@@ -505,6 +548,9 @@ class _Copy:
             try:
                 self.made = compile_source(c.main.source, folder=c.main.folder, name=c.main.file, read=c.read,
                                            prove=False)
+                if getattr(self.made.compiler, "has_revisions", False):
+                    from ._revision import validate_compiled_program
+                    validate_compiled_program(self.made.compiler)
             except EnglishError as error:
                 self.made = error
         if isinstance(self.made, EnglishError):
@@ -561,6 +607,9 @@ def _paired_paths(c, rule, varied, observed):
         return False, "it uses other verbs or worked-out values, so its paths can't all be compared"
     if not _decides_only(body):
         return False, "it does more than decide its answer, so its paths can't all be compared"
+    kept = _kept_from(c, rule, varied)
+    if kept is not None:
+        return False, f"{kept} is kept up to date from it, so its paths can't all be compared"
     unclear = (False, "its paths can't all be compared")
     verifier = Verifier(c, check_rules=False)
     clauses = getattr(owner, "pre_clauses", ())
@@ -613,6 +662,19 @@ def _paired_paths(c, rule, varied, observed):
     return True, None
 
 
+def _kept_from(c, rule, varied):
+    """What the answer reads that the program itself keeps in step with what is varied, or None."""
+    records = c.dependencies
+    wanted = {place for place in _wanted_places(c, rule, varied) if place[0] == "field"}
+    for key in c.keep_and_settled_changes:
+        place = _dependencies.place_of(key)
+        if (place is not None and records.search([place], lambda each: each[:3] in wanted) is not None
+                and records.search([("answer", rule.owner.summary)], lambda each: each[0] == place[0]
+                                   and records.same_stored(each, place)) is not None):
+            return records.describe(place)
+    return None
+
+
 def _decides_only(steps):
     """Whether these steps do nothing but choose between answers, so no other outcome can be overlooked."""
     for step in steps:
@@ -643,6 +705,36 @@ def _may_differ(state, a, b):
         probe.add_neq(a, b)
         return probe.check_sat()[0]
     return True
+
+
+def _rewritten(c, rule, observed):
+    """The sentences that may put other code in place of what this rule was checked against."""
+    records = c.dependencies
+    if not records.revised:
+        return []
+    starts, _, _ = _places(c, rule, observed)
+    bodies = records.bodies_after(rule.owner.summary) | set(records.taken)
+    written = {target[2] for target in records.edges if target[0] == "by" and target[1] in bodies}
+
+    def reads(kind, prop):
+        family = _dependencies._family(c, kind)
+
+        def wanted(place):
+            return place[0] == "field" and place[1] in family and place[2] in (prop, "*")
+        return any(wanted(place) for place in starts) or records.search(starts, wanted) is not None
+
+    def matters(target):
+        if target in getattr(c, "_live_reactions", {}):
+            return bool(written)
+        keeper = getattr(c, "_live_keepers", {}).get(target)
+        if keeper is not None:
+            return reads(keeper.kind_name, keeper.field_name)
+        if target in c.kinds:
+            return any(place[0] == "things" and c.is_subkind(place[1], target) for place in written)
+        proc = c.procs.get(target)
+        return proc is None or any(shape.summary in bodies for shape in getattr(proc, "shapes", (proc,)))
+
+    return [line for target, line in records.revised if matters(target)]
 
 
 def _domain_is_open(c, rule, varied):
@@ -712,6 +804,10 @@ def _result(c, copy, rule, varied, observed, clear, route):
     if not clear:
         same, reason = _paired_paths(c, rule, varied, observed)
         method = "every pair of paths was compared" if same else None
+    rewritten = _rewritten(c, rule, observed)
+    if rewritten:
+        method, reason = None, (f'line {rewritten[0].number} "{rewritten[0].text.strip()}" may put other code in place '
+                                "of what this was checked against")
     if method and _domain_is_open(c, rule, varied):
         return holds(method)
     pair, compared, why = None, 0, None
@@ -731,6 +827,8 @@ def _result(c, copy, rule, varied, observed, clear, route):
         return settle("unknown", f"I can't tell whether {claim}: {stop}.")
     except (_cases.Unsupported, _cases.Private) as error:
         why = str(error) or "its inputs can't be made up"
+        if method:
+            return holds(method, f"two different allowed values of {changed} exist; {why}")
     except EnglishError as error:
         why = f"its inputs can't be set up: {error.message.rstrip('.')}"
     if pair is not None:

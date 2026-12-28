@@ -93,7 +93,7 @@ class TestExecutableMemory(unittest.TestCase):
                 code = main([str(path), "--why", "3", "--json"])
         self.assertEqual(code, 0)
         self.assertIn('"status": "unchecked"', output.getvalue())
-        self.assertIn("outside the inert replay subset", output.getvalue())
+        self.assertIn("another run might not do the same", output.getvalue())
 
     def test_cli_why_reports_failed_when_a_safe_replay_cannot_match_the_transcript(self):
         source = (

@@ -328,7 +328,7 @@ Do as a step called "s":
 Undo the step called "s".
 Say "total dispenses={dispenses}".
 '''
-        self.assert_refused(repro, "consuming role")
+        self.assert_refused(repro, 'cannot use up "t"')
 
         non_consuming_comp = '''EnglishScript 1.41.
 A token is a single-use record with a code (text).
@@ -339,7 +339,7 @@ To dispense a t (consuming token):
 To compensate for dispensing a t (token):
   Say t's code.
 '''
-        self.assert_refused(non_consuming_comp, "single-use value")
+        self.assert_refused(non_consuming_comp, "can be used only once")
 
         borrowed_single_use_comp = '''EnglishScript 1.41.
 A token is a single-use record with a code (text).
@@ -348,7 +348,7 @@ To peek at a t (token):
 To compensate for peeking at a t (token):
   Say "unpeek".
 '''
-        self.assert_refused(borrowed_single_use_comp, "single-use value")
+        self.assert_refused(borrowed_single_use_comp, "can be used only once")
 
         global_consume_in_comp = '''EnglishScript 1.41.
 A token is a single-use record with a code (text).

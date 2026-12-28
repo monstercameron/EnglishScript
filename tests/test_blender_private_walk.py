@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import os
 from pathlib import Path
 import re
@@ -8,6 +9,7 @@ import unittest
 
 from englishscript import _command_line, _project_cli, _report_cli
 from englishscript.__main__ import main, program_parser
+from englishscript.server import Server
 
 PINS = (4821, 7345)
 PROGRAM = '''A guest has a label (text) and a private pin (number) and a private visits (number).
@@ -121,6 +123,38 @@ def walked(commands, pin):
         finally:
             os.chdir(before)
 
+AT = {"position": {"line": 7, "character": 8}}
+ASKED = {
+    "textDocument/codeAction": {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 16, "character": 0}},
+                                "context": {"diagnostics": []}},
+    "textDocument/hover": AT, "textDocument/definition": AT, "textDocument/completion": AT,
+    "textDocument/signatureHelp": AT, "textDocument/prepareRename": AT, "textDocument/documentSymbol": {},
+    "textDocument/formatting": {"options": {}}, "textDocument/semanticTokens/full": {},
+    "englishscript/doctor": {}, "englishscript/targets": {}, "englishscript/groupedProblems": {},
+    "englishscript/explainProof": {"line": 3}, "englishscript/suggestLoopPromises": {},
+    "englishscript/readAt": AT, "englishscript/context": {"name": "check"},
+    "englishscript/scopeAt": AT,
+    "englishscript/tryVerb": {"verb": "check", "inputs": [{}]},
+    "englishscript/draftExample": {"verb": "check", "input": {}},
+}
+NOT_ASKED = ("initialize", "shutdown", "textDocument/rename", "englishscript/repairName", "englishscript/extractVerb",
+             "englishscript/newProject", "englishscript/help", "englishscript/continueAt")
+
+
+def answered(pin):
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(os.path.realpath(folder), FILE)
+        path.write_text(PROGRAM.format(pin=pin), encoding="utf-8")
+        server, uri = Server(), path.as_uri()
+        server.handle({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}})
+        said = {"opened": server.handle({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {"textDocument": {
+            "uri": uri, "languageId": "englishscript", "version": 1, "text": path.read_text(encoding="utf-8")}}})}
+        for number, (method, params) in enumerate(ASKED.items(), 1):
+            said[method] = server.handle({"jsonrpc": "2.0", "id": number, "method": method,
+                                          "params": {"textDocument": {"uri": uri}, **params}})
+        return {name: re.sub(r"\b[0-9a-f]{12,64}\b", "DIGEST", json.dumps(answer).replace(folder, "DIR")
+                             .replace(f"whose pin is {pin} ", "whose pin is PIN ")) for name, answer in said.items()}
+
 
 class EveryCommand(unittest.TestCase):
     def test_every_command_and_option_is_walked_or_has_a_reason_not_to_be(self):
@@ -138,6 +172,14 @@ class EveryCommand(unittest.TestCase):
                     self.assertEqual(one, two, " ".join(argv))
                     if argv[0] in ("record-run", "compare-runs", "debug"):
                         self.assertTrue(one.startswith("0\n"), one)
+
+    def test_nothing_the_editor_server_answers_tells_a_private_value(self):
+        self.assertEqual(sorted(set(Server().requests) - set(ASKED) - set(NOT_ASKED)), [],
+                         "Ask each new request here about a private program, or say why it can't tell anything.")
+        one, two = (answered(pin) for pin in PINS)
+        for name in one:
+            with self.subTest(name):
+                self.assertEqual(one[name], two[name])
 
 
 if __name__ == "__main__":

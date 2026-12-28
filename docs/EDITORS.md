@@ -103,13 +103,13 @@ python -m englishscript bank.english --continue-at 12:24 --json
 
 The place is `LINE` or `LINE:COLUMN`, counted from 1. Without a column it means the end of the line. An editor sends `englishscript/continueAt` with a `textDocument` and a `position`, and gets the same answer with a `range` in UTF-16 and the `documentVersion`.
 
-To ask for the next word, write the chosen suggestion in place of `replace`, add a space, and ask again. A suggestion such as `$1`, `7` or `"a"` marks a slot: any money, number or text goes there. `gadget` stands for a new name of your choosing.
+To ask for the next word, write the chosen suggestion's `insert` in place of its `replace`, add a space, and ask again. A mark such as `)` or `'s` touches the word before it, so its `replace` is not the word being written. A suggestion such as `$1`, `7` or `"a"` marks a slot: any money, number or text goes there. `gadget` stands for a new name of your choosing.
 
 | Field | What it holds |
 |---|---|
 | `status` | `complete`: the sentence may end here (`can_end` is `.` or `:`), though more may follow. `incomplete`: more is needed. `invalid`: what is written cannot stand, such as a wrong type, a name out of view or a pronoun with nothing to refer to, and `explanation` says why. `unsupported`: no way to finish was found. `explanation` then passes on any complaint of the compiler's, which may only mean that the form is one this cannot finish. |
-| `suggestions` | each with `text`, `kind` (`name`, `word`, `mark` or `slot`), `what` and `type` for a name, and `lines`: a sentence that compiles, to put in place of the line |
-| `replace` | the line, and the columns from `start` up to `end` that a suggestion replaces |
+| `suggestions` | each with `text`, `kind` (`name`, `word`, `mark` or `slot`), `what` and `type` for a name, `insert` and `replace` (what to write, and over which columns), and `lines`: a sentence that compiles, to put in place of the line. The line with `insert` written in begins that sentence |
+| `replace` | the line, and the columns from `start` up to `end` of the word being written |
 | `complete` | `false` when time or compiles ran out, so there may be more |
 | `skipped_lines` | the lines left out of the check: mistaken ones, those under this one, and those that rest on it. A block around this line is never left out. |
 | `revision` | of the text the answer was made for |
@@ -118,7 +118,7 @@ A status is about one sentence. It never says the whole program is right: run `-
 
 What it handles well: `Let`, `Set`, `Add`, `Subtract`, `Say`, `If` and the other statements, uses of the program's own verbs, and names of several words. What it does not:
 
-- **New definitions.** For `To ...`, `A ... has ...` and the like it offers a first few words, not the whole form.
+- **New definitions.** For `To ...` and `A ... has ...` it offers the next word of the plainer forms. It does not know every way a definition can be written.
 - **Programs written in Spanish, controlled English or math symbols** are not measured.
 - **It can miss words.** A missing suggestion does not mean the word is wrong.
 - **It takes time.** Each suggestion costs compiles. In a small program a first answer takes from a fraction of a second to a few seconds. In a large one it can take half a minute.

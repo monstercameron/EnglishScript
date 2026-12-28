@@ -9,6 +9,7 @@ The record is only trusted for what it lists. A sentence or value built from any
 so a new form answers "I can't tell" until it is added here."""
 
 from collections import deque
+from contextlib import contextmanager
 from dataclasses import fields as parts_of, is_dataclass
 from fractions import Fraction
 
@@ -31,6 +32,7 @@ RECORDED = frozenset("""
     SReadAs SConvert SMapGet SMapLit SRealRound SEachValue SOrdered SIsOrdered SExtract SAnswer SOldField SFind
     SJudge SThingGroup SSuppose
 """.split())
+STRANDS = frozenset(("At the same time", "Whichever finishes first", "For each ... at the same time"))
 UNKNOWN_VALUES = frozenset(("SUnknown",))
 DECLARING = frozenset("a an the there use for every to whenever when whether no only each this it its chapter section example keep".split())
 DECLARED = frozenset(("rule", "unique_rule", "keep_list", "reaction", "settled", "example", "blank line"))
@@ -92,6 +94,21 @@ def _is_followed(performed):
     return bool(targets) and all(getattr(each, "summary", None) is not None for each in targets)
 
 
+def _strands_are_followed(block):
+    """Is this a block of strands, none of which leaves the verb or the loop it stands in?"""
+    from .prover import _leaves
+    if type(block).__name__ != "SOpaque" or block.reason.strip('"') not in STRANDS or None in block.exprs:
+        return False
+    loop = getattr(block.loop, "loop_id", None)
+    return block.loop is not None and not _leaves(block.exprs, () if loop is None else (loop,))
+
+
+def _read_by_strands(block):
+    """What a block of strands is made of: its sentences, and for a loop what it goes through and its limit."""
+    limit = getattr(block.loop, "detail", {}).get("limit_sym")
+    return (*block.exprs, getattr(block.loop, "source", None), limit)
+
+
 class Records:
     def __init__(self):
         self.covered = {}
@@ -106,11 +123,15 @@ class Records:
         self.taken = []
         self.rules = []
         self.paired = []
+        self.revised = []
+        self.homes = {}
         self.touched = []
         self.reactions = []
         self.held = []
         self.parents = {}
         self.indexed = None
+        self.strands = []
+        self.open_strands = []
 
     def edge(self, target, source, line, read_line=None):
         if target != source:
@@ -161,6 +182,11 @@ class Records:
                 value = "a value this check can't follow"
         elif name == "SOpaque" and node.reason.strip('"') == "Wait":
             stops, children = True, node.exprs
+        elif _strands_are_followed(node):
+            children = _read_by_strands(node)
+            stops = children[-1] is not None
+        elif name == "SPromise":
+            children = ()
         elif name == "SIndirectCall" and _is_followed(node):
             pass
         elif name == "SNoop":
@@ -200,10 +226,47 @@ class Records:
             self.edge(("runs", summary), source, line)
             self.edge(("fails", summary), source, line)
 
+    @contextmanager
+    def of_strands(self, c, line):
+        """A block of strands. One that fails, or finishes first, gives up the others, so whatever decides how long
+        a strand takes or whether it fails decides everything in the block."""
+        token = ("strands", self.key(line))
+        c.flow.read(depends_on(token))
+        started = []
+        self.open_strands.append((token, getattr(c.verb or c.workout, "summary", None), started))
+        try:
+            yield
+        finally:
+            self.open_strands.pop()
+        frame = c.flow.frame
+        self.rests_on(token, frame.left.deps | frame.stopped.deps, line)
+        self.strands.append((token, frozenset(frame.writes), started, line))
+
+    def takes_time(self, owner, sources, line):
+        """How long a sentence of `owner` takes rests on `sources`."""
+        if owner is not None:
+            self.rests_on(("pace", owner), sources, line)
+        for token, holder, _ in self.open_strands:
+            if holder is owner:
+                self.rests_on(token, sources, line)
+
+    def join_strands(self):
+        """A verb done by a strand, or a reaction it sets off, can fail there too."""
+        for token, writes, started, line in self.strands:
+            bodies = set().union(*map(self.bodies_after, started))
+            for effects, _ in self.reactions:
+                if self.sets_off({place[:3] for place in writes}, effects.summary):
+                    bodies |= {effects.summary, *self.bodies_after(effects.summary)}
+            for body in sorted(bodies, key=lambda each: each.number):
+                self.edge(token, ("fails", body), line)
+
     def judge(self, c, frame, line, sym):
         """Before what a sentence writes is recorded: say what about it isn't known."""
         owner = c.verb or c.workout
         value, doing, stops = self.survey(c, sym)
+        self.homes[self.key(line)] = getattr(owner, "summary", None)
+        if type(sym).__name__ == "SRevisionAction":
+            self.revised.append((sym.target, line))
         if type(sym).__name__ == "SOutput":
             alone = owner is None or getattr(owner, "verb", "").startswith("whenever")
             said = ("said", None if alone else owner.summary)
@@ -230,6 +293,9 @@ class Records:
             self.opaque.add(getattr(owner, "summary", None))
             for source in frame.marks.deps:
                 self.edge(ANYWHERE, source, line)
+        timed = c.timing.records[-1] if c.timing.records else None
+        if timed is not None and (timed.waits or timed.lets_others_work):
+            self.takes_time(getattr(owner, "summary", None), frame.marks.deps, line)
         writes = [place for place in frame.writes if place[0] in ("field", "things")]
         if stops or doing or writes:
             token = ("stops", self.key(line))
@@ -274,6 +340,10 @@ class Records:
             self.rests_on(("param", callee, role), sources, line)
             self.rests_on(("param", callee, role), pc, line)
         self.rests_on(("runs", callee), pc, line)
+        self.takes_time(caller, (("pace", callee),), line)
+        for _, holder, started in self.open_strands:
+            if holder is caller:
+                started.append(callee)
         if caller is not None:
             self.edge(("ends", caller), ("ends", callee), line)
         if caller is not None and not caught:
@@ -307,6 +377,7 @@ class Records:
                 self.edge(("runs", impl), ("runs", summary), None)
                 self.edge(("fails", summary), ("fails", impl), None)
                 self.edge(("ends", summary), ("ends", impl), None)
+                self.edge(("pace", summary), ("pace", impl), None)
                 self.calls.setdefault(summary, {})[impl] = True
                 for role, other in zip(self.roles.get(summary, ()), self.roles.get(impl, ())):
                     self.edge(("param", impl, other), ("param", summary, role), None)
@@ -315,6 +386,7 @@ class Records:
             self.edge(("runs", summary), ("indirect-runs",), None)
             for role in self.roles.get(summary, ()):
                 self.edge(("param", summary, role), ("indirect-argument",), None)
+        self.join_strands()
         for place in {source for sources in self.edges.values() for source in sources}:
             if place[0] in ("answer", "fails") and place[1] not in self.named and not place[1].stands_for:
                 if place[0] == "answer":
@@ -366,18 +438,19 @@ class Records:
         """Where a source comes among those of one place: by what it is, then as the program declares it, then by line."""
         source, (line, _) = item
         owner = source[1] if len(source) > 1 else None
-        if source[0] in ("stops", "unknown"):
+        if source[0] in ("stops", "unknown", "strands"):
             owner = self.lines.get(owner)
         return (repr(source[:1] + source[2:]), getattr(owner, "number", 0), str(owner) if isinstance(owner, str) else "",
                 getattr(line, "number", 0))
 
-    def search(self, starts, wanted, through_state=True, avoid=()):
+    def search(self, starts, wanted, through_state=True, avoid=(), sources_of=None):
         """The shortest way from one of `starts` back to a place that is `wanted`, or None."""
+        sources_of = sources_of or self.sources_of
         came_from = {start: None for start in starts}
         waiting = deque(starts)
         while waiting:
             place = waiting.popleft()
-            for source, where in sorted(self.sources_of(place), key=self.turn):
+            for source, where in sorted(sources_of(place), key=self.turn):
                 if source in came_from or source[0] in avoid:
                     continue
                 came_from[source] = (place, where)
@@ -471,6 +544,10 @@ class Records:
             return f'whether "{self.named.get(place[1], "a verb")}" ends the program'
         if sort == "fails":
             return f'whether "{self.named.get(place[1], "a verb")}" fails'
+        if sort == "pace":
+            return f'how long "{self.named.get(place[1], "a verb")}" takes'
+        if sort == "strands":
+            return f"how the block on line {self.lines[place[1]].number} comes out"
         if sort == "by":
             return self.describe(place[2])
         if sort == "stops":
@@ -592,8 +669,8 @@ def parse_never_depends(c, s, owner):
     while not (s.at_end() or s.at_words("may", "never", "depend", "on") or s.at_words("must", "never", "depend", "on")):
         subject.append(s.next())
     if s.at_word("must"):
-        s.fail('A rule of this sort says "may never depend on", as every other rule about a kind says "may never".',
-               s.peek(), teach="privacy")
+        s.fail('A rule about what may not happen says "may never", so write "may never depend on".', s.peek(),
+               teach="privacy", fix=s.replace(s.peek(), "may"))
     for _ in range(4):
         s.next()
     forbidden = _things(s)

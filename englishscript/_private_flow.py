@@ -3,7 +3,6 @@
 from contextlib import contextmanager
 from copy import copy
 from dataclasses import fields, is_dataclass, replace
-from itertools import count
 from types import SimpleNamespace
 
 from . import _policy_syntax as policy
@@ -34,16 +33,14 @@ def decided_by(c, values, line_number):
 
 class Attempt:
     """One "Try:". Its key stands among the things the pc depends on, and turns private at the end
-    if anything tried can fail because of private data."""
-
-    numbers = count(1)
+    if anything tried can fail because of private data. A sentence read again, as in a loop, keeps its key."""
 
     def __init__(self, line, effects, what="the Try", question=None):
         self.what = what
         self.question = question
         self.outcome = None
         self.pauses = self.is_race = False
-        self.key = f"\0try:{next(self.numbers)}"
+        self.key = f"\0try:{what}:{id(getattr(line, 'unit', None))}:{line.number}:{line.indent}"
         self.line = line
         self.tried = effects
         self.tried_calls = []

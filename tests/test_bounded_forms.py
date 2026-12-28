@@ -3,53 +3,39 @@ import unittest
 from englishscript import compile_source
 from englishscript.lexer import EnglishError
 
-from englishscript._bounded_forms import lower, validate
-from englishscript.lexer import EnglishError
-from englishscript.runtime import RecordValue
-
 
 class BoundedForms(unittest.TestCase):
-    def test_bounded_property_becomes_plain_list_and_checks_replacements(self):
-        bounds = {}
-        source = (
-            "A holder has its own identity.\n"
-            "A holder has:\n"
-            "  Some components (list of at most 4 components).\n"
-        )
-        result = lower(source, bounds)
-        self.assertNotIn("has its own identity", result)
-        self.assertNotIn("A holder is a kind", result)
-        self.assertIn("Some components (list of components).", result)
-        self.assertEqual(bounds[("holder", "components")], ("max", 4))
-        validate(bounds, "holder", "components", (), (1, 2, 3, 4))
-        with self.assertRaises(EnglishError):
-            validate(bounds, "holder", "components", (), (1, 2, 3, 4, 5))
+    def accepts(self, source):
+        compile_source(source).run(lambda _: None)
 
-    def test_distinct_bounded_property_checks_identity_values_and_limit(self):
-        bounds = {}
-        source = "A group has some members (list of at most 6 distinct units).\n"
-        result = lower(source, bounds)
-        self.assertIn("A group has some members (list of units).", result)
-        self.assertEqual(bounds[("group", "members")], ("distinct_max", 6))
-        validate(bounds, "group", "members", (), ("one", "two"))
-        with self.assertRaises(EnglishError):
-            validate(bounds, "group", "members", (), ("one", "one"))
-        with self.assertRaises(EnglishError):
-            validate(bounds, "group", "members", (), tuple(range(7)))
+    def stops(self, source):
+        with self.assertRaises(EnglishError) as caught:
+            compile_source(source).run(lambda _: None)
+        self.assertEqual(caught.exception.stage, "run", caught.exception.message)
 
-    def test_append_only_list_checks_prefix_and_unique_record_key(self):
-        bounds = {}
-        source = "A catalog has some entries (append-only list of entries, unique by sequence).\n"
-        result = lower(source, bounds)
-        self.assertIn("A catalog has some entries (list of entries).", result)
-        self.assertEqual(bounds[("catalog", "entries")], ("append_unique", "sequence"))
-        first = RecordValue("entry", (("sequence", 1),))
-        second = RecordValue("entry", (("sequence", 2),))
-        validate(bounds, "catalog", "entries", (first,), (first, second))
-        with self.assertRaises(EnglishError):
-            validate(bounds, "catalog", "entries", (first,), (first, RecordValue("entry", (("sequence", 1),))))
-        with self.assertRaises(EnglishError):
-            validate(bounds, "catalog", "entries", (first,), (second,))
+    def test_a_bounded_property_checks_replacements(self):
+        source = ("A holder has its own identity.\n"
+                  "A holder has:\n  Some sizes (list of at most 4 numbers).\n"
+                  "There is a holder called Box.\nSet Box's sizes to a list of {}.\n")
+        self.accepts(source.format("1, 2, 3 and 4"))
+        self.stops(source.format("1, 2, 3, 4 and 5"))
+
+    def test_a_distinct_bounded_property_checks_values_and_limit(self):
+        source = ("A group has some members (list of at most 6 distinct numbers).\n"
+                  "There is a group called Band.\nSet Band's members to a list of {}.\n")
+        self.accepts(source.format("1 and 2"))
+        self.stops(source.format("1 and 1"))
+        self.stops(source.format("1, 2, 3, 4, 5, 6 and 7"))
+
+    def test_an_append_only_list_checks_prefix_and_unique_record_key(self):
+        source = ("An entry is a record with a sequence (number).\n"
+                  "A catalog has some entries (append-only list of entries, unique by sequence).\n"
+                  "There is a catalog called Index.\n"
+                  "Let first be an entry whose sequence is 1.\nLet second be an entry whose sequence is {}.\n"
+                  "Add first to Index's entries.\n{}\n")
+        self.accepts(source.format(2, "Add second to Index's entries."))
+        self.stops(source.format(1, "Add second to Index's entries."))
+        self.stops(source.format(2, "Set Index's entries to a list of second."))
 
 
 class BoundedProgramTests(unittest.TestCase):
@@ -61,7 +47,7 @@ class BoundedProgramTests(unittest.TestCase):
         for header in ("", "Use structured English.\n"):
             with self.subTest(header=header):
                 output = []
-                with self.assertRaisesRegex(EnglishError, "at most 1 items"):
+                with self.assertRaisesRegex(EnglishError, "at most 1 item"):
                     compile_source(header + source).run(output.append)
                 self.assertEqual(output, ["1"])
 

@@ -98,10 +98,10 @@ class LookingAheadTests(DatedCase):
         self.assertEqual(["7"], run(WORLD + LOOK.format('If today is more than the date "2020-01-01":\n      Set B\'s size to 7.')))
 
     def test_other_outside_reads_are_refused_directly_and_through_a_verb(self):
-        self.refused(self.LIBRARY + LOOK.format(self.DRAW), "cannot read external sources")
+        self.refused(self.LIBRARY + LOOK.format(self.DRAW), "nothing is read from outside the program")
         through = f"To roll:\n  {self.DRAW}\n  Set B's size to x.\nTo play:\n  Roll.\n"
-        self.refused(self.LIBRARY + through + LOOK.format("Roll."), 'external sources, and "roll" does')
-        self.refused(self.LIBRARY + through + LOOK.format("Play."), 'external sources, and "roll" does')
+        self.refused(self.LIBRARY + through + LOOK.format("Roll."), 'outside the program, and "roll" does')
+        self.refused(self.LIBRARY + through + LOOK.format("Play."), 'outside the program, and "roll" does')
 
 
 class WordingTests(DatedCase):
@@ -115,9 +115,9 @@ class WordingTests(DatedCase):
             for text in told:
                 self.assertNotRegex(text, "pay records|history entr|known correction")
 
-    def test_decimal_places_of_an_exact_number(self):
-        error = self.refused("Let n be 7.5.\nSay (n rounded to 2 decimal places).\n", "is for approximate numbers")
-        self.assertIn("to the nearest 0.01", error.hint)
+    def test_decimal_places_of_an_exact_amount_names_the_step(self):
+        error = self.refused("Let n be $7.50.\nSay (n rounded to 2 decimal places).\n", "say the step")
+        self.assertIn("to the nearest $0.01", error.hint)
 
 
 if __name__ == "__main__":

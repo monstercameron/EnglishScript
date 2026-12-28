@@ -483,9 +483,10 @@ def check_reactions(compiler):
     declared = getattr(reactions[0], "line", None)
     where = f" (line {declared.number})" if declared is not None else ""
     raise EnglishError(
-        f'{refusal} in a program with "Whenever" or "Keep"{where}: these reactive callbacks '
-        "would be left out of step with the values put back.",
-        line, teach="rewind",
+        f'{refusal} in a program with "Whenever" or "Keep"{where}: what those sentences keep up to date '
+        "would no longer match the values put back.",
+        line, teach="rewind", hint='To take back one action, do it as a step, "Do as a step called "pay":", and '
+                                   'write "Undo the step called "pay"."',
     )
 
 

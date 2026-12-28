@@ -67,3 +67,12 @@ If restored is not nothing:
     For example, (the entry for "compass" in restored or else 0) is 2.
 For example, the number of items in tags is 3.
 For example, the number of items in audit is 1.
+For example, the number of items in audit is 1.
+
+Example "the last of the stock":
+    Set the entry for "compass" in stock to 2.
+    Reserve "compass" with 2.
+    Expect (the entry for "compass" in stock or else 0) to be 0.
+    Reserve "compass" with 1.
+    Expect that to fail because "only 0 left in stock for compass".
+    Expect what is said to be "Checked compass.{new line}Checked compass.".

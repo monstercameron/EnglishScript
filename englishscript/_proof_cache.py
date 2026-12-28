@@ -14,7 +14,7 @@ import stat
 import sys
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field, fields
 from pathlib import Path
@@ -33,6 +33,7 @@ _HELD = (
     ("holds (never reached)", "Earlier conditions rule out every path to this sentence."),
     ("holds (never fails)", None),
 )
+_PARTS = frozenset(("top level", "verb", "value", "reaction", "reactions"))
 _KEPT = {"status", "line", "message", "hint", "is_top_level", "uses_real", "proof_condition"}
 _SHARED = {
     "assumptions": "an assumption", "contracts": "a contract", "lifecycles": "a lifecycle",
@@ -462,7 +463,7 @@ class Repeats:
     def prove(self, verifier, what, name, line, roots, work):
         about = what, name, getattr(line, "number", None)
         try:
-            part = self.keys.part(what, roots)
+            part = self.keys.part(what, roots) if what in _PARTS else None
         except Exception:
             part = None
         key, places, troubled = None, {}, self._is_troubled(verifier)
@@ -486,7 +487,7 @@ class Repeats:
             self.reuse.cautious.append(about)
         before = len(verifier.results)
         verifier.rule_checked.touched = {}
-        with self.view.at_work():
+        with self.view.at_work() if part is not None else nullcontext():
             work()
         if part is not None and not self.view._beyond:
             entry = self._entry(verifier, verifier.results[before:], places, troubled)

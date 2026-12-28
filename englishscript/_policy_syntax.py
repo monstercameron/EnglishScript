@@ -5,6 +5,7 @@ from datetime import date as _Date
 from fractions import Fraction
 
 from .lexer import EnglishError
+from . import _marks
 from ._marks import ByKind
 from ._allowance import cannot_be_undone, record_charge
 from ._order import ProgramOrder
@@ -1008,8 +1009,8 @@ def stmt_acting_as(c, s):
     actor_expr = c.expr(s)
     c.need(s, actor_expr)
     if getattr(actor_expr, "imagined_before_block", getattr(actor_expr, "imagined", False)):
-        s.fail_span("An imagined value cannot grant real authority. Adapt it to reality first.",
-                    actor_expr.span, teach="evidence")
+        s.fail_span("An imagined value cannot grant real authority.", actor_expr.span, teach="evidence",
+                    hint="Act as a thing made with \"There is\".")
     if actor_expr.type not in c.kinds or c.kinds[actor_expr.type].is_record:
         s.fail_span('"Acting as" needs a thing representing an actor.', actor_expr.span, teach="authority")
     if getattr(actor_expr, "integrity", None) == "opinion":
@@ -1572,6 +1573,27 @@ def record_opinion_write(c, target_kind, key, expr, line_num=0):
             c.opinion_globals.setdefault(key, (src or "a model", line_num))
         elif target_kind == "field":
             c.opinion_fields.setdefault(key, (src or "a model", line_num))
+
+
+def record_membership_change(c, kind):
+    """Which things of a kind there are is stored like a property of it, so that a count can carry an opinion."""
+    if not c.line:
+        return
+    key = (kind, "*things")
+    level, source, source_line = current_pc_integrity(c)
+    if level == "opinion":
+        record_opinion_write(c, "field", key, f"{source or 'a model'} (line {source_line})", c.line.number)
+    globals_, roles, calls, fields = current_pc_integrity_deps(c)
+    if globals_ or fields or calls:
+        c.field_write_deps.append((key, globals_, fields, calls, c.line.number))
+    owner = c.workout or c.verb
+    if owner is not None:
+        if roles:
+            c.field_write_role_deps.append((owner, key, roles, c.line.number))
+        if hasattr(owner, "written_fields_set"):
+            owner.written_fields_set.add(key)
+    if c.current_reaction_effects is not None:
+        c.current_reaction_effects.written_fields_set.add(key)
 
 
 def define_no_opinion_establish_rule(c, s):
@@ -2442,9 +2464,9 @@ def check_integrity_graph(c, linting=False):
             col = span[0] if span else (line.indent if line else 0)
             width = max(1, span[1] - span[0]) if span else 1
             errors.append(EnglishError(
-                f'"{ev_text}" comes from {op_src} (an opinion), and '
-                f'"{c.no_opinion_establish_rules[fkey][3]}" forbids establishing {target_desc} from a model\'s or judge\'s opinion alone.',
-                line, col, width, teach="evidence",
+                f'"{ev_text}" comes from {op_src} (an opinion), and the program says '
+                f'"{c.no_opinion_establish_rules[fkey][3]}"',
+                line, col, width, teach="evidence", hint=_marks.NOT_AN_OPINION.format(target_desc),
             ))
 
     for caller, ckey, vname, ret_binding, set_fkey, call_line in getattr(c, "contract_call_sites", ()):
@@ -2452,9 +2474,10 @@ def check_integrity_graph(c, linting=False):
             op = _provider_verb_opinion(ckey, vname)
             if op is not None:
                 errors.append(EnglishError(
-                    f'"{vname}" returns {op} (an opinion), and '
-                    f'"{c.no_opinion_establish_rules[set_fkey][3]}" forbids establishing it from a model\'s or judge\'s opinion alone.',
+                    f'"{vname}" gives {op} (an opinion), and the program says '
+                    f'"{c.no_opinion_establish_rules[set_fkey][3]}"',
                     call_line, call_line.indent, max(1, len(call_line.text.strip())), teach="evidence",
+                    hint=_marks.NOT_AN_OPINION.format("it"),
                 ))
 
     for caller, targets, arg_list, ret_binding, set_fkey, call_line in getattr(c, "perform_call_sites", ()):
@@ -2463,9 +2486,10 @@ def check_integrity_graph(c, linting=False):
                 op = _callable_opinion(id(tgt))
                 if op is not None:
                     errors.append(EnglishError(
-                        f'"{tgt.verb}" returns {op} (an opinion), and '
-                        f'"{c.no_opinion_establish_rules[set_fkey][3]}" forbids establishing it from a model\'s or judge\'s opinion alone.',
+                        f'"{tgt.verb}" gives {op} (an opinion), and the program says '
+                        f'"{c.no_opinion_establish_rules[set_fkey][3]}"',
                         call_line, call_line.indent, max(1, len(call_line.text.strip())), teach="evidence",
+                        hint=_marks.NOT_AN_OPINION.format("it"),
                     ))
 
     for owner, actor_text, gdeps, fdeps, rdeps, cdeps, line, span in c.opinion_actor_checks:

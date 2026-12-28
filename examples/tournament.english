@@ -60,12 +60,14 @@ Example "a purse of exactly the fee is enough":
   Set Kay's purse to $25.
   Enter Kay.
   For example, Kay is entered and Kay's purse is $0.
+  Expect what is said to be "Kay enters with a score of 6.".
 
 Example "a cent short of the fee":
   Now Kay is not entered.
   Set Kay's purse to $24.99.
   Enter Kay.
   For example, Kay is not entered and Kay's purse is $24.99.
+  Expect what is said to be "Kay cannot pay the fee.".
 
 Example "the first of two equal scores wins":
   Set Kay's courage to 120.

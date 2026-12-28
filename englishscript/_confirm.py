@@ -175,13 +175,15 @@ def _breaks_verb(program, result, edges):
 
 
 def _plainly(compiler, inputs):
+    from ._shown import value_of
     from .runtime import fmt
     shown = {}
     for name, given in inputs.items():
         label = name if "'s " in name else f'the {name}'
         for prop, value in given['fields'].items() if 'fields' in given else [(None, given)]:
             if 'value' in value and 'fields' not in value:
-                shown[f"{label}'s {prop}" if prop else label] = _written(value, fmt)
+                said = f"{label}'s {prop}" if prop else label
+                shown[said] = value_of(compiler, said, _written(value, fmt))
     return shown
 
 

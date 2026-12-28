@@ -635,7 +635,8 @@ def replay(program, case, limit=None):
     broken, called = [], []
     shape = case["obligation"]["shape"]
     limit = limit or _Limit()
-    person, plain = _Replies(case["transcript"], "ask"), iter(PLAIN_REPLIES * 5)
+    chosen = [(one.displays or one.choices)[0] for one in c.choice_sets.values() if not any(one.payloads.values())]
+    person, plain = _Replies(case["transcript"], "ask"), iter((*PLAIN_REPLIES, *chosen) * 5)
 
     def watching(world):
         world.trace = limit

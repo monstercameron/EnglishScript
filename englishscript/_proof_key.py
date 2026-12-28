@@ -29,7 +29,7 @@ WORLD = frozenset((
     "assumptions", "authority_rules", "choice_sets", "contracts", "currencies", "fixed_syms",
     "globals", "group_loop_specs", "has_detached_work", "has_keeps_or_settled", "keep_and_settled_changes",
     "keepers_sym", "kind_lifecycles", "kinds", "lifecycles", "linked_kind_fields", "marks_made", "names",
-    "nonlocal_reactions", "reaction_effects", "reactions_sym", "refinements", "settled_sym", "ui_promises",
+    "nonlocal_reactions", "reaction_effects", "reactions_sym", "refinements", "settled_sym", "show_private", "ui_promises",
     "undo_compensators", "undo_written", "unique_rules", "works_alongside",
 ))
 ASKED = frozenset(("ancestors", "base_prim", "is_subkind", "refinement_ancestors", "set_off_by_program",

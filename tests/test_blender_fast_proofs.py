@@ -275,6 +275,18 @@ class ReuseTests(ProofCase):
                          "list what the proof code now reads in WORLD, ASKED or FOLLOWED of _proof_key.py")
         self.assertGreater(len(seen), 5)
 
+    def test_a_part_of_a_sort_that_the_key_was_not_made_for_is_always_proved(self):
+        real, worked = prover.Verifier._verify_program_inner, []
+
+        def verify(verifier, steps):
+            verifier._prove_part("a new sort", None, None, (), lambda: worked.append(1))
+            return real(verifier, steps)
+        with mock.patch.object(prover.Verifier, "_verify_program_inner", verify):
+            self.prove()
+            _, report, _ = self.prove()
+        self.assertEqual(len(worked), 2)
+        self.assertEqual([what for what, _, _ in report.proved], ["a new sort"])
+
     def test_which_of_two_meanings_of_a_name_is_in_view_is_part_of_the_key(self):
         keys = _proof_key.ProofKeys(prove_source("Say 1.")[2], ())
         found = set()

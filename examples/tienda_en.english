@@ -74,3 +74,21 @@ In every case, savings is $10.00.
 For example, Alpha's price is $8.00.
 For example, rounds is 4.
 For example, the total of fees is $10.00.
+
+# The edges: exactly $1.00 is enough, a cent less is not, and a shelf and a price can both be nothing.
+Let verdict (text) be "".
+Try:
+  Check $1.00.
+  Set verdict to "bien".
+If that fails:
+  Set verdict to the problem.
+For example, verdict is "bien".
+Try:
+  Check $0.99.
+If that fails:
+  Set verdict to the problem.
+For example, verdict is "monto < $1.00".
+Set Beta's stock to 0.
+Set Beta's price to $0.00.
+For example, Beta's stock is 0.
+For example, Beta's price is $0.00.

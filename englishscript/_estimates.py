@@ -74,9 +74,15 @@ def _refuse(line, message, hint=None):
 
 
 def built(compiler, rows):
-    """The lines that (depth, sentence, the line it comes from) rows stand for."""
+    """The lines that (depth, sentence, the line it comes from) rows stand for: the same lines each time a loop's
+    block is compiled again."""
     text = "\n".join("  " * depth + sentence for depth, sentence, _ in rows)
+    sources = tuple(source for _, _, source in rows)
+    known = text, tuple(map(id, sources))
+    if known in compiler.built_lines:
+        return list(compiler.built_lines[known][1])
     top = read_source(text, unit=compiler.unit)
+    compiler.built_lines[known] = sources, top
 
     def placed(line):
         source = rows[line.number - 1][2]

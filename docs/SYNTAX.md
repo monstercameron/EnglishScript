@@ -1116,6 +1116,7 @@ Say "12" as a number or else 0 + 1.
 | `<value> rounded up to the nearest <value>` | `17 rounded up to the nearest 5` | `20` |
 | `<value> rounded down to the nearest <value>` | `17 rounded down to the nearest 5` | `15` |
 | `<number> rounded`, `<number> rounded up`, `<number> rounded down` | `(7 / 2) rounded down` | `3` |
+| `<number> rounded [up \| down] to <n> decimal places` | `(7 / 3) rounded up to 2 decimal places` | `2.34` |
 | `<value> raised to the power of <value>` | `2 raised to the power of 10` | `1,024` |
 | `the square root of <value>` | `the square root of 81` | `9` |
 | `the larger of <value> and <value>` | `the larger of $5 and $8` | `$8` |
@@ -1124,7 +1125,8 @@ Say "12" as a number or else 0 + 1.
 
 - Each `<value>` is a single value or a bracketed expression: `2 + 17 rounded to the nearest 5` is `2 + 15`. A leading minus works after them, as the order of working says: `-17 rounded up to the nearest 5` is `-(17 rounded up to the nearest 5)`, which is `-20`; write `(-17) rounded up to the nearest 5` for `-15`.
 - Remainders, powers and square roots work on plain numbers. **The remainder has the sign of the divisor** (it is what is left after taking away the divisor a whole number of times, rounding down): the remainder of `-7` divided by `2` is `1`, and of `7` divided by `-2` is `-1`. So the remainder of a number divided by a positive number is never negative. A remainder of a division by zero is a problem.
-- Rounding works on a number, money or a percentage, with a step of the same type that is more than nothing. Rounding "to the nearest" takes a value exactly halfway away from zero; `up` goes towards more, and `down` towards less. Without `to the nearest`, a plain number is rounded to a whole number; money and percentages always say their step, and are refused without one. The linter suggests leaving out `to the nearest 1` after a plain number.
+- `to <n> decimal places` is another way to write a step for a number: `to 2 decimal places` is `to the nearest 0.01`, for an exact number and an approximate one alike, with `up` and `down` too. Money, percentages and measures say their step (`to the nearest $0.01`, `0.1%`, `0.5 metres`), and a refusal writes the step out.
+- Rounding works on a number, money, a percentage or a measure, with a step of the same type that is more than nothing. Rounding "to the nearest" takes a value exactly halfway away from zero; `up` goes towards more, and `down` towards less. Without `to the nearest`, a plain number is rounded to a whole number; money and percentages always say their step, and are refused without one. The linter suggests leaving out `to the nearest 1` after a plain number.
 - A power with a whole exponent is exact. Any other power, and a square root that does not come out exactly, is worked out to twelve decimal places from the exact fraction (a half away from zero), never through an approximation. A negative number has no square root, and is raised only to a whole power; zero raised to a negative power would divide by zero. Each of these is a problem a `Try` can recover from (section 8.5).
 - `the larger of` and `the smaller of` take two numbers, two amounts of money or two percentages; `the absolute value of` takes one. In `the smaller of A and B + C`, C is added to whichever is smaller, and in `the square root of A + B`, B is added to the root. The linter suggests brackets for every phrase in the table that begins with `the`: `(the smaller of A and B) + C`.
 - The words `remainder`, `rounded`, `nearest`, `raised`, `power`, `square`, `root`, `larger`, `smaller` and `absolute` are recognised only in these phrases, and stay free for names. If a worked-out value of the program is called `the remainder`, `the square root`, `the larger`, `the smaller` or `the absolute value`, the phrase could be read two ways, and is refused.
@@ -1644,6 +1646,9 @@ Example "<title>" for each <kind of record> in the file "<path>" [and each ...].
   The model replies:
   The judge replies:
   The person replies:
+  Expect what is said to be <text>.
+  Expect what is said to contain <text>.
+  <sentence> Expect that to fail [because <text> | because of <kind of problem> [or ...]].
 ```
 
 - An `Example` runs only with `--test`. Each one starts the program again in a fresh world, and so does each of its cases. `Expect` and `For example` inside it are checked as they are elsewhere.
@@ -1742,6 +1747,48 @@ A reply may come from the case, as in `The request's reply.`
 
 ```refused
 Record 5.
+```
+
+#### What is said, and a sentence that should fail
+
+`Expect what is said to be ...`, `to contain` and `not to` check the words an example says. What is said is every line said since the example's first sentence, in the order it was said, joined by line breaks: by the example's own sentences, by verbs of this file and of its chapters, by reactions and by strands. What the program said before the example began doesn't count, and each case starts with nothing said. A line said before a failure stays said.
+
+`Expect that to fail.` checks that the one sentence just above it fails. That sentence is carried out as in a `Try`, so whatever it changed is put back. If it doesn't fail, the example doesn't hold. `because "<text>"` also checks the problem's words, and `because of a missing file` its kind (section 8.5).
+
+```englishscript
+Let the balance be 100.
+
+To withdraw an amount (number):
+  If the amount is more than the balance, fail because "too much".
+  Subtract the amount from the balance.
+  Say "Took {the amount}.".
+
+To pay an amount (number):
+  This verb works only when the amount is at most the balance.
+  Subtract the amount from the balance.
+
+Example "One more than there is":
+  Withdraw 101.
+  Expect that to fail because "too much".
+  Expect the balance to be 100.
+  Withdraw 100.
+  Expect what is said to be "Took 100.".
+
+Example "A call that its condition refuses":
+  Pay 101.
+  Expect that to fail.
+```
+
+- A call whose `works only when` condition is plainly false counts as the expected failure. Everywhere else such a call is refused before the program runs. If the compiler can't settle the condition, the call is refused here too. Such a refusal has no words of its own, so it doesn't go with `because`.
+- Only a failure can be expected, not a sentence that breaks a rule of the language, such as one that shows private data or uses an imagined value. That is still refused before anything runs.
+- `that` is one sentence that is carried out. After a `Let`, a block or another check there is nothing it could mean, so it is refused.
+- An open question is not a failure unless it is named: `Expect that to fail because of an open question.`
+
+Both are only for an `Example`:
+
+```refused
+Withdraw 101.
+Expect that to fail.
 ```
 
 ### 7.5 Making and removing things
@@ -1846,9 +1893,9 @@ together. The library itself opens no sockets and persists nothing.
 Ask <text> and let [the] <name> (<type>) be the reply.
 ```
 
-- The type may be `text`, `number`, `money`, `percent`, `yes or no` or `date`. It is required.
+- The type may be `text`, `number`, `money`, `percent`, `yes or no`, `date` or a set of choices (section 4.6) whose choices carry no values. It is required.
 - This makes a variable, as `Let` does, so the name must be new.
-- If the reply cannot be read as that type, a short message says what is wanted and the question is asked again. Numbers are read as they are written in a program (`1,000`, `2.5`); money with or without `$`; a percentage with `%`; `yes`, `no`, `y` or `n` in any capitals; a date as `YYYY-MM-DD` (such as `2026-11-19`). Text is kept exactly as typed.
+- If the reply cannot be read as that type, a short message says what is wanted and the question is asked again. Numbers are read as they are written in a program (`1,000`, `2.5`); money with or without `$`; a percentage with `%`; `yes`, `no`, `y` or `n` in any capitals; a date as `YYYY-MM-DD` (such as `2026-11-19`); a choice by its words, in any capitals, and any other reply is told the choices and asked again. Text is kept exactly as typed.
 - The question is shown followed by a space, and the reply is read from the keyboard. If there is nothing more to read, the program ends quietly, as `End the program.` does.
 - `Ask` is refused inside `To work out`.
 
@@ -1927,7 +1974,7 @@ Both `Ask the model` and `Judge` accept `about the image in the file <text>`. Th
 - A verdict and a grade differ on a split answer. With `A level is one of low, middle or high.` and the chances `low` 0.45, `middle` 0.10, `high` 0.45, the verdict is `low` (a tie goes to the choice written first), and the grade is `middle` (the mean is 1), with a likelihood of 10%.
 - What comes back is checked. A chance must be a number from 0 to 1. A verdict or a grade must give a chance from 0 to 1 to every choice of the set and to nothing else; the chances need not add up to exactly 1, but for a grade they may not all be 0. Anything else is `a bad reply`. A judgement is not asked for again.
 - `Judge`, `the chance`, `the verdict`, `the grade` and `the likelihood` are recognised by their places; none of them is reserved. If the program has taught a verb `judge`, a sentence that starts with `Judge` and ends with `be the chance`, `be the verdict`, `be the grade` or `be the likelihood` could be either, and is refused. Rename the verb.
-- **Judgements put together.** Consecutive `Judge` sentences in the same block, about the same state written the same way (capitals and spaces aside), may be put to the judge together, in one request, when whoever runs the program has connected a judge that takes several at once (`judges`, section 10). A sentence that reads a name set by an earlier one of them (in its question or what it is about) starts a new group. This never changes the result: the questions are independent, and each gets the answer it would have got alone. The answers are checked in the order of the sentences, and the first that can't be used is the problem, at its own sentence, after the sentences before it have kept their answers; `no model` arises at the first sentence. With no such judge connected, each sentence is put to the judge by itself, in order.
+- **Judgements put together.** Consecutive `Judge` sentences in the same block, about the same value, however it is written (`the letter` or `letter`), may be put to the judge together, in one request, when whoever runs the program has connected a judge that takes several at once (`judges`, section 10). A sentence that reads a name set by an earlier one of them (in its question or what it is about) starts a new group. This never changes the result: the questions are independent, and each gets the answer it would have got alone. The answers are checked in the order of the sentences, and the first that can't be used is the problem, at its own sentence, after the sentences before it have kept their answers; `no model` arises at the first sentence. With no such judge connected, each sentence is put to the judge by itself, in order.
 
 **One answer per question**
 
@@ -2588,7 +2635,8 @@ If near is timely and close is referred:
 - **Deciding.** Add `It is decided that the age of a return is worked out by working days.` at the top level of the same file. The program then uses that way everywhere, and the `Until decided` steps may stay or go.
 - **No outside effects.** A way may not use a file, the web, a model or chance, and nor may a condition that uses one. Ways may not read private information, since whether they disagree would reveal it.
 - **Watching.** `Whenever` can't watch something that depends on an undecided way, because it could not tell when to react. Ask with an `If` inside an action.
-- **Proofs** know nothing about the result of a way, as with other worked-out values, so no promise rests on an undecided choice.
+- **Promises.** `This value works only when ...` and `By the end, ...` may be written above the ways, as in any `To work out`. While the question is open, every way is proved to keep them, and a message about one that doesn't begins by naming it: `If the fee is worked out by flat: ...`. Once it is decided, only the chosen way has to keep them. Such a promise may not read private information, and the other promises of section 9.3 wait for a single way.
+- **Proofs** of what uses the value know only what `By the end` promises, so none rests on which way ran. Every open way is also proved to meet the conditions of whatever it uses.
 - **Bound.** At most 64 combinations of open ways are compared for one condition. Past that, the case waits.
 
 #### Finding the ways from examples
@@ -2615,7 +2663,7 @@ For example, for every n from 0 to 99, the fee for (n * $1 + $1) is at most the 
 - **What it tries.** Four calculations through the examples that say what the answer is: `lower steps` (the answer of the nearest example below, changing at the next one), `upper steps` (of the nearest one above), `nearest steps` (changing halfway between) and `straight lines` between neighbouring examples. All are level beyond the first and last. To try calculations of your own instead, declare the value with `It is undecided how to work out ...:` and write each as a way.
 - **What it checks.** Every whole amount from 0 to 100, or up to the largest example, or the range given by `This value works only when the order is at least $20 and the order is at most $100.` `--up-to 500` moves the top. A calculation is refused if a promise can't be proved of it, or if an example doesn't hold. Calculations with the same answer at every amount checked count as one. Answers are compared as they are said, money to the cent.
 - **Answering.** Put the sentence for the answer you want under `Example "reviewed answers":` at the end of the file, and run it again. A `For example` outside an `Example` is a case the calculations are built from; one inside only rules calculations out.
-- **Leaving it open.** The report ends with a draft. While calculations disagree, the draft declares them with `It is undecided how to work out`, so `--questions` shows what hangs on the choice once something uses the value, and `It is decided that the fee for an order (money) is worked out by straight lines.` settles it. An undecided value can't hold promises.
+- **Leaving it open.** The report ends with a draft. While calculations disagree, the draft declares them with `It is undecided how to work out`, so `--questions` shows what hangs on the choice once something uses the value, and `It is decided that the fee for an order (money) is worked out by straight lines.` settles it. The draft keeps `This value works only when` and `By the end` above the ways, and the report names any other promise it has to leave out until there is a single way.
 - **What it never says.** That there is no other calculation. It says which of those it tried fit. `--limit N` tries fewer, and then it does not say there is only one answer.
 
 It exits with 0 when one answer is left, 4 when a person has to choose, 3 when the limit cut the search short, and 1 when nothing fits or two examples contradict each other. `--json` gives the report as data.
@@ -4132,7 +4180,7 @@ As built, using a removed thing's properties or adjectives is a problem, and so 
 
 ### 13.12 Remainders and other arithmetic
 
-**Built.** See "More arithmetic" in section 5.3. One change from the design: a power is written `<value> raised to the power of <value>`, because `2 to the power of 10` could not be told from the `to` of `Add ... to ...`. Measures are built (section 13.14), though rounding a measure with `rounded to the nearest` is still not supported.
+**Built.** See "More arithmetic" in section 5.3. One change from the design: a power is written `<value> raised to the power of <value>`, because `2 to the power of 10` could not be told from the `to` of `Add ... to ...`. Measures are built (section 13.14), and round to a step of the same measure.
 
 ### 13.13 Text
 
@@ -4148,7 +4196,6 @@ Three details differ from the original proposal below:
 
 - `(written <symbol>)` is not supported on non-currency measure declarations; use `is a currency.` (section 18.6) for currency symbols.
 - `Say` prints a measured value as its plain number in the base unit (`2500`); use `shown in <units>` to include the unit name (`(2 kilometres + 500 metres) shown in metres` says `2,500 metres`).
-- Rounding a measure with `rounded to the nearest` is not supported yet.
 
 ```text
 A | An <unit> [(plural <word>)] is a unit of <measure>.
@@ -4419,6 +4466,7 @@ python -m englishscript check-tests counter.english --only 8f14350777ca
 - Every promise and example must pass first. The changes are to verbs, worked-out values, reactions, adjectives defined with `when`, and `never` and `always` rules, in the program and in every chapter it uses: an amount one larger, a comparison one step off or turned round, `and` for `or`, and a step or a rule left out. Promises, conditions for working, examples and test data are never changed. In structured English, a sentence that the compiler rewrites before reading it is left as it is. No file is written, nothing is sent and no model is asked.
 - `caught by a promise`, `caught by a rule` and `caught by an example` name the line that noticed. `same behavior` means a proof shows the answer is the same for every input the verb accepts. `survived` means an example reached the line and nothing differed. `unreached` means no example reached it. An adjective or a rule that nothing noticed always says `survived`, because it isn't known which examples used it. A rule left out is noticed only by an example that expects a refusal. `invalid edit` was refused by the compiler. `timeout` and `unknown` say nothing either way.
 - Each change has an id made from the exact program and its chapters. `--only ID` tries it again, and says so when the program has changed. The same `--seed` chooses the same changes.
+- For a program with private information the examples are not run, because which lines they reach can follow from it. `--show-private` runs them.
 - Work stops after `--max-seconds` (60 unless given). The exit status is 0 when every change tried was caught or harmless, 1 when one survived or was unreached or there is no passing program to start from, and 3 when none was missed but some were not settled, or none was caught.
 
 What to do about a change that survived:
@@ -4973,7 +5021,7 @@ EnglishScript 1.0.0 adds twenty-one features across natural English grammar, saf
 - **Multi-word kinds:** Kinds, value records, choice sets, constrained types, generic templates, and behavioral contracts may have multi-word names (up to twelve non-reserved words). Automatic pluralization pluralizes only the final word (`bank account` → `bank accounts`), and irregular plurals use `(plural <multi-word plural>)`.
 - **Targeted phrase-boundary disambiguation:** When a longer variable or property name starts with a shorter name standing immediately before a built-in phrase boundary (such as `starts with`, `in order of`, `is in`, `joined with`, `where`, `converted to`, or `has the same values as`), the compiler tries the shorter reading if the longer one cannot continue, and refuses if both readings form complete valid sentences (section 3).
 - **Possessives and `whose` ergonomics:** Any non-reserved word ending in `s` may take a trailing apostrophe (`Orders' cursor`, `James' balance`) equivalent to `'s`. Plural and collection properties accept `some` and `whose <prop> are <expr>`, and record or variant `whose` lists accept commas, `and`, and Oxford commas (`, and whose`).
-- **Unified pattern matching and inline conditional narrowing:** `Depending on` and `Choose the answer by` share one case engine supporting choice sets, payload tagged unions, `yes or no`, numbers, currencies, percentages, dates, text, patterns, multiple subjects, `anything`, and `, when <cond>` guards with single-variant payload narrowing active inside the guard. Exhaustive discrete or continuous branches count as always leaving in returning verbs and `To work out`. Inline conditionals (`<then> if <cond>, otherwise <else>`) parse `<cond>` first so payload variants, `if any` values, and subkinds narrow automatically in `<then>` and `<else>`.
+- **Unified pattern matching and inline conditional narrowing:** `Depending on` and `Choose the answer by` share one case engine supporting choice sets, payload tagged unions, `yes or no`, numbers, currencies, percentages, dates, text, patterns, multiple subjects, `anything`, and `, when <cond>` guards with single-variant payload narrowing active inside the guard. Cases that cover every choice of a set, or both `yes` and `no`, count as always leaving in returning verbs and `To work out`; cases on numbers, money and dates need `Otherwise` there, however they are banded. Inline conditionals (`<then> if <cond>, otherwise <else>`) parse `<cond>` first so payload variants, `if any` values, and subkinds narrow automatically in `<then>` and `<else>`.
 
 ```englishscript
 A bank account has an account holder (text)
@@ -5050,6 +5098,7 @@ Set Badge One's code to "B-2".
 - **Data disclosure boundaries (`private` / `confidential`):** Marking a stored property, record field, or tagged-union payload `private` or `confidential` (exact synonyms) tracks protected values statically through expressions, local variables, loops, verbs, and worked-out values. Non-private properties on the same thing remain readable (`customer's full title`), while protected values are statically refused at external disclosure sinks (`Judge`, `Ask the model`, `Ask the web`, `Send`, file writes, `the json of`, `Fail because`, and non-private storage).
 - **What happens only because of private data:** Whether something happens can tell as much as a value, so it counts as private too. A reaction to a private change, to an adjective worked out from private data, or to private knowledge expiring, may change only private data. `Keep` can't store a private condition in an adjective. A `never` or `always` rule about a private property, and `No two ... may have the same` private property, make it private whether a change succeeds. So does a step that can fail on private data, such as dividing by it, wherever it is written: in the block, or in a verb, a worked-out value, an adjective, a reaction or a `Continuously` sentence that the block uses. A `Try:` that could fail that way may not change public data or send anything, in its block or in `If that fails:`, and what `Look ahead` picks among options that could is private. Two things are still allowed, because every run does the same whatever the private data is. A change inside a `Suppose:` never lasts. A send written directly in the `Try:`, before anything that can fail on private data, is always made. This holds only when the `Try:` keeps its failure: `If that fails:` handles every kind of problem, and its handlers have no `Fail`, ending or stopping sentence, run no verb and use nothing that can fail on private data. It does not hold for a send inside a loop, or when the `Try:` is repeated, has a condition, or has a private time limit. A failure with no `Try:` stops the program, so what would have been sent afterwards shows whether it happened. A send that comes after something that can fail on private data is therefore refused, as it is after `If Ann's code is 0: End the program.`. This counts a broken private rule, a verb or reaction that can fail, and an earlier round of a loop. Put the step in a `Try:` whose `If that fails:` carries on, so the same is sent either way. A step is not counted when what is known rules the failure out: a division or wait inside an `If` or after an `Otherwise` that excludes the failing value, after a `works only when`, or under a rule on the property, with nothing in between that could change it; a change that no rule can refuse, such as adding to an amount that is never less than $0; and a wait on a stored time that is only ever given lengths written out. A call under a private condition to a verb that can fail still counts. A `Whenever everything has settled:` block runs only at the end of a turn that changed something. When such a block changes public data or sends, private data may not decide whether, or when, anything changes in a turn. In a verb, first make a change that always happens, and the block runs either way.
 - **Which one private data picked:** Changing a thing tells which thing it was. So a thing picked by private data, such as the first of the members ordered by a private property, can't be changed, marked or removed (except for its private properties), and can't be stored in a property that isn't private, even a property that holds things with private properties. A thing you name, such as `Ann`, is as before. A simulation length or step that comes from private data is refused, since what changes shows it. A failed `Expect` or `For example` about private data shows no value in a test report. A property of a thing that may never leave its place may be worked out from itself.
+- **What a tool shows of private data:** A tool shows only what private data cannot decide. In a program with private information, a run's own problem, a test report and a record hide the values and quoted text taken from the run, and keep the names of verbs, kinds and properties, the program's own sentences and line numbers. A proof's counterexample names a private property or variable and says "(private)" where its value would be. `--show-private` shows them. A record, and `--test --json`, do not say whether a run or a case stopped when private data can decide that. `challenge` runs verbs from the program's own values, so it needs `--show-private` unless `--runs 0` is given. The digest that names a version of such a source is keyed with the secret that signs kept proofs, so nobody can test guesses against it; machines that must agree set `ENGLISHSCRIPT_PROOF_SECRET`.
 - **Atomic blocks (`Together as one change:`):** Snapshots mutable world state (things, properties, adjectives, collections, uniqueness indices, component parts, variables, and PRNG state) on entry and atomically rolls back every change if any recoverable problem arises inside the block, whether or not an enclosing `Try:` catches it. External effects, waiting, and concurrency are statically refused inside `Together as one change:` (directly or transitively).
 
 ```englishscript
@@ -5293,6 +5342,8 @@ The following forms are part of EnglishScript itself and need no header. The hea
 | Form | What it does |
 | --- | --- |
 | `Expect X to be Y.`, `to have`, `to contain`, `to exist`, `not to` | The same check as `For example, X is Y.` |
+| `Expect what is said to be "Hello".` | In an `Example`, checks everything said since its first sentence (section 7.4) |
+| `Expect that to fail.`, `because "..."` | In an `Example`, checks that the sentence just above fails (section 7.4) |
 | `Require X to be Y.` | Fails with `Requirement failed: ...` unless the whole condition holds |
 | `a tally of moods`, `the count of glads in t`, `Set`, `Add`, `Subtract` that count | A map from a choice to a whole number of at least 0, reading 0 where nothing was counted |
 | `the only one of the xs, if any` | `item 1 of xs`, failing if the list has more than one; not in `While`, `Otherwise if` or a definition |

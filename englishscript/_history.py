@@ -301,16 +301,19 @@ class Ledger:
             found = _COMPLETE.fullmatch(sentence.strip())
             if found:
                 if sentence[:1].isspace():
-                    raise EnglishError('History completeness is top-level metadata and cannot be conditional.')
+                    raise EnglishError("This says something about the whole history, so it isn't written under "
+                                       "another sentence.", hint="Start it at the left edge.")
                 if _key(found[1]) != self.event:
-                    raise EnglishError(f'Only the {self.event} history is declared here.')
+                    raise EnglishError(f"There is no {_key(found[1])} history here, only a {self.event} history.",
+                                       hint=f"Write: The {self.event} history is complete.")
                 coverage += 1
             else:
                 claim = _HISTORY_CLAIM.fullmatch(sentence.strip())
                 if claim and _key(claim[1]) == self.event:
-                    raise EnglishError(f'Write “The {self.event} history is complete.” exactly to declare full coverage.')
+                    raise EnglishError(f"I don't know this sentence about the {self.event} history.",
+                                       hint=f"If no {self.event} is missing, write: The {self.event} history is complete.")
         if coverage > 1:
-            raise EnglishError(f'The {self.event} history completeness declaration must appear once.')
+            raise EnglishError(f'"The {self.event} history is complete." is written twice.', hint="Keep one of the two.")
         self.complete = bool(coverage)
         self.records = self.queries = 0
 

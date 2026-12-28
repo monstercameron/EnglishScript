@@ -62,22 +62,20 @@ Example "a frozen account pays nothing":
   Now Cy is frozen.
   Attempt $10 from Cy to Bo.
   For example, Cy's balance is $50.
+  Expect what is said to be "No payment from Cy: Cy's account is frozen".
 
 Example "one cent is a payment, and nothing is not":
   Set Cy's balance to $50.
-  Attempt $0 from Cy to Bo.
-  Attempt $0.01 from Cy to Bo.
+  Pay $0 from Cy to Bo.
+  Expect that to fail because "a payment has to be more than nothing".
+  Pay $0.01 from Cy to Bo.
   For example, Cy's balance is $49.99.
-  Let the outcome be "paid".
-  Try:
-    Pay $0 from Cy to Bo.
-  If that fails:
-    Set the outcome to "refused".
-  For example, the outcome is "refused".
+  Expect what is said to be "Cy pays Bo $0.01.".
 
 Example "an account can be emptied, but no more":
   Set Cy's balance to $50.
-  Attempt $50.01 from Cy to Bo.
+  Pay $50.01 from Cy to Bo.
+  Expect that to fail because of a broken rule.
   For example, Cy's balance is $50.
   Attempt $50 from Cy to Bo.
   For example, Cy's balance is $0.

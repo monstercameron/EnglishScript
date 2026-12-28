@@ -89,7 +89,7 @@ class OneLayerTests(unittest.TestCase):
                   "Add 2 to the count of glads in t.\nSay the count of glads in t + 1.\n"
                   "Say the count of sads in t.\n", ["3", "0"])
         self.refused("A mood is one of glad or sad.\nLet t be an empty tally of moods.\n"
-                     "Subtract 1 from the count of sads in t.\n", "Tally underflow: cannot subtract 1 from sads.")
+                     "Subtract 1 from the count of sads in t.\n", "The count of sads would go below 0")
 
     def test_example_bodies_read_the_same_forms(self):
         source = ('Use structured English.\nA mood is one of glad or sad.\nA person has a label (text).\n'

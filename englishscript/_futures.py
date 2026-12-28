@@ -12,6 +12,7 @@ COUNTS = {"no": 0, "a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "
           "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
 MONEY_FIELDS = ("expected contribution", "worst contribution", "best contribution", "cost today",
                 "later contribution", "later cost")
+ROW_WORDS = frozenset(("have", "has", "a", "an", "no", "with", "without", "and", "on", "day", "neither", "nothing"))
 ROW_USAGE = 'An outcome is a chance and what happens, such as "20% return with one contact." or "20% have neither.".'
 
 
@@ -60,6 +61,10 @@ def _phrase(tokens):
     while words and words[0] == "the":
         words = words[1:]
     return " ".join(words)
+
+
+def _currencies(types):
+    return " and ".join("$" if one == "money" else one for one in sorted(types))
 
 
 def _fail(line, message, hint=None):
@@ -305,7 +310,8 @@ def forecast(c, s):
         if call is None:
             _fail(line, 'A forecast ends by naming it: "Call the forecast express service.".')
         if len(amount_types) > 1:
-            _fail(line, f"A forecast is in one currency, and this one has {' and '.join(sorted(amount_types))}.")
+            _fail(line, f"A forecast is in one currency, and this one has {_currencies(amount_types)}.",
+                  hint="Write every amount in the same currency.")
         rows = _rows(c, table, events, sources)
     _without_effects(c, line, effects, "a forecast")
     amount_type = amount_types.pop() if amount_types else "money"
@@ -405,7 +411,13 @@ def _rows(c, table, events, sources):
                       if (outcome := _outcome(child, toks[i:], events)) is not None), None)
         if found is None:
             known = ", ".join(events) or "none yet"
-            _fail(child, ROW_USAGE, hint=f'Every event needs its "Within ..." sentence first. Events here: {known}.')
+            having = next((i for i, token in enumerate(toks) if token.is_word("have", "has")), len(toks))
+            strange = next((token.text for token in toks[having:] if token.kind == "WORD" and token.low not in COUNTS
+                            and token.low not in ROW_WORDS
+                            and not any(_same_word(token, word, True) for event in events for word in event.split())), None)
+            said = "" if strange is None else f'"{strange}" isn\'t an event of this forecast. '
+            _fail(child, said + ROW_USAGE,
+                  hint=f'Every event needs its "Within ..." sentence first. Events here: {known}.')
         split, (counts, days) = found
         for event, day in days.items():
             if day.denominator != 1 or not 1 <= day <= events[event]["days"]:
@@ -524,7 +536,8 @@ def comparison(c, s):
             currencies.add(currency.rstrip("?"))
             options.append(option)
         if len(currencies) > 1:
-            _fail(line, f"These forecasts are in different currencies: {' and '.join(sorted(currencies))}.")
+            _fail(line, f"These forecasts are in different currencies: {_currencies(currencies)}.",
+                  hint="Compare forecasts whose amounts are in the same currency.")
         currency = currencies.pop()
         if len({" ".join(t.low for t in part) for part in parts}) != len(parts):
             _fail(line, "Each forecast is compared once.")

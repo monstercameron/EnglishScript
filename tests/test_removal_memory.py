@@ -125,7 +125,7 @@ class ReplayTests(unittest.TestCase):
     def test_programs_that_reach_outside_are_refused(self):
         for source in ('Write "x" to the file "a.txt".\n', "Let start be today.\n"):
             with self.subTest(source=source):
-                self.assertIn("outside", replay_safety_reason(compile_source(source)))
+                self.assertIn("another run might not do the same", replay_safety_reason(compile_source(source)))
 
 
 class HistoryTests(Project):

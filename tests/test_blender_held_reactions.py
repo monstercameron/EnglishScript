@@ -260,6 +260,52 @@ Say "end {{Main's total}} {{Seen's count}}".
         self.assertEqual(said, ["inside 11 0", "full at 11", "dropped", "end 5 0"])
 
 
+class WhatOthersChangeWhileItWaits(unittest.TestCase):
+    SHOP = '''A shop has a price (number), a fee (number), and a total (number).
+There is a shop called Stall whose price is 1, whose fee is 10, and whose total is 11.
+A bell has a count (number).
+There is a bell called Tower whose count is 0.
+A tally has a count (number).
+There is a tally called Seen whose count is 0.
+To work the total out:
+  Let the sum be Stall's price.
+  Add Stall's fee to the sum.
+  Set Stall's total to the sum.
+Whenever Stall's price changes or Stall's fee changes:
+  Work the total out.
+'''
+    SLOW = '''Whenever a bell's count changes:
+  Ask the model "Hi?" and let guess (text) be the reply.
+  Set Stall's fee to 100.
+Add 1 to Tower's count.
+'''
+    SHOWN = 'Say "{Stall\'s price} {Stall\'s fee} {Stall\'s total} {Seen\'s count}".\n'
+
+    def block(self, inner="Wait 2 seconds."):
+        return ("Try:\n  Set Stall's price to 2.\n" + "".join("  " + line + "\n" for line in inner.splitlines())
+                + 'If that fails:\n  Say "failed: {the problem}".\nWait 2 seconds.\n')
+
+    def test_a_value_worked_out_by_a_reaction_is_worked_out_again(self):
+        for inner in ("Wait 2 seconds.", 'Try:\n  Wait 2 seconds.\nIf that fails:\n  Say "inner".'):
+            with self.subTest(inner=inner):
+                said = ran(self.SHOP + self.SLOW + self.block(inner) + self.SHOWN)[0]
+                self.assertEqual(said, ["2 100 102 0"])
+
+    def test_a_reaction_that_cannot_be_repeated_refuses_instead(self):
+        counting = self.SHOP.replace("  Work the total out.\nWhenever", "  Work the total out.\nWhenever").replace(
+            "changes:\n  Work the total out.\n", "changes:\n  Work the total out.\n  Add 1 to Seen's count.\n")
+        said = ran(counting + self.SLOW + self.block() + self.SHOWN)[0]
+        self.assertEqual(len(said), 2)
+        self.assertIn('could clash over "fee"', said[0])
+        self.assertEqual(said[1], "1 100 101 1")
+
+    def test_nothing_runs_again_when_nobody_else_changed_anything(self):
+        counting = self.SHOP.replace(
+            "changes:\n  Work the total out.\n", "changes:\n  Work the total out.\n  Add 1 to Seen's count.\n")
+        said = ran(counting + HOLDING + self.block() + self.SHOWN)[0]
+        self.assertEqual(said, ["2 10 12 1"])
+
+
 class RulesAndClashes(unittest.TestCase):
     def test_a_rule_only_the_reaction_breaks_fails_the_sentence(self):
         source = WORLD + "A tally's count is never more than 0.\n" + COUNT + HOLDING + tried(

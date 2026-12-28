@@ -154,6 +154,7 @@ def statement(compiler, s):
     from . import _expected
     if _expected.expects_failure(line):
         return _expected.alone(compiler, s)
+    _expected.unfinished(compiler, s)
     if line.terminator != "." or line.children:
         return None
     made = check_lines(line)
@@ -164,6 +165,13 @@ def statement(compiler, s):
     step = compiler.sentence(made, 0)[1]
     compiler.line = line
     return step
+
+
+def unfinished(s):
+    """Refuse an Expect or Require sentence that doesn't say what should be so."""
+    word = s.toks[0].text
+    s.fail(f'"{word}" needs "to" after what it is about, as in "to be", "to have" or "to contain".', s.toks[-1],
+           hint=f'For example: "{word} the total to be 5."', teach="sentence_form")
 
 
 def _unique_at(tokens):

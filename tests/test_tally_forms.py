@@ -74,7 +74,7 @@ A desk has an inventory (tally of supplies).
 There is a desk called Office.
 Subtract 1 from the count of pencils in Office's inventory.
 '''
-        with self.assertRaisesRegex(EnglishError, "Tally underflow"):
+        with self.assertRaisesRegex(EnglishError, "would go below 0"):
             compile_source(underflow).run(lambda _: None)
 
 

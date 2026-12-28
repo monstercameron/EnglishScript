@@ -22,7 +22,7 @@ def refusal(source):
     try:
         compile_source(DOGS + source)
     except EnglishError as error:
-        return str(error)
+        return f"{error} {error.hint or ''}"
     raise AssertionError("not refused")
 
 
@@ -101,6 +101,38 @@ class AggregateTests(unittest.TestCase):
 
     def test_contains_on_a_list_refuses_the_wrong_type(self):
         self.assertIn("can't be one of its items", refusal('If xs contains "a", say "y".\n'))
+
+
+class BracketAndConstructorTests(unittest.TestCase):
+    def test_a_collection_can_be_written_in_brackets(self):
+        for sentence, expected in (
+            ("the number of items in (a list of 1 and 2)", "2"),
+            ("the number of items in (a set of 1 and 2)", "2"),
+            ("the number of entries in (an empty map from text to number)", "0"),
+            ("item 1 of (a list of 5)", "5"),
+            ("the total of (a list of 5 and 6)", "11"),
+        ):
+            with self.subTest(sentence):
+                self.assertEqual(said(f"Say {sentence}.\n"), [expected])
+
+    def test_a_list_outside_brackets_says_to_add_them(self):
+        self.assertIn("in brackets", refusal("Say the number of items in a list of 1 and 2.\n"))
+
+    def test_an_unbracketed_inline_condition_says_to_add_brackets(self):
+        self.assertIn("goes in brackets", refusal('Say "a" if 1 is 1, otherwise "b".\n'))
+
+    def test_all_of_a_kind_is_a_list_anywhere(self):
+        source = 'Say the number of items in all dogs.\nIf Rex is in all dogs, say "in".\n'
+        self.assertEqual(said(source), ["2", "in"])
+
+    def test_things_and_records_are_made_the_same_ways(self):
+        record = "A dot is a record with an x (number) and a y (number).\n"
+        for made in ("a new dot whose x is 1 and whose y is 2", "a dot whose x is 1, y is 2"):
+            with self.subTest(made):
+                self.assertEqual(said(record + f"Let d be {made}.\nSay d's x + d's y.\n"), ["3"])
+        for made in ('a new dog whose tag is "A", age is 4', 'a new dog whose tag is "A" and age is 4'):
+            with self.subTest(made):
+                self.assertEqual(said(f"Let r be {made}.\nSay r's age.\n"), ["4"])
 
 
 if __name__ == "__main__":

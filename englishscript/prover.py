@@ -25,6 +25,7 @@ from ._refined_values import limit_fresh
 from ._satisfiable import KnownParts, can_hold, settle_equalities
 from ._proof_profile import current_profile
 from ._witness import Witness
+from . import _shown
 from . import _products
 
 
@@ -520,9 +521,17 @@ class PathState:
                 model[meta.vid] = rat_model.get(meta.vid, Fraction(0))
             else:
                 model[meta.vid] = self._settled_value(meta, settled)
-        if any(meta.source == "round" and meta.subject and not self._rounds_to(meta, model) for meta in self.metas):
+        if any(meta.source == "whole step" and not self._rounds_to(meta, model) for meta in self.metas):
             raise _CantTell("I couldn't settle which step a rounded value lands on")
+        if any(meta.source == "rem" and not self._is_remainder(meta, model) for meta in self.metas):
+            raise _CantTell("I can't work out a remainder by an unknown divisor exactly")
         return True, model
+
+    @staticmethod
+    def _is_remainder(meta, model):
+        left, right = (term.const + sum(factor * model.get(vid, Fraction(0)) for vid, factor in term.coeffs.items())
+                       for term in meta.subject)
+        return right != 0 and model[meta.vid] == left % right
 
     @staticmethod
     def _rounds_to(meta, model):
@@ -1789,6 +1798,7 @@ class ProofResult:
     witness: object = field(default=None, repr=False, compare=False)
     paired: object = None
     cases_run: int = field(default=0, repr=False, compare=False)
+    under: object = field(default=None, repr=False, compare=False)
 
 
 def first_of(steps, line, reason):
@@ -2179,9 +2189,9 @@ class Verifier:
         out = []
         for case in cases:
             nst = state.copy()
-            vid = next((meta.vid for meta in nst.metas if meta.source == "round" and meta.subject == key), None)
+            vid = next((meta.vid for meta in nst.metas if meta.source == "whole step" and meta.subject == key), None)
             if vid is None:
-                vid = nst.fresh_var("rat", "number", "rounded value", source="round", subject=key, whole=True)
+                vid = nst.fresh_var("rat", "number", "rounded value", source="whole step", subject=key, whole=True)
             whole = LinTerm.var(vid)
             for op, bound in case:
                 if op is None:
@@ -3453,6 +3463,8 @@ class Verifier:
             raise _CantTell(expr.reason, expr.line)
         if isinstance(expr, SUnknown):
             form, parts = detail_of(expr).get("exact", (None, None))
+            if form == "rounded":
+                return self._rounded_to_step(*parts, state, answer_val)
             self._check_nested_workouts(expr, state)
             raise _CantTell(expr.reason)
         if isinstance(expr, SIntervalRange):
@@ -4007,18 +4019,16 @@ class Verifier:
                             if rt.const == 0:
                                 raise _CantTell("division by zero")
                             out.append((st2, ("rat", LinTerm.num(lt.const % rt.const))))
-                        elif rt.is_const() and rt.const > 0:
-                            nst = st2.copy()
-                            is_w = self._is_whole_term(nst, lt) and rt.const.denominator == 1
-                            rvid = nst.fresh_var("rat", expr.type_, "remainder", source="rem", whole=is_w)
-                            rterm = LinTerm.var(rvid)
-                            nst.add_lin(rterm, ">=", Fraction(0))
-                            nst.add_lin(rterm, "<", rt.const)
-                            out.append((nst, ("rat", rterm)))
+                        elif rt.is_const():
+                            if rt.const == 0:
+                                raise _CantTell("division by zero")
+                            out.extend((nst, ("rat", lt - times.scale(rt.const)))
+                                       for nst, times in self._whole_steps(st2, lt.scale(1 / rt.const), "down"))
                         elif self._provably_holds_lin(st2, rt, ">", Fraction(0)):
                             nst = st2.copy()
                             is_w = self._is_whole_term(nst, lt) and self._is_whole_term(nst, rt)
-                            rvid = nst.fresh_var("rat", expr.type_, "remainder", source="rem", whole=is_w)
+                            rvid = nst.fresh_var("rat", expr.type_, "remainder", source="rem",
+                                                 subject=(lt, rt), whole=is_w)
                             rterm = LinTerm.var(rvid)
                             nst.add_lin(rterm, ">=", Fraction(0))
                             nst.add_lin(rterm, "<", rt)
@@ -5959,7 +5969,7 @@ class Verifier:
                     else:
                         when_parts.append(m.label.replace(" is ", " is not ", 1))
                     continue
-                shown = _format_val(val, m.type_)
+                shown = _shown.value_of(self.compiler, m.label, _format_val(val, m.type_))
                 if m.source == "model":
                     when_parts.append(f"the model replies {shown} for {m.label}")
                 elif m.label in conseq_labels:
@@ -5969,6 +5979,7 @@ class Verifier:
 
         conseq = []
         for label, shown, verb in raw_conseq:
+            shown = _shown.value_of(self.compiler, label, shown)
             if verb == "stays":
                 conseq.append(f"{label} stays {shown}")
             elif verb == "becomes" and label in input_labels:
@@ -6021,7 +6032,7 @@ class Verifier:
 
         def note(label, text):
             if text is not None:
-                found.setdefault(label, f"{label} is {text}")
+                found.setdefault(label, f"{label} is {_shown.value_of(self.compiler, label, text)}")
 
         def walk(node, at):
             if isinstance(node, SAdj):
@@ -6575,7 +6586,7 @@ class Verifier:
                 val = model[meta.vid]
                 if meta.source in ("proposal_readability", "proposal_candidate_unreadable"):
                     continue
-                ce[meta.label] = _format_val(val, meta.type_)
+                ce[meta.label] = _shown.value_of(self.compiler, meta.label, _format_val(val, meta.type_))
                 if meta.source == "judge":
                     jkey = (meta.question, meta.subject, meta.choices, meta.scale)
                     if meta.is_likelihood and jkey in by_judge_key:
@@ -11058,6 +11069,30 @@ class Verifier:
             self.caught_kinds_stack = []
 
     def verify_workout(self, workout):
+        if not getattr(workout, "open_ways", ()):
+            self._verify_answering(workout)
+            return
+        start, chosen, found = len(self.results), workout.sym_body, []
+        try:
+            for under in workout.open_ways:
+                workout.sym_body = under[1]
+                self._verify_answering(workout)
+                for result in self.results[start:]:
+                    if result.status != "holds":
+                        result.under = under
+                    found.append(result)
+                del self.results[start:]
+        finally:
+            workout.sym_body = chosen
+        said = {result.line.number for result in found if result.status != "holds"}
+        for result in found:
+            if result.status != "holds":
+                self.results.append(result)
+            elif result.line.number not in said:
+                said.add(result.line.number)
+                self.results.append(result)
+
+    def _verify_answering(self, workout):
         nf_line = getattr(workout, "never_fails_line", None)
         fl_line = getattr(workout, "fail_line", None)
         dec_line = getattr(workout, "decreases_line", None)

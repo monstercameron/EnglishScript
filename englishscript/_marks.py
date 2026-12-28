@@ -91,6 +91,9 @@ def _property(key):
     return ("", *key) if isinstance(key[0], str) and isinstance(key[1], str) else None
 
 
+NOT_AN_OPINION = "Set {} from something other than a model's or a judge's answer."
+TO_REALITY = ('For example: "Adapt guess to reality and let the amount be the result where:", and under it what the '
+              'result must meet, such as "the amount is at most 100." Then use the amount here.')
 CLEAN = Marks()
 IMAGINED = Marks(imagined=True, outside=True)
 IN_IMAGINATION = Marks(imagined=True)
@@ -406,9 +409,10 @@ class MarkFlow:
                 if not sources:
                     continue
                 error = EnglishError(
-                    f'This sentence establishes {rule[0]}\'s {prop} with {sources[0]} (an opinion), and '
-                    f'"{rule[3]}" forbids establishing it from a model\'s or judge\'s opinion alone.',
+                    f'This sentence sets {rule[0]}\'s {prop} from {sources[0]} (an opinion), and the program says '
+                    f'"{rule[3]}"',
                     line, line.indent, max(1, len(line.text.strip())), teach="evidence",
+                    hint=NOT_AN_OPINION.format(f"the {prop}"),
                 )
                 if lint is None:
                     raise error
@@ -423,7 +427,7 @@ class MarkFlow:
         named = f" ({value})" if value else ""
         error = EnglishError(
             f"This sentence {does} because of an imagined value{named}. Adapt it to reality first.",
-            line, line.indent, max(1, len(line.text.strip())), teach="evidence",
+            line, line.indent, max(1, len(line.text.strip())), teach="evidence", hint=TO_REALITY,
         )
         if marks.imagined:
             raise error
@@ -442,6 +446,7 @@ class MarkFlow:
                         f"{error.message.partition(' an imagined value.')[0]} an imagined value: {cause}. "
                         "Adapt it to reality first.",
                         error.line, error.line.indent, max(1, len(error.line.text.strip())), teach="evidence",
+                        hint=TO_REALITY,
                     )
                 if lint is None:
                     raise error

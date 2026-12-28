@@ -182,7 +182,7 @@ Say n.
   Say start.
 ''' + self.CONTINUE + "Set K's plan to J's plan.\n"
         missing = self.JOBS + "To work a job:\n  Pause and save the rest in the job's plan.\n  Say 1.\nWork J.\n"
-        for source, part in ((copied, "cannot be copied"), (missing, "Resume step.")):
+        for source, part in ((copied, "can't be copied"), (missing, "Resume step.")):
             with self.assertRaises(EnglishError) as ctx:
                 compile_source(source)
             self.assertIn(part, ctx.exception.message)
