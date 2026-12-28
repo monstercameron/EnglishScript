@@ -120,11 +120,12 @@ def parse_double_universal(compiler, sentence):
     right_slot = f"\0q{compiler.uid()}_{right_tok.low}"
     outer = compiler.scope
     inner = Scope(outer)
+    shown = compiler.shape_of(coll)
     for token, slot in ((left_tok, left_slot), (right_tok, right_slot)):
         binding = Binding(token.low, item_type, focus=item_type in compiler.kinds, slot=slot)
-        if coll.protected or compiler.type_contains_protected(item_type):
+        if shown.protected or compiler.type_contains_protected(item_type):
             binding.protected = True
-            binding.protected_from = compiler.reason_or_type(coll.protected_from, coll.protected, item_type)
+            binding.protected_from = compiler.reason_or_type(shown.protected_from, shown.protected, item_type)
         binding.role_deps = coll.role_deps
         binding.global_deps = coll.global_deps
         inner.names[token.low] = binding
@@ -135,8 +136,8 @@ def parse_double_universal(compiler, sentence):
     finally:
         compiler.scope = outer
 
-    left_expr = _bound_variable(compiler, left_tok, left_slot, item_type, coll)
-    right_expr = _bound_variable(compiler, right_tok, right_slot, item_type, coll)
+    left_expr = _bound_variable(compiler, left_tok, left_slot, item_type, shown)
+    right_expr = _bound_variable(compiler, right_tok, right_slot, item_type, shown)
     items_fn, body_fn = coll.fn, body.fn
 
     def evaluate(env):
@@ -151,7 +152,8 @@ def parse_double_universal(compiler, sentence):
         return True
 
     out = Expr("truth", evaluate)
-    compiler.propagate_privacy(out, coll, left_expr, right_expr, body)
+    named = () if compiler.holds_things(item_type) else (left_expr, right_expr)
+    compiler.propagate_privacy(out, shown, *named, body)
     if coll.sym is not None and body.sym is not None:
         out.sym = SQuantifiedPair(coll.sym, left_slot, right_slot, body.sym, sentence.line)
     return out

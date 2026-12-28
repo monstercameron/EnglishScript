@@ -112,8 +112,9 @@ Say whether Puffin is sailing.
         self.assertEqual(said(PAY + revoke + attempt("Bo")), [NO + "Bo is not allowed to pay.", "yes"])
 
     def test_a_private_rule_is_not_asked(self):
-        rule = "Only a keeper may send Puffin out when the keeper's rank is 0.\n"
-        self.assertEqual(said(SEND + rule + DONE + attempt("Ines")),
+        send = SEND.replace("as a keeper:", "as a chosen keeper (keeper):")
+        rule = "Only a keeper may send Puffin out when the chosen keeper's rank is 0.\n"
+        self.assertEqual(said(send + rule + DONE + attempt("Ines")),
                          [NO + "who may send puffin out depends on private information.", "yes"])
 
 

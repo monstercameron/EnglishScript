@@ -1,0 +1,25 @@
+# Who holds which paddle, and where to send what they buy.
+# Whoever asks is forgotten: the address goes, and with it every label that was written from it.
+
+This chapter shares only bidder, parcel and strike Ines off the books.
+Use the lots chapter.
+
+A bidder has a paddle (number) and a forgettable address (text, if any).
+A bidder lives on the auction house.
+
+A parcel has a lot (lot) and a forgettable label (text, if any).
+A parcel lives on the auction house.
+
+There is a bidder called Ines whose paddle is 12 and whose address is "4 Gull Street".
+There is a bidder called Rolf whose paddle is 7 and whose address is "The Old Lighthouse".
+
+To strike Ines off the books:
+  Let the news be "".
+  On the telephone:
+    Try:
+      On the auction house:
+        Forget Ines's address.
+        Set the news to "your address is forgotten, on every label too".
+    If that fails because of a network outage:
+      Set the news to "nobody answered, so your address is still in the books".
+  Say "Ines: {the news}.".

@@ -25,7 +25,7 @@ An accountant view of an order shows:
   Its total.
   Its cost.
   Its profit.
-To place an order for a customer:
+To place an order for a chosen customer (customer):
   This verb works only when the order's total is at least $1.
   This verb changes only the order's code.
   This verb spends $0.05.
@@ -33,7 +33,7 @@ To place an order for a customer:
     Within an allowance of $0.20:
       Say the order's code.
 A customer may place when the order's total is at most $100.
-Nobody may place when the customer's pin is 314159.
+Nobody may place when the chosen customer's pin is 314159.
 To inspect an order:
   Within an allowance of $0.10:
     Say the order's code.

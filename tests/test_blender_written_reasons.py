@@ -50,5 +50,36 @@ class WrittenReasons(unittest.TestCase):
                 self.assertEqual(interpreted[1].split("line ")[1], native[1].split("line ")[1])
 
 
+SCORES = 'Let the scores be a list of 1.\n'
+
+
+def caught(sentence):
+    return f"Try:\n  {sentence}\nIf that fails:\n  Say the problem.\n"
+
+
+class OwnMessages(unittest.TestCase):
+    def test_public_values_in_a_message_are_said(self):
+        self.assertEqual(ran(SCORES + caught("Set item 2 of the scores to 5.")),
+                         ["There is no item 2 of the scores: it has 1 item."])
+        self.assertEqual(ran(SCORES + caught("Remove item 3 from the scores.")),
+                         ["There is no item 3 of the scores: it has 1 item."])
+        self.assertEqual(ran(caught('Say the text of the file "no/big2024.csv".')),
+                         ["I couldn't read the file no/big2024.csv: No such file or directory."])
+
+    def test_values_private_data_decided_are_not(self):
+        found = "Let the found be all clerks whose pin is 4821.\n"
+        self.assertEqual(ran(found + caught("Remove item 9 from the found.")),
+                         ["There is no item (private) of the found: it has (private) item."])
+        said = ran('A vault has a private path (text).\nThere is a vault called Tin whose path is "no/9999.csv".\n'
+                   + caught("Say the text of the file (Tin's path)."))
+        self.assertNotIn("9999", said[0])
+
+    def test_a_native_build_says_the_same(self):
+        for sentence in ("Set item 2 of the scores to 5.", "Remove item 3 from the scores."):
+            with self.subTest(sentence=sentence), tempfile.TemporaryDirectory() as folder:
+                interpreted, native = compare_program(HEAD + SCORES + caught(sentence), Path(folder))
+                self.assertEqual(interpreted, native)
+
+
 if __name__ == "__main__":
     unittest.main()

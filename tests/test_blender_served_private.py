@@ -8,7 +8,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from englishscript._location_build import build_places, serve_place
+from englishscript import EnglishError, compile_source
+from englishscript._location_build import _told, build_places, serve_place
 
 VERB = '''To pay:
   Add 1 to Bob's desk.
@@ -67,10 +68,16 @@ class ListedRequests(unittest.TestCase):
 
 class ServedErrorText(unittest.TestCase):
     def test_values_are_hidden_where_the_program_has_private_information(self):
-        error = answered('A clerk has a desk (number) and a private pin (number).\nA clerk lives on the server.\n'
-                         'There is a clerk called Bob whose desk is 2 and whose pin is 4821.\n')
-        self.assertIn("(private)", error)
-        self.assertNotIn("Desk 3", error)
+        compiler = compile_source("A clerk has a private pin (number).\n").compiler
+        said = _told(compiler, EnglishError("That would leave 4821 in it.", stage="run", recoverable=True))
+        self.assertEqual(said, "That would leave (private) in it.")
+
+    def test_a_reason_the_program_gives_is_said_since_it_may_not_hold_private_values(self):
+        clerk = ('A clerk has a desk (number) and a private pin (number).\nA clerk lives on the server.\n'
+                 'There is a clerk called Bob whose desk is 2 and whose pin is 4821.\n')
+        self.assertEqual(answered(clerk), "Desk 3 is shut.")
+        with self.assertRaisesRegex(EnglishError, "cannot send private data"):
+            build_places(clerk + VERB.replace("{Bob's desk}", "{Bob's pin}"))
 
     def test_values_are_said_where_it_has_none(self):
         error = answered('A clerk has a desk (number).\nA clerk lives on the server.\n'

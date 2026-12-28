@@ -133,6 +133,8 @@ class Needs:
         self.carried_out = {spot_of(step.line): type(getattr(step, "sym", None)).__name__
                             for step in carried_out_steps(compiler, steps) if getattr(step, "line", None) is not None
                             and type(getattr(step, "sym", None)).__name__ not in ("SNoop", "SPromise")}
+        self.permissions = {spot_of(rule.line) for rules in compiler.authority_rules.values() for rule in rules
+                            if rule.line is not None}
         self.crossed = {}
         for frame in sorted(crossings, key=lambda each: each.line.indent):
             for spot in spots(frame.line):
@@ -269,6 +271,12 @@ class Needs:
     def _at_home(self, group):
         """The place of a sentence about things that live somewhere."""
         reaction = re.match(r"whenever\b", group.text, re.I)
+        if re.match(r"whenever\s+everything\s+has\s+settled\b", group.text, re.I):
+            raise EnglishError(
+                "This block waits until everything has settled, in every place, and no single place can tell. So the "
+                "program can't be built into parts.", group.line,
+                hint='Name what to watch, such as "Whenever a lot becomes sold:". It is carried out where that lives.',
+                stage="compile", teach="place_values")
         own = [self.kind_places.get(self.kind_of(name)) for name in group.defines]
         own = {place for place in own if place is not None}
         mentioned = self._mentions(group, header_only=bool(reaction))
@@ -437,7 +445,10 @@ class Needs:
         if things:
             return any(self._kind_group(each) in self.needed[place]
                        for kind in things if kind is not None for each in self.compiler.ancestors(kind))
-        subjects = [self.group_of(name) for name in self._mentions(group, header_only=True) if name.what not in _OWNED]
+        mentioned = self._mentions(group, header_only=True)
+        if spot_of(group.line) in self.permissions:
+            return any(self.group_of(name) in self.needed[place] for name in mentioned if name.what == "verb")
+        subjects = [self.group_of(name) for name in mentioned if name.what not in _OWNED]
         if not self._relates(group):
             subjects = subjects[:1]
         return bool(subjects) and all(subject in self.needed[place] for subject in subjects)

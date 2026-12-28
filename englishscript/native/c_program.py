@@ -199,7 +199,11 @@ class CProgram(Asking, Choices, Libraries, Text, Time, Undoing, Units, Reactions
             return []
         sentences, names = _shown.program_words(self.compiler)
         listed = "\n".join(["", *sorted(sentences), ""])
-        return [f"    es_keep_private({quoted(listed)}, {quoted(names)});"]
+        said = {}
+        for number, open_to_all in self.compiler.said_sites:
+            said[number] = said.get(number, True) and open_to_all()
+        lines = "".join(f" {number} " for number, every in sorted(said.items()) if every)
+        return [f"    es_keep_private({quoted(listed)}, {quoted(names)});", f"    es_said_lines({quoted(lines)});"]
 
     def survey(self):
         compiler = self.compiler

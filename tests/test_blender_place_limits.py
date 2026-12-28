@@ -72,9 +72,13 @@ There is a manager called Boss.
 To adjust:
   Set Bob's desk to 5.
 Only a manager may adjust.
+To wave:
+  Say "hello".
+Only a manager may wave.
 '''
         built = build_places(CLERKS + source + GO.replace("BODY", "        Add 1 to Bob's desk.\n") + "Go.\n")
-        self.assertTrue(any('"Only a manager may adjust."' in note for note in built.notes), built.notes)
+        self.assertTrue(any('"Only a manager may wave."' in note for note in built.notes), built.notes)
+        self.assertIn(b"Only a manager may adjust.", built.files["server/program.english"])
 
 
 if __name__ == "__main__":

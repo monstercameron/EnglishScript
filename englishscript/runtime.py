@@ -2184,7 +2184,13 @@ class Strands:
         strand.place = _running_place.now(world)
         self.count += 1
         self.strands.append(strand)
+        self.follows([self.current], strand)
         return strand
+
+    def follows(self, before, after):
+        for script in self.world.scripts.values():
+            for strand in before:
+                script.follows(strand, after)
 
     def set_off(self, coro, instead_of=None, **given):
         """Begin work that a sentence sets off and doesn't wait for. If what the sentence did is put back, the work
@@ -2353,6 +2359,7 @@ class Strands:
             self.give_up(wait)
         if wait is not None and wait[0] in ("join", "join_any", "race") and how == "send":
             value = wait[1]
+            self.follows([value.winner] if wait[0] == "race" else [child for child in value if child.done], strand)
         strand.wait = strand.resume = None
         self.current = strand
         hold = strand.hold

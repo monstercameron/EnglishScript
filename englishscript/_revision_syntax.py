@@ -626,6 +626,19 @@ def statement(compiler, s):
     s.fail('I could not read this sentence about a revision.', teach='sentence_form')
 
 
+def _refused_at(heading, error):
+    if error is None:
+        return heading, None, 1, None
+    waiting = list(heading.children) if error.line is not None else []
+    while waiting:
+        line = waiting.pop(0)
+        if line.text.strip() == error.line.text.strip():
+            col = None if error.col is None else error.col - error.line.indent + line.indent
+            return line, col, error.width, error.hint
+        waiting[:0] = line.children
+    return heading, None, 1, error.hint
+
+
 def finalize(compiler):
     from ._live_upgrades import validate_compiled_program as validate_live, verify_candidate_for_live_target
     from ._revision import _valid_implementation, _verify_revision_candidate
@@ -660,7 +673,8 @@ def finalize(compiler):
         slot = VerbSlot(contract.verb_id, contract, {}, 1)
         implementation, error = _verify_revision_candidate(slot, candidate.source, type_prelude=prelude)
         if error or implementation is None or not _valid_implementation(slot, implementation):
-            raise EnglishError(str(error or 'The revision could not be proved.'), candidate.line,
+            line, col, width, hint = _refused_at(candidate.line, getattr(error, 'error', None))
+            raise EnglishError(str(error or 'The revision could not be proved.'), line, col, width, hint,
                                stage='compile', teach='promise_broken')
         if getattr(compiler, 'constitutions', ()):
             root_units = set(compiler.constitutions)

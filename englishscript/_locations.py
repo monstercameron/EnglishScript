@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import date
@@ -13,6 +14,7 @@ from ._residency import (
     _freeze_schema,
     _nested_kinds,
 )
+from . import _private_flow as private_flow
 from . import _running_place, _tries
 from .lexer import EnglishError
 from .runtime import ESMap, ESSet, Env, Pause, RecordValue, TaggedValue, Thing
@@ -768,6 +770,10 @@ def _parse_on_header(c, s):
         place_tokens = tokens[1:]
     place = _place_name(place_tokens)
     if place is None:
+        apart = next((tok for tok in place_tokens if tok.kind == "POS"), None)
+        if apart is not None:
+            s.fail('A place\'s name can\'t have an apostrophe, since "\'s" says whose something is.', apart,
+                   hint='Name it in one piece, such as "On the bidder device:".')
         s.fail('After "On" name one place, such as "On the server:".', tokens[0])
     return place, key_expr
 
@@ -1212,7 +1218,7 @@ def _compile_on_block(c, s):
 
     if is_crossing:
         from . import _policy_syntax as policy_syntax
-        policy_syntax.check_pc_sink(c, s, f"crossing to {place}")
+        policy_syntax.check_pc_sink(c, s, f"crossing to the {place}")
         c.location_verb_crosses.setdefault(verb_id, []).append((from_place, place, c.try_outage_depth > 0, s.line))
         if c.try_outage_depth == 0 and unplaced_from is not None and not reading_ahead:
             s.fail(
@@ -1265,7 +1271,8 @@ def _compile_on_block(c, s):
     if is_crossing:
         c.location_crossing_stack.append(frame)
     try:
-        inner_steps = c.block(s.line.children, Scope(c.scope))
+        with private_flow.answered(c, s.line, from_place, place) if is_crossing else nullcontext():
+            inner_steps = c.block(s.line.children, Scope(c.scope))
     finally:
         if is_crossing:
             c.location_crossing_stack.pop()

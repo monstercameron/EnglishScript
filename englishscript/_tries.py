@@ -107,6 +107,14 @@ def begin_attempt(world, tries):
     tried.used = set()
 
 
+def draw_anew(world, tries):
+    """An attempt after the first draws its own random numbers, also apart from those of a "Try:" around it or in it."""
+    from .runtime import advance_rng_state, split_rng_state
+
+    if tries[-1].attempts > 1:
+        world.rng_state = split_rng_state(advance_rng_state(world.rng_state, len(tries)), tries[-1].attempts)
+
+
 def begin_handling(world, tries):
     """What "If that fails:" asks is never something that the "Try:" asked."""
     tried = tries[-1]

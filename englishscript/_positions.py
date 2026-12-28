@@ -91,12 +91,15 @@ def parse_index(compiler, s, items):
                     number.span, teach="list")
     s.expect_punct("]")
     line, read_items, read_number = s.line, items.fn, number.fn
+    said = compiler.may_be_said(line, items, number)
 
     def item(env):
         values, place = read_items(env), read_number(env)
         if place.denominator != 1 or not 1 <= place <= len(values):
-            raise EnglishError(f"There is no item {place} in a list of {len(values)}.", line, stage="run",
-                               recoverable=True, teach="missing_item")
+            error = EnglishError(f"There is no item {place} in a list of {len(values)}.", line, stage="run",
+                                 recoverable=True, teach="missing_item")
+            error.as_written = said()
+            raise error
         return values[int(place) - 1]
 
     out = Expr(item_type(items.type), item)

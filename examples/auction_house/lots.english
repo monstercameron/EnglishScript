@@ -1,11 +1,16 @@
 # The lots of the evening. They stand in the auction house until somebody buys them.
 
-This chapter shares only lot, sold and withdrawn.
+This chapter shares only lot, sold, withdrawn, till and House Till.
 
 A lot has a story (text), a reserve (money), a price (money, if any) and a buyer (number, if any).
 A lot can be sold.
 A lot can be withdrawn.
 A lot lives on the auction house.
+
+A till has a sum (money).
+A till lives on the auction house.
+There is a till called House Till whose sum is $0.
+Keep House Till's sum as the total price of all sold lots.
 
 A lot's reserve is never less than $1.
 Once a lot is sold, it may never become withdrawn.

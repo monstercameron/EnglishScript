@@ -1,11 +1,12 @@
 # An evening at the auction rooms on Gull Street. The bids are sealed, and two people want the same clock.
 #
-# The bids stay at the auction house. A part for each place can be built and run on its own:
+# The bids and the bidders' addresses stay at the auction house, which forgets an address as soon as somebody asks.
+# A part for each place can be built and run on its own:
 #   python -m englishscript examples/auction.english --build-places built
 #   python -m englishscript._location_build serve built --place "auction house" --port 8080
 #   python -m englishscript._location_build run built --place "telephone" --peer "auction house=http://127.0.0.1:8080"
 
-Use the lots, telephones and rostrum chapters of the auction house book.
+Use the lots, bidders, telephones, rostrum and porter chapters of the auction house book.
 
 There is a lot called Harbour Clock whose story is "It stopped in 1911" and whose reserve is $120.
 There is a lot called Tin Whale whose story is "It still swims" and whose reserve is $40.
@@ -20,6 +21,8 @@ Offer $20 for "Pewter Spoon" with 12.
 For each title in a list of "Harbour Clock", "Tin Whale" and "Blue Teapot":
   Knock down the title.
 Read out the takings.
+Inquire after the porter.
+Strike Ines off the books.
 
 # The teapot may still go, to whoever is quicker on the telephone. Paddle 7 has to put down a cup first.
 

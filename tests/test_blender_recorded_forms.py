@@ -578,6 +578,29 @@ class Authorizations(RecordedForms):
                 self.reaches(self.PAY + source + AMOUNT)
 
 
+class LoopsThatAreStopped(RecordedForms):
+    """A "While" is stopped after a million rounds, so what decides how long it goes on decides what comes after it."""
+
+    LOOP = "Let i be 0.\nWhile i is {}:\n  {}\n"
+
+    def test_one_that_the_size_does_not_keep_going(self):
+        for source in (self.LOOP.format("less than 3", "Add 1 to i.\n  Say Crate's size.") + AMOUNT,
+                       AMOUNT + self.LOOP.format("less than Crate's size", "Add 1 to i."),
+                       "Let i be Crate's size.\nWhile i is at least 1:\n  Each time round, i gets smaller.\n"
+                       "  Subtract 1 from i.\n" + AMOUNT):
+            with self.subTest(source):
+                self.runs(source)
+
+    def test_one_that_the_size_keeps_going(self):
+        for source in (self.LOOP.format("less than Crate's size", "Add 1 to i."),
+                       self.LOOP.format("less than 3", "Add Crate's size to i."),
+                       self.LOOP.format("at least 0", "Add 1 to i.\n  If i is Crate's size:\n    Stop repeating."),
+                       "If Crate's size is 3:\n  " + self.LOOP.format("less than 3", "Add 1 to i.").strip().replace("\n", "\n  ")
+                       + "\n"):
+            with self.subTest(source):
+                self.reaches(source + AMOUNT)
+
+
 class Assumptions(RecordedForms):
     """A change to what a formal assumption reads stops the program where the assumption no longer holds."""
 

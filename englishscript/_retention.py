@@ -238,6 +238,24 @@ def _clean_declaration(line):
     return f'{prefix[1]} {body}.'
 
 
+def with_the_promise(lowered, fields):
+    """The lowered text with "forgettable" back in each declaration, for a program written out from it."""
+    def promised(line):
+        match = _KIND.fullmatch(line)
+        if not match:
+            return line
+        body = match[2]
+        for item in _split(body):
+            field = _FIELD.fullmatch(item)
+            if field and not field[4] and (_KEY(match[1]), _KEY(field[6])) in fields:
+                named = f"{'private ' if field[2] else ''}{field[6]}"
+                kept = item.replace(named, f"{'private ' if field[2] else ''}forgettable {field[6]}", 1)
+                body = body.replace(item, re.sub(r'(?i)^an ', 'a ', kept), 1)
+        return line[:match.start(2)] + body + '.'
+
+    return '\n'.join(promised(line) for line in lowered.split('\n')) if fields else lowered
+
+
 def without_header(compiler, source):
     """Forgettable and expiring properties mean the same in a file without "Use structured English."."""
     compiler.retention_sources.append(source)
@@ -486,6 +504,40 @@ def read_erasure_report_expr(c, s):
 
 def is_forgotten(world, thing, field):
     return _field_key(thing, field) in getattr(world, '_retention_tombstones', ())
+
+
+def _said(by_serial, key):
+    thing = by_serial.get(key[0])
+    return None if thing is None else [thing.kind, thing.name, key[2]]
+
+
+def to_keep(world):
+    """What was forgotten and which values are copies, by the things' names, for a file read by a later run."""
+    by_serial = _things_by_serial(world)
+
+    def names(keys):
+        return sorted(said for said in (_said(by_serial, key) for key in keys) if said is not None)
+
+    return {'forgotten': names(getattr(world, '_retention_tombstones', ())),
+            'copies': sorted([_said(by_serial, copy), names(sources)] for copy, sources in _origins(world).items()
+                             if _said(by_serial, copy) is not None)}
+
+
+def take_up(world, kept):
+    """The other half of `to_keep`: what was forgotten stays so, and each copy is known by where it came from."""
+    by_name = {(thing.kind, thing.name): thing for things in world.things.values() for thing in things}
+
+    def key(said):
+        kind, name, field = said
+        thing = by_name.get((kind, name))
+        return None if thing is None else _field_key(thing, field)
+
+    forgotten = {key(said) for said in kept['forgotten']} - {None}
+    world._retention_tombstones = getattr(world, '_retention_tombstones', set()) | forgotten
+    world._retention_epoch = max(getattr(world, '_retention_epoch', 0), len(world._retention_tombstones))
+    world._retention_origins = {key(copy): frozenset({key(source) for source in sources} - {None})
+                                for copy, sources in kept['copies'] if key(copy) is not None}
+    redact_forgotten(world)
 
 
 def redact_forgotten(world):

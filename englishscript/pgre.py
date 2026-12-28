@@ -161,6 +161,13 @@ def _find_smuggled_head(text: str) -> str | None:
     return None
 
 
+class RewriteRefusal(str):
+    def __new__(cls, error):
+        said = super().__new__(cls, error.message)
+        said.error = error
+        return said
+
+
 def _indent_body(body_text: str, spaces: int = 2) -> list[str]:
     dedented = textwrap.dedent(body_text).strip("\r\n")
     prefix = " " * spaces
@@ -773,7 +780,7 @@ def verify_candidate_rewrite(
     try:
         results, _proved_rules, compiler = prove_source(program_source)
     except EnglishError as err:
-        return None, err.message
+        return None, RewriteRefusal(err)
 
     if is_workout:
         owner = compiler.workouts.get(lookup_key)

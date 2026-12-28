@@ -265,6 +265,7 @@ int64_t es_times(esv count);
 void es_examples(void);
 
 void es_keep_private(const char *sentences, const char *names);
+void es_said_lines(const char *numbers);
 int es_start(void (*program)(void));
 
 #endif

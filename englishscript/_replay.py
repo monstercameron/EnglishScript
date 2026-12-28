@@ -1123,8 +1123,9 @@ def check_compiled(compiler):
 
     line = next(iter(targets.values()))
     if compiler.timed:
-        raise EnglishError("A program that waits or does things at once cannot replay calls yet.", line,
-                           stage="compile", teach="strands")
+        why = ('A program that crosses to another place ("On the <place>:") waits for it, and a program that waits'
+               if getattr(compiler, "location_crossings", None) else "A program that waits or does things at once")
+        raise EnglishError(f"{why} cannot replay calls yet.", line, stage="compile", teach="strands")
     for _, proc in compiler.procs.every():
         for shape in getattr(proc, "shapes", (proc,)):
             if not getattr(shape, "may_be_rewritten", False) or shape.verb in targets:

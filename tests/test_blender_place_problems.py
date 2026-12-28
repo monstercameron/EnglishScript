@@ -1,0 +1,230 @@
+"""A problem met at a served place is the same problem to the part that asked, as it is in the whole program."""
+
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import io
+import json
+from contextlib import contextmanager, redirect_stdout
+from pathlib import Path
+import re
+import subprocess
+from tempfile import TemporaryDirectory
+import threading
+import unittest
+
+from englishscript import EnglishError, compile_source
+from englishscript._location_build import _refusal, _refused, build_places, run_place, serve_place
+from englishscript.lexer import PROBLEM_NAMES
+from englishscript.web_targets import build_web_app
+from tests.test_blender_kept_on_pages import ENGINE
+from tests.test_blender_place_chapters import put
+
+SHOP = '''A dead battery is a kind of problem.
+A clerk has a desk (number)PIN.
+A clerk's desk is never less than 0.
+A clerk lives on the server.
+There is a clerk called Bob whose desk is 2VALUE.
+There is a clerk called Sue whose desk is 5VALUE.
+
+To go:
+  Let seen be 0.
+  On the phone:
+    Try:
+      On the server:
+        Add 1 to Sue's desk.
+        STEP
+        Set seen to 1.
+    If that fails because of KIND:
+      Say "named: {the problem}".
+    If that fails because of a network outage:
+      Say "outage: {the problem}".
+  Say seen.
+
+Go.
+'''
+MET = {
+    'Fail because "the till is shut".': "a failure",
+    'Fail because "desk 7 has {Bob\'s desk}".': "a failure",
+    "Fail because of a dead battery.": "a dead battery",
+    'Fail because of a dead battery, saying "it is flat".': "a failure",
+    "Set Bob's desk to -1.": "a broken rule",
+    "Set Bob's desk to 10 divided by (Bob's desk minus 2).": "a division by zero",
+}
+
+
+def shop(step, kind, private=False):
+    return (SHOP.replace("STEP", step).replace("KIND", kind).replace("PIN", " and a private pin (number)" if private else "")
+            .replace("VALUE", " and whose pin is 4821" if private else ""))
+
+
+def outcome(run):
+    said = io.StringIO()
+    try:
+        with redirect_stdout(said):
+            run()
+    except EnglishError as error:
+        print(f"stopped: {error.message}", file=said)
+    return said.getvalue().splitlines()
+
+
+def whole(source):
+    return outcome(lambda: compile_source(source).run())
+
+
+@contextmanager
+def served(source, **options):
+    with TemporaryDirectory() as folder:
+        put(build_places(source).files, folder)
+        server, state = serve_place(folder, "server", **options)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            yield folder, f"http://127.0.0.1:{server.server_port}", state
+        finally:
+            server.shutdown()
+            server.server_close()
+
+
+def asked(folder, address, **options):
+    return outcome(lambda: run_place(folder, "phone", peers={"server": address}, **options))
+
+
+class Problems(unittest.TestCase):
+    def test_what_is_met_at_the_served_place_is_the_same_problem(self):
+        for private in (False, True):
+            for step, kind in MET.items():
+                source = shop(step, kind, private)
+                with self.subTest(step, private=private), served(source) as (folder, address, state):
+                    said = asked(folder, address)
+                    self.assertTrue(said[0].startswith("named: "), said)
+                    self.assertEqual(said, whole(source))
+                    self.assertEqual([clerk.fields["desk"] for clerk in state.world.things["clerk"]], [2, 5])
+
+    def test_a_problem_that_no_clause_names_stops_the_program(self):
+        source = shop('Fail because "the till is shut".', "a broken rule")
+        with served(source) as (folder, address, _):
+            self.assertEqual(asked(folder, address), whole(source))
+        self.assertEqual(whole(source), ["stopped: the till is shut"])
+
+    def test_every_kind_of_problem_travels(self):
+        phone, server = (compile_source("A dead battery is a kind of problem.\n").compiler for _ in range(2))
+        for name in PROBLEM_NAMES:
+            for recoverable in (True, False):
+                met = EnglishError("told", stage="run", recoverable=recoverable, problem=name)
+                sent = json.loads(json.dumps({"ok": False, "error": "told", "refused": _refused(server, met)}))
+                here = _refusal(phone, sent, "server")
+                self.assertEqual((here.kind, here.message, here.recoverable), (name, "told", recoverable))
+
+    def test_a_server_that_is_away_or_loses_its_reply_is_an_outage(self):
+        source = shop("Add 1 to Bob's desk.", "a failure or a broken rule")
+        with served(source) as (folder, _, _):
+            self.assertRegex(asked(folder, "http://127.0.0.1:9")[0], "^outage: ")
+        with TemporaryDirectory() as folder:
+            put(build_places(source).files, folder)
+            crossing = next(iter(json.loads(Path(folder, "manifest.json").read_text())["crossings"]))
+        with served(source, drop_reply_once=(crossing,)) as (folder, address, state):
+            self.assertRegex(asked(folder, address)[0], "^outage: ")
+            self.assertEqual(state.world.things["clerk"][0].fields["desk"], 3)
+
+    def test_an_answer_that_no_place_gave_is_an_outage(self):
+        source = shop("Add 1 to Bob's desk.", "a failure or a broken rule")
+        for status, words in ((502, b"Bad gateway"), (404, b"[]"), (200, b"Welcome to the hotel"), (400, b"{}")):
+            class Stranger(BaseHTTPRequestHandler):
+                def do_POST(self, status=status, words=words):
+                    self.rfile.read(int(self.headers["Content-Length"]))
+                    self.send_response(status)
+                    self.send_header("Content-Length", str(len(words)))
+                    self.end_headers()
+                    self.wfile.write(words)
+
+                def log_message(self, *_):
+                    pass
+
+            stranger = HTTPServer(("127.0.0.1", 0), Stranger)
+            threading.Thread(target=stranger.serve_forever, daemon=True).start()
+            try:
+                with self.subTest(status), served(source) as (folder, _, _):
+                    self.assertRegex(asked(folder, f"http://127.0.0.1:{stranger.server_port}")[0], "^outage: ")
+            finally:
+                stranger.shutdown()
+                stranger.server_close()
+
+
+PAGE = '''Use the page library.
+A dead battery is a kind of problem.
+A clerk has a desk (number).
+A clerk lives on the server.
+There is a clerk called Bob whose desk is 2.
+There is a heading called Banner whose wording is "".
+There is a button called Change whose label is "Go".
+
+To ring up:
+  Let seen be 0.
+  On the customer device:
+    Try:
+      On the server:
+        Add 1 to Bob's desk.
+        Set seen to 1.
+    If that fails because of KIND:
+      Set Banner's wording to "named".
+    If that fails because of a network outage:
+      Set Banner's wording to "outage".
+
+Whenever Change is pressed:
+  Ring up.
+'''
+PRESS = '''
+const show = typeof print === "function" ? print : console.log;
+globalThis.fetch = async () => ({ ok: false, status: 400, json: async () => (ANSWER) });
+if (!globalThis.crypto) globalThis.crypto = { getRandomValues: (numbers) => numbers };
+(async () => {
+  const world = boot(), button = world.resolveTarget("change");
+  await world.event(async () => {
+    try {
+      await world.act(button, "pressed", () => world.setMark(button, "pressed", true));
+    } catch (problem) {
+      show("stopped: " + problem.message);
+    }
+  });
+  show(world.getField(world.resolveTarget("banner"), "wording"));
+})().catch((problem) => show("failed: " + problem));
+'''
+
+
+@unittest.skipUnless(ENGINE, "no JavaScript engine")
+class ProblemsOnAPage(unittest.TestCase):
+    def pressed(self, script, answer="null"):
+        with TemporaryDirectory() as folder:
+            path = Path(folder, "page.js")
+            path.write_text(re.sub(r"(?m)^export ", "", script) + PRESS.replace("ANSWER", answer))
+            ran = subprocess.run([ENGINE, str(path)], capture_output=True, text=True, timeout=30, check=False)
+        return (ran.stdout + ran.stderr).split("\n")[:-1]
+
+    def answered(self, kind, refused):
+        built = build_places(PAGE.replace("KIND", kind), peer_urls={"server": "http://served"})
+        answer = {"ok": False, "error": "told"} | ({"refused": refused} if refused else {})
+        return self.pressed(built.files["customer_device/web/app.js"].decode(), json.dumps(answer))
+
+    def test_a_page_hears_which_problem_the_place_met(self):
+        failure = {"kind": "failure", "own": None, "recoverable": True}
+        battery = failure | {"own": ["dead battery", None]}
+        for kind, refused, said in (
+                ("a failure", failure, ["named"]), ("a failure", battery, ["named"]), ("a dead battery", battery, ["named"]),
+                ("a broken rule", failure | {"kind": "broken rule"}, ["named"]),
+                ("a broken rule", failure, ["stopped: told", ""]), ("a dead battery", failure, ["stopped: told", ""]),
+                ("a failure", failure | {"recoverable": False}, ["stopped: told", ""]), ("a failure", None, ["outage"])):
+            with self.subTest(kind, refused=refused):
+                self.assertEqual(self.answered(kind, refused), said)
+
+    def test_a_page_catches_its_own_problems_by_kind(self):
+        page = PAGE[:PAGE.index("A clerk has")] + PAGE[PAGE.index("There is a heading"):PAGE.index("To ring")] + (
+            'Whenever Change is pressed:\n  Try:\n    STEP\n  If that fails because of KIND:\n'
+            '    Set Banner\'s wording to "named".\n  If that fails:\n    Set Banner\'s wording to "other".\n')
+        for step, kind, said in (('Fail because "x".', "a failure", "named"), ("Fail because of a dead battery.", "a failure", "named"),
+                                 ("Fail because of a dead battery.", "a dead battery", "named"),
+                                 ('Fail because "x".', "a dead battery", "other")):
+            with self.subTest(step, kind=kind):
+                script = build_web_app(page.replace("STEP", step).replace("KIND", kind)).files["app.js"].decode()
+                self.assertEqual(self.pressed(script), [said])
+
+
+if __name__ == "__main__":
+    unittest.main()

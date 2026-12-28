@@ -1190,7 +1190,9 @@ void es_failed(es_attempt *attempt) {
     es_tidy(attempt->pool);
 }
 
-static const char *own_sentences, *own_names;
+static const char *own_sentences, *own_names, *said_lines;
+
+void es_said_lines(const char *numbers) { said_lines = numbers; }
 
 void es_keep_private(const char *sentences, const char *names) {
     own_sentences = sentences;
@@ -1264,6 +1266,14 @@ static size_t number_length(const char *message, size_t start) {
 
 static void hide_values(void) {
     if (!own_names || es_now.written) return;
+    if (es_now.teach == ES_T_MISSING_ITEM && es_now.line >= 0 && said_lines) {
+        char number[24];
+        snprintf(number, sizeof number, " %d ", es_lines[es_now.line].number);
+        if (strstr(said_lines, number)) {
+            es_now.written = true;
+            return;
+        }
+    }
     const char *message = bytes_of(es_now.message);
     size_t length = strlen(message), used = 0;
     char *said = malloc(length * 11 + 1);

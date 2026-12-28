@@ -14,9 +14,9 @@ A customer view of a customer shows:
 A customer view of a customer may never reveal its pin.
 There is a customer called Ada whose label is "Ada" and whose pin is 314159.
 A manager is a kind of customer.
-To greet a customer:
-  Say the customer's label.
-A customer may greet when the customer's pin is 314159.
+To greet a chosen customer (customer):
+  Say the chosen customer's label.
+A customer may greet when the chosen customer's pin is 314159.
 To inspect a customer:
   Say the customer's label.
 Only a manager may inspect.
@@ -41,7 +41,7 @@ Only a manager may inspect.
         self.assertEqual(desc["role_views"][0]["shows"], ["label"])
         tool = payloads["mcp-tools"]["tools"][0]
         self.assertEqual([entry["name"] for entry in payloads["mcp-tools"]["tools"]], ["greet"])
-        self.assertEqual(tool["inputSchema"]["properties"]["customer"]["properties"].keys(), {"label"})
+        self.assertEqual(tool["inputSchema"]["properties"]["chosen customer"]["properties"].keys(), {"label"})
         self.assertTrue(tool["annotations"]["authority"])
         self.assertTrue(tool["annotations"]["authority"][0]["private_condition"])
         self.assertEqual(tool["annotations"]["authority"][0]["condition"], "withheld")

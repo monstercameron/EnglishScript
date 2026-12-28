@@ -43,6 +43,8 @@ class AuthorityRule:
     line: object = None
     text: str = ""
     is_constitution: bool = False
+    roles_read: tuple = ()
+    usage: str = ""
 
 
 @dataclass
@@ -184,6 +186,15 @@ def _attach_condition_dependencies(effects, private, globals_, calls, roles):
     effects.role_deps = frozenset(roles)
 
 
+RELEASE_HINT = ('If this one yes-or-no may be known, release it and check what was released: "Let allowed be whether '
+                '...", then "Release allowed as public because \\"<reason>\\".", then "If allowed is yes:".')
+
+
+def sent_to(sink_name):
+    """What a sentence that tells others something does: some sinks are named by what is done, as "crossing to the bank"."""
+    return sink_name if sink_name.startswith(("crossing to ", "performing ")) else f"sending to {sink_name}"
+
+
 def check_pc_sink(c, s, sink_name, span=None):
     from . import _private_flow as private_flow
     private_flow.note_step(c, "send", sink_name)
@@ -194,12 +205,12 @@ def check_pc_sink(c, s, sink_name, span=None):
         msg = (
             f"{failing}, and here whether it does depends on the private check ({src}){where}, "
             "which would reveal private information." if failing else
-            f"Sending to {sink_name} runs only when the private check ({src}){where} holds, "
+            f"{sent_to(sink_name)[0].upper()}{sent_to(sink_name)[1:]} runs only when the private check ({src}){where} holds, "
             "which would reveal private information."
         )
         if span is not None:
-            s.fail_span(msg, span, teach="privacy")
-        s.fail(msg, s.toks[0], teach="privacy")
+            s.fail_span(msg, span, hint=RELEASE_HINT, teach="privacy")
+        s.fail(msg, s.toks[0], hint=RELEASE_HINT, teach="privacy")
     pc_g, pc_r, pc_c = current_pc_deps(c)
     pc_g = pc_g | c.timing.sending
     if pc_r:
@@ -229,8 +240,8 @@ def check_pc_mutation(c, s, is_private, target_desc, span=None, verb_word="Chang
             "which would reveal private information."
         )
         if span is not None:
-            s.fail_span(msg, span, teach="privacy")
-        s.fail(msg, s.toks[0], teach="privacy")
+            s.fail_span(msg, span, hint=RELEASE_HINT, teach="privacy")
+        s.fail(msg, s.toks[0], hint=RELEASE_HINT, teach="privacy")
     pc_g, pc_r, pc_c = current_pc_deps(c)
     if pc_r:
         c.record_store_role_deps(target_desc, s.line, pc_r)
@@ -829,6 +840,8 @@ def authority_rule_ahead(c, s):
             cand = " ".join(sub_words)
             if cand in c.nouns:
                 return True
+            if len(sub_words) > 1 and sub_words[0] in c.adjective_names and " ".join(sub_words[1:]) in c.nouns:
+                return True
         else:
             cand = " ".join(words[:idx])
             if cand in c.names:
@@ -844,6 +857,24 @@ def _match_verb_in_authority(c, s):
     for _ in range(count):
         s.next()
     return c.procs[vkey]
+
+
+def _actor_kind(c, s, opening):
+    """The kind of actor named here. An adjective before it is refused with the condition that says it."""
+    nm = c.match_noun(s, singular_only=True)
+    if nm is None:
+        adjective = s.peek()
+        noun = adjective.low in c.adjective_names and c.match_noun(s, offset=1, singular_only=True)
+        may = next((tok for tok in s.toks[s.i:] if tok.is_word("may")), None)
+        if noun and may is not None:
+            from .compiler import article
+            word = c.kinds[noun[2]].word
+            done = s.line.text[may.end:s.toks[-1].col].strip().rstrip(".")
+            joined = "and" if " when " in f" {done} " else "when"
+            written = f"Only {article(word)}" if opening == "Only a" else article(word).capitalize()
+            s.fail(f'"{adjective.text}" says which {word}s, so it goes in the condition.', adjective,
+                   hint=f"Write: {written} may {done} {joined} the {word} is {adjective.low}.", teach="authority")
+    return nm
 
 
 def define_authority_rule(c, s):
@@ -869,7 +900,7 @@ def define_authority_rule(c, s):
         rule_kind = "only"
         while not s.at_end() and not s.at_word("may"):
             s.eat_word("a", "an")
-            nm = c.match_noun(s, singular_only=True)
+            nm = _actor_kind(c, s, "Only a")
             if nm is None:
                 s.fail('Expected an actor kind after "Only".', s.peek(), teach="unknown_kind")
             for _ in range(nm[1]):
@@ -881,7 +912,7 @@ def define_authority_rule(c, s):
         s.expect_word("may", teach="authority")
     elif s.at_word("a", "an"):
         s.next()
-        nm = c.match_noun(s, singular_only=True)
+        nm = _actor_kind(c, s, "A")
         if nm is None:
             s.fail('Expected an actor kind before "may".', s.peek(), teach="unknown_kind")
         for _ in range(nm[1]):
@@ -917,6 +948,8 @@ def define_authority_rule(c, s):
         ab = Binding(c.kinds[actor_kinds[0]].word, actor_kinds[0], slot=actor_slot)
         rscope.names[c.kinds[actor_kinds[0]].word] = ab
         rscope.names[actor_slot] = ab
+    actor_scope = Scope(c.globals)
+    actor_scope.names.update(rscope.names)
 
     for p in proc.params:
         binding = Binding(p.name, p.type, slot=p.name)
@@ -945,7 +978,7 @@ def define_authority_rule(c, s):
         prefix.append(Token("POS", "'s", whose_toks[0].col))
         wsub = Sentence(s.line, prefix + whose_toks + [s.toks[-1]])
         saved_scope = c.scope
-        c.scope = rscope
+        c.scope = actor_scope
         try:
             with c.recording(cond_effects), c.flow.aside() as read:
                 wcond = c.condition(wsub)
@@ -959,6 +992,7 @@ def define_authority_rule(c, s):
             role_deps.update(wcond.role_deps)
         finally:
             c.scope = saved_scope
+    roles_read = ()
     if s.eat_word("when"):
         cstart = s.peek().col
         saved_scope = c.scope
@@ -983,6 +1017,7 @@ def define_authority_rule(c, s):
             global_deps.update(cond.global_deps)
             call_deps.update(cond.call_deps)
             role_deps.update(cond.role_deps)
+            roles_read = tuple(p.name for p in proc.params if p.name in cond.role_deps)
         finally:
             c.scope = saved_scope
     c.end(s)
@@ -1008,11 +1043,54 @@ def define_authority_rule(c, s):
         line=s.line,
         text=s.line.text.strip(),
         is_constitution=bool(getattr(c.unit, "is_constitution", False)),
+        roles_read=roles_read,
+        usage=proc.summary,
     )
     c.dependencies.edge(("fails", proc.summary), ("runs", proc.summary), s.line)
     c.dependencies.edge(("fails", proc.summary), ("grants",), s.line)
     c.authority_rules.setdefault(proc.verb, []).append(rule)
     return None
+
+
+def check_rule_roles(c, linting=False):
+    """A rule about who may do something is refused where "the nurse" could be the one acting or a role of the verb.
+    For `Nobody may`, the ones acting are the kinds the verb's other rules name."""
+    errors = []
+    for rules in c.authority_rules.values():
+        named = [_actors(c, rule) for rule in rules]
+        anyone = set().union(*named) if named else set()
+        for rule, actors in zip(rules, named):
+            acting = {c.kinds[kind].word for actor in actors or anyone for kind in c.ancestors(actor)
+                      if kind in c.kinds}
+            role = next((name for name in rule.roles_read if name in acting), None)
+            if role is None:
+                continue
+            said = rule.line.text.lower().find(f"the {role}")
+            col, width = (said, len(role) + 4) if said >= 0 else (rule.line.indent, len(rule.line.text.strip()))
+            meant = "" if actors else ', and here say "the chosen {0}"'.format(role)
+            errors.append(EnglishError(
+                f'This rule can be read two ways: "the {role}" could be the one acting, or the {role} given to '
+                f'"{rule.verb_key}".', rule.line, col, width,
+                hint=f'Give the verb\'s role a name of its own, as in "a chosen {role} ({role})" in place of '
+                     f'"a {role}" in its "To ...:" line{meant}. Then "the chosen {role}" is the one it is done for'
+                     + (f', and "the {role}" the one acting.' if actors else "."),
+                teach="authority"))
+    if errors:
+        if linting and c.lint is not None:
+            for error in errors:
+                c.lint.add(error, "error")
+        else:
+            raise errors[0]
+
+
+def _actors(c, rule):
+    """The kinds the rule names as acting."""
+    if rule.actor_kind is not None:
+        return {rule.actor_kind}
+    if rule.actor_name is not None:
+        named = c.names.get(rule.actor_name)
+        return {named[1]} if named else set()
+    return set(rule.actor_kinds)
 
 
 def acting_as_ahead(s):
@@ -1258,12 +1336,13 @@ def evaluate_authority_for_call(world, proc, arg_map, rules, line, taking_back=F
         renv.vars.update(arg_map)
         renv.vars["\0auth_actor"] = actor
         if rule.actor_kind is not None:
-            renv.vars[actor.kind] = actor
-            for anc in world.ancestors(actor.kind):
-                renv.vars[anc] = actor
+            for name in (actor.kind, *world.ancestors(actor.kind)):
+                if name not in arg_map:
+                    renv.vars[name] = actor
         if rule.actor_kinds:
-            for anc in world.ancestors(actor.kind):
-                renv.vars[anc] = actor
+            for name in world.ancestors(actor.kind):
+                if name not in arg_map:
+                    renv.vars[name] = actor
         return bool(rule.cond_fn(renv))
 
     def actor_has_direct(actor):

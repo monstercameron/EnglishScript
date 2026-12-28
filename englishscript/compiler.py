@@ -1030,9 +1030,12 @@ def ask_model(world, asked, about, shape, where_check=None, where_text=None, com
 
 
 async def model_answer(world, request, asked, about):
+    unmet = world.answers.get(request.key, _MISMATCH)
     while True:
         fresh, complaint = request.arguments()
         reply = await metered_answer(world, "model", world.model, asked, about, fresh, complaint)
+        if world.answers.get(request.key, _MISMATCH) is not unmet:
+            return
         read, value = request.read(reply)
         if read:
             world.answers[request.key] = value
@@ -1321,6 +1324,8 @@ async def group_answers(world, requests, keys, lines):
 
 def keep_answers(world, results, requests, keys, lines):
     for result, request, key, line in zip(results, requests, keys, lines):
+        if key in world.answers:
+            continue
         try:
             world.answers[key] = judgement_of(result, request)
         except EnglishError as error:
@@ -1428,7 +1433,8 @@ async def judge_answer(world, request, key, scale):
         result = await metered_answer(world, "judge", world.judge, fresh["question"], fresh["state"], fresh["choices"], fresh["meanings"])
     else:
         result = judged(await metered_answer(world, "judges", world.judges, [fresh_request(request)]), [request])[0]
-    world.answers[key] = judgement_of(result, request)
+    if key not in world.answers:
+        world.answers[key] = judgement_of(result, request)
 
 
 def from_library(value, type_, choice_sets=None):
@@ -2829,6 +2835,7 @@ class Compiler:
         self.worker_mentions = []
         self.strands_started = False  # does it start strands: Meanwhile, At the same time, Whichever or Every?
         self.failure_reasons = []
+        self.said_sites = []
         self.trying = 0  # how many Try blocks are around the sentence
         self.perspective_try_claim_stack = []
         self.strand_scope = None  # the scope of the Meanwhile block being compiled
@@ -3539,6 +3546,11 @@ class Compiler:
                 if asked:
                     way = "order" if asked[2].lower() in ("smallest", "lowest", "least") else "reverse order"
                     hint = f'Write "in {way} of {asked[1]}".'
+            turned = re.match(r",? *(greatest|largest|highest|most|smallest|lowest|least) first$", rest.rstrip(":."), re.I)
+            ordered = turned and re.search(r"\bin (?:reverse )?order of ([^,]+?)$", s.line.text[:s.peek().col].rstrip(), re.I)
+            if ordered:
+                way = "order" if turned[1].lower() in ("smallest", "lowest", "least") else "reverse order"
+                hint = f'Write "in {way} of {ordered[1]}", with nothing after it.'
             if s.peek().is_word("that") and s.peek(1).is_word("is", "are") and s.peek(2).kind == "WORD":
                 hint = f'Say which ones with "where": "... where it is {s.line.text[s.peek(2).col:s.toks[-1].col]}".'
             if s.peek().is_word("who", "which") and s.peek(1).is_word("is", "are") and s.peek(2).kind == "WORD":
@@ -4624,6 +4636,19 @@ class Compiler:
             return True
         return getattr(obj, "protected_from", None) != self._protected_reason_for_type(t)
 
+    def may_be_said(self, line, *values):
+        """Whether a problem at `line` may repeat what comes of these values, asked once the whole program is read.
+        A value marks its place in a message: one that could not be written to a file is hidden there."""
+        hidden = (any(self.is_value_protected(value) or value.role_deps or value.call_deps for value in values)
+                  or policy_syntax.current_pc_protected(self)[0])
+        depends = frozenset().union(*(value.global_deps for value in values))
+
+        def said():
+            found = getattr(self, "privacy_global_tainted", None)
+            return not hidden and found is not None and not depends & found.keys()
+        self.said_sites.append((line.number, said))
+        return said
+
     def _item_reason(self, source, item):
         """Why one thing out of a list or group is private: for what the list tells, or only for what its kind holds."""
         told = source.protected_from if not hasattr(source, "type") or self.is_value_protected(source) else None
@@ -4938,6 +4963,8 @@ class Compiler:
 
     @staticmethod
     def _sent_role_message(source, callable_name, role_name, sink_name):
+        if sink_name.startswith(("crossing to ", "performing ")):
+            return f'You cannot pass private data ({source}) to "{callable_name}", because it depends on "{role_name}" when {sink_name}.'
         message = f'You cannot pass private data ({source}) to "{callable_name}", because it sends "{role_name}" to {sink_name}.'
         if sink_name == "a replay report that shows each call":
             message += (f' Hiding the value would not be enough, since whether the two versions differ can tell it too. '
@@ -7784,6 +7811,11 @@ class Compiler:
                 s.fail('A total over each thing is written "the total of <value> for each <item> in <list>".', tok,
                        hint='Such as "the total of crate\'s weight for each crate in all crates".',
                        teach="unknown_variable")
+            said = re.match(r"(total|average) of (?:the )?(.+?) of (?:the |all )?(\w+)", s.line.text[tok.col:], re.I)
+            kind = said and next((K for K in self.kinds.values() if said[3].lower() in (K.word, K.plural)), None)
+            if kind and said[2].lower() in kind.fields:
+                s.fail(f'The {said[1].lower()} over every {kind.word} is written "the {said[1].lower()} of the '
+                       f'{said[2].lower()} of each {kind.word}".', tok, teach="unknown_variable")
             name = []
             for word in s.toks[s.i:]:
                 if word.kind != "WORD" or word.low in KEYWORDS:
@@ -8195,6 +8227,11 @@ class Compiler:
                        teach="value_order")
             if len(words) == 1:
                 self.misspelt(s, s.toks[j - 1], single, "unknown_property")
+            if name == "only one":
+                items = re.search(r"only one of (.+?)(?=[.:]?$)", s.line.text, re.I)
+                s.fail('There may be none, so "the only one of ..." ends with ", if any".', s.peek(),
+                       hint=f'Write "the only one of {items[1] if items else "the list"}, if any", or "the first of '
+                            '..." where more than one is fine.', teach="value_order")
             s.fail(
                 f'Nothing has a property called "{name}".', s.peek(),
                 hint='Give a kind that property ("A dragon has ...") or define it ("The ... of a dragon is ...").',
@@ -9530,10 +9567,26 @@ class Compiler:
                 self.record_read_external(s.line)
                 path = self.file_name(s)
                 pf = path.fn
+                said = self.may_be_said(s.line, path)
+
+                def whole(env, pf=pf, said=said):
+                    try:
+                        return read_file(project_read(env, pf(env)))
+                    except EnglishError as error:
+                        error.as_written = said()
+                        raise
+
+                def one_by_one(env, pf=pf, said=said):
+                    try:
+                        yield from read_lines(project_read(env, pf(env)))
+                    except EnglishError as error:
+                        error.as_written = said()
+                        raise
+
                 if word == "text":
-                    return self.from_file(path, Expr("text", lambda env: read_file(project_read(env, pf(env)))))
-                lines = Expr(LIST + "text", lambda env: split_lines(read_file(project_read(env, pf(env)))))
-                lines.one_at_a_time = lambda env: read_lines(project_read(env, pf(env)))
+                    return self.from_file(path, Expr("text", whole))
+                lines = Expr(LIST + "text", lambda env, whole=whole: split_lines(whole(env)))
+                lines.one_at_a_time = one_by_one
                 return self.from_file(path, lines)
         return None
 
@@ -10589,7 +10642,7 @@ class Compiler:
         def fn(env):
             return "".join(p if isinstance(p, str) else fmt(p[0](env), p[1]) for p in rt_parts)
         out = Expr("text", fn, literal=len(parts) == 1)
-        self.propagate_privacy(out, *[p for p in parts if not isinstance(p, str)])
+        self.propagate_privacy(out, *[self.as_shown(p) for p in parts if not isinstance(p, str)])
         out.field_deps |= {(base(p.type), "name") for p in parts if not isinstance(p, str) and base(p.type) in self.kinds}
         if len(parts) > 1:
             sym_parts = []
@@ -10601,6 +10654,13 @@ class Compiler:
                     sym_parts.append((p.sym, self.runtime_type(p.type)))
             out.sym = SStrConcat(tuple(sym_parts))
         return out
+
+    def as_shown(self, expr):
+        """What a fill-in puts in the text: of a thing, only its name."""
+        kind = self.kinds.get(base(expr.type))
+        if kind is None or kind.is_record or "name" in kind.fields or "name" in kind.props:
+            return expr
+        return self.member_expr(expr, "name")
 
     def sayable(self, s, expr):
         if base(expr.type) in (snapshot_syntax.SNAPSHOT, snapshot_syntax.PATCH) and base(expr.type) not in self.kinds:
@@ -11221,9 +11281,10 @@ class Compiler:
                 saved = self.scope
                 self.scope = Scope(saved)
                 b = Binding(vtok.low, item_t, focus=item_t in self.kinds, slot=slot)
-                if coll.protected or self.type_contains_protected(item_t):
+                shown = self.shape_of(coll)
+                if shown.protected or self.type_contains_protected(item_t):
                     b.protected = True
-                    b.protected_from = self.reason_or_type(coll.protected_from, coll.protected, item_t)
+                    b.protected_from = self.reason_or_type(shown.protected_from, shown.protected, item_t)
                 b.role_deps = coll.role_deps
                 b.global_deps = coll.global_deps
                 self.scope.names[vtok.low] = b
@@ -11233,7 +11294,7 @@ class Compiler:
                     self.scope = saved
                 cf, bf = coll.fn, body.fn
                 out = Expr("truth", lambda env, q=q, cf=cf, bf=bf, sl=slot: self._quant_eval(q, cf(env), bf, env, sl))
-                self.propagate_privacy(out, coll, body)
+                self.propagate_privacy(out, shown, body)
                 if coll.sym is not None and body.sym is not None:
                     out.sym = SQuant(q, "coll", coll_sym=coll.sym, var_slot=slot, body_cond=body.sym, line=s.line)
                 return out
@@ -11325,9 +11386,10 @@ class Compiler:
                 left.span = (vtok.col, vtok.end)
                 left.text = vtok.text
                 left.sym = SVar(slot, vtok.text, item_t)
-                if coll.protected or self.type_contains_protected(item_t):
+                shown = self.shape_of(coll)
+                if shown.protected or self.type_contains_protected(item_t):
                     left.protected = True
-                    left.protected_from = self.reason_or_type(coll.protected_from, coll.protected, item_t)
+                    left.protected_from = self.reason_or_type(shown.protected_from, shown.protected, item_t)
                 left.role_deps = coll.role_deps
                 left.global_deps = coll.global_deps
                 if q == "no" and s.at_words("is", "not"):
@@ -11336,7 +11398,7 @@ class Compiler:
                 cond = self.comparison_rest(s, left)
                 cf, bf = coll.fn, cond.fn
                 out = Expr("truth", lambda env, q=q, cf=cf, bf=bf, sl=slot: self._quant_eval(q, cf(env), bf, env, sl))
-                self.propagate_privacy(out, coll, cond)
+                self.propagate_privacy(out, shown, cond)
                 if coll.sym is not None and cond.sym is not None:
                     out.sym = SQuant(q, "coll", coll_sym=coll.sym, var_slot=slot, body_cond=cond.sym, line=s.line)
                 return out
@@ -14755,6 +14817,7 @@ class Compiler:
         policy_syntax.finalize_lifecycles(self, linting=linting)
         self.check_needed_abilities(linting=linting)
         self.check_authority_scopes(linting=linting)
+        policy_syntax.check_rule_roles(self, linting=linting)
         for law_line, message in constitution.authority_extension_violations(
                 self.authority_rules, self._all_procs() + self._all_workouts(),
                 self.constitutions, self._proc_mutates_world):
@@ -15699,6 +15762,9 @@ class Compiler:
         self.failure_reasons.append(reasons)
         self.timing.opens(attempt)
         limited = seconds is not None or cond is not None
+        renumbers = retry_count is not None and "random" in self.libraries
+        if renumbers:
+            private_flow.random_used(self)
         try:
             with self.timing.limited(limited):
                 catches_all = self.catches_all(lines, i)
@@ -15731,6 +15797,8 @@ class Compiler:
         attempt.tried_calls = try_called
         frame = self.flow.frame
         self.flow.read(_marks.Marks(deps=frame.left.deps))
+        if renumbers:
+            dependencies.random_used(self.flow, False)
         decided = frame.left.deps
         if catches_all:
             frame.left, frame.caught = frame.stopped, True
@@ -15885,6 +15953,8 @@ class Compiler:
                 for idx in range(max_tries):
                     _tries.begin_attempt(env.world, tries)
                     restore = None if deferred_cleanup else env.world.snapshot(env)
+                    if "random" in self.libraries:
+                        _tries.draw_anew(env.world, tries)
                     try:
                         run(tried, env)
                         return
@@ -15930,6 +16000,8 @@ class Compiler:
                         hold, mark = strands.hold_begin()
                     else:
                         restore = None if deferred_cleanup else world.snapshot(env)
+                    if "random" in self.libraries:
+                        _tries.draw_anew(world, tries)
                     if limit is not None:
                         strand.limits.append(limit)
                     try:
@@ -21227,11 +21299,25 @@ class Compiler:
         self.defines("currency", code, s.line, ctok.col, len(code))
         self.note(f'currency "{code}"')
 
-    def _record_random_mutation(self, line, way="set"):
+    def _record_random_mutation(self, line, *values, way="set"):
         self.record_read_external(line, random_draw=(way == "draw"))
         dependencies.random_used(self.flow, way == "draw")
+        private_flow.random_used(self, values)
         for rec in self.recorders:
             rec.changes.append((("library", "random"), way, line))
+
+    def _mark_drawn(self, s, slot, target, span, *values):
+        """What is drawn tells of what it was drawn from, and of every draw before it."""
+        drawn = Expr("number", None)
+        drawn.text, drawn.span, drawn.global_deps = "what is drawn", span, frozenset((private_flow.RANDOM,))
+        self.propagate_privacy(drawn, *values)
+        if target is not None and target[0] == "field":
+            _, _, prop, kind, declared = target
+            self.check_store_privacy(s, drawn, prop in self.kinds[kind].private_fields, declared, f"{article(kind)}'s {prop}")
+        elif target is not None or slot is not None:
+            binding = self.scope.names.get(slot) if target is None else self.scope.find(target[1])
+            if binding is not None:
+                self.propagate_privacy(binding, drawn)
 
     def seed_random_stmt(self, s):
         self.no_change_here(s, "seed randomness")
@@ -21244,7 +21330,7 @@ class Compiler:
                 s.fail_span(f'"Seed randomness with" needs a whole number, not {self.describe(val.type)}.',
                             val.span, teach="fit")
             self.end(s)
-            self._record_random_mutation(s.line)
+            self._record_random_mutation(s.line, val)
             vf = val.fn
 
             def step(env, vf=vf):
@@ -21263,7 +21349,7 @@ class Compiler:
                 s.fail_span(f'"Seed randomness from" needs text, not {self.describe(val.type)}.',
                             val.span, teach="fit")
             self.end(s)
-            self._record_random_mutation(s.line)
+            self._record_random_mutation(s.line, val)
             vf = val.fn
 
             def step(env, vf=vf):
@@ -21294,7 +21380,8 @@ class Compiler:
                 s, "number", '"Draw a whole number"'
             )
             self.end(s)
-            self._record_random_mutation(s.line, way="draw")
+            self._record_random_mutation(s.line, lo, hi, way="draw")
+            self._mark_drawn(s, ret_slot, sym_target, lo.span, lo, hi)
             lf, hf = lo.fn, hi.fn
 
             def step(env, lf=lf, hf=hf, ret_mode=ret_mode, ret_slot=ret_slot, ret_put=ret_put, sym_target=sym_target):
@@ -21317,6 +21404,7 @@ class Compiler:
             )
             self.end(s)
             self._record_random_mutation(s.line, way="draw")
+            self._mark_drawn(s, ret_slot, sym_target, (s.toks[0].col, s.toks[-1].end))
 
             def step(env, ret_mode=ret_mode, ret_slot=ret_slot, ret_put=ret_put, sym_target=sym_target):
                 ans = env.world.draw_chance()
@@ -21346,7 +21434,8 @@ class Compiler:
             s, opt(it), '"Pick from"', src_expr=src
         )
         self.end(s)
-        self._record_random_mutation(s.line, way="draw")
+        self._record_random_mutation(s.line, src, way="draw")
+        self._mark_drawn(s, ret_slot, sym_target, src.span, src)
         if ret_mode == "let" and ret_slot is not None:
             b = self.scope.names.get(ret_slot)
             if b is not None:
@@ -21416,7 +21505,7 @@ class Compiler:
         if not is_list(tgt.declared):
             s.fail_span(f'"Shuffle" needs a changeable list, not {self.describe(tgt.declared)}.', tgt.span, teach="list")
         self.end(s)
-        self._record_random_mutation(s.line, way="draw")
+        self._record_random_mutation(s.line, tgt, way="draw")
         put_fn = self.store(tgt)
         self.changed_by(tgt, False)
         sym_t = None
@@ -21424,6 +21513,7 @@ class Compiler:
             sym_t = ("var", tgt.target[1], tgt.declared)
         elif tgt.target[0] == "field":
             sym_t = ("field", tgt.target[1].sym, tgt.target[2], tgt.target[3].name, tgt.declared)
+        self._mark_drawn(s, None, sym_t, tgt.span)
         tf = tgt.fn
 
         def step(env, tf=tf, put_fn=put_fn):
@@ -22364,6 +22454,10 @@ class Compiler:
             s.fail('This needs a name here, after "a" or "an".', teach=teach)
         name = " ".join(t.low for t in toks)
         if s.eat_punct("("):
+            link = next((toks[at - 1] for at in range(2, len(toks)) if toks[at].is_word("a", "an")), None)
+            if link is not None and self.kind_word(" ".join(t.low for t in toks[:toks.index(link)])) is not None:
+                s.fail(f'"{cap(link.text)}" is not a linking word, so nothing can follow it here.', link,
+                       hint=f'Use one of these: {", ".join(sorted(stops))}.', teach=teach)
             self.check_new_name(s, toks, "a name")
             type_ = self.bracket_type(s)
         elif self.kind_word(name) is not None:
@@ -25345,6 +25439,10 @@ class Compiler:
             values[inside_field] = holder_fn
             if holder_sym is not None:
                 syms[inside_field] = holder_sym
+        if s.peek().kind == "POS":
+            apart = s.peek()
+            s.fail('A name can\'t have an apostrophe, since "\'s" says whose something is.', apart,
+                   hint="Leave the apostrophe out of the name.", teach="names")
         first = True
         while not s.at_end():
             if not first:
@@ -25962,14 +26060,16 @@ class Compiler:
         value, ref_check = self.wrap_for_refinement(s, value, item, s.line)
         lf, nf, vf = items.fn, number.fn, value.fn
         shown = items.text
+        said = self.may_be_said(s.line, items, number)
 
         def fn(env):
             values, n = lf(env), nf(env)
             if n.denominator != 1 or not 1 <= n <= len(values):
-                raise EnglishError(f"There is no item {fmt(n, 'number')} of {shown}: it has "
-                                   f"{len(values)} item{'' if len(values) == 1 else 's'}.", stage="run",
-                                   recoverable=True, teach="missing_item",
-                                   hint='Add an item to the end with "Add ... to ...".')
+                raise _told_as_written(EnglishError(
+                    f"There is no item {fmt(n, 'number')} of {shown}: it has "
+                    f"{len(values)} item{'' if len(values) == 1 else 's'}.", stage="run",
+                    recoverable=True, teach="missing_item",
+                    hint='Add an item to the end with "Add ... to ...".'), said())
             at = int(n) - 1
             return values[:at] + (vf(env),) + values[at + 1:]
         out = gather(Expr(base(items.declared), fn), items, value)
@@ -27518,6 +27618,7 @@ class Compiler:
 
     def remember_why_it_leaves(self, loop):
         """What decided that this loop is left here also decides whether the sentences after it are reached."""
+        self.dependencies.left_by(self, loop["id"])
         private, source, line = policy_syntax.current_pc_protected(self)
         if private:
             loop["pc_exit"] = (source, line)
@@ -27707,7 +27808,7 @@ class Compiler:
                 error = env.get(PROBLEM_ERROR)
                 raise _told_as_written(EnglishError(
                     error.message, stage="run", recoverable=True, teach=error.key, hint=error.hint,
-                    problem=error.kind, own=error.own), getattr(error, "as_written", False))
+                    problem=error.kind, own=error.own), getattr(error, "as_written", None))
             step.answers = step.leaves = True
             step.sym = SFail("again", s.line)
             self.record_oracle_dep()
@@ -27933,14 +28034,15 @@ class Compiler:
                                 idx_expr.span, teach="fit")
                 self.need(s, target)
                 lf, nf, shown = target.fn, idx_expr.fn, target.text
-                def drop_at(env, lf=lf, nf=nf, shown=shown):
+                said = self.may_be_said(s.line, target, idx_expr)
+                def drop_at(env, lf=lf, nf=nf, shown=shown, said=said):
                     values, n = lf(env), nf(env)
                     if n.denominator != 1 or not 1 <= n <= len(values):
-                        raise EnglishError(
+                        raise _told_as_written(EnglishError(
                             f"There is no item {fmt(n, 'number')} of {shown}: it has "
                             f"{len(values)} item{'' if len(values) == 1 else 's'}.",
                             stage="run", recoverable=True, teach="missing_item",
-                        )
+                        ), said())
                     at = int(n) - 1
                     return values[:at] + values[at + 1:]
                 out_ex = Expr(base(target.declared), drop_at)
@@ -30039,6 +30141,8 @@ class Compiler:
             loop, body, found = self.loop_body(s.line.children, head=head)
         inv_sym, inv_line, inv_clauses = getattr(self, "last_loop_inv", (None, None, ()))
         dec_exprs = getattr(self, "last_loop_decreases", ())
+        if not dec_exprs:
+            self.dependencies.may_go_on(self, found, loop, s.line)
         cond, asks = found.fn, self.asking
         self.asking = outer
         run = self.run_block
@@ -30288,14 +30392,15 @@ class Compiler:
                         )
                     put_list = self.held_edit(list_target, self.store(list_target), "edit")
                     lf, nf, shown = list_target.fn, idx_expr.fn, list_target.text
-                    def put_item(env, val, put_list=put_list, lf=lf, nf=nf, shown=shown):
+                    said = self.may_be_said(s.line, list_target, idx_expr)
+                    def put_item(env, val, put_list=put_list, lf=lf, nf=nf, shown=shown, said=said):
                         values, n = lf(env), nf(env)
                         if n.denominator != 1 or not 1 <= n <= len(values):
-                            raise EnglishError(
+                            raise _told_as_written(EnglishError(
                                 f"There is no item {fmt(n, 'number')} of {shown}: it has "
                                 f"{len(values)} item{'' if len(values) == 1 else 's'}.",
                                 stage="run", recoverable=True, teach="missing_item",
-                            )
+                            ), said())
                         at = int(n) - 1
                         put_list(env, values[:at] + (val,) + values[at + 1:])
                     ret_put = put_item
@@ -32274,6 +32379,10 @@ class Compiler:
                 changed = True
             if private_flow.taint_attempts(self, global_tainted):
                 changed = True
+            numbers = self.random_state
+            changed = taint(private_flow.RANDOM, fullest((
+                numbers.reason, tainted_by(numbers.global_deps, numbers.call_deps),
+                private_flow.random_in_attempts(self, global_tainted) if "random" in self.libraries else None))) or changed
             if relations_syntax.settle_privacy(self, global_tainted, _callable_taint):
                 changed = True
         self.privacy_global_tainted = global_tainted

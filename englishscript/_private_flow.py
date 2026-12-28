@@ -9,6 +9,7 @@ from . import _policy_syntax as policy
 from ._reasons import fullest
 
 NOTHING = frozenset()
+RANDOM = "\0the random numbers"
 MOST_PARTS = 200
 MOST_PATHS = 64
 
@@ -39,6 +40,7 @@ class Attempt:
     def __init__(self, line, effects, what="the Try", question=None):
         self.what = what
         self.question = question
+        self.asker = None
         self.outcome = None
         self.pauses = self.is_race = False
         self.key = f"\0try:{what}:{id(getattr(line, 'unit', None))}:{line.number}:{line.indent}"
@@ -72,6 +74,33 @@ def init_private_flow(c):
     c.failure_excluded = False
     c.may_fail_on_private = False
     c.example_may_fail = False
+    c.random_state = SimpleNamespace(reason=None, global_deps=NOTHING, call_deps=NOTHING)
+
+
+def random_used(c, values=()):
+    """A sentence that uses random numbers changes the ones that come after it, so what decides that it runs, and
+    what it draws from, can be told from any later draw."""
+    state = c.random_state
+    private, source, _ = policy.current_pc_protected(c)
+    state.reason = fullest((state.reason, source or "a private value" if private else None,
+                            *(value.protected_from or value.text for value in values if value.protected)))
+    names, roles, calls = policy.current_pc_deps(c)
+    for value in values:
+        names, roles, calls = names | value.global_deps, roles | value.role_deps, calls | value.call_deps
+    state.global_deps |= names
+    state.call_deps |= calls
+    c.record_global_write_roles(RANDOM, roles)
+
+
+def random_in_attempts(c, tainted):
+    """Why the random numbers tell of private data: a marked "Try:" uses them through a verb or a reaction."""
+    for attempt in c.attempts:
+        if attempt.key in tainted:
+            calls = attempt.tried_calls + attempt.supposed_calls + attempt.handler_calls
+            changes, _ = reached(c, attempt.tried.changes + attempt.supposed, calls)
+            if any(key == ("library", "random") for key, _, _ in changes):
+                return tainted[attempt.key]
+    return None
 
 
 def related(c, one, other):
@@ -118,10 +147,10 @@ def note_failable(c, exprs, waiting=None):
     else:
         note_step(c, "wait", (waiting, found or "a private value"))
     for owner in _definitions(c):
-        owner.fails_on_private = (found or "a private value", c.line.number)
+        owner.fails_on_private = (found or "a private value", on_line(c.line))
     for attempt in c.attempts:
         if _open(c, attempt):
-            attempt.read_private = (found or "a private value", c.line.number)
+            attempt.read_private = (found or "a private value", on_line(c.line))
         if attempt.handling:
             attempt.handler_fails = True
 
@@ -180,6 +209,19 @@ def trying(c, attempt):
         c.open_tries.pop()
         if c.try_called_procs_stack:
             c.try_called_procs_stack[-1].extend(called)
+
+
+@contextmanager
+def answered(c, line, asker, place):
+    """Compile what a request has another place do. Whoever asks is told whether it was done."""
+    from .compiler import Effects
+
+    request = Attempt(line, Effects(), f"the request to the {place}",
+                      question=f"Whether the request to the {place} on line {line.number} fails")
+    request.asker = asker
+    c.attempts.append(request)
+    with trying(c, request):
+        yield
 
 
 def settle_handlers(attempt, catches_all, lines):
@@ -295,11 +337,11 @@ def cause(c, attempt, tainted):
         opaque = any(key == ("library", "perform") for key, _, _ in changes)
         for kind, props, reads, line in private_rules(c, tainted):
             if opaque or any(can_break(c, key, kind, props, reads) for key, _, _ in changes):
-                source = f"the private rule on line {line.number}"
+                source = f"the private rule {on_line(line)}"
                 break
     if source is None:
         if attempt.read_private is not None:
-            source = "private data ({}) used on line {}".format(*attempt.read_private)
+            source = "private data ({}) used {}".format(*attempt.read_private)
         elif attempt.outcome is not None and attempt.outcome.why is not None:
             source = f"private data: {attempt.outcome.why}"
         else:
@@ -307,11 +349,18 @@ def cause(c, attempt, tainted):
             if failing is not None:
                 verb = getattr(failing, "verb", None)
                 source = (f'private data that "{verb}" uses' if verb and not verb.startswith("whenever")
-                          else "private data ({}) used on line {}".format(*failing.fails_on_private))
+                          else "private data ({}) used {}".format(*failing.fails_on_private))
     if source is None:
         return None
-    question = attempt.question or f"whether {attempt.what} on line {attempt.line.number} fails"
+    question = attempt.question or f"whether {attempt.what} {on_line(attempt.line)} fails"
     return f"{question} depends on {source}"
+
+
+def on_line(line):
+    """The line of a sentence, with its file when that is not the program's own."""
+    if line.unit is None or line.unit.kind == "program":
+        return f"on line {line.number}"
+    return f"on line {line.number} of {line.unit.title}"
 
 
 def _can_tell_anything(c, tainted):
@@ -352,7 +401,7 @@ def would_reveal(c, kind, target, gdeps, src):
     if not any(key in gdeps and c.privacy_global_tainted.get(key) == src for key in keys):
         return None
     if kind == "sink":
-        what = f"sending to {target}"
+        what = policy.sent_to(target)
     else:
         what = target if target.startswith(("creating ", "removing ")) else f"changing {target}"
     return f"{what[0].upper()}{what[1:]} here would reveal private data: {src}."
@@ -372,6 +421,9 @@ def refusals(c, tainted):
     for attempt in c.attempts:
         why = tainted.get(attempt.key)
         if why is None:
+            continue
+        if attempt.asker is not None:
+            yield attempt.line, f"{why}, and the {attempt.asker} is told whether it does, which would reveal it."
             continue
         for direct, calls in ((attempt.tried.changes, attempt.tried_calls), ((), attempt.handler_calls)):
             changes, ran = reached(c, direct, calls)
@@ -451,7 +503,7 @@ def stops(c, tainted):
             key = item[0]
             for kind, props, reads, rule in rules:
                 if can_break(c, key, kind, props, reads) and (line.number, rule.number) not in c.rules_kept:
-                    return f"the private rule on line {rule.number}", line
+                    return f"the private rule {on_line(rule)}", line
             found = next(filter(None, map(body_fails, set_off(item))), None)
         elif what == "use":
             found = body_fails(item)

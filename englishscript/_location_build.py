@@ -17,7 +17,7 @@ import urllib.error
 import urllib.request
 import uuid
 
-from . import _shown, compile_source
+from . import _retention, _shown, compile_source
 from ._locations import (
     _kind_residence,
     from_wire_value,
@@ -66,7 +66,9 @@ def _place_slug(place: str) -> str:
     return "_".join(place.strip().casefold().split())
 
 
-def _crossing_words(crossing_id: str) -> str:
+def _crossing_words(crossing_id: str, kinds=()) -> str:
+    """Words for the verb that carries a crossing out. One that means something by itself is joined to its neighbour."""
+    meaning = KEYWORDS | {word.casefold() for kind in kinds for said in (kind.word, kind.plural) for word in said.split()}
     words = []
     for part in crossing_id.replace("-", "_").split("_"):
         if not part:
@@ -75,7 +77,7 @@ def _crossing_words(crossing_id: str) -> str:
             words.extend(_DIGIT_WORDS[ch] for ch in part)
         else:
             letters = "".join(ch for ch in part.casefold() if ch.isalpha())
-            if letters and words and (letters in KEYWORDS or words[-1] in KEYWORDS):
+            if letters and words and (letters in meaning or words[-1] in meaning):
                 words[-1] += letters
             elif letters:
                 words.append(letters)
@@ -259,16 +261,18 @@ def _assert_no_forbidden_leak(text: str, target_label: str, owner_place: str | N
                 )
 
 
+def _forgettable(compiler):
+    return compiler.structured.forgettable_fields if compiler.structured else ()
+
+
 def _refuse_retention(compiler):
-    retention = compiler.structured
-    kept = sorted({*retention.forgettable_fields, *retention.expiring_fields}) if retention else []
-    if not kept:
+    expiring = sorted(compiler.structured.expiring_fields) if compiler.structured else []
+    if not expiring:
         return
-    kind, name = kept[0]
-    how = "expiring" if (kind, name) in retention.expiring_fields else "forgettable"
+    kind, name = expiring[0]
     raise EnglishError(
-        f"A program can't be split into places while {article(kind)}'s {name} is {how}: the part for a place would "
-        f"keep it as an ordinary property, so it could be copied, shown and never forgotten.",
+        f"A program can't be split into places while {article(kind)}'s {name} is expiring: a served place's clock "
+        f"stands still between requests, so it would keep the {name} past its time.",
         hint="Run the program as it is, which plays every place itself.",
         stage="compile",
     )
@@ -326,6 +330,29 @@ def _refuse_a_limit_left_behind(compiler, top_lines, crossings):
             )
 
 
+def _without_an_actor_there(lines):
+    for line in lines:
+        if not re.match(r"acting as\b", line.text.strip(), re.I):
+            yield line
+            yield from _without_an_actor_there(line.children)
+
+
+def _refuse_an_actor_left_behind(compiler, crossings):
+    """Who is acting is known where "Acting as" is carried out. A request can't say it, since anyone could claim it."""
+    governed = {spot_of(line): proc.verb for proc, _, _, line, _ in compiler.authority_checks
+                if compiler.authority_rules.get(proc.verb) or getattr(proc, "needs_actor", False)}
+    for frame in crossings:
+        for line in _without_an_actor_there(frame.body_lines):
+            verb = governed.get(spot_of(line))
+            if verb is not None:
+                raise EnglishError(
+                    f'"{verb}" needs to know who is acting, and that isn\'t sent from the {frame.from_place} to the '
+                    f"{frame.to_place}: a request could claim to come from anyone.", line,
+                    hint=f'Check who is acting on the {frame.from_place}, before the block for the {frame.to_place}, or '
+                         f'write "Acting as <actor>:" inside that block for one who acts there.',
+                    stage="compile", teach="authority")
+
+
 def build_places(source: str, *, folder=None, name=None, peer_urls: dict[str, str] | None = None) -> BuildArtifact:
     """Compile a multi-place program and emit one standalone program per place, browser bundle, and typed schemas."""
     program = compile_source(source, folder=folder, name=name)
@@ -350,6 +377,7 @@ def build_places(source: str, *, folder=None, name=None, peer_urls: dict[str, st
                   if workout.unit in read_here and workout.line is not None}
 
     crossings = list(getattr(compiler, "location_crossings", ()))
+    _refuse_an_actor_left_behind(compiler, compiler.location_crossings)
     _refuse_a_limit_left_behind(compiler, [line for file in files_read for group in file.groups for line in group.lines],
                                 crossings)
     crossing_at = {spot_of(frame.line): frame for frame in crossings}
@@ -374,8 +402,9 @@ def build_places(source: str, *, folder=None, name=None, peer_urls: dict[str, st
 
     handlers = {place: {} for place in places}
     manifest_crossings = {}
+    own_kinds = [kind for kind in compiler.kinds.values() if kind.unit in read_here]
     for frame in crossings:
-        cwords = _crossing_words(frame.crossing_id)
+        cwords = _crossing_words(frame.crossing_id, own_kinds)
         handler_verb = f"handle crossing {cwords}"
         target_lines = handlers[frame.to_place].setdefault(frame.line.unit, [])
         target_lines.append("")
@@ -500,6 +529,8 @@ def build_places(source: str, *, folder=None, name=None, peer_urls: dict[str, st
         "web_places": web_places,
         "crossings": manifest_crossings,
     }
+    if _forgettable(compiler):
+        manifest["values_in_logs"] = False
     manifest_text = json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
     _assert_no_forbidden_leak(manifest_text, "manifest.json", None, forbidden_markers,
                               own_names=needs.names_outside)
@@ -580,12 +611,19 @@ def _files_of(compiler, source) -> list:
     for (_, _, _, line, *_), entry in zip(said, _table(compiler)["names"]):
         entries.setdefault(line.unit, []).append(entry)
     found = []
+    compiler.retention_sources.clear()
     for unit in (compiler.main, *chapters):
         prepared = compiler.prepare_source(source if unit is compiler.main else unit.source, unit)
+        prepared = _retention.with_the_promise(prepared, _forgettable(compiler))
         inherited = None if unit is compiler.main else compiler.main.version_line
         found.append(File(unit, prepared, read_source(prepared, unit=unit, inherited_version=inherited), compiler,
                           entries.get(unit, [])))
     return found
+
+
+def _reads_for_itself(compiler, unit) -> bool:
+    """Whether structured English, rather than ordinary sentences, is what this file is written in."""
+    return compiler.structured is not None and compiler.structured.reads(unit.source, Path(unit.path) if unit.path else None)
 
 
 def _refuse_chapters_it_cannot_divide(compiler, chapters):
@@ -599,7 +637,7 @@ def _refuse_chapters_it_cannot_divide(compiler, chapters):
         if compiler.project:
             refuse("A program with a project.english can't be built into a part for each place when it uses chapters.",
                    unit, "Run as it is, the program plays every place itself.")
-        if compiler.structured is not None or any(getattr(each, "source_language", None) for each in (compiler.main, unit)):
+        if any(getattr(each, "source_language", None) or _reads_for_itself(compiler, each) for each in (compiler.main, unit)):
             refuse("A program that uses chapters can be built into a part for each place only when it is written in "
                    "ordinary EnglishScript.", unit, "Run as it is, the program plays every place itself.")
         if getattr(unit, "chapter_pin", None):
@@ -674,7 +712,15 @@ def _own_manifest(manifest: dict, place: str) -> dict:
             crossings[cid] = {key: value for key, value in spec.items() if key != "parent"}
         elif spec["from"] == place:
             crossings[cid] = {key: spec[key] for key in ("from", "to", "request_schema", "reply_schema")}
-    return {"format": manifest["format"], "place": place, "program": "program.english", "crossings": crossings}
+    own = {"format": manifest["format"], "place": place, "program": "program.english", "crossings": crossings}
+    return own | {key: manifest[key] for key in ("values_in_logs",) if key in manifest}
+
+
+def _logged(entry: dict, manifest: dict) -> dict:
+    """A log outlives `Forget`, so in a program that forgets it says what was carried out but not with which values."""
+    if manifest.get("values_in_logs", True):
+        return entry
+    return {key: value for key, value in entry.items() if key not in ("request", "reply")}
 
 
 def _where_lines_are(lines) -> str:
@@ -721,10 +767,60 @@ def _adapter_from_schema(name: str, src: str, dst: str, raw_schema: dict) -> Tra
     return TransferAdapter(name, src, dst, _freeze_schema(closed))
 
 
+def _answer_of(opener, request, seconds) -> dict:
+    """What the other place answered. Only an answer in its own form is one: anything else is an outage."""
+    try:
+        with opener.open(request, timeout=seconds) as answer:
+            raw = answer.read()
+    except urllib.error.HTTPError as error:
+        with error:
+            raw = error.read()
+    try:
+        body = json.loads(raw.decode("utf-8"))
+    except ValueError as error:
+        raise ConnectionError("no answer in the form of a place") from error
+    if not isinstance(body, dict) or "ok" not in body:
+        raise ConnectionError("no answer in the form of a place")
+    return body
+
+
+def _refused(compiler, error) -> dict:
+    """The kind of a problem that a request met, by names that mean the same in the asking part."""
+    own = next((kind for _, kind in compiler.problem_kinds.every() if kind.slot == error.own), None)
+    return {
+        "kind": error.kind if error.own is None else "failure",
+        "own": None if own is None else [own.name, _chapter_name(own.unit)],
+        "as_written": getattr(error, "as_written", None),
+        "recoverable": error.recoverable,
+    }
+
+
+def _chapter_name(unit):
+    return unit.title if getattr(unit, "kind", None) == "chapter" else None
+
+
+def _refusal(compiler, body, place) -> EnglishError:
+    """The problem a request met at the other place, as the whole program would have it here."""
+    said, refused = str(body.get("error") or "It gave no reason."), body.get("refused")
+    if not isinstance(refused, dict):
+        return EnglishError(f"The {place} couldn't carry out the request: {said}", stage="run", recoverable=True,
+                            problem="network outage")
+    own = refused.get("own")
+    slot = next((kind.slot for _, kind in compiler.problem_kinds.every()
+                 if own == [kind.name, _chapter_name(kind.unit)]), None)
+    error = EnglishError(said, stage="run", recoverable=refused.get("recoverable") is not False,
+                         problem=own[0] if slot is not None else str(refused.get("kind")), own=slot)
+    if isinstance(refused.get("as_written"), bool):
+        error.as_written = refused["as_written"]
+    return error
+
+
 class HttpPlaces:
     """Real local-HTTP transport implementing the places crossing protocol."""
 
-    def __init__(self, peers: dict[str, str], *, timeout_seconds: float = 5.0, log_path: str | Path | None = None):
+    def __init__(self, peers: dict[str, str], *, timeout_seconds: float = 5.0, log_path: str | Path | None = None,
+                 manifest: dict | None = None):
+        self.manifest = manifest or {}
         self.peers = {k.strip().casefold(): v.rstrip("/") for k, v in peers.items()}
         self.timeout_seconds = float(timeout_seconds)
         self.log_path = Path(log_path) if log_path else None
@@ -732,6 +828,7 @@ class HttpPlaces:
         self.run_id = f"{uuid.uuid4().hex}:"
 
     def _record(self, entry: dict):
+        entry = _logged(entry, self.manifest)
         self.messages.append(entry)
         if self.log_path is not None:
             self.log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -762,8 +859,7 @@ class HttpPlaces:
         )
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         try:
-            with opener.open(req, timeout=self.timeout_seconds) as resp:
-                raw = resp.read().decode("utf-8")
+            body = _answer_of(opener, req, self.timeout_seconds)
         except (TimeoutError, socket.timeout) as error:
             self._record({
                 "crossing": frame.crossing_id,
@@ -800,14 +896,19 @@ class HttpPlaces:
                 problem="network outage",
             ) from error
 
-        body = json.loads(raw)
         if not body.get("ok"):
-            raise EnglishError(
-                body.get("error", f"Remote crossing {frame.crossing_id} failed."),
-                stage="run",
-                recoverable=True,
-                problem="network outage",
-            )
+            refusal = _refusal(compiler, body, frame.to_place)
+            self._record({
+                "crossing": frame.crossing_id,
+                "from": frame.from_place,
+                "to": frame.to_place,
+                "idempotency_key": idempotency_key,
+                "request": encoded_request,
+                "reply": None,
+                "cached": False,
+                "fault": refusal.kind,
+            })
+            raise refusal
         outputs = frame.reply_adapter.decode(body["outputs"])
         self._record({
             "crossing": frame.crossing_id,
@@ -850,7 +951,7 @@ class PlaceServerState:
         source_path = self.build_dir / self.manifest["program"]
         self.program = compile_source(source_path.read_text(encoding="utf-8"), folder=source_path.parent, name=str(source_path))
         self.compiler = self.program.compiler
-        self.peer_transport = HttpPlaces(peers or {}, log_path=log_path) if peers else None
+        self.peer_transport = HttpPlaces(peers or {}, log_path=log_path, manifest=self.manifest) if peers else None
         self.world = self.program.run(out=lambda text: None, places=self.peer_transport)
         self.drop_reply_once = set(drop_reply_once)
         self.log_path = Path(log_path) if log_path else None
@@ -973,6 +1074,8 @@ class PlaceServerState:
             self.execution_counts = {k: int(v) for k, v in saved.get("execution_counts", {}).items()}
             self.known_rules = {(str(kind), str(rule)) for kind, rule in saved.get("rules", [])}
             restored = self._put_back_things(saved.get("things", {}))
+            if "forgetting" in saved:
+                _retention.take_up(self.world, saved["forgetting"])
         except (OSError, ValueError, TypeError, KeyError, AttributeError, ArithmeticError) as error:
             raise StateFileError(
                 f"The state file {self.state_path} is damaged or only partly written, so the server didn't start. "
@@ -1114,6 +1217,8 @@ class PlaceServerState:
             "rules": sorted(self.known_rules),
             "things": persisted_things,
         }
+        if _forgettable(self.compiler):
+            payload["forgetting"] = _retention.to_keep(self.world)
         text = json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
         handle, temporary = tempfile.mkstemp(prefix=self.state_path.name + ".", suffix=".tmp",
                                              dir=self.state_path.parent)
@@ -1139,6 +1244,7 @@ class PlaceServerState:
         return next(binding for binding in self.compiler.globals.names.values() if binding.name == name)
 
     def _record(self, entry: dict):
+        entry = _logged(entry, self.manifest)
         if self.log_path is not None:
             self.log_path.parent.mkdir(parents=True, exist_ok=True)
             with open(self.log_path, "a", encoding="utf-8") as handle:
@@ -1159,7 +1265,7 @@ class PlaceServerState:
         spec, proc, _, rep_adapter = self.crossings[crossing_id]
         world = self.world
         strands, ended, status = world.strands, world.ended, world.exit_status
-        counts = dict(self.execution_counts)
+        counts, forgotten = dict(self.execution_counts), _retention.epoch(world)
         put_back = world.snapshot(world.globals)
         try:
             call_env = Env(world.globals)
@@ -1183,6 +1289,7 @@ class PlaceServerState:
                     self.compiler, world.globals.get(slot), out_spec["type"]
                 )
             encoded_reply = rep_adapter.encode(raw_outputs)
+            world.settle()
             self.idempotency_store[idempotency_key] = encoded_reply
             self.execution_counts[crossing_id] = counts.get(crossing_id, 0) + 1
             self._save_state()
@@ -1195,6 +1302,8 @@ class PlaceServerState:
             put_back()
             self.idempotency_store.pop(idempotency_key, None)
             self.execution_counts = counts
+            if _retention.epoch(world) != forgotten:
+                self._save_state()
             if isinstance(problem, _Signal):
                 raise ValueError(
                     '"Stop." and "End the program." can\'t leave a request to a served place, so nothing was changed.'
@@ -1259,11 +1368,16 @@ class PlaceServerState:
         }
 
 
+def _is_its_own_reason(error) -> bool:
+    """Whether the words are a reason the program gives with "Fail because", which may not hold private values."""
+    return getattr(error, "as_written", None) is not None
+
+
 def _told(compiler, error) -> str:
     """What a caller is told of a request that failed. The private values of the place are hidden here too,
     whatever the checks before this one let through."""
     if isinstance(error, EnglishError):
-        return _shown.quiet(compiler, error).message
+        return error.message if _is_its_own_reason(error) else _shown.quiet(compiler, error).message
     if isinstance(error, KeyError) or not _shown.holds_private(compiler):
         return str(error)
     return _shown.words_without_values(compiler, str(error))
@@ -1334,7 +1448,10 @@ def serve_place(
                     raise ValueError("Missing idempotency_key.")
                 outputs, cached, drop_now = state.handle_crossing(crossing_id, idem_key, data.get("inputs", {}))
             except Exception as error:
-                body = json.dumps({"ok": False, "error": _told(state.compiler, error)}, ensure_ascii=False).encode("utf-8")
+                answer = {"ok": False, "error": _told(state.compiler, error)}
+                if isinstance(error, EnglishError) and error.stage == "run":
+                    answer["refused"] = _refused(state.compiler, error)
+                body = json.dumps(answer, ensure_ascii=False).encode("utf-8")
                 self.send_response(400)
                 self._cors()
                 self.send_header("Content-Type", "application/json")
@@ -1371,7 +1488,7 @@ def run_place(build_dir: str | Path, place: str, *, peers: dict[str, str],
     root, manifest = _open_place(build_dir, place)
     source_path = root / manifest["program"]
     program = compile_source(source_path.read_text(encoding="utf-8"), folder=source_path.parent, name=str(source_path))
-    transport = HttpPlaces(peers, timeout_seconds=timeout_seconds, log_path=log_path)
+    transport = HttpPlaces(peers, timeout_seconds=timeout_seconds, log_path=log_path, manifest=manifest)
     world = program.run(places=transport)
     return world, transport
 

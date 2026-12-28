@@ -44,5 +44,59 @@ class AVariableOfABlockThatHasEnded(unittest.TestCase):
             compile_source("Let n be 1.\nIf n is 1, let the winner be 4.\nSay the winner.\n")
 
 
+NURSES = ("A nurse has a load (number).\nA nurse can be senior.\n"
+          "There is a senior nurse called Maren whose load is 0.\nTo give:\n  Say 1.\n")
+
+
+class WhoMayDoIt(unittest.TestCase):
+    def test_an_adjective_before_the_kind_is_answered_with_the_condition(self):
+        for rule, written in (("Only a senior nurse may give.", "Only a nurse may give when the nurse is senior."),
+                              ("A senior nurse may give.", "A nurse may give when the nurse is senior.")):
+            with self.subTest(rule):
+                with self.assertRaises(EnglishError) as caught:
+                    compile_source(NURSES + rule + "\n")
+                self.assertEqual(caught.exception.message, '"senior" says which nurses, so it goes in the condition.')
+                self.assertEqual(caught.exception.hint, f"Write: {written}")
+                self.assertEqual(said(NURSES + written + "\nActing as Maren:\n  Give.\n"), ["1"])
+
+    def test_a_number_in_a_whose_clause_is_not_a_unit(self):
+        for rule in ("A nurse whose load is 0 may give.",
+                     "A nurse whose load is 0 may give when the nurse is senior."):
+            with self.subTest(rule):
+                self.assertEqual(said(NURSES + rule + "\nActing as Maren:\n  Give.\n"), ["1"])
+
+
+class MessagesThatSayWhy(unittest.TestCase):
+    def refused(self, source):
+        with self.assertRaises(EnglishError) as caught:
+            compile_source(source)
+        return caught.exception
+
+    def test_a_private_check_points_to_release(self):
+        head = ("A lot has a price (money) and a private reserve (money).\n"
+                "There is a lot called Clock whose price is $1 and whose reserve is $5.\nTo sell a lot:\n")
+        error = self.refused(head + "  If the lot's reserve is more than $3:\n    Set its price to $2.\nSell Clock.\n")
+        self.assertIn("Release allowed as public because", error.hint)
+        self.assertEqual(said(head + "  Let allowed be whether the lot's reserve is more than $3.\n"
+                                     '  Release allowed as public because "agreed".\n  If allowed is yes:\n'
+                                     "    Set its price to $2.\nSell Clock.\nSay Clock's price.\n"), ["$2"])
+
+    def test_an_apostrophe_is_named_as_the_reason(self):
+        head = "A lot has a price (money).\n"
+        for source in (head + "There is a lot called Ship's Clock whose price is $1.\n",
+                       "To tell:\n  On the bidder's telephone:\n    Say 1.\nTell.\n"):
+            with self.subTest(source):
+                self.assertIn("can't have an apostrophe", self.refused(source).message)
+
+    def test_a_word_that_links_no_role(self):
+        error = self.refused("A sale has an amount (money).\nTo return a sale after a delay (number):\n  Say 1.\n")
+        self.assertEqual(error.message, '"After" is not a linking word, so nothing can follow it here.')
+
+    def test_an_order_written_twice(self):
+        error = self.refused("A sale has an amount (money).\nThere is a sale called Ham whose amount is $1.\n"
+                             "For each sale in order of amount, largest first:\n  Say the sale.\n")
+        self.assertEqual(error.hint, 'Write "in reverse order of amount", with nothing after it.')
+
+
 if __name__ == "__main__":
     unittest.main()

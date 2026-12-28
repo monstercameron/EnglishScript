@@ -8,7 +8,7 @@ from .lexer import EnglishError
 
 
 _EXACT_NUMBER = r"-?[\d,]+(?:\.\d+)?(?:/\d+)?"
-_UNIT_NAME = r"[a-z]+(?:\s+(?!(?:is|when)\b)[a-z]+)*?"
+_UNIT_NAME = r"[a-z]+(?:\s+(?!(?:is|when|whose|may)\b)[a-z]+)*?"
 _BASE_UNIT = re.compile(
     rf"(?im)^\s*(?:a|an)\s+({_UNIT_NAME})(?:\s+\(plural\s+([a-z][a-z ]*)\))?\s+is a unit of ([a-z][a-z ]*)\.\s*$"
 )

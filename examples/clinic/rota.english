@@ -9,11 +9,11 @@ There is a night shift called Monday.
 There is a night shift called Tuesday.
 There is a night shift called Wednesday.
 
-To give a night shift to a nurse:
+To give a night shift to a chosen nurse (nurse):
   If the night shift's nurse is not nothing:
     Subtract 1 from the night shift's nurse's nights.
-  Set the night shift's nurse to the nurse.
-  Add 1 to the nurse's nights.
+  Set the night shift's nurse to the chosen nurse.
+  Add 1 to the chosen nurse's nights.
 
 A nurse may give when the nurse is senior.
 

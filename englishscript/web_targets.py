@@ -13,6 +13,7 @@ from typing import Iterable
 from . import _hybrid, app_builder, compile_source, prover
 from . import _omission
 from . import _shown
+from .compiler import article
 from .lexer import EnglishError, Line
 from .libraries import _web_style as web_style
 from .libraries import page as page_lib
@@ -1163,6 +1164,14 @@ def web_app_blockers(program, texts: list[tuple[str, str]], ai_proxy: str | None
                 stage="compile",
                 teach="library",
             )
+    forgettable = sorted(compiler.structured.forgettable_fields) if compiler.structured else ()
+    if forgettable:
+        kind, name = forgettable[0]
+        yield EnglishError(
+            f"A page built with --build-web can't keep the promise to forget {article(kind)}'s {name}: it doesn't know "
+            f"which copies to erase. Use --build-hybrid or --build-app instead.",
+            stage="compile",
+        )
     find_line = _first_matching_line(texts, _FIND_RE)
     if find_line is not None or getattr(compiler, "has_constraints", False):
         yield EnglishError(
@@ -1227,7 +1236,7 @@ def web_app_blockers(program, texts: list[tuple[str, str]], ai_proxy: str | None
         if isinstance(sym, prover.SUnknown):
             reason = getattr(sym, "reason", "") or "this value"
             yield _unsupported_web(
-                f"Cannot build a standalone browser app for {reason}. Use --build-hybrid or --build-app instead.",
+                f"A page that runs by itself can't carry out this sentence: {reason}.",
                 _line_around(program, sym),
             )
         if isinstance(sym, prover.SAsk) and getattr(sym, "source", "") != "model":
@@ -1284,6 +1293,20 @@ def _js_ident(raw: str) -> str:
     if not cleaned or cleaned[0].isdigit():
         cleaned = "v_" + cleaned
     return cleaned
+
+
+def _problem_name(compiler, slot) -> str:
+    """How a page names a kind of problem: the language's own by its words, the program's also by its chapter."""
+    kinds = compiler.problem_kinds.every() if compiler is not None else ()
+    own = next((kind for _, kind in kinds if kind.slot == slot), None)
+    if own is None:
+        return str(slot)
+    return "\n".join((own.name, own.unit.title if getattr(own.unit, "kind", None) == "chapter" else ""))
+
+
+def _own_problem(compiler, step):
+    problem = prover.detail_of(step).get("problem")
+    return None if problem is None else _problem_name(compiler, problem[1])
 
 
 def _encode_js_value(value) -> object:
@@ -1425,7 +1448,7 @@ def _emit_sym_val(node, env_map: dict[str, str], self_var: str = "self", *, comp
     if isinstance(node, prover.SUnknown):
         reason = getattr(node, "reason", "") or "this value"
         _fail_unsupported_web(
-            f"Cannot build a standalone browser app for {reason}. Use --build-hybrid or --build-app instead.",
+            f"A page that runs by itself can't carry out this sentence: {reason}.",
             line,
         )
     if isinstance(node, prover.SConst):
@@ -2200,7 +2223,9 @@ def _emit_sym_steps(
             else:
                 out.append(f"{indent}return;")
         elif isinstance(step, prover.SFail):
-            out.append(f"{indent}throw new EsFailure({json.dumps(str(step.kind or 'a problem'))});")
+            again = step.kind == "again"
+            out.append(f"{indent}throw _err;" if again else
+                       f'{indent}throw new EsFailure("failure", "", {json.dumps(_own_problem(compiler, step))});')
         elif isinstance(step, prover.SAtomic):
             out.append(f"{indent}await w.runAtomic(async () => {{")
             out.extend(_emit_sym_steps(
@@ -2237,7 +2262,7 @@ def _emit_sym_steps(
                         h_kinds = None
                 if h_kinds:
                     has_specific = True
-                    cond = f"{json.dumps(list(h_kinds))}.includes(_err.kind)"
+                    cond = f"_err.isOneOf({json.dumps([_problem_name(compiler, each) for each in h_kinds])})"
                     kw = "if" if h_idx == 0 else "else if"
                     out.append(f"{indent}  {kw} ({cond}) {{")
                     out.extend(_emit_sym_steps(
@@ -2603,11 +2628,24 @@ function normalizeRoute(path) {
 }
 
 export class EsFailure extends Error {
-  constructor(kind, detail = "") {
+  constructor(kind, detail = "", own = null) {
     super(detail || kind);
     this.kind = kind;
+    this.own = own;
     this.recoverable = true;
   }
+
+  isOneOf(kinds) {
+    return kinds.includes(this.own === null ? this.kind : this.own) || (this.own !== null && kinds.includes("failure"));
+  }
+}
+
+export function refusalOf(body, place) {
+  const said = (body && body.error) || "It gave no reason.";
+  const refused = body && body.refused;
+  if (!refused) return new EsFailure("network outage", "The " + place + " couldn't carry out the request: " + said);
+  if (refused.recoverable === false) return new Error(said);
+  return new EsFailure("" + refused.kind, said, refused.own ? refused.own.join("\n") : null);
 }
 
 function _gcd(a, b) {
@@ -3499,9 +3537,13 @@ export class World {
     } catch (err) {
       throw new EsFailure("network outage", "Fetch failed for " + place + ": " + (err && err.message ? err.message : err));
     }
-    if (!res.ok) throw new EsFailure("network outage", "HTTP " + res.status + " from " + place);
-    const body = await res.json();
-    if (!body || !body.ok) throw new EsFailure("network outage", (body && body.error) || "Remote crossing failed");
+    let body;
+    try {
+      body = await res.json();
+    } catch (err) {
+      throw new EsFailure("network outage", "HTTP " + res.status + " from " + place);
+    }
+    if (!body || !body.ok) throw refusalOf(body, place);
     const out = {};
     for (const [k, t] of Object.entries(outputTypes || {})) out[k] = this._fromWire(body.outputs ? body.outputs[k] : void 0, t);
     return out;

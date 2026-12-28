@@ -197,6 +197,7 @@ class Records:
         self.setting_off = {}
         self.assumptions = []
         self.assuming = []
+        self.ways_out = {}
         self.set_off_later = set()
 
     def edge(self, target, source, line, read_line=None):
@@ -261,6 +262,16 @@ class Records:
         frame.left |= depends_on(token)
         if owner is not None and not self.inside and not c.flow.caught():
             self.edge(("fails", owner.summary), token, line)
+
+    def left_by(self, c, loop):
+        """A sentence that ends the loop with this number stands here."""
+        self.ways_out[loop] = self.ways_out.get(loop, frozenset()) | c.flow.condition().deps
+
+    def may_go_on(self, c, condition, loop, line):
+        """A "While" that goes round too often is stopped. Its condition, and what ends it early, decide that."""
+        self.may_not_go_through(c, condition, line)
+        if c.flow.frame is not None:
+            self.rests_on(("stops", self.key(line)), self.ways_out.get(loop, ()), line)
 
     def grants(self, c, node, line, *read, limited=False, dated=False):
         """This sentence gives an authorization or takes one back, and is refused to some. How much of a limit is left

@@ -436,7 +436,7 @@ class Script:
         self.world, self.channel, self.line = world, channel, line
         self.replies = replies
         self.used = 0
-        self.strand = None
+        self.next_askers = set()
         self.faults = []
         self.turned_down = None
         self.reply = self.answer
@@ -461,10 +461,10 @@ class Script:
         strand = self.world.strands.current if self.world.strands is not None else None
         if self.channel == "person":
             strand = self.world.asker
-        if self.used and strand is not self.strand:
+        if self.used and strand not in self.next_askers:
             raise self.fault(f"Two things done at once both asked the {self.channel}, so the order of its replies "
                              "isn't settled.", self.line)
-        self.strand = strand
+        self.next_askers = {strand}
         if self.used == len(self.replies):
             count = len(self.replies)
             self.used += 1
@@ -486,6 +486,11 @@ class Script:
             from .compiler import no_model
             raise no_model()
         return value
+
+    def follows(self, before, after):
+        """What `after` does from now on comes after all that `before` has done."""
+        if before in self.next_askers:
+            self.next_askers.add(after)
 
     def finish(self):
         for kind, value, line in (self.replies or ())[self.used:]:

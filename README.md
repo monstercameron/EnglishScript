@@ -401,6 +401,7 @@ Types are `number`, `money`, `text`, `percent`, `yes or no`, `date`, `time`, mea
 | `examples/fizzbuzz.english` | Loops, branches and `is divisible by`. |
 | `examples/civilization.english` | Two settlements over 50 generations: proved conservation of food, votes tried out before they are adopted, and a spending limit on model advice. |
 | `examples/dragons.english` | Kinds, adjectives, worked-out properties, verbs and rules. The tour uses it. |
+| `examples/goblin_heist.english` | Three goblins rob a sleeping dragon: a plan that is only imagined, a greedy one that a rule stops, a race for a ruby, a retry while a bat sings, and a step undone. Start here to see the language work together. |
 | `examples/invoices.english` | The same structures in a business setting. |
 | `examples/tournament.english` | Values that may be missing, worked-out values, and leaving early. |
 | `examples/todo.english` | A to-do list at the command line that saves to a file: asking, files, `Try`, making and removing things. |
@@ -411,7 +412,7 @@ Types are `number`, `money`, `text`, `percent`, `yes or no`, `date`, `time`, mea
 | `examples/web_candle_rock.english` | The same chapters worked by hand on a page, with the log kept in the browser. |
 | `examples/seed_library.english` | A Saturday at a seed library: seed weighed in grams, two ways of judging a jar that nobody has chosen between, and a loan that only a librarian can take back. Its chapters and their checks are in `examples/seed_library/`. |
 | `examples/seed_desk.english` | The library's loan book on a server and a tablet that writes in it, built into two programs that talk over HTTP. |
-| `examples/auction.english` | An evening of sealed bids. The bids never leave the auction house, only the winning price is read out, and two callers race for the last lot. It can be built into a program for the telephone and one for the house. |
+| `examples/auction.english` | An evening of sealed bids. The bids never leave the auction house, only the winning price is read out, and two callers race for the last lot. The till keeps its own total, the porter hears of every lot that is called, and a bidder's address is forgotten on request. It can be built into a program for the telephone and one for the house. |
 | `examples/clinic.english` | A clinic's night rota: two ways of covering for a sick nurse are tried before one is carried out, and a change can be taken back only by a nurse who may still make it. It can be built for the front desk and the ward tablet. |
 | `examples/tool_shed.english` | A tool library whose rule for late tools changes while it is open, with a notice board in another place. |
 | `examples/web_almanac.english` | The same chapters set out as a web page: a menu of years, a table of feasts and a link. |

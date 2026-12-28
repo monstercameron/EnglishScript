@@ -20,6 +20,8 @@ Harbour Clock: sold to paddle 12 for $155.
 Tin Whale: sold to paddle 7 for $45.
 Blue Teapot: goes back to its owner.
 Taken this evening: $200.
+Bess still has to wrap Harbour Clock, then wrap Tin Whale, then give Blue Teapot back.
+Ines: your address is forgotten, on every label too.
 Paddle 12, Blue Teapot: yours for the price on the ticket.
 Paddle 7, Blue Teapot: somebody was quicker.""".splitlines()
 
@@ -40,7 +42,7 @@ On the board (2): Drill is back.""".splitlines()
 
 SHOWS = {"auction": ("telephone", "auction house", EVENING), "clinic": ("ward tablet", "front desk", WEEK),
          "tool_shed": ("shed", "village hall", SUNDAY)}
-BOOKS = {"auction_house": 12, "clinic": 12, "tool_shed": 5}
+BOOKS = {"auction_house": 15, "clinic": 12, "tool_shed": 5}
 
 
 def read(path):
@@ -82,8 +84,19 @@ class Shows(unittest.TestCase):
 
     def test_the_telephone_knows_nothing_of_how_bids_are_kept(self):
         telephone = text_of(built("auction"), "telephone").lower()
-        for word in ("sealed", "serious", "reserve", "$120"):
+        for word in ("sealed", "serious", "reserve", "$120", "lighthouse", "parcel", "errands"):
             self.assertNotIn(word, telephone)
+
+    def test_the_auction_house_forgets_an_address_and_the_label_written_from_it(self):
+        with TemporaryDirectory() as folder:
+            put(built("auction"), folder)
+            parts = Parts(folder, ("auction house",))
+            read(Path(folder, "telephone", "program.english")).run(lambda _: None, places=parts)
+            things = parts.states["auction house"].world.things
+        self.assertEqual({bidder.name: bidder.fields["address"] for bidder in things["bidder"]},
+                         {"Ines": None, "Rolf": "The Old Lighthouse"})
+        self.assertEqual({parcel.fields["lot"].name: parcel.fields["label"] for parcel in things["parcel"]},
+                         {"Harbour Clock": None, "Tin Whale": "The Old Lighthouse"})
 
     def test_the_ward_tablet_knows_neither_absences_nor_who_is_senior(self):
         tablet = text_of(built("clinic"), "ward_tablet").lower()
