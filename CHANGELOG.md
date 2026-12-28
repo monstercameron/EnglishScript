@@ -6,6 +6,17 @@ All notable changes to EnglishScript are documented in this file.
 
 These changes came after the recorded 1.13.0 release. They are in `main` and have no release number yet. `python -m englishscript --version` prints 1.41.0, the newest syntax header that the compiler accepts.
 
+- Fixed: the prover ignored what a compensator does when a step is undone. A compensator can no longer leak a private value, get past `no external effects`, or use up a single-use record.
+- Corrected false `never fails` proofs about list positions, grammar parsing, character lookups, interval ranges, pulled values, map arithmetic, agreements and the time limits of `Try`.
+- Fixed: a proof could miss what a rewritable verb changes. Such changes are now also counted in pure claims, work done at the same time and constitutions.
+- Restoring a snapshot, or applying or reversing a patch, now forgets what was known about a value, such as that it was not nothing. It also conflicts with work done at the same time, and works with the built-in libraries.
+- Fixed: imagined values could become real through `Find`, wishes, agreements, grammar trees, fact tables, `Compose`, review panels and questions to a model. Fact tables also keep private values private.
+- A timed-out or abandoned branch now drops its steps that had no outside effect, and its confirmed cache entries. `Meanwhile:` no longer sees what a `Try` has not yet kept.
+- Fixed: a public panel could show a private note from a panel inside it.
+- Fixed: a value read through a chapter's name now conflicts with a write to it at the same time.
+- Obligations and verified calculations no longer leave unrelated promises unsettled.
+- Fixed: piecewise equations with other currencies or measured units, totals over measured values, historical queries, intervals in JSON, and `Use structured English.` written before the version line.
+- A review panel that is empty or badly written is reported as an ordinary error.
 - A named restricted type, such as `A tally is a whole number between 0 and 1000.`, works in the places where only the plain type did: `Repeat <tally> times`, ordering, `one of "calm" or "happy"`, fact tables, relations, revisions, `Look ahead` scores, snapshots, step names and questions to a model or a judge.
 - `Undo the step called "...".` can be used in an answer to something a person does, so a page can have an undo button. It works in programs with pages, accounts, random numbers and providers, and a step can be done again once it is undone.
 - `Undo` never brings back forgotten data. A step that records an event or makes an obligation is refused, because neither can be taken back.

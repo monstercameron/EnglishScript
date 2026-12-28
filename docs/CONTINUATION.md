@@ -1,13 +1,44 @@
 # EnglishScript development status
 
-As of December 23, 2026.
+As of December 28, 2026.
 
 ## Where things stand
 
-- Everything finished is in `main`. No other branch holds work that is missing from it.
+- The `blender-fixes` branch holds fixes that are not in `main` yet. See [Combining features](#combining-features).
 - The last recorded release is 1.13.0. What came after it is listed under "Unreleased" in [`CHANGELOG.md`](../CHANGELOG.md). `python -m englishscript --version` prints 1.41.0, the newest syntax header that the compiler accepts. It is not a release number.
 - The December 12 review began with 118 open issues. 117 are closed. [The review](../TODO.md#feature-review-for-december-12-2026) says for each one what works, what its limits are, and which test shows it.
 - One issue is open: [#138](https://github.com/monstercameron/EnglishScript/issues/138), the [reader study](READER_STUDY.md). It needs answers from people.
+
+## Combining features
+
+Since December 27, programs have been written to mix features in unusual ways, and what broke has been fixed in rounds.
+
+Rounds 1 and 2 fixed 30 faults. Their 158 tests, in `tests/test_blender_*.py`, passed on December 28. The whole suite and the campaign checks have not been run with these changes. Do that before merging.
+
+Round 3 found the 20 faults below. The fixers stopped before finishing, and none of these has a test yet. Some files may hold part of a fix, so reproduce each one first.
+
+| Number | Fault |
+|---|---|
+| 31 | `from json as` gives nothing for a map whose keys are a restricted type, a currency or a text pattern |
+| 32 | An imagined value becomes real through a verb used as a value |
+| 33 | An imagined value becomes real through `Give the next value` |
+| 34 | An imagined value becomes real through `Keep` |
+| 35 | A verb run by `Perform` can get past a spending allowance |
+| 36 | A verb run by `Whenever` can get past a spending allowance |
+| 37 | An imagined value becomes real through `According to` |
+| 38 | An effective-dated `Set` of a private historical property is refused |
+| 39 | An imagined value becomes real through a historical property |
+| 40 | A single-use record used by `In <chapter>, ...` is not counted as used |
+| 41 | A structured chapter with a historical property can't be imported |
+| 42 | Reactions and `Keep` in a chapter used under another name are missed |
+| 43 | A choice from a chapter used under another name can't be made |
+| 44 | `--questions` crashes on some programs |
+| 45 | `--describe`, `--certificate`, `--why`, `--what-if-removed` and `--diff` fail on `{n ∈ tags \| ...}` |
+| 46 | An imagined value becomes real through `Look 30 days ahead for cash` |
+| 47 | An imagined value becomes real through `Look ahead` |
+| 48 | An imagined value becomes real through `Explain why` |
+| 49 | The prover rejects true claims about piecewise equations, with impossible counterexamples |
+| 50 | Record types and restricted types can't be renamed |
 
 ## Checks
 
