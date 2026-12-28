@@ -235,6 +235,14 @@ class Later(unittest.TestCase):
                          ["new records: 1, more cases counted: 1; the earlier review still comes out the same",
                           "arrived $10"])
 
+    def test_what_arrived_is_named_the_general_way_too(self):
+        source = (forty() + order("Late", entered="2025-07-01") + estimate("the first review", average=self.AVERAGE) +
+                  compared(self.AVERAGE).replace("since the first review as the arrivals.",
+                                                 "since the first review and let the arrivals be the list.") +
+                  "Say the later review's changes.\n")
+        self.assertEqual(said(source),
+                         ["new records: 0, more cases counted: 1; the earlier review still comes out the same"])
+
     def test_a_record_backdated_after_the_earlier_review_is_noticed(self):
         told_lines = self.reviews(purchase("Old", "O35", "2025-01-09", entered="2025-05-01"))
         self.assertIn("would not come out the same now (33 of 40, not 32 of 40)", told_lines[0])

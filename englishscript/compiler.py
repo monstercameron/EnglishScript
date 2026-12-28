@@ -65,6 +65,7 @@ from . import _positions
 from . import _continued
 from . import _confirm
 from . import _proof_cache
+from . import _outcomes
 from . import _undecided as undecided
 from . import _ways as ways_syntax
 from . import _choices as choices
@@ -97,6 +98,7 @@ from . import _horizon as horizon_syntax
 from . import _cash_horizon as cash_horizon_syntax
 from . import _undo_syntax as undo_syntax
 from . import _locations as locations_syntax
+from . import _tries
 from . import _scales as scales_syntax
 from . import _comparison as comparison_syntax
 from . import _semantic_comparison as semantic_comparison_syntax
@@ -524,6 +526,10 @@ def full_stop(sentence):
 def cap(text):
     """Capitalise the first letter, for a message that opens with a quoted phrase."""
     return text[:1].upper() + text[1:]
+
+
+def counted(number, one, label):
+    return f"{number} {one if number.lstrip('-−') == '1' else label}"
 
 
 # ---------------------------------------------------------------- spelling
@@ -1971,6 +1977,7 @@ class Proc:
     stored_roles: set = field(default_factory=set)
     stored_role_info: dict = field(default_factory=dict)
     kept_roles: set = field(default_factory=set)
+    lasting_roles: set = field(default_factory=set)
     returns_protected: bool = False
     returns_protected_from: object = None
     provides_verified_evidence: bool = False
@@ -2076,6 +2083,7 @@ class Workout:
     stored_roles: set = field(default_factory=set)
     stored_role_info: dict = field(default_factory=dict)
     kept_roles: set = field(default_factory=set)
+    lasting_roles: set = field(default_factory=set)
     returns_protected: bool = False
     returns_protected_from: object = None
     provides_verified_evidence: bool = False
@@ -2448,7 +2456,7 @@ class Expr(_marks.MarkedValue):
     __slots__ = ("type", "fn", "text", "span", "target", "literal", "subject", "against",
                  "key", "declared", "check", "nt", "nf", "equal", "choices", "bound", "matched", "sym",
                  "protected", "protected_from", "role_deps", "global_deps", "source_deps", "call_deps",
-                 "imagined_before_block", "verb_targets", "verb_opaque", "verb_binding", "whole_kind",
+                 "imagined_before_block", "verb_targets", "verb_opaque", "verb_binding",
                  "integrity", "integrity_from", "field_deps", "user_confirmed", "nonempty", "selected",
                  "reason_expr", "provenance_origins", "marks", "method_origin", "method_origin_slot", "origin_parts", "counts",
                  "one_at_a_time", "length_sym", "of_a_group", "chosen", "shown", "gap", "row", "there")
@@ -2468,7 +2476,6 @@ class Expr(_marks.MarkedValue):
         self.gap = None
         self.row = None
         self.there = False
-        self.whole_kind = False
         self.nt = NONE
         self.nf = NONE
         self.equal = None
@@ -2904,6 +2911,7 @@ class Compiler:
         self.writer_guard = WriterGuard()
         self.currency_symbols = {"$": "money", "€": "EUR", "£": "GBP", "¥": "JPY"}
         self.privacy_call_sites = []
+        self.forgettable_arguments = []
         self.privacy_global_sinks = []
         self.privacy_global_writes = []
         self.privacy_return_stores = []
@@ -3493,6 +3501,17 @@ class Compiler:
                     hint = f'Write "in {way} of {asked[1]}".'
             if s.peek().is_word("that") and s.peek(1).is_word("is", "are") and s.peek(2).kind == "WORD":
                 hint = f'Say which ones with "where": "... where it is {s.line.text[s.peek(2).col:s.toks[-1].col]}".'
+            if s.peek().is_word("who", "which") and s.peek(1).is_word("is", "are") and s.peek(2).kind == "WORD":
+                hint = f'Say which ones with "that": "... that {s.line.text[s.peek(1).col:s.toks[-1].col]}".'
+            if s.peek().is_word("with") and any(s.peek(1).low in K.fields for K in self.kinds.values()):
+                hint = f'Say which ones with "whose": "... whose {s.peek(1).text} is ...".'
+            if s.peek().is_word("or") and any(t.is_word("whose") for t in s.toks[:s.i]):
+                hint = ('"Whose" takes one comparison. For either of two, write "where" and each comparison whole, '
+                        'as in "where its age is 2 or its age is 3".')
+            if s.peek().is_word("that", "where", "whose") and any(
+                    s.toks[at].is_word("largest", "smallest") and s.toks[at - 2].is_word("with") for at in range(2, s.i)):
+                hint = ('Which ones are meant goes before "with", as in '
+                        '"the stall that is lit with the largest price".')
             if s.peek().is_word("if") and any(t.is_word("otherwise") for t in s.toks[s.i:]):
                 hint = 'Here a value that depends on a condition goes in brackets: (... if ..., otherwise ...).'
             if s.toks[0].is_word("for") and s.peek().is_word("and", "or"):
@@ -4577,7 +4596,7 @@ class Compiler:
                 self.propagate_own_privacy(cond, value)
                 policy_syntax.propagate_integrity(cond, value)
             else:
-                self.propagate_privacy(cond, value)
+                self.propagate_privacy(cond, self.shape_of(value))
 
     def _merge_binding_protection(self, binding, src_protected, src_from, src_type=None):
         if binding is None or not src_protected:
@@ -4879,6 +4898,7 @@ class Compiler:
         return f'You cannot pass private data ({source}) to "{callable_name}", because it stores "{role_name}" in {target_desc}, which is not marked private or confidential.'
 
     def record_global_write_roles(self, slot, role_deps):
+        self.note_lasting_roles(role_deps)
         if not role_deps:
             return
         owner = self.workout or self.verb
@@ -4890,6 +4910,33 @@ class Compiler:
         while type_ and is_list(type_):
             type_ = item_type(type_)
         return bool(type_) and self.is_plain_thing(type_)
+
+    def holds_things(self, type_):
+        """Whether a value of this type is a thing, or a list, set or map of things. A record is not one: what is private
+        inside it shows in whether two are equal and in how it reads."""
+        if not type_:
+            return False
+        plain = base(type_)
+        if is_list(plain):
+            return self.holds_things(item_type(plain))
+        if is_set(plain):
+            return self.holds_things(set_item_type(plain))
+        if is_map(plain):
+            key_type, value_type = map_types(plain)
+            return self.holds_things(value_type) and (
+                self.holds_things(key_type) or not self.type_contains_protected(key_type))
+        return self.is_plain_thing(plain)
+
+    def shape_of(self, held):
+        """`held` as far as which things it holds, under which keys and how many goes. That is nothing private when the
+        only reason `held` is private is the one its own type gives."""
+        reason = held.protected_from
+        if not (held.protected and isinstance(reason, ByType) and self.holds_things(held.type)
+                and self.only_for_its_type(reason, held.type)):
+            return held
+        shown = copy.copy(held)
+        shown.protected, shown.protected_from = False, None
+        return shown
 
     def shows_private(self, expr):
         """Whether printing what this expression stands for would print private data."""
@@ -4914,7 +4961,38 @@ class Compiler:
         if thing.global_deps or thing.call_deps:
             self.privacy_global_sinks.append(("store", s.line, span, target_desc, thing.global_deps, thing.call_deps))
 
+    def note_forgettable_argument(self, s, value, callee, param, named):
+        if (value.protected_from or "").startswith("forgettable field "):
+            self.forgettable_arguments.append((callee, param, named, s.line, value.span))
+
+    def note_lasting_roles(self, role_deps):
+        owner = self.workout or self.verb
+        if owner is not None and role_deps:
+            owner.lasting_roles.update(role_deps)
+
+    def settle_lasting_roles(self):
+        changed = True
+        while changed:
+            changed = False
+            for caller, callee, arg_info, _, _ in self.privacy_call_sites:
+                if not hasattr(caller, "lasting_roles"):
+                    continue
+                for pname, entry in arg_info.items():
+                    if self.lets_last(callee, pname) and not entry[2] <= caller.lasting_roles:
+                        caller.lasting_roles.update(entry[2])
+                        changed = True
+
+    def lets_last(self, callee, pname):
+        """Whether what a verb is handed for this role could still be somewhere once the verb is done."""
+        if (not hasattr(callee, "lasting_roles") or callee.body is None or getattr(callee, "may_be_rewritten", False)
+                or callee.unit is not None and callee.unit.kind == "library"):
+            return True
+        return any(pname in roles for roles in (callee.lasting_roles, callee.stored_roles, callee.kept_roles,
+                                                callee.disclosed_roles))
+
     def check_store_privacy(self, s, expr, is_private, target_type, target_desc, span=None, allow_forgettable=False):
+        if expr is not None and not allow_forgettable:
+            self.note_lasting_roles(expr.role_deps | policy_syntax.current_pc_deps(self)[1])
         if not allow_forgettable and expr is not None and (expr.protected_from or "").startswith("forgettable field "):
             s.fail_span(
                 "Forgettable data cannot be copied into another stored field.",
@@ -5149,7 +5227,9 @@ class Compiler:
 
     @contextmanager
     def fresh(self, verb=None, workout=None, chapter=False):
-        saved = (self.verb, self.workout, self.loops, self.present, self.defining, self.inside_stack, self.inside_top, self.comp_stack)
+        saved = (self.verb, self.workout, self.loops, self.present, self.defining, self.inside_stack, self.inside_top, self.comp_stack,
+                 self.body_starts)
+        self.body_starts = len(self.flow.frames), len(self.handled_outcomes), self.trying
         self.verb, self.workout, self.loops, self.present = verb, workout, [], NONE
         self.defining = verb is None and workout is None and not chapter
         self.inside_stack, self.inside_top, self.comp_stack = [], False, []
@@ -5158,7 +5238,7 @@ class Compiler:
                 yield
         finally:
             (self.verb, self.workout, self.loops, self.present, self.defining,
-             self.inside_stack, self.inside_top, self.comp_stack) = saved
+             self.inside_stack, self.inside_top, self.comp_stack, self.body_starts) = saved
 
     def subject_scope(self, kind):
         """The scope of a definition about a thing of `kind` (its key): the thing is
@@ -5603,6 +5683,10 @@ class Compiler:
             if value.integrity == "opinion":
                 source = value.integrity_from or value.text or "a model"
                 self.flow.read(_marks.Marks(opinion=frozenset((source,)), deps=frozenset((("opinion", source),))))
+                self.dependencies.marked.add("opinion")
+            elif value.integrity == "self-reported":
+                self.flow.read(dependencies.depends_on(("report", value.integrity_from or value.text or "a self-report")))
+                self.dependencies.marked.add("report")
             if value.imagined:
                 self.flow.read(dependencies.depends_on(dependencies.IMAGINED))
             written = value.sym is None and value.literal
@@ -6023,13 +6107,15 @@ class Compiler:
                 for _ in range(2 + count):
                     s.next()
                 fn = expr.fn
+                one = self.one_of_unit(label)
                 if approx_inner is not None:
-                    new = Expr("text", lambda env, fn=fn, scale=scale, offset=offset, label=label:
-                               f"{fmt(as_real((as_real(fn(env)).value - float(offset)) / float(scale)), 'real')} {label}")
+                    new = Expr("text", lambda env, fn=fn, scale=scale, offset=offset, label=label, one=one:
+                               counted(fmt(as_real((as_real(fn(env)).value - float(offset)) / float(scale)), 'real'),
+                                       one, label))
                 else:
-                    new = Expr("text", lambda env, fn=fn, scale=scale, offset=offset, label=label:
-                               f"{fmt((Fraction(fn(env)) - offset) / scale, 'number')} {label}")
-                    self.described(new, "shown in", expr.sym, offset, scale, label)
+                    new = Expr("text", lambda env, fn=fn, scale=scale, offset=offset, label=label, one=one:
+                               counted(fmt((Fraction(fn(env)) - offset) / scale, 'number'), one, label))
+                    self.described(new, "shown in", expr.sym, offset, scale, label, one)
                 self.propagate_privacy(new, expr)
                 expr = self.stamp(s, new, expr.span[0])
                 continue
@@ -7248,6 +7334,8 @@ class Compiler:
                     expr.sym = SWhether(found.sym)
             elif tok.low == "a" and relations_syntax.letter_ahead(self, s):
                 expr = self.variable(s, ("a", 1))
+            elif tok.low in ("a", "an") and (written := self.record_copy_expr(s) or self.record_expr(s)) is not None:
+                expr = written
             elif s.at_words("a", "list", "of") or s.at_words("an", "empty", "list", "of"):
                 s.fail("Put this list in brackets. Without them it can be only the whole value of \"Let\", \"Set\", \"For each ... in\", a \"whose\" part or "
                        "\"The answer is\", so that its commas and \"and\" can't be taken for anything else.", tok,
@@ -7384,6 +7472,10 @@ class Compiler:
         if binding.integrity == "opinion":
             source = binding.integrity_from or binding.name
             self.flow.read(_marks.Marks(opinion=frozenset((source,)), deps=frozenset((("opinion", source),))))
+            self.dependencies.marked.add("opinion")
+        elif binding.integrity == "self-reported":
+            self.flow.read(dependencies.depends_on(("report", binding.integrity_from or binding.name)))
+            self.dependencies.marked.add("report")
         if binding.imagined:
             self.flow.read(dependencies.depends_on(dependencies.IMAGINED))
         if self.globals.names.get(binding.slot) is binding and binding.type not in self.kinds:
@@ -7591,6 +7683,7 @@ class Compiler:
         if tok.kind != "WORD":
             self.no_value(s, tok)
         self.hidden_here(s)
+        undecided.only_asked_with_if(self, s)
         if not the and tok.low in VALUE_WORDS:
             word = VALUE_WORDS[tok.low].split('"')[1]
             s.fail(f'EnglishScript has no "{tok.text}".', tok, hint=f"Write {VALUE_WORDS[tok.low]}.", teach="values",
@@ -8211,6 +8304,7 @@ class Compiler:
                 self.record_read_external(s.line)
         for p in w.params:
             aval = raw_args[p.name]
+            self.note_forgettable_argument(s, aval, w, p.name, f'"the {w.name}"')
             if p.name in w.oracle_role_deps:
                 private_flow.note_failable(self, (aval,))
             if self.is_value_protected(aval):
@@ -8860,6 +8954,16 @@ class Compiler:
         nm = self.match_noun(s, offset=2, singular_only=True)
         return nm is not None and nm[2] in self.kinds and self.kinds[nm[2]].is_record
 
+    def record_written_ahead(self, s):
+        """Is a record written out here, as "a token whose ..." or "a copy of it whose ..."?"""
+        if s.at_words("a", "copy", "of"):
+            return True
+        if not s.at_word("a", "an"):
+            return False
+        noun = self.match_noun(s, offset=1, singular_only=True)
+        return noun is not None and noun[2] in self.kinds and self.kinds[noun[2]].is_record \
+            and s.peek(1 + noun[1]).is_word("whose")
+
     def record_expr(self, s, want=None):
         if not s.at_word("a", "an"):
             return None
@@ -9337,9 +9441,6 @@ class Compiler:
             del self.notes[mark:]
             return None
         expr = self.stamp(s, self.listed(coll), col)
-        one = self.kinds[coll.kind]
-        picked = r'(?: whose [a-z ]+? is (?:\d+|"[^"]*"|yes|no))?'
-        expr.whole_kind = re.fullmatch(rf"all {re.escape(one.plural)}{picked}", expr.text) is not None
         self.note(f'"{expr.text}" → a list of the {self.kinds[coll.kind].plural} in it at that moment')
         return expr
 
@@ -9778,7 +9879,7 @@ class Compiler:
                                 key.span, teach="fit")
                 kf, mf = key.fn, mapping.fn
                 res = gather(Expr(opt(vt), lambda env, kf=kf, mf=mf: mf(env).get(kf(env))), mapping)
-                self.propagate_privacy(res, key, mapping)
+                self.propagate_privacy(res, self.shape_of(key), self.shape_of(mapping))
                 if mapping.target is not None:
                     res.target = ("entry", mapping, key, vt)
                 if mapping.sym is not None and key.sym is not None:
@@ -9804,7 +9905,7 @@ class Compiler:
                 else:
                     out = gather(Expr(LIST + vt, lambda env, mf=mf: mf(env).values()), mapping)
                     self.described(out, "map values", mapping.sym)
-                self.propagate_privacy(out, mapping)
+                self.propagate_privacy(out, self.shape_of(mapping))
                 return out
             s.i = start
             del self.notes[mark:]
@@ -9960,9 +10061,7 @@ class Compiler:
         lf = items.fn
         out = Expr("number", lambda env: Fraction(len(lf(env))))
         out.counts = items.key
-        self.propagate_privacy(out, items)
-        if getattr(items, "whole_kind", False) and not self.is_value_protected(items):
-            out.protected, out.protected_from = False, None
+        self.propagate_privacy(out, self.shape_of(items))
         out.sym = items.length_sym or (items.sym and SCollLen(items.sym))
         return fixed_counts.noted(self, s, the, reads, out)
 
@@ -10649,6 +10748,7 @@ class Compiler:
             each.text = f"the {K.word}"
             each.sym = SVar(hidden, f"the {K.word}", kind)
             name, left = self.member_or_workout(s, each)
+            self.whose_is_own(s, kind, name)
             after_member = s.i
             self.filtering += 1
             try:
@@ -10680,6 +10780,8 @@ class Compiler:
             if not (s.at_words("and", "whose") and self.in_thing_whose == 0):
                 break
             s.next()
+        if filters:
+            self.and_that(s, kind)
         if len(filters) != 1:
             indexed_sym = None
         self.last_coll_meta = (tuple(t.low for t in adjectives), indexed_sym, tuple(filter_syms), link is not None)
@@ -11188,7 +11290,12 @@ class Compiler:
             while s.peek().kind == "WORD" and self.match_noun(s) is None:
                 adjs.append(s.next())
             nm = self.match_noun(s)
-            if nm is None or nm[3]:
+            if nm is not None and nm[3]:
+                lead = {"every": "every", "no": "no", "some": "at least one"}[q]
+                word = self.kinds[nm[2]].word
+                s.fail(f'After "{lead}" one thing is named, so write "{lead} {word}".', s.peek(), teach="number_agreement",
+                       fix=swap(s.line, s.peek().col, s.peek(nm[1] - 1).end, word))
+            if nm is None:
                 s.i = mark[0]
                 del self.notes[mark[1]:]
                 return None
@@ -11369,7 +11476,7 @@ class Compiler:
         if collection:
             held, left = left, Expr("number", lambda env, fn=left.fn: Fraction(len(fn(env))))
             left.text, left.span, left.counts = f"the number of items in {held.text}", held.span, held.key
-            self.propagate_privacy(left, held)
+            self.propagate_privacy(left, self.shape_of(held))
             left.sym = held.length_sym or (held.sym and SCollLen(held.sym))
         nothing_in_it = Fraction(0) if collection else ""
         right = Expr("number" if collection else "text", lambda env: nothing_in_it, literal=True)
@@ -11519,6 +11626,9 @@ class Compiler:
         if left.type == YES_NO and (tok.kind == "END" or tok.is_punct(":", ".", ")", ",") or tok.is_word("and", "or")):
             s.fail(f'"{left.text}" is a yes-or-no value, and a condition is a comparison. Write "{left.text} is yes", '
                    f'or write "{left.text}" by itself where a value is wanted.', tok, teach="comparison")
+        if tok.is_word("to") and s.peek(1).is_word("be"):
+            s.fail(f'Here it is written "is": "{left.text} is ...". "To be" follows "Expect" and "Require".', tok,
+                   teach="comparison")
         if tok.kind == "END":
             s.fail(f'The sentence stops too soon: after "{left.text}" comes a comparison, such as "is" or '
                    '"is more than".', tok, teach="comparison")
@@ -11651,7 +11761,7 @@ class Compiler:
                             (min(left.span[0], items.span[0]), max(left.span[1], items.span[1])), teach="compare_kinds")
             lf, mf = left.fn, items.fn
             cond = Expr("truth", lambda env, lf=lf, mf=mf: lf(env) in mf(env))
-            self.propagate_privacy(cond, left, items)
+            self.propagate_privacy(cond, self.shape_of(left), self.shape_of(items))
             if left.sym is not None and items.sym is not None:
                 cond.sym = SInColl(left.sym, items.sym)
             return cond
@@ -11662,7 +11772,7 @@ class Compiler:
                             (min(left.span[0], items.span[0]), max(left.span[1], items.span[1])), teach="compare_kinds")
             lf, sf = left.fn, items.fn
             cond = Expr("truth", lambda env, lf=lf, sf=sf: lf(env) in sf(env))
-            self.propagate_privacy(cond, left, items)
+            self.propagate_privacy(cond, self.shape_of(left), self.shape_of(items))
             if left.sym is not None and items.sym is not None:
                 cond.sym = SInColl(left.sym, items.sym)
             return cond
@@ -11681,7 +11791,7 @@ class Compiler:
             cond = Expr("truth", holds)
         else:
             cond = Expr("truth", lambda env: lf(env) in items_fn(env))
-        self.propagate_privacy(cond, left, items)
+        self.propagate_privacy(cond, self.shape_of(left), self.shape_of(items))
         if left.sym is not None and items.sym is not None:
             cond.sym = SInColl(left.sym, items.sym)
         return cond
@@ -12838,7 +12948,7 @@ class Compiler:
             cond = Expr("truth", lambda env, lf=lf: (lambda v: len(v) == 1 and v in " \t\r\n")(lf(env)))
             self.propagate_privacy(cond, left)
             return cond
-        if base(left.type) in self.kinds and s.at_word("a", "an"):
+        if base(left.type) in self.kinds and s.at_word("a", "an") and not self.record_written_ahead(s):
             s.next()
             ktok = s.peek()
             if ktok.is_word("thing"):
@@ -12961,6 +13071,7 @@ class Compiler:
                 return cond
             starts_value = (
                 tok.low in ("the",) + POSSESSIVES + PRONOUNS
+                or self.record_written_ahead(s)
                 or self.match_words(s, self.names)
                 or self.match_words(s, self.scope.visible())
             )
@@ -13017,7 +13128,7 @@ class Compiler:
             return True
         if s.at_words("a", "whole", "number"):
             return False
-        if s.at_word("a", "an") and base(left.type) in self.kinds:
+        if s.at_word("a", "an") and base(left.type) in self.kinds and not self.record_written_ahead(s):
             return False
         if s.at_word("in", "less", "more", "greater", "at", "divisible", "between"):
             return False
@@ -13687,6 +13798,13 @@ class Compiler:
                 power = 2 if s.peek(offset).is_word("square") else 3
                 return _dimensions.raised(found[0], power), found[1] + 1
         return found
+
+    def one_of_unit(self, label):
+        head, per, tail = label.partition(" per ")
+        power = next((word for word in ("square ", "cubic ") if head.lower().startswith(word)), "")
+        written = _dimensions._key(head[len(power):])
+        unit = self.measure_registry.units.get(written)
+        return f"{power}{unit.name}{per}{tail}" if unit and written == unit.plural else label
 
     def measure_unit_expression_ahead(self, s, offset):
         first = self.measure_unit_ahead(s, offset)
@@ -15421,6 +15539,7 @@ class Compiler:
         self.try_saw_protected_stack.append(None)
         self.try_saw_opinion_stack.append(None)
         self.try_called_procs_stack.append([])
+        self.tried_changes.append([])
         try_call_start = len(self.integrity_call_sites)
         attempt = private_flow.Attempt(line, Effects())
         if retry_count is None and cond is None and not getattr(within_expr, "protected", False):
@@ -15458,9 +15577,13 @@ class Compiler:
             try_prot = self.try_saw_protected_stack.pop()
             try_op = self.try_saw_opinion_stack.pop()
             try_called = self.try_called_procs_stack.pop()
+            changed = self.tried_changes.pop()
+            if self.tried_changes:
+                self.tried_changes[-1].extend(changed)
         attempt.tried_calls = try_called
         frame = self.flow.frame
         self.flow.read(_marks.Marks(deps=frame.left.deps))
+        decided = frame.left.deps
         if catches_all:
             frame.left, frame.caught = frame.stopped, True
             frame.writes = {place for place in frame.writes if place[0] != "fails"}
@@ -15485,6 +15608,7 @@ class Compiler:
         handler_call_start = len(self.integrity_call_sites)
         if try_op is not None:
             policy_syntax.push_pc_integrity(self, "opinion", try_op[0], try_op[1])
+        self.handled_outcomes.append(decided)
         try:
             while k < len(lines) and self.is_if_fails(lines[k]):
                 fails_line = lines[k]
@@ -15543,7 +15667,9 @@ class Compiler:
                 clauses.append((tests, fallback))
                 known = known & self.present
                 k += 1
+            _outcomes.undone_when_it_fails(self, changed, try_called, decided, line)
         finally:
+            self.handled_outcomes.pop()
             if try_op is not None:
                 policy_syntax.pop_pc_integrity(self)
         private_flow.settle_handlers(attempt, catches_all, lines[i + 1:k])
@@ -15606,10 +15732,10 @@ class Compiler:
 
         def attempt(env):
             max_tries, _ = check_retry_args(env)
-            locations_syntax.enter_try(env.world)
+            tries = _tries.enter(env.world)
             try:
                 for idx in range(max_tries):
-                    locations_syntax.begin_try_attempt(env.world)
+                    _tries.begin_attempt(tries)
                     restore = None if deferred_cleanup else env.world.snapshot(env)
                     try:
                         run(tried, env)
@@ -15631,7 +15757,7 @@ class Compiler:
                                 return
                         raise
             finally:
-                locations_syntax.exit_try(env.world)
+                _tries.leave(tries)
 
         waiting = may_wait(tried) or any(may_wait(fallback) for _, fallback in clauses) or \
             (either is not None and may_wait(either)) or seconds is not None or cond is not None or rw_fn is not None
@@ -15641,10 +15767,10 @@ class Compiler:
             strands = world.strands
             strand = strands.current
             max_tries, delay = check_retry_args(env)
-            locations_syntax.enter_try(world)
+            tries = _tries.enter(world)
             try:
                 for idx in range(max_tries):
-                    locations_syntax.begin_try_attempt(world)
+                    _tries.begin_attempt(tries)
                     limit = None
                     if seconds is not None or cond is not None:
                         length = await awaited(seconds, env) if seconds is not None else None
@@ -15718,7 +15844,7 @@ class Compiler:
                             raise
                     return
             finally:
-                locations_syntax.exit_try(world)
+                _tries.leave(tries)
 
         async def either_waiting(env):
             try:
@@ -16961,6 +17087,13 @@ class Compiler:
     def start_advice(self, s, first):
         """(message, hint, rule, fix) for a sentence whose first word EnglishScript doesn't
         know, when it looks like a sentence from another language; or None."""
+        if s.line.terminator == ":" and (first.low in ("when", "once") or first.low == "every" and s.peek(1).is_word("time")):
+            meant = first.text + (" time" if first.low == "every" else "")
+            return (f'A reaction begins with "Whenever", not "{meant}".', None, "reaction_form", None)
+        if first.low in ("after", "within") and s.line.terminator == ":":
+            meant = ('"Wait 1 second." and then what follows it' if first.low == "after" else
+                     '"Try within 1 second:"')
+            return (f'No sentence begins with "{first.text}".', f"Write {meant}.", "sentence_form", None)
         advice = self.must_be_advice(s) or self.assignment_advice(s, first)
         if advice:
             return advice
@@ -20043,7 +20176,8 @@ class Compiler:
         each.text = f"the {word}"
         each.sym = SVar(slot, f"the {word}", kind)
         each.key = ("var", slot)
-        _, left = self.member_or_workout(s, each)
+        name, left = self.member_or_workout(s, each)
+        self.whose_is_own(s, kind, name)
         after_member = s.i
         self.filtering += 1
         try:
@@ -20057,6 +20191,7 @@ class Compiler:
         if s.at_words("and", "whose"):
             s.next()
             return self.filter_where(s, kept, sum_from)
+        self.and_that(s, kind)
         return kept
 
     def no_or_whose(self, s, word):
@@ -20091,11 +20226,23 @@ class Compiler:
         item = base(set_item_type(value.type) if is_set(value.type) else item_type(value.type))
         return item if item in self.kinds else None
 
-    def that_is_ahead(self, s, kind):
-        if kind not in self.kinds or not (s.at_words("that", "is") or s.at_words("that", "are")):
+    def that_is_ahead(self, s, kind, offset=0):
+        if kind not in self.kinds or not (s.peek(offset).is_word("that") and s.peek(offset + 1).is_word("is", "are")):
             return False
-        word = s.peek(3 if s.peek(2).is_word("not") else 2)
+        word = s.peek(offset + (3 if s.peek(offset + 2).is_word("not") else 2))
         return word.kind == "WORD" and word.low in self.kinds[kind].adjectives
+
+    def and_that(self, s, kind):
+        """Steps over an "and" that joins "that is" or "that are" to the filter before it."""
+        if s.at_word("and") and self.that_is_ahead(s, kind, 1):
+            s.next()
+
+    def whose_is_own(self, s, kind, name):
+        if s.peek().kind == "POS":
+            word = self.kinds[kind].word
+            s.fail(f'"Whose" asks about a property of the {word} itself. To go on from "{name}", write "where".',
+                   s.peek(), teach="value_order",
+                   hint=f'For example: "... where the {word}\'s {name}\'s {s.peek(1).text} is ...".')
 
     def filter_that(self, s, source_expr, kind, one=False):
         self.need(s, source_expr)
@@ -20125,6 +20272,7 @@ class Compiler:
         if s.at_words("and", "whose"):
             s.next()
             return self.filter_where(s, kept)
+        self.and_that(s, kind)
         return kept
 
     def where_on_group(self, s, coll, col, words=("where",), sum_from=None, one=False, named=None):
@@ -23545,11 +23693,12 @@ class Compiler:
         verb_tag = "whenever_async" if (stillness_fn is not None or stopping) else "whenever"
         saved_rx = self.current_reaction_effects
         self.current_reaction_effects = effects
+        effects.body_of = Proc(verb_tag, [], s.line)
         watched = dependencies.watched(self, triggers, effects.summary, s.line, effects.debounced)
         self.dependencies.reactions.append((effects, s.line))
         try:
             with private_flow.decided_by(self, deciders, s.line.number), \
-                    self.fresh(verb=Proc(verb_tag, [], s.line)), self.recording(effects), self.flow.under(watched):
+                    self.fresh(verb=effects.body_of), self.recording(effects), self.flow.under(watched):
                 body = self.block(s.line.children, scope)
         finally:
             self.current_reaction_effects = saved_rx
@@ -24395,8 +24544,7 @@ class Compiler:
         found = []
         if name in self.measures_by_unit.get(unit, ()):
             found.append("unit or measure")
-        K = self.kinds.get(name)
-        if K is not None and K.unit is unit:
+        if any(K.unit is unit and K.word == name and K.name not in self.match_kinds for K in self.kinds.values()):
             found.append("kind")
         if any(entry.unit is unit for entry in self.names.anywhere(name)):
             found.append("thing")
@@ -25185,9 +25333,9 @@ class Compiler:
         return dict(zip(cs.choices, cs.displays)).get(spec.initial, spec.initial)
 
     def maker(self, K, marks, values, name_of, form_spec=None):
-        kind = K.name
+        kind, line = K.name, self.line
         self.note_change(("things", kind))
-        anc_kinds = [self.kinds[a] for a in reversed(self.ancestors(kind))]
+        anc_kinds =[self.kinds[a] for a in reversed(self.ancestors(kind))]
         absent = [
             (f, K.starts[f] if f in K.starts else (
                 self._lifecycle_initial_value(t) if self._lifecycle_initial_value(t) is not None
@@ -25239,6 +25387,8 @@ class Compiler:
                     world.thing_parts.setdefault(id(world._building_component[-1]), []).append(thing)
                 for build in builders:
                     build(world, thing)
+                if world.formal_assumptions and not world._building_component:
+                    world.check_formal_assumptions(line)
             except Exception:
                 if restore is not None:
                     restore()
@@ -25852,10 +26002,46 @@ class Compiler:
                         f"{self.plural_type(item)}.", value.span, teach="fit")
         name = next(name for name in ("added item", "listed addition", "added extra")
                     if not self.scope.find(name) and name.split()[1] not in self.kinds)
+        return self.one_at_a_time(s, each, end, name, written, f"Add the {name} to {into}.")
+
+    def remove_each(self, s):
+        """"Remove each of <list> from <list>." is its items removed one at a time, so it is compiled as that loop."""
+        each = s.next()
+        s.next()
+        first = s.peek()
+        value = self.expr(s)
+        last = s.toks[s.i - 1]
+        s.expect_word("from", hint='For example: "Remove each of the late ones from the arrivals."',
+                      teach="linking_word")
+        start = s.peek()
+        target = self.target(s)
+        end = s.toks[s.i - 1]
+        self.end(s)
+        written, out_of = s.line.text[first.col:last.end], s.line.text[start.col:end.end]
+        if not (is_list(value.type) or is_set(value.type)):
+            s.fail_span(f"{cap(value.text)} is {self.describe(value.type)}, not a list, so there is no \"each of\" it.",
+                        value.span, hint=f"Write: Remove {written} from {out_of}.", teach="list",
+                        fix=self.whole(s, f"Remove {written} from {out_of}."))
+        if not (is_list(target.declared) or is_set(target.declared)):
+            s.fail_span(f'"Remove each of" takes items out of a list, but {target.text} is '
+                        f"{self.describe(target.type)}.", target.span, teach="list")
+        item = item_type(value.type) if is_list(value.type) else set_item_type(value.type)
+        if item in self.kinds and any(tok.is_word("it", "its") for tok in s.toks[s.toks.index(start):s.i]):
+            s.fail_span('Name what the items are removed from: "it" could mean each item in turn.', target.span,
+                        teach="list")
+        from_item = item_type(target.declared) if is_list(target.declared) else set_item_type(target.declared)
+        if not self.fits(item, from_item):
+            s.fail_span(f"{cap(target.text)} holds {self.plural_type(from_item)}, but {value.text} holds "
+                        f"{self.plural_type(item)}.", value.span, teach="fit")
+        name = next(name for name in ("removed item", "listed removal", "removed extra")
+                    if not self.scope.find(name) and name.split()[1] not in self.kinds)
+        return self.one_at_a_time(s, each, end, name, written, f"Remove the {name} from {out_of}.")
+
+    def one_at_a_time(self, s, each, end, name, written, sentence):
         made = (id(self.unit), s.line.number, s.line.text, name)
         if made not in self.added_each:
             self.added_each[made] = _estimates.built(self, [(0, f"For each {name} in {written}:", s.line),
-                                                            (1, f"Add the {name} to {into}.", s.line)])
+                                                            (1, sentence, s.line)])
         loop = self.added_each[made]
         loop[0].written = s.line.text.strip()
         line = self.line
@@ -26294,6 +26480,7 @@ class Compiler:
                 value.span,
                 teach="privacy",
             )
+        self.note_lasting_roles(value.role_deps)
         if (value.protected_from or "").startswith("forgettable field "):
             s.fail_span("Forgettable data cannot be shown or sent to an output stream.", value.span, teach="privacy")
         if not to_err and value.text == '""' and self.linting(s.line):
@@ -26837,6 +27024,8 @@ class Compiler:
                 if not await awaited(cond, env):
                     await Pause(("until", lambda: cond(env), line))
         else:
+            if s.at_word("for"):
+                s.fail('The time comes straight after "Wait", as in "Wait 1 second.".', s.peek(), teach="sentence_form")
             sec_expr = self.time_expr(s, "Wait")
             seconds = sec_expr.fn
             self.end(s)
@@ -27488,6 +27677,8 @@ class Compiler:
     def remove(self, s):
         """Remove <thing>.  It leaves every group; "if any" properties that pointed at it become nothing."""
         s.next()
+        if s.at_words("each", "of"):
+            return self.remove_each(s)
         if s.at_words("the", "entry", "for"):
             for _ in range(3):
                 s.next()
@@ -29988,6 +30179,7 @@ class Compiler:
                 self.record_read_external(s.line)
         for p in proc.params:
             aval = raw_args[p.name]
+            self.note_forgettable_argument(s, aval, proc, p.name, f'"{proc.verb}"')
             if p.name in proc.oracle_role_deps:
                 private_flow.note_failable(self, (aval,))
             if self.is_value_protected(aval):
@@ -31938,6 +32130,12 @@ class Compiler:
                         target_desc, _ = callee.stored_role_info.get(pname, ("a public property", call_line))
                         msg = self._stored_role_message(eff_from, cname, pname, target_desc)
                     errors.append(EnglishError(msg, call_line, col, width, teach="privacy"))
+        self.settle_lasting_roles()
+        for callee, pname, named, call_line, span in self.forgettable_arguments:
+            if pname not in callee.disclosed_roles and self.lets_last(callee, pname):
+                errors.append(EnglishError(
+                    f"Forgettable data can't be handed to {named}, which could show or keep it after it is forgotten.",
+                    call_line, span[0] if span else call_line.indent, max(1, span[1] - span[0]) if span else 1, teach="privacy"))
         for caller, callee, r_arg_info, target_desc, store_line, span in self.privacy_return_stores:
             for pname, entry in r_arg_info.items():
                 if pname not in getattr(callee, "result_depends_on_roles", ()):

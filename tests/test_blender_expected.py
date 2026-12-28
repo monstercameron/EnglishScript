@@ -166,7 +166,7 @@ class ExpectThatToFail(Checked):
     def test_a_variable_called_that_is_still_read(self):
         self.holds(example('Let that be 4.\n', "Expect that to be 4."))
         self.refused(example(BANK, "Withdraw 200.\nExpect that to stop."), 'After "Expect that to" comes "fail".')
-        self.refused(example(BANK, "Expect the balance is 100."), 'needs "to"')
+        self.refused(example(BANK, "Expect the balance."), 'needs "to"')
 
     def test_a_program_with_its_own_verb_expect_keeps_it(self):
         source = "To expect a guest (text):\n  Say the guest.\n" + BANK

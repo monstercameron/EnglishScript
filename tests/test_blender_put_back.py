@@ -376,7 +376,6 @@ ENDS_OTHERWISE = {
     ("forgotten value", "wait, fail"),
     ("obligation", "wait before and after"),
     ("shuffle", "others too"),
-    ("dynamics time", "others too"),
     ("reaction", "others too"),
     ("append-only list", "others too"),
     *((name, "others too") for name in REFUSES_TWICE),
@@ -396,8 +395,10 @@ class Waiting(unittest.TestCase):
                 if (name, case) in ENDS_OTHERWISE:
                     continue
                 with self.subTest(state=name, case=case):
-                    if name == "queue" and case == "others too":
+                    if name in ("queue", "dynamics time") and case == "others too":
                         self.assertIn(CLASHES, "".join(outcome(each, waits)[2]))
+                        if name == "dynamics time":
+                            self.assertIn("T's level", "".join(outcome(each, waits)[2]))
                     else:
                         self.assertEqual(outcome(each, waits), outcome(each, plain))
 

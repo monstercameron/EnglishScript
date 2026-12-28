@@ -92,16 +92,19 @@ class APrivateCheckIsNotReadBackOutOfAProperty(unittest.TestCase):
 
 
 class AListIsPrivateForWhatDecidedIt(unittest.TestCase):
-    """A list built, picked or changed under something private stays private. A program's own list of things with
-    private properties is still refused where a count or a loop would tell something."""
+    """A list built, picked or changed under something private stays private. A list filled from a whole kind, or by
+    adding to an empty one, can be counted. One written out by naming things is still refused."""
 
     CHECK = 'If Ann\'s choice is "red":\n  '
 
-    def test_a_programs_own_lists_of_things_cannot_yet_be_counted_or_read(self):
-        for body in ('Let reds be a list of Ann and Bo.\n',
-                     'Let reds be an empty list of voters.\nAdd each of all voters to reds.\n',
-                     'Let reds be a list of Ann.\nSet reds to a list of Ann and Bo.\n',
+    def test_a_list_filled_without_anything_private_can_be_counted(self):
+        for body in ('Let reds be an empty list of voters.\nAdd each of all voters to reds.\n',
                      'Let reds be an empty list of voters.\nIf Bo\'s ward is 2:\n  Add Ann to reds.\n  Add Bo to reds.\n'):
+            self.assertEqual(counted(body + "Set Hall's turnout to the number of items in reds.\n"), ['2'], body)
+
+    def test_a_list_written_out_by_name_cannot_yet_be_counted_or_read(self):
+        for body in ('Let reds be a list of Ann and Bo.\n',
+                     'Let reds be a list of Ann.\nSet reds to a list of Ann and Bo.\n'):
             with self.assertRaisesRegex(EnglishError, "private"):
                 counted(body + "Set Hall's turnout to the number of items in reds.\n")
         with self.assertRaisesRegex(EnglishError, "private"):
@@ -220,6 +223,45 @@ class WhatAPrivateCheckPickedIsNotReadBack(unittest.TestCase):
         self.assertIn('all pets where', refused.exception.hint)
         compile_source(PETS + "Set Front's count to the total of (the age of each pet in all pets where "
                        "each pet's age is more than 1).\n", prove=False)
+
+
+class WhichThingsThereAreIsPublicUntilSomethingPrivateDecidesIt(unittest.TestCase):
+    def test_a_group_of_a_kind_can_be_counted_and_its_things_changed(self):
+        for body, said in (
+                ("Let roll be all voters.\nFor each batch of roll grouped by ward:\n"
+                 "  Add the number of items in batch's items to Hall's turnout.\n", ['2']),
+                ("For each batch of all voters grouped by ward:\n  For each voter in batch's items:\n"
+                 "    Add 1 to Hall's turnout.\n", ['2']),
+                ("For each batch of all voters grouped by ward:\n  For each voter in batch's items:\n"
+                 "    Set the voter's ward to 7.\nSet Hall's turnout to the number of voters where each voter's ward is 7.\n",
+                 ['2'])):
+            self.assertEqual(counted(body), said, body)
+
+    def test_a_read_that_comes_before_the_private_change_is_refused_too(self):
+        check = 'If Ann\'s choice is "red":\n  Add Ann to reds.\n'
+        read = "Set Hall's turnout to the number of items in reds.\n"
+
+        def inside(text):
+            return ''.join(f'  {line}\n' for line in text.splitlines())
+
+        turns = 'For each n in (a list of 1 and 2):\n'
+        for body in (
+                'Let reds be a list of Bo.\n' + turns + inside(read + check),
+                'Let reds be a list of Bo.\nTo look:\n' + inside(read) + 'To grow:\n' + inside(check) + 'Grow.\nLook.\n',
+                'To run:\n' + inside('Let reds be a list of Bo.\n' + turns + inside(read + check)) + 'Run.\n'):
+            with self.assertRaisesRegex(EnglishError, "private", msg=body):
+                counted(body)
+
+    def test_a_map_of_things_built_from_privately_picked_ones_through_a_verb(self):
+        body = ('A shelf has a book (map from number to list of voters).\n'
+                'There is a shelf called K whose book is an empty map from number to list of voters.\n'
+                'Let held be an empty list of voters.\nLet picked be all voters where each voter\'s choice is "red".\n'
+                'Let plain be all voters.\nTo copy a given (list of voters):\n  Set held to the given.\n'
+                "Copy plain.\nCopy picked.\nSet the entry for 1 in K's book to held.\n"
+                'Let none be an empty list of voters.\n'
+                "Set Hall's turnout to the number of items in (the entry for 1 in K's book or else none).\n")
+        with self.assertRaisesRegex(EnglishError, "private"):
+            counted(body)
 
 
 if __name__ == '__main__':

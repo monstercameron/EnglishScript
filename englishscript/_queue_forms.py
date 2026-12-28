@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 
 from ._expect_forms import map_code
+from ._naming import with_as
 
 
 def _types(code):
@@ -31,7 +32,7 @@ def lower(source: str, verbs=frozenset(), keep_back=False) -> str:
         if append:
             body = f"{append.group(1)}Add {append.group(2)} to {append.group(3)}{append.group(4) or ''}"
         take = None if "take" in verbs else re.fullmatch(
-            rf'(\s*)Take the first of ({_PART}) as ({_PART})(\.)?', body, re.I)
+            rf'(\s*)Take the first of ({_PART}) as ({_PART})(\.)?', with_as(body), re.I)
         if take:
             indent, queue, item, period = take.groups()
             body = (f'{indent}If the number of items in {queue} is 0:\n'

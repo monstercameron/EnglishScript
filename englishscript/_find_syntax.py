@@ -1284,6 +1284,10 @@ def _compile_where_lines(c, lines, var_defs, scalar_slots, decision_slots, taint
                 teach="working_out",
             )
         guards = cs.at_word("when")
+        if cs.at_word("if") and child_line.terminator == ":":
+            said = child_line.text[child_line.tokens[0].end:child_line.tokens[-1].end].strip()
+            cs.fail('Inside "Find", a limit that holds only sometimes is written "When", not "If".', child_line.tokens[0],
+                    hint=f"Write: When {said}:", teach="sentence_form")
         c.needs_block(cs, guards)
         cs.toks = _expand_math_products(cs.toks, set(scalar_slots.values()))
         if guards:

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import contextmanager
-from functools import lru_cache
+from functools import lru_cache, partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import http.client
 import json
@@ -30,14 +30,16 @@ from ._residency import (
     _freeze_schema,
 )
 from ._place_needs import Needs
-from .compiler import (KEYWORDS, base, carry_out, is_list, is_map, is_opt, is_set, item_type, join_words, map_types,
-                       may_wait, set_item_type)
-from .lexer import EnglishError, read_source
+from .compiler import (KEYWORDS, article, base, carry_out, is_list, is_map, is_opt, is_set, item_type, join_words,
+                       map_types, may_wait, set_item_type)
+from .lexer import EnglishError, place as where_is, read_source
+from .linter import _table
 from .runtime import Env, Pause, Strands, _Signal, fmt
 from .web_targets import BuildArtifact, build_web_app
 
 
 SECONDS_TO_WAIT_FOR_A_TURN = 30
+MAIN_FILE = "program.english"
 
 
 class StateFileError(Exception):
@@ -231,18 +233,87 @@ def _extract_forbidden_markers(compiler, top_lines, never_leave_by_kind):
 
 
 def _assert_no_forbidden_leak(text: str, target_label: str, owner_place: str | None, forbidden_markers: dict,
-                              fixed_text=lambda: ""):
-    """`fixed_text` gives what this file says whatever the program is, so that its words aren't taken for private ones."""
+                              fixed_text=lambda: "", own_names=lambda owner: ()):
+    """`fixed_text` gives what this file says whatever the program is, so that its words aren't taken for private ones.
+    `own_names` gives the names that places other than the owner define, since two files may use one word."""
     for other_place, markers in forbidden_markers.items():
         if other_place == owner_place:
             continue
+        public = own_names(other_place)
         for marker in markers:
-            if marker and marker in text and text.count(marker) > fixed_text().count(marker):
+            if marker and marker.lower() not in public and marker in text and text.count(marker) > fixed_text().count(marker):
                 raise EnglishError(
                     f'Residency build check failed: data "{marker}" from {other_place} appeared in {target_label}.',
                     stage="compile",
                     teach="privacy",
                 )
+
+
+def _refuse_retention(compiler):
+    retention = compiler.structured
+    kept = sorted({*retention.forgettable_fields, *retention.expiring_fields}) if retention else []
+    if not kept:
+        return
+    kind, name = kept[0]
+    how = "expiring" if (kind, name) in retention.expiring_fields else "forgettable"
+    raise EnglishError(
+        f"A program can't be split into places while {article(kind)}'s {name} is {how}: the part for a place would "
+        f"keep it as an ordinary property, so it could be copied, shown and never forgotten.",
+        hint="Run the program as it is, which plays every place itself.",
+        stage="compile",
+    )
+
+
+def _with_what_they_use(compiler, lines):
+    """These sentences, those under them, and those of every verb or value they use, with the verb used."""
+    used = {}
+    for line, callee, *_ in compiler.dependencies.ran:
+        if line is not None:
+            used.setdefault((id(line.unit), line.number), []).append(callee)
+    seen, waiting = set(), list(lines)
+    while waiting:
+        line = waiting.pop()
+        waiting.extend(line.children)
+        yield line, None
+        for callee in used.get((id(line.unit), line.number), ()):
+            yield line, callee
+            if id(callee) not in seen and callee.line is not None:
+                seen.add(id(callee))
+                waiting.append(callee.line)
+
+
+def _charge_among(compiler, lines):
+    for line, callee in _with_what_they_use(compiler, lines):
+        if callee is not None and getattr(callee, "spends_expr", None) is not None:
+            return f'"{callee.verb}" declares a charge ({where_is(callee.line)})'
+        if callee is None and re.search(r"\bask the model\b|\bjudge\b", line.text, re.I):
+            return f"{where_is(line)} asks a model or a judge"
+    return None
+
+
+def _refuse_a_limit_left_behind(compiler, top_lines, crossings):
+    """An allowance or a delegated limit stays where its sentence runs, so it can't hold back a charge made across."""
+    across = {(id(frame.line.unit), frame.line.number): frame for frame in crossings}
+    waiting = list(top_lines)
+    while waiting:
+        line = waiting.pop(0)
+        waiting.extend(line.children)
+        text = line.text.strip()
+        delegated = re.match(r"authorize\b.*\bup to\b", text, re.I)
+        if not delegated and not re.match(r"within an allowance\b", text, re.I):
+            continue
+        reached = [line] if not delegated else list(top_lines)
+        frames = [across[key] for each, _ in _with_what_they_use(compiler, reached)
+                  if (key := (id(each.unit), each.number)) in across]
+        charge = next(filter(None, (_charge_among(compiler, frame.body_lines) for frame in frames)), None)
+        if charge is not None:
+            raise EnglishError(
+                f'A program can\'t be split into places while {where_is(line)} ("{text.rstrip(":.")}") limits what is '
+                f"charged and {charge} across a crossing: the limit stays where it is, so nothing would hold the charge "
+                f"back at the other place.",
+                hint="Put the limit inside the block at the other place, or run the program as it is.",
+                stage="compile",
+            )
 
 
 def build_places(source: str, *, folder=None, name=None, peer_urls: dict[str, str] | None = None) -> BuildArtifact:
@@ -255,6 +326,7 @@ def build_places(source: str, *, folder=None, name=None, peer_urls: dict[str, st
             'This program has no declared places. Declare places with "A <kind> lives on <place>." and "On <place>:".',
             stage="compile",
         )
+    _refuse_retention(compiler)
 
     prepared = compiler.prepare_source(source, compiler.main)
     top_lines = read_source(prepared, unit=compiler.main)
@@ -279,6 +351,7 @@ def build_places(source: str, *, folder=None, name=None, peer_urls: dict[str, st
             workout_by_line[wo.line.number] = wo
 
     crossings = list(getattr(compiler, "location_crossings", ()))
+    _refuse_a_limit_left_behind(compiler, top_lines, crossings)
     crossing_by_line_number = {frame.line.number: frame for frame in crossings}
 
     entry_place = None
@@ -441,6 +514,8 @@ def build_places(source: str, *, folder=None, name=None, peer_urls: dict[str, st
     notes = [f"{place}: {_line_numbers(group.line for group in division.lines[place])}" for place in places]
     if division.left_out:
         notes.append(f"in no part, because no place needs it: {_line_numbers(division.left_out)}")
+    notes += [f'the permission on line {line.number} ("{line.text.strip()}") is in no part, since no part runs what it '
+              f"governs" for line in division.left_out if re.match(r"only\b.*\bmay\b", line.text.strip(), re.I)]
     return BuildArtifact(
         files=files,
         routes=tuple(places),
@@ -448,6 +523,101 @@ def build_places(source: str, *, folder=None, name=None, peer_urls: dict[str, st
         warnings=tuple(warnings),
         notes=tuple(notes),
     )
+
+
+def _files_of(compiler, source) -> list:
+    """The files of the program, itself first and then its chapters, in the order in which they are first used."""
+    chapters = [unit for unit in compiler.chapters.values() if unit is not compiler.main]
+    _refuse_chapters_it_cannot_divide(compiler, chapters)
+    entries = {}
+    said = [each for each in compiler.defined if each[1] not in compiler.stand_ins]
+    for (_, _, _, line, *_), entry in zip(said, _table(compiler)["names"]):
+        entries.setdefault(line.unit, []).append(entry)
+    found = []
+    for unit in (compiler.main, *chapters):
+        prepared = compiler.prepare_source(source if unit is compiler.main else unit.source, unit)
+        inherited = None if unit is compiler.main else compiler.main.version_line
+        found.append(File(unit, prepared, read_source(prepared, unit=unit, inherited_version=inherited), compiler,
+                          entries.get(unit, [])))
+    return found
+
+
+def _refuse_chapters_it_cannot_divide(compiler, chapters):
+    def refuse(message, unit, hint):
+        raise EnglishError(message, unit.used_at, hint=hint, stage="compile", teach="chapter")
+
+    for unit in chapters:
+        if compiler.constitutions:
+            refuse("A program with a constitution can't be built into a part for each place when it uses chapters.", unit,
+                   "Run as it is, the program plays every place itself.")
+        if compiler.project:
+            refuse("A program with a project.english can't be built into a part for each place when it uses chapters.",
+                   unit, "Run as it is, the program plays every place itself.")
+        if compiler.structured is not None or any(getattr(each, "source_language", None) for each in (compiler.main, unit)):
+            refuse("A program that uses chapters can be built into a part for each place only when it is written in "
+                   "ordinary EnglishScript.", unit, "Run as it is, the program plays every place itself.")
+        if getattr(unit, "chapter_pin", None):
+            refuse(f"{unit.title[0].upper()}{unit.title[1:]} is pinned, and each place would get only some of its "
+                   "sentences, which no longer match the pin.", unit,
+                   "Take the pin out of the sentence to build the program.")
+        file = Path(unit.file)
+        if file.is_absolute() or ".." in file.parts or unit.file.lower() == MAIN_FILE:
+            refuse(f"The program can't be built into parts with {unit.title}, because of where its file is.", unit,
+                   f"Put it beside the program, in a file that isn't called {MAIN_FILE}.")
+
+
+@contextmanager
+def _part_folder(folder, several):
+    """Where a part is compiled: beside the program, or, if it has chapters, in a folder with only its own files."""
+    if not several:
+        yield folder
+        return
+    with tempfile.TemporaryDirectory(prefix="englishscript-part-") as own:
+        yield own
+
+
+def _write_part(files_read, pieces, written, handlers) -> dict[str, str]:
+    """{the name of a file: its text} for one place."""
+    texts = {}
+    for file in files_read:
+        lines = [text for piece in pieces if piece.unit is file.unit for text in written(piece)]
+        lines += handlers.get(file.unit, [])
+        text = "\n".join(lines).strip() + "\n"
+        if file.unit.kind != "chapter":
+            texts[MAIN_FILE] = text if text.strip() else 'Let place ready be "yes".\n'
+        elif text.strip():
+            texts[file.unit.file] = text
+    return texts
+
+
+def _compile_part(texts, folder, name, several):
+    if not several:
+        return compile_source(texts[MAIN_FILE], folder=folder, name=name)
+    for path in Path(folder).rglob("*.english"):
+        path.unlink()
+    for file_name, text in texts.items():
+        path = Path(folder, file_name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    return compile_source(texts[MAIN_FILE], folder=folder, name=MAIN_FILE)
+
+
+def _without_what_it_can_do_without(pieces, write, compile_part):
+    """(the pieces, {file: text}, the program) of a part, without the "Use" sentences that nothing there needs."""
+    texts = write(pieces)
+    compiled = compile_part(texts)
+    doubts = [piece for piece in pieces if not piece.sure]
+    for doubtful in doubts:
+        fewer = [piece for piece in pieces if piece is not doubtful]
+        fewer_texts = write(fewer)
+        try:
+            compile_part(fewer_texts)
+        except EnglishError:
+            continue
+        pieces, texts = fewer, fewer_texts
+    if doubts:
+        compiled = compile_part(texts)
+    return pieces, texts, compiled
 
 
 def _own_manifest(manifest: dict, place: str) -> dict:
@@ -461,10 +631,21 @@ def _own_manifest(manifest: dict, place: str) -> dict:
     return {"format": manifest["format"], "place": place, "program": "program.english", "crossings": crossings}
 
 
+def _where_lines_are(lines) -> str:
+    """ "lines 1 to 4; cards.english, line 2"."""
+    by_file = {}
+    for line in lines:
+        by_file.setdefault(line.unit, []).append(line)
+    if not by_file:
+        return "nothing"
+    return "; ".join((f"{unit.file}, " if unit.kind == "chapter" else "") + _line_numbers(own)
+                     for unit, own in sorted(by_file.items(), key=lambda each: (each[0].kind == "chapter", each[0].file or "")))
+
+
 def _line_numbers(lines) -> str:
     """ "lines 1 to 4 and 7"."""
     runs = []
-    for number in (line.number for line in lines):
+    for number in sorted({line.number for line in lines}):
         if runs and number == runs[-1][1] + 1:
             runs[-1][1] = number
         else:
@@ -649,7 +830,10 @@ class PlaceServerState:
             self._load_state()
 
     def _public_variables(self) -> dict:
-        return {binding: binding.name for binding in self.compiler.globals.names.values()
+        def said(binding):
+            return f"{binding.name} of {binding.unit.title}" if getattr(binding.unit, "kind", None) == "chapter" else binding.name
+
+        return {binding: said(binding) for binding in self.compiler.globals.names.values()
                 if not binding.fixed and not binding.name.startswith("crossing response ")}
 
     def _a_state_file_holds(self, type_key: str) -> bool:
@@ -904,6 +1088,10 @@ class PlaceServerState:
                     return shape
         raise ValueError(f'Handler verb "{verb_name}" not found in {self.place}.')
 
+    def _reply_variable(self, name: str):
+        """The variable is private to its chapter if that chapter doesn't share it."""
+        return next(binding for binding in self.compiler.globals.names.values() if binding.name == name)
+
     def _record(self, entry: dict):
         if self.log_path is not None:
             self.log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -943,7 +1131,7 @@ class PlaceServerState:
             raw_outputs = {}
             for out_spec in spec["outputs"]:
                 rvar = out_spec["reply_var"]
-                slot = self.compiler.globals.find(rvar).slot
+                slot = self._reply_variable(rvar).slot
                 raw_outputs[out_spec["name"]] = to_wire_value(
                     self.compiler, world.globals.get(slot), out_spec["type"]
                 )

@@ -3,8 +3,9 @@ from __future__ import annotations
 import json
 from fractions import Fraction
 
+from . import _dimensions
 from .lexer import EnglishError
-from .runtime import Env, ProviderValue, Thing, alive, as_recorded, fmt
+from .runtime import Env, ProviderValue, RecordValue, TaggedValue, alive, as_recorded, held_types
 
 
 EXTERNAL_LIBRARIES = frozenset({"system", "web", "page", "vulkan", "sandbox", "random"})
@@ -71,26 +72,51 @@ def _format_clean_tool_val(compiler, val, ptype):
     from .compiler import base, is_list, is_map, is_set, item_type, map_types, set_item_type
     if val is None:
         return "nothing"
-    plain = base(ptype)
-    if is_list(plain):
-        et = item_type(plain)
-        return [_format_clean_tool_val(compiler, item, et) for item in val]
-    if is_set(plain):
-        et = set_item_type(plain)
+    plain = base(compiler.runtime_type(ptype))
+    if is_list(plain) or is_set(plain):
+        et = item_type(plain) if is_list(plain) else set_item_type(plain)
         return [_format_clean_tool_val(compiler, item, et) for item in val]
     if is_map(plain):
         kt, vt = map_types(plain)
         return {
-            str(_format_clean_tool_val(compiler, k, kt)): _format_clean_tool_val(compiler, v, vt)
-            for k, v in val.items()
+            as_recorded(k, compiler.runtime_type(kt)): _format_clean_tool_val(compiler, v, vt)
+            for k, v in val.pairs
         }
-    K = compiler.kinds.get(plain)
-    if K is not None and K.is_record and isinstance(val, Thing):
-        return {
-            fname: _format_clean_tool_val(compiler, val.fields.get(fname), ftype)
-            for fname, ftype in K.fields.items()
-        }
-    return as_recorded(val, compiler.runtime_type(ptype))
+    if isinstance(val, (RecordValue, TaggedValue)) and val.fields and (
+            plain in compiler.kinds or plain in compiler.choice_sets):
+        held = held_types(val, plain)
+        shown = {name: _format_clean_tool_val(compiler, part, held.get(name, "")) for name, part in val.fields}
+        return {"variant": val.tag, **shown} if isinstance(val, TaggedValue) else shown
+    if compiler.is_measure_type(plain):
+        return _with_unit(compiler, as_recorded(val, plain), plain)
+    return as_recorded(val, plain)
+
+
+def _with_unit(compiler, number, type_):
+    dimensions = sorted(_dimensions.dimensions_for_type(type_))
+    units = [unit for registry in compiler.measure_registries.values() for unit in registry.units.values()
+             if unit.scale == 1 and not unit.offset]
+    one = number.lstrip("-−") == "1"
+
+    def unit_for(wanted):
+        return min((unit for unit in units if sorted(unit.dimensions) == wanted), key=lambda u: u.plural,
+                   default=None)
+
+    whole = unit_for(dimensions)
+    if whole is not None:
+        return f"{number} {whole.name if one else whole.plural}"
+    above, below = [], []
+    for measure, power in dimensions:
+        unit = unit_for([(measure, 1)])
+        if unit is None:
+            return f"{number} {compiler.measure_label(type_)}"
+        prefix = {1: "", 2: "square ", 3: "cubic "}.get(abs(power))
+        side = above if power > 0 else below
+        side.append((prefix, unit, "" if prefix is not None else f" to the {abs(power)}"))
+    words = [f"{prefix or ''}{unit.name if one or place < len(above) - 1 else unit.plural}{suffix}"
+             for place, (prefix, unit, suffix) in enumerate(above)]
+    words += [f"per {prefix or ''}{unit.name}{suffix}" for prefix, unit, suffix in below]
+    return " ".join([number, *words])
 
 
 def _extract_tool_call(reply):

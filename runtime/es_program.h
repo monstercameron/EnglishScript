@@ -12,7 +12,7 @@ enum { ES_NOTHING, ES_BOOL, ES_NUMBER, ES_BIG, ES_TEXT, ES_LIST, ES_SET, ES_MAP,
 
 enum { ES_T_RULE, ES_T_ZERO, ES_T_COUNT, ES_T_MISSING_ITEM, ES_T_REMOVED, ES_T_DEPTH, ES_T_LOOP, ES_T_ANSWER,
        ES_T_FAIL, ES_T_ROUNDING, ES_T_EXAMPLE, ES_T_KEEP_ROUNDS, ES_T_TIME, ES_T_TIMEOUT, ES_T_INTERRUPTION,
-       ES_T_STUCK, ES_T_COUNTED };
+       ES_T_STUCK, ES_T_STRANDS, ES_T_COUNTED };
 
 typedef struct es_object es_object;
 
@@ -66,7 +66,8 @@ typedef struct es_attempt {
     jmp_buf place;
     struct es_attempt *before;
     es_frame *frame;
-    size_t pool, undo, rx_mark;
+    size_t pool, undo, rx_mark, hold_adds, hold_floor;
+    void *hold;
     int line, depth;
     bool keeps;
 } es_attempt;
@@ -104,6 +105,8 @@ extern void (*es_hook_change)(esv thing, int field, esv value);
 extern void (*es_hook_try)(es_attempt *attempt);
 extern void (*es_hook_tried)(es_attempt *attempt);
 extern void (*es_hook_failed)(es_attempt *attempt);
+enum { ES_TRY_BEGUN, ES_TRY_DONE, ES_TRY_FAILED };
+extern void (*es_hook_hold)(es_attempt *attempt, int step);
 extern bool (*es_hook_say)(esv text, bool to_error);
 extern void (*es_hook_settle)(void);
 extern void (*es_hook_keep)(void);

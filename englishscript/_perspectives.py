@@ -151,6 +151,7 @@ def _read_claim_body(c, s, speaker):
     line = s.line
     value_protected = bool(getattr(value, "protected", False)) or private
     protected_from = getattr(value, "protected_from", None) or (f'{K.word} {prop_name}' if private else None)
+    c.note_lasting_roles(getattr(value, "role_deps", frozenset()))
     if (getattr(value, "protected_from", "") or "").startswith("forgettable field "):
         s.fail_span("A forgettable value cannot be retained in an attributed claim.",
                     value.span, teach="privacy")

@@ -78,7 +78,7 @@ def _fresh_name(source: str, base: str) -> str:
 
 
 _BINDING = re.compile(
-    r"(\s*)Let (?:the )?(.+?) be (.+?) with their positions(?:\s+\(([^()]+)\))?\.?\s*", re.IGNORECASE)
+    r"(\s*)Let (?:the )?(.+?) be ((?:(?! for each ).)+?) with their positions(?:\s+\(([^()]+)\))?\.?\s*", re.IGNORECASE)
 
 
 def binds(text):

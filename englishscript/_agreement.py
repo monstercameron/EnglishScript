@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 from fractions import Fraction
 import re
 
+from ._naming import as_call
 from .lexer import EnglishError, _strip_comment, read_source
 
 
@@ -152,7 +153,7 @@ def _parse_block(header, read, decision, lower, upper, second_decision=None, sec
         nested = next(child for child in children if child.children)
         _fail("Agreement wants and preferences cannot contain nested blocks.", nested)
     for child in children:
-        text = child.text.strip()
+        text = as_call(child.text.strip())
         rank = _parse_priority(text, child)
         result_call = _RESULT_CALL.fullmatch(text)
         conflicts_call = _CONFLICTS_CALL.fullmatch(text)
@@ -274,8 +275,8 @@ def extract_agreements(source):
         agreement = by_header[header.number]
         result = solve_agreement(agreement)
         for child in header.children:
-            value = _RESULT_CALL.fullmatch(child.text.strip())
-            conflicts = _CONFLICTS_CALL.fullmatch(child.text.strip())
+            value = _RESULT_CALL.fullmatch(as_call(child.text.strip()))
+            conflicts = _CONFLICTS_CALL.fullmatch(as_call(child.text.strip()))
             if value:
                 target = value.group(2).casefold() if value.group(2) else agreement.decision
                 selected = result.second_value if target == agreement.second_decision else result.value
@@ -463,7 +464,8 @@ def _call(c, s, kind, name, line, kinds, spec, metadata):
     child = next(child for child in s.line.children if child.number == line)
     called = Sentence(child)
     words = name.lower().split()
-    called.i = next(i for i in range(len(called.toks)) if called.toks[i].low == words[0] and i > 2)
+    before = 0 if called.at_word("let") else 2
+    called.i = next(i for i in range(len(called.toks)) if called.toks[i].low == words[0] and i > before)
     toks = [called.next() for _ in words]
     c.check_new_name(called, toks, "a name")
     c.name_is_new(called, " ".join(words), toks[0], local=c.scope is not c.globals)

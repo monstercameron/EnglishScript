@@ -270,6 +270,7 @@ class MarkFlow:
         self.frames = []
         self.deferred = []
         self.claims = []
+        self.after_reactions = []
         self.releasing = []
 
     @property
@@ -467,7 +468,8 @@ class MarkFlow:
     def reaches_real_state(self, marks, line, does="changes real state", value=None):
         """Refuse imagined information at a sentence that changes real state, now or once every body is compiled.
         `does` says what else the sentence does in the real world, such as waiting, and `value` which one it is."""
-        if not marks.may_be_imagined:
+        reactions = frozenset(place for place in marks.deps if place[0] in ("sets off", "fails", "stops"))
+        if not marks.may_be_imagined and not reactions:
             return
         named = f" ({value})" if value else ""
         error = EnglishError(
@@ -476,6 +478,10 @@ class MarkFlow:
         )
         if marks.imagined:
             raise error
+        if reactions:
+            self.after_reactions.append((reactions, error))
+        if not marks.may_be_imagined:
+            return
         self.deferred.append((marks, error))
 
     def check(self, lint=None):

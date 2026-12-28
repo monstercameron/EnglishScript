@@ -60,6 +60,10 @@ def _shape(tokens):
         return None
     links = [index for index, token, depth in _depths(tokens)
              if depth == 0 and index >= 2 and token.is_word("to") and index + 1 < len(tokens)]
+    if (not any(tokens[i + 1].is_word("be", "have", "exist", "contain") for i in links)
+            and any(depth == 0 and index >= 2 and token.is_word("is", "are", "has", "contains")
+                    for index, token, depth in _depths(tokens))):
+        return tokens[1:], None, False, [], True
     if not links:
         return None
     link = next((i for i in links if tokens[i + 1].is_word("be", "have", "exist", "contain")), links[0])

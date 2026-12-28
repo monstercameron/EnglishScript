@@ -5,7 +5,7 @@ from datetime import date as _Date
 from fractions import Fraction
 
 from .lexer import EnglishError
-from . import _marks
+from . import _marks, _outcomes
 from ._marks import ByKind
 from ._allowance import cannot_be_undone, record_charge
 from ._order import ProgramOrder
@@ -94,6 +94,11 @@ def init_policy_state(c):
     c.pc_exit_integrity = None
     c.pc_integrity_deps_stack = []
     c.pc_exit_integrity_deps = (frozenset(), frozenset(), frozenset(), frozenset())
+    c.outcomes = {}
+    c.handled_outcomes = []
+    c.body_starts = 0, 0, 0
+    c.tried_changes = []
+    c.undone_calls = []
     c.try_saw_opinion_stack = []
     c.opinion_globals = {}
     c.opinion_fields = ByKind(lambda asked, stored: c.is_subkind(asked, stored) or c.is_subkind(stored, asked))
@@ -1536,6 +1541,7 @@ def current_pc_integrity_deps(c):
     eg, er, ec, ef = getattr(
         c, "pc_exit_integrity_deps", (frozenset(), frozenset(), frozenset(), frozenset())
     )
+    eg = eg | _outcomes.outcomes_so_far(c)
     if not c.pc_integrity_deps_stack:
         return eg, er, ec, ef
     g, r, k, f = set(eg), set(er), set(ec), set(ef)
@@ -1562,6 +1568,8 @@ def mark_binding_integrity_from_pc(c, binding):
             where = f" on line {ln}" if ln else ""
             default = "a model" if lvl == "opinion" else "a self-report"
             binding.integrity_from = f"{src or default}{where}"
+    if c.tried_changes:
+        c.tried_changes[-1].append(binding)
     pc_g, pc_r, pc_c, pc_f = current_pc_integrity_deps(c)
     if pc_g:
         binding.global_deps = binding.global_deps | pc_g
@@ -1574,6 +1582,8 @@ def mark_binding_integrity_from_pc(c, binding):
 
 
 def record_opinion_write(c, target_kind, key, expr, line_num=0):
+    if target_kind == "field" and c.tried_changes:
+        c.tried_changes[-1].append(key)
     if isinstance(expr, str):
         is_op = True
         src = expr
@@ -1943,6 +1953,10 @@ def check_integrity_graph(c, linting=False):
     unverified_globals = {}
     self_reported_globals = ByKind(c.opinion_fields.related, {
         ("field", key): found for key, found in c.self_reported_fields.items()})
+    _outcomes.check_after_reactions(c, c.lint if linting else None)
+    followed = _outcomes.follow_calls(c)
+    outcomes, strict = _outcomes.settle_outcomes(c), _outcomes.guards_evidence(c)
+    variables = {**c.globals.names, **outcomes}
     all_callables_by_id = c.callables_by_id()
     all_callables = list(all_callables_by_id.values())
 
@@ -2045,7 +2059,7 @@ def check_integrity_graph(c, linting=False):
                 return self_reported_globals[("field", fdep)][0]
         return None
 
-    for slot, b in c.globals.names.items():
+    for slot, b in variables.items():
         if getattr(b, "integrity", "verified") == "opinion":
             opinion_globals.setdefault(slot, (b.integrity_from or b.name, 0))
         elif getattr(b, "integrity", "verified") == "unverified":
@@ -2073,6 +2087,19 @@ def check_integrity_graph(c, linting=False):
                 return op
         return None
 
+    def _find_opinion(gdeps, fdeps, cdeps):
+        for dep in in_order(gdeps):
+            if dep in opinion_globals:
+                return opinion_globals[dep][0]
+        for fd in in_order(fdeps):
+            if fd in opinion_fields:
+                return opinion_fields[fd][0]
+        for cid in in_order(cdeps):
+            found = _callable_opinion(cid)
+            if found is not None:
+                return found
+        return None
+
     def _find_self_reported(gdeps, fdeps, cdeps):
         for dep in in_order(gdeps):
             if dep in self_reported_globals:
@@ -2089,8 +2116,20 @@ def check_integrity_graph(c, linting=False):
     changed = True
     while changed:
         changed = False
-        for slot, b in c.globals.names.items():
-            if slot not in opinion_globals:
+        for place, told in followed.items():
+            if place not in self_reported_globals:
+                reported = next((found for deps in told if (found := _find_self_reported(*deps))), None)
+                if reported is not None:
+                    self_reported_globals[place] = (reported, 0)
+                    changed = True
+            known, key = (opinion_fields, place[1]) if place[0] == "field" else (opinion_globals, place)
+            if strict and not (known.has(key) if known is opinion_fields else key in known):
+                judged = next((found for deps in told if (found := _find_opinion(*deps))), None)
+                if judged is not None:
+                    known[key] = (judged, 0)
+                    changed = True
+        for slot, b in variables.items():
+            if slot not in opinion_globals and (strict or slot not in outcomes):
                 found = None
                 for dep in in_order(b.global_deps):
                     if dep in opinion_globals:
@@ -2107,7 +2146,7 @@ def check_integrity_graph(c, linting=False):
                         if found is not None:
                             break
                 if found is not None:
-                    opinion_globals[slot] = (found, 0)
+                    opinion_globals[slot] = (_outcomes.said_of_outcome(slot, found), 0)
                     changed = True
             if slot not in unverified_globals and slot not in opinion_globals:
                 ufound = None
@@ -2140,7 +2179,7 @@ def check_integrity_graph(c, linting=False):
                         if reported is not None:
                             break
                 if reported is not None:
-                    self_reported_globals[slot] = (reported, 0)
+                    self_reported_globals[slot] = (_outcomes.said_of_outcome(slot, reported), 0)
                     changed = True
         for relation in (each for group in c.relations.values() for each in group):
             if relation.key not in opinion_globals:
@@ -2438,19 +2477,6 @@ def check_integrity_graph(c, linting=False):
     c.opinion_fields.update(opinion_fields)
     errors = []
 
-    def _find_opinion(gdeps, fdeps, cdeps):
-        for dep in in_order(gdeps):
-            if dep in opinion_globals:
-                return opinion_globals[dep][0]
-        for fd in in_order(fdeps):
-            if fd in opinion_fields:
-                return opinion_fields[fd][0]
-        for cid in in_order(cdeps):
-            found = _callable_opinion(cid)
-            if found is not None:
-                return found
-        return None
-
     def _find_unverified(gdeps, cdeps):
         for dep in in_order(gdeps):
             if dep in unverified_globals:
@@ -2598,6 +2624,19 @@ def check_integrity_graph(c, linting=False):
                     call_line, vtok.col, max(1, len(vtok.text)), teach="evidence",
                 ))
                 break
+
+    ran = [(targets, deps, f'Calling "{getattr(targets[0], "verb", "this")}" here depends on', line)
+           for _, targets, deps, _, _, _, line, _ in c.e5_pc_call_sites if targets]
+    ran += [((body,), deps, "This reaction runs because of", line) for body, deps, line in _outcomes.reactions_set_off(c)]
+    for targets, (globals_, _, called, fields), why, line in ran:
+        report = _find_self_reported(globals_, fields, called)
+        found = report and next((each for target in targets for proc in _collect_reachable_procs(c, target)
+                                 for each in getattr(proc, "unconfirmed_establishes", ())), None)
+        if found:
+            errors.append(EnglishError(
+                f'{why} {report} (self-reported evidence), so it cannot establish {found[0]} without '
+                '", confirmed by <actor>".', line, line.indent, max(1, len(line.text.strip())), teach="evidence",
+            ))
 
     for called_procs, fails_establishes, fails_policy_writes in getattr(c, "try_opinion_calls", ()):
         op_fail_proc = None

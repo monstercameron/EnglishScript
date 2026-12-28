@@ -2301,28 +2301,30 @@ def _emit_sym_steps(
             q_expr = _emit_sym_val(step.question_expr, env_map, self_var, compiler=compiler, line=sline) if step.question_expr is not None else json.dumps(str(step.question_text or ""))
             s_expr = _emit_sym_val(step.subject_expr, env_map, self_var, compiler=compiler, line=sline) if step.subject_expr is not None else "void 0"
             choices_js = json.dumps(list(step.cset.choices)) if getattr(step, "cset", None) is not None else "void 0"
+            reply = f"_jr{len(out)}"
             out.append(
-                f"{indent}const _jr = await callAiProxy({proxy_lit}, "
+                f"{indent}const {reply} = await callAiProxy({proxy_lit}, "
                 f"{{ mode: 'judge', question: {q_expr}, subject: {s_expr}, choices: {choices_js} }}, w.strands.signal());"
             )
             if step.slot:
                 seen_locals.add(str(step.slot).lower())
-                out.append(f"{indent}w.setVar({json.dumps(str(step.slot))}, _jr.answer);")
+                out.append(f"{indent}w.setVar({json.dumps(str(step.slot))}, {reply}.answer);")
             if step.lslot:
                 seen_locals.add(str(step.lslot).lower())
-                out.append(f"{indent}w.setVar({json.dumps(str(step.lslot))}, Rat.from(_jr.likelihood));")
+                out.append(f"{indent}w.setVar({json.dumps(str(step.lslot))}, Rat.from({reply}.likelihood));")
         elif isinstance(step, prover.SAsk):
             if step.source == "model":
                 proxy_lit = json.dumps(ai_proxy or "/api/ai")
                 prompt_js = json.dumps(str(step.prompt or ""))
                 shape_js = json.dumps({"type": str(step.type_ or "text")})
+                reply = f"_ar{len(out)}"
                 out.append(
-                    f"{indent}const _ar = await callAiProxy({proxy_lit}, "
+                    f"{indent}const {reply} = await callAiProxy({proxy_lit}, "
                     f"{{ mode: 'model', question: {prompt_js}, shape: {shape_js} }}, w.strands.signal());"
                 )
                 if step.slot:
                     seen_locals.add(str(step.slot).lower())
-                    out.append(f"{indent}w.setVar({json.dumps(str(step.slot))}, _ar.answer);")
+                    out.append(f"{indent}w.setVar({json.dumps(str(step.slot))}, {reply}.answer);")
             else:
                 _fail_unsupported_web(
                     'Interactive "Ask" prompts are not supported in --build-web. Use --build-hybrid or --build-app instead.',
@@ -2340,16 +2342,17 @@ def _emit_sym_steps(
                 out_types = {out_name: _sent_type(compiler, out_type, out_name, sline, reply=True)
                              for out_name, _, out_type in meta["outputs"]}
                 key_js = _emit_sym_val(meta["key_sym"], env_map, self_var, compiler=compiler, line=sline) if meta.get("key_sym") is not None else "void 0"
+                reply = f"_cr{len(out)}"
                 out.append(
-                    f"{indent}const _cr = await w.crossPlace({json.dumps(meta['to_place'])}, "
+                    f"{indent}const {reply} = await w.crossPlace({json.dumps(meta['to_place'])}, "
                     f"{json.dumps(meta['crossing_id'])}, {{{', '.join(in_pairs)}}}, {json.dumps(out_types)}, {key_js});"
                 )
                 for out_name, out_slot, _ in meta["outputs"]:
                     ref = env_map.get(str(out_slot))
                     if ref:
-                        out.append(f"{indent}{ref} = _cr[{json.dumps(out_name)}];")
+                        out.append(f"{indent}{ref} = {reply}[{json.dumps(out_name)}];")
                     else:
-                        out.append(f"{indent}w.setVar({json.dumps(str(out_slot))}, _cr[{json.dumps(out_name)}]);")
+                        out.append(f"{indent}w.setVar({json.dumps(str(out_slot))}, {reply}[{json.dumps(out_name)}]);")
             else:
                 out.extend(_emit_opaque_line(step, env_map, self_var, indent))
         else:
@@ -2445,6 +2448,14 @@ def _parse_reaction_header(line_text: str) -> tuple[str | None, str | None, str,
     if article:
         return subject_key, None, adj.lower(), neg is None
     return None, subject_key, adj.lower(), neg is None
+
+
+def _number_files_by_order(compiler, text: str) -> str:
+    """A private name carries the number of its file, which counts every file this process has ever read. In a page it
+    is the file's place in the program, so that a program always gives the same page."""
+    units = dict.fromkeys((compiler.main, *compiler.chapters.values(), *compiler.library_units.values()))
+    order = {str(unit.number): str(at) for at, unit in enumerate(units)}
+    return re.sub(r"(?<!\\)\\u0000(\d+)", lambda found: "\\u0000" + order.get(found[1], found[1]), text)
 
 
 def _compile_web_app_js(program, world, *, ai_proxy: str | None = None, place_peers: dict[str, str] | None = None) -> str:
@@ -2639,8 +2650,8 @@ def _compile_web_app_js(program, world, *, ai_proxy: str | None = None, place_pe
         "  w.settle();\n"
         "  if (mount != void 0) w.mount(mount);\n"
         "  if (typeof window !== 'undefined') {\n"
-        "    window.addEventListener('hashchange', () => { const next = normalizeRoute(window.location.hash); if (next !== w.route) void w.navigate(next, false); });\n"
-        "    const initialRoute = normalizeRoute(window.location.hash); if (initialRoute !== w.route) void w.navigate(initialRoute, false);\n"
+        "    window.addEventListener('hashchange', () => { const next = normalizeRoute(window.location.hash); void w.event(() => next !== w.route ? w.navigate(next, false) : void 0); });\n"
+        "    const initialRoute = normalizeRoute(window.location.hash); if (initialRoute !== w.route) void w.event(() => w.navigate(initialRoute, false));\n"
         "  }\n"
         "  return w;\n"
         "}\n"
@@ -2649,7 +2660,7 @@ def _compile_web_app_js(program, world, *, ai_proxy: str | None = None, place_pe
         "  if (_root != void 0) boot(_root);\n"
         "}\n"
     )
-    return runtime_core + "\n\n" + "\n\n".join(extra_parts)
+    return _number_files_by_order(program.compiler, runtime_core + "\n\n" + "\n\n".join(extra_parts))
 
 
 _WEB_APP_RUNTIME_JS = r'''const _STR_KIND = typeof "";
@@ -3086,6 +3097,8 @@ export class World {
     this.containerLooks = new Set(data.containerLooks || []);
     this.output = [];
     this.placePeers = Object.assign({}, PLACE_PEERS, (typeof globalThis !== "undefined" && globalThis.__PLACE_PEERS__) || {});
+    this._events = [];
+    this._inEvent = false;
     this._tryStack = [];
     this._trySeq = 0;
     this._runId = "";
@@ -3593,6 +3606,20 @@ export class World {
     }
   }
 
+  async event(fn) {
+    this._events.push(fn);
+    if (this._inEvent) return;
+    this._inEvent = true;
+    while (this._events.length > 0) {
+      try {
+        await this._events.shift()();
+      } catch (err) {
+        void Promise.reject(err);
+      }
+    }
+    this._inEvent = false;
+  }
+
   async act(thing, adj, mutateFn) {
     if (mutateFn) mutateFn();
     for (const r of this.reactions) {
@@ -3684,32 +3711,35 @@ export class World {
       el = document.createElement("button");
       el.setAttribute("type", "button");
       el.addEventListener("click", () => {
-        this.act(thing, "pressed", () => this.setMark(thing, "pressed", true));
+        void this.event(() => this.act(thing, "pressed", () => this.setMark(thing, "pressed", true)));
       });
     } else if (k === "field") {
       el = document.createElement("input");
       el.setAttribute("type", "text");
       el.addEventListener("input", () => {
-        this.act(thing, "changed", () => {
-          this.setField(thing, "wording", el.value);
+        const typed = el.value;
+        void this.event(() => this.act(thing, "changed", () => {
+          this.setField(thing, "wording", typed);
           this.setMark(thing, "changed", true);
-        });
+        }));
       });
       el.addEventListener("keydown", ev => {
         if (ev.key === "Enter") {
-          this.act(thing, "entered", () => {
-            this.setField(thing, "wording", el.value);
+          const typed = el.value;
+          void this.event(() => this.act(thing, "entered", () => {
+            this.setField(thing, "wording", typed);
             this.setMark(thing, "entered", true);
-          });
+          }));
         }
       });
     } else if (k === "editor") {
       el = document.createElement("textarea");
       el.addEventListener("input", () => {
-        this.act(thing, "changed", () => {
-          this.setField(thing, "wording", el.value);
+        const typed = el.value;
+        void this.event(() => this.act(thing, "changed", () => {
+          this.setField(thing, "wording", typed);
           this.setMark(thing, "changed", true);
-        });
+        }));
       });
     } else if (k === "toggle" || k === "checkbox") {
       el = document.createElement("label");
@@ -3720,10 +3750,11 @@ export class World {
       el.appendChild(box);
       el.appendChild(span);
       box.addEventListener("change", () => {
-        this.act(thing, "changed", () => {
-          this.setMark(thing, "checked", box.checked);
+        const checked = box.checked;
+        void this.event(() => this.act(thing, "changed", () => {
+          this.setMark(thing, "checked", checked);
           this.setMark(thing, "changed", true);
-        });
+        }));
       });
     } else if (k === "link") {
       el = document.createElement("a");

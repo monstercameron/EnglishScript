@@ -197,6 +197,7 @@ Changing a list:
 | `Add <value> to <list>.` | Puts the value at the end. |
 | `Add each of <list> to <list>.` | Puts the items of the first at the end of the second, one at a time, in order. It is the same as `For each` over the first with `Add` inside, so the same privacy and other checks apply. |
 | `Remove <value> from <list>.` | Takes out the first item equal to it. If there is none, nothing happens. |
+| `Remove each of <list> from <list>.` | Takes each item of the first out of the second, one at a time. It is the same as `For each` over the first with `Remove` inside. |
 | `Set item <number> of <list> to <value>.` | Replaces that item. If there is no such item, that is a problem a `Try` can recover from (section 8.5). |
 
 - The list is a variable, or a list property of a thing (`Add Goblet to Gawain's trophy shelf.`). Whether `Add` puts an item on the end of a list or adds up a number is decided by the type of what is added to, which is always known. `Remove <value> from <list>.` is told from `Remove <thing>.` (section 7.5) by its `from`.
@@ -1199,8 +1200,9 @@ A filter keeps some of the things. There are three, and they are the same wherev
 | `where <condition>` | for which the condition is so | `treasures where its worth is more than the cap` |
 | `that is`, `that are`, with or without `not`, and one adjective of the kind | the adjective is, or is not, true of | `stalls that are not lit` |
 
-- Several `whose` filters are joined with `and whose`, and a thing must pass them all (`For each cell whose row is 1 and whose column is 2:`). `and whose` may also follow `that is`. For either of two, write `where`.
-- Inside `where`, `it`, `its` and `the <kind>` mean the thing being tried. `where each <word> <condition>` gives it a name, and a loop or a `for each` that names its thing uses that name.
+- Several `whose` filters are joined with `and whose`, and a thing must pass them all (`For each cell whose row is 1 and whose column is 2:`). `and` joins filters of different sorts as well: `whose worth is more than $1 and that are lit`, `that are lit and whose worth is more than $1`. For either of two, write `where`.
+- `whose` asks about a property of the thing itself. To go on from it, write `where`: `where the customer's sponsor's balance is more than $1`.
+- Inside `where`, `it`, `its` and `the <kind>` mean the thing being tried. In `where each <word> <condition>` the condition begins with the word, which names the thing (`where each c's balance is more than $1`), and a loop or a `for each` that names its thing uses that name.
 - Where one thing at a time is meant (`For each`, `every`, `no`, `at least one`, `there is a`, `each` after `of`), write `that is`. Where several are meant, write `that are`. The other is refused with the right one.
 - A group takes these filters in `the number of`, in the `total`, `average`, `largest`, `smallest` and `median` of a property, in `the <property> of each <kind>`, before `with the largest`, after `in order of` in either order, after `the first of` and `the last of`, where a list is wanted, in every form of `For each`, after `every`, `no`, `at least one` and `there is a`, in `Keep a ... for each`, in the cases of an `Example`, in `Pick from`, in the limits of `Find`, and after a relationship phrase such as `the number of devices Alice owns`.
 - The trigger of `Whenever` takes no filter: name the kind, and test the rest underneath with `If`. One thing is picked with `of`, as in `the first of all stalls that are lit`, not `the first stall`.
@@ -2414,7 +2416,7 @@ the problem is [not] a | an <kind of problem>
 - **A program's own kinds.** `A missing move is a kind of problem.`, at the top level of a file, names a kind of problem of the program's own. Its name is words, with `a` or `an` before it, and it is used with the same article. `Fail because of a missing move, saying "..."` raises one, with that text as `the problem` (without `saying`, the text is the kind's name: `A missing move.`). Each such kind is a kind of `a failure`: `the problem is a failure` holds for it, and a clause for `a failure` catches it. Only a program's own kinds can be raised: the language's own kinds in the table below are raised only by the language. A kind of problem is shared between chapters like any other name (section 9.6).
 - These names are set aside for kinds of problem the language raises (section 9.4), so no program can name a kind of problem so: `no web`, `a missing page`, `a refused request` and `a failed request`. Nor can a program's own kind start with `no`, or take a name of the table below.
 - **A time limit.** `Try within 20 seconds:` is a `Try` whose block is abandoned, at the wait it has reached, once the time is up; the problem is `a timeout`. `Try while <condition>:` tests the condition when the block starts and each time its work comes back from a wait (section 12.2), and abandons the block there once the condition no longer holds; the problem is `an interruption`. The condition is not watched in between: a long `Wait`, or a person slow to answer, is not cut short. It reads the world as other strands see it. The two go together: `Try within 20 seconds while Talk's phase is waiting:`. If the time is up at the same wait at which the condition fails, the problem is `an interruption`. These two problems belong to the `Try` that raised them: a `Try` inside its block does not catch them, though its `Either way:` still runs. `within` is not reserved: it is read so only straight after `Try`.
-- **Held changes.** In a program that starts strands (section 12: `Meanwhile`, `At the same time`, `Whichever` or `Every`, or a library that keeps the program going, as a page does), a `Try` whose block may wait holds its changes: its own sentences see them, and no other strand does until the block ends well. A reaction set off inside the block behaves as if its sentences were written there: it runs at once, what it changes is held with the rest, what it reads is read by the `Try`, and what it says or does outside stays. A reaction that asks, waits or needs stillness is the exception: it starts only after the changes of the outermost held block are applied, sees them as applied, and never starts if a block on the way fails. A kept value is worked out again each time the block goes on after a wait, so the block sees what its own changes make of it. A `Whenever everything has settled:` block does not run for what is only held: it runs once the changes are applied, and never for changes that are dropped. Held changes are applied at once, as one step, and the rules are checked. No reaction that has already run for a thing runs for it again then; one that only the block's changes and another strand's together set off runs at that point. If a rule would be broken, nothing is applied, and the `Try` has failed with `a broken rule`. If the block fails, or is abandoned, its held changes are dropped. A held change to part of a value is kept as what it did, so it joins what other strands did in between: an `Add` or `Subtract` of a number as the amount; an `Add` or `Remove` on a list, set or queue, `Set item`, `Set the entry`, `Add ... to the entry` and `Remove the entry` as that item or entry. This holds for properties and for top-level variables. A held `Set` of a whole value writes its value, and of two `Set`s of the same item or entry the later wins. Where the two changes can't both be kept, the `Try` fails, saying it could clash over that property or variable, and nothing of it is applied: an entry one changed and the other removed; an item taken by position (`Remove the first item`, `Take the first of`, `Remove item 2`) or a record that is no longer there; a `Set item` whose item has been removed or moved; a change to a thing another strand removed, or putting such a thing in a list. `Remove "a" from` a list or set that another strand has already removed it from does nothing, as it would without the wait. Obligations and histories join entry by entry: the obligations of both strands stand, and an event or historical entry that both recorded alike is kept once; a reused event identity, two events at the same time and sequence, or another new historical entry for the same thing is a clash. A `Try` inside a held block keeps its changes in the outer block's held set, and so do the strands that block starts: they see what it has changed, a race's winner adds its changes to the block's, and all of them are applied or dropped with it. Anything said or done outside stays, and so does the charge of a verb that said or did it. A `Try` whose block can't wait, or in a program with no other strands, works as described above; there too, a reaction that goes on by itself never does if the block fails. A deadline that passes while a `Try` waits is not part of the block: the obligation made before the `Try` stays overdue, and what `Whenever an obligation becomes overdue:` changed stays, when the block fails too, so the reaction runs once. A program that records obligations holds a waiting `Try`'s changes even if it starts no strands, so the clock and its reactions don't see what may be dropped. An obligation the block itself makes is dropped with it.
+- **Held changes.** In a program that starts strands (section 12: `Meanwhile`, `At the same time`, `Whichever` or `Every`, or a library that keeps the program going, as a page does), a `Try` whose block may wait holds its changes: its own sentences see them, and no other strand does until the block ends well. A reaction set off inside the block behaves as if its sentences were written there: it runs at once, what it changes is held with the rest, what it reads is read by the `Try`, and what it says or does outside stays. A reaction that asks, waits or needs stillness is the exception: it starts only after the changes of the outermost held block are applied, sees them as applied, and never starts if a block on the way fails. A kept value is worked out again each time the block goes on after a wait, so the block sees what its own changes make of it. A `Whenever everything has settled:` block does not run for what is only held: it runs once the changes are applied, and never for changes that are dropped. Held changes are applied at once, as one step, and the rules are checked. No reaction that has already run for a thing runs for it again then; one that only the block's changes and another strand's together set off runs at that point. If a rule would be broken, nothing is applied, and the `Try` has failed with `a broken rule`. If the block fails, or is abandoned, its held changes are dropped. A held change to part of a value is kept as what it did, so it joins what other strands did in between: an `Add` or `Subtract` of a number as the amount; an `Add` or `Remove` on a list, set or queue, `Set item`, `Set the entry`, `Add ... to the entry` and `Remove the entry` as that item or entry. This holds for properties and for top-level variables. A held `Set` of a whole value writes its value, and of two `Set`s of the same item or entry the later wins. Where the two changes can't both be kept, the `Try` fails, saying it could clash over that property or variable, and nothing of it is applied: an entry one changed and the other removed; an item taken by position (`Remove the first item`, `Take the first of`, `Remove item 2`) or a record that is no longer there; a `Set item` whose item has been removed or moved; a property that a `Simulate` in the block worked out and another strand has changed since, as it was worked out from what was there; a change to a thing another strand removed, or putting such a thing in a list. `Remove "a" from` a list or set that another strand has already removed it from does nothing, as it would without the wait. Obligations and histories join entry by entry: the obligations of both strands stand, and an event or historical entry that both recorded alike is kept once; a reused event identity, two events at the same time and sequence, or another new historical entry for the same thing is a clash. A `Try` inside a held block keeps its changes in the outer block's held set, and so do the strands that block starts: they see what it has changed, a race's winner adds its changes to the block's, and all of them are applied or dropped with it. Anything said or done outside stays, and so does the charge of a verb that said or did it. A `Try` whose block can't wait, or in a program with no other strands, works as described above; there too, a reaction that goes on by itself never does if the block fails. A deadline that passes while a `Try` waits is not part of the block: the obligation made before the `Try` stays overdue, and what `Whenever an obligation becomes overdue:` changed stays, when the block fails too, so the reaction runs once. A program that records obligations holds a waiting `Try`'s changes even if it starts no strands, so the clock and its reactions don't see what may be dropped. An obligation the block itself makes is dropped with it.
 - `Either way:` may follow the `If that fails:` block, at the same indent. Its block is carried out after the `Try` and its `If that fails:`, whether the `Try` failed or not, and however they end: normally, by a problem that goes on out of `If that fails:`, or by `Stop.`, `Skip`, `Stop repeating.` or `The answer is` leaving them. It is not carried out when the program is ending (`End the program.`, or a problem that always ends the program). A problem inside `Either way:` is an ordinary problem at that point. `either` is not reserved: it is read this way only at the start of a sentence followed by `way`.
 - **A failed `Try` leaves the world as it was.** Every change its block made is undone: to properties, to stored adjectives, to variables that existed before the `Try`, and to which things exist, including changes made by verbs it used and by reactions it set off (section 9.5). What was said, asked or written to a file stays. Putting things back does not set off reactions.
 - Inside `If that fails:`, `the problem` is text saying what went wrong. It means nothing anywhere else.
@@ -4950,7 +4952,7 @@ A **value record** is an immutable, garbage-collected value with named typed fie
 
 - Single-line form: `A <name> [(plural <plural>)] is a record with <fields>.`
 - Block form: `A <name> [(plural <plural>)] is a record with:` followed by indented field lines ending in periods.
-- Construction and update: `a <record> whose <field> is <val> [and whose ...]` and `a copy of <record> whose <field> is <val> [and whose ...]`. Nested `whose` expressions must be wrapped in brackets `(...)`.
+- Construction and update: `a <record> whose <field> is <val> [and whose ...]` and `a copy of <record> whose <field> is <val> [and whose ...]`. Nested `whose` expressions must be wrapped in brackets `(...)`. Either form can be written wherever a value can stand, with or without brackets: after `Let`, `Set`, `Add ... to` and `Remove ... from`, in a list, set or map, as an input of a verb or a worked-out value, in an answer and on either side of a comparison. A thing is not a value of this kind: it is made only by `There is a new ...` or as the whole value of `Let`.
 - Records support read-only field access (`p's x`), worked-out properties, worked-out `when` adjectives, `in [reverse] order of <field>`, `the <field> of each <record> in <list>`, hashing (as map keys and set items), `the json of` / `from json as`, `Judge` / `Ask the model`, and System 3 proofs.
 
 ```englishscript
@@ -5400,10 +5402,10 @@ The following forms are part of EnglishScript itself and need no header. The hea
 
 | Form | What it does |
 | --- | --- |
-| `Expect X to be Y.`, `to have`, `to contain`, `to exist`, `not to` | The same check as `For example, X is Y.` |
+| `Expect X to be Y.`, `Expect X is Y.`, `to have`, `to contain`, `to exist`, `not to` | The same check as `For example, X is Y.` |
 | `Expect what is said to be "Hello".` | In an `Example`, checks everything said since its first sentence (section 7.4) |
 | `Expect that to fail.`, `because "..."` | In an `Example`, checks that the sentence just above fails (section 7.4) |
-| `Require X to be Y.` | Fails with `Requirement failed: ...` unless the whole condition holds |
+| `Require X to be Y.`, `Require X is Y.` | Fails with `Requirement failed: ...` unless the whole condition holds |
 | `a tally of moods`, `the count of glads in t`, `Set`, `Add`, `Subtract` that count | A map from a choice to a whole number of at least 0, reading 0 where nothing was counted |
 | `the only one of the xs, if any` | `the first of xs`, failing if the list has more than one; not in `While`, `Otherwise if` or a definition |
 | `Change only the thing's field.` | `This verb changes only ...` |
@@ -5413,7 +5415,7 @@ The following forms are part of EnglishScript itself and need no header. The hea
 | `To ..., giving a result (T):`, `Set the result to v.` | A returning verb; `Stop.` and the end of the verb give the result |
 | `Do a thing, giving the total.` | `Do a thing and let the total be the result.` |
 | `Tin's area`, `its area` | The worked-out value `the area of` that thing, when no property has the name |
-| `queue of T`, `Add x to the back of q.`, `Take the first of q as item.` | A list read first in, first out |
+| `queue of T`, `Add x to the back of q.`, `Take the first of q and let item be the item.` (or `as item.`) | A list read first in, first out |
 | `from 1 through 5`, `of at least 1` | `between 1 and 5`, `that is at least 1` |
 | `A dragon has:` with one indented property on each line | The same properties in `has` sentences |
 | `When the program starts:`, `Section Name.` | The starting block and a heading in a file |
@@ -5431,7 +5433,7 @@ A crew size is a whole number of at least 1.
 Let size (crew size) be 3.
 Let waiting be an empty queue of text.
 Add "Ada" to the back of waiting.
-Take the first of waiting as person.
+Take the first of waiting and let person be the item.
 Expect person to be "Ada".
 Require "a fishing permit".
 #> a fishing permit
@@ -5616,7 +5618,7 @@ A question is asked in the words it was written with: `Who has the say over a lo
 
 #### Checks, examples, and explicit failure
 
-`Require` states what must be true before an action proceeds. If the requirement fails, the action stops with a readable reason. `Expect` checks a condition when the program runs. A failed expectation raises a recoverable problem. `Example "<name>":` defines a named scenario. Each scenario starts from a fresh world and uses the same program definitions. `program.test_examples()` reports whether each expectation held. These examples check selected cases. They do not prove a rule for every possible input.
+`Require` states what must be true before an action proceeds. If the requirement fails, the action stops with a readable reason. `Expect` checks a condition when the program runs. A failed expectation stops the program, even inside a `Try:`. `Example "<name>":` defines a named scenario. Each scenario starts from a fresh world and uses the same program definitions. `program.test_examples()` reports whether each expectation held. These examples check selected cases. They do not prove a rule for every possible input.
 
 `On return:` checks an action's exit state, including an early `Stop.`. Expectations can compare values with the state at entry, such as requiring a value to be unchanged or increased by an amount. `Finish with:` applies a short list of updates together. Each update uses the values from the start of the block. `Expect` and `Leave` check the resulting state. The block cannot contain nested control flow or another early exit.
 
@@ -5726,7 +5728,7 @@ Say "{found's amount's value}|{found's amount's passage}|{found's amount's start
 
 The test model returns `$250` with `$250.00` as its passage at offsets 21 through 27. The program says `$250|$250.00|21|27`. A present field carries sealed `provenance` with an `origin` and both offsets. The origin is `sha256:` followed by the SHA-256 digest of the full source text encoded as UTF-8. It identifies the text without authenticating its author. An absent field has `nothing` for its value and evidence. A private source cannot be extracted, and a private extracted field cannot be sent to another model.
 
-**Role views (1.16)** create a typed record that contains only the fields named in the view. A field omitted from the view is not available through that value. A view may show a private field, or one worked out from it, but naming a role does not release it: the field stays private inside the view, and so does the whole view when it is sent anywhere. `may never reveal its <property>` refuses a view that shows the property or anything worked out from it. The rule holds in every view of the same name of that kind, of a broader kind and of a narrower one, since each can show one of the same things.
+**Role views (1.16)** create a typed record that contains only the fields named in the view. A field omitted from the view is not available through that value. A view can't show a forgettable field or one worked out from it. A view may show a private field, or one worked out from it, but naming a role does not release it: the field stays private inside the view, and so does the whole view when it is sent anywhere. `may never reveal its <property>` refuses a view that shows the property or anything worked out from it. The rule holds in every view of the same name of that kind, of a broader kind and of a narrower one, since each can show one of the same things.
 
 ```englishscript
 An order has a code (text), a total (money), and a private cost (money).
@@ -6197,7 +6199,7 @@ This works for a number, or for a record of numbers and text, with linear constr
 
 #### Weigh likely outcomes before choosing
 
-`Imagine <what> over <n> days:` states what a choice costs today, what each later event costs or contributes, and how likely each combination of events is. `Call the forecast <name>.` names the result.
+`Imagine <what> over <n> days:` states what a choice costs today, what each later event costs or contributes, and how likely each combination of events is. `Let <name> be the forecast.` names it, as `and let <name> be the result` names what a verb gives. `Call the forecast <name>.` is accepted too, and in the other sentences of this kind: `Let <name> be the recommendation.` in a `Compare`, `Let <name> be the result.` and `Let <name> be the conflicts.` in an agreement.
 
 ```englishscript-standalone
 Use structured English.
@@ -6210,7 +6212,7 @@ Imagine declining the upgrade over 90 days:
     20% return with one contact.
     20% have one contact without a return.
     20% have neither.
-  Call the forecast standard service.
+  Let standard service be the forecast.
 Imagine granting the upgrade over 90 days:
   Spend $8 today.
   Within 7 days, each contact costs $5.
@@ -6220,17 +6222,17 @@ Imagine granting the upgrade over 90 days:
     10% return with one contact.
     10% have one contact without a return.
     10% have neither.
-  Call the forecast express service.
+  Let express service be the forecast.
 Say the expected contribution of standard service.
 Say the expected contribution of express service.
 Say the worst contribution of express service.
 Say the loss chance of express service.
 Compare standard service and express service over 90 days:
   Spend at most $8 today.
-  Prefer the greatest expected contribution.
-  When tied, prefer the lower cost today.
+  Prefer the largest expected contribution.
+  When tied, prefer the smallest cost today.
   If still tied, ask for review.
-  Call the recommendation the preferred service.
+  Let the preferred service be the recommendation.
 Say the choice of the preferred service or else "review".
 #> $28
 #> $31
@@ -6248,6 +6250,7 @@ Say the choice of the preferred service or else "review".
 
 `Compare <forecast> and <forecast> over <n> days:` chooses between forecasts over the same days in the same currency. Its `choice` is the winner's name, or `nothing` when none may be chosen; `reason` shows each option and why any was left out.
 
+- `Prefer the largest expected contribution.` (or `net contribution`) says what counts, and `When tied, prefer the smallest cost today.` breaks a tie. `greatest` and `lower` are accepted too.
 - `Require every outcome to have a <event>.` or `to have no <event>.` rules an option out if any outcome with a chance above 0 breaks it, however good its average.
 - `Spend at most <money> today.` rules out options that cost more, whatever they are expected to earn later.
 - An incomplete forecast makes the whole answer `nothing`, since its value isn't known.
@@ -6264,18 +6267,18 @@ Imagine declining the upgrade over 90 days:
   Consider these outcomes:
     60% have a return.
     40% have nothing.
-  Call the forecast standard service.
+  Let standard service be the forecast.
 Imagine granting the upgrade over 90 days:
   Spend $8 today.
   Within 90 days, a return contributes $50.
   Consider these outcomes:
     the express return rate have a return.
     (100% - the express return rate) have nothing.
-  Call the forecast express service.
+  Let express service be the forecast.
 Compare standard service and express service over 90 days:
-  Prefer the greatest expected contribution.
-  When tied, prefer the lower cost today.
-  Call the recommendation the preferred service.
+  Prefer the largest expected contribution.
+  When tied, prefer the smallest cost today.
+  Let the preferred service be the recommendation.
 Explain when the choice of the preferred service changes as the express return rate varies from 60% to 90%, and let the turning point (text) be the explanation.
 Say the turning point.
 #> The choice turns at 76% of the express return rate: standard service below it and express service above it. At exactly 76% the best are worth $30 and the choice is standard service; the lower side includes equality. Only the chances written with it vary; everything else is held as stated.
@@ -6469,7 +6472,7 @@ The claim holds under one named assumption, `provider limits`: every model provi
 
 #### Distinguish a report from verified evidence
 
-In `Ask "What is your ID?" and let claim (self-reported evidence of text) be the reply.`, the variable `claim` holds what the person told you. Copying it or returning it from a helper supplies no additional evidence. Neither does storing it in a property, an adjective or a thing's name, or deciding by it whether to store something there. A helper called only because the claim matched cannot use that match to establish a verified identity. A format check can confirm how an ID is written. It cannot confirm whose ID it is.
+In `Ask "What is your ID?" and let claim (self-reported evidence of text) be the reply.`, the variable `claim` holds what the person told you. Copying it or returning it from a helper supplies no additional evidence. Neither does storing it in a property, an adjective or a thing's name, or deciding by it whether to store something there. A helper called only because the claim matched cannot use that match to establish a verified identity. The same holds when the claim decides whether a sentence in a `Try:` fails: what `If that fails:` does, what comes after that sentence in the block, and what is put back all tell what was claimed. Opinions and imagined values are followed the same way. A format check can confirm how an ID is written. It cannot confirm whose ID it is.
 
 #### Keep a customer notice to the decision
 
@@ -8198,7 +8201,7 @@ The value has these properties: `chance` (percent, if any), `mean` (money, if an
 An estimate takes the records and their entry days as written, and its `assumption` says so. To check that against an earlier review made in the same run, add this sentence to the later one:
 
 ```text
-  List what arrived since the first review as the arrivals.
+  List what arrived since the first review and let the arrivals be the list.
 ```
 
 `the arrivals` then lists the records entered after the first review was known, up to this one's date, that fall in a case's window. The later review's `changes` counts them and the cases that have been added, and says whether the first review would still come out the same. If it would not, a case or record dated before it was added, removed or given another date after it was made. Both reviews must follow the same cases for as long, and look for and average the same records.
@@ -8225,7 +8228,7 @@ There is a person called Alice whose note is "private".
 Forget Alice's note.
 ```
 
-The field becomes `nothing`. Once forgotten, the field cannot be filled again, even if a surrounding `Try` rolls back. A forgettable field can only be copied straight into another forgettable field, and it can't be shown, sent or made historical. This guarantee concerns live, controlled program storage. It says nothing about external systems or earlier exports.
+The field becomes `nothing`. Once forgotten, the field cannot be filled again, even if a surrounding `Try` rolls back. A forgettable field can only be copied straight into another forgettable field, and it can't be shown, sent or made historical. A verb or worked-out value may be handed one to read and decide by, but not if it could show, store, send or pass on what it was handed, or if it may be rewritten or comes from a library. A role view can't show it or anything worked out from it, since `Forget` can't reach a copy kept there. This guarantee concerns live, controlled program storage. It says nothing about external systems or earlier exports.
 
 Forgetting a field also forgets every copy made from it, including copies of copies and copies of an earlier value:
 
@@ -8573,15 +8576,15 @@ Find agreement for delivery day from 1 through 14:
   Alice prefers the smallest delivery day.
   Bob prefers the largest delivery day.
   Balance everyone's preferences.
-  Call the result chosen day.
-  Call the conflicts objections.
+  Let chosen day be the result.
+  Let objections be the conflicts.
 In every case, the chosen day is 7.
 For example, the number of items in objections is 0.
 ```
 
 The compiler searches the declared integers. It scores each preference from zero to one and averages each person's scores. By default it maximizes the lowest average, then the sum of the averages, then chooses the smaller value. Days 7 and 8 tie here, so day 7 wins. To change priorities, write `Give priority to Alice, then Bob.` or `Satisfy the most preferences.`
 
-The result has type `number, if any`. If the requirements conflict, the result is `nothing`. The objections list gives one conflict that becomes feasible when any one listed requirement is removed. An agreement can cover one or two integers with up to 256 possible values each, eight participants and 32 requirements and preferences combined. A requirement can constrain either value or their sum. For two results, name each target explicitly, as in `Call the result chosen quantity for quantity.` The promise above checks the chosen day. It makes no general claim about fairness.
+The result has type `number, if any`. If the requirements conflict, the result is `nothing`. The objections list gives one conflict that becomes feasible when any one listed requirement is removed. An agreement can cover one or two integers with up to 256 possible values each, eight participants and 32 requirements and preferences combined. A requirement can constrain either value or their sum. For two results, name each target explicitly, as in `Let chosen quantity be the result for quantity.` The promise above checks the chosen day. It makes no general claim about fairness.
 
 The ends of a range and the amounts people want can also be values the program works out, including money, percentages, times and measures. Such an agreement is settled when the sentence is reached, and it can stand inside a verb. `in steps of` says which values are offered. Without it, the step is one.
 
@@ -8595,9 +8598,9 @@ Find agreement for price from $700 through $1,200 in steps of $10 and delivery d
   Bob wants the price to be at least the floor.
   Alice prefers the smallest delivery day.
   Bob prefers the largest price.
-  Call the result agreed price for price.
-  Call the result agreed day for delivery day.
-  Call the conflicts objections.
+  Let agreed price be the result for price.
+  Let agreed day be the result for delivery day.
+  Let objections be the conflicts.
 If the agreed price is not nothing:
   Say the agreed price.
 Say the number of items in the objections.
@@ -8801,6 +8804,8 @@ Buy 2.
 
 `lives on` keeps the thing itself in its place, while its values may be read back. `may never leave` holds back the values too, and everything worked out from them: the program doesn't compile if one could reach another place, `Say`, a file, a model or a failure message. The rule comes before the first sentence that uses the kind. It also covers a broader kind: if a senior clerk may never leave the server, `For each clerk:` can only stand there, while a plain clerk said by name can be used anywhere. To give away a single decision, write `Release <name> as public because "<reason>".` in the place that owns it.
 
+What another place has carried out stays done. A `Try:` around the crossing that fails later, or a race that is lost, takes back what was changed here, but not what the other place did, because the other place has already answered. If it should be undone, say so in `If that fails:`, with a crossing that makes up for it.
+
 On one computer, `python -m englishscript` plays all the places itself. To run them apart, build one part for each place:
 
 ```bash
@@ -8814,6 +8819,8 @@ Each part holds only the sentences and crossings its place needs, so changing so
 The customer device also gets a web page in `built/customer_device/web`. When a reply gets lost and `Try up to 3 times:` asks again, the server gives the same answer without doing the work twice, even after a restart. Another device, another run or another visit to the page is a new request, even when it says the same. The parts talk over plain HTTP, so put a server that adds HTTPS in front of them outside your own network.
 
 Numbers, amounts, measures, texts, dates, choices, records, lists and sets can be sent from one place to another, and arrive exactly as they were, `1 / 3` included. A thing or a map can't: send the properties that are needed, or a list of records. The web page can't yet receive a record, a set or a choice that carries values. A program that uses chapters can run, but can't yet be built into parts.
+
+Some promises can't be kept once a program is split, so the build refuses the program and says why. A property that is forgettable or that expires is one. A `Within an allowance` or `authorize` around a crossing whose far side charges is another, since the limit stays at its own place. A permission that no part runs is left out, and the build says so.
 
 A served place carries out one request at a time, and each one either happens whole or not at all. When a request is refused (a rule would be broken, something fails, its reply or the state file can't be written, or it reaches `Stop.` or `End the program.`), the things, the values, what the rules have learned and what was charged are as they were before it. As with a failed `Try`, what it had already sent, written or had done at another place stays done, and stays charged.
 

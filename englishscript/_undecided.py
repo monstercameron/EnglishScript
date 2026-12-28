@@ -398,6 +398,17 @@ def looks_bare(c, line):
                         f'write "It is decided that {said}." in place of that line.')
 
 
+def only_asked_with_if(c, s):
+    state = getattr(c, "undecided", None)
+    if state is None:
+        return
+    words = words_of(s.toks[s.i:])
+    for question in state.questions:
+        if not question.how and visible(c, question) and words[:len(question.words)] == question.words:
+            s.fail('An open question can only be the whole condition of an "If".', s.peek(),
+                   hint=f"Write: If {question.said}:", teach="undecided")
+
+
 def asking(c, s):
     state = getattr(c, "undecided", None)
     if state is None:

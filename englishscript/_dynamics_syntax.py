@@ -1143,6 +1143,8 @@ def _simulate_system(world, env, model, initial_targets, collection_kind, total_
          ident_info, _, crossing_map, crossing_pairs) = _build_combined_system(
             world, env, model, active_things, line
         )
+        if world.hold is not None:
+            world.hold.derived.update(ident_info.values())
         rem = t_end - t_cur
         chunk = min(rem, STEPS_AHEAD * step_float)
         while True:

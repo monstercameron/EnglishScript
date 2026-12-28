@@ -126,6 +126,51 @@ still
 This breaks "No two cups may have the same tag": A1 and B1 both have tag z. a z
 a z
 """),
+    "numbers held around inner Trys that fail": ("""\
+A shelf has a stock (number).
+There is a shelf called Top whose stock is 0.
+Let total be 0.
+To bump a given (number):
+  Try:
+    Add the given to Top's stock.
+    Try:
+      Add 1,000 to Top's stock.
+      Add 1,000 to total.
+      Fail because "deep".
+    If that fails:
+      Add 5 to Top's stock.
+      Add 5 to total.
+    If the given is more than 50, fail because "big".
+  If that fails:
+    Add 1 to total.
+Meanwhile:
+  Repeat 4 times:
+    Wait 1 second.
+    Add 100 to Top's stock.
+    Add 100 to total.
+Try:
+  Bump 10.
+  Bump 60.
+  Wait 2 seconds.
+  Bump 20.
+  Bump 70.
+  Try:
+    Bump 30.
+    Wait 1 second.
+    Bump 80.
+    Fail because "x".
+  If that fails:
+    Add 2 to Top's stock.
+  Say "{Top's stock} {total}".
+  Wait 1 second.
+If that fails:
+  Say the problem.
+Wait 3 seconds.
+Say "{Top's stock} {total}".
+""", """\
+242 212
+442 412
+"""),
 }
 
 STOPS = """\
@@ -159,6 +204,30 @@ To test a kiln:
 Test Kew.
 """
 
+BOTH_CHANGE_A_LIST = """\
+A shelf has some books (list of text) and a stock (number).
+There is a shelf called Top whose stock is 0.
+Let dash be "-".
+Meanwhile:
+  Wait 1 second.
+  Add "o" to Top's books.
+  Add 1 to Top's stock.
+Try:
+  Add "a" to Top's books.
+  Add 10 to Top's stock.
+  Try:
+    Add "bad" to Top's books.
+    Add 100 to Top's stock.
+    Fail because "in".
+  If that fails:
+    Add "b" to Top's books.
+    Add 20 to Top's stock.
+  Wait 2 seconds.
+If that fails:
+  Say the problem.
+Say "{Top's books joined with dash} {Top's stock}".
+"""
+
 
 def built(folder, name, source):
     env = dict(os.environ, PYTHONPATH=str(ROOT), PYTHONDONTWRITEBYTECODE="1", ES_SIMULATED_TIME="1")
@@ -189,6 +258,12 @@ class BuiltKeptValues(unittest.TestCase):
         self.assertEqual((ran.returncode, ran.stdout), (1, ""))
         self.assertIn("line 9", ran.stderr)
         self.assertEqual(ran.stderr.count("while doing"), 1)
+
+    def test_a_list_two_strands_change_stops_a_built_program_instead_of_losing_a_change(self):
+        with tempfile.TemporaryDirectory() as folder:
+            ran = built(Path(folder), "list", BOTH_CHANGE_A_LIST)
+        self.assertEqual((ran.returncode, ran.stdout), (1, ""))
+        self.assertIn('A "Try" that waited changed "books" while something else changed it too', ran.stderr)
 
     def test_an_undecided_question_is_refused_by_name(self):
         with tempfile.TemporaryDirectory() as folder:

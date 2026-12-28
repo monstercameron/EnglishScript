@@ -97,6 +97,10 @@ def _refuse_bare_value(s, left, start, op):
         s.next()
         if _over(s):
             value = s.line.text[token.col:token.end]
+            if any(t.is_word("whose") for t in s.toks[max(0, start - 6):start]):
+                s.fail(f'"Whose" takes one comparison. For more, write "where" and each one whole.', token,
+                       hint=f'For example: "... where its {left.text} {first} {op.low} its {left.text} is {value}".',
+                       teach="comparison")
             s.fail(f'After "{op.low}" comes a whole comparison, so say "{left.text}" again.', token,
                    hint=f"Write: {left.text} {first} {op.low} {left.text} is {value}", teach="comparison")
     elif op.low == "or" and token.is_word("more", "less", "fewer"):

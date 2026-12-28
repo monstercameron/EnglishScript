@@ -1132,6 +1132,8 @@ def compile_undo(c, s):
                 refuse(record.name, reason[0].lower() + reason[1:].rstrip(".") + ".")
         _step_changes.put_back(world, changes, lambda *made: c.remove_thing(*made[:2], c.kinds, made[2]))
         record.reversed_log = _step_changes.describe(changes)
+        if world.hold is not None:
+            world.hold.undone.extend(changes.changes)
 
     def reverse_if_needed(env):
         world = env.world

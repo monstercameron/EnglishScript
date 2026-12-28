@@ -135,13 +135,19 @@ def primary(compiler, s):
         s.fail('Put the inner "for each" and everything it belongs to in brackets.', s.toks[headers[1]], teach="list")
     s.i = _name_end(s, headers[0] + 2) + 1
     name = s.toks[headers[0] + 2:s.i - 1]
+    in_a_block = 'Positions are taken in a "For each" block, such as "For each x at n in nums:".'
+    place = next((token for token in name[1:] if token.is_word("at")), None)
+    if place is not None:
+        s.fail("A value for each item can't use the item's position.", place, hint=in_a_block, teach="working_out")
     compiler.group_keeps_where = False
     try:
         source = _source(compiler, s)
     finally:
         compiler.group_keeps_where = True
-    kind = compiler.kind_listed_in(source)
-    if compiler.that_is_ahead(s, kind):
+    if s.at_words("with", "their", "positions"):
+        s.fail("A value for each item can't use the item's position.", s.peek(), hint=in_a_block, teach="working_out")
+    kind =compiler.kind_listed_in(source)
+    while compiler.that_is_ahead(s, kind):
         source = compiler.filter_that(s, source, kind)
     scope, binding = _item_scope(compiler, s, name, source)
     saved = compiler.scope, compiler.present, compiler.asking

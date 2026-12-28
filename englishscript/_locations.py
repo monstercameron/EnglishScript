@@ -13,6 +13,7 @@ from ._residency import (
     _freeze_schema,
     _nested_kinds,
 )
+from . import _tries
 from .lexer import EnglishError
 from .runtime import ESMap, ESSet, Env, Pause, RecordValue, TaggedValue, Thing
 
@@ -841,49 +842,15 @@ def from_wire_value(compiler, value, type_key: str, find=None):
     return value
 
 
-def _try_stack_for(world):
-    strands = getattr(world, "strands", None)
-    strand = strands.current if strands is not None else None
-    key = getattr(strand, "id", 0) if strand is not None else 0
-    stacks = getattr(world, "location_try_stacks", None)
-    if stacks is None:
-        stacks = {}
-        world.location_try_stacks = stacks
-    stack = stacks.get(key)
-    if stack is None:
-        stack = []
-        stacks[key] = stack
-    return stack
-
-
-def enter_try(world):
-    world.location_try_seq = getattr(world, "location_try_seq", 0) + 1
-    _try_stack_for(world).append([world.location_try_seq, 0])
-
-
-def begin_try_attempt(world):
-    stack = _try_stack_for(world)
-    if stack:
-        stack[-1][1] = 0
-
-
-def exit_try(world):
-    stack = _try_stack_for(world)
-    if stack:
-        stack.pop()
-
-
 def _next_idempotency_key(world, crossing_id: str, explicit_key: str | None) -> str:
     if explicit_key is not None:
         return f"{crossing_id}:{explicit_key}"
     run = getattr(world.places, "run_id", "")
-    stack = _try_stack_for(world)
-    if stack:
-        try_id, seq = stack[-1]
-        seq += 1
-        stack[-1][1] = seq
-        return f"{run}try:{try_id}:{crossing_id}:{seq}"
-    world.location_try_seq = getattr(world, "location_try_seq", 0) + 1
+    tries = _tries.of_strand(world)
+    if tries:
+        tries[-1][1] += 1
+        return f"{run}try:{tries[-1][0]}:{crossing_id}:{tries[-1][1]}"
+    world.location_try_seq += 1
     return f"{run}call:{world.location_try_seq}:{crossing_id}"
 
 

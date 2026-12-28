@@ -30,7 +30,7 @@ from ._parallel_loops import parallel_loop
 from .ir import UnsupportedSemanticsError
 
 TEACHINGS = ("rule_broken", "zero", "count", "missing_item", "removed", "depth", "loop_limit", "answer_paths", "fail",
-             "rounding", "example", "keep_rounds", "time", "timeout", "interruption", "stuck")
+             "rounding", "example", "keep_rounds", "time", "timeout", "interruption", "stuck", "strands")
 SHOWN_AS = {"number": "n", "money": "m", "percent": "p", "truth": "b", "yes or no": "b", "text": "t"}
 CONDITIONS = (SCmp, SBetween, SBool, SNot, SIn, SInColl, SIsNone, SIsKind, SIsWhole, SAdj, SQuant, STextTest, SPositions)
 TEXT_TESTS = {"contains": "c", "starts with": "s", "ends with": "e"}

@@ -572,6 +572,16 @@ class Assumptions(RecordedForms):
             with self.subTest(source):
                 self.reaches(self.HELD + source)
 
+    def test_a_new_thing_that_breaks_one_is_reported_where_it_is_made(self):
+        few = "An assumption called few is that the number of trays is less than 3.\n"
+        new = "Let {} be a new tray whose amount is 1 and whose cost is $1.\n"
+        with self.assertRaises(EnglishError) as caught:
+            self.runs(few + new.format("k") + new.format("j") + AMOUNT)
+        self.assertEqual(caught.exception.line.text, new.format("j").strip())
+        said = self.runs(few + "Try:\n  " + new.format("k") + "  " + new.format("j") + "If that fails:\n  Say the problem.\n"
+                         "Say the number of trays.\n")
+        self.assertEqual(said[:2], ['The formal assumption "few" no longer holds.', "1"])
+
     def test_one_that_does_not_hold_from_the_start(self):
         self.reaches(self.HELD.replace("be 2", "be Crate's size") + AMOUNT)
 

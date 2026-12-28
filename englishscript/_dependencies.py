@@ -157,6 +157,9 @@ def _read_by_strands(block):
 
 class Records:
     def __init__(self):
+        self.linked = False
+        self.marked = set()
+        self.watching = None
         self.covered = {}
         self.lines = {}
         self.checks = []
@@ -665,7 +668,7 @@ class Records:
             if owner is not None and place[0] in STATE:
                 targets.append(("by", owner, place))
             for source in sources:
-                if frame.confirmed and source[0] == "opinion":
+                if frame.confirmed and source[0] in ("opinion", "report"):
                     continue
                 where = None
                 for target in targets:
@@ -712,6 +715,9 @@ class Records:
 
     def link(self, c):
         """Join what is only known once every body is compiled: providers, verbs as values, rules that stop."""
+        if self.linked:
+            return
+        self.linked = True
         self.parents = {name: kind.parent for name, kind in c.kinds.items()}
         for token, kinds, sources, stops, line in self.checks:
             checked = [kind for kind in kinds if any(
@@ -734,11 +740,13 @@ class Records:
                 self.calls.setdefault(summary, {})[impl] = True
                 for role, other in zip(self.roles.get(summary, ()), self.roles.get(impl, ())):
                     self.edge(("param", impl, other), ("param", summary, role), None)
+        self.watching = {}
         self.join_strands()
         self.join_detached()
         self.join_removed()
         self.join_reactions()
         self.join_assumptions()
+        self.watching = None
         self.rests_on(ALL_SAID, [place for place in self.edges if place[0] == "said"], None)
         _undecided.join(c)
         self.settle_leaning()
@@ -820,6 +828,48 @@ class Records:
                     waiting.append(source)
         return None
 
+    def run_in_a_block(self):
+        """The bodies that a "Try:" or a strand runs, so that something goes on after they fail."""
+        return {source[1] for target, sources in self.edges.items() if target[0] == "strands"
+                for source in sources if source[0] == "asks"}
+
+    def behind(self, starts, stops=(), avoid=()):
+        """Every place that these rest on, up to what is stored, and up to the `stops`."""
+        waiting = sorted((place for place in starts if place[0] not in avoid), key=str)
+        seen = dict.fromkeys(waiting)
+        while waiting:
+            place = waiting.pop()
+            if place[0] in STATE or place in stops:
+                continue
+            for source, _ in self.sources_of(place):
+                if source not in seen and source[0] not in ("anywhere", "unknown") and source[0] not in avoid:
+                    seen[source] = None
+                    waiting.append(source)
+        return seen
+
+    def resting_on(self, starts, wanted, through_state=True):
+        """Each place reached from `starts` that rests on a `wanted` one, with the first such one."""
+        users, seen, waiting = {}, set(starts), sorted(starts, key=str)
+        for place in waiting:
+            if not through_state and place[0] in STATE:
+                continue
+            for source, _ in self.sources_of(place):
+                if source[0] in ("anywhere", "unknown"):
+                    continue
+                users.setdefault(source, []).append(place)
+                if source not in seen:
+                    seen.add(source)
+                    waiting.append(source)
+        found = {}
+        for source in sorted(filter(wanted, seen), key=str):
+            marking = [source]
+            while marking:
+                place = marking.pop()
+                if place not in found:
+                    found[place] = source
+                    marking.extend(users.get(place, ()))
+        return found
+
     def reached_by(self, summary):
         seen, waiting = [], [summary]
         while waiting:
@@ -854,6 +904,8 @@ class Records:
 
     def watched(self, place):
         """What is stored that `place` is read from, directly or through a definition."""
+        if self.watching is not None and place in self.watching:
+            return self.watching[place]
         seen, waiting, watched = set(), [place], []
         while waiting:
             for source, _ in self.sources_of(waiting.pop()):
@@ -864,6 +916,8 @@ class Records:
                     watched.append(source)
                 elif source[0] == "answer":
                     waiting.append(source)
+        if self.watching is not None:
+            self.watching[place] = watched
         return watched
 
     def feeds(self, written, watched):
@@ -912,6 +966,8 @@ class Records:
             return "what is drawn at random"
         if sort in ("said", "everything said"):
             return "what is said"
+        if sort == "report":
+            return f"a person's own report ({place[1]})"
         if sort == "opinion":
             return f"an unconfirmed opinion ({place[1]})"
         if sort == "param":

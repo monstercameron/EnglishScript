@@ -36,6 +36,7 @@ void (*es_hook_change)(esv thing, int field, esv value);
 void (*es_hook_try)(es_attempt *attempt);
 void (*es_hook_tried)(es_attempt *attempt);
 void (*es_hook_failed)(es_attempt *attempt);
+void (*es_hook_hold)(es_attempt *attempt, int step);
 bool (*es_hook_say)(esv text, bool to_error);
 void (*es_hook_settle)(void);
 void (*es_hook_keep)(void);
@@ -1152,6 +1153,7 @@ void es_try(es_attempt *attempt, bool keeps) {
     es_top_attempt = attempt;
     if (!keeps) undoing++;
     if (es_hook_try) es_hook_try(attempt);
+    if (es_hook_hold) es_hook_hold(attempt, ES_TRY_BEGUN);
 }
 
 static void forget_undo(size_t mark) {
@@ -1166,6 +1168,7 @@ void es_tried(es_attempt *attempt) {
     es_top_attempt = attempt->before;
     if (!attempt->keeps && !--undoing) forget_undo(0);
     if (es_hook_tried) es_hook_tried(attempt);
+    if (es_hook_hold) es_hook_hold(attempt, ES_TRY_DONE);
 }
 
 void es_failed(es_attempt *attempt) {
@@ -1183,6 +1186,7 @@ void es_failed(es_attempt *attempt) {
         undoing = others;
     }
     if (es_hook_failed) es_hook_failed(attempt);
+    if (es_hook_hold) es_hook_hold(attempt, ES_TRY_FAILED);
     es_tidy(attempt->pool);
 }
 

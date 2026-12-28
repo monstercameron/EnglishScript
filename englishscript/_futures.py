@@ -3,6 +3,7 @@
 import json
 from fractions import Fraction
 
+from . import _naming
 from .lexer import EnglishError
 
 MAX_ROWS = 64
@@ -186,12 +187,19 @@ def _decimals(amount_type):
 
 def _read_name(c, line, words):
     s = _sentence(line)
-    for word in words:
-        s.expect_word(word, teach="sentence_form",
-                      hint=f'Write: {" ".join(words).capitalize()} <name>.')
     tokens = []
-    while s.peek().kind == "WORD":
-        tokens.append(s.next())
+    if s.eat_word("let"):
+        while s.peek().kind == "WORD" and not s.at_word("be"):
+            tokens.append(s.next())
+        for word in ("be", "the"):
+            s.expect_word(word, teach="sentence_form", hint=f"Write: Let <name> be the {words[-1]}.")
+        s.next()
+    else:
+        for word in words:
+            s.expect_word(word, teach="sentence_form",
+                          hint=f'Write: {" ".join(words).capitalize()} <name>.')
+        while s.peek().kind == "WORD":
+            tokens.append(s.next())
     if tokens and tokens[0].is_word("the"):
         tokens = tokens[1:]
     if not tokens:
@@ -301,17 +309,17 @@ def forecast(c, s):
                 amount_types.add(_amount_type(c, child, value))
                 events[name] = {"days": int(days), "sign": -1 if rest[verb].is_word("costs") else 1,
                                 "value": value, "words": _phrase(rest[verb + 1:])}
-            elif first == "call":
+            elif first == "call" or _naming.names([t.low for t in toks], "forecast"):
                 if call is not None:
                     _fail(child, "A forecast is named once.")
                 call = child
             else:
                 _fail(child, 'A forecast takes "Spend $8 today.", "Within 90 days, each return contributes $50.", '
-                      '"Consider these outcomes:" and "Call the forecast <name>.".')
+                      '"Consider these outcomes:" and "Let <name> be the forecast.".')
         if table is None:
             _fail(line, 'A forecast needs "Consider these outcomes:" with a chance for each.')
         if call is None:
-            _fail(line, 'A forecast ends by naming it: "Call the forecast express service.".')
+            _fail(line, 'A forecast ends by naming it: "Let express service be the forecast.".')
         if len(amount_types) > 1:
             _fail(line, f"A forecast is in one currency, and this one has {_currencies(amount_types)}.",
                   hint="Write every amount in the same currency.")
@@ -563,27 +571,28 @@ def comparison(c, s):
                 budget = _value(c, child, toks[3:-1], sources)
                 if _amount_type(c, child, budget) != currency or budget.type.endswith("?"):
                     _fail(child, f"The budget must be a known amount in {currency}.")
-            elif words in (["prefer", "the", "greatest", "expected", "contribution"],
-                           ["prefer", "the", "greatest", "expected", "net", "contribution"]):
+            elif words[:2] == ["prefer", "the"] and words[2:3] in (["largest"], ["greatest"]) and words[3:] in (
+                    ["expected", "contribution"], ["expected", "net", "contribution"]):
                 prefers = child
-            elif words == ["when", "tied", ",", "prefer", "the", "lower", "cost", "today"]:
+            elif words[:5] == ["when", "tied", ",", "prefer", "the"] and words[5:] in (
+                    ["smallest", "cost", "today"], ["lower", "cost", "today"]):
                 lower_cost = child
             elif words == ["if", "still", "tied", ",", "ask", "for", "review"]:
                 review = child
-            elif words[:1] == ["call"]:
+            elif words[:1] == ["call"] or _naming.names(words, "recommendation"):
                 if call is not None:
                     _fail(child, "A recommendation is named once.")
                 call = child
             else:
                 _fail(child, 'A comparison takes "Require every outcome to have a refund.", '
-                      '"Spend at most $8 today.", "Prefer the greatest expected contribution.", '
-                      '"When tied, prefer the lower cost today.", "If still tied, ask for review." and '
-                      '"Call the recommendation <name>.".')
+                      '"Spend at most $8 today.", "Prefer the largest expected contribution.", '
+                      '"When tied, prefer the smallest cost today.", "If still tied, ask for review." and '
+                      '"Let <name> be the recommendation.".')
     _without_effects(c, line, effects, "a comparison")
     if prefers is None:
-        _fail(line, 'Say what to prefer: "Prefer the greatest expected contribution.".')
+        _fail(line, 'Say what to prefer: "Prefer the largest expected contribution.".')
     if call is None:
-        _fail(line, 'End by naming the answer: "Call the recommendation the preferred service.".')
+        _fail(line, 'End by naming the answer: "Let the preferred service be the recommendation.".')
 
     name, tokens = _read_name(c, call, ("call", "the", "recommendation"))
     kind = _record_kind(c, f"\0recommendation:{currency}", "recommendation",

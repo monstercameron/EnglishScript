@@ -260,6 +260,8 @@ typedef struct es_hold {
     hold_add_t *adds;
     size_t add_count;
     size_t add_cap;
+    size_t add_floor;
+    const char *lost;
     esv **sets;
     size_t set_count;
     size_t set_cap;
@@ -499,23 +501,26 @@ static void hold_mark_set(es_hold_t *h, esv *place) {
     h->sets[h->set_count++] = place;
 }
 
-static hold_add_t *hold_find_add(es_hold_t *h, esv *place) {
-    for (size_t i = 0; i < h->add_count; i++)
+static hold_add_t *hold_find_add(es_hold_t *h, esv *place, size_t from) {
+    for (size_t i = from; i < h->add_count; i++)
         if (h->adds[i].place == place) return &h->adds[i];
     return NULL;
 }
 
 static bool hold_is_pure_add(es_hold_t *h, esv *place, esv old_val, esv new_val, esv *out_delta) {
     if (hold_is_set(h, place)) return false;
-    hold_add_t *a = hold_find_add(h, place);
+    hold_add_t *a = hold_find_add(h, place, 0);
     if (!a) {
         hold_mark_set(h, place);
         return false;
     }
     if (is_numeric(old_val) && is_numeric(new_val) && is_numeric(a->delta)) {
+        esv sum = a->delta;
+        for (hold_add_t *more = a + 1; more < h->adds + h->add_count; more++)
+            if (more->place == place) sum = es_add(sum, more->delta);
         esv diff = es_subtract(new_val, old_val);
-        if (es_equal(diff, a->delta)) {
-            *out_delta = a->delta;
+        if (es_equal(diff, sum)) {
+            *out_delta = sum;
             return true;
         }
     }
@@ -663,8 +668,36 @@ static void hold_leave(es_hold_t *h) {
     es_changed = h->changed_before;
 }
 
+static bool is_collection(esv value) {
+    return value.tag == ES_LIST || value.tag == ES_SET || value.tag == ES_MAP;
+}
+
+static const char *field_word(uint32_t kind, int place) {
+    for (int field = 0; field < es_field_count; field++)
+        if (es_kind_fields[kind][field] == place) return es_field_names[field];
+    return "";
+}
+
+static const char *hold_lost(const es_hold_t *h) {
+    for (size_t c = 0; c < h->kept.count; c++) {
+        const change_t *change = &h->kept.items[c];
+        if (!is_collection(change->val)) continue;
+        if (change->kind == CHG_GLOBAL_SET && !same_esv(g_globals[change->index], h->snap.globals[change->index]))
+            return "";
+        if (change->kind != CHG_FIELD_SET) continue;
+        for (size_t i = 0; i < h->snap.thing_count; i++) {
+            const thing_snap_t *ts = &h->snap.things[i];
+            if (ts->thing == es_thing_of(change->thing)
+                && !same_esv(ts->thing->fields[change->index], ts->fields[change->index]))
+                return field_word(change->thing.u.object->kind, change->index);
+        }
+    }
+    return NULL;
+}
+
 static void hold_enter(es_hold_t *h) {
     if (!h || h->entered) return;
+    if (!h->lost) h->lost = hold_lost(h);
     h->entered = true;
     h->changed_before = es_changed;
     if (h->has_snap) snap_free(&h->snap);
@@ -922,7 +955,7 @@ static void trigger_abandon_unwind(void) {
     es_problem p;
     memset(&p, 0, sizeof p);
     p.line = es_line;
-    p.teach = ES_T_FAIL;
+    p.teach = ES_T_STRANDS;
     p.own = -1;
     p.problem = "";
     p.recoverable = false;
@@ -1072,9 +1105,27 @@ static bool keep_first(void *env) {
     return true;
 }
 
+static _Noreturn void stop_with(es_problem err);
+
+static _Noreturn void stop_for_lost(const char *name) {
+    es_problem p;
+    memset(&p, 0, sizeof p);
+    p.line = -1;
+    p.teach = ES_T_STRANDS;
+    p.own = -1;
+    p.problem = es_teachings[ES_T_STRANDS].kind;
+    esv parts[] = {es_words("A \"Try\" that waited changed "), es_words(*name ? "\"" : "a variable"), es_words(name),
+                   es_words(*name ? "\"" : ""), es_words(" while something else changed it too. A built program can't keep "
+                            "both changes to a list, a set or a map yet.")};
+    p.message = es_hold(es_join(parts, 5));
+    p.hint = es_hold(es_words("Run it with \"python -m englishscript\", or make the change after the wait."));
+    stop_with(p);
+}
+
 static void enter_hold(es_strand_t *s) {
     if (!s->hold) return;
     hold_enter(s->hold);
+    if (s->hold->lost && !s->abandoned) stop_for_lost(s->hold->lost);
     if (s->has_pending_error || s->abandoned || !es_hook_keep) return;
     es_problem err;
     bool looked = false;
@@ -1259,7 +1310,24 @@ static void report_stuck(void) {
     es_raise(&p, es_words("Nothing is left that could change anything, and every strand is waiting."), hint);
 }
 
+static void follow_attempt(es_attempt *attempt, int step) {
+    es_hold_t *h = g_current ? g_current->hold : NULL;
+    if (step == ES_TRY_BEGUN) {
+        attempt->hold = h;
+        if (!h) return;
+        attempt->hold_adds = h->add_count;
+        attempt->hold_floor = h->add_floor;
+        h->add_floor = h->add_count;
+        return;
+    }
+    if (!h || attempt->hold != h) return;
+    h->add_floor = attempt->hold_floor;
+    if (step == ES_TRY_FAILED && !attempt->keeps)
+        while (h->add_count > attempt->hold_adds) es_let_go(h->adds[--h->add_count].delta);
+}
+
 void es_time_init(esv *globals, size_t global_count, bool shared) {
+    es_hook_hold = follow_attempt;
     g_globals = globals;
     g_global_count = global_count;
     g_shared = shared;
@@ -1750,7 +1818,7 @@ void es_time_hold_end(es_hold_guard guard, bool kept) {
 void es_time_note_add(esv *place, esv delta) {
     if (!g_current || !g_current->hold) return;
     es_hold_t *h = g_current->hold;
-    hold_add_t *a = hold_find_add(h, place);
+    hold_add_t *a = hold_find_add(h, place, h->add_floor);
     if (a) {
         es_set(&a->delta, es_add(a->delta, delta));
     } else {

@@ -380,14 +380,71 @@ WAYS = {
         'To cross:\n  Try:\n    On the server:\n      Set Oak\'s note to the gist.\n'
         '  If that fails because of a network outage:\n    Say "off".\nCross.\n',
         "Oak's note"),
+    'property added': value(
+        'A revision called field for box:\n  Add a girth (number) starting as 1.\nInstall field.\n'
+        "Set Tin's girth to the gist.\n",
+        "Tin's girth"),
+    'start of property added': value(
+        'A revision called field for box:\n  Add a girth (number) starting as 0 when its PROP is at most 1, otherwise 9.\n'
+        'Install field.\n',
+        "Tin's girth"),
+    'named result': value(
+        'To fetch a part (number), giving a result (number):\n  Set the result to the part.\n'
+        'Fetch the gist and let the copy be the result.\n',
+        'the copy'),
+    'giving the total': value(FETCH + 'Fetch the gist, giving the total.\n', 'the total'),
+    'if, answer': value(
+        'To fetch a part (number), giving (number):\n  If the part is 9, answer 9.\n  The answer is 1.\n'
+        'Fetch the gist and let the copy be the result.\n',
+        'the copy'),
+    'promised answer': value(
+        'To fetch a part (number), giving (number):\n  By the end, the answer is the part.\n  The answer is the part.\n'
+        'Fetch the gist and let the copy be the result.\n',
+        'the copy'),
+    'choose the answer': value(
+        'To work out the grade (number) of a part (number):\n  Choose the answer by the part:\n    For 9, use 9.\n'
+        '    Otherwise, use 1.\n',
+        '(the grade of the gist)'),
+    'worked out of a thing': value(
+        "To work out the area (number) of a box:\n  The answer is the box's PROP.\n", "Tin's area"),
+    'queue': value(
+        'Let the line (queue of numbers) be an empty queue of numbers.\nAdd the gist to the back of the line.\n'
+        'Take the first of the line as the item.\n',
+        'the item'),
+    'with positions': block(
+        'Let the bag be a list of the gist.\n', "the part's value", 'For each part in the bag with their positions:\n'),
+    'position of it': value(
+        'Let the bag be a list of 0, the gist and 2.\nLet the copy be 1.\nFor each part in the bag with their positions:\n'
+        "  If the part's value is 9, set the copy to the part's position.\n",
+        'the copy'),
+    'tally': value(
+        'A mood is one of glad or sad.\nLet the board be an empty tally of moods.\n'
+        'Add the gist to the count of glad in the board.\n',
+        '(the count of glad in the board)'),
+    'only one': value('Let the bag be a list of the gist.\n', '(the only one of the bag, if any or else 1)'),
+    'their, loop': block('', 'their PROP', 'For each box:\n'),
+    'their, role': block('', 'their PROP', 'To load for a box:\n', 'Load for Tin.\n'),
+    'when it starts': block('', 'the gist', 'When the program starts:\n'),
+    'page wording': value(
+        'Use the page library.\nThere is a note called Tally whose wording is "0".\nSet Tally\'s wording to "{the gist}".\n',
+        "(Tally's wording as a number or else 1)"),
+    'page level': value(
+        'Use the page library.\nThere is a gauge called Bar whose level is the gist.\n', "Bar's level"),
+    'page hidden': value(
+        'Use the page library.\nThere is a note called Tally whose wording is "0".\nIf the gist is 9, now Tally is hidden.\n',
+        '(9 if Tally is hidden, otherwise 1)'),
+    'page row': value(
+        'Use the page library.\nThere is a table called Grid.\nThere is a row called First whose table is Grid.\n'
+        'Add "{the gist}" to First\'s words.\n',
+        '((the first of First\'s words or else "1") as a number or else 1)'),
 }
 DEPENDS_ONLY = ("alias, property", "property", "of property", "worked out of")
 NO_FAIR_CONTROL = {
     'imagined dep': (
-        'transformed', 'revised verb', 'json', 'settled',
+        'transformed', 'revised verb', 'json', 'settled', 'property added',
     ),
     'opinion dep': (
-        'transformed', 'revised verb', 'json', 'settled',
+        'transformed', 'revised verb', 'json', 'settled', 'property added',
     ),
     'private': (
         'reply asked about',
@@ -399,13 +456,15 @@ NO_FAIR_CONTROL = {
         'kept property', 'reply asked about', 'reaction', 'reaction value', 'meanwhile', 'new thing',
         'new thing let', 'list property', 'held verb', 'set by verb', 'twin in text', 'two chapters deep',
         'alias verb value', 'chapter set', 'alias set', 'settled',
+        'property added', 'named result', 'giving the total', 'promised answer', 'page wording', 'page level', 'page row',
     ),
     'undecided': (
         'transformed', 'revised verb', 'renamed property', 'json', 'together', 'meanwhile', 'where', 'step',
-        'settled',
+        'settled', 'property added', 'start of property added',
     ),
     'never depend': (
         'transformed', 'revised verb', 'renamed property', 'json', 'where', 'settled',
+        'property added', 'start of property added',
     ),
 }
 INNER = {
@@ -489,16 +548,23 @@ class EveryWay(unittest.TestCase):
                 self.compiled(way, mark, False).run([].append, simulated=True, seed=1, ask=lambda question: "9")
 
     def test_changing_only(self):
+        self.check_inside_a_verb("Changing only the box's size may never change the crate's weight.",
+                                 "[Cc]hanging only", ())
+
+    def test_depends_only_inside_a_verb(self):
+        self.check_inside_a_verb("The crate's weight depends only on the crate's mass and the box's bulk.",
+                                 "depends only on", ("view", "property", "adjective", "global", "role"))
+
+    def check_inside_a_verb(self, promise, says, without_a_fair_control):
         for way, (before, inside, said) in INNER.items():
-            for prop in ("size", "bulk"):
+            for prop in ("size", "bulk")[:1 if way in without_a_fair_control else 2]:
                 body = (inside + "\n" if inside else "") + f"Set the crate's weight to {said}."
                 program = (CRATE + BOX.replace("PRIVATE", "") + before + "To weigh a crate for a box:\n"
-                           "  Changing only the box's size may never change the crate's weight.\n"
-                           + indented(body) + "Weigh Amber for Tin.\n")
+                           + indented(promise + "\n" + body) + "Weigh Amber for Tin.\n")
                 program = program.replace("SOURCE", "the box's PROP").replace("PROP", prop)
                 with self.subTest(way, prop=prop):
                     if prop == "size":
-                        with self.assertRaisesRegex(EnglishError, "[Cc]hanging only"):
+                        with self.assertRaisesRegex(EnglishError, says):
                             compile_source(program)
                     else:
                         compile_source(program).run([].append)

@@ -161,9 +161,11 @@ esv es_date_parse(esv text) {
     return es_int(ordinal_from_date(year, month, day));
 }
 
-esv es_shown_in(esv value, esv offset, esv scale, esv label) {
+esv es_shown_in(esv value, esv offset, esv scale, esv label, esv one) {
     esv scaled = es_arithmetic(es_subtract(value, offset), scale, '/');
-    esv parts[] = {es_show(scaled, 'n'), es_words(" "), label};
+    esv number = es_show(scaled, 'n');
+    bool single = es_equal(number, es_words("1")) || es_equal(number, es_words("-1"));
+    esv parts[] = {number, es_words(" "), single ? one : label};
     return es_join(parts, 3);
 }
 

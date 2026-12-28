@@ -88,11 +88,11 @@ class Units:
     def exact_date_from_text(self, type_, line, text):
         return self.temporary(f"es_date_parse({self.value(text, line)})")
 
-    def exact_shown_in(self, type_, line, value, offset, scale, label):
+    def exact_shown_in(self, type_, line, value, offset, scale, label, one):
         shown = self.value(value, line)
         off = self.constant(Fraction(offset), "number", line)
         scl = self.constant(Fraction(scale), "number", line)
-        return self.temporary(f"es_shown_in({shown}, {off}, {scl}, {self.text(label)})")
+        return self.temporary(f"es_shown_in({shown}, {off}, {scl}, {self.text(label)}, {self.text(one)})")
 
     def exact_shown_per(self, type_, line, value, scale, currency, label):
         shown = self.value(value, line)

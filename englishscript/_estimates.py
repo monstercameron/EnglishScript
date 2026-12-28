@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 
+from . import _naming
 from .lexer import EnglishError, read_source
 
 KIND = "estimate"
@@ -101,7 +102,7 @@ def built(compiler, rows):
 def _parts(header):
     found = {}
     for child in header.children:
-        text = child.text.strip()
+        text = _naming.with_as(child.text.strip())
         name, match = next(((name, pattern.match(text)) for name, pattern in _PARTS.items() if pattern.match(text)),
                            (None, None))
         if name is None or child.children:

@@ -21,8 +21,8 @@ from .lexer import EnglishError, sentence_on
 from ._allowance import charged_since, forget_charges, put_back_charges, refund
 from ._intervals import Interval as _Interval
 from ._real import RealValue
-from . import _exact, _held_edits, _held_state, _sandbox
-from ._step_changes import _same as _untouched, keeps_ledger
+from . import _exact, _held_edits, _held_state, _sandbox, _tries
+from ._step_changes import _now, _same as _untouched, keeps_ledger
 
 
 @contextmanager
@@ -470,7 +470,7 @@ class World:
         self.location_ledger = {}
         self.location_committed = [None, None]
         self.location_open = None
-        self.location_try_stacks = {}
+        self.location_tries = []
         self.location_try_seq = 0
 
     def asked_about(self, channel, what):
@@ -842,12 +842,17 @@ class World:
         if hold is None:
             return restore
         adds, sets, fired, later = dict(hold.adds), set(hold.sets), set(hold.fired), len(hold.later)
-        stale = dict(hold.stale)
+        stale, clashes, undone = dict(hold.stale), set(hold.clashes), len(hold.undone)
+        edits = {key: list(made) for key, made in hold.edits.items()}
+        derived = set(hold.derived)
 
         def put_back():
             restore()
             hold.adds, hold.sets, hold.fired, hold.stale = dict(adds), set(sets), set(fired), dict(stale)
+            hold.edits, hold.clashes = {key: list(made) for key, made in edits.items()}, set(clashes)
+            hold.derived = set(derived)
             del hold.later[later:]
+            del hold.undone[undone:]
         return put_back
 
     def imagined(self, env, extra_things=()):
@@ -1530,6 +1535,10 @@ class HeldChanges:
         self.sets = set()  # those keys once something else has changed them too
         self.edits = {}  # the same keys -> what was done to the list, set or map there
         self.clashes = set()  # the names of those an edit could not be joined to
+        self.derived = set()  # (thing, property) worked out from what was there, so no later change may sit under it
+        self.derived_left = []  # those changed here, each with its value for others when last taken out
+        self.undone = []  # what "Undo" put back here, which must not overwrite anything newer
+        self.undone_left = []  # each of those with its value for others when these changes were last taken out
         self.kept = []
         self.charges = {}
         self.fired = set()  # (reaction, thing): run already, so not again when these are applied
@@ -1744,7 +1753,10 @@ class HeldChanges:
         self.kept = self.state()
         self.counted_left = _held_state.counted(self.world)
         self.put_outside()
+        self.derived_left = [(change[1], change[2], change[1].fields.get(change[2])) for change in self.kept
+                             if change[0] == "field" and (change[1], change[2]) in self.derived]
         self.leave_parent()
+        self.undone_left = [(change, _now(self.world, change)) for change in self.undone]
         self.outside = self.seen_now() if self.fired else None
 
     def leave_parent(self):
@@ -1779,6 +1791,8 @@ class HeldChanges:
             if key not in self.sets:
                 parent.edited(key, edits)
         parent.clashes |= self.clashes
+        parent.derived |= self.derived
+        parent.undone += self.undone
         for entry, amount in self.charges.items():
             parent.charges[entry] = parent.charges.get(entry, 0) + amount
         parent.steps_done.extend(self.steps_done)
@@ -1800,9 +1814,16 @@ class HeldChanges:
         self.changed_before = self.world.changed
         self.clashes.update(change[2] if change[0] == "field" else change[1].name for change in self.kept
                             if change[0] in ("field", "marks", "removed") and change[1].removed)
+        self.clashes.update(self.undone_since_changed())
+        self.clashes.update(f"{thing.name}'s {name}" for thing, name, seen in self.derived_left
+                            if not _untouched(seen, thing.fields.get(name)))
         self.look()
         self.apply(self.kept)
         self.kept = []
+
+    def undone_since_changed(self):
+        """The names of what an "Undo" here put back and others have changed since these changes were taken out."""
+        return {change.key for change, old in self.undone_left if not _untouched(old, _now(self.world, change))}
 
     def keep_up(self):
         """Now that the strand's changes are back, carry out what time has brought to the obligations made in
@@ -1886,7 +1907,8 @@ class HeldChanges:
         self.take_charges()
         return (self.state(), dict(self.adds), set(self.sets), len(self.steps_done), dict(self.charges),
                 set(self.fired), len(self.later), dict(self.stale), _held_state.counted(self.world), set(self.others),
-                {key: list(edits) for key, edits in self.edits.items()}, set(self.clashes))
+                {key: list(edits) for key, edits in self.edits.items()}, set(self.clashes), len(self.undone),
+                set(self.derived))
 
     def drop_steps(self, since=0):
         """A step done in what is dropped was never done, unless it carried out something that stays. Nor was
@@ -1911,6 +1933,8 @@ class HeldChanges:
         self.refund_charges(mark[4])
         changes, self.adds, self.sets = mark[0], dict(mark[1]), set(mark[2])
         self.edits, self.clashes = {key: list(edits) for key, edits in mark[10].items()}, set(mark[11])
+        del self.undone[mark[12]:]
+        self.derived = set(mark[13])
         self.fired = set(mark[5])
         del self.later[mark[6]:]
         self.stale = dict(mark[7])
@@ -1983,7 +2007,7 @@ class Strand:
         "coro", "order", "since", "wait", "resume", "done", "failure", "hold", "limits",
         "alone", "detached", "owner_id", "handler_stacks", "actor_stack", "model_tainted", "allowance_stack",
         "output_buffer", "supervised_owner", "revision_pins", "revision_fuel",
-        "_page_guarded_route_mount_scope", "first",
+        "_page_guarded_route_mount_scope", "first", "tries",
     )
 
     def __init__(self, coro, order, now, alone, detached=False, owner_id=None,
@@ -2010,6 +2034,7 @@ class Strand:
         self.revision_pins = {}
         self.revision_fuel = None
         self.first = None
+        self.tries = []
 
 
 class Race:
@@ -2063,6 +2088,7 @@ class Strands:
                            else output_buffer),
             supervised_owner=supervised_owner,
         )
+        strand.tries = _tries.for_strand(world)
         self.count += 1
         self.strands.append(strand)
         return strand

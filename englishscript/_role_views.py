@@ -137,6 +137,12 @@ def _validate_exposure(c, s, spec, prop_name, tok):
                hint=f'{c.describe(spec.kind).capitalize()} has: ' + ", ".join(c.member_list(spec.kind)) + ".",
                teach="unknown_property")
     fields = _dependency_fields(c, spec.kind, prop_name)
+    forgotten = next((name for kind, name in ((spec.kind, prop_name), *fields)
+                      if kind in c.kinds and name in c.forgettable_fields(kind)), None)
+    if forgotten is not None:
+        said = "is forgettable" if forgotten == prop_name else f'depends on "{forgotten}", which is forgettable'
+        s.fail(f'"{prop_name}" {said}, so a view can\'t show it: a view keeps its own copy, which "Forget" can\'t reach.',
+               tok, teach="privacy")
     ruled = next(((name, other) for other in _same_things(c, spec) for name in other.never_reveal
                   if name == prop_name or any(field_name == name for _, field_name in fields)), None)
     if ruled is not None:

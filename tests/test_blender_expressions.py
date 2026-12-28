@@ -170,7 +170,7 @@ Say the toll of boundary trip.
 Say (the bonus of short trip) shown in metres.
 Say (the bonus of boundary trip) shown in kilometres.
 '''
-        self.assertEqual(run_output(source), ["$0", "$5", "500 metres", "1 kilometres"])
+        self.assertEqual(run_output(source), ["$0", "$5", "500 metres", "1 kilometre"])
 
     def test_measured_unit_gap_shadow_and_optional_field_rejected(self):
         gap = '''EnglishScript 1.41.
