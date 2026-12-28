@@ -260,7 +260,8 @@ class _Search:
             names.extend(outcome["names"])
         named.discard(PROBE)
         named.difference_update(prefix.lower().split())
-        reaches = reaches or self.begins_a_name(prefix, names)
+        written = prefix.lower().split()
+        reaches = reaches or self.begins_a_name(prefix, names) or bool(written) and written[-1] in COMPARED
         self.nodes[prefix] = {"words": words, "marks": marks, "named": named, "names": names, "reaches": reaches}
         return self.nodes[prefix]
 
@@ -340,7 +341,8 @@ class _Search:
             others.append(("name", "name", {"what": "property", "type": "text"}))
         if any(last in item[0].lower().split() for item in phrases):
             others.append(("'s", "mark", {}))
-        literals = [(example, "slot", {"slot": slot}) for slot, example in LITERALS] if prefix else []
+        usual = sorted(LITERALS, key=lambda item: item[0] != "money") if "$" in self.at.source else LITERALS
+        literals = [(example, "slot", {"slot": slot}) for slot, example in usual] if prefix else []
         first = [self.of_name(prefix, item) for item in phrases[:5]]
         for index in range(5):
             others += first[index:index + 1] + literals[index:index + 1]
@@ -475,6 +477,13 @@ class _Search:
             complaint = outcome
         return complaint
 
+    def misfit(self, prefix):
+        """The complaint about what was written, where nothing was found that could follow it."""
+        if self.opens(prefix):
+            return None
+        outcome = self.oracle.trial(self.put(prefix, "."))
+        return None if outcome["ok"] or self.reaches(outcome, prefix) else outcome
+
     def __call__(self, oracle):
         self.oracle = oracle
         prefix = self.at.base.rstrip()
@@ -514,7 +523,9 @@ class _Search:
             spent[rank] = oracle.trials - began
         while queue and not self.late() and (self.enough is None or len(found) < self.enough):
             priority, _, rank, depth, node = heapq.heappop(queue)
-            cap = 2 * ROOT_TRIALS if roots[rank][2].get("what") == "verb" else LATE_TRIALS if self.endings else ROOT_TRIALS
+            begins = {entry["name"].split()[0].lower() for entry in self.probe(prefix)["names"] if entry["what"] == "verb"}
+            verb = self.first_word(node) in begins
+            cap = 2 * ROOT_TRIALS if verb else LATE_TRIALS if self.endings else ROOT_TRIALS
             if rank in found or spent.get(rank, 0) >= cap:
                 continue
             began = oracle.trials
@@ -545,7 +556,7 @@ class _Search:
         whole = self.join(prefix, self.at.partial) if self.at.partial else prefix
         end = None if not whole else self.accepts(whole)
         if not found and end is None and whole:
-            self.refusal = self.refused(whole)
+            self.refusal = self.refused(whole) or (None if self.cut else self.misfit(whole))
         return [(roots[rank], found[rank]) for rank in sorted(found)], end
 
 

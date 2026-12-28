@@ -151,8 +151,8 @@ Set Home's status to "done".
 ''')
 
     def test_what_is_not_recorded_cannot_be_said_to_be_independent(self):
-        self.refused('Imagine hope (number):\n  The answer is 7.\nAdapt hope to reality and let n be the result where:\n'
-                     '  n is between 0 and 10.\nSet Home\'s status to "{n}".\n', says="I can't tell whether")
+        self.refused('Use the system library.\nSet Home\'s status to the text of the file "b.txt".\n',
+                     says="I can't tell whether")
 
     def test_removing_things_ordering_them_and_seeding_chance(self):
         more = 'There is an applicant called Bea whose nickname is "Bb", whose spend is $1 and whose tier is "gold".\n'

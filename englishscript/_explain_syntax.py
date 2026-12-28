@@ -1419,11 +1419,10 @@ def stmt_explain(c, s):
             policy_syntax.record_opinion_write(c, "global", out_binding.slot, out_binding.integrity_from or bdisp, s.line.number)
     elif out_target is not None and out_target.target[0] == "field":
         _, fname, K = out_target.target[1], out_target.target[2], out_target.target[3]
-        if c.structured:
-            writer_kinds = tuple(c.kinds[k] for k in c.ancestors(K.name) if k in c.kinds)
-            c.structured.writer_guard.authorize(
-                writer_kinds, fname, c.unit, c.verb, out_target.text, out_target.span, s.fail_span
-            )
+        writer_kinds = tuple(c.kinds[k] for k in c.ancestors(K.name) if k in c.kinds)
+        c.writer_guard.authorize(
+            writer_kinds, fname, c.unit, c.verb, out_target.text, out_target.span, s.fail_span
+        )
         fkey = (K.name, fname)
         is_priv_f = fname in K.private_fields or c.type_contains_protected(out_target.declared)
         policy_syntax.check_pc_mutation(c, s, is_priv_f, out_target.text, span=out_target.span)

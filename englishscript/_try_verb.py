@@ -53,7 +53,7 @@ class _Trail(_cases._Limit):
 
     def __call__(self, depth, file, number, sentence, cause=None):
         super().__call__()
-        if self.on and file == self.file and number in self.lines:
+        if self.on and file == self.file and number in self.lines and sentence == self.lines[number][0].text.strip():
             self.seen.append(number)
 
 

@@ -222,13 +222,6 @@ def program_parser():
                         help="with --diff: empirical comparison samples (default: 500)")
     parser.add_argument("--questions", action="store_true",
                         help="audit the program for missing requirements and unresolved design questions")
-    parser.add_argument("--review", action="store_true",
-                        help="with --questions: show each choice on a small case, with what was already decided")
-    parser.add_argument("--answer", metavar="ID=CHOICE",
-                        help="with --review: record a choice, ID=open to defer or ID=dismiss")
-    parser.add_argument("--because", metavar="TEXT", help="with --answer: why this was chosen")
-    parser.add_argument("--record", metavar="FILE",
-                        help="with --review: the decision record (default: <program>.decisions.json)")
     parser.add_argument("--critic", action="store_true",
                         help="with --questions: add read-only model review questions (requires --model)")
     parser.add_argument("--why", type=_command_line.line_of, metavar="PLACE",
@@ -467,12 +460,6 @@ def _carry_out(parser, argv):
         parser.error("--critic goes with --questions")
     if args.critic and not args.model:
         parser.error("--critic needs --model <spec> to ask for domain review questions.")
-    if args.review and (not args.questions or args.critic):
-        parser.error("--review goes with --questions, without --critic")
-    if (args.answer or args.record) and not args.review:
-        parser.error("--answer and --record go with --questions --review")
-    if args.because and not args.answer:
-        parser.error("--because goes with --answer")
     if args.samples < 1:
         parser.error("--samples must be a positive whole number")
     analysis_modes = [args.diff is not None, args.connect is not None, args.questions, args.why is not None,
@@ -678,17 +665,7 @@ def _carry_out(parser, argv):
                           file=sys.stderr if args.json else sys.stdout)
                 return 1 if report.exploits else 0
             from . import describe as describe_api
-            if args.review:
-                from . import _review
-                record = args.record or _review.record_path(args.file)
-                if args.answer:
-                    report = _review.answer(source, args.answer, record=record, folder=folder, name=args.file,
-                                            because=args.because)
-                else:
-                    report = _review.review(source, folder=folder, name=args.file, record=record)
-                print(json.dumps(report, ensure_ascii=False, indent=2) if args.json else _review.render(report))
-                return int(any(entry["status"] == "reopened" for entry in report.get("questions", ())))
-            elif args.questions:
+            if args.questions:
                 critic_model = None
                 if args.critic:
                     from . import models

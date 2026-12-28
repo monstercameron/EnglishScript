@@ -85,6 +85,7 @@ class Names:
 def _fail(line, message):
     fail = sentence(line, ["Fail", "because", Text(message)])
     fail.indent += 2
+    fail.fails_as = "Changing a count can fail, when it would not stay a whole number of at least 0"
     return fail
 
 

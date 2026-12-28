@@ -278,10 +278,20 @@ def _refuse_what_stays(c, step_line, effects_in_step, written_targets):
                        hint="Write that sentence after the step.", teach="undo_step")
 
 
+def _asks_at(line):
+    """The first sentence in `line` or under it that asks a model, a person or the web."""
+    if line.tokens and line.tokens[0].is_word("ask", "judge"):
+        return line
+    return next(filter(None, map(_asks_at, line.children)), None)
+
+
 def _step_waits(line):
+    asks = _asks_at(line)
     return EnglishError(
+        "A reversible step cannot ask, because the answer takes time and other strands could change the world "
+        "in between. Ask before the step." if asks else
         "A reversible step cannot wait or pause while running, because concurrent strands could change the world in between.",
-        line, teach="strands")
+        asks or line, teach="strands")
 
 
 def compile_step(c, s):
@@ -303,7 +313,7 @@ def compile_step(c, s):
         seen_names = getattr(c, "undo_step_names", None)
         if seen_names is None:
             seen_names = c.undo_step_names = {}
-        if literal_name in seen_names:
+        if seen_names.get(literal_name, line) is not line:
             raise EnglishError(
                 f'A step called "{literal_name}" is already defined in this program; give each step its own name.',
                 line,
@@ -1075,7 +1085,7 @@ def compile_undo(c, s):
         _bucket(c, "undo_verb_targets", dict).setdefault(id(c.verb), []).append((c.verb, line, lit))
 
     name_fn = name_expr.fn
-    guard = getattr(c.structured, "writer_guard", None)
+    guard = c.writer_guard
     unit, verb = c.unit, c.verb if reaction is None or c.verb.changes_only is not None else None
 
     def refuse(step_name, reason):

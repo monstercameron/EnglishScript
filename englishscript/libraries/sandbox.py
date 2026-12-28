@@ -5,15 +5,17 @@ import re
 from contextlib import contextmanager
 from pathlib import Path
 
-from .. import _cases, _try_verb, compile_source, explain, lint, prove_source
+from .. import _cases, _sandbox, _try_verb, compile_source, explain, lint, prove_source
 from ..lexer import EnglishError
 from ..linter import tally
+from ..runtime import NumberTooLong
 from . import _web_style as web_style
 from . import page as page_lib
 
 NAME = "sandbox"
 
 SOURCE = '''
+To lend the shelf a folder (text) is done by the library.
 To work out the run output (text) of a source (text) is done by the library.
 To work out the unproved output (text) of a source (text) is done by the library.
 To work out the run status (text) of a source (text) is done by the library.
@@ -39,20 +41,62 @@ def _shelf_folder():
     return cwd
 
 
-def _run_text(source, prove=True):
-    said = []
-    refusal = None
+def _stopped(message):
+    return EnglishError(message, stage="run", recoverable=True)
+
+
+def verb_lend_the_shelf(world, folder):
+    """Let the programs this one runs read the chapters in a folder, and nothing else outside their text."""
+    given = Path(folder)
+    bases = [None] if given.is_absolute() else [getattr(world, "folder", None), Path.cwd(), Path.cwd() / "site"]
+    for base in bases:
+        found = given if base is None else Path(base) / given
+        if found.is_dir():
+            world.sandbox_shelf = found.resolve()
+            return
+    raise EnglishError(f'There is no folder "{folder}" to lend as a shelf of chapters.', stage="run",
+                       recoverable=True, teach="file")
+
+
+@contextmanager
+def _contained(world=None):
+    """A program given as a text: it reaches nothing outside, sees no memory of this one, and has limits."""
     saved_store = dict(page_lib.STORE)
+    page_lib.STORE.clear()
     page_lib._HEADLESS_DEPTH += 1
     try:
-        program = compile_source(str(source), folder=_shelf_folder(), prove=prove)
-        program.run(out=lambda text="": said.append(str(text)), ask=lambda *_: None, sandboxed=True)
-    except EnglishError as error:
-        refusal = error.render()
+        with _sandbox.sealed(getattr(world, "sandbox_shelf", None)):
+            yield
+    except _sandbox.Stopped as stop:
+        raise _stopped(stop.message) from None
+    except RecursionError:
+        raise _stopped("The sandbox stopped this program: it nests more deeply than it can follow.") from None
+    except (NumberTooLong, MemoryError, OverflowError):
+        raise _stopped("The sandbox stopped this program: a value grew too large.") from None
     finally:
         page_lib._HEADLESS_DEPTH -= 1
         page_lib.STORE.clear()
         page_lib.STORE.update(saved_store)
+
+
+def _program(source, prove=True):
+    return compile_source(str(source), folder=_sandbox.shelf(), prove=prove)
+
+
+def _run_text(source, prove=True, world=None):
+    said = []
+    refusal = None
+
+    def say(text=""):
+        _sandbox.wrote(str(text))
+        said.append(str(text))
+
+    try:
+        with _contained(world):
+            program = _program(source, prove)
+            program.run(out=say, ask=lambda *_: None, simulated=True, sandboxed=True)
+    except EnglishError as error:
+        refusal = error.render()
     if refusal is not None:
         if said:
             said.append("")
@@ -62,31 +106,36 @@ def _run_text(source, prove=True):
 
 
 def value_run_output(world, source):
-    _, output = _run_text(source)
+    _, output = _run_text(source, world=world)
     return output
 
 
 def value_unproved_output(world, source):
     """What the program says, without proving its rules first. They are still checked while it runs."""
-    _, output = _run_text(source, prove=False)
+    _, output = _run_text(source, prove=False, world=world)
     return output
 
 
 def value_run_status(world, source):
-    status, _ = _run_text(source)
+    status, _ = _run_text(source, world=world)
     return status
 
 
 def value_lint_report(world, source):
-    problems = lint(str(source), folder=_shelf_folder())
-    parts = [p.render() for p in problems]
+    try:
+        with _contained(world):
+            problems = lint(str(source), folder=_sandbox.shelf())
+            parts = [p.render() for p in problems]
+    except EnglishError as error:
+        return error.render()
     parts.append(tally(problems))
     return "\n\n".join(parts)
 
 
 def value_proof_report(world, source):
     try:
-        results, proved_rules, compiler = prove_source(str(source), folder=_shelf_folder())
+        with _contained(world):
+            results, proved_rules, compiler = prove_source(str(source), folder=_sandbox.shelf())
     except EnglishError as error:
         return error.render()
     lines = []
@@ -110,17 +159,17 @@ def value_proof_report(world, source):
 
 def value_explanation(world, source):
     try:
-        return explain(str(source), folder=_shelf_folder())
+        with _contained(world):
+            return explain(str(source), folder=_sandbox.shelf())
     except EnglishError as error:
         return error.render()
 
 
 @contextmanager
-def _apart():
-    saved_store = dict(page_lib.STORE)
-    page_lib._HEADLESS_DEPTH += 1
+def _apart(world):
     try:
-        yield
+        with _contained(world):
+            yield
     except (_try_verb.CannotTry, _cases.Unsupported) as problem:
         said = str(problem).rstrip(".")
         if isinstance(problem, _cases.Unsupported):
@@ -128,48 +177,44 @@ def _apart():
         raise EnglishError(said + ".", stage="run", recoverable=True) from None
     except EnglishError as error:
         raise EnglishError(error.render(), stage="run", recoverable=True) from None
-    finally:
-        page_lib._HEADLESS_DEPTH -= 1
-        page_lib.STORE.clear()
-        page_lib.STORE.update(saved_store)
 
 
 def _form(source, verb):
-    compiler = compile_source(str(source), folder=_shelf_folder(), prove=False).compiler
+    compiler = _program(source, prove=False).compiler
     item = _try_verb.find(compiler, str(verb))
     _try_verb._check(compiler, item)
     return _try_verb.form(compiler, item)
 
 
 def _drafted(source, verb, intake, expectation):
-    row = _try_verb.typed_row(str(source), str(verb), intake, folder=_shelf_folder())
-    return _try_verb.draft(str(source), str(verb), row, expected=expectation, folder=_shelf_folder())
+    row = _try_verb.typed_row(str(source), str(verb), intake, folder=_sandbox.shelf())
+    return _try_verb.draft(str(source), str(verb), row, expected=expectation, folder=_sandbox.shelf())
 
 
 def value_triable_verbs(world, source):
     """The program's verbs and worked-out values that can be tried apart from it."""
-    with _apart():
-        return tuple(_try_verb.triable(compile_source(str(source), folder=_shelf_folder(), prove=False).compiler))
+    with _apart(world):
+        return tuple(_try_verb.triable(_program(source, prove=False).compiler))
 
 
 def value_trial_inputs(world, verb, source):
     """A label for each input, in order: its name and what it should be."""
-    with _apart():
+    with _apart(world):
         return tuple(f"{role['name']} ({role['described']})" for role in _form(source, verb)["roles"])
 
 
 def value_trial_terms(world, verb, source):
     """The first line of the verb, and when it works."""
-    with _apart():
+    with _apart(world):
         form = _form(source, verb)
         return "\n".join([form["sentence"], *(f"It works only when {one}." for one in form["works_only_when"])])
 
 
 def value_trial_result(world, verb, intake, source):
     """The JSON of what was given, what came back, what decided it, and the lines carried out."""
-    with _apart():
-        row = _try_verb.typed_row(str(source), str(verb), intake, folder=_shelf_folder())
-        tried = _try_verb.attempt(str(source), str(verb), [row], folder=_shelf_folder(), prove=False)["rows"][0]
+    with _apart(world):
+        row = _try_verb.typed_row(str(source), str(verb), intake, folder=_sandbox.shelf())
+        tried = _try_verb.attempt(str(source), str(verb), [row], folder=_sandbox.shelf(), prove=False)["rows"][0]
     given = ", ".join(f"{name} {said}" for name, said in zip(row, intake)) or "nothing"
     path = "\n".join(f"line {one['line']}: {one['sentence']}" for one in tried["path"]) or "No line of it was carried out."
     branch, answer = tried["branch"], tried["answer"]
@@ -182,7 +227,7 @@ def value_trial_result(world, verb, intake, source):
 
 def value_drafted_change(world, verb, intake, expectation, source):
     """The change that would keep one trial as an example, and what to know about it."""
-    with _apart():
+    with _apart(world):
         kept = _drafted(source, verb, intake, expectation)
     said = [kept["diff"]]
     if not kept["agrees"]:
@@ -193,7 +238,7 @@ def value_drafted_change(world, verb, intake, expectation, source):
 
 
 def value_lengthened_program(world, verb, intake, expectation, source):
-    with _apart():
+    with _apart(world):
         return _drafted(source, verb, intake, expectation)["after"]
 
 

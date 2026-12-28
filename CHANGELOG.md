@@ -6,6 +6,7 @@ All notable changes to EnglishScript are documented in this file.
 
 These changes came after the recorded 1.13.0 release. They are in `main` and have no release number yet. `python -m englishscript --version` prints 1.41.0, the newest syntax header that the compiler accepts.
 
+- Fixed: in Spanish and controlled English programs, messages pointed at a whole sentence or at the mark after the mistake, and one about `Si no:` or `Si eso falla:` at another line. Messages, colours and role help now point at the author's own words.
 - Added `extract FILE 5-6 price`, which previews moving selected calculations into a typed verb. It is refused unless the compiler reads the same steps on the same inputs and no promise is lost. Editors can offer it too.
 - Fixed: after a loop or a call, `--prove` could say that a promise "doesn't hold" when it did. It now runs the case first, then others near it, and says "I can't tell" unless the promise breaks. The same goes for rules and for `This verb never fails`.
 - Fixed: after a `Try` whose change broke a rule, a true promise was refused as if the change had been kept.

@@ -227,6 +227,8 @@ RULES = {
     "rule_broken": ("running", 'A change that would break a "never" or "always" rule is refused, and the program '
                                'stops unless a "Try" catches it.', "4.5"),
     "example": ("running", 'A "For example" or "Expect" sentence has to hold when it is reached.', "7.4"),
+    "case_file": ("running", "A file of cases is a JSON list of rows, and each row gives every value the example asks "
+                             "for, written as a value of its kind.", "7.4"),
     "zero": ("running", "Nothing can be divided by zero.", "5.3"),
     "choices_form": ("grammar", 'A set of choices is written "A mood is one of sleepy, grumpy or content.": the '
                                 'choices separated by commas, with "or" before the last.', "4.6"),

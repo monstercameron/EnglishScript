@@ -815,10 +815,9 @@ def _compile_simulate(compiler, s):
         compiler.note_use(rate)
     writer_kinds = tuple(compiler.kinds[name] for name in compiler.ancestors(kind.name) if name in compiler.kinds)
     for fname in model.state_fields:
-        if compiler.structured:
-            compiler.structured.writer_guard.authorize(
-                writer_kinds, fname, compiler.unit, compiler.verb, f"{article(kind.word)}'s {fname}",
-                (start.col, start.end), s.fail_span)
+        compiler.writer_guard.authorize(
+            writer_kinds, fname, compiler.unit, compiler.verb, f"{article(kind.word)}'s {fname}",
+            (start.col, start.end), s.fail_span)
         if fname not in kind.private_fields:
             described = f"{article(kind.word)}'s {fname}"
             for length in (dur_expr, step_expr):

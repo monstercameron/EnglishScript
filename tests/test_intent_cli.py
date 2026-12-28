@@ -328,6 +328,30 @@ To settle an account:
         self.assertEqual(basis, "blocked")
         self.assertNotEqual(status, "holds")
 
+    def test_a_promise_about_effects_is_not_let_through_an_unwritten_verb(self):
+        source = '''To greet a guest (text):
+  Implement this to satisfy its purpose.
+The purpose of greet is to welcome a guest.
+
+To welcome a guest (text):
+  Greet the guest.
+
+To receive a guest (text):
+  This verb produces no external effects.
+  Welcome the guest.
+
+Say "ready".
+'''
+        report = self.check(source)
+        self.assertEqual(report["verdict"], "failed", report.get("error"))
+        found = next(check for check in report["checks"]
+                     if check["sentence"] == "This verb produces no external effects.")
+        self.assertEqual((found["line"], found["status"], found["basis"], found["relies_on"]),
+                         (9, "unknown", "blocked", ["greet"]))
+        self.assertIn("Can't tell yet", found["message"])
+        settled = self.check(source.replace("  Implement this", "  This verb produces no external effects.\n  Implement this"))
+        self.assertEqual(settled["verdict"], "partial", settled.get("error"))
+
     def test_nothing_runs_or_is_certified_while_steps_are_unwritten(self):
         from englishscript import EnglishError, run_source
         from englishscript.describe import build_certificate

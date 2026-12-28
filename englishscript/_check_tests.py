@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import hashlib
 import itertools
 import json
+import os
 from pathlib import Path
 import random
 import re
@@ -16,6 +17,7 @@ import time
 
 from . import _cases, _examples
 from ._command_line import cannot_open
+from ._languages import remap_line_from_source_map
 from ._proof_profile import profiling
 from .lexer import EnglishError
 from .runtime import NumberTooLong
@@ -35,6 +37,8 @@ CHANGES = 20
 _CHECKS = re.compile(r"(by the end|on success|in every case|this (verb|value)|each time round|for example|expect|require|"
                      r"before (starting|it starts)|the (model|judge) replies)\b", re.I)
 _CONDITION = re.compile(r"(if|otherwise,? if|while|until)\b", re.I)
+_ADJECTIVE = re.compile(r"(an?|the) .+ is .+ when\b", re.I)
+_RULE = re.compile(r"(an?|the|every|no) .+ is (never|always)\b", re.I)
 _SWAPS = {("at", "least"): ("more than", "at most"), ("at", "most"): ("less than", "at least"),
           ("more", "than"): ("at least", "less than"), ("less", "than"): ("at most", "more than")}
 _STAND_IN = "Let omitted step be 1."
@@ -55,6 +59,9 @@ class Edit:
     after: str
     sentence: str
     changed: str
+    part: str = "verb"
+    file: str | None = None
+    places: tuple = ()
 
 
 class _Reach(_cases._Limit):
@@ -66,15 +73,38 @@ class _Reach(_cases._Limit):
         if self.left % 512 == 0 and time.monotonic() > self.deadline:
             self.left = 0
         super().__call__()
-        if file is None:
-            self.lines.add(number)
+        self.lines.add((file, number))
 
 
-def _owners(c):
+def _file(line):
+    unit = getattr(line, "unit", None)
+    return unit.file if getattr(unit, "kind", None) == "chapter" else None
+
+
+def _owners(c, file=None):
     found = [(f"{proc.verb}", shape, at) for proc in c.procs.values() for at, shape in enumerate(proc.shapes or [proc])]
     found += [(name, workout, 0) for name, workout in c.workouts.items()]
-    return sorted((one for one in found if one[1].line is not None and one[1].line.unit is c.main and not one[1].line.library),
+    return sorted((one for one in found if one[1].line is not None and _file(one[1].line) == file and not one[1].line.library),
                   key=lambda one: one[1].line.number)
+
+
+def _parts(c, unit):
+    """(what it is, its name, its lines that may be changed) for each verb, value, reaction, adjective and rule of a file."""
+    named = {one[1].line.number: one[0] for one in _owners(c, unit.file if unit.kind == "chapter" else None)}
+    for line in c.analogy_unit_lines.get(unit, ()):
+        text = line.text.strip()
+        heading = text.rstrip(".:")
+        if line.library:
+            continue
+        if text.startswith("To ") and line.children:
+            yield ("value" if text.startswith("To work out ") else "verb", named.get(line.number, heading),
+                   _bodies(line.children))
+        elif text.startswith("Whenever ") and line.children:
+            yield "reaction", heading, _bodies(line.children)
+        elif _ADJECTIVE.match(text):
+            yield "adjective", heading, itertools.chain([(line, None)], _bodies(line.children))
+        elif _RULE.match(text) and not line.children:
+            yield "rule", heading, [(line, None)]
 
 
 def _bodies(lines):
@@ -93,24 +123,57 @@ def _raised(text):
     return text[:found.start()] + more + dot + rest + text[found.end():]
 
 
-def edits(source, c):
-    """Every edit there is, in source order. An edit's id holds for this source only."""
-    rows, pinned, found = source.split("\n"), _cases.pin(source), []
+def _chapters(c, read):
+    """The text of each chapter in use, by its path."""
+    found = {}
+    for path, unit in c.chapters.items():
+        if unit is c.main:
+            continue
+        text = read(Path(path)) if read is not None else None
+        found[path] = Path(path).read_text(encoding="utf-8") if text is None else text
+    return found
+
+
+def _pin(source, chapters):
+    return _cases.pin(source) if not chapters else hashlib.sha256(
+        json.dumps([source, *sorted((Path(path).name, text) for path, text in chapters.items())]).encode()).hexdigest()
+
+
+def edits(source, c, chapters=None):
+    """Every edit there is, in source order. An edit's id holds for this source and its chapters only."""
+    chapters = chapters or {}
+    found = _edits_of(source, c, c.main, _pin(source, chapters), None)
+    for path, text in chapters.items():
+        found += _edits_of(text, c, c.chapters[path], _pin(source, chapters), path)
+    return found
+
+
+def _edits_of(source, c, unit, pinned, path):
+    rows, found = source.split("\n"), {}
+    file = None if path is None else unit.file
 
     def add(kind, owner, line, start, end, after):
-        row = rows[line.number - 1]
-        said = hashlib.sha256(json.dumps([pinned, kind, line.number, start, after]).encode()).hexdigest()[:12]
-        found.append(Edit(said, kind, owner, line.number, start + 1, row[start:end], after, row.strip(),
-                          (row[:start] + after + row[end:]).strip()))
+        start, end = start + shift, end + shift
+        placed = [pinned, kind, number, start, after] if file is None else [pinned, kind, number, start, after, file]
+        said = hashlib.sha256(json.dumps(placed).encode()).hexdigest()[:12]
+        places = (*(found[said].places if said in found else ()), line.number)
+        found[said] = Edit(said, kind, owner, number, start + 1, row[start:end], after, row.strip(),
+                           (row[:start] + after + row[end:]).strip(), part, file, places)
 
-    for owner, item, _ in _owners(c):
-        for line, alone in _bodies(item.line.children):
+    for part, owner, body in _parts(c, unit):
+        for line, alone in body:
             tokens = [token for token in line.tokens if token.kind != "END"]
-            row = rows[line.number - 1]
-            if any(row[token.col:token.end] != (token.source_text or token.text) for token in tokens) or line.end_number != line.number:
+            number = _number(line)
+            if number > len(rows):
+                continue
+            row = rows[number - 1]
+            shift = len(row) - len(row.lstrip()) - line.indent
+            if any(row[token.col + shift:token.end + shift] != (token.source_text or token.text) for token in tokens):
+                continue
+            if line.end_number != line.number or line.source_map is not None and not _whole(row, line):
                 continue
             words = [token.text.casefold() if token.kind == "WORD" else None for token in tokens]
-            condition = _CONDITION.match(line.text.strip())
+            condition = _CONDITION.match(line.text.strip()) or part == "adjective" and alone is None
             for at, token in enumerate(tokens):
                 if token.kind in ("NUMBER", "MONEY", "PERCENT"):
                     raised = _raised(token.text)
@@ -123,9 +186,23 @@ def edits(source, c):
                     add("condition", owner, line, token.col, token.end, "or" if words[at] == "and" else "and")
                 if condition and pair == ("is", "not"):
                     add("condition", owner, line, token.col, tokens[at + 1].end, "is")
-            if not line.children and line.terminator == "." and words[:2] != ["the", "answer"] and words[:1] != ["let"]:
-                add("omission", owner, line, line.indent, len(row.rstrip()), _STAND_IN if alone else "")
-    return found
+            if part == "rule":
+                add("omission", owner, line, line.indent, len(row.rstrip()) - shift, "")
+            elif (alone is not None and not line.children and line.terminator == "." and words[:2] != ["the", "answer"]
+                    and words[:1] != ["let"]):
+                add("omission", owner, line, line.indent, len(row.rstrip()) - shift, _STAND_IN if alone else "")
+    return list(found.values())
+
+
+def _number(line):
+    """The line's number in the file as it was written, or None."""
+    return getattr(remap_line_from_source_map(line), "number", None)
+
+
+def _whole(row, line):
+    """Whether the row says just this sentence: a rewritten sentence can't be changed in the file."""
+    said, text = row.strip(), line.text.strip()
+    return said.startswith(text) and said[len(text):].lstrip()[:1] in ("", "#")
 
 
 def _apply(source, edit):
@@ -200,17 +277,18 @@ def _run_tests(program, deadline):
     return _Tests(None, reached, True, ran)
 
 
-def _prove(source, folder, name):
+def _prove(source, folder, name, read):
     from .compiler import prove_source
     with profiling(PROOF_WORK) as profile:
-        results, _, compiler = prove_source(source, folder=folder, name=name)
+        results, _, compiler = prove_source(source, folder=folder, name=name, read=read)
     return results, compiler, profile.is_stopped
 
 
-def _key(result):
-    unit = getattr(result.line, "unit", None)
-    return (getattr(unit, "file", None) if getattr(unit, "kind", None) == "chapter" else None,
-            getattr(result.line, "number", None), result.rule_text)
+def _key(result, edit=None):
+    said = result.rule_text
+    if edit is not None and edit.part == "rule" and said == edit.changed:
+        said = edit.sentence
+    return _file(result.line), _number(result.line), said
 
 
 def _comparable(owner, name):
@@ -223,8 +301,11 @@ def _same(before, after, edit):
     """Whether a proof shows the changed verb or value gives the same answer for every input it accepts."""
     from .describe import _symbolic_compare_workouts
     from .runtime import using_currencies
-    pairs = [(old, new) for (name, old, at), (other, new, where) in zip(_owners(before), _owners(after))
-             if name == other == edit.owner and at == where and old.line.number <= edit.line <= _last(old.line)]
+    if edit.part not in ("verb", "value"):
+        return False
+    pairs = [(old, new) for (name, old, at), (other, new, where) in zip(_owners(before, edit.file), _owners(after, edit.file))
+             if name == other == edit.owner and at == where
+             and any(old.line.number <= place <= _last(old.line) for place in edit.places)]
     if len(pairs) != 1:
         return False
     old, new = (_comparable(one, edit.owner) for one in pairs[0])
@@ -241,36 +322,50 @@ def _last(line):
 
 def _judge(source, edit, baseline, folder, name, deadline):
     from .compiler import compile_source
-    changed = _apply(source, edit)
+    changed, chapters = source, baseline.chapters
+    if edit.file is None:
+        changed = _apply(source, edit)
+    else:
+        path = next(path for path, unit in baseline.compiler.chapters.items() if unit.file == edit.file)
+        chapters = {**chapters, path: _apply(chapters[path], edit)}
+    read = _reader(chapters)
     try:
-        results, compiler, stopped = _prove(changed, folder, name)
+        results, compiler, stopped = _prove(changed, folder, name, read)
     except EnglishError as error:
-        return INVALID, {"kind": "compiler", "line": getattr(error.line, "number", None), "text": "", "message": error.message}
+        return INVALID, {"kind": "compiler", "file": _file(error.line), "line": _number(error.line), "text": "",
+                         "message": error.message}
     known = {_key(one): one.status for one in baseline.results}
     for one in results:
-        if one.status == "fails" and known.get(_key(one)) != "fails":
+        if one.status == "fails" and known.get(_key(one, edit)) != "fails":
             return BY_RULE if one.rule_text is not None else BY_PROMISE, {
-                "kind": "promise" if one.rule_text is None else "rule", "line": getattr(one.line, "number", None),
+                "kind": "promise" if one.rule_text is None else "rule", "file": _file(one.line),
+                "line": _number(one.line),
                 "text": one.rule_text or one.line.text.strip(), "message": one.message}
     if time.monotonic() > deadline:
         return TIMEOUT, None
     if baseline.unsafe is None:
-        tests = _run_tests(compile_source(changed, folder=folder, name=name, prove=False), deadline)
+        tests = _run_tests(compile_source(changed, folder=folder, name=name, read=read, prove=False), deadline)
         if tests.failure is not None:
             return BY_EXAMPLE, tests.failure
         if not tests.settled:
             return TIMEOUT, None
     if stopped:
         return TIMEOUT, None
-    unsure = next((one for one in results if one.status == "unknown" and known.get(_key(one)) != "unknown"), None)
+    unsure = next((one for one in results if one.status == "unknown" and known.get(_key(one, edit)) != "unknown"), None)
     if unsure is not None:
-        return UNKNOWN, {"kind": "promise", "line": getattr(unsure.line, "number", None),
+        return UNKNOWN, {"kind": "promise", "file": _file(unsure.line), "line": _number(unsure.line),
                          "text": unsure.rule_text or unsure.line.text.strip(), "message": unsure.message}
     if _same(baseline.compiler, compiler, edit):
         return SAME, None
     if baseline.unsafe is not None:
         return UNKNOWN, {"kind": "example", "line": None, "text": "", "message": f"The examples were not run. {baseline.unsafe}"}
-    return (SURVIVED if edit.line in baseline.reached else UNREACHED), None
+    carried_out = edit.part not in ("adjective", "rule")
+    reached = any((edit.file, place) in baseline.reached for place in edit.places)
+    return (UNREACHED if carried_out and not reached else SURVIVED), None
+
+
+def _reader(chapters):
+    return lambda path: chapters.get(os.path.normcase(os.path.abspath(path)))
 
 
 @dataclass
@@ -279,18 +374,20 @@ class _Baseline:
     compiler: object
     unsafe: object
     reached: set
+    chapters: dict
 
 
-def _baseline(source, folder, name, deadline):
+def _baseline(source, folder, name, deadline, read=None):
     from ._memory import replay_safety_reason
     from .compiler import compile_source
-    results, compiler, stopped = _prove(source, folder, name)
+    results, compiler, stopped = _prove(source, folder, name, read)
+    chapters = _chapters(compiler, read)
     promises = [one for one in results if one.rule_text is None]
     bad = next((one for one in promises if one.status != "holds"), None)
     if bad is not None:
         told = "could not be settled" if bad.status == "unknown" or stopped else "does not hold"
-        raise NoBaseline(f"Line {bad.line.number} {told}, so there is no passing version to change: {bad.line.text.strip()}")
-    program = compile_source(source, folder=folder, name=name, prove=False)
+        raise NoBaseline(f"Line {_number(bad.line)} {told}, so there is no passing version to change: {bad.line.text.strip()}")
+    program = compile_source(source, folder=folder, name=name, read=_reader(chapters), prove=False)
     unsafe = replay_safety_reason(program)
     reached = set()
     if unsafe is None:
@@ -299,14 +396,14 @@ def _baseline(source, folder, name, deadline):
             why = tests.failure["message"] or tests.failure["text"] if tests.failure else "the examples did not finish"
             raise NoBaseline(f"The program's own examples don't pass yet: {why}")
         reached = tests.lines
-    return _Baseline(results, compiler, unsafe, reached)
+    return _Baseline(results, compiler, unsafe, reached, chapters)
 
 
-def check(source, *, most=CHANGES, seed=0, only=None, seconds=SECONDS, folder=None, name=None):
+def check(source, *, most=CHANGES, seed=0, only=None, seconds=SECONDS, folder=None, name=None, read=None):
     """What each edit did. Nothing is written, sent or asked."""
     deadline = time.monotonic() + seconds
-    baseline = _baseline(source, folder, name, deadline)
-    every = edits(source, baseline.compiler)
+    baseline = _baseline(source, folder, name, deadline, read)
+    every = edits(source, baseline.compiler, baseline.chapters)
     if only is not None:
         chosen = [one for one in every if one.id == only]
         if not chosen:
@@ -318,7 +415,7 @@ def check(source, *, most=CHANGES, seed=0, only=None, seconds=SECONDS, folder=No
     trials = []
     for edit in chosen:
         outcome, by = (TIMEOUT, None) if time.monotonic() > deadline else _judge(source, edit, baseline, folder, name, deadline)
-        trials.append({**vars(edit), "outcome": outcome, "by": by})
+        trials.append({**{key: value for key, value in vars(edit).items() if key != "places"}, "outcome": outcome, "by": by})
     counts = Counter(one["outcome"] for one in trials)
     return {"format": FORMAT, "version": VERSION, "file": name, "source_sha256": _cases.pin(source), "seed": seed,
             "possible": len(every), "tried": len(trials), "not_tried": len(every) - len(trials),
@@ -338,7 +435,8 @@ def format_report(report):
     for one in report["trials"]:
         change = (f"Leave out: {one['sentence']}" if one["kind"] == "omission"
                   else f"{one['after']} instead of {one['before']}")
-        out.append(f"{one['id']}  line {one['line']}  {change}\n    {one['outcome']}" + _by(one["by"]))
+        where = f"{one['file']} line" if one["file"] else "line"
+        out.append(f"{one['id']}  {where} {one['line']}  {change}\n    {one['outcome']}" + _by(one["by"]))
     counts = ", ".join(f"{count} {outcome}" for outcome, count in report["counts"].items() if count) or "nothing to try"
     out.append(("\n" if out else "") + f"{report['tried']} of {report['possible']} possible changes tried: {counts}.")
     if not report["examples_run"]:
@@ -351,7 +449,7 @@ def format_report(report):
 def _by(by):
     if by is None:
         return ""
-    where = f" on line {by['line']}" if by["line"] else ""
+    where = (f" on line {by['line']}" + (f" of {by['file']}" if by.get("file") else "")) if by["line"] else ""
     said = f": {by['text']}" if by["text"] else ""
     return f"{where}{said}" + (f"\n    {by['message']}" if by["message"] else "")
 

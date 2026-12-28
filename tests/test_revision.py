@@ -71,9 +71,11 @@ Calculate discount for $600 and let second be the result.
         rejected = offer_revision(
             world,
             "calculate discount",
-            "The answer is (purchase / $1) * (purchase / $1) * $1.",
+            "The answer is purchase * (purchase / $1) / (purchase / $1 * 10 + 1).",
         )
         self.assertIn("I can't tell", rejected.error)
+        broken = offer_revision(world, "calculate discount", "The answer is (purchase / $1) * (purchase / $1) * $1.")
+        self.assertIn("When the purchase is $1, the answer is $1", broken.error)
         self.assertEqual(world.revisions["calculate discount"].active_rev, 1)
         self.assertEqual(world.pending_swaps, {})
 
@@ -425,7 +427,7 @@ Calculate discount for $600 and let after be the result.
         unknown = offer_revision(
             world,
             contract.verb_id,
-            "The answer is (purchase / $1) * (purchase / $1) * $1.",
+            "The answer is purchase * (purchase / $1) / (purchase / $1 * 10 + 1).",
         )
         shape = offer_revision(
             world,

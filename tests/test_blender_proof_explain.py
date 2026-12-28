@@ -51,8 +51,8 @@ Provided rate floor:
 '''
 PRODUCT = HEADER + '''To scale a size (number) by a rate (number), giving (number):
   This verb works only when the size is at least 0 and the rate is at least 0.
-  By the end, the answer is at most 100.
-  Let the area be the size * the rate.
+  By the end, the answer is at least 2 * the size * the rate.
+  Let the area be the size * the size + the rate * the rate.
   The answer is the area.
 '''
 UNFOLLOWED = HEADER + '''Ask "Note?" and let the note (text) be the reply.
@@ -157,7 +157,7 @@ class Explained(unittest.TestCase):
         self.assertEqual(report['verdict'], 'cannot tell')
         self.assertIn('product', found['reason'])
         self.assertIn('arithmetic', found['cause'])
-        self.assertEqual(found['limited_by']['sentence'], 'Let the area be the size * the rate.')
+        self.assertEqual(found['limited_by']['sentence'], 'Let the area be the size * the size + the rate * the rate.')
         self.assertIn('It stops at line 5', render(report))
 
     def test_a_value_the_prover_cannot_follow_names_its_sentence(self):

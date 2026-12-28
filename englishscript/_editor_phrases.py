@@ -1,6 +1,6 @@
 """Phrases coloured by what they mean, and the roles of the verb being written, from the compiler's own readers."""
 from . import rename as renaming
-from ._observer import CALLS, Observer, declaration, declared_role, observe, place
+from ._observer import CALLS, Observer, declaration, declared_role, edges, observe
 from ._reading import lines_of, read_line, unit_of
 from ._trials import with_sentence
 from .compiler import article
@@ -126,7 +126,7 @@ class Call:
         params = self.callee.params
         for role in node.roles:
             start = role.link.col if role.link is not None else role.start
-            at = None if start is None else place(node.line, start)
+            at = None if start is None else edges(node.line, start)
             if at is not None and at[1] <= column:
                 self.active = next((k for k, param in enumerate(params) if param is role.param), self.active)
         if self.active is None and params and params[0].prep is None:
@@ -201,9 +201,9 @@ def signatures(source, line, column, folder=None, name=None, read=None, until=No
                 continue
             around = []
             for node in _calls(reading):
-                start, end = place(node.line, node.start), place(node.line, max(node.start, node.end - 1))
+                start, end = edges(node.line, node.start), edges(node.line, max(node.start, node.end - 1))
                 if start is not None and end is not None and (start[0], start[1]) <= (line, column) <= (
-                        end[0], end[1] + 1):
+                        end[0], end[2] + 1):
                     around.append(node)
             if around:
                 return [Call(compiler, max(around, key=lambda node: node.start), column).as_data()]
@@ -238,7 +238,7 @@ def _unfinished(source, line, typed, column, folder, name, read, until):
         for attempt in reading.attempts:
             if not attempt.calls or attempt.error.col is None:
                 continue
-            at = place(reading.line, attempt.error.col)
+            at = edges(reading.line, attempt.error.col)
             if (at[1] if at is not None else attempt.error.col) >= end:
                 viable.append(attempt.calls[0])
     if not viable:

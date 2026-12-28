@@ -1,6 +1,8 @@
 Use the page and sandbox libraries.
 Use the theme chapter.
 
+Lend the shelf "examples".
+
 A sample has a label (text), a file path (text) and a caption (text).
 
 There is a sample called Sample Dragons whose label is "Dragons, treasure and tax" and whose file path is "examples/dragons.english" and whose caption is "Kinds, adjectives, worked-out properties, verbs and rules.".

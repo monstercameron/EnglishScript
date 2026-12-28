@@ -86,9 +86,9 @@ Nothing is skipped: every guarantee is proved again, and the report says so. The
 
 ## Reviewing what was left unsaid
 
-`python -m englishscript bank.english --questions --review` takes each gap that `--missing-guarantees` finds, and each lookup or `Find` with nothing to do when it finds nothing, and asks it as a choice. Where it can, it makes up a small public case, such as an account holding $30 and a request for $35, and shows how each choice ends. `--json` gives the same as data.
+`python -m englishscript review bank.english` takes each gap that `--missing-guarantees` finds, and each lookup or `Find` with nothing to do when it finds nothing, and asks it as a choice. Where it can, it makes up a small public case, such as an account holding $30 and a request for $35, and shows how each choice ends. `--json` gives the same as data.
 
-A person records a choice with `--answer ID=A`, using the ID and letter shown. `ID=B:100` gives a choice its limit. `ID=open` puts the question off and `ID=dismiss` drops it. Answering again replaces the choice. After reading what changed in a reopened one, `ID=keep` says it still stands. `--because TEXT` keeps the reason. Choices go into `bank.decisions.json` beside the program, or into the file named by `--record`. No command here edits the program, and `--critic` cannot be used with `--review`, so no model advice becomes a decision.
+A person records a choice with `--answer ID=A`, using the ID and letter shown. `ID=B:100` gives a choice its limit. `ID=open` puts the question off and `ID=dismiss` drops it. Answering again replaces the choice. After reading what changed in a reopened one, `ID=keep` says it still stands. `--because TEXT` keeps the reason. Choices go into `bank.decisions.json` beside the program, or into the file named by `--record`. `review` never edits the program and never asks a model, so no model advice becomes a decision.
 
 A recorded choice has a status, worked out again on every run:
 
@@ -115,7 +115,9 @@ For refusing or allowing a change to an amount, the draft is a rule together wit
 | `python -m englishscript FILE --prove --explain-cache` | Also says which proofs were reused, and why each other one was made again. |
 | `python -m englishscript FILE --prove --watch` | Proves again after each change to the files, with proofs kept in memory only. Add `--explain-cache` for the reasons. |
 
-A program is proved in parts: the top level, each verb, each worked-out value, and the reactions together. Every run reads and compiles the whole project. A part is reused only if everything that its verdict can depend on is the same: its sentences, the bodies and promises of all it calls, every kind, rule, unit, assumption and reaction of the program, the prover's limits, the version of Python and the source of the compiler itself. Notes, blank lines and line numbers make no difference.
+A program is proved in parts: the top level, each verb, each worked-out value, and the reactions together. Every run reads and compiles the whole project. A part is reused only if everything that its verdict can depend on is the same: its sentences, the bodies and promises of all it calls, every kind, rule, unit, assumption and reaction of the program, the prover's limits, the version of Python and the source of the compiler itself. Notes and blank lines make no difference, unless they move a reaction: the compiler records some changes as "a reaction on line 74", so what depends on it is proved again.
+
+In a program whose reactions call most of its verbs, a change to one of those verbs is a change to nearly every part. Such an edit costs about as much as a first proof.
 
 **What is kept.** Only that every promise in a part held. A failure, a "can't tell", a promise that rests on an assumption, a result with its own wording (such as one about a lifecycle) and a proof by Lean are always worked out again. So are programs with promises about pages or about groups.
 

@@ -1,6 +1,7 @@
 """Features of the language that each carry a number through unchanged, so that any of them can be put inside any other.
 
-`python -m tests.mixing` runs every feature alone and every ordered pair.
+`python -m tests.mixing` runs every feature alone and every ordered pair, and prints each result that isn't listed
+in tests/test_mixing.py.
 `python -m tests.mixing --triples [--part 1/8]` runs triples, which takes much longer.
 """
 
@@ -86,7 +87,7 @@ def defined(name, head, call, *, top="", after=""):
 
 around("if", "If 2 is more than 1:")
 around("otherwise", "If 1 is more than 2:\n  Fail because \"wrong branch\".\nOtherwise:")
-around("try", "Try:", after='If that fails:\n  Say "wrong: the Try failed with {the problem}".')
+around("try", "Try:", after='If that fails:\n  Fail because "wrong: the Try failed".')
 around("recovery", 'Try:\n  Fail because "on purpose".\nIf that fails:')
 around("step", 'Do as a step called "colour step":')
 around("one change", "Together as one change:")
@@ -203,11 +204,11 @@ valued("relation", "(the number of items in colour crew + 6)",
        steps="Set COLOUR Aide's grade to VALUE.\n"
              "Let colour crew be all colour helpers where each c follows COLOUR Lead.")
 valued("undecided way", "(the colour age of COLOUR Folder)",
-       top="A colour file has a first count (number) and a second count (number).\n"
+       top="A colour file has a first count (number) and a second count (number).\nA colour file can be parked.\n"
            "There is a colour file called COLOUR Folder whose first count is 0 and whose second count is 0.\n"
            "It is undecided how to work out the colour age (number) of a colour file:\n"
            "  By first days, use the colour file's first count.\n  By second days, use the colour file's second count.\n"
-           "Until decided, if they disagree:\n  Say \"wrong: they disagree\".",
+           "Until decided, if they disagree:\n  Now the colour file is parked.",
        steps="Set COLOUR Folder's first count to VALUE.\nSet COLOUR Folder's second count to VALUE.")
 valued("chapter verb", "colour carried", steps="Carry VALUE and let colour carried be the result.")
 
@@ -279,6 +280,9 @@ def main(arguments=None):
     if chosen.show:
         print(program_of(chosen.show), result_of(chosen.show), sep="\n")
         return 0
+    from tests.test_mixing import DEEPER, expected, given_later, stopped_while_running
+    messages = expected()
+    listed = re.compile("|".join(sorted({*messages.values(), *DEEPER})))
     part, parts = map(int, chosen.part.split("/"))
     began, bad = time.time(), 0
     programs = every(3) if chosen.triples else itertools.chain(every(1), every(2))
@@ -286,8 +290,9 @@ def main(arguments=None):
         if number % parts != part - 1:
             continue
         kind, detail = result_of(names)
-        if kind != "runs":
-            bad += kind != "refused"
+        fits = kind == "runs" or kind == "refused" and listed.search(detail) or given_later(names, kind, detail)
+        if not fits and not stopped_while_running(names, kind, detail, messages):
+            bad += 1
             print(" > ".join(names), kind, detail, sep=" | ", flush=True)
     print(f"{bad} faults in {time.time() - began:.0f} seconds", file=sys.stderr)
     return bool(bad)

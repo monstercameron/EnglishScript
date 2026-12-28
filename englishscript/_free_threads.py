@@ -657,6 +657,7 @@ def _world_supports_threads(world):
         or world.on_step
         or world.has_origins
         or world.revision_fuel is not None
+        or world.sandboxed
         or getattr(world, "places", None) is not None
     ):
         return False

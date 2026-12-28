@@ -63,7 +63,7 @@ class TestL1LeanBackend(unittest.TestCase):
             "To work out the shifted square (number) for a count (number):",
             "  This value works only when the count is a whole number.",
             "  By the end, the answer is at least 0.",
-            "  The answer is (the count - 1) * (the count - 1).",
+            "  The answer is (the count - 1) * (the count - 2).",
         ])
         simplex_res, _, _ = prove_source(src_hard, prover="simplex")
         self.assertEqual(len(simplex_res), 1)
@@ -87,7 +87,7 @@ class TestL1LeanBackend(unittest.TestCase):
             "To work out the shifted square (number) for a count (number):",
             "  This value works only when the count is a whole number.",
             "  By the end, the answer is at least 0.",
-            "  The answer is (the count - 1) * (the count - 1).",
+            "  The answer is (the count - 1) * (the count - 2).",
         ])
         missing = "definitely_missing_lean_binary_111"
         with self.assertRaises(EnglishError) as ctx:
@@ -349,7 +349,7 @@ class TestL1LeanBackend(unittest.TestCase):
                 "EnglishScript 1.11.",
                 "Use the helper chapter.",
                 "To work out the positive only (number) for a count (number):",
-                "  This value works only when (the count - 1) * (the count - 1) is greater than 0.",
+                "  This value works only when the count * the count + the count + 1 is greater than 0.",
                 "  The answer is the count.",
                 "To work out the caller (number) for a count (number):",
                 "  By the end, the answer is the count.",

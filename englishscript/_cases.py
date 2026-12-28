@@ -18,6 +18,7 @@ REPRODUCED, SYMBOLIC, PRIVATE, INCONCLUSIVE = "reproduced", "symbolic only", "pr
 STILL_FAILS, HOLDS, UNMATCHED, SKIPPED = "still fails", "holds", "unmatched", "skipped"
 DEPTH = 6
 MOST_SENTENCES = 100_000
+_STARTS = re.compile(r"(let|there (is|are)|use|imagine|judge|ask|write|remember|end|an?|the|to|whenever|keep)\b", re.I)
 _QUOTED = re.compile(r'("(?:[^"]|"")*")')
 
 
@@ -202,8 +203,19 @@ def collect(source, results, c, *, folder=None, name=None):
                 "message": result.message, "inputs": {}, "facts": [], "assumed": [], "transcript": [],
                 "shown": dict(result.counterexample or {}), "observed": None, "reason": None}
         cases.append(case)
+        if result.paired is not None:
+            case["obligation"]["shape"] = "paired"
+            case.update(varied=result.paired["varied"], compared=result.paired["observed"], other={})
         if result.status == "unknown":
             case.update(status=INCONCLUSIVE, reason=result.message, shown={})
+            continue
+        if result.paired is not None:
+            if witness.private:
+                case.update(status=PRIVATE, reason="It would show private data.", shown={})
+                continue
+            what, first, second = witness.observed
+            case.update(status=REPRODUCED, inputs=witness.inputs, observed=f"{what}: {first} and {second}",
+                        other={name: item for name, item in witness.other.items() if item != witness.inputs[name]})
             continue
         try:
             if _is_private(c, case["shown"]):
@@ -398,14 +410,111 @@ def _scripts(transcript):
     return [line for channel, replies in found.items() for line in (_examples.CHANNELS[channel], *replies)]
 
 
-def example_text(c, case):
+def example_text(c, case, program=None):
     """The case as an Example to review and keep. Raises Unsupported if it can't be one."""
     owner = case["owner"]
     if owner is None:
-        raise Unsupported("it is about the program's own sentences, not a verb or a value")
-    lines = _Writer(c, case).write()
-    title = f"{owner['name']}: {case['obligation']['text'].rstrip('.')}".replace('"', "'")
+        if program is None:
+            raise Unsupported("it is about the program's own sentences, not a verb or a value")
+        return _own_example(program, case)
+    return _titled(f"{owner['name']}: {case['obligation']['text']}", _Writer(c, case).write())
+
+
+def _titled(said, lines):
+    title = said.rstrip(".").replace('"', "'").replace("{", "(").replace("}", ")")
     return "\n".join([f'Example "{title}":', *(f"  {line}" for line in lines)]) + "\n"
+
+
+def _leading(program, case):
+    """The program's own sentences just before the promise that an example can repeat, in order."""
+    c, wanted = program.compiler, case["obligation"]
+    if wanted.get("file") is not None:
+        raise Unsupported("it is about a chapter's own sentences")
+    lines = c.analogy_unit_lines.get(c.main, ())
+    at = next((at for at, line in enumerate(lines) if line.number == wanted["line"] and line.text.strip() == wanted["text"]), None)
+    if at is None:
+        raise Unsupported("it is about a promise inside another of the program's own sentences")
+    done, found = {id(getattr(step, "line", None)) for step in program.steps}, []
+    for line in reversed(lines[:at]):
+        text = line.text.strip()
+        if text.casefold().startswith(("in every case", "for example", "say ")) and not line.children:
+            continue
+        if line.children or id(line) not in done or _STARTS.match(text):
+            break
+        found.insert(0, line)
+    if not any(re.match(rf"{re.escape(verb)}\b", line.text.strip(), re.I) for line in found for verb in c.procs):
+        raise Unsupported("no verb is called just before it, so an example would only repeat the program's own sentences")
+    return found
+
+
+def _written_state(c, world):
+    """Every value a sentence could set, by the words that name it."""
+    found = {}
+    for slot, binding in c.globals.names.items():
+        if slot in world.globals.vars and not binding.fixed:
+            found[f"the {binding.name}"] = binding.type, world.globals.vars[slot], binding.protected
+    for kind, things in world.things.items():
+        for thing in things:
+            found["thing", thing.serial] = None, frozenset(thing.marks), False
+            for name, value in thing.fields.items():
+                label = f"{thing.name}'s {name}" if thing.name else ("thing", thing.serial, name)
+                found[label] = c.kinds[kind].fields.get(name), value, name in c.kinds[kind].private_fields
+    return found
+
+
+def _own_example(program, case):
+    """A promise about the program's own sentences, as lines that put the state back and call the same verbs again."""
+    c, leading = program.compiler, _leading(program, case)
+    condition = re.sub(r"^in every case,?\s*", "", case["obligation"]["text"].rstrip("."), flags=re.I)
+    if re.search(r"\bas (it was|before)\b", condition):
+        raise Unsupported("its promise compares with an earlier value")
+    states, limit = [], _Limit()
+
+    def note(env):
+        states.append(_written_state(c, env.world))
+
+    def watch(env):
+        env.world.trace = limit
+    note.line = watch.line = None
+    at = next(at for at, step in enumerate(program.steps) if getattr(step, "line", None) is leading[0])
+    try:
+        type(program)([watch, *program.steps[:at], note, *program.steps[at:], note], program.notes, c).test(0)
+    except EnglishError as error:
+        raise Unsupported(f"the program doesn't get to its end when it is tested: {error.message}") from None
+    if len(states) != 2:
+        raise Unsupported("the program ends early when it is tested")
+    before, after = states
+    lines, writer = [], _Writer(c, case)
+    for label in [*before, *(label for label in after if label not in before)]:
+        if label in before and label in after and before[label] == after[label]:
+            continue
+        if not isinstance(label, str) or label not in before or label not in after or before[label][0] is None:
+            raise Unsupported("the program makes, removes or marks something there, which an example can't put back")
+        type_, value, private = before[label]
+        if private:
+            raise Unsupported("it would show private data")
+        if value is not None and not isinstance(value, (str, bool, Fraction, int)):
+            raise Unsupported(f"the state of {label} there can't be written in a sentence")
+        kept = str(value) if isinstance(value, (Fraction, int)) and not isinstance(value, bool) else value
+        lines.append(f"Set {label} to {writer.literal({'type': c.type_text(type_), 'value': kept}, label)}.")
+    lines += [*_scripts(case["transcript"]), *(line.text.strip() for line in leading), f"For example, {condition}."]
+    text = _titled(case["obligation"]["text"], lines)
+    head = read_source(text, unit=c.main, inherited_version=c.language_version())[0]
+    kept, block = list(c.examples), _examples.Block(case["id"], c.main, head)
+    limit = _Limit()
+
+    def watching(world):
+        world.trace = limit
+    try:
+        _examples.compile_body(c, block, head.children)
+        run = _examples.carry_out(program, block, (), 0, watching)
+    except EnglishError as error:
+        raise Unsupported(f"the sentences before it can't stand in an example: {error.message}") from None
+    finally:
+        c.examples[:] = kept
+    if run.problem is not None or not run.started or not run.outcomes or run.outcomes[-1].held:
+        raise Unsupported("the same sentences don't break it when they are repeated in an example")
+    return text
 
 
 def _whole_run(program, case):
@@ -452,6 +561,9 @@ def replay(program, case, limit=None):
     if reason is not None:
         return SKIPPED, reason
     c = program.compiler
+    if case["obligation"]["shape"] == "paired":
+        from ._paired import replay_case
+        return replay_case(program, case)
     try:
         if case["owner"] is None:
             if case["obligation"]["shape"] != "in every case":
@@ -536,6 +648,7 @@ def _owner_now(c, owner):
 def _promises(owner):
     lines = [line for _, line in (*getattr(owner, "post_clauses", ()), *getattr(owner, "pre_clauses", ()))]
     lines += [getattr(owner, name, None) for name in ("post_line", "never_fails_line", "fail_line")]
+    lines += getattr(owner, "paired_lines", ())
     return {line.text.strip() for line in lines if line is not None}
 
 
@@ -598,7 +711,9 @@ def check(data):
         good = (isinstance(case, dict) and isinstance(case.get("id"), str)
                 and case.get("status") in (REPRODUCED, SYMBOLIC, PRIVATE, INCONCLUSIVE)
                 and isinstance(case.get("obligation"), dict) and isinstance(case["obligation"].get("text"), str)
-                and case["obligation"].get("shape") in ("by the end", "in every case", "never fails", "other")
+                and case["obligation"].get("shape") in ("by the end", "in every case", "never fails", "other",
+                                                        "paired")
+                and (case["obligation"]["shape"] != "paired" or isinstance(case.get("other"), dict))
                 and all(isinstance(case.get(key), kind) for key, kind in
                         (("inputs", dict), ("facts", list), ("transcript", list)))
                 and all(isinstance(item, dict) and _good_value(item) for item in case["inputs"].values())
@@ -670,13 +785,14 @@ def report(source, path, *, folder=None, name=None, as_json=False, as_examples=F
         print(error, file=sys.stderr)
         return 1
     if as_examples:
-        c = compile_source(source, folder=folder, name=name, prove=False).compiler
+        program = compile_source(source, folder=folder, name=name, prove=False)
+        c = program.compiler
         shown = 0
         for case in data["cases"]:
             if case["status"] != REPRODUCED or _mismatch(c, case):
                 continue
             try:
-                print(example_text(c, case))
+                print(example_text(c, case, program))
                 shown += 1
             except Unsupported as error:
                 print(f"Case {case['id']} can't be written as an example: {error}.", file=sys.stderr)

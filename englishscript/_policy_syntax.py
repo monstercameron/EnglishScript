@@ -176,10 +176,15 @@ def _attach_condition_dependencies(effects, private, globals_, calls, roles):
 
 
 def check_pc_sink(c, s, sink_name, span=None):
+    from . import _private_flow as private_flow
+    private_flow.note_step(c, "send", sink_name)
     active, src, ln = current_pc_protected(c)
     if active:
         where = f" on line {ln}" if ln else ""
+        failing = getattr(s.line, "fails_as", None)
         msg = (
+            f"{failing}, and here whether it does depends on the private check ({src}){where}, "
+            "which would reveal private information." if failing else
             f"Sending to {sink_name} runs only when the private check ({src}){where} holds, "
             "which would reveal private information."
         )

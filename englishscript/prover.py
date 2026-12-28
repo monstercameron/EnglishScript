@@ -25,6 +25,7 @@ from ._refined_values import limit_fresh
 from ._satisfiable import KnownParts, can_hold, settle_equalities
 from ._proof_profile import current_profile
 from ._witness import Witness
+from . import _products
 
 
 MAX_PATHS = 1024
@@ -195,6 +196,16 @@ class PathState:
     trail = None
     forgot = False
     stopped = False
+    products = {}
+    bounded = frozenset()
+
+    @property
+    def approx_used(self):
+        return self.inexact or bool(self.products)
+
+    @approx_used.setter
+    def approx_used(self, value):
+        self.inexact = bool(value)
 
     def __init__(self, metas=None, lin=None, eqs=None, neqs=None, domains=None,
                  env=None, fields=None, adjs=None, old_env=None, old_fields=None,
@@ -270,7 +281,7 @@ class PathState:
             self.thing_kinds, self.thing_labels, self.exact_things,
             self.not_kinds, self.recent_vars, self.role_names, self.next_thing,
             self.var_types, self.colls, self.str_lens, self.word_counts, self.whole_vids,
-            self.not_whole_terms, self.deferred, self.approx_used,
+            self.not_whole_terms, self.deferred, self.inexact,
             self.structural_parents, self.absent_unique, self.open_world,
             self.recognition_thresholds,
             self.grounded_evidence,
@@ -288,6 +299,7 @@ class PathState:
             open_world_kinds=self.open_world_kinds,
         )
         copied.trail, copied.forgot, copied.stopped = self.trail, self.forgot, self.stopped
+        copied.products, copied.bounded = self.products, self.bounded
         return copied
 
     def _copy_from(self, other):
@@ -324,7 +336,7 @@ class PathState:
         self.whole_vids = other.whole_vids
         self.not_whole_terms = other.not_whole_terms
         self.deferred = other.deferred
-        self.approx_used = other.approx_used
+        self.inexact, self.products, self.bounded = other.inexact, other.products, other.bounded
         self.structural_parents = other.structural_parents
         self.absent_unique = other.absent_unique
         self.open_world = other.open_world
@@ -594,6 +606,7 @@ class PathState:
             tuple(sorted(((k, _val_key(v)) for k, v in self.perspective_beliefs.items()), key=repr)),
             self.perspective_complete,
             tuple((id(d[0]), _val_key(d[5]), d[6]) for d in self.deferred),
+            frozenset(self.products.items()),
         )
 
 
@@ -1507,6 +1520,7 @@ class SSuppose:
     return_name: str = ""
     return_type: str = None
     line: object = None
+    params: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -1756,6 +1770,7 @@ class ProofResult:
     uses_real: bool = False
     proof_condition: object = None
     witness: object = field(default=None, repr=False, compare=False)
+    paired: object = None
 
 
 def first_of(steps, line, reason):
@@ -3916,41 +3931,10 @@ class Verifier:
                         elif rt.is_const():
                             out.append((st2, ("rat", lt.scale(rt.const))))
                         else:
-                            la, la_s, ua, ua_s = self._term_bounds(st2, lt)
-                            lb, lb_s, ub, ub_s = self._term_bounds(st2, rt)
-                            added_constraints = []
-                            if la is not None and la >= 0 and ua is not None and ua <= 1 and lb is not None and lb >= 0:
-                                added_constraints.append((">=", Fraction(0)))
-                                added_constraints.append(("<=", rt))
-                            if lb is not None and lb >= 0 and ub is not None and ub <= 1 and la is not None and la >= 0:
-                                added_constraints.append((">=", Fraction(0)))
-                                added_constraints.append(("<=", lt))
-                            if la is not None and la >= 1 and lb is not None and lb >= 0:
-                                added_constraints.append((">=", rt))
-                            if lb is not None and lb >= 1 and la is not None and la >= 0:
-                                added_constraints.append((">=", lt))
-                            if la is not None and lb is not None and (la > 0 or (la == 0 and la_s)) and (lb > 0 or (lb == 0 and lb_s)):
-                                added_constraints.append((">", Fraction(0)))
-                            elif la is not None and la >= 0 and lb is not None and lb >= 0:
-                                added_constraints.append((">=", Fraction(0)))
-                            elif ua is not None and ua <= 0 and ub is not None and ub <= 0:
-                                added_constraints.append((">=", Fraction(0)))
-                            elif (ua is not None and ua <= 0 and lb is not None and lb >= 0) or (ub is not None and ub <= 0 and la is not None and la >= 0):
-                                added_constraints.append(("<=", Fraction(0)))
-                            if la is not None and ua is not None and lb is not None and ub is not None:
-                                corners = (la * lb, la * ub, ua * lb, ua * ub)
-                                added_constraints.append((">=", min(corners)))
-                                added_constraints.append(("<=", max(corners)))
-                            if not added_constraints:
+                            found = _products.multiply(self, st2, lt, rt, expr.type_)
+                            if found is None:
                                 raise _CantTell("multiplying two unknown values together", nonfailing=True)
-                            nst = st2.copy()
-                            is_w = self._is_whole_term(nst, lt) and self._is_whole_term(nst, rt)
-                            pvid = nst.fresh_var("rat", expr.type_, "product", source="mul", whole=is_w)
-                            pterm = LinTerm.var(pvid)
-                            for cop, crhs in added_constraints:
-                                nst.add_lin(pterm, cop, crhs)
-                            nst.approx_used = True
-                            out.append((nst, ("rat", pterm)))
+                            out.append((found[0], ("rat", found[1])))
                     elif expr.op == "/":
                         if self.fail_record is not None or self.active_fail_bucket is not None:
                             zst = st2.copy()
@@ -6438,7 +6422,11 @@ class Verifier:
                     ok, model = bad.check_sat()
                     if not ok:
                         continue
-                if bad.approx_used or bad.text_facts != st.text_facts:
+                if bad.products and not bad.inexact:
+                    possible, model = _products.confirm(self, bad, model)
+                    if not possible:
+                        continue
+                if bad.inexact or model is None or bad.text_facts != st.text_facts:
                     why = ("it depends on an approximate calculation"
                            if uses_real or any(meta.source == "real" for meta in bad.metas)
                            else "it involves a product whose bounds are too loose" if bad.approx_used
@@ -8192,11 +8180,13 @@ class Verifier:
         if isinstance(step, SSuppose):
             out = []
             for st in states:
-                ist = st.copy()
+                ist = [st.copy()]
+                for slot, type_ in step.params:
+                    ist = self._bind_case(ist, slot, type_, slot)
                 inner_ret = []
                 inner_fail = []
                 try:
-                    live = self._exec_steps(step.body, [ist], return_bucket=inner_ret, loop_stack=(), fail_bucket=inner_fail)
+                    live = self._exec_steps(step.body, ist, return_bucket=inner_ret, loop_stack=(), fail_bucket=inner_fail)
                 except _CantTell as cant:
                     if self._contains_obligation(step.body) or step.return_slot is None and _leaves(step.body):
                         raise
@@ -10718,6 +10708,12 @@ class Verifier:
                     ok, model = bad_st.check_sat()
                     if not ok:
                         continue
+                    if bad_st.products and not bad_st.inexact:
+                        possible, model = _products.confirm(self, bad_st, model)
+                        if model is None:
+                            if possible and first_unknown is None:
+                                first_unknown = (fail_line, f"{reason}, if a product takes a value I can't settle")
+                            continue
                     ce, transcript = self._format_counterexample(bad_st, model)
                     where_str = f" (line {fail_line.number})" if fail_line is not None else ""
                     header = f"{cap_owner} can fail{where_str}: {reason}."
@@ -11962,7 +11958,7 @@ class Verifier:
             try:
                 states = [state.copy() for state in started]
                 for part in block.parts:
-                    states = self._bind_case(states, part)
+                    states = self._bind_case(states, part.slot, part.type, part.name)
                 self._exec_steps(steps, states)
             except _CantTell as cant:
                 if self._contains_obligation(steps):
@@ -11980,27 +11976,28 @@ class Verifier:
         self.rule_broken.update(broken)
         self.in_top_level = False
 
-    def _bind_case(self, states, part):
+    def _bind_case(self, states, slot, type_, name):
         bound = []
         for state in states:
-            if part.type not in self.compiler.kinds:
-                state.env[part.slot] = self._make_unknown_for_type(state, part.type, part.name, source="role")
+            if type_ not in self.compiler.kinds:
+                state.env[slot] = self._make_unknown_for_type(state, type_, name, source="role")
                 bound.append(state)
                 continue
             for tid, kind in list(state.thing_kinds.items()):
-                if self._is_subkind(kind, part.type):
+                if self._is_subkind(kind, type_):
                     alias = state.copy()
-                    alias.env[part.slot] = ("thing", tid)
+                    alias.env[slot] = ("thing", tid)
                     bound.append(alias)
-            tid = f"case:{part.name}"
-            state.thing_kinds[tid], state.thing_labels[tid] = part.type, part.name
-            state.env[part.slot] = ("thing", tid)
+            tid = f"case:{name}"
+            state.thing_kinds[tid], state.thing_labels[tid] = type_, name
+            state.env[slot] = ("thing", tid)
             bound.append(state)
         return self._dedup_states(bound)
 
     def _verify_program_inner(self, top_steps):
         self._prove_part("top level", None, None, top_steps, lambda: self._verify_top_level(top_steps))
-        blocks = [(block, tuple(getattr(step, "sym", None) for step in block.steps))
+        blocks = [(block, (SNoop(exprs=tuple(part.sym for part in block.parts if part.sym is not None)),
+                           *(getattr(step, "sym", None) for step in block.steps)))
                   for block in self.compiler.examples if not block.line.library]
         if blocks:
             self._prove_part("examples", None, None, [top_steps, *(steps for _, steps in blocks)],

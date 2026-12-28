@@ -30,6 +30,7 @@ class Part:
     path: str = ""
     items: object = None
     choices: bool = False
+    sym: object = None
 
 
 @dataclass(eq=False)
@@ -190,7 +191,7 @@ def _read_part(c, s, scope):
             if declared is not None and declared != part.type:
                 s.fail_span(f"{source.text} holds {c.describe(part.type)}, not {c.describe(declared)}.", source.span,
                             teach="fit")
-            part.items = source.fn
+            part.items, part.sym = source.fn, source.sym
             part.choices = part.type in c.choice_sets
     binding = Binding(name, part.type, focus=part.type in c.kinds, slot=part.slot)
     if source is not None:
@@ -262,7 +263,7 @@ def _pairs(pairs):
 
 
 def _wrong(path, where, message):
-    return EnglishError(f"{path}, {where}: {message}", stage="run", teach="example")
+    return EnglishError(f"{path}, {where}: {message}", stage="run", teach="case_file")
 
 
 def _read_rows(c, target, path, type_, spec, defs):
@@ -457,7 +458,8 @@ def _script(c, s):
     if not line.children:
         s.fail("List at least one reply underneath, each on its own line.", teach="example")
     c.example_block.scripts[channel] = line
-    replies = [(*_reply(c, Sentence(child), channel), child) for child in line.children]
+    said = []
+    replies = [(*_reply(c, Sentence(child), channel, said), child) for child in line.children]
     c.line = line
 
     def step(env):
@@ -469,7 +471,7 @@ def _script(c, s):
         if other not in world.scripts:
             _install(world, other, Script(world, other, line, None), world.scripts)
     from .prover import SNoop
-    step.sym = SNoop()
+    step.sym = SNoop(exprs=tuple(sym for sym in said if sym is not None))
     return step
 
 
@@ -479,7 +481,7 @@ def _install(world, channel, script, scripts=None):
         scripts[channel] = script
 
 
-def _reply(c, s, channel):
+def _reply(c, s, channel, said):
     c.line = s.line
     c.needs_block(s, False)
     words = tuple(token.low if token.kind == "WORD" else token.text for token in s.toks[:-1])
@@ -487,7 +489,7 @@ def _reply(c, s, channel):
         kind = FAULTS[words]
         return ("reply", None) if kind == "nothing" else (kind, None)
     if channel == "judge" and s.peek().kind != "WORD" and s.toks[-2].kind == "WORD":
-        return "reply", _chances(c, s)
+        return "reply", _chances(c, s, said)
     value = c.expr(s)
     c.end(s)
     plain = c.base_prim(value.type)
@@ -495,10 +497,11 @@ def _reply(c, s, channel):
     if plain.rstrip("?") not in allowed:
         s.fail_span(f"The {channel} replies with {' or '.join(allowed[:2])}, not {c.describe(value.type)}.", value.span,
                     teach="types")
+    said.append(value.sym)
     return "reply", value.fn
 
 
-def _chances(c, s):
+def _chances(c, s, said):
     from .compiler import Sentence
     parts, start = [], 0
     for at, token in enumerate(s.toks[:-1]):
@@ -524,6 +527,7 @@ def _chances(c, s):
         if any(choice.casefold() == other.casefold() for other, _ in found):
             s.fail(f'"{choice}" is given twice.', tokens[end], teach="types")
         found.append((choice, value.fn))
+        said.append(value.sym)
     return lambda env: {choice: fn(env) for choice, fn in found}
 
 

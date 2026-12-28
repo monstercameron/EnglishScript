@@ -236,7 +236,6 @@ python -m englishscript examples/invoices.english
 | `--describe --role KIND` | Lists operations available to a role and shows public conditions without disclosing private details. Add `--ask "What may a customer do?"` to ask one question. |
 | `--decision NAME` | Prints an HTML page about one verb: its steps, limits, checks, reactions and failures, each with its line. |
 | `--certificate` | Prints what the program guarantees, sorted into proved, proved under an assumption, and only tested or judged. |
-| `--questions --review` | Asks each gap as a choice on a small case, and keeps [the answers](docs/REPORTS.md#reviewing-what-was-left-unsaid) as drafts until a person adds them to the program. |
 | `--questions` | Lists what the program leaves open, such as a subtraction nobody checked, and gives each [undecided question](docs/SYNTAX.md) a case where the answer changes the result, when it finds one. |
 | `--missing-guarantees` | For each verb that changes something, asks what has not been said about it and prints the sentence that would settle it. See [docs/REPORTS.md](docs/REPORTS.md). |
 | `--unprotected-state` | Lists the properties and variables that change and that no rule speaks for, with who can change them. |
@@ -266,6 +265,7 @@ python -m englishscript examples/invoices.english
 | `--prove --write-case FILE` | Also writes the first failing case to `FILE` (a replayable JSON transcript for `Judge` failures, or plain-English case notes for verb and value failures). |
 | `--prove --write-cases FILE` | Also writes every failed or undecided promise to `FILE`, with typed inputs that can be run again. |
 | `--recheck-cases FILE [--json \| --as-examples]` | Runs those cases against the program as it is now and says which still fail. `--as-examples` prints them as examples to review and keep. |
+| `review FILE [--answer ID=CHOICE] [--json]` | Asks each thing the program leaves open as a choice on a small case, and keeps [the answers](docs/REPORTS.md#reviewing-what-was-left-unsaid) as drafts until a person adds them to the program. |
 | `check-tests FILE [--limit N] [--json]` | Makes small mistakes in a copy held in memory and says which ones the promises and examples notice. Changes no file. |
 | `try-verb FILE --verb NAME --inputs FILE [--json]` | Tries one verb or worked-out value on typed inputs without running the program. `--draft ROW` previews a row as an example to keep. |
 | `--trace` | Says each sentence as it is carried out, indented by depth, and what set off each reaction. |

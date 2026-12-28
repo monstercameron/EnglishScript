@@ -37,6 +37,14 @@ class ImaginedMaking(unittest.TestCase):
             with self.subTest(name):
                 self.refused(source)
 
+    def test_through_a_provider(self):
+        maker = POT + "A maker must know how to:\n  build with a width (number).\n"
+        plain = "Plain is a maker:\n  To build with a width (number):\n    There is a new pot whose size is {}.\n"
+        self.refused(maker + plain.format("the width") + GUESS + "In Plain, build with guess.\n")
+        self.refused(GUESS + maker + plain.format("guess") + "In Plain, build with 3.\n")
+        self.refused(maker + plain.format("1") + GUESS + "If guess is 7:\n  In Plain, build with 3.\n")
+        compile_source(maker + plain.format("the width") + GUESS + "In Plain, build with 3.\n")
+
     def test_elements_of_a_page(self):
         note = 'There is a paragraph called Tip whose wording is "{guess}".\n'
         self.refused(PAGE + GUESS + note)

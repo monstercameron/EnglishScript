@@ -87,13 +87,13 @@ class TestUIInvariantProofs(unittest.TestCase):
             "Use the page library.\n"
             'Ask "Choose a count." and let item count (number) be the reply.\n'
             'There is a button called Checkout whose label is "Pay now".\n'
-            "Keep Checkout disabled when item count times item count is 0.\n"
-            "Checkout is provably disabled when item count times item count is 0.\n"
+            "Keep Checkout disabled when item count is 2.\n"
+            "Checkout is provably disabled when item count times item count times item count is 8.\n"
         )
         with self.assertRaises(EnglishError) as caught:
             compile_source(source)
-        self.assertIn("I can't tell whether every promised UI state holds", caught.exception.message)
-        self.assertIn("multiplying two unknown values", caught.exception.message)
+        self.assertIn("I can't tell whether this UI promise holds in every settled state", caught.exception.message)
+        self.assertIn("a product whose bounds are too loose", caught.exception.message)
 
 
 if __name__ == "__main__":

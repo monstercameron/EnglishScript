@@ -34,7 +34,7 @@ class Review(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
             try:
-                code = main([str(self.program), "--questions", "--review", *flags])
+                code = main(["review", str(self.program), *flags])
             except SystemExit as stopped:
                 code = stopped.code
         return code, out.getvalue(), err.getvalue()

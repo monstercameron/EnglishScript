@@ -26,7 +26,10 @@ def written(line, start, end):
     at = place(line, start, max(1, end - start))
     if at is None:
         return None
-    return {"text": line.text[start:end], "line": at[0], "column": at[1] + 1, "width": at[2]}
+    text = line.text[start:end]
+    if isinstance(line.source_map, LanguageSourceMap):
+        text = (line.source_map.line_text(at[0]) or "")[at[1]:at[1] + at[2]]
+    return {"text": text, "line": at[0], "column": at[1] + 1, "width": at[2]}
 
 
 class Phrases:

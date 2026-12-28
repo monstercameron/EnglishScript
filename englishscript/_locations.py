@@ -512,6 +512,10 @@ def _on_block_ahead(c, s) -> bool:
         return False
     if tokens[1].is_word("success", "failure"):
         return False
+    if c.verb is None and _place_name(tokens[1:]) in {
+            spec["place"] for spec in getattr(c, "location_specs", {}).values()}:
+        s.fail(f'"{s.line.text.strip()}" goes inside a verb: put this under "To <do something>:".', tokens[0],
+               teach="top_level")
     return c.verb is not None
 
 

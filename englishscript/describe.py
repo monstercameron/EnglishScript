@@ -758,6 +758,7 @@ def build_certificate(
                 "declassifications": res_decls,
                 "adaptations": adaptations,
                 "m9_assumptions": m9_assumptions,
+                **(res.paired or {}),
             })
         else:
             unconditional.append({
@@ -767,6 +768,7 @@ def build_certificate(
                 "line": l_num,
                 "claim": claim,
                 "detail": res.message,
+                **(res.paired or {}),
             })
 
     proved_set = set(proved_rules or ())
@@ -2972,7 +2974,7 @@ def _share_outside_values(merged, old_st, new_st, base_count):
             raise _CantTell("two versions read a value that can't be compared here")
 
 
-def _merge_path_states(base_count, old_st, old_ans, new_st, new_ans):
+def _merge_path_states(base_count, old_st, old_ans, new_st, new_ans, share=True):
     merged = old_st.copy()
     offset = len(old_st.metas) - base_count
     for meta in new_st.metas[base_count:]:
@@ -3012,7 +3014,8 @@ def _merge_path_states(base_count, old_st, old_ans, new_st, new_ans):
         merged.whole_vids.add(_remap_vid(wv, base_count, offset))
     for nwt in new_st.not_whole_terms:
         merged.not_whole_terms.append(_remap_term(nwt, base_count, offset))
-    _share_outside_values(merged, old_st, new_st, base_count)
+    if share:
+        _share_outside_values(merged, old_st, new_st, base_count)
     remapped_new_ans = _remap_sym_val(new_ans, base_count, offset)
     return merged, old_ans, remapped_new_ans
 

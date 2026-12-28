@@ -160,6 +160,7 @@ def check(source, folder=None, name=None):
             continue
         status = "unknown" if result.rule_text is not None and result.status == "holds" else result.status
         report["checks"].append(_check(result.line, status, result.message, relies.get(id(owner), set()), main))
+    report["checks"] += _unsettled_effects(compiler, relies, main)
     changers = {_name(owner) for owner in unwritten.values() if hasattr(owner, "verb")}
     report["checks"] += [_check(None, "holds", None, changers, main, text) for text in proved_rules]
     report["checks"] += [_check(None, "unknown", "It can't be told for every change.", changers, main, text)
@@ -170,6 +171,50 @@ def check(source, folder=None, name=None):
         report["verdict"] = "partial" if unwritten else "complete"
     report["complete"] = report["verdict"] == "complete"
     return report
+
+
+def _could(verb):
+    from .compiler import EFFECT_CATEGORIES
+
+    if verb.no_external_line is not None:
+        return set(), False
+    allowed = EFFECT_CATEGORIES if verb.may_effects is None else verb.may_effects
+    return set(allowed) - set(verb.forbid_effects), True
+
+
+def _ruled_out(bounds):
+    from .compiler import EFFECT_CATEGORIES
+
+    for category in EFFECT_CATEGORIES:
+        if category in bounds.forbid_effects:
+            yield category, *bounds.forbid_lines[category]
+        elif bounds.may_effects is not None and category not in bounds.may_effects:
+            line = next(iter(bounds.may_lines.values()), bounds.line)
+            yield category, line, _text(line)
+    if bounds.no_external_line is not None:
+        yield "waits", bounds.no_external_line, _text(bounds.no_external_line)
+
+
+def _unsettled_effects(compiler, relies, main):
+    from .compiler import EFFECT_LABELS
+
+    unwritten = {_name(owner): owner for owner in compiler.unfinished if hasattr(owner, "verb")}
+    promises = [(shape, shape, None) for shape in _verbs(compiler)
+                if (shape.unit is None or shape.unit.kind != "library") and shape.unfinished_line is None]
+    promises += [(member, impl, impl.line) for _, _, member, impl, _, _ in compiler.contract_effect_checks]
+    found = {}
+    for bounds, subject, place in promises:
+        reached = sorted(set(relies.get(id(subject), ())) & set(unwritten))
+        for category, promised, sentence in _ruled_out(bounds):
+            names = [name for name in reached if category in _could(unwritten[name])[0]
+                     or category == "waits" and _could(unwritten[name])[1]]
+            line = place or promised
+            if names and line is not None:
+                action = EFFECT_LABELS.get(category, "waits or runs concurrently")
+                message = (f"Can't tell yet: {names[0]} has no steps, and nothing under its heading rules out "
+                           f"that it {action}.")
+                found.setdefault((id(line), sentence), _check(line, "unknown", message, names, main, sentence))
+    return list(found.values())
 
 
 def _counts(report):

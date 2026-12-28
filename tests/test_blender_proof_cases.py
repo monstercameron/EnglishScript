@@ -62,6 +62,72 @@ def statuses(source, data):
     return [one["status"] for one in _cases.recheck(source, data)["results"]]
 
 
+OWN = '''Let the reserve be $0.
+A crate has a load (number).
+There is a crate called Blue whose load is 2.
+To debit an amount (USD):
+  Subtract the amount from the reserve.
+Add $5 to the reserve.
+Debit $6.
+Say "debited".
+In every case, the reserve is at least $0.
+Set the reserve to $9.
+Set Blue's load to 7.
+'''
+
+
+class OwnSentences(unittest.TestCase):
+    def export(self, source):
+        program = compile_source(source, prove=False)
+        case = next(one for one in cases(source)["cases"] if one["owner"] is None)
+        self.assertEqual(case["status"], "reproduced")
+        return _cases.example_text(program.compiler, case, program)
+
+    def refused(self, source):
+        with self.assertRaises(_cases.Unsupported) as caught:
+            self.export(source)
+        return str(caught.exception)
+
+    def test_the_start_state_and_the_sentences_before_the_promise_become_an_example(self):
+        self.assertEqual(self.export(OWN), '''Example "In every case, the reserve is at least $0":
+  Set the reserve to $0.
+  Set Blue's load to 2.
+  Add $5 to the reserve.
+  Debit $6.
+  For example, the reserve is at least $0.
+''')
+
+    def test_the_example_fails_until_the_verb_is_mended(self):
+        both = OWN + self.export(OWN)
+        self.assertTrue(compile_source(both, prove=False).test_report(0).failed)
+        mended = both.replace("  Subtract the amount", "  If the amount is at most the reserve:\n    Subtract the amount")
+        self.assertFalse(compile_source(mended, prove=False).test_report(0).failed)
+
+    def test_the_command_prints_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path, kept = os.path.join(folder, "own.english"), os.path.join(folder, "cases.json")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(OWN)
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                main([path, "--prove", "--write-cases", kept])
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(main([path, "--recheck-cases", kept, "--as-examples"]), 0)
+        self.assertIn(self.export(OWN), out.getvalue())
+
+    def test_what_an_example_cant_repeat_gives_its_reason(self):
+        self.assertIn("no verb is called", self.refused(OWN.replace("Debit $6.", "Subtract $6 from the reserve.")))
+        self.assertIn("makes, removes or marks", self.refused(
+            OWN.replace("  Subtract the amount from the reserve.",
+                        "  There is a new crate whose load is 1.\n  Subtract the amount from the reserve.")))
+        self.assertIn("inside another", self.refused(
+            OWN.replace("In every case,", "If the reserve is less than $1:\n  In every case,")))
+
+    def test_a_private_value_is_not_written(self):
+        secret = OWN.replace("a load (number)", "a private load (number)")
+        self.assertIn("private", self.refused(secret))
+
+
 class ProofCases(unittest.TestCase):
     def test_two_failures_are_kept_in_order_with_their_exact_inputs(self):
         data = cases(DEPOT)

@@ -27,7 +27,7 @@ INSIDE = {
             "verb_move_the_pen verb_open verb_paint verb_shade verb_title_the_page verb_trace",
     "sandbox": "value_bundled_wording value_drafted_change value_explanation value_lengthened_program value_lint_report "
                "value_proof_report value_section_outline value_trial_inputs value_trial_result value_trial_terms "
-               "value_triable_verbs",
+               "value_triable_verbs verb_lend_the_shelf",
     "system": "value_base64 value_command_line_arguments value_current_folder value_decoded_base64 "
               "value_environment_value value_file_extension value_file_stem value_filename value_files "
               "value_folders value_parent_folder value_path value_sha256",

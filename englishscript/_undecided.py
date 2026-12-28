@@ -357,6 +357,15 @@ def asking(c, s):
     return met
 
 
+def not_a_loop(c, s):
+    state = getattr(c, "undecided", None)
+    words = words_of(s.toks[s.i:])
+    for question in state.questions if state else ():
+        if not question.how and visible(c, question) and (question.words == words or opposite(question.words, words)):
+            s.fail(f'An open question can\'t govern a loop, since no round can decide it. Ask it once, with '
+                   f'"If {question.said}:".', s.peek(), teach="undecided")
+
+
 def may_fail_here(c, s):
     from . import _policy_syntax as policy
 

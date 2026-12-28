@@ -3,6 +3,7 @@ from fractions import Fraction
 import math
 
 from . import _fallbacks as fallbacks_syntax
+from . import _marks
 from . import _policy_syntax as policy_syntax
 from . import _priority_syntax as priority_syntax
 from . import solver as solver_mod
@@ -1678,7 +1679,7 @@ def find_chain(c, lines, i):
     if (objectives_spec or priority_specs) and rat_slots:
         _check_strict_on_rat_objective(entries, rat_slots, var_defs, all_diff_groups, line, c)
 
-    find_imagined = bool(c.pc_imagined_stack)
+    find_imagined = c.pc_imagined_stack[-1] if c.pc_imagined_stack else _marks.CLEAN
     find_prot = False
     find_pfrom = None
     find_gdeps = set()
@@ -1693,7 +1694,7 @@ def find_chain(c, lines, i):
         if ex is None:
             continue
         if getattr(ex, "imagined", False):
-            find_imagined = True
+            find_imagined |= _marks.Marks(imagined=True, outside=ex.marks.outside)
         if c.is_value_protected(ex):
             find_prot = True
             find_pfrom = find_pfrom or ex.protected_from or getattr(ex, "text", None)
@@ -1768,7 +1769,7 @@ def find_chain(c, lines, i):
         if fs_fs:
             c.pc_source_deps_stack.append(fs_fs)
         if find_imagined:
-            c.pc_imagined_stack.append(line.number)
+            c.pc_imagined_stack.append(find_imagined)
         try:
             none_steps = c.block(nline.children)
         finally:
@@ -1786,7 +1787,7 @@ def find_chain(c, lines, i):
                 c.pc_source_deps_stack.pop()
         none_leaves = c.leaves(none_steps)
         if (none_leaves and find_imagined) or getattr(c, "_last_block_pc_exit_imagined", False):
-            c.pc_imagined_stack.append(line.number)
+            c.pc_imagined_stack.append(find_imagined or _marks.IMAGINED)
             c.pc_exit_imagined = True
         if none_leaves:
             if find_prot and c.pc_exit_protected is None:
@@ -2108,7 +2109,7 @@ def find_chain(c, lines, i):
         if find_prot or c.type_contains_protected(out_t):
             b.protected = True
             b.protected_from = find_pfrom or c._protected_reason_for_type(out_t)
-        b.imagined = find_imagined
+        b.marks = b.marks | find_imagined
         b.global_deps = fg_fs
         b.role_deps = fr_fs
         b.call_deps = fc_fs

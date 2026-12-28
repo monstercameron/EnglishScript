@@ -120,8 +120,16 @@ class Extracted(unittest.TestCase):
         self.assertLess(report['text'].index('To charge a holder (account)'), report['text'].index('# What is owed.'))
 
     def test_a_promise_that_would_be_lost_is_refused(self):
-        error = self.refused(ORDER + 'In every case, total is $14.\n', 5, 6)
-        self.assertEqual(error.sentence, 'In every case, total is $14.')
+        source = HEADER + 'Let n be 5.\nLet k be the larger of n and 3.\nIn every case, k is 5.\n'
+        self.assertEqual([one.status for one in prove_source(source)[0]], ['holds'])
+        error = self.refused(source, 3, 3)
+        self.assertEqual(error.sentence, 'In every case, k is 5.')
+
+    def test_a_promise_about_a_product_stays_proved(self):
+        report = extract(ORDER + 'In every case, total is $14.\n', 5, 6, 'price', ROLES)
+        self.assertEqual(report['promise'], 'By the end, the answer is the quantity * the rate + the fee.')
+        self.assertEqual([one.status for one in prove_source(report['text'])[0]], ['holds', 'holds'])
+        self.assertEqual(said(report['text']), ['$14'])
 
     def test_a_promise_that_needs_one_from_the_new_verb_gets_it_in_the_preview(self):
         report = extract(CAPPED.format('$25'), 6, 7, 'charge', {'account': 'a holder'})

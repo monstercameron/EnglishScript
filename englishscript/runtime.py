@@ -20,6 +20,7 @@ from .lexer import EnglishError
 from ._allowance import charged_since, forget_charges, put_back_charges, refund
 from ._intervals import Interval as _Interval
 from ._real import RealValue
+from . import _sandbox
 from ._step_changes import _same as _untouched
 
 
@@ -176,14 +177,15 @@ class ProviderValue:
 
 
 class VerbValue:
-    __slots__ = ("name", "fn", "ret_type", "pure", "verb")
+    __slots__ = ("name", "fn", "ret_type", "pure", "verb", "waits")
 
-    def __init__(self, name, fn, ret_type=None, pure=False, verb=None):
+    def __init__(self, name, fn, ret_type=None, pure=False, verb=None, waits=None):
         self.name = name
         self.fn = fn
         self.ret_type = ret_type
         self.pure = pure
         self.verb = verb if verb is not None else id(self)
+        self.waits = waits
 
     def __eq__(self, other):
         return isinstance(other, VerbValue) and self.verb == other.verb
@@ -258,7 +260,9 @@ class Env:
 
     def set(self, name, value):
         bits = self.world.number_bits
-        if bits is not None and isinstance(value, Fraction) and value.numerator.bit_length() + value.denominator.bit_length() > bits:
+        if bits is not None and (
+                isinstance(value, Fraction) and value.numerator.bit_length() + value.denominator.bit_length() > bits
+                or isinstance(value, (str, tuple)) and len(value) > _sandbox.MOST_LENGTH):
             raise NumberTooLong
         env = self
         while env is not None:
@@ -440,6 +444,8 @@ class World:
         return stack[-1].handler if stack else None
 
     def consume_revision_step(self):
+        if self.sandboxed:
+            _sandbox.step()
         strand = self.strands.current if self.strands is not None else None
         target = strand if strand is not None else self
         remaining = target.revision_fuel
@@ -1540,7 +1546,8 @@ class HeldChanges:
         self.charges_seen = dict(self.world.charges)
 
     def refund_charges(self, since):
-        self.take_charges()
+        if self.world.hold is self:
+            self.take_charges()
         refund(self.world, {entry: amount - since.get(entry, 0) for entry, amount in self.charges.items()
                             if not entry[2] and amount != since.get(entry, 0)})
         self.charges = {entry: amount if entry[2] else since.get(entry, 0) for entry, amount in self.charges.items()}
@@ -1594,6 +1601,7 @@ class HeldChanges:
             world.remember_changes(states)
         except EnglishError:
             restore()
+            self.refund_charges({})
             raise
         world.changed = True
         if before is not None:
@@ -1745,10 +1753,18 @@ class Strands:
         return strand.hold, strand.hold.mark()
 
     def hold_end(self, hold, mark, kept):
+        if self.world.hold is not hold:
+            # Given up while it waited: its changes are already set aside, and the world is others' now.
+            if not kept:
+                since = (0, {}) if mark is None else (mark[3], mark[4])
+                hold.drop_steps(since[0])
+                hold.refund_charges(since[1])
+            return
         if mark is not None:
             if not kept:
                 hold.rollback(mark)
             return
+        hold.take_charges()
         self.current.hold = self.world.hold = None
         if kept:
             hold.commit()

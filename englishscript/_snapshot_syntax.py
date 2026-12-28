@@ -368,15 +368,13 @@ def _require_authority(compiler, sentence):
         kind = compiler.kinds[target[1]]
         if target[2] in kind.private_fields:
             sentence.fail("Snapshot changes cannot target a private field.")
-        guard = getattr(compiler.structured, "writer_guard", None)
-        if guard is not None:
-            def fail_span(message, span=None, teach=None):
-                sentence.fail(message, teach=teach or "promise_form")
-            writer_kinds = tuple(compiler.kinds[name] for name in compiler.ancestors(kind.name)
-                                if name in compiler.kinds)
-            article = "an" if kind.word[:1].casefold() in "aeiou" else "a"
-            guard.authorize(writer_kinds, target[2], compiler.unit, verb,
-                            f"{article} {kind.word}'s {target[2]}", None, fail_span)
+        def fail_span(message, span=None, teach=None):
+            sentence.fail(message, teach=teach or "promise_form")
+        writer_kinds = tuple(compiler.kinds[name] for name in compiler.ancestors(kind.name)
+                             if name in compiler.kinds)
+        article = "an" if kind.word[:1].casefold() in "aeiou" else "a"
+        compiler.writer_guard.authorize(writer_kinds, target[2], compiler.unit, verb,
+                                        f"{article} {kind.word}'s {target[2]}", None, fail_span)
 
 
 def _invalidate_world_narrowing(compiler):
@@ -412,8 +410,7 @@ def _kind_has_private_fields(compiler, kind_name):
 
 
 def _authorizer(compiler):
-    structured = compiler.structured
-    guard = getattr(structured, "writer_guard", None)
+    guard = compiler.writer_guard
     unit = compiler.unit
     verb = compiler.verb
 
@@ -430,11 +427,10 @@ def _authorizer(compiler):
             kind = compiler.kinds.get(target.kind)
             if kind is None or item_key not in kind.fields or item_key in kind.private_fields:
                 return False
-            if guard is not None:
-                writer_kinds = tuple(compiler.kinds[name] for name in compiler.ancestors(kind.name)
-                                    if name in compiler.kinds)
-                if guard.check(writer_kinds, item_key, unit, verb) is not None:
-                    return False
+            writer_kinds = tuple(compiler.kinds[name] for name in compiler.ancestors(kind.name)
+                                 if name in compiler.kinds)
+            if guard.check(writer_kinds, item_key, unit, verb) is not None:
+                return False
             if verb is None:
                 return True
             if verb.changes_only is None:
@@ -575,11 +571,11 @@ def _patch_slot(compiler, line):
 
 
 def _authority_key(compiler):
-    if compiler.structured is None:
+    if compiler.structured is None and not compiler.writer_guard.rules:
         return None
     verb = getattr(compiler.verb, "verb", None) or "program"
     rules = tuple(sorted((rule.owner, rule.field, rule.verb, str(getattr(rule.unit, "name", "")))
-                         for rule in compiler.structured.writer_guard.rules.values()))
+                         for rule in compiler.writer_guard.rules.values()))
     proc = compiler.verb
     frame = tuple((target[0], target[1], target[2], repr(target[3])) for target in
                   (proc.changes_only or ())) if proc is not None else ()

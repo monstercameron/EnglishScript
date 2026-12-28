@@ -285,7 +285,7 @@ class NativeIRTests(unittest.TestCase):
             "For 1 generated case with an n (number):\n"
             "  For example, n + 0 is n.\n"
         )
-        with self.assertRaisesRegex(UnsupportedSemanticsError, "unclassified compiler no-op.*:1"):
+        with self.assertRaisesRegex(UnsupportedSemanticsError, "Unsupported compiled statement SSuppose.*:1"):
             lower_program(examples, source_name="generated-example.english")
         rules = compile_source(
             "A widget has a value (number).\n"

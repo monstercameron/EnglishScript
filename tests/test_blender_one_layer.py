@@ -110,6 +110,21 @@ class OneLayerTests(unittest.TestCase):
         self.refused(box + "Set Tin's area to 3.\n", "be changed")
         self.refused(box + "Say Den's area.\n", 'A room has no "area".')
 
+    def test_a_worked_out_value_reads_wherever_a_property_does(self):
+        tins = ("A tin has a width (number) and a private cost (number).\n"
+                "There is a tin called Big whose width is 3 and whose cost is 1.\n"
+                "There is a tin called Small whose width is 1 and whose cost is 2.\n"
+                "To work out the area (number) of a tin:\n  The answer is its width * its width.\n")
+        self.both(tins + "Say the number of tins whose area is more than 2.\n"
+                  "Say the number of tins where its area is more than 2.\n"
+                  "Say whether every tin's area is more than 0.\n"
+                  "For each t in all tins in order of area:\n  Say t's width.\n"
+                  "For each t in all tins in order of area descending:\n  Say t's width.\n",
+                  ["1", "1", "yes", "1", "3", "3", "1"])
+        self.refused(tins + "To work out the worth (number) of a tin:\n  The answer is its cost.\n"
+                     "For each t in all tins in order of worth:\n"
+                     '  Write t\'s name to the file "out.txt".\n', "private")
+
     def test_two_readings_of_a_count_are_refused_with_both_named(self):
         score = ("A score has a count (number).\nLet stock be a new score whose count is 9.\n"
                  "Let held be an empty map from score to number.\nLet other be an empty map from number to number.\n")

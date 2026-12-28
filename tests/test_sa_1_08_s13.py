@@ -418,7 +418,7 @@ class TestSA108S13PropertyTesting(unittest.TestCase):
             "EnglishScript 1.8.\n"
             "To work out the mystery (number) of an x (number):\n"
             "  By the end, the answer is at least 0.\n"
-            "  The answer is x * x.\n"
+            "  The answer is x * x + x + 1.\n"
             "For 50 generated cases with an x (number):\n"
             "  For example, the mystery of x is at least 0.\n"
         )

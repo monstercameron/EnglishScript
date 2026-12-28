@@ -126,6 +126,12 @@ class TryVerb(unittest.TestCase):
         wrong = kept["after"].replace("The answer is the cap.", "The answer is $14.")
         self.assertTrue(compile_source(wrong, prove=False).test_report(0).failed)
 
+    def test_the_path_has_only_the_lines_of_a_verb_at_the_top_of_the_file(self):
+        source = ("To budget a surplus (USD), giving (USD):\n  If the surplus is more than $13:\n    The answer is $13.\n"
+                  "  The answer is the surplus.\n")
+        rows = _try_verb.attempt(source, "budget", [{"surplus": "$14"}, {"surplus": "$1"}], prove=False)["rows"]
+        self.assertEqual([[one["line"] for one in row["path"]] for row in rows], [[2, 3], [2, 4]])
+
     def test_a_copied_answer_is_marked_unreviewed(self):
         kept = _try_verb.draft(BUDGET, "budget", ROWS[3])
         self.assertFalse(kept["reviewed"])

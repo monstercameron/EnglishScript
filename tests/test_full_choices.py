@@ -1,3 +1,4 @@
+import time
 import unittest
 
 from englishscript import EnglishError, compile_source, prove_source
@@ -76,6 +77,15 @@ Depending on Process's step in full:
     def test_values_that_cannot_be_listed_are_refused(self):
         with self.assertRaisesRegex(EnglishError, "needs values that can all be listed"):
             compile_source('Let x be 1.\nDepending on x in full:\n  For 1:\n    Say "one".\n')
+
+    def test_many_rows_compile_quickly(self):
+        names = ["s" + "".join(chr(97 + int(digit)) for digit in f"{number:02d}") for number in range(30)]
+        source = (f"A shade is one of {', '.join(names[:-1])} or {names[-1]}.\nLet x be {names[0]}.\n"
+                  "Depending on x and x, covering every case:\n"
+                  + "".join(f"  For {a} and {b}:\n    Say 1.\n" for a in names for b in names))
+        started = time.process_time()
+        compile_source(source)
+        self.assertLess(time.process_time() - started, 30)
 
 if __name__ == "__main__":
     unittest.main()

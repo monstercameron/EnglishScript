@@ -376,9 +376,7 @@ def check_imagined_effect_calls(c, linting=False):
         if effects is None:
             continue
         locals_ = set(effects.boundary.names.values()) if effects.boundary is not None else set()
-        changes_world = bool(getattr(effects, "direct_effects", {})) or bool(
-            getattr(proc, "actual_effects", {})
-        )
+        changes_world = bool({*getattr(effects, "direct_effects", ()), *getattr(proc, "actual_effects", ())} - {"user"})
         for key, _, _ in getattr(effects, "changes", ()):
             if key[0] == "var" and (key[1] in locals_ or key[1].slot not in c.globals.names):
                 continue
@@ -467,14 +465,16 @@ def imagined_block(c, label, line):
 
 
 def asks_a_model(block):
-    """Whether a verb or worked-out value the block uses asks a model or a judge, however deep."""
+    """Whether a verb or worked-out value the block uses asks a model or a judge, however deep.
+    What a verb it is given may do is judged once every block is read."""
     seen, waiting = set(), [block]
     while waiting:
         used = waiting.pop()
         if id(used) in seen:
             continue
         seen.add(id(used))
-        if {"model", "judge"} & set(getattr(used, "direct_effects", ())):
+        only_assumed = set(getattr(used, "assumed_effects", ())) - set(getattr(used, "sure_effects", ()))
+        if {"model", "judge"} & set(getattr(used, "direct_effects", ())) - only_assumed:
             return True
         waiting.extend(entry[0] for name in ("called_procs", "called_workouts") for entry in getattr(used, name, ()))
     return False

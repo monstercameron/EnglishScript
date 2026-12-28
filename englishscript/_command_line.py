@@ -24,6 +24,7 @@ COMMANDS = {
     "reduce": ("_reduce", "main"),
     "try-verb": ("_try_verb", "main"),
     "check-tests": ("_check_tests", "main"),
+    "review": ("_review", "main"),
     "check-merge": ("_merge_check", "main"),
     "check-upgrade": ("_upgrade_cli", "main"),
     "record-run": ("_run_record", "main"),
@@ -50,10 +51,6 @@ GOES_WITH = {
     "--change": ("--diff",),
     "--maintaining": ("--change",),
     "--accept": ("--change",),
-    "--review": ("--questions",),
-    "--answer": ("--review",),
-    "--because": ("--answer",),
-    "--record": ("--review",),
 }
 
 ALONE = {
@@ -235,6 +232,7 @@ HELP = (
         ("FILE --explain", "show how each sentence was read"),
         ("FILE --describe", "say what the program can do"),
         ("FILE --questions", "list what it leaves open"),
+        ("review FILE", "decide what it leaves open, one choice at a time"),
         ("FILE --why PLACE", "say why a line is there"),
         ("FILE --read-at PLACE", "show how one sentence was read, or why not"),
         ("FILE --scope-at PLACE", "list what can be named there"),
@@ -259,8 +257,8 @@ IN_FULL = (
               "--no-proof-cache --explain-cache --proof-profile --proof-work-limit --prover --emit-lean --certificate "
               "--strict-guarantees --allow-assumptions"),
     ("Challenge", "--challenge --runs --max-depth --red-team --replay-case --check-revisions --compare-revisions"),
-    ("Understand", "--explain --outline --describe --actor --ask --format --decision --questions --review --answer --because "
-                   "--record --critic --why --what-if-removed"),
+    ("Understand", "--explain --outline --describe --actor --ask --format --decision --questions "
+                   "--critic --why --what-if-removed"),
     ("Write and repair", "--read-at --scope-at --continue-at --repair-name --new-name --apply-plan --simplify --synthesize "
                          "--target --candidate --write"),
     ("Compare", "--diff --baseline-pin --samples --change --maintaining --accept --connect --adapter --choice --choices"),

@@ -1,11 +1,15 @@
 import json
+import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
-from englishscript._completion import complete, with_sentence
+from englishscript._completion import check, complete, with_sentence
+from englishscript._trials import Checkpoint, Recompile
 from englishscript.compiler import compile_source
+from englishscript.lexer import EnglishError
 from englishscript.server import Server
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -17,6 +21,18 @@ WORLD = ('A dragon has an age (number).\n'
          'Let the motto be "hi".\n')
 AT = len(WORLD.split("\n"))
 BUDGET = {"seconds": 600, "compiles": 900}
+
+
+BANK = ('An account has a balance (money), a reason (text) and a refund (money, if any).\n'
+        'There is an account called Atlas whose balance is $10 and whose reason is "late".\n'
+        'Let the approved amount be $5.\n'
+        'Let the note be "ok".\n'
+        'To charge an account by an amount (money):\n'
+        "  Subtract the amount from the account's balance.\n"
+        'To peek:\n'
+        '  Let the secret amount be $3.\n'
+        '  Say the secret amount.\n')
+END = len(BANK.split("\n"))
 
 
 def texts(found):
@@ -111,6 +127,119 @@ class Entries(CompletionCase):
         self.assertTrue(items)
         for item in items:
             compile_source(WORLD + item["detail"])
+
+
+class MoneyFields(CompletionCase):
+    def test_a_money_field_is_offered_money_that_is_in_view(self):
+        source = BANK + "Set Atlas's balance to "
+        found = complete(source, END, **BUDGET)
+        self.assert_all_compile(source, found)
+        offered = texts(found)
+        for wanted in ("approved amount", "$1", "Atlas"):
+            self.assertIn(wanted, offered)
+        for unwanted in ('"a"', "note", "secret amount", "refund"):
+            self.assertNotIn(unwanted, offered)
+        self.assertEqual(texts(complete(BANK + "Set Atlas's balance to Atlas's ", END, **BUDGET)), ["balance"])
+
+    def test_what_does_not_fit_is_refused_with_the_reason(self):
+        for written, reason in (("Set Atlas's balance to the note", "money"),
+                                ("Set Atlas's balance to Atlas's refund", "may be nothing"),
+                                ("Set Atlas's balance to the secret amount", "no sentence before this one")):
+            answer = check(BANK, END, 1, written, seconds=600)
+            self.assertEqual(answer["status"], "invalid", written)
+            self.assertIn(reason, answer["explanation"], written)
+
+
+class Ranges(CompletionCase):
+    def test_a_name_of_several_words_begun(self):
+        found = complete(BANK + "Set Atlas's balance to the approved am", END, **BUDGET)
+        self.assertEqual(texts(found), ["amount"])
+        self.assertEqual(found["replace"], {"line": END, "start": 37, "end": 39})
+
+    def test_a_name_in_another_alphabet(self):
+        source = 'A dragon has an age (number).\nThere is a dragon called Fáfnir whose age is 9.\nSay the age of Fá'
+        found = complete(source, 3, **BUDGET)
+        self.assertEqual(texts(found), ["Fáfnir"])
+        self.assertEqual(found["replace"], {"line": 3, "start": 16, "end": 18})
+        self.assert_all_compile(source, found)
+
+    def test_a_pronoun_with_nothing_to_refer_to(self):
+        found = complete(BANK + "Say its ", END, **BUDGET)
+        self.assertEqual((found["status"], found["suggestions"], found["refused_at"]), ("invalid", [], 5))
+        self.assertIn('"its" doesn\'t refer to anything here', found["explanation"])
+
+
+class Statuses(CompletionCase):
+    def test_the_four_answers(self):
+        for written, status in (("Set Atlas's balance to ", "incomplete"),
+                                ("Set Atlas's balance to the approved amount", "complete"),
+                                ("Say its ", "invalid"), ('Say "Hel', "unsupported")):
+            self.assertEqual(complete(BANK + written, END, **BUDGET)["status"], status, written)
+
+    def test_a_complete_sentence_does_not_certify_the_program(self):
+        source = BANK + "Say the nonsense of nowhere.\nSet Atlas's balance to the approved amount"
+        found = complete(source, END + 1, **BUDGET)
+        self.assertEqual(found["status"], "complete")
+        self.assertEqual(found["skipped_lines"], [END])
+        self.assertIn("Only this sentence was checked", found["explanation"])
+        with self.assertRaises(EnglishError):
+            compile_source(source + found["can_end"])
+
+
+class Walk(CompletionCase):
+    def test_every_word_of_a_sentence_can_be_reached(self):
+        for sentence in ("Set Atlas's balance to the approved amount.", "Charge Atlas by $2.",
+                         "If Atlas's balance is more than $1:", "Add $1 to Atlas's balance."):
+            for token in re.finditer(r"'s|[\w$]+", sentence):
+                head = sentence[:token.start()]
+                left = complete(BANK + head, END, enough=1, **BUDGET)
+                self.assertIn(left["status"], ("incomplete", "complete"), head)
+                if token[0] == "'s":
+                    continue
+                slot = token[0].startswith("$")
+                offered = texts(complete(BANK + head + ("" if slot else token[0][0]), END, **BUDGET))
+                self.assertTrue(any(text.startswith("$") if slot else text.split()[0].split("'")[0] == token[0]
+                                    for text in offered), (head, token[0], offered))
+            self.assertEqual(complete(BANK + sentence[:-1], END, **BUDGET)["can_end"], sentence[-1], sentence)
+
+
+@unittest.skipUnless(Checkpoint.possible(), "a saved state needs fork and a single thread")
+class SavedState(unittest.TestCase):
+    def test_trials_from_a_saved_state_answer_as_whole_compiles_do(self):
+        source = WORLD + "Say the total.\n"
+        sentences = ["Let the zork be 1.", "Say the zork.", "Set the total to 1.", "Set the total to the motto.",
+                     "Say Smaug's age.", "Say Smaug's colour.", "There is a dragon called Norbert whose age is 1.",
+                     "Say Norbert's age.", "Add 1 to the total", "Say the total."]
+
+        def outcomes(oracle):
+            return [oracle.trial([sentence]) for sentence in sentences]
+
+        saved = Checkpoint(source, AT)
+        whole = Recompile(source, AT)
+        for sentence, one, other in zip(sentences, saved.session(outcomes), whole.session(outcomes)):
+            self.assertEqual({key: one[key] for key in ("ok", "col", "row", "message")},
+                             {key: other[key] for key in ("ok", "col", "row", "message")}, sentence)
+        self.assertEqual(saved.forked, len(sentences))
+
+
+class CommandLine(unittest.TestCase):
+    def test_continue_at_reports_the_same_scope_and_types_as_the_core(self):
+        source = BANK + "Set Atlas's balance to the "
+        column = len("Set Atlas's balance to the ") + 1
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "bank.english"
+            path.write_text(source, encoding="utf-8")
+            done = subprocess.run([sys.executable, "-m", "englishscript", str(path), "--continue-at",
+                                   f"{END}:{column}", "--json"], cwd=ROOT, capture_output=True, text=True, timeout=600)
+            listed = subprocess.run([sys.executable, "-m", "englishscript", str(path), "--continue-at",
+                                     f"{END}:{column}"], cwd=ROOT, capture_output=True, text=True, timeout=600)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        answer = json.loads(done.stdout)
+        here = complete(source, END, column, **BUDGET)
+        self.assertEqual([(entry["text"], entry.get("type")) for entry in answer["suggestions"]],
+                         [(entry["text"], entry.get("type")) for entry in here["suggestions"]])
+        self.assertIn(("approved amount", "money"), [(e["text"], e.get("type")) for e in answer["suggestions"]])
+        self.assertTrue(listed.stdout.startswith("incomplete: "), listed.stdout)
 
 
 if __name__ == "__main__":

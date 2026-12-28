@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from copy import copy
+from dataclasses import fields, is_dataclass, replace
 from itertools import count
 from types import SimpleNamespace
 
@@ -62,6 +63,11 @@ class Attempt:
 def init_private_flow(c):
     c.attempts = []
     c.open_tries = []
+    c.bodies = {}
+    c.guards = []
+    c.rules_kept = set()
+    c.times_may_be_negative = False
+    c.failure_excluded = False
 
 
 def related(c, one, other):
@@ -92,14 +98,20 @@ def discarded(c):
                 c.privacy_global_sinks[index] = (kind, line, span, target, gdeps - keys, cdeps)
 
 
-def note_failable(c, exprs):
+def note_failable(c, exprs, waiting=None):
     """An operation that can fail on a private value was read inside these "Try:"s."""
     c.timing.may_fail()
+    if c.failure_excluded:
+        return
     found = next((value.protected_from for value in exprs if c.is_value_protected(value)), None)
     if found is None:
         private, found, _ = policy.current_pc_protected(c)
         if not private:
             return
+    if waiting is None:
+        note_step(c, "fail", found or "a private value")
+    else:
+        note_step(c, "wait", (waiting, found or "a private value"))
     for owner in _definitions(c):
         owner.fails_on_private = (found or "a private value", c.line.number)
     for attempt in c.attempts:
@@ -120,6 +132,7 @@ def _open(c, attempt):
 
 def note_used(c, used):
     """A definition that can fail on private data passes that on to whatever uses it."""
+    note_step(c, "use", used)
     for owner in _definitions(c):
         if owner is not used:
             owner.private_uses = [*getattr(owner, "private_uses", ()), used]
@@ -355,3 +368,233 @@ def refusals(c, tainted):
                     f"outside, but {why}, so the change would reveal it."
                 )
                 break
+
+
+def note_step(c, what, item):
+    """What each body does, in order: a failure nothing catches ends the program before what follows."""
+    if c.example_block is not None:
+        return
+    _body(c).append((what, c.line, c.flow.caught(), item))
+
+
+def _body(c):
+    owner = c.current_reaction_effects or c.workout or c.verb
+    return c.bodies.setdefault(id(owner), (owner, []))[1]
+
+
+def round_starts(c):
+    return len(_body(c))
+
+
+def round_repeats(c, start):
+    """A second round comes after whatever failed in the first."""
+    steps = _body(c)
+    steps += steps[start:]
+
+
+def stops(c, tainted):
+    """The sends that a failure on private data, caught by nothing, would keep from happening."""
+    rules = tuple(private_rules(c, tainted))
+    failing, sending = {}, {}
+
+    def events(owner):
+        return c.bodies.get(id(owner), (owner, ()))[1]
+
+    def set_off(change):
+        return reached(c, (change,), ())[1]
+
+    def fails(step):
+        what, line, caught, item = step
+        if caught:
+            return None
+        if what == "fail":
+            return item, line
+        if what == "wait":
+            stored_only, source = item
+            return (source, line) if c.times_may_be_negative or not stored_only or "files" in c.replay_barriers \
+                or "web" in c.replay_barriers else None
+        if what == "change":
+            key = item[0]
+            for kind, props, reads, rule in rules:
+                if can_break(c, key, kind, props, reads) and (line.number, rule.number) not in c.rules_kept:
+                    return f"the private rule on line {rule.number}", line
+            found = next(filter(None, map(body_fails, set_off(item))), None)
+        elif what == "use":
+            found = body_fails(item)
+        else:
+            return None
+        return None if found is None else (found[0], line)
+
+    def sends(step):
+        what, _, _, item = step
+        if what == "send":
+            return item
+        if what == "change":
+            return next(filter(None, map(body_sends, set_off(item))), None)
+        return body_sends(item) if what == "use" else None
+
+    def body_fails(owner):
+        if id(owner) not in failing:
+            failing[id(owner)] = None
+            failing[id(owner)] = next(filter(None, map(fails, events(owner))), None)
+        return failing[id(owner)]
+
+    def body_sends(owner):
+        if id(owner) not in sending:
+            sending[id(owner)] = None
+            sending[id(owner)] = next(filter(None, map(sends, events(owner))), None)
+        return sending[id(owner)]
+
+    for _, steps in c.bodies.values():
+        failed = None
+        for step in steps:
+            sink = failed and sends(step)
+            if sink:
+                yield step[1], _stopped(failed, step[1], sink)
+                break
+            failed = failed or fails(step)
+
+
+def _stopped(failed, send, sink):
+    source, line = failed
+    return (f'This sends to {sink}, but "{line.text.strip()}" on line {line.number} comes first, it can fail because of '
+            f"{source}, and nothing catches that. When it fails the program ends, so whether this is sent would reveal it. "
+            f'Put line {line.number} in a "Try:" whose "If that fails:" carries on, so the same is sent either way.')
+
+
+@contextmanager
+def guarded(c, facts):
+    """Compile what runs only when these conditions came out this way."""
+    c.guards.append(([fact for fact in facts if fact[0] is not None], len(_body(c)), len(c.loops)))
+    try:
+        yield
+    finally:
+        c.guards.pop()
+
+
+def _reads(sym):
+    """The stored properties and variables a condition or value reads."""
+    from .prover import SField, SVar
+
+    waiting, found, seen = [sym], set(), {}
+    while waiting:
+        each = waiting.pop()
+        if id(each) in seen:
+            continue
+        seen[id(each)] = each
+        if isinstance(each, SField):
+            found.add(each)
+        elif isinstance(each, SVar):
+            found.add(each.slot)
+        if is_dataclass(each):
+            waiting += (getattr(each, field.name) for field in fields(each))
+        elif isinstance(each, (tuple, list)):
+            waiting += each
+    return found
+
+
+def _standing(c, facts, mark, depth):
+    """Nothing since the check can have changed what it read."""
+    if len(c.loops) != depth:
+        return False
+    read = set().union(*(_reads(sym) for sym, _ in facts))
+    names = {item if isinstance(item, str) else item.prop for item in read}
+    return not any(what == "use" or what == "change" and item[0][0] in ("var", "field", "mark")
+                   and (item[0][2] if item[0][0] != "var" else getattr(item[0][1], "slot", None)) in names
+                   for what, _, _, item in _body(c)[mark:])
+
+
+def never(c, bad, facts=()):
+    """Whether what is known here leaves no way for `bad` to hold. The prover is asked; "can't tell" is no."""
+    from . import prover as p
+
+    if bad is None or any(sym is None for sym, _ in facts):
+        return False
+    try:
+        facts = [*facts, *(fact for held, mark, depth in c.guards if _standing(c, held, mark, depth) for fact in held)]
+        verifier = p.Verifier(c, check_rules=True)
+        verifier.path_budget = 64
+        states = [p.PathState()]
+        read = set().union(_reads(bad), *(_reads(sym) for sym, _ in facts))
+        owned = [item for item in read if not isinstance(item, str) and getattr(item.target, "type_", None) in c.kinds]
+        for item in owned:
+            kind = item.target.type_
+            for rule in () if c.atomic_stack else verifier._kind_rules(kind):
+                if item.prop not in rule.props or getattr(rule, "sym", None) is None:
+                    continue
+                stated = _about(rule, item.target)
+                states = [after for state in states for after in verifier._split_cond(stated, True, state)]
+        for sym, truth in facts:
+            states = [after for state in states for after in verifier._split_cond(sym, truth, state)]
+        return not any(after.can_hold() for state in states for after in verifier._split_cond(bad, True, state))
+    except Exception:
+        return False
+
+
+def _about(rule, owner, changed=None, value=None):
+    """A rule said of this thing, with what one property is about to become."""
+    from .prover import SField, SVar
+
+    slot = getattr(rule, "owner_kind", None)
+
+    done = {}
+
+    def said(node):
+        if id(node) not in done:
+            done[id(node)] = (node, said_once(node))
+        return done[id(node)][1]
+
+    def said_once(node):
+        if isinstance(node, SField) and isinstance(node.target, SVar) and node.target.slot == slot:
+            return value if node.prop == changed else replace(node, target=owner)
+        if is_dataclass(node):
+            return replace(node, **{field.name: said(getattr(node, field.name)) for field in fields(node) if field.init})
+        if isinstance(node, tuple):
+            return tuple(map(said, node))
+        return node
+    return said(rule.sym)
+
+
+def note_kept(c, owner, prop, value, line):
+    """Note a change that the private rules on its property can't refuse."""
+    from .prover import SField, SNot
+
+    kind = getattr(owner.sym, "type_", None)
+    if owner.sym is None or value.sym is None or kind not in c.kinds:
+        return
+    for rule in c.kinds[kind].rules:
+        if prop not in rule.props or getattr(rule, "sym", None) is None:
+            continue
+        broken = SNot(_about(rule, owner.sym, prop, value.sym))
+        held = [(_about(each, owner.sym), True) for each in c.kinds[kind].rules
+                if prop in each.props and getattr(each, "sym", None) is not None]
+        if held and never(c, broken, held):
+            c.rules_kept.add((line.number, rule.line.number))
+
+
+@contextmanager
+def excluding(c, excluded):
+    """What can't happen here doesn't count as a way to fail."""
+    before, c.failure_excluded = c.failure_excluded, excluded
+    try:
+        yield
+    finally:
+        c.failure_excluded = before
+
+
+def divisor_is_safe(c, value):
+    from .prover import SCmp, SConst
+
+    return value.sym is not None and never(c, SCmp("==", value.sym, SConst(0, value.type)))
+
+
+def wait_is_safe(c, value):
+    """Whether this length of time can't be negative here."""
+    from .prover import SCmp, SConst
+
+    return value.sym is not None and never(c, SCmp("<", value.sym, SConst(0, "time")))
+
+
+def note_time_stored(c, value, type_):
+    if "time" in str(type_) and not (value.literal and value.fn(None) is not None and value.fn(None) >= 0):
+        c.times_may_be_negative = True

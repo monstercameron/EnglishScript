@@ -38,6 +38,19 @@ class WhatRemainsOfAnAllowanceTellsNothingPrivate(unittest.TestCase):
                      'Within an allowance of $50:\n  Try:\n    Attempt buying for Ann.\n  If that fails:\n'
                      '    Say "no".\n', "changes public state or sends outside")
 
+    def test_a_private_limit_on_a_block_that_cannot_spend_is_allowed(self):
+        said = []
+        compile_source(HEAD + 'Within an allowance of $1 * Ann\'s code:\n  Say "x".\n').run(out=said.append)
+        self.assertEqual(said, ["x"])
+
+    def test_whether_a_private_limit_fails_stays_private(self):
+        self.refused('Try:\n  Within an allowance of $1 * Ann\'s code:\n    Say "x".\nIf that fails:\n'
+                     '  Set score to 1.\n', "private")
+
+    def test_a_private_limit_on_a_block_that_asks_a_model_is_refused(self):
+        self.refused('Within an allowance of $1 * Ann\'s code:\n  Ask the model "hi" and let r (text) be the reply.\n',
+                     "A charge or a limit can't come from private data")
+
     def test_public_charges_in_a_try_still_work(self):
         said = []
         compile_source(HEAD + 'Within an allowance of $50:\n  Try:\n    Buy $30.\n    Fail because "no".\n'

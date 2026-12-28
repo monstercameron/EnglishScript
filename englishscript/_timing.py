@@ -12,8 +12,9 @@ from .lexer import EnglishError
 NOTHING = frozenset()
 PACE = "\0pace:"
 SENT = "\0sent:"
-NEVER_FAIL = ("say", "let", "if", "while", "for", "imagine", "adapt", "try")
+NEVER_FAIL = ("say", "let", "if", "while", "for", "imagine", "adapt", "try", "stop", "skip")
 EXACT = ("number", "money", "percent", "time")
+PLAIN = (*EXACT, "text", "yes or no")
 
 
 def cannot_fail(c, sym):
@@ -59,7 +60,13 @@ def cannot_fail(c, sym):
 def never_fails(line):
     """Can a sentence like this fail only where a value in it does?"""
     words = line.tokens
-    if not words or not words[0].is_word(*NEVER_FAIL):
+    if not words:
+        return False
+    if words[0].is_word("repeat"):
+        return words[1].kind == "NUMBER"
+    if not words[0].is_word(*NEVER_FAIL):
+        return False
+    if words[0].is_word("imagine") and len(words) > 4 and words[-4].is_word("over"):
         return False
     if words[0].is_word("let"):
         name = next((at for at, token in enumerate(words) if token.is_word("be")), len(words))
@@ -166,6 +173,7 @@ class Timing:
         self.records, self.called_after, self.used, self.log = [], [], [], []
         self.trying = []
         self.made, self.bodies, self.failures = {}, {}, {}
+        self.can_break, self.leads_to, self.maybe = set(), {}, []
 
     @property
     def moments(self):
@@ -206,6 +214,8 @@ class Timing:
         self.records.pop()
         if not done:
             return
+        if record.line.tokens and record.line.tokens[0].is_word("adapt") and self.body is not None:
+            self.can_break.add(self.body)
         if not never_fails(record.line) and not self.answers_plainly(record.line):
             self.may_fail(record)
         self.leave(record, frame)
@@ -221,7 +231,6 @@ class Timing:
 
     def leave(self, record, frame):
         """What decides whether this sentence fails decides whether everything after it in the same body happens."""
-        return
         if record.failing.may_be_imagined:
             summary = self.failures.get(id(record.line))
             if summary is None:
@@ -236,17 +245,17 @@ class Timing:
 
     def reaches_the_rest(self, record, left):
         """In a loop, or a block of strands, what leaves early also decides whether the calls written before it happen."""
-        return
         if left.may_be_imagined:
             self.c.imagined_call_sites += [
                 (callee, (("an imagined condition", (line.indent, line.indent + len(line.text.strip())), left),), line)
                 for callee, line in self.used[record.used:]]
 
     def answers_plainly(self, line):
-        """Is this "The answer is ..." of an "Imagine" whose answer has no rule of its own to break?"""
-        owner = self.c.counterfactual_return
-        return (owner is not None and line.tokens and line.tokens[0].is_word("the")
-                and line.tokens[1].is_word("answer") and owner.return_type in (*EXACT, "text", "yes or no"))
+        """Is this "The answer is ..." where the answer has no rule of its own, and no promise, to break?"""
+        owner = self.c.counterfactual_return or self.c.verb
+        return (owner is not None and getattr(owner, "post_line", None) is None
+                and line.tokens and line.tokens[0].is_word("the")
+                and line.tokens[1].is_word("answer") and owner.return_type in PLAIN)
 
     def joined(self, line, before):
         found = list(dict.fromkeys(moment for moment in before if moment is not None))
@@ -268,7 +277,8 @@ class Timing:
         marks = self.from_outside(value.marks)
         if marks.may_be_imagined and not self.adapting:
             self.log.append((marks, value.text))
-        if (self.trying or marks.may_be_imagined or self.c.flow.here.may_be_imagined) and not cannot_fail(self.c, value.sym):
+        matters = self.trying or marks.may_be_imagined or self.c.flow.here.may_be_imagined
+        if (matters or self.body is not None and self.body not in self.can_break) and not cannot_fail(self.c, value.sym):
             self.may_fail()
 
     def from_outside(self, marks):
@@ -285,18 +295,23 @@ class Timing:
     def may_fail(self, record=None):
         """Something here can fail on what this expression or sentence has read, or on whether it is reached.
         That "Adapt" refuses a value is a real outcome."""
+        self.note_body()
+        callee, line = (None, None) if record is None else (self.only_calls(record), record.line)
+        caught = self.c.flow.caught()
+        if self.body is not None and callee is None and not caught:
+            self.can_break.add(self.body)
         if self.adapting:
             return
-        self.note_body()
         frames = self.c.flow.frames
         for attempt in self.trying:
             for frame in frames[attempt.depth:]:
-                attempt.failing |= self.from_outside(frame.marks)
-        if self.c.flow.caught():
+                attempt.failing |= self.if_it_can(callee, self.from_outside(frame.marks), line)
+        if caught:
             return
         failing = _marks.CLEAN
         for frame in frames:
             failing |= self.from_outside(frame.marks)
+        failing = self.if_it_can(callee, failing, line)
         self.leaving(failing, record)
         owner = self.body
         if owner is not None:
@@ -328,6 +343,41 @@ class Timing:
             self.leaving(failing)
             if self.body is not None:
                 self.body.failing.marks |= failing
+                self.leads_to.setdefault(self.body, []).append(callee)
+
+    def only_calls(self, record):
+        """The verb this sentence does, if doing it is all that can fail in it."""
+        callees = [callee for callee, line in self.used[record.used:] if line is record.line]
+        plain = len(callees) == 1 and not any(token.is_punct("(") for token in record.line.tokens)
+        verb = getattr(callees[0], "verb", None) if plain else None
+        return callees[0] if verb and record.line.text.strip().lower().startswith(verb) else None
+
+    def if_it_can(self, callee, failing, line):
+        """What these marks decide, if it turns out that the verb can fail at all."""
+        if callee is None or not failing.may_be_imagined:
+            return failing
+        summary = self.failures.setdefault((id(line), callee.summary), _marks.Summary())
+        summary.timing = True
+        self.maybe.append((summary, callee, failing))
+        return _marks.used(summary)
+
+    def can_fail(self, callee):
+        return (callee.summary not in self.bodies or callee.summary in self.can_break
+                or callee.pre_line is not None or callee.post_line is not None
+                or any(role.type not in PLAIN and role.type not in self.c.kinds for role in callee.params))
+
+    def settle_failures(self):
+        """Once every body is compiled: which verbs can fail at all, so that doing the others decides nothing."""
+        changed = True
+        while changed:
+            changed = False
+            for summary, callees in self.leads_to.items():
+                if summary not in self.can_break and any(map(self.can_fail, callees)):
+                    self.can_break.add(summary)
+                    changed = True
+        for summary, callee, failing in self.maybe:
+            if self.can_fail(callee):
+                summary.marks |= failing
 
     def leaving(self, failing, record=None):
         """A failure decided by these marks leaves the body from this sentence."""
@@ -467,6 +517,7 @@ class Timing:
 
     def settle_marks(self):
         """Once every verb's waits are known: which moments can be seen, and what imagined values decided them."""
+        self.settle_failures()
         changed = True
         while changed:
             changed = False

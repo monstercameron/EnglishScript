@@ -22,6 +22,25 @@ class WriterRule:
     kind_identity: int = None
 
 
+def writer_rule(line):
+    """(verb, kind, property) of "Only <verb> may change a <kind>'s <property> after creation.", or None."""
+    words = line.tokens[:-1]
+    if (line.terminator != "." or line.children or len(words) < 9 or not words[0].is_word("only")
+            or not (words[-2].is_word("after") and words[-1].is_word("creation"))):
+        return None
+    for may in range(2, len(words) - 5):
+        if words[may].is_word("may") and words[may + 1].is_word("change") and words[may + 2].is_word("a", "an"):
+            break
+    else:
+        return None
+    verb, rest = words[1:may], words[may + 3:-2]
+    owner = next((k for k, token in enumerate(rest) if token.kind == "POS"), 0)
+    kind, field = rest[:owner], rest[owner + 1:]
+    if not kind or not field or any(token.kind != "WORD" for token in [*verb, *kind, *field]):
+        return None
+    return tuple(" ".join(token.text for token in part) for part in (verb, kind, field))
+
+
 class WriterGuard:
     def __init__(self):
         self.rules = {}

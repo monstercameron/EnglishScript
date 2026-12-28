@@ -179,9 +179,16 @@ class Renaming(unittest.TestCase):
         self.assertIn("There is a child called Ann whose age is 3.", result)
         self.assertEqual(said(result), said(self.STATED))
         with self.assertRaises(RenameRefused):
-            rename(self.STATED, "children", "wee ones")  # a plural is one word
-        with self.assertRaises(RenameRefused):
             rename(self.STATED, "pupil", "children")  # in use, as the plural
+
+    def test_a_stated_plural_can_become_several_words(self):
+        result = self.renamed(self.STATED, "children", "little ones")
+        self.assertIn("A child (plural little ones) has an age (number)", result)
+        self.assertIn("Say the number of little ones.", result)
+        self.assertIn("For each pupil in little ones:", result)
+        self.assertEqual(said(result), said(self.STATED))
+        back = self.renamed(result, "little ones", "bairns")
+        self.assertEqual(said(back), said(self.STATED))
 
     def test_the_plural_formed_by_rule_is_not_a_word_for_such_a_kind(self):
         reading = read_names(self.STATED)

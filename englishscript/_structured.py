@@ -15,13 +15,11 @@ from . import (
 )
 from . import _retention
 from .lexer import EnglishError, Line, _strip_comment
-from ._writer_guard import WriterGuard
 from ._book_imports import import_groups, lower_import
 from ._outline import read_outline
 
 HEADER = "Use structured English."
 VERSION_HEADER = re.compile(r"^EnglishScript\s+[0-9]+\.[0-9]+\.$", re.I)
-WRITER = re.compile(r"^Only ([\w ]+) may change an? ([\w ]+)'s ([\w ]+) after creation\.$", re.M)
 GROUP = re.compile(r"^(An? (?:(?!called )[\w]+ )+?)(has|starts with|is a record with):$")
 START = "When the program starts:"
 SHORT_EXIT = re.compile(r'^( *)If ((?:"(?:\\.|[^"\\])*"|[^"])+?), (stop\.|answer (.+)\.|finish with:)$')
@@ -158,7 +156,6 @@ def _locate_sentence(error, source, unit):
 
 def lower(source, declarations, bounds=None, history_names=None, group_witnesses=None, group_namespace="", chapter="",
           plain_verbs=frozenset()):
-    source = WRITER.sub("", source)
     source = _retention.lower(source, declarations)
     from ._relationships import expand as expand_relationships
     source = expand_relationships(source, declarations)
@@ -512,7 +509,6 @@ class FrontEnd:
         self.scenarios = {}
         self.cache = {}
         self.source_maps = {}
-        self.writer_guard = WriterGuard()
         self.bounds = {}
         self.forgettable_fields = set()
         self.expiring_fields = {}
@@ -616,8 +612,6 @@ class FrontEnd:
                 if self.expiring_fields:
                     self.compiler.timed = True
                 self.compiler.amounts.update(_amount_forms.declared(declarations))
-                for verb, kind, field in WRITER.findall(self.units[path]):
-                    self.writer_guard.add(kind, field, verb, unit)
                 raw = self.units[path]
                 if "  Read from " in raw:
                     from ._resource_tables import expand_tables

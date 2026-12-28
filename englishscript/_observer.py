@@ -490,26 +490,28 @@ class ObservedCompiler(Compiler):
         return line
 
 
-def _kept_word(line, col, width, span):
-    """Where words that a translated sentence kept stand in the author's own, if each has them exactly once."""
-    words = line.text[col:col + width]
-    author = line.source_map.line_text(span.line) or ""
-    pattern = re.compile(r"(?<!\w)" + re.escape(words) + r"(?!\w)")
-    there = list(pattern.finditer(author))
-    if not words.strip() or len(there) != 1 or len(pattern.findall(line.text)) != 1:
-        return None
-    return span.line, there[0].start(), width
-
-
 def place(line, col, width=1):
     """(line, column, width) of the text as written, or None for words the compiler was given in other words."""
     if line.source_map is not None:
+        if isinstance(line.source_map, LanguageSourceMap):
+            offsets = line.source_offsets[col:col + max(1, width)]
+            if not offsets or None in offsets or offsets[-1] - offsets[0] != len(offsets) - 1:
+                return None
+            found = line.source_map.locate_whole(offsets[0], len(offsets))
+            return None if found is None else (found.line, found.column, found.width)
         found = line.original_at(col, width)
-        if found is not None and found.synthetic and isinstance(line.source_map, LanguageSourceMap):
-            return _kept_word(line, col, width, found)
         return None if found is None or found.synthetic else (found.line, found.column, found.width)
     number, _, column, wide = line.physical_at(col, width)
     return int(number), column, wide
+
+
+def edges(line, col):
+    """(line, first column, last column) of the word at col as written; in a sentence of its own words, col alone."""
+    if isinstance(line.source_map, LanguageSourceMap):
+        found = line.original_at(col)
+        return None if found is None else (found.line, found.column, found.column + max(1, found.width) - 1)
+    at = place(line, col)
+    return None if at is None else (at[0], at[1], at[1])
 
 
 def _defined(compiler, line, name, whats=None, of=None):

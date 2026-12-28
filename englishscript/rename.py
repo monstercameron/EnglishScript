@@ -252,7 +252,6 @@ FROM_COMPILER = {
     "value type": "kind", "plural of a value type": "plural", "contract": "kind", "fact table": "table",
     "grammar": "pattern", "provider": "variable", "scale": "scale",
 }
-ONE_WORD = ("plural", "adjective")
 
 
 class Reading:
@@ -1008,7 +1007,7 @@ def plan(source, old, new, folder=None, name=None, only=None, within=None, read=
                             "so there is nothing to rename.")
     refuse_reserved(new_words, new_text, reserved)
     for definition in definitions:
-        if definition.what in ONE_WORD and len(new_words) > 1 and len(old_words) == 1:
+        if definition.what == "adjective" and len(new_words) > 1:
             raise RenameRefused(f'"{old_said}" is {WHAT[definition.what]}, and {WHAT[definition.what]} is named '
                                 f'with one word. "{new_text}" has {len(new_words)}.')
     kind = next((n for n in definitions if n.what in ("kind", "unit")), None)

@@ -152,7 +152,11 @@ class BaseParser:
         self.depth = 0
         self.operation_count = 0
         self.statement_count = 0
-        self.spans: dict[int, SourceSpan] = {}
+        self.spans: dict[int | tuple[int, str], SourceSpan] = {}
+        self.opened_by: dict[int, Token] = {}
+        self.marked: list = []
+        self.filled_tokens: list[Token] = []
+        self.last_on_line = {token.line: token for token in self.tokens if token.kind != "end"}
 
     @property
     def token(self) -> Token:
@@ -166,7 +170,17 @@ class BaseParser:
         return self.tokens[self.i - 1] if self.i > 0 else self.tokens[0]
 
     def mark(self, node, start_tok: Token, end_tok: Token | None = None):
-        self.spans[id(node)] = span_for_tokens(start_tok, end_tok or self.prev_token())
+        end = end_tok or self.prev_token()
+        if end.line != start_tok.line:
+            end = self.last_on_line.get(start_tok.line, start_tok)
+        self.spans[id(node)] = span_for_tokens(start_tok, end)
+        self.opened_by[id(node)] = start_tok
+        self.marked.append(node)
+        return node
+
+    def mark_part(self, node, part: str, start_tok: Token):
+        end = self.last_on_line.get(start_tok.line, start_tok)
+        self.spans[id(node), part] = span_for_tokens(start_tok, end)
         return node
 
     def fail(
@@ -178,8 +192,12 @@ class BaseParser:
         hint_en: str = "",
         hint_es: str = "",
         teach_key: str = "sentence_form",
+        at=None,
     ):
         tok = self.token if token is None else token
+        width = tok.width
+        if at is not None and id(at) in self.spans:
+            tok, width = self.opened_by[id(at)], self.spans[id(at)].width
         msg = spanish if self.language == "es" else english
         hint = hint_es if self.language == "es" else hint_en
         raise ControlledLanguageError(
@@ -188,7 +206,7 @@ class BaseParser:
             msg,
             line=tok.line,
             column=tok.column,
-            width=tok.width,
+            width=width,
             hint=hint,
             teach_key=teach_key,
         )
@@ -517,6 +535,9 @@ class BaseParser:
                 teach_key="fill_in",
             )
         self.spans.update(sub.spans)
+        self.opened_by.update(sub.opened_by)
+        self.marked.extend(sub.marked)
+        self.filled_tokens.extend(sub.tokens[:-1])
         return expr
 
     def type_of(self, expression: Expression) -> str:
@@ -818,7 +839,9 @@ class BaseParser:
                     self.take(".", "expected '.' after promise", "se esperaba '.' después de la promesa", teach_key="period")
                     continue
                 if allow_invariants and not body and self._invariant_ahead():
+                    opening = self.token
                     invariants.append(self._parse_invariant())
+                    self.mark_part(invariants[-1], "line", opening)
                     self.take(".", "expected '.' after loop invariant", "se esperaba '.' después del invariante del bucle", teach_key="period")
                     continue
                 self._count_statement()
@@ -1008,6 +1031,7 @@ class BaseParser:
             had_header=self.had_header,
             learned_grammar=dict(self.noun_grammar),
             exports=self._export_symbols(),
+            tokens=(*self.tokens, *self.filled_tokens),
         )
 
     def _parse_primary(self, *, allow_unparenthesized_record: bool, allow_list_literal: bool, leading_es_el: bool) -> Expression:

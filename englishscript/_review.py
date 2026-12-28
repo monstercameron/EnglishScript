@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import _inventory as inv
+from ._command_line import cannot_open, cannot_write
 from ._gaps import _kind_of, detect, rule_edit
 from ._settle import Trial
 from .compiler import article, compile_source
@@ -451,7 +454,7 @@ def answer(source, given, *, record, folder=None, name=None, because=None):
     identity, _, chosen = given.rpartition("=")
     chosen, _, limit = chosen.partition(":")
     if not identity or not chosen:
-        raise EnglishError(f'Answer as ID=A, ID={OPEN}, ID={DISMISS} or ID={KEEP}, with an ID that --review lists.')
+        raise EnglishError(f'Answer as ID=A, ID={OPEN}, ID={DISMISS} or ID={KEEP}, with an ID that review lists.')
     inventory = inv.load(source, folder=folder, name=name)
     sources = Sources(inventory)
     kept = read_record(record)
@@ -482,7 +485,7 @@ def answer(source, given, *, record, folder=None, name=None, because=None):
         if earlier:
             raise EnglishError(f'"{identity}" is not open now. Answer {identity}={KEEP} to keep the choice, '
                                f'or {OPEN} or {DISMISS}.')
-        raise EnglishError(f'There is no open question "{identity}". Run --questions --review for the list.')
+        raise EnglishError(f'There is no open question "{identity}". Run review for the list.')
     _, action, item = found
     options = options_for(inventory, action, item, limit or None)
     if chosen.lower() in (OPEN, DISMISS):
@@ -508,6 +511,37 @@ def answer(source, given, *, record, folder=None, name=None, because=None):
     if unsupported and added:
         made["unresolved"] = unsupported
     return write_down(sources, record, kept, identity, decision, made)
+
+
+def main(argv):
+    """0 when every recorded choice still stands, 1 when one was reopened or nothing could be done."""
+    parser = argparse.ArgumentParser(prog="python -m englishscript review",
+                                     description="Show each thing the program leaves open as a choice on a small case, "
+                                                 "with what was already decided. Never changes the program.")
+    parser.add_argument("file", metavar="FILE")
+    parser.add_argument("--answer", metavar="ID=CHOICE", help="record a choice, ID=open to put it off or ID=dismiss to drop it")
+    parser.add_argument("--because", metavar="TEXT", help="with --answer: why this was chosen")
+    parser.add_argument("--record", metavar="FILE", help="the decision record (default: <program>.decisions.json)")
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
+    if args.because and not args.answer:
+        parser.error("--because goes with --answer")
+    try:
+        source = Path(args.file).read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as error:
+        print(cannot_open(args.file, error), file=sys.stderr)
+        return 1
+    where = {"record": args.record or record_path(args.file), "folder": str(Path(args.file).parent), "name": args.file}
+    try:
+        report = answer(source, args.answer, because=args.because, **where) if args.answer else review(source, **where)
+    except EnglishError as error:
+        print("\n" + error.render(args.file), file=sys.stderr)
+        return 1
+    except OSError as error:
+        print(cannot_write(where["record"], error), file=sys.stderr)
+        return 1
+    print(json.dumps(report, ensure_ascii=False, indent=2) if args.json else render(report))
+    return int(any(entry["status"] == "reopened" for entry in report.get("questions", ())))
 
 
 def write_down(sources, record, kept, identity, decision, made):

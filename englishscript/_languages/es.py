@@ -350,7 +350,7 @@ class SpanishParser(BaseParser):
                 allow_list_literal=self._allows_collection_literal(expected),
             )
             if self.type_of(value) != expected:
-                self.fail(f"field '{canon_field}' requires {expected}", f"el campo '{canon_field}' requiere {expected}", teach_key="fit")
+                self.fail(f"field '{canon_field}' requires {expected}", f"el campo '{canon_field}' requiere {expected}", teach_key="fit", at=value)
             values[field_key] = value
             ordered.append((canon_field, value))
             if self.token.kind != "and":
@@ -408,6 +408,7 @@ class SpanishParser(BaseParser):
             self.fail(
                 f"fallback value must be {elem_type}",
                 f"el valor alternativo después de 'o si no' debe ser de tipo {elem_type}",
+                at=fallback,
                 teach_key="fit",
             )
         return fallback
@@ -496,7 +497,7 @@ class SpanishParser(BaseParser):
             target = self.expression(primary_only=True, allow_unparenthesized_record=False)
             key_t, val_t = self._check_map_target(target)
             if self.type_of(key_expr) != key_t:
-                self.fail(f"map key must be {key_t}", f"la clave del mapa debe ser {key_t}", teach_key="fit")
+                self.fail(f"map key must be {key_t}", f"la clave del mapa debe ser {key_t}", teach_key="fit", at=key_expr)
             fallback = self._parse_o_si_no(val_t)
             return self.mark(MapGet(key_expr, target, fallback), start_tok)
         if art_gn == ("f", "p") and self.is_word_text("claves") and self.peek().kind in ("of", "of_def_ms"):
@@ -515,7 +516,7 @@ class SpanishParser(BaseParser):
             index_expr = self.expression(primary_only=True, allow_unparenthesized_record=False)
             if self.token.kind in ("of", "of_def_ms"):
                 if self.type_of(index_expr) != "number":
-                    self.fail("list index must be a number", "el índice de la lista debe ser un número", teach_key="fit")
+                    self.fail("list index must be a number", "el índice de la lista debe ser un número", teach_key="fit", at=index_expr)
                 target = self._parse_es_of_primary()
                 elem = self._check_list_target(target)
                 fallback = self._parse_o_si_no(elem)
@@ -574,6 +575,7 @@ class SpanishParser(BaseParser):
                 self.fail(
                     f"worked-out value requires a {param_type}",
                     "el cálculo requiere un argumento del tipo declarado",
+                    at=argument,
                     teach_key="fit",
                 )
             extra_args: list[tuple[str, Expression]] = []
@@ -591,6 +593,7 @@ class SpanishParser(BaseParser):
                     self.fail(
                         f"worked-out value '{canon_work}' received wrong type",
                         f"el cálculo '{shown_name(canon_work, 'es', self.glossary)}' recibió un argumento de tipo incorrecto",
+                        at=arg,
                         teach_key="fit",
                     )
                 extra_args.append((role.preposition, arg))
@@ -979,7 +982,7 @@ class SpanishParser(BaseParser):
         if not is_constant_expr(bound):
             self.fail("kind rule bound must be constant", "el límite de una regla de tipo debe ser un valor constante", teach_key="rule_reads")
         if expected not in ("number", "money", "date") or self.type_of(bound) != expected:
-            self.fail(f"kind rule bound must be {expected}", f"el límite de la regla debe ser {expected}", teach_key="fit")
+            self.fail(f"kind rule bound must be {expected}", f"el límite de la regla debe ser {expected}", teach_key="fit", at=bound)
         return self.mark(KindRule(canon_kind, canon_prop, relation, bound, always), start_tok)
 
     def _parse_verb_roles(self, *, require_leading_prep: bool = False) -> tuple[VerbRole, ...]:
@@ -990,6 +993,12 @@ class SpanishParser(BaseParser):
             prep: str | None = None
             if roles or require_leading_prep:
                 if self.token.kind not in ROLE_PREPS_ES:
+                    if self.token.kind != "end" and self.peek().kind in ES_INDEF_TOKENS:
+                        word = self.token.value
+                        joining = ", ".join(f"«{ROLE_PREP_WORDS['es'][prep]}»" for prep in ROLE_PREPS_ES.values())
+                        self.fail(f"'{word}' cannot join a role",
+                                  f"«{word}» no puede unir un papel a un verbo; las palabras que lo hacen son {joining}",
+                                  teach_key="verb_form")
                     break
                 prep = ROLE_PREPS_ES[self.token.kind]
                 if prep in used_preps:
@@ -1194,6 +1203,7 @@ class SpanishParser(BaseParser):
                 self.fail(
                     f"the answer must be {self.workout_return_type}",
                     f"la respuesta debe ser del tipo declarado ({self.workout_return_type})",
+                    at=val,
                     teach_key="fit",
                 )
             return self.mark(ReturnAnswer(val), start_tok)
@@ -1429,6 +1439,7 @@ class SpanishParser(BaseParser):
                     "un bloque 'Intente:' debe ir seguido de 'Si eso falla:' con la misma sangría",
                     teach_key="try",
                 )
+            fails_tok = self.token
             self.i += 3
             fail_colon = self.take(":", "expected ':'", "se esperaba ':' después de 'Si eso falla'", teach_key="colon")
             prev_try = self.in_try_handler
@@ -1438,6 +1449,7 @@ class SpanishParser(BaseParser):
             finally:
                 self.in_try_handler = prev_try
             always_body: tuple[Statement, ...] = ()
+            always_tok = self.token
             if (
                 self.token.kind == "of"
                 and self.is_word_text("cualquier", offset=1)
@@ -1448,7 +1460,8 @@ class SpanishParser(BaseParser):
                 always_colon = self.take(":", "expected ':'", "se esperaba ':' después de 'De cualquier manera'", teach_key="colon")
                 _, _, always_body = self._parse_block(header_indent, always_colon.line)
             self.consumed_terminator = True
-            return self.mark(TryStmt(try_body, fail_body, always_body), start_tok)
+            made = self.mark(TryStmt(try_body, fail_body, always_body), start_tok)
+            return self.mark_part(self.mark_part(made, "fails", fails_tok), "always", always_tok)
 
         if self.token.kind == "fail":
             self.i += 1
@@ -1486,7 +1499,7 @@ class SpanishParser(BaseParser):
             target = self._parse_es_target_value()
             _, elem = self._check_collection_target(target, require_mutable=True)
             if self.type_of(item) != elem:
-                self.fail("collection item type mismatch", "el elemento no coincide con el tipo de la colección", teach_key="fit")
+                self.fail("collection item type mismatch", "el elemento no coincide con el tipo de la colección", teach_key="fit", at=item)
             return self.mark(ListAdd(item, target), start_tok)
 
         if self.token.kind == "remove":
@@ -1497,13 +1510,13 @@ class SpanishParser(BaseParser):
                 target = self._parse_es_of_primary()
                 key_t, _val_t = self._check_map_target(target, require_mutable=True)
                 if self.type_of(key_expr) != key_t:
-                    self.fail(f"map key must be {key_t}", f"la clave del mapa debe ser {key_t}", teach_key="fit")
+                    self.fail(f"map key must be {key_t}", f"la clave del mapa debe ser {key_t}", teach_key="fit", at=key_expr)
                 return self.mark(MapRemoveEntry(key_expr, target), start_tok)
             item = self.expression()
             target = self._parse_es_of_primary()
             _, elem = self._check_collection_target(target, require_mutable=True)
             if self.type_of(item) != elem:
-                self.fail("collection item type mismatch", "el elemento no coincide con el tipo de la colección", teach_key="fit")
+                self.fail("collection item type mismatch", "el elemento no coincide con el tipo de la colección", teach_key="fit", at=item)
             return self.mark(ListRemove(item, target), start_tok)
 
         if self.token.kind == "if":
@@ -1513,12 +1526,13 @@ class SpanishParser(BaseParser):
             colon = self.take(":", "expected ':'", "se esperaba ':' después de la condición", teach_key="colon")
             _, _, then_body = self._parse_block(header_indent, colon.line)
             else_body: tuple[Statement, ...] = ()
+            else_tok = self.token
             if self.token.kind == "if" and self.peek().kind == "not" and self.token.indent == header_indent:
                 self.i += 2
                 else_colon = self.take(":", "expected ':'", "se esperaba ':' después de 'Si no'", teach_key="colon")
                 _, _, else_body = self._parse_block(header_indent, else_colon.line)
             self.consumed_terminator = True
-            return self.mark(IfStmt(cond, then_body, else_body), start_tok)
+            return self.mark_part(self.mark(IfStmt(cond, then_body, else_body), start_tok), "otherwise", else_tok)
 
         if self.token.kind == "to":
             return self._parse_to_declaration(start_tok, in_block, header_indent)
@@ -1542,7 +1556,7 @@ class SpanishParser(BaseParser):
             self.take("be", "expected 'igual a'", "se esperaba 'igual a'", teach_key="let_form")
             value = self._parse_es_target_value(allow_list_literal=self._allows_collection_literal(value_type))
             if self.type_of(value) != value_type:
-                self.fail("type mismatch", "el valor no coincide con el tipo declarado", teach_key="fit")
+                self.fail("type mismatch", "el valor no coincide con el tipo declarado", teach_key="fit", at=value)
             self.names[key] = name
             self.variable_types[key] = value_type
             if not in_block:
@@ -1558,10 +1572,10 @@ class SpanishParser(BaseParser):
                 target = self.expression(primary_only=True, allow_unparenthesized_record=False)
                 key_t, val_t = self._check_map_target(target, require_mutable=True)
                 if self.type_of(key_expr) != key_t:
-                    self.fail(f"map key must be {key_t}", f"la clave del mapa debe ser {key_t}", teach_key="fit")
+                    self.fail(f"map key must be {key_t}", f"la clave del mapa debe ser {key_t}", teach_key="fit", at=key_expr)
                 val = self._parse_es_target_value(allow_list_literal=self._allows_collection_literal(val_t))
                 if self.type_of(val) != val_t:
-                    self.fail(f"map entry requires {val_t}", f"el valor de la entrada requiere {val_t}", teach_key="fit")
+                    self.fail(f"map entry requires {val_t}", f"el valor de la entrada requiere {val_t}", teach_key="fit", at=val)
                 return self.mark(MapSetEntry(key_expr, target, val), start_tok)
             if self.token.kind == "def_ms" and self.is_word_text("elemento", offset=1) and key_of("elemento") not in self.names:
                 saved = self.i
@@ -1569,12 +1583,12 @@ class SpanishParser(BaseParser):
                 idx_expr = self.expression(primary_only=True, allow_unparenthesized_record=False)
                 if self.token.kind in ("of", "of_def_ms"):
                     if self.type_of(idx_expr) != "number":
-                        self.fail("list index must be a number", "el índice de la lista debe ser un número", teach_key="fit")
+                        self.fail("list index must be a number", "el índice de la lista debe ser un número", teach_key="fit", at=idx_expr)
                     target = self._parse_es_of_primary()
                     elem = self._check_list_target(target, require_mutable=True)
                     val = self._parse_es_target_value()
                     if self.type_of(val) != elem:
-                        self.fail("list item type mismatch", f"el elemento requiere {elem}", teach_key="fit")
+                        self.fail("list item type mismatch", f"el elemento requiere {elem}", teach_key="fit", at=val)
                     return self.mark(ListSetItem(idx_expr, target, val), start_tok)
                 self.i = saved
             if self.token.kind in ES_DEF_TOKENS:
@@ -1605,7 +1619,7 @@ class SpanishParser(BaseParser):
                     )
                 value = self._parse_es_target_value(allow_list_literal=self._allows_collection_literal(expected))
                 if self.type_of(value) != expected:
-                    self.fail(f"field '{canon_prop}' requires {expected}", f"el campo '{canon_prop}' requiere {expected}", teach_key="fit")
+                    self.fail(f"field '{canon_prop}' requires {expected}", f"el campo '{canon_prop}' requiere {expected}", teach_key="fit", at=value)
                 return self.mark(SetField(canon_owner, canon_prop, value), start_tok)
             var_name = self.name()
             key = key_of(var_name)
@@ -1614,7 +1628,7 @@ class SpanishParser(BaseParser):
             expected = self.variable_types[key]
             value = self._parse_es_target_value(allow_list_literal=self._allows_collection_literal(expected))
             if self.type_of(value) != expected:
-                self.fail("type mismatch", "el valor no coincide con el tipo declarado", teach_key="fit")
+                self.fail("type mismatch", "el valor no coincide con el tipo declarado", teach_key="fit", at=value)
             return self.mark(SetVar(self.names[key], value), start_tok)
 
         if self.token.kind == "say":
@@ -1673,6 +1687,7 @@ class SpanishParser(BaseParser):
                     self.fail(
                         f"verb '{canon_verb}' argument type mismatch",
                         f"el verbo '{shown_name(canon_verb, 'es', self.glossary)}' recibió un argumento de tipo incorrecto",
+                        at=arg,
                         teach_key="fit",
                     )
                 args.append((prep, arg))
@@ -1733,7 +1748,7 @@ class SpanishParser(BaseParser):
                     self.take("is_s", "expected 'La respuesta es'", "se esperaba 'La respuesta es'", teach_key="workout_form")
                     answer = self.expression(allow_list_literal=self._allows_collection_literal(return_type))
                     if self.type_of(answer) != return_type:
-                        self.fail("answer type mismatch", "la respuesta no coincide con el tipo declarado", teach_key="fit")
+                        self.fail("answer type mismatch", "la respuesta no coincide con el tipo declarado", teach_key="fit", at=answer)
                     self.take(".", "expected '.'", "se esperaba '.' después de la respuesta", teach_key="period")
                     promises: tuple[VerbPromise, ...] = ()
                     body: tuple[Statement, ...] = ()

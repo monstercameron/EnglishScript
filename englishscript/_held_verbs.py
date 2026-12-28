@@ -14,17 +14,23 @@ class VerbPlace:
         self.property = property
 
 
-def holds_verbs(type_):
+def held_verb_type(type_):
+    """The type of the verbs that a value of this type holds, or None."""
     from .compiler import base, is_list, is_map, is_verb_type, item_type, map_types
 
     while isinstance(type_, str):
+        type_ = base(type_)
         if is_list(type_):
             type_ = item_type(type_)
         elif is_map(type_):
             type_ = map_types(type_)[1]
         else:
-            return is_verb_type(base(type_))
-    return False
+            return type_ if is_verb_type(type_) else None
+    return None
+
+
+def holds_verbs(type_):
+    return held_verb_type(type_) is not None
 
 
 def take(place, value):
@@ -112,6 +118,24 @@ class HeldVerbs:
     def __init__(self, compiler):
         self.compiler = compiler
         self.properties = {}
+        self.columns = {}
+        self.in_rows = {}
+
+    def in_row(self, value):
+        """A verb written in a row of a fact table: what the row holds."""
+        held = value.fn(None)
+        self.in_rows[id(held)] = value
+        return held
+
+    def column(self, kind, name, position, rows):
+        place = self.columns[kind, name] = VerbPlace()
+        waiting = [rows]
+        while waiting:
+            row = waiting.pop()
+            if isinstance(row, dict):
+                waiting.extend(row.values())
+            else:
+                take(place, self.in_rows[id(row.values[position])])
 
     def property(self, kind, name):
         owner = next(each for each in reversed(self.compiler.ancestors(kind)) if name in self.compiler.kinds[each].fields)

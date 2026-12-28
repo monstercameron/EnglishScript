@@ -27,7 +27,7 @@ RECORDED = frozenset("""
     SCond SBetween SMustSucceed SAtomic SMethodOrigin SHasOrigin SOutput STry SFilter SQuant SRowOf
     SSeedRandom SDrawInt SDrawChance SPick SShuffle
     SReadAs SConvert SMapGet SMapLit SRealRound SEachValue SOrdered SIsOrdered SExtract SAnswer SOldField SFind
-    LifecycleSpec
+    SJudge SThingGroup SSuppose
 """.split())
 UNKNOWN_VALUES = frozenset(("SUnknown",))
 DECLARING = frozenset("a an the there use for every to whenever when whether no only each this it its chapter section example keep".split())
@@ -88,6 +88,7 @@ class Records:
         self.sites = {}
         self.taken = []
         self.rules = []
+        self.paired = []
 
     def edge(self, target, source, line, read_line=None):
         if target != source:
@@ -125,6 +126,8 @@ class Records:
         children = _children(node)
         name = type(node).__name__
         if isinstance(node, (tuple, list, frozenset)) or not is_dataclass(node):
+            pass
+        elif not (name.startswith("S") and name[1:2].isupper()):
             pass
         elif name in UNKNOWN_VALUES:
             detail = getattr(node, "detail", {})
@@ -171,6 +174,9 @@ class Records:
         """Before what a sentence writes is recorded: say what about it isn't known."""
         owner = c.verb or c.workout
         value, doing, stops = self.survey(c, sym)
+        if type(sym).__name__ == "SOutput":
+            for source in frame.marks.deps:
+                self.edge(("said",), source, line)
         if sym is None:
             doing = "a sentence this check does not record"
         fails = None if owner is None or c.flow.caught() else ("fails", owner.summary)
@@ -329,6 +335,8 @@ class Records:
             return "an imagined outcome"
         if sort == "random":
             return "what is drawn at random"
+        if sort == "said":
+            return "what is said"
         if sort == "opinion":
             return f"an unconfirmed opinion ({place[1]})"
         if sort == "param":

@@ -46,6 +46,93 @@ def trial(report, kind, line, after=None):
                 if one["kind"] == kind and one["line"] == line and after in (None, one["after"]))
 
 
+RANKS = '''This chapter shares only knight and promote.
+A knight has a purse (USD) and a rank (number).
+A knight is keen when its rank is at least 3.
+To promote a knight:
+  Add 1 to the knight's rank.
+'''
+KEEP = '''Use the ranks chapter.
+A knight is broke when its purse is at most $0.
+A knight's rank is never more than 5.
+There is a knight called Tom whose purse is $4 and whose rank is 1.
+Let the alarms be 0.
+Whenever a knight becomes broke:
+  If the alarms is less than 5:
+    Add 1 to the alarms.
+'''
+KEEP_TESTS = '''Example "promotion":
+  Promote Tom.
+  For example, Tom's rank is 2.
+Example "alarm":
+  Set Tom's purse to $0.
+  For example, the alarms is 1.
+'''
+
+
+class CheckEveryPart(unittest.TestCase):
+    def check(self, source, ranks=RANKS, **more):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "ranks.english")
+            path.write_text(ranks, encoding="utf-8")
+            report = _check_tests.check(source, folder=folder, most=100, **more)
+            self.assertEqual(path.read_text(encoding="utf-8"), ranks)
+            self.assertEqual([one.name for one in Path(folder).iterdir()], ["ranks.english"])
+        return report
+
+    def test_a_chapter_is_changed_in_memory_and_its_file_is_named(self):
+        found = trial(self.check(KEEP + KEEP_TESTS), "amount", 5)
+        self.assertEqual((found["file"], found["part"], found["owner"], found["outcome"]),
+                         ("ranks.english", "verb", "promote", "caught by an example"))
+        lines = _check_tests.format_report(self.check(KEEP + KEEP_TESTS, only=found["id"]))
+        self.assertIn("ranks.english line 5  2 instead of 1", lines)
+
+    def test_a_named_program_is_not_also_taken_for_one_of_its_chapters(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "ranks.english").write_text(RANKS, encoding="utf-8")
+            path = Path(folder, "keep.english")
+            path.write_text(KEEP + KEEP_TESTS, encoding="utf-8")
+            named = _check_tests.check(KEEP + KEEP_TESTS, folder=folder, name=str(path), most=1)
+        self.assertEqual(named["possible"], self.check(KEEP + KEEP_TESTS)["possible"])
+        self.assertEqual({one["file"] for one in named["trials"]} - {None, "ranks.english"}, set())
+
+    def test_a_change_to_a_chapter_makes_an_old_id_stale(self):
+        found = trial(self.check(KEEP + KEEP_TESTS), "amount", 5)
+        with self.assertRaisesRegex(_check_tests.NoBaseline, "has changed"):
+            self.check(KEEP + KEEP_TESTS, RANKS.replace("at least 3", "at least 4"), only=found["id"])
+
+    def test_a_reaction_is_changed(self):
+        with_tests, without = self.check(KEEP + KEEP_TESTS), self.check(KEEP)
+        for kind, line in (("omission", 8), ("amount", 8)):
+            self.assertEqual(trial(with_tests, kind, line)["part"], "reaction")
+            self.assertEqual(trial(with_tests, kind, line)["outcome"], "caught by an example")
+            self.assertEqual(trial(without, kind, line)["outcome"], "unreached")
+
+    def test_an_adjective_is_changed(self):
+        report = self.check(KEEP + KEEP_TESTS)
+        boundary = trial(report, "boundary", 2)
+        self.assertEqual((boundary["after"], boundary["part"], boundary["outcome"]),
+                         ("less than", "adjective", "caught by an example"))
+        kept = next(one for one in report["trials"] if one["file"] and one["part"] == "adjective")
+        self.assertEqual(kept["outcome"], "survived")
+
+    def test_a_rule_is_changed_or_left_out(self):
+        found = {one["kind"]: one["outcome"] for one in self.check(KEEP + KEEP_TESTS)["trials"] if one["part"] == "rule"}
+        self.assertEqual(found, {"boundary": "survived", "direction": "caught by a rule", "amount": "survived",
+                                 "omission": "survived"})
+        caught = KEEP + KEEP_TESTS + '''Example "too high":
+  Set Tom's rank to 5.
+  Let the attempt be "went through".
+  Try:
+    Promote Tom.
+  If that fails:
+    Set the attempt to "refused".
+  For example, the attempt is "refused".
+'''
+        found = {one["kind"]: one["outcome"] for one in self.check(caught)["trials"] if one["part"] == "rule"}
+        self.assertEqual(found["omission"], "caught by an example")
+
+
 class CheckTests(unittest.TestCase):
     def test_a_promise_catches_a_wrong_maximum_and_both_lines_are_named(self):
         found = trial(_check_tests.check(BUDGET), "amount", 6)

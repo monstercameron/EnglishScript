@@ -304,6 +304,22 @@ class ImplicitFlowTests(unittest.TestCase):
         self.refused(head + "Simulate every tank for 1 second with a step of (Ann's code * 1 second).\n", "level")
         compile_source(head + "Simulate every tank for 3 seconds with a step of 0.1 seconds.\n")
 
+    def test_a_property_that_may_never_leave_can_be_worked_out_from_itself(self):
+        compile_source('A payment card has a tries (number).\nA payment card lives on the payment service.\n'
+                       'A payment card may never leave the payment service.\n'
+                       'There is a payment card called Visa whose tries is 0.\n'
+                       'To go:\n  On the payment service:\n    Add 1 to Visa\'s tries.\nGo.\n')
+
+    def test_a_failed_expectation_about_private_data_shows_no_value_in_the_test_report(self):
+        program = compile_source('A member has a private code (number) and a wins (number).\n'
+                                 'There is a member called Ann whose code is 5173 and whose wins is 1.\n'
+                                 'Example "codes":\n  Expect Ann\'s code to be 3.\n  Expect Ann\'s wins to be 3.\n')
+        report = program.test_report()
+        private, public = [one.fact for run in report.runs for one in run.outcomes]
+        self.assertIn("private", private)
+        self.assertNotIn("5173", private)
+        self.assertIn("1", public)
+
     def test_undo_and_restore_under_a_private_condition_are_refused(self):
         step = PATIENT + X + 'Do as a step called "s":\n  Set x to "yes".\n'
         self.refused(step + FLU + '  Undo the step called "s".\n', "what the step did")
