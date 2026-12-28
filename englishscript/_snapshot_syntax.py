@@ -484,7 +484,7 @@ def check_reactions(compiler):
     raise EnglishError(
         f'{refusal} in a program with "Whenever" or "Keep"{where}: these reactive callbacks '
         "would be left out of step with the values put back.",
-        line, teach="capability",
+        line, teach="rewind",
     )
 
 

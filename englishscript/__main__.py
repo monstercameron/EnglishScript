@@ -122,6 +122,8 @@ def main(argv=None):
     parser.add_argument("--lint", action="store_true",
                         help="list every problem, with advice and warnings; don't run it")
     parser.add_argument("--json", action="store_true", help="with --lint: the problems as JSON")
+    parser.add_argument("--replay", action="store_true",
+                        help="report each 'Install ... only when, replaying ...' sentence, showing nothing, asking nothing and writing no file")
     parser.add_argument("--test", action="store_true",
                         help="check every 'For example', saying nothing else, asking nothing and writing no file")
     parser.add_argument("--trace", action="store_true", help="say each sentence as it is carried out")
@@ -358,7 +360,13 @@ def main(argv=None):
         return 1
     if args.candidate or args.target or args.write:
         parser.error("--candidate, --target and --write go with --synthesize")
-    if args.json and not (args.lint or args.diff or args.connect or args.questions or args.why or args.what_if_removed or args.eval or args.challenge):
+    if args.replay:
+        others = {option.partition("=")[0] for option in raw_argv if option.startswith("-")} - {"--replay", "--json", "--seed"}
+        if others:
+            parser.error(f"--replay cannot be combined with {', '.join(sorted(others))}")
+        if not args.file:
+            parser.error("--replay needs a .english program file")
+    if args.json and not (args.replay or args.lint or args.diff or args.connect or args.questions or args.why or args.what_if_removed or args.eval or args.challenge):
         parser.error("--json goes with --lint, --diff, --connect, --questions, --why, --what-if-removed, --eval, or --challenge")
     if args.write_case and not (args.prove or args.challenge):
         parser.error("--write-case goes with --prove or --challenge")
@@ -872,6 +880,9 @@ def main(argv=None):
             seed_val = int(raw_s) if (raw_s.isdigit() or (raw_s.startswith("-") and raw_s[1:].isdigit())) else args.seed
         if args.test:
             return test_program(program, args.file, seed=seed_val)
+        if args.replay:
+            from ._replay import report_program
+            return report_program(program, args.file, as_json=args.json, seed=seed_val, cli_args=program_args)
         model = judge = judges = None
         if args.model:
             # Only now: the compiler itself depends on no model, nor on this module.

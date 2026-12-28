@@ -361,6 +361,7 @@ RULES = {
     "exhausted_allowance": ("running", "An action cannot spend more than its active allowance allows.", "15"),
     "missing_solution": ("running", "A search succeeds only when values exist that satisfy every rule.", "15"),
     "search_limit": ("running", "A search stops when it reaches its step or branch limit.", "15"),
+    "rewind": ("meaning", 'The world is put back from a snapshot only in a program without "Whenever" or "Keep".', "18.12"),
     "broken_assumption": ("running", "A formal assumption must hold when declared and whenever values it mentions change.", "15"),
     "forbidden_policy": ("running", "A policy refuses any case matched by a Refuse rule.", "15"),
     "unmet_quality": ("running", "A composed value must meet its quality threshold within its attempts.", "7.8"),
@@ -1049,6 +1050,10 @@ def _straight_apostrophes(line):
     return "".join(chars)
 
 
+_QUOTED_TEXT = re.compile(r'"(?:[^"\n]|"")*"')
+_SET_BUILDER = re.compile(r"\{[^{}\n]*∈")
+
+
 def read_source(source, library=None, problems=None, unit=None, source_map=None, math_symbols=None,
                 inherited_version=None):
     """Source text -> top-level Lines, each with its indented children.
@@ -1071,6 +1076,13 @@ def read_source(source, library=None, problems=None, unit=None, source_map=None,
     # Curly quotes are read as straight ones; a correction (EnglishError.fix) is made to the line
     # as written, so `raw` keeps them. Each is one character for one, so the columns agree.
     # Inside a quoted text, a curly apostrophe stays as it was written.
+    if source_map is None and _SET_BUILDER.search(_QUOTED_TEXT.sub('""', source)):
+        from . import _comprehensions, _equations
+        symbols = bool(math_symbols or getattr(inherited_version, "math_symbols", False))
+        equations = _equations.lower_with_map(source, math_symbols=symbols)
+        source_map = _comprehensions.lower_with_map(equations or source, math_symbols=symbols) or equations
+        if source_map is not None:
+            source = source_map.text
     as_written = source.splitlines()
     if math_symbols is None:
         header = None

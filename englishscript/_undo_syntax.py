@@ -1072,6 +1072,8 @@ def compile_undo(c, s):
                 refuse(step_name, "something it changed has changed again since.")
         else:
             put_back(world, record)
+            if world.replay_log is not None:
+                world.replay_log.undone(step_name)
         if not record.reversed_done:
             _give_back(world, record.spent)
         world.changed = True

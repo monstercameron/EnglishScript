@@ -388,6 +388,9 @@ class World:
         self.live_upgrades = None
         self.code_epoch = 0
         self.revision_fuel = None
+        self.replay_log = None
+        self.replay_reports = []
+        self.replaying = 0
         self.external_spend = {}
         self.has_origins = False
         self.allowance_stack = []
@@ -831,6 +834,7 @@ class World:
         undo_steps = {name: (step, step.reversed_done) for name, step in getattr(self, "undo_steps", {}).items()}
         from ._retention import expiry_state
         retention_expiry = expiry_state(self)
+        replay_mark = self.replay_log.mark() if self.replay_log is not None else None
 
         def restore():
             self.indexes = {}
@@ -868,6 +872,8 @@ class World:
             self.belief_clock = belief_clock
             self.allowance_stack = list(allowance_stack)
             self.find_certificates[:] = find_certificates
+            if replay_mark is not None:
+                self.replay_log.back(replay_mark)
             cur_undo = getattr(self, "undo_steps", None)
             if cur_undo is not None:
                 for k in list(cur_undo):

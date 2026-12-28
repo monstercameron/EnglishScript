@@ -5078,7 +5078,7 @@ A failure carries a reason. Use `Fail because "...".` to stop an action, or `val
 
 #### Saved continuations
 
-`Pause and save the rest in <property>.` saves the remaining steps of an action. A later action can continue them with `Resume <value>.` The owner needs a property of type `continuation, if any`. Clear it before resuming when the saved action should run only once. Values computed before the pause are saved with that run. A pause must be at the top level of an action, outside an `If` or loop. The continuation lives in memory. It does not persist across process restarts.
+`Pause and save the rest in <property>.` saves the remaining steps of an action. A later action can continue them with `Resume <value>.` The owner needs a property of type `continuation, if any`. The owner may be a named thing or a role of the action, such as `the job's plan`; each thing then keeps its own saved steps, and they cannot be copied to another thing when values were saved with them. Clear it before resuming when the saved action should run only once. Values computed before the pause are saved with that run. A pause must be at the top level of an action, outside an `If` or loop. The continuation lives in memory. It does not persist across process restarts.
 
 ```english
 Use structured English.
@@ -7093,7 +7093,7 @@ To calibrate a dial:
 Calibrate Gauge.
 ```
 
-An edit to a field the patch expects to change can cause a recoverable conflict. `If that fails because of a patch conflict:` handles it. An unrelated edit survives a reversal. At the top level a patch can also cover public variables, marks, and things that were made or removed. `Apply patch to held.` and `Reverse patch on held.` change a held snapshot and leave the world alone. `the differences from <snapshot> to <snapshot>` compares two of them. The source operations here change public stored fields under the same writer rules as an ordinary assignment, including rules inherited from a parent kind. Whole-world comparisons and summaries are unavailable if they could reveal protected data. A program with forgettable fields cannot capture a snapshot. See [the proof example](PROOFS.md#what-does-reversing-a-patch-prove) for the conditions under which a reversal can be checked before running.
+An edit to a field the patch expects to change can cause a recoverable conflict. `If that fails because of a patch conflict:` handles it. An unrelated edit survives a reversal. At the top level a patch can also cover public variables, marks, and things that were made or removed. `Apply patch to held.` and `Reverse patch on held.` change a held snapshot and leave the world alone. `the differences from <snapshot> to <snapshot>` compares two of them. The source operations here change public stored fields under the same writer rules as an ordinary assignment, including rules inherited from a parent kind. Whole-world comparisons and summaries are unavailable if they could reveal protected data. A program with forgettable fields cannot capture a snapshot. A program with a `Whenever` or a `Keep` anywhere in it cannot restore the world, or make or apply a patch, because what they did would be left behind. See [the proof example](PROOFS.md#what-does-reversing-a-patch-prove) for the conditions under which a reversal can be checked before running.
 
 #### Correct a past fact and keep what was believed
 

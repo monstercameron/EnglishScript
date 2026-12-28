@@ -126,5 +126,88 @@ Set Alice's salary to $50.
         self.assertIn("EnglishScript 1.25.", error.message)
 
 
+class RestoreWithReactionsIsRefusedBeforeRunning(unittest.TestCase):
+    def test_restore_apply_and_differences_are_refused_at_compile_time(self):
+        reaction = 'Whenever a seat\'s row changes:\n  Say "moved".\nLet saved be a snapshot of the world.\n'
+        head = 'A seat has a row (number).\nThere is a seat called Front whose row is 1.\n'
+        for sentence in ("Restore the world to saved.\n", "Let p be the differences from saved to the world.\n"):
+            with self.assertRaises(EnglishError) as ctx:
+                compile_source(head + reaction + sentence)
+            self.assertIn('"Whenever" or "Keep"', ctx.exception.message)
+            self.assertEqual(ctx.exception.line.number, 6)
+
+
+class PauseAndResumeThroughRoles(unittest.TestCase):
+    JOBS = '''Use structured English.
+A job has a plan (continuation, if any), and a total (number).
+There is a job called J whose total is 1.
+There is a job called K whose total is 100.
+'''
+    CONTINUE = '''To continue a job:
+  Let step be the job's plan.
+  Set the job's plan to nothing.
+  If step is not nothing:
+    Resume step.
+'''
+
+    def test_each_thing_keeps_its_own_saved_steps_and_values(self):
+        source = self.JOBS + '''To work a job:
+  Let start be the job's total.
+  Pause and save the rest in the job's plan.
+  Set the job's total to start + 1.
+  Say "done {the job's total}".
+''' + self.CONTINUE + '''Work J.
+Work K.
+Continue K.
+Continue J.
+Continue J.
+'''
+        self.assertEqual(said(source), ["done 101", "done 2"])
+
+    def test_a_role_can_resume_what_was_saved_on_a_named_thing(self):
+        source = self.JOBS + '''Let n be 0.
+To work a job:
+  Pause and save the rest in J's plan.
+  Add 1 to n.
+''' + self.CONTINUE + '''Work J.
+Continue J.
+Say n.
+'''
+        self.assertEqual(said(source), ["1"])
+
+    def test_saved_values_cannot_be_copied_to_another_thing_and_errors_are_located(self):
+        copied = self.JOBS + '''To work a job:
+  Let start be the job's total.
+  Pause and save the rest in the job's plan.
+  Say start.
+''' + self.CONTINUE + "Set K's plan to J's plan.\n"
+        missing = self.JOBS + "To work a job:\n  Pause and save the rest in the job's plan.\n  Say 1.\nWork J.\n"
+        for source, part in ((copied, "cannot be copied"), (missing, "Resume step.")):
+            with self.assertRaises(EnglishError) as ctx:
+                compile_source(source)
+            self.assertIn(part, ctx.exception.message)
+            self.assertIsNotNone(ctx.exception.line)
+
+
+class ActingAsANamedThingInsideImagine(unittest.TestCase):
+    def test_a_named_actor_is_allowed_and_nothing_real_changes(self):
+        source = '''A person has a title (text).
+There is a person called Alice whose title is "Lead".
+A till has a sum (money).
+There is a till called Main whose sum is $100.
+To purchase a total (money):
+  This verb spends the total.
+  Subtract the total from Main's sum.
+Alice may purchase a total.
+Imagine guess (number):
+  Acting as Alice:
+    Purchase $40.
+  The answer is 1.
+Say guess.
+Say Main's sum.
+'''
+        self.assertEqual(said(source), ["1", "$100"])
+
+
 if __name__ == "__main__":
     unittest.main()

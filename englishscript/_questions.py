@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import unicodedata
 
+from ._walk import identity, walk as walk_nodes, walk_statements
 from .lexer import EnglishError
 from .prover import SAssign, SAugAssign, SBin, SBool, SCmp, SConst, SFail, SFind, SIf, SNoop, SNot, SReturn, SSeq
 
@@ -228,24 +229,23 @@ def _facts(condition, holds=True):
     left, right = condition.left, condition.right
     if op in ("<", "<="):
         left, right, op = right, left, op.replace("<", ">")
-    found = {("at least", left, right)} if op in (">", ">=", "==") else set()
+    found = {("at least", identity(left), identity(right))} if op in (">", ">=", "==") else set()
     for value, other, above in ((left, right, True), (right, left, False)):
         if not isinstance(other, SConst) or isinstance(other.value, (bool, str)):
             continue
         beyond = other.value > 0 if above else other.value < 0
         if (op == "!=" and other.value == 0 or op == ">" and (beyond or other.value == 0)
                 or op == ">=" and beyond or op == "==" and other.value != 0):
-            found.add(("not zero", value))
+            found.add(("not zero", identity(value)))
     return frozenset(found)
 
 
 def _is_guarded(step, facts):
-    from .describe import _walk_expr
-
     risky = []
-    _walk_expr(step.expr, lambda node: risky.append(node) if isinstance(node, SBin) and node.op in "-/" else None)
+    walk_nodes(step.expr, lambda node: risky.append(node) if isinstance(node, SBin) and node.op in "-/" else None)
     return bool(risky) and all(
-        ("at least", node.left, node.right) in facts if node.op == "-" else ("not zero", node.right) in facts
+        ("at least", identity(node.left), identity(node.right)) in facts if node.op == "-"
+        else ("not zero", identity(node.right)) in facts
         for node in risky if not (node.op == "/" and isinstance(node.right, SConst) and node.right.value))
 
 
@@ -255,10 +255,8 @@ def stated_facts(taught):
 
 
 def _changes_nothing(step):
-    from .describe import _collect_steps_recursive
-
     seen = []
-    _collect_steps_recursive((step,), seen.append)
+    walk_statements((step,), seen.append)
     return all(isinstance(inner, (SNoop, SReturn, SFail, SIf, SSeq)) for inner in seen)
 
 

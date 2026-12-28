@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 from fractions import Fraction
 import copy
 import hashlib
@@ -51,6 +52,7 @@ from ._memory import (compare_pinned_examples, incident_changes, original_behavi
                       replay_safety_reason, separate_rule_metadata)
 from .imports import import_parts
 from .lexer import EnglishError, chapter_of, read_source
+from ._walk import walk as walk_nodes, walk_statements
 from ._semantic_proof import SSemanticFilter
 from .prover import (
     LinTerm,
@@ -102,7 +104,10 @@ from .prover import (
     rename_sym_roles,
 )
 from .runtime import (
+    ESSet,
     Env,
+    RecordValue,
+    TaggedValue,
     Thing,
     World,
     _seed_to_u64,
@@ -608,82 +613,6 @@ def _normalize_declassification(entry, default_file):
     }
 
 
-def _collect_steps_recursive(steps, visit):
-    if not steps:
-        return
-    for step in steps:
-        if step is None:
-            continue
-        visit(step)
-        if isinstance(step, SSeq):
-            _collect_steps_recursive(step.steps, visit)
-        elif isinstance(step, SAtomic):
-            _collect_steps_recursive(step.body, visit)
-        elif isinstance(step, SIf):
-            for _, body in step.branches:
-                _collect_steps_recursive(body, visit)
-            _collect_steps_recursive(step.else_steps, visit)
-        elif isinstance(step, STry):
-            _collect_steps_recursive(step.body, visit)
-            for _, hbody in step.handlers:
-                _collect_steps_recursive(hbody, visit)
-            _collect_steps_recursive(step.always_steps, visit)
-        elif isinstance(step, SLoop):
-            _collect_steps_recursive(step.body, visit)
-        elif hasattr(step, "branches") and hasattr(step, "none_body"):
-            for bs in step.branches:
-                _collect_steps_recursive(bs, visit)
-            _collect_steps_recursive(step.none_body, visit)
-        elif isinstance(step, SFind):
-            _collect_steps_recursive(step.none_body, visit)
-        elif hasattr(step, "body") and hasattr(step, "return_slot"):
-            _collect_steps_recursive(step.body, visit)
-
-
-def _walk_expr(expr, visit):
-    if expr is None:
-        return
-    visit(expr)
-    if isinstance(expr, (SBin, SCmp, STextTest, SMinMax, SOrElse)):
-        _walk_expr(expr.left, visit)
-        _walk_expr(expr.right, visit)
-    elif isinstance(expr, SBetween):
-        _walk_expr(expr.val, visit)
-        _walk_expr(expr.lo, visit)
-        _walk_expr(expr.hi, visit)
-    elif isinstance(expr, (SNot, SAbs, SNeg, SMustSucceed)):
-        _walk_expr(expr.inner, visit)
-    elif isinstance(expr, SBool):
-        for p in expr.parts:
-            _walk_expr(p, visit)
-    elif isinstance(expr, (SField, SIsNone)):
-        _walk_expr(expr.target, visit)
-    elif isinstance(expr, SCond):
-        _walk_expr(expr.cond, visit)
-        _walk_expr(expr.then_expr, visit)
-        _walk_expr(expr.else_expr, visit)
-    elif isinstance(expr, SWorkout):
-        for arg in expr.args:
-            _walk_expr(arg, visit)
-    elif isinstance(expr, SMapGet):
-        _walk_expr(expr.mapping, visit)
-        _walk_expr(expr.key, visit)
-    elif isinstance(expr, SFilter):
-        _walk_expr(expr.source, visit)
-        _walk_expr(expr.cond, visit)
-    elif isinstance(expr, SEachValue):
-        _walk_expr(expr.source, visit)
-        _walk_expr(expr.cond, visit)
-        _walk_expr(expr.body, visit)
-    elif isinstance(expr, SQuant):
-        _walk_expr(expr.coll_sym, visit)
-        _walk_expr(expr.body_cond, visit)
-        _walk_expr(expr.eq_expr, visit)
-    elif isinstance(expr, SUnknown):
-        for n in expr.nested:
-            _walk_expr(n, visit)
-
-
 def _compile_full_steps(source, folder=None, name=None):
     with no_digit_limit():
         compiler = Compiler(folder, name)
@@ -958,13 +887,13 @@ def build_certificate(
                 })
 
     seen_procs = set()
-    _collect_steps_recursive(getattr(compiler, "main_steps_sym", ()), record_step)
+    walk_statements(getattr(compiler, "main_steps_sym", ()), record_step)
 
     for _, proc in compiler.procs.every():
         for shape in proc.shapes:
             if id(shape) not in seen_procs and shape.unit is not None and not getattr(shape.line, "library", None):
                 seen_procs.add(id(shape))
-                _collect_steps_recursive(shape.sym_body, record_step)
+                walk_statements(shape.sym_body, record_step)
     for _, w in compiler.workouts.every():
         if w.unit is not None and not getattr(w.line, "library", None):
             if w.asks:
@@ -980,11 +909,11 @@ def build_certificate(
                         "claim": f"the {w.name}",
                         "detail": "Worked-out value asks a model and is empirical.",
                     })
-            _collect_steps_recursive(w.sym_body, record_step)
+            walk_statements(w.sym_body, record_step)
     for _, sym_body, _ in getattr(compiler, "reactions_sym", ()):
-        _collect_steps_recursive(sym_body, record_step)
+        walk_statements(sym_body, record_step)
     for sym_body, _ in getattr(compiler, "settled_sym", ()):
-        _collect_steps_recursive(sym_body, record_step)
+        walk_statements(sym_body, record_step)
 
     parsed_lines = read_source(source, unit=compiler.main)
     _scan_lines_for_empirical(parsed_lines, display_file, empirical, seen_emp, compiler.procs)
@@ -1407,6 +1336,9 @@ def _type_to_json_schema(compiler, type_, *, for_public_response=True, seen_kind
         choices = list(cs.displays or cs.choices)
         if not cs.payloads:
             return {"type": "string", "enum": choices}
+        if type_ in seen_kinds:
+            return {"type": "object", "title": cs.word}
+        seen_kinds = seen_kinds | {type_}
         variants = []
         for choice_low, display in zip(cs.choices, choices):
             pfields = cs.payloads.get(choice_low, {})
@@ -3072,7 +3004,7 @@ def _has_loop_or_opaque(steps):
         if isinstance(step, (SLoop, SOpaque, SUnknown, SJudge, SAsk)):
             found[0] = True
 
-    _collect_steps_recursive(steps, visit)
+    walk_statements(steps, visit)
     return found[0]
 
 
@@ -3254,10 +3186,25 @@ def _sample_value(compiler, type_, rng, depth=0):
     if type_ == "text":
         pool = ("", "a", "alpha", "beta", "guest", "vip", "test", "urgent")
         return rng.choice(pool)
+    if type_ == "date":
+        return date(2026, 1, 1) + timedelta(days=rng.randint(-400, 400))
     if type_ in compiler.choice_sets:
         cs = compiler.choice_sets[type_]
-        choices = list(cs.displays or cs.choices)
-        return rng.choice(choices) if choices else ""
+        variants = list(zip(cs.choices, cs.displays or cs.choices))
+        if depth >= 2 and variants:
+            def nested(variant):
+                return sum(base(t) in compiler.choice_sets or base(t) in compiler.kinds
+                           for t in cs.payloads.get(variant[0], {}).values())
+            fewest = min(map(nested, variants))
+            variants = [v for v in variants if nested(v) == fewest]
+        if not variants:
+            return ""
+        low, display = rng.choice(variants)
+        payload = cs.payloads.get(low)
+        if not payload:
+            return display
+        return TaggedValue(display, tuple((name, _sample_value(compiler, ftype, rng, depth + 1))
+                                          for name, ftype in payload.items()))
     if type_ in compiler.refinements:
         ref = compiler.refinements[type_]
         if ref.finite_values:
@@ -3273,15 +3220,17 @@ def _sample_value(compiler, type_, rng, depth=0):
                 return Fraction(rng.randint(ilo, max(ilo, ihi)))
             return lo + (hi - lo) * Fraction(rng.randint(0, 100), 100)
         return _sample_value(compiler, ref.base_type, rng, depth + 1)
-    if is_list(type_) and depth < 2:
-        n = rng.randint(0, 4)
-        it = item_type(type_)
-        return [_sample_value(compiler, it, rng, depth + 1) for _ in range(n)]
-    if type_ in compiler.kinds and depth < 2:
+    if is_list(type_) or is_set(type_):
+        n = rng.randint(0, 4) if depth < 2 else 0
+        items = [_sample_value(compiler, item_type(type_), rng, depth + 1) for _ in range(n)]
+        return items if is_list(type_) else ESSet(items)
+    if type_ in compiler.kinds and depth < 6:
         K = compiler.kinds[type_]
         fields = {}
         for fname, ftype in K.fields.items():
             fields[fname] = _sample_value(compiler, ftype, rng, depth + 1)
+        if K.is_record:
+            return RecordValue(type_, tuple(fields.items()))
         return Thing(type_, f"sample_{rng.randint(1, 999)}", fields, serial=rng.randint(1, 100000))
     return Fraction(rng.randint(0, 50))
 
@@ -3556,7 +3505,7 @@ def _cond_mentions_slot(cond, slot):
         if isinstance(node, SVar) and node.slot == slot:
             found[0] = True
 
-    _walk_expr(cond, visit)
+    walk_nodes(cond, visit)
     return found[0]
 
 
@@ -3568,7 +3517,7 @@ def _cond_has_threshold_cmp(cond, slot):
             if _cond_mentions_slot(node.left, slot) or _cond_mentions_slot(node.right, slot):
                 found[0] = True
 
-    _walk_expr(cond, visit)
+    walk_nodes(cond, visit)
     return found[0]
 
 
@@ -3579,7 +3528,7 @@ def _cond_has_between(cond, slot):
         if isinstance(node, SBetween) and _cond_mentions_slot(node.val, slot):
             found[0] = True
 
-    _walk_expr(cond, visit)
+    walk_nodes(cond, visit)
     return found[0]
 
 
@@ -3594,7 +3543,7 @@ def _step_mutates_state(step):
                 return
             mutated[0] = True
 
-    _collect_steps_recursive((step,), visit)
+    walk_statements((step,), visit)
     return mutated[0]
 
 
@@ -3610,7 +3559,7 @@ def _steps_have_ai_call(steps):
             if any(k in (s.proc.actual_effects or {}) for k in ("model", "judge")):
                 found[0] = True
 
-    _collect_steps_recursive(steps, visit)
+    walk_statements(steps, visit)
     return found[0]
 
 
@@ -3862,7 +3811,7 @@ def _check_expr_gaps(expr, line, compiler, display_file, proved_set, questions, 
                     "advisory": False,
                 })
 
-    _walk_expr(expr, visit)
+    walk_nodes(expr, visit)
 
     lookups = []
     fallback_branches = []
@@ -3877,10 +3826,10 @@ def _check_expr_gaps(expr, line, compiler, display_file, proved_set, questions, 
         elif isinstance(node, SIsNone):
             fallback_branches.append(node.target)
 
-    _walk_expr(expr, collect_lookups)
+    walk_nodes(expr, collect_lookups)
     handled = set()
     for branch in fallback_branches:
-        _walk_expr(branch, lambda node: handled.add(id(node)) if isinstance(node, SMapGet) else None)
+        walk_nodes(branch, lambda node: handled.add(id(node)) if isinstance(node, SMapGet) else None)
     for lookup in lookups:
         if id(lookup) in handled:
             continue
@@ -3953,11 +3902,11 @@ def _check_lifecycle_and_authority_and_privacy_gaps(top_steps, compiler, display
                 mutated_choice_fields.setdefault((K.name, step.prop, ftype), (K, step.prop, compiler.choice_sets[ftype], step.line))
 
     for seq in all_steps:
-        _collect_steps_recursive(seq, collect_mutations)
+        walk_statements(seq, collect_mutations)
 
     find_nodes = []
     for seq in all_steps:
-        _collect_steps_recursive(seq, lambda step: find_nodes.append(step) if isinstance(step, SFind) else None)
+        walk_statements(seq, lambda step: find_nodes.append(step) if isinstance(step, SFind) else None)
     for question in missing_find_policy_questions(find_nodes, display_file):
         key = (question["check"], question["file"], question["line"])
         if key not in seen:
@@ -4041,7 +3990,7 @@ def _check_lifecycle_and_authority_and_privacy_gaps(top_steps, compiler, display
                     if first_ai[0] is None and (isinstance(step, SJudge) or (isinstance(step, SAsk) and step.source == "model")):
                         first_ai[0] = step.line
 
-                _collect_steps_recursive(top_syms, find_ai)
+                walk_statements(top_syms, find_ai)
                 fline = first_ai[0]
                 key = ("confidential_near_ai_without_depends", _line_file(fline, display_file), _line_number(fline))
                 if fline is not None and key not in seen:

@@ -1535,8 +1535,8 @@ class Kind:
     plural: str
     line: object
     fields: dict = field(default_factory=dict)  # name -> type
-    props: dict = field(default_factory=dict)  # name -> Prop (a View, from define_kind)
-    adjectives: dict = field(default_factory=dict)  # name -> Adj (a View, from define_kind)
+    props: View = field(default_factory=lambda: View(lambda name, prop: True))  # name -> Prop
+    adjectives: View = field(default_factory=lambda: View(lambda name, adjective: True))  # name -> Adj
     rules: list = field(default_factory=list)  # [Rule]
     history_rules: list = field(default_factory=list)  # [HistoryRule]
     kept: dict = field(default_factory=dict)  # property, or ("adjective", name) -> the "Keep each" Line
@@ -2297,7 +2297,7 @@ class Expr(_marks.MarkedValue):
     __slots__ = ("type", "fn", "text", "span", "target", "literal", "subject",
                  "key", "declared", "check", "nt", "nf", "equal", "choices", "bound", "matched", "sym",
                  "protected", "protected_from", "role_deps", "global_deps", "source_deps", "call_deps",
-                 "verb_targets", "verb_opaque", "verb_binding",
+                 "imagined_before_block", "verb_targets", "verb_opaque", "verb_binding",
                  "integrity", "integrity_from", "field_deps", "user_confirmed", "nonempty", "selected",
                  "reason_expr", "provenance_origins", "marks", "method_origin", "method_origin_slot", "origin_parts", "counts",
                  "one_at_a_time", "length_sym", "of_a_group", "chosen")
@@ -4992,6 +4992,7 @@ class Compiler:
             value = self._with_boundary_disambiguation(s, lambda: self._expr_inner(s), is_expr=True)
         value.marks = value.marks | read.marks
         if any(getattr(cb, "is_imagined", False) for cb in self.counterfactual_stack):
+            value.imagined_before_block = value.imagined
             value.imagined = True
         if ((amount := approximate_amount(value.type)) is not None
                 and not self.is_measure_type(amount) and amount not in ("time", "number")
@@ -12256,8 +12257,9 @@ class Compiler:
         frame = self.flow.open(self.flow.here | (_marks.IMAGINED if self.pc_imagined_stack else _marks.CLEAN))
         try:
             after, step = self._sentence_step(lines, i)
-            for name in list(scope.names)[names:]:
-                scope.names[name].marks = scope.names[name].marks | frame.seen
+            if frame.seen:
+                for name in itertools.islice(reversed(scope.names), max(len(scope.names) - names, 0)):
+                    scope.names[name].marks = scope.names[name].marks | frame.seen
             if len(self.keep_and_settled_changes) > keeps:
                 frame.changed = True
             if frame.changed:
@@ -23911,13 +23913,16 @@ class Compiler:
         now = target.fn
 
         def held(env):
-            hold = env.world.hold
-            if hold is None:
+            hold, log = env.world.hold, env.world.replay_log
+            if hold is None and log is None:
                 step(env)
                 return
             old = now(env)
             step(env)
-            hold.added(key(env), now(env) - old)
+            if hold is not None:
+                hold.added(key(env), now(env) - old)
+            if log is not None:
+                log.added(key(env), now(env) - old)
         for attribute in ("changes", "focus"):
             if hasattr(step, attribute):
                 setattr(held, attribute, getattr(step, attribute))
@@ -29712,7 +29717,7 @@ class Program:
 
     def run(self, out=print, ask=None, trace=None, model=None, judge=None, testing=False, *, judges=None,
             panel_providers=None, simulated=False, web=None, err=None, cli_args=(), blocked_env=(), seed=None,
-            session=None, revision_ledger=None, checked_rules=None, places=None, threads=None):
+            session=None, revision_ledger=None, checked_rules=None, places=None, threads=None, reports=None):
         """Carry out the program. `ask` takes a question and returns the reply,
         or None (or raises EOFError) when input has ended; by default it reads
         a line from standard input.
@@ -29742,6 +29747,8 @@ class Program:
                       seed=seed, testing=testing)
         world.places = places
         world.max_threads = threads
+        if reports is not None:
+            world.replay_reports = reports
         from ._panels import validate_provider_bindings
         world.panel_providers = validate_provider_bindings(panel_providers)
         self._bind_project(world, cli_args)

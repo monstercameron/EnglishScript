@@ -38,12 +38,13 @@ def _install_target_name(toks, start, revision_names):
         if full in revision_names:
             return full, False
     for idx in range(start + 1, len(toks) - 2):
-        if toks[idx].is_word('for'):
+        conditional = toks[idx].is_word('only') and toks[idx + 1].is_word('when')
+        if toks[idx].is_word('for') or conditional:
             head = toks[start:idx]
             if head and all(token.kind == 'WORD' for token in head):
                 name = ' '.join(token.low for token in head)
                 if name in revision_names:
-                    return name, True
+                    return name, not conditional
     return '', False
 
 
@@ -193,6 +194,61 @@ def _mutating_step(compiler, s, target, revision, action):
         env.world.settle(line)
 
     step.sym = SRevisionAction(target, revision, line)
+    return step
+
+
+def _install_action(candidate, slot_id, cand_source):
+    def install(world):
+        from ._revision import offer_revision, restore_revision, revision_record_is_intact, revision_slots_are_intact
+        slot = world.revisions.get(slot_id)
+        if slot is not None:
+            if not revision_slots_are_intact(world):
+                return 'The sealed revision slots are damaged.'
+            source = textwrap.dedent(cand_source).strip()
+            for revision, record in sorted(slot.revisions.items()):
+                implementation = record.get('implementation') if isinstance(record, dict) else None
+                if implementation is None or textwrap.dedent(implementation.source).strip() != source:
+                    continue
+                if not revision_record_is_intact(slot, revision, record):
+                    return f'Revision {revision} is not certified for "{candidate.target}".'
+                return restore_revision(world, slot_id, revision)
+        prelude = next(iter(slot.revisions.values()))['type_prelude'] if slot is not None else ''
+        result = offer_revision(world, slot_id, cand_source, type_prelude=prelude)
+        return result.error
+
+    return install
+
+
+def _replayed_install(compiler, s, candidate):
+    from . import _replay
+    from ._live_upgrades import normalize_candidate_source, slot_id_for_target
+
+    verb = candidate.target
+    live = (*getattr(compiler, '_live_reactions', {}), *getattr(compiler, '_live_keepers', {}))
+    if (candidate.name in getattr(compiler, '_live_shape_specs', {}) or verb in live
+            or compiler.procs.get(verb) is None):
+        s.fail('Only calls of a rewritable verb can be replayed.', teach='promise_broken')
+    slot_id = slot_id_for_target(compiler, verb)
+    cand_source = normalize_candidate_source(compiler, verb, candidate.source)
+    spec = _replay.compile_block(compiler, s, candidate.name, slot_id, cand_source)
+    install = _install_action(candidate, slot_id, cand_source)
+
+    def step(env):
+        world = env.world
+        report = _replay.decide(world, env, spec)
+        world.replay_reports.append(report)
+        if not report['accepted']:
+            world.revision_rollback_reasons[slot_id] = _replay.rejection(report)
+            return
+        error = install(world)
+        if error:
+            raise EnglishError(str(error), spec.line, stage='run', recoverable=True, teach='promise_broken')
+        env.world.settle(spec.line)
+
+    from .prover import SRevisionAction
+    compiler.record_effect('revision', spec.line)
+    compiler.affects('set', ('library', 'revision'))
+    step.sym = SRevisionAction(verb, None, spec.line)
     return step
 
 
@@ -347,7 +403,6 @@ def statement(compiler, s):
         registry[name] = Candidate(name, target, source, s.line)
         return None
     if s.eat_word('install'):
-        compiler.needs_block(s, False)
         registry = getattr(compiler, '_authored_revisions', {})
         name, is_trial = _install_target_name(s.toks, s.i, registry)
         if not name:
@@ -358,6 +413,9 @@ def statement(compiler, s):
         for _ in name.split():
             s.next()
         candidate = registry[name]
+        if s.at_words('only', 'when'):
+            return _replayed_install(compiler, s, candidate)
+        compiler.needs_block(s, False)
         shape_specs = getattr(compiler, '_live_shape_specs', {})
         if name in shape_specs:
             if is_trial:
@@ -411,26 +469,8 @@ def statement(compiler, s):
             return _mutating_step(compiler, s, candidate.target, None, start_trial)
 
         compiler.end(s)
-
-        def install(world):
-            from ._revision import offer_revision, restore_revision, revision_record_is_intact, revision_slots_are_intact
-            slot = world.revisions.get(slot_id)
-            if slot is not None:
-                if not revision_slots_are_intact(world):
-                    return 'The sealed revision slots are damaged.'
-                source = textwrap.dedent(cand_source).strip()
-                for revision, record in sorted(slot.revisions.items()):
-                    implementation = record.get('implementation') if isinstance(record, dict) else None
-                    if implementation is None or textwrap.dedent(implementation.source).strip() != source:
-                        continue
-                    if not revision_record_is_intact(slot, revision, record):
-                        return f'Revision {revision} is not certified for "{candidate.target}".'
-                    return restore_revision(world, slot_id, revision)
-            prelude = next(iter(slot.revisions.values()))['type_prelude'] if slot is not None else ''
-            result = offer_revision(world, slot_id, cand_source, type_prelude=prelude)
-            return result.error
-
-        return _mutating_step(compiler, s, candidate.target, None, install)
+        return _mutating_step(compiler, s, candidate.target, None,
+                              _install_action(candidate, slot_id, cand_source))
     if s.eat_word('restore'):
         compiler.needs_block(s, False)
         words = []
@@ -481,6 +521,8 @@ def finalize(compiler):
     from .pgre import VerbSlot
 
     validate_live(compiler)
+    from ._replay import check_compiled
+    check_compiled(compiler)
 
     shape_specs = getattr(compiler, '_live_shape_specs', {})
     for candidate in getattr(compiler, '_authored_revisions', {}).values():

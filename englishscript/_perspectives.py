@@ -414,8 +414,6 @@ def ensure_account_kind(c, s):
     kind.fields.update({"speaker": "\0thing", "property": "text", "member kind": "text",
                         "claimed value": "text", "recorded at": "number"})
     kind.private_fields = set()
-    kind.props = {}
-    kind.adjectives = {}
     c.kinds[key] = kind
     c.nouns["account"] = (key, False)
     c.nouns["accounts"] = (key, True)

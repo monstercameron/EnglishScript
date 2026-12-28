@@ -89,6 +89,10 @@ def _check_reactions(compiler, proc):
         _refuse('A rewritable verb cannot change values that a "Whenever" or "Keep" sentence follows.')
     if any(reacting in {target[1] for target in proc.changes_only} for reacting, _ in compiler.reaction_effects):
         _refuse('A rewritable verb cannot change values that a "Whenever" or "Keep" sentence follows.')
+    changed = {(target[1], target[2]) for target in proc.changes_only}
+    if any(changed & set(adjective.field_deps)
+           for _, _, adjectives in compiler.reaction_integrity_records for adjective in adjectives):
+        _refuse('A rewritable verb cannot change values that a "Whenever" or "Keep" sentence follows.')
 
 
 def _shape(kind):

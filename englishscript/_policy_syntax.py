@@ -983,7 +983,7 @@ def stmt_acting_as(c, s):
     s.next()
     actor_expr = c.expr(s)
     c.need(s, actor_expr)
-    if getattr(actor_expr, "imagined", False):
+    if getattr(actor_expr, "imagined_before_block", getattr(actor_expr, "imagined", False)):
         s.fail_span("An imagined value cannot grant real authority. Adapt it to reality first.",
                     actor_expr.span, teach="evidence")
     if actor_expr.type not in c.kinds or c.kinds[actor_expr.type].is_record:
